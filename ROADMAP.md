@@ -63,6 +63,31 @@ revision and are recorded here for their interfaces.
           "basis": "boundary"
         }
       ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "an extern step needs the statement, expression, step and interpreter files",
+      "changes": [
+        {
+          "item": "M4",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/Semantics/Extern.lean",
+            "Sealean/Contracts/Extern.lean"
+          ],
+          "to": [
+            "Sealean/Semantics/Extern.lean",
+            "Sealean/Contracts/Extern.lean",
+            "Sealean/Semantics/Step.lean",
+            "Sealean/Semantics/Run.lean",
+            "Sealean/Core/Stmt.lean",
+            "Sealean/Core/Expr.lean"
+          ],
+          "basis": "boundary"
+        }
+      ]
     }
   ],
   "collector": "dag/json-proof",
@@ -305,7 +330,11 @@ revision and are recorded here for their interfaces.
       ],
       "ownedPaths": [
         "Sealean/Semantics/Extern.lean",
-        "Sealean/Contracts/Extern.lean"
+        "Sealean/Contracts/Extern.lean",
+        "Sealean/Semantics/Step.lean",
+        "Sealean/Semantics/Run.lean",
+        "Sealean/Core/Stmt.lean",
+        "Sealean/Core/Expr.lean"
       ],
       "profile": "Standard",
       "workflow": "build-first",
