@@ -690,6 +690,11 @@ revision and are recorded here for their interfaces.
       "interface": "CALL",
       "commit": "5493f96",
       "reason": "calls, fields and arrays landed"
+    },
+    {
+      "interface": "EXTERN",
+      "commit": "47a28b5",
+      "reason": "extern kernel contracts landed"
     }
   ]
 }
