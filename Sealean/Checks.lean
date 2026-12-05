@@ -119,5 +119,6 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms allocFree_run
 #print axioms Examples.literal_totalCorrect
 #print axioms Examples.emitRecord_totalCorrect
+#print axioms Examples.scanString_totalCorrect
 
 end Sealean.Checks

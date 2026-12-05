@@ -18,7 +18,8 @@ emits C in. Concretely:
 
 `docs/c-semantics.md` states the model, what is borrowed, what differs, and how
 to write a contract. The modules under `Sealean/Examples/` are worked,
-kernel-checked contracts: `StoreByte`, `Skip`, `Whitespace`, `Number`, `Literal` and `Emit`.
+kernel-checked contracts: `StoreByte`, `Skip`, `Whitespace`, `Number`,
+`Literal`, `String` and `Emit`.
 
 ## Build
 
@@ -56,6 +57,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Examples/Number.lean` | unsigned-decimal scanner with maximality and overflow refusal |
 | `Sealean/Examples/Literal.lean` | exact `null`/`true`/`false` scanner |
 | `Sealean/Examples/Emit.lean` | packed 64-bit record store and decoder |
+| `Sealean/Examples/String.lean` | quoted-string scanner with escapes and strict UTF-8 |
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
 | `docs/c-semantics.md` | the normative description of the model |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
