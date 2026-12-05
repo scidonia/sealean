@@ -24,6 +24,7 @@ import Sealean.Examples.StoreByte
 import Sealean.Examples.Skip
 import Sealean.Examples.Whitespace
 import Sealean.Examples.Number
+import Sealean.Examples.Literal
 import Sealean.Json.Contract
 
 namespace Sealean

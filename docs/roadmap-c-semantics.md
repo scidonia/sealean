@@ -17,8 +17,9 @@ scope; item 7 records what a future scope decision would need to add.
   assertions, pre/post contracts, `SatisfiesTotal`, `SatisfiesPartial`,
   `FaultFree`, `Verified`.
 - **S0 — worked contracts.** `Examples/StoreByte.lean`, `Skip.lean`,
-  `Whitespace.lean` and `Number.lean`: kernel-checked contracts with store/load,
-  straight-line, loop-invariant and digit-run proofs; axiom reports clean.
+  `Whitespace.lean`, `Number.lean` and `Literal.lean`: kernel-checked contracts
+  with store/load, straight-line, loop-invariant, digit-run and literal proofs;
+  axiom reports clean.
 - **S0 — checks.** `Sealean/Checks.lean` and `tests/checks/axioms.sh` pin the
   executable arithmetic, encoding and fault facts and the allowed axiom set.
 - **M4 — extern kernel contracts.** `Semantics/Extern.lean` and
