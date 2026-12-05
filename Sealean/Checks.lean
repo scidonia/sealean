@@ -82,5 +82,9 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Contracts.Footprint.range_closed
 #print axioms Contracts.Assertion.star_comm
 #print axioms Examples.storeByte_totalCorrect
+#print axioms Json.correct_of_agrees
+#print axioms Json.complete_of_agrees
+#print axioms Json.specCorrect_of_agrees
+#print axioms Json.toyReference_correct
 
 end Sealean.Checks

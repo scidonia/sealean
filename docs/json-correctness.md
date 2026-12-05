@@ -123,4 +123,5 @@ artifact; it does not certify it.
 | C walk implements the model | **open** |
 | C compliance with the ABI contract | **open** |
 
-The benchmark result is in `experiments/json-bench/README.md`.
+The benchmark result is in `experiments/json-bench/README.md`; the complete
+specification and its instantiation are in `docs/json-spec.md`.
