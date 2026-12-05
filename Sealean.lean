@@ -16,6 +16,7 @@ import Sealean.Semantics.Step
 import Sealean.Semantics.Run
 import Sealean.Semantics.Call
 import Sealean.Semantics.Extern
+import Sealean.Semantics.Alloc
 import Sealean.Contracts.Footprint
 import Sealean.Contracts.Assertion
 import Sealean.Contracts.Contract

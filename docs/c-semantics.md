@@ -121,6 +121,13 @@ Memory (`Core/Mem.lean`) is CompCert's block model without physical addresses.
 - `Mem.alloc m size` returns `(m', b)` with a fresh `b = m.next`, an allocation
   of `size` undefined, writable bytes. Identities are never reused.
   `Mem.free` removes a block.
+  Allocation and release are also extern kernels (`Sealean/Semantics/Alloc.lean`):
+  `alloc(size)` requires `Mem.nextFresh` (the next identity is not null and no
+  live block occupies it) and returns the base pointer of a fresh block with
+  exactly `size` undefined, writable bytes and no cell at or beyond the size;
+  `free(p)` requires a base pointer to a live block and releases it. Each
+  kernel's pre/post and `Kernel.Satisfies` proof is the boundary through which
+  a program allocates.
 - `Mem.load m c b o` and `Mem.store m c b o v` are partial. They fault on a
   dead block, an out-of-bounds range, a misaligned access, an uninitialized
   byte on load, or a non-writable byte on store. A successful load returns a
@@ -228,6 +235,9 @@ if the kernel faults. The kernel descriptor is a named summary, not an
 instruction model: `Kernel.pre`, `Kernel.post` and `Kernel.exec` are the
 contract, and `Sealean/Contracts/Extern.lean` contains one verified kernel and a
 two-call composition proved total correct.
+Allocation and release are two such kernels (`Sealean/Semantics/Alloc.lean`);
+an allocation or release is an extern statement over their `VerifiedKernel`
+values, so no allocation statement form is added to the syntax.
 
 The relation is syntax-directed: for a state whose statement is `s`, only the
 rules for `s` apply, and the premises are equalities of the computable
@@ -382,6 +392,8 @@ semantics it borrows is the same one a compiler would target.
    sound against `Step`; the generic `while` rule is available.
 3. Add a global environment and recursion, and compose contracts across calls;
    the call rule and its frame continuation are in place.
+   Allocation and release are extern kernels with freshness, extent and release
+   contracts (section 4); allocation is total, with no out-of-memory outcome.
 4. Compute a struct layout function and derive field offsets from it; field
    lvalues and element addressing are in place.
 5. Build the C front end: a parser and elaborator for the admitted surface,

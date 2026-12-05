@@ -45,6 +45,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Semantics/Eval.lean` | expression and lvalue evaluation |
 | `Sealean/Semantics/Step.lean` | small-step statement semantics and outcomes |
 | `Sealean/Semantics/Extern.lean` | verified external kernel fixtures and the extern step contract |
+| `Sealean/Semantics/Alloc.lean` | allocation and release kernels with freshness, extent and release |
 | `Sealean/Contracts/Footprint.lean` | finite byte footprints and separation |
 | `Sealean/Contracts/Assertion.lean` | byte-range, points-to, initialization and permission assertions |
 | `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |

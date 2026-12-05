@@ -26,6 +26,9 @@ scope; item 7 records what a future scope decision would need to add.
   `Contracts/Extern.lean`: an `extern` statement runs a verified kernel's
   pre/post-governed transition; one verified fixture kernel and a two-call
   composition are proved total correct.
+- **M3 — allocation contract.** `Semantics/Alloc.lean`: `alloc` and `free` are
+  extern kernels with freshness, extent and release contracts; a program
+  allocates through the kernel boundary without a new statement.
 
 ## Next
 
