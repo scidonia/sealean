@@ -1,0 +1,65 @@
+# Roadmap
+
+The scope is a C semantics and the contract language over it. The compiler,
+lowering, target correspondence and machine-code claims are explicitly out of
+scope; item 7 records what a future scope decision would need to add.
+
+## Landed
+
+- **S0 — semantic core.** `Core/{Basic,Ty,Val,Mem,Expr,Stmt}.lean`:
+  canonical C values, chunked byte memory with pointer fragments and
+  permissions, `load`/`store`/`alloc`/`free`, typed expressions and statements.
+- **S0 — operational semantics.** `Semantics/{Eval,Step}.lean`: pure expression
+  and lvalue evaluation, continuation-based statement steps, `Outcome` and
+  `HaltsTo`, named faults.
+- **S0 — contract surface.** `Contracts/{Footprint,Assertion,Contract}.lean`:
+  byte footprints and separation, points-to/initialized/writable/bytes
+  assertions, pre/post contracts, `SatisfiesTotal`, `SatisfiesPartial`,
+  `FaultFree`, `Verified`.
+- **S0 — worked contract.** `Examples/StoreByte.lean`: a kernel-checked
+  `void store_byte(uint8_t *p) { *p = 42; }` contract with a store/load and
+  frame proof; axiom report clean.
+- **S0 — checks.** `Sealean/Checks.lean` and `tests/checks/axioms.sh` pin the
+  executable arithmetic, encoding and fault facts and the allowed axiom set.
+
+## Next
+
+- **S1 — determinism and totality of `Step`.** Prove, by mutual induction over
+  `Resume`/`ResumeBreak`/`ResumeContinue`/`Step` (or a size measure over the
+  derivation), that a state has at most one outcome and that every state has a
+  step. Then `SatisfiesTotal` and `FaultFree` compose into `Verified` without a
+  separate obligation, and `HaltsTo` can have a uniqueness theorem.
+- **S2 — statement proof rules.** Assignment, sequence, conditional, and a
+  `while` rule with an invariant and a decreasing variant, each sound against
+  `Step`. Use the rule for a compaction kernel over `uint8_t *` and
+  `size_t`, with the invariant and variant written where the loop is.
+- **S3 — calls and globals.** A global environment, function call and return
+  continuations, and contract composition across a call. The callee's contract
+  is the caller's only access to its effects.
+- **S4 — structs and arrays.** Field offsets from a front-end layout, array
+  indexing over the computed element type, and the corresponding points-to
+  assertions. The abstract memory already supports the byte ranges; the missing
+  part is the layout term and its typing.
+- **S5 — C front end.** Parse and elaborate the admitted C surface into the
+  core term, carrying source spans, and attach adjacent Lean contract
+  declarations to the function they name. A fixture comparison against a C
+  compiler is admissible only for inputs whose modelled execution is defined,
+  and is a compatibility check of the admitted surface, not a compiler proof.
+- **S6 — frame and access confinement.** A postcondition that states exactly
+  the written footprint, plus a trace or effect projection proving no
+  out-of-footprint read or write. The `agreesOutside` predicate is the starting
+  vocabulary; the rule and the projection are the work.
+- **S7 — optional correspondence.** If a compiler claim is ever wanted, add
+  translation validation to CompCert's Clight — the core term is already shaped
+  for it — rather than a new lowering. This is a scope decision that would add
+  a target semantics and a simulation relation; it is not implied by S0–S6.
+
+## Known limits of the current state
+
+- Contracts are stated over core `Func` values, not C text (S5).
+- No function calls, globals, struct fields, floats, `switch`/`goto`, or
+  integer/pointer casts.
+- `Step` determinism and totality are unproved (S1), so `FaultFree` is a
+  separate conjunct.
+- No loop rule (S2), so loop contracts can be stated but not proved by rule.
+- No correspondence to a C compiler or machine code (S7).

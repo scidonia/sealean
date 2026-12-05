@@ -1,0 +1,34 @@
+# Repository instructions
+
+Pins: Lean `4.35.0` (`lean-toolchain`). There are no Lake dependencies and no
+nix dev shell; `lake build` is the whole build.
+
+## Build and checks
+
+- Build: `lake build`. With an elan install, invoke `~/.elan/bin/lake` or put
+  `~/.elan/bin` on `PATH` so `lean-toolchain` selects 4.35.0.
+- Axiom and executable checks: `bash tests/checks/axioms.sh`. It re-elaborates
+  `Sealean/Checks.lean`, runs the `#guard` facts, and requires every
+  `#print axioms` report to name only the allowed set. `LAKE=/path/to/lake` may
+  be set when the pinned `lake` is not on `PATH`.
+
+## Allowed axioms
+
+Every theorem may depend only on `propext`, `Classical.choice` and `Quot.sound`.
+`sorryAx` is not allowed. Any further axiom must be recorded here before it is
+used, and every theorem that a contract rests on gets `#print axioms` evidence
+in `Sealean/Checks.lean`.
+
+## Checks as contracts
+
+`Sealean/Checks.lean`, `Sealean/Examples/StoreByte.lean` and
+`tests/checks/axioms.sh` are contracts: an implementation does not edit a check
+to make it pass. A change to the semantics updates the prose in
+`docs/c-semantics.md` and the consumer together, with the prose normative.
+
+## Scope
+
+This repository models C semantics and the contract language over it. It does
+not generate code, lower to LLVM, or claim correspondence to a C compiler or a
+machine. A change that adds a compiler/lowering claim does not belong here
+without an explicit scope decision recorded in `ROADMAP.md`.

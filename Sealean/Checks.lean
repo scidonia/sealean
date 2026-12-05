@@ -1,0 +1,86 @@
+/-
+Executable checks of the value, chunk and memory semantics, plus the axiom
+report for the contract layer. `lake build` compiles this module; the recorded
+axiom report is read from that build.
+
+The `#guard`s are decidable facts about closed terms: they pin the arithmetic,
+conversion, encoding and fault behaviour the prose in `docs/c-semantics.md`
+describes. They are not a proof of the semantics; the kernel-checked theorems
+in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
+-/
+
+import Sealean
+
+namespace Sealean.Checks
+
+open Sealean
+open Sealean.Contracts
+
+/-- Observers over `Except` results, since the core library does not give
+`Except` a `BEq`/`DecidableEq` instance. -/
+def okIs (r : Except Fault Val) (v : Val) : Bool :=
+  match r with
+  | .ok w => w == v
+  | .error _ => false
+
+def errIs (r : Except Fault Val) (f : Fault) : Bool :=
+  match r with
+  | .ok _ => false
+  | .error g => g == f
+
+def okBool (r : Except Fault Bool) (b : Bool) : Bool :=
+  match r with
+  | .ok w => w == b
+  | .error _ => false
+
+/-! ## Arithmetic -/
+
+#guard Val.normalize 8 300 == 44
+#guard Val.signedValue 8 255 == -1
+#guard okIs (Val.arith .u8 .add (.int 250) (.int 10)) (.int 4)
+#guard errIs (Val.arith .i8 .add (.int 127) (.int 1)) .signedOverflow
+#guard errIs (Val.arith .i8 .sub (.int (-128)) (.int 1)) .signedOverflow
+#guard errIs (Val.arith .u8 .div (.int 1) (.int 0)) .divisionByZero
+#guard errIs (Val.arith .u8 .shl (.int 1) (.int 8)) .invalidShift
+#guard okIs (Val.compare .u8 .lt (.int 3) (.int 4)) (.int 1)
+#guard okIs (Val.compare .i8 .lt (.int 255) (.int 0)) (.int 1)
+#guard okIs (Val.cast .i8 .u8 (.int 255)) (.int 255)
+
+/-! ## Chunks, encoding and decoding -/
+
+#guard Chunk.size .u32 == 4
+#guard Chunk.align .u64 == 8
+#guard Chunk.decode .u8 [MemVal.byte 42] == .int 42
+#guard Chunk.decode .i8 [MemVal.byte 255] == .int (-1)
+#guard Chunk.decode .ptr
+  ((List.range 8).map (fun i => MemVal.frag (.ptr 3 5) 8 i)) == .ptr 3 5
+#guard Chunk.decode .ptr [MemVal.byte 1] == .undef
+
+/-! ## Memory -/
+
+#guard (Mem.alloc Mem.empty 4).2 == 1
+#guard ((Mem.alloc Mem.empty 4).1.block? 1).isSome
+#guard (Mem.load Mem.empty .u8 1 0).isOk == false
+#guard (Mem.store Mem.empty .u8 1 0 (.int 1)).isOk == false
+
+/-! ## Expression evaluation -/
+
+def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
+
+#guard okIs (evalExpr checkEnv Mem.empty
+    (.arith .add (.var "x" .u32) (.const (.int 1) .u32) .u32)) (.int 8)
+#guard errIs (evalExpr checkEnv Mem.empty (.var "missing" .u32)) .unboundVariable
+#guard okBool (evalCond checkEnv Mem.empty (.cmp .lt (.var "x" .u32) (.const (.int 9) .u32)))
+    true
+
+/-! ## Axiom report -/
+
+#print axioms Mem.store_eq_stored
+#print axioms Mem.stored_load
+#print axioms Mem.stored_cell_other
+#print axioms Mem.stored_cell_same_out
+#print axioms Contracts.Footprint.range_closed
+#print axioms Contracts.Assertion.star_comm
+#print axioms Examples.storeByte_totalCorrect
+
+end Sealean.Checks

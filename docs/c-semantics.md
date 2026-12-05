@@ -1,0 +1,363 @@
+# C semantics and contracts
+
+## 1. Scope and status
+
+This document is the normative description of the C subset Sealean models and
+of the contract language stated over it. It is not a compiler description and
+it makes no claim about generated code, LLVM, a C compiler, or machine
+instructions. The deliverable is the semantic surface a C contract is written
+against: a value and memory model, an operational semantics for statements, a
+fault vocabulary, and pre/post predicates with a satisfaction relation.
+
+The model is Lean, with no dependencies. `Sealean/Checks.lean` pins the
+executable facts and the axiom reports; `Sealean/Examples/StoreByte.lean` is a
+worked, kernel-checked contract. Where this document and a Lean definition
+differ, the Lean definition is the implementable form and this document is the
+intent; a disagreement is resolved by amending both in one change.
+
+The model is a subset of C11 as a C programmer would read it, with the semantic
+centre taken from CompCert's Clight. It is not ISO C: the differences are
+listed in section 8, and every one of them narrows the modelled language or
+replaces an indeterminate result with a named fault.
+
+## 2. What is borrowed, and from where
+
+[CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
+compiles Rocq programs to C and proves that the generated C returns a memory
+layout of the source value, unless the garbage collector aborts. Its C target is
+**Clight**, the C-like intermediate language of
+[CompCert](https://compcert.org/), whose memory model is CompCert's.
+
+We need the meaning of that C, not the compiler theorem. The relevant layer is
+therefore CompCert's `cfrontend/Clight.v`, `common/Values.v`,
+`common/Memdata.v` and `common/Memory.v`, not CertiRocq's pass pipeline. The
+CertiRocq statement is still useful as a shape: it says a source value is
+represented in memory by a `layout` relation, and it permits an abort only for
+resource exhaustion. Sealean keeps the C-side half of that idea (values are
+canonical words and pointers; memory representation is explicit) and drops the
+source-language half, because there is no source language to compile.
+
+| Concept | CompCert origin | Sealean module |
+| --- | --- | --- |
+| Values | `Values.val`: `Vundef`, `Vint`, `Vlong`, `Vptr` | `Core/Val.lean` |
+| Memory cells | `Memdata.memval`: `Undef`, `Byte`, `Fragment` | `Core/Mem.lean` (`MemVal`) |
+| Encoding/decoding | `Memdata.encode_val`, `decode_val` | `Core/Mem.lean` (`Chunk.encode`, `Chunk.decode`) |
+| Blocks and heaps | `Memory.mem`: contents, access, `nextblock` | `Core/Mem.lean` (`Alloc`, `Mem`) |
+| Load/store | `Mem.load`, `Mem.store`, `valid_access` | `Core/Mem.lean` (`Mem.load`, `Mem.store`) |
+| Allocation | `Mem.alloc`, `Mem.free` | `Core/Mem.lean` (`Mem.alloc`, `Mem.free`) |
+| Pure expressions | Clight `expr`, `eval_expr` | `Core/Expr.lean`, `Semantics/Eval.lean` |
+| Effects in statements | Clight `statement`, `state`, continuations | `Core/Stmt.lean`, `Semantics/Step.lean` |
+| Local environment | Clight `temp_env` / `fn_vars` | `Core/Val.lean` (`Env`) |
+
+The parts of CertiRocq we deliberately do not take are its ANF and λ_ANF
+pipeline, closure conversion, garbage collector, and the end-to-end
+compiler-correctness theorem. They answer "does the generated code compute the
+source program"; this repository asks "what does a C statement do, and what may
+a contract promise about it".
+
+## 3. Values and types
+
+Types (`Core/Ty.lean`) are `void`, `bool`, the fixed-width unsigned and signed
+integers `u8`…`u64` and `i8`…`i64`, pointers, arrays of known length, and a
+`struct` carrying the size and alignment a front end computed. There are no
+floats, no variable-length arrays, and no struct field access yet.
+
+A value (`Core/Val.lean`) is one of:
+
+```lean
+inductive Val where
+  | undef
+  | int (v : Int)
+  | ptr (b : Block) (o : Offset)
+```
+
+`Val.int` is canonical: `0 ≤ v < 2^width`, with the width taken from the C type
+of the expression. Signedness is a property of the type, not the value, exactly
+as the two's-complement representation separates the word from its
+interpretation. `ptr b o` is a block identity and a byte offset; a null pointer
+is `ptr 0 0`, and block `0` is never allocated. This replaces CompCert's
+`Vint`/`Vlong` split with one constructor plus a width, and drops the float
+constructors.
+
+`Val.undef` is not the same as uninitialized memory. It is produced when bytes
+are read as a type they were not stored as (a pointer read from bytes, an
+integer read from pointer fragments). CompCert represents the same situation
+with `Vundef`. Any operation that needs a concrete value rejects `undef` with
+`Fault.undefinedValue`; a byte load of uninitialized memory is a separate,
+earlier fault (section 4).
+
+Arithmetic is performed at the expression's C type:
+
+- unsigned `+`, `-`, `*`, `<<` wrap modulo `2^width`;
+- signed `+`, `-`, `*`, `<<` fault when the mathematical result is outside the
+  signed range (`Fault.signedOverflow`);
+- `/` and `%` fault on a zero divisor, and signed `min / -1` faults;
+- a shift count outside `[0, width)` faults;
+- `&`, `|`, `^`, `~` act on the canonical word;
+- comparisons produce `0` or `1`; signed ordering interprets the word as
+  signed, unsigned ordering does not.
+
+This is narrower than CompCert's total `Val` operations, which wrap and let a
+later source-level argument establish that the wrap is observable only for
+undefined programs. A contract-oriented model can be stricter: the fault is
+where the obligation is, and a contract that needs a signed operation promises
+its range.
+
+## 4. Memory
+
+Memory (`Core/Mem.lean`) is CompCert's block model without physical addresses.
+
+- `Block` is an allocation identity; `Alloc` has an extent, a per-byte cell,
+  and a per-byte write permission.
+- A cell (`MemVal`) is `undef`, a concrete `byte`, or a `frag v q i`: the
+  `i`-th byte of the `q`-byte representation of `v`. Only a complete, matching
+  fragment sequence decodes back to the pointer.
+- `Chunk` is the access width and interpretation: `i8`…`u64` and `ptr`.
+  `Chunk.encode` and `Chunk.decode` are `Memdata.encode_val`/`decode_val`
+  restricted to these chunks. Integers are little-endian bytes; pointers are
+  fragments in the pointer chunk.
+- `Mem.alloc m size` returns `(m', b)` with a fresh `b = m.next`, an allocation
+  of `size` undefined, writable bytes. Identities are never reused.
+  `Mem.free` removes a block.
+- `Mem.load m c b o` and `Mem.store m c b o v` are partial. They fault on a
+  dead block, an out-of-bounds range, a misaligned access, an uninitialized
+  byte on load, or a non-writable byte on store. A successful load returns a
+  concrete value; a store updates exactly `c.size` cells and leaves the rest of
+  the heap unchanged.
+- Pointer addition is `Mem.ptrAdd m p k`: same block, nonnegative result, at
+  most one past the end. One-past is a valid pointer value and is not
+  dereferenceable. Null arithmetic faults.
+
+Alignment is a property of the offset inside the block (`o % c.align = 0`), not
+of a physical address, because blocks are abstract. That is enough for
+`uint8_t *` kernels and for contracts that quantify over block/offset pairs; a
+concrete ABI belongs to a later correspondence item, not to the semantics.
+
+The fault vocabulary is the observable "this C program is undefined here" set:
+
+| Fault | Cause | C reading |
+| --- | --- | --- |
+| `undefinedValue` | an operation needed a concrete value; the operand was `undef` | indeterminate value used |
+| `invalidPointer` | the block is not live (never allocated, or freed) | dangling or null dereference |
+| `outOfBounds` | the range or pointer arithmetic left the allocation | out-of-bounds access |
+| `misaligned` | the offset does not meet the chunk's alignment | unaligned typed access |
+| `uninitializedRead` | a load reached a byte that was never initialized | read of indeterminate storage |
+| `readOnly` | a store reached a non-writable byte | write to a read-only object |
+| `divisionByZero` | `/` or `%` by zero | division by zero |
+| `signedOverflow` | signed arithmetic left the range | signed overflow |
+| `invalidShift` | shift count outside `[0, width)` | invalid shift |
+| `invalidCast` | integer/pointer punning, which the model excludes | implementation-defined conversion |
+| `unboundVariable` | a local was read before binding | ill-formed core, not source C |
+| `fellOffEnd` | the body ended without a return | missing return |
+| `breakOutsideLoop` | `break` with no enclosing loop | constraint violation |
+| `continueOutsideLoop` | `continue` with no enclosing loop | constraint violation |
+| `addressOfLocal` | `&x` on a register-local | model restriction (section 8) |
+| `badChunk` | the type has no scalar chunk | model-internal, not source C |
+
+## 5. Expressions
+
+Expressions (`Core/Expr.lean`, `Semantics/Eval.lean`) are pure and left to
+right, as in Clight. `evalExpr env m e` returns `Except Fault Val`:
+
+- a literal is its value; a local is its binding, or `unboundVariable`;
+- `*p` evaluates `p`, then loads the expression's type from the pointer;
+- `&lv` evaluates the lvalue's address (locals have none);
+- `a[i]` is `*(a + i)`, with the index interpreted at its own C type;
+- unary, binary, comparison and cast nodes evaluate their operands in order and
+  call the value operations;
+- `&&` and `||` short-circuit and yield `0`/`1`;
+- `sizeof` and `alignof` yield the layout facts of the type.
+
+```mermaid
+flowchart TD
+  E[Expr] -->|evalExpr| V[Val]
+  V -->|arith / compare / cast| V
+  M[Mem] -->|load| E
+  S[Stmt] -->|Step| O[Outcome]
+  O -->|step| S
+  O -->|ret| R[return value and heap]
+  O -->|fault| F[named fault]
+  C[Contract pre / post] --> H[HaltsTo]
+  S --> H
+```
+
+## 6. Statements
+
+Locals are registers (`Env = VarName → Option Val`), the Clight `temp_env`
+discipline: they have values but no address. Objects whose address is taken
+must be caller-provided heap objects behind a pointer; `&x` on a local faults.
+This keeps a first-order model where a store through a pointer cannot silently
+overwrite a loop counter, and it makes the frame a heap frame. It is a real
+restriction on the admitted C, recorded in section 8.
+
+A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
+(the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
+enclosing loop), or `block k` (leave a nested scope). The statement semantics is
+a syntax-directed small-step relation `Step : State → Outcome → Prop` with three
+outcomes: the next state, a scalar return with its heap, or a fault. `break` and
+`continue` unwind to the nearest `loop` continuation; a `while` re-tests its
+condition when the body resumes and when `continue` is taken.
+
+The relation is syntax-directed: for a state whose statement is `s`, only the
+rules for `s` apply, and the premises are equalities of the computable
+evaluation functions. It is intended to be deterministic (section 10 records
+the proof obligation this leaves open); the contract layer therefore states
+fault-freedom separately rather than inferring it from a returning run.
+
+## 7. Contracts
+
+A contract (`Contracts/Contract.lean`) is a precondition on the argument list
+and initial heap, and a postcondition on those plus the returned value and
+final heap:
+
+```lean
+structure Contract where
+  pre  : List Val → Mem → Prop
+  post : List Val → Mem → Val → Mem → Prop
+```
+
+`initState f args m` binds the parameters, puts the body in the context `stop`,
+and starts from `m`. `HaltsTo s o` is the finite-run relation:
+
+- `HaltsTo.ret` from a state whose one step returns;
+- `HaltsTo.fault` from a state whose one step faults;
+- `HaltsTo.step` from a state that takes a step and then halts.
+
+There is no constructor for divergence: a diverging run simply has no
+`HaltsTo` outcome. The satisfaction predicates are:
+
+```lean
+def SatisfiesPartial (f) (c) : Prop :=
+  ∀ args m, c.pre args m →
+    ∀ v m', HaltsTo (initState f args m) (.ret v m') → c.post args m v m'
+
+def SatisfiesTotal (f) (c) : Prop :=
+  ∀ args m, c.pre args m →
+    ∃ v m', HaltsTo (initState f args m) (.ret v m') ∧ c.post args m v m'
+
+def FaultFree (f) (c) : Prop :=
+  ∀ args m, c.pre args m → ∀ fl, ¬ HaltsTo (initState f args m) (.fault fl)
+
+def Verified (f) (c) : Prop := SatisfiesTotal f c ∧ FaultFree f c
+```
+
+This is the same shape as the total-correctness predicate used for the Zig
+surface: an existential finite execution to a return plus its postcondition.
+`FaultFree` is separate until `Step`'s determinism is proved; once it is, a
+returning run and a faulting run cannot both exist for one call, and a `Verified`
+obligation can be discharged by the returning run alone.
+
+Assertions (`Contracts/Assertion.lean`) are predicates on the heap, each with a
+finite footprint (`Contracts/Footprint.lean`):
+
+| Assertion | Meaning | Footprint |
+| --- | --- | --- |
+| `allocated b` | block `b` is live | empty |
+| `initialized b o len` | every byte of the range holds a defined cell | `range b o len` |
+| `writable b o len` | every byte of the range is writable | `range b o len` |
+| `bytes b o bs` | the range holds exactly these bytes | `range b o bs.length` |
+| `pointsTo b o c v` | `load c b o = ok v` | `range b o c.size` |
+| `pure φ` | a pure fact | empty |
+| `star P Q` | both hold and their footprints are disjoint | union |
+
+`Contracts.agreesOutside m m' fp` says `m` and `m'` agree on every byte outside
+`fp`; it is the frame a postcondition uses. The footprints are sets of
+`(block, offset)` locations, so separation is byte-exact and does not depend on
+the C type of the object.
+
+A worked contract:
+
+```lean
+def storeByteFunc : Func where
+  name := "store_byte"
+  params := [{ name := "p", ty := .ptr .u8 }]
+  ret := .void
+  body := .seq (.assign (.deref (.var "p" (.ptr .u8)) .u8) (.const (.int 42) .u8))
+               (.ret none)
+
+def storeBytePre (args) (m) : Prop :=
+  ∃ b o, args = [.ptr b o] ∧ m.inBounds b o 1 = true ∧ m.writable b o 1 = true
+
+def storeBytePost (args) (m) (v) (m') : Prop :=
+  ∃ b o, args = [.ptr b o] ∧ v = .undef ∧
+    m'.load .u8 b o = .ok (.int 42) ∧
+    (∀ b' j, b' ≠ b → m'.cell? b' j = m.cell? b' j) ∧
+    (∀ j, ¬ (o ≤ j ∧ j < o + 1) → m'.cell? b j = m.cell? b j)
+```
+
+`storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract`
+constructs the run `seq → assign → skip → ret` from `Step`, using
+`Mem.store_eq_stored`, `Mem.stored_load`, and the two frame lemmas. Its axiom
+report is `[propext, Classical.choice, Quot.sound]`.
+
+What is not yet available is the loop rule: an invariant that holds at the loop
+head, a variant that decreases, and a soundness proof against `Step`. Until it
+exists, a loop contract can be stated but not proved by rule; section 10 records
+the order in which that is added.
+
+## 8. Deliberate differences from CompCert and C
+
+| Aspect | CompCert / C | Sealean |
+| --- | --- | --- |
+| Integer values | `Vint` (32-bit) and `Vlong` (64-bit) constructors | one canonical `Val.int` plus the C type's width |
+| Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
+| Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
+| Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
+| Pointer ordering | CompCert defines an ordering of pointer values | `eq`/`ne` only; ordering faults |
+| Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
+| Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
+| Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
+| Calls and globals | Clight functions, global environment | not modelled yet |
+| Structs, arrays | fields and array types | `array` size; `struct` size/alignment only, no field access |
+| Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
+| Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
+| Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
+| Code generation | Clight to assembly via CompCert | no code generation; the model ends at `Outcome` |
+
+The last row is the scope decision this repository makes. A verified compiler
+would need a lowering relation and a target semantics; a contract surface needs
+the source semantics and a proof calculus. Sealean is the second, and the C
+semantics it borrows is the same one a compiler would target.
+
+## 9. Limits and trust
+
+- There is no C front end yet. A contract is stated over a core `Func` term
+  built in Lean, not over C text; the parser and elaborator that produce that
+  term, with source spans, are a separate item. Until they exist, the mapping
+  from a C file to the modelled function is by hand.
+- Nothing here claims that a C compiler compiles the modelled function to the
+  behaviour of the model. That is a correspondence theorem, not part of this
+  deliverable.
+- `Step`'s determinism and totality are not yet proved. `FaultFree` is therefore
+  a separate contract component rather than a consequence of `SatisfiesTotal`.
+- There is no call rule, no global environment, no struct field layout, no
+  loop rule, and no separation-logic frame rule beyond the assertion footprints
+  and `agreesOutside`.
+- The model deliberately rejects forms rather than approximating them. An
+  admitted program that uses a rejected form is a modelling gap to add with a
+  test and an update to this document, not something to widen silently.
+
+## 10. Open items
+
+1. Prove `Step` deterministic (mutual induction over `Resume`, `ResumeBreak`,
+   `ResumeContinue`, `Step`) and total (every state has a step), then derive
+   `SatisfiesTotal → FaultFree` and simplify `Verified`.
+2. Prove the statement rules: assignment, sequence, conditional, and a `while`
+   rule with an invariant and a decreasing variant, sound against `Step`; use
+   them for a loop kernel.
+3. Add function calls and a global environment, with contract composition.
+4. Add struct fields and array indexing over a computed layout.
+5. Build the C front end: a parser and elaborator for the admitted surface,
+   carrying source spans and attaching adjacent Lean contracts to functions.
+6. Add the frame/access-confinement rule: a postcondition that says exactly
+   which footprint was written, and a trace or effect projection that proves no
+   out-of-footprint access.
+7. If a compiler claim is ever wanted, add a translation-validation bridge to
+   CompCert's Clight rather than a new code generator. That is a separate
+   scope decision, not an extension of this document.
+
+## References
+
+- Zoë Paraskevopoulou, [The CertiRocq Verified Compiler](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/), 2026.
+- CertiRocq, [`theories/Codegen/pipeline_correctness_C.v`](https://github.com/CertiRocq/certirocq/blob/main/theories/Codegen/pipeline_correctness_C.v).
+- CompCert, [`cfrontend/Clight.v`](https://github.com/AbsInt/CompCert/blob/master/cfrontend/Clight.v), [`common/Values.v`](https://github.com/AbsInt/CompCert/blob/master/common/Values.v), [`common/Memdata.v`](https://github.com/AbsInt/CompCert/blob/master/common/Memdata.v), [`common/Memory.v`](https://github.com/AbsInt/CompCert/blob/master/common/Memory.v).

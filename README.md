@@ -1,0 +1,76 @@
+# Sealean
+
+A Lean model of a C subset's semantics, and the contract language stated over
+it. There is no compiler, no lowering and no target correspondence here: the
+deliverable is the semantic surface a C contract is written and proved against.
+
+The semantic core is taken from the C target of verified compilation — CompCert's
+Clight and memory model, which is what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
+emits C in. Concretely:
+
+- pointers are `(block, offset)` values, never machine addresses;
+- memory is a partial map from block identity to an allocation, with byte cells
+  that are a concrete byte, a fragment of a stored pointer, or undefined;
+- expressions are pure and evaluated left to right, as in Clight; all effects
+  are statements;
+- `load` and `store` are partial: bounds, alignment, initialization and write
+  permission are checks that fail with a named fault.
+
+`docs/c-semantics.md` states the model, what is borrowed, what differs, and how
+to write a contract. `Sealean/Examples/StoreByte.lean` is a worked,
+kernel-checked contract.
+
+## Build
+
+```bash
+lake build          # Lean 4.35.0 via lean-toolchain
+bash tests/checks/axioms.sh
+```
+
+`lake build` compiles the semantics, the executable checks in
+`Sealean/Checks.lean`, and the worked contract. The axiom check re-elaborates
+`Sealean/Checks.lean` and requires every `#print axioms` report to name only
+`propext`, `Classical.choice` and `Quot.sound`.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `Sealean/Core/Basic.lean` | blocks, offsets, the fault vocabulary |
+| `Sealean/Core/Ty.lean` | C types and layout facts |
+| `Sealean/Core/Val.lean` | values, arithmetic, comparisons, conversions, environments |
+| `Sealean/Core/Mem.lean` | memory cells, chunks, encoding/decoding, load/store/alloc/free |
+| `Sealean/Core/Expr.lean` | typed expressions and lvalues |
+| `Sealean/Core/Stmt.lean` | statements and functions |
+| `Sealean/Semantics/Eval.lean` | expression and lvalue evaluation |
+| `Sealean/Semantics/Step.lean` | small-step statement semantics and outcomes |
+| `Sealean/Contracts/Footprint.lean` | finite byte footprints and separation |
+| `Sealean/Contracts/Assertion.lean` | byte-range, points-to, initialization and permission assertions |
+| `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |
+| `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
+| `Sealean/Checks.lean` | executable semantic checks and the axiom report |
+| `docs/c-semantics.md` | the normative description of the model |
+
+## Example
+
+```lean
+def storeByteContract : Contract where
+  pre := storeBytePre
+  post := storeBytePost
+
+theorem storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract := …
+```
+
+The precondition names a live, writable byte; the postcondition says the byte
+loads back as `42`, every other block is unchanged, and the written block's
+other cells are unchanged. The proof constructs the finite run from `Step` and
+uses the kernel-checked load-after-store and frame lemmas in `Core/Mem.lean`.
+
+## Limits
+
+Contracts are stated over the core `Func` term, not yet over C text: the
+front-end that parses and elaborates a C subset is the next item. The model has
+no function calls, globals, struct fields, floats, `switch`/`goto`, or
+integer/pointer casts. Nothing here claims correspondence to a C compiler or to
+machine code. `ROADMAP.md` records these as explicit items rather than silent
+gaps.

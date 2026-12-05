@@ -1,0 +1,23 @@
+/-
+Root library of Sealean: a Lean model of a C subset's semantics and the
+contract language stated over it. There is no compiler, no lowering and no
+target correspondence in this library; the deliverable is the semantic surface
+against which C contracts are written and proved.
+-/
+
+import Sealean.Core.Basic
+import Sealean.Core.Ty
+import Sealean.Core.Val
+import Sealean.Core.Mem
+import Sealean.Core.Expr
+import Sealean.Core.Stmt
+import Sealean.Semantics.Eval
+import Sealean.Semantics.Step
+import Sealean.Contracts.Footprint
+import Sealean.Contracts.Assertion
+import Sealean.Contracts.Contract
+import Sealean.Examples.StoreByte
+
+namespace Sealean
+
+end Sealean

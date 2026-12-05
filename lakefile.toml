@@ -1,0 +1,7 @@
+name = "Sealean"
+version = "0.1.0"
+defaultTargets = ["Sealean"]
+
+[[lean_lib]]
+name = "Sealean"
+globs = ["Sealean", "Sealean.*"]
