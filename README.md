@@ -50,6 +50,8 @@ bash tests/checks/axioms.sh
 | `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
 | `docs/c-semantics.md` | the normative description of the model |
+| `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
+| `experiments/json-bench/` | the flat C producer against simdjson and yyjson, with raw results |
 
 ## Example
 

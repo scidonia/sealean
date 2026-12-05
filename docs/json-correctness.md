@@ -1,0 +1,117 @@
+# JSON correctness: what is proved, and what is not
+
+This page records the correctness target for the JSON producer benchmarked in
+`experiments/json-bench/`, the proof that exists in Lean-LLVM, and the gap that
+prevents a total-correctness claim about the C program at this revision. It is
+a status record, not a proof.
+
+## The target
+
+The reference semantics is Lean-LLVM's, not a new one:
+
+- `LeanLLVM/JSON/Spec.lean` defines the JSON value and `ValidDocument`, the
+  RFC 8259 relation between a byte string and a value.
+- `LeanLLVM/JSON/Parse.lean` defines `parseBytes`; `LeanLLVM/JSON/Correct.lean`
+  proves soundness and completeness, restated for every input at
+  `LeanLLVM/JSON/Public.lean`:
+  - success yields a tape over the same bytes whose decode is a value the
+    relation assigns to the input;
+  - a syntax refusal proves that no value does;
+  - a valid document within the input, depth and token limits parses to a tape
+    that decodes to it.
+- The native entry's contract is `parseBytesNative_sound` /
+  `parseBytesNative_complete` in `LeanLLVM/JSON/PublicNative.lean`, with the
+  packed-tape decoder in `LeanLLVM/JSON/ParseNative.lean`.
+
+A total-correctness theorem for the C producer therefore has the shape:
+**for every input, the C call either emits the reference's tape or returns the
+reference's refusal, within the declared limits.** Progress, no fault, and the
+record contents are all part of that claim.
+
+## What is proved
+
+- The reference parser is proved sound and complete against the grammar
+  (`Correct.lean`, `Public.lean`).
+- The stage-1 units have their own C/IR refinement proofs under
+  `LeanLLVM/JSON/Refinement/` (classification, entry, escape, UTF-8), including
+  the validate-only body check.
+- The walk model has a universal simulation theorem,
+  `LeanLLVM/JSON/Refinement/JsonTapeValueResumeUniversal.lean` `simFamily`:
+  every reference call at a reachable cursor has a walk counterpart, for every
+  byte list satisfying the stage facts (`ep = entryPositions bs`,
+  `xp = stagedEscapes bs`, `hi = anyHi bs`, `Utf8Chars bs`).
+- Lean-LLVM's recorded state at `649ec5b` reports `producerSound :
+  ProducerSound Limits.default`, which closes reference acceptance against walk
+  acceptance and record agreement at the default limits.
+
+## What is not proved
+
+The C program's own execution is not connected to that model at this revision.
+
+- The public native entry is assembled from premises. The recorded handoff
+  names `NativeABI` (packing), `FlatValidateBodyArtifact` (the emitted validator
+  against the pinned one), and `CompiledWalkImplementsModel` (the compiled walk
+  against the producer model). The third premise is algorithmic: a
+  semantics-preserving compiler can faithfully compile a walk that emits the
+  wrong token, so compilation correctness alone does not discharge it.
+- `ParseNative.lean` states the refusal replay is sound only under "the producer
+  accepts exactly the documents the reference accepts"; the module says no
+  theorem states that.
+- In this checkout (`1e41630`) `LeanLLVM/JSON/Refinement/NativeEntry.lean` is
+  absent, while the untracked
+  `JsonTapeValueResumeUniversal.lean` imports it. The model-side proof is
+  therefore prerequisite-blocked here: it cannot be elaborated without the
+  missing module. The recorded `649ec5b` result is the evidence that the model
+  proof existed; it is not re-established in this tree.
+
+## Why the proof is not in Sealean
+
+Sealean's admitted C subset is a scalar, first-order fragment: no function
+calls, no globals, no struct fields, no arrays of unknown layout, no SIMD
+intrinsics, no allocation, no integer/pointer casts. The producer uses all of
+them:
+
+- `s1_block.c`, `entry.c`, `escape.c` and `utf8.c` are AVX2/PCLMUL kernels;
+- `tape_flat.c` stages the document with `malloc`, builds entry, escape and
+  position arrays, and dispatches between a policy-free and a policy walk;
+- `tape_flat_walk.c` is a multi-function state machine over packed structures;
+- the producer's contract is stated over the Lean adapter's ABI, not over a
+  scalar return.
+
+A white-box proof would first need calls, structs, allocation, packed
+load/store, 64-bit vector operations and the intrinsic semantics. That is a
+larger surface than the semantics currently admits.
+
+## Routes to total correctness
+
+1. **Extend Sealean to the producer's subset and prove the walk.** Add calls,
+   globals, structs/field offsets, allocation, packed loads and the vector
+   operations the benchmark selects, then prove the flat walk against the tape
+   contract. The performance artifact and the proof would then share one source.
+   This is the largest route.
+2. **Use Lean-LLVM's LLVM semantics for the compiled body.** Prove the emitted
+   body refines the walk model (`CompiledWalkImplementsModel`) and keep the
+   model-side `simFamily` proof. Sealean contributes the C-level ABI contract:
+   the call's arguments, allocation and the returned object's layout. This is
+   the route aimed at the existing artifact, and it keeps the proof where the
+   stage units already are.
+3. **Prove a smaller admitted C producer.** Write a scalar validator in the
+   admitted subset, prove it against the reference relation, and benchmark it.
+   It will not be competitive with the SIMD producer, so it answers a different
+   question than the benchmark.
+
+No route is claimed complete here. `experiments/json-bench/` measures the
+artifact; it does not certify it.
+
+## Evidence map
+
+| Claim | Evidence |
+| --- | --- |
+| Reference parser sound and complete | `LeanLLVM/JSON/Correct.lean`, `Public.lean` |
+| Stage-1 unit refinements | `LeanLLVM/JSON/Refinement/Json*Steps.lean`, `Json*IR.lean` |
+| Walk simulates the reference at the stage facts | `JsonTapeValueResumeUniversal.lean` `simFamily` |
+| Producer model sound at defaults | recorded `ProducerSound Limits.default` at `649ec5b`; not buildable in this checkout |
+| C walk implements the model | **open** |
+| C compliance with the ABI contract | **open** |
+
+The benchmark result is in `experiments/json-bench/README.md`.
