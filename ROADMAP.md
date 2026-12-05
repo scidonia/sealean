@@ -695,6 +695,11 @@ revision and are recorded here for their interfaces.
       "interface": "EXTERN",
       "commit": "47a28b5",
       "reason": "extern kernel contracts landed"
+    },
+    {
+      "interface": "EMIT",
+      "commit": "7408d60",
+      "reason": "record emission landed"
     }
   ]
 }
