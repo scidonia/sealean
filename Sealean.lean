@@ -20,6 +20,7 @@ import Sealean.Contracts.Assertion
 import Sealean.Contracts.Contract
 import Sealean.Examples.StoreByte
 import Sealean.Examples.Skip
+import Sealean.Examples.Whitespace
 import Sealean.Json.Contract
 
 namespace Sealean
