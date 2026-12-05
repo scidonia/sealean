@@ -73,6 +73,28 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #guard okBool (evalCond checkEnv Mem.empty (.cmp .lt (.var "x" .u32) (.const (.int 9) .u32)))
     true
 
+/-! ## The computable interpreter -/
+
+/-- `size_t skip(size_t i, size_t n) { while (i < n) { i = i + 1; } return i; }` -/
+def skipFunc : Func where
+  name := "skip"
+  params := [{ name := "i", ty := .u64 }, { name := "n", ty := .u64 }]
+  ret := .u64
+  body :=
+    .seq
+      (.while (.cmp .lt (.var "i" .u64) (.var "n" .u64))
+        (.assign (.local "i")
+          (.arith .add (.var "i" .u64) (.const (.int 1) .u64) .u64)))
+      (.ret (some (.var "i" .u64)))
+
+#guard (match run 40 (initState skipFunc [.int 3, .int 7] Mem.empty) with
+  | some (.ret (.int 7) _) => true
+  | _ => false)
+
+#guard (match run 8 (initState skipFunc [.int 5, .int 5] Mem.empty) with
+  | some (.ret (.int 5) _) => true
+  | _ => false)
+
 /-! ## Axiom report -/
 
 #print axioms Mem.store_eq_stored
@@ -86,5 +108,7 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.complete_of_agrees
 #print axioms Json.specCorrect_of_agrees
 #print axioms Json.toyReference_correct
+#print axioms Step_stepFun
+#print axioms run_sound
 
 end Sealean.Checks
