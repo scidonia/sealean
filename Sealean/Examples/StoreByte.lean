@@ -5,7 +5,7 @@ The precondition is a live, writable byte at `p`; the postcondition is that the
 byte loads back as 42, every other block is unchanged, and the written block's
 cells outside that byte are unchanged. The proof constructs the finite run
 directly from the statement semantics, which is how a straight-line contract is
-discharged; loops need the invariant rule that is still an open item.
+discharged; loops are discharged by the rule in `Sealean/Proofs/While.lean`.
 -/
 
 import Sealean.Contracts.Contract
