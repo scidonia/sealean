@@ -16,9 +16,9 @@ scope; item 7 records what a future scope decision would need to add.
   byte footprints and separation, points-to/initialized/writable/bytes
   assertions, pre/post contracts, `SatisfiesTotal`, `SatisfiesPartial`,
   `FaultFree`, `Verified`.
-- **S0 — worked contract.** `Examples/StoreByte.lean`: a kernel-checked
-  `void store_byte(uint8_t *p) { *p = 42; }` contract with a store/load and
-  frame proof; axiom report clean.
+- **S0 — worked contracts.** `Examples/StoreByte.lean`, `Skip.lean`,
+  `Whitespace.lean` and `Number.lean`: kernel-checked contracts with store/load,
+  straight-line, loop-invariant and digit-run proofs; axiom reports clean.
 - **S0 — checks.** `Sealean/Checks.lean` and `tests/checks/axioms.sh` pin the
   executable arithmetic, encoding and fault facts and the allowed axiom set.
 

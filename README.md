@@ -17,8 +17,8 @@ emits C in. Concretely:
   permission are checks that fail with a named fault.
 
 `docs/c-semantics.md` states the model, what is borrowed, what differs, and how
-to write a contract. `Sealean/Examples/StoreByte.lean` is a worked,
-kernel-checked contract.
+to write a contract. The modules under `Sealean/Examples/` are worked,
+kernel-checked contracts: `StoreByte`, `Skip`, `Whitespace` and `Number`.
 
 ## Build
 
@@ -28,7 +28,7 @@ bash tests/checks/axioms.sh
 ```
 
 `lake build` compiles the semantics, the executable checks in
-`Sealean/Checks.lean`, and the worked contract. The axiom check re-elaborates
+`Sealean/Checks.lean`, and the worked contracts. The axiom check re-elaborates
 `Sealean/Checks.lean` and requires every `#print axioms` report to name only
 `propext`, `Classical.choice` and `Quot.sound`.
 
@@ -48,6 +48,9 @@ bash tests/checks/axioms.sh
 | `Sealean/Contracts/Assertion.lean` | byte-range, points-to, initialization and permission assertions |
 | `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |
 | `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
+| `Sealean/Examples/Skip.lean` | total-correctness fixture for `skip` |
+| `Sealean/Examples/Whitespace.lean` | whitespace scanner with a loop invariant |
+| `Sealean/Examples/Number.lean` | unsigned-decimal scanner with maximality and overflow refusal |
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
 | `docs/c-semantics.md` | the normative description of the model |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |

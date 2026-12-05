@@ -10,8 +10,8 @@ against: a value and memory model, an operational semantics for statements, a
 fault vocabulary, and pre/post predicates with a satisfaction relation.
 
 The model is Lean, with no dependencies. `Sealean/Checks.lean` pins the
-executable facts and the axiom reports; `Sealean/Examples/StoreByte.lean` is a
-worked, kernel-checked contract. Where this document and a Lean definition
+executable facts and the axiom reports; the modules under `Sealean/Examples/`
+are worked, kernel-checked contracts. Where this document and a Lean definition
 differ, the Lean definition is the implementable form and this document is the
 intent; a disagreement is resolved by amending both in one change.
 
