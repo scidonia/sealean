@@ -35,6 +35,8 @@ scope; item 7 records what a future scope decision would need to add.
   joined by `Stage1`; Lean-LLVM equality is pinned but not proved.
 - **D3 — tape ABI.** `Json/Abi.lean`: the packed header, status, refusal and
   record buffer decode to `Observation`, with the `16 + 8*count` extent.
+- **C1 — structural grammar.** `Examples/Grammar.lean`: the bracket, comma and
+  colon state machine is total correct and agrees with the structural relation.
 
 ## Next
 

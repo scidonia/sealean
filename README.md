@@ -58,6 +58,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Examples/Literal.lean` | exact `null`/`true`/`false` scanner |
 | `Sealean/Examples/Emit.lean` | packed 64-bit record store and decoder |
 | `Sealean/Examples/String.lean` | quoted-string scanner with escapes and strict UTF-8 |
+| `Sealean/Examples/Grammar.lean` | structural grammar state machine and accept/refuse agreement |
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
 | `docs/c-semantics.md` | the normative description of the model |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |

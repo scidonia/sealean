@@ -28,6 +28,7 @@ import Sealean.Examples.Number
 import Sealean.Examples.Literal
 import Sealean.Examples.Emit
 import Sealean.Examples.String
+import Sealean.Examples.Grammar
 import Sealean.Json.Contract
 import Sealean.Json.Stage1
 import Sealean.Json.Abi
