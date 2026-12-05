@@ -21,6 +21,12 @@ def bindParams : List Param → List Val → Env
   | p :: ps, v :: vs => fun x => if x = p.name then some v else bindParams ps vs x
   | _, _ => fun _ => none
 
+/-- Bind a call's result into its destination, when it names one; the same
+binder the call frame performs. -/
+def bindDest (env : Env) : Option VarName → Val → Env
+  | none, _ => env
+  | some x, v => env.update x v
+
 /-- A continuation: what to do when the current statement finishes. -/
 inductive Cont where
   /-- Function body boundary. Falling off the end is a fault. -/
@@ -143,6 +149,26 @@ inductive Step : State → Outcome → Prop
       Step ⟨env, m, .break, k⟩ o
   | continueStep {env m k o} (h : ResumeContinue env m k o) :
       Step ⟨env, m, .continue, k⟩ o
+  | extern {env m kd args dest k vs v m' o}
+      (hargs : evalExprs env m args = .ok vs)
+      (hpre : kd.kernel.pre vs m = true)
+      (hexec : kd.kernel.exec vs m = .ok v m')
+      (h : Resume (bindDest env dest v) m' k o) :
+      Step ⟨env, m, .extern kd args dest, k⟩ o
+  | externOutOfContract {env m kd args dest k vs v m' o}
+      (hargs : evalExprs env m args = .ok vs)
+      (hpre : kd.kernel.pre vs m = false)
+      (hexec : kd.kernel.exec vs m = .ok v m')
+      (h : Resume (bindDest env dest v) m' k o) :
+      Step ⟨env, m, .extern kd args dest, k⟩ o
+  | externOutOfContractFault {env m kd args dest k vs f}
+      (hargs : evalExprs env m args = .ok vs)
+      (hpre : kd.kernel.pre vs m = false)
+      (hexec : kd.kernel.exec vs m = .fault f) :
+      Step ⟨env, m, .extern kd args dest, k⟩ (.fault f)
+  | externArgFault {env m kd args dest k f}
+      (hargs : evalExprs env m args = .error f) :
+      Step ⟨env, m, .extern kd args dest, k⟩ (.fault f)
 
 namespace Step
 

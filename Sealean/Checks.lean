@@ -107,5 +107,7 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.number_value_bound
 #print axioms Examples.number_guard
 #print axioms Examples.number_maximal
+#print axioms extern_step_contract
+#print axioms stage1Compose_totalCorrect
 
 end Sealean.Checks

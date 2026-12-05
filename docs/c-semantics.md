@@ -216,6 +216,19 @@ directly, there is no global environment and no recursion. Argument arity,
 argument conversions and the conversion of a returned value are the front end's
 obligations, not the semantics'.
 
+An extern statement `extern kd(args)` evaluates its arguments left to right,
+faulting at the first fault, and runs a verified kernel's abstract transition
+`kd.kernel.exec` under its named precondition. When the precondition holds, the
+kernel's `VerifiedKernel.sound` witness yields a successful result meeting the
+kernel's postcondition; the step binds that result into the destination when
+the statement names one and resumes the continuation. A call whose
+precondition does not hold is still observable — it steps to the kernel's
+result, if the kernel returns one, but promises no postcondition — and faults
+if the kernel faults. The kernel descriptor is a named summary, not an
+instruction model: `Kernel.pre`, `Kernel.post` and `Kernel.exec` are the
+contract, and `Sealean/Contracts/Extern.lean` contains one verified kernel and a
+two-call composition proved total correct.
+
 The relation is syntax-directed: for a state whose statement is `s`, only the
 rules for `s` apply, and the premises are equalities of the computable
 evaluation functions. It is intended to be deterministic (section 10 records
@@ -325,13 +338,17 @@ contract can be discharged by rule.
 | Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
+| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
 | Structs, arrays | fields and array types | `array` size; `struct` size/alignment; field lvalues carry a front-end offset, element addresses are scaled by the element size |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
 | Code generation | Clight to assembly via CompCert | no code generation; the model ends at `Outcome` |
 
-The last row is the scope decision this repository makes. A verified compiler
+An out-of-contract extern call is deliberately unspecified by the
+postcondition; it is recorded as a step so determinism and the interpreter stay
+syntax-directed, not as a promise about the foreign code. The last row is the
+scope decision this repository makes. A verified compiler
 would need a lowering relation and a target semantics; a contract surface needs
 the source semantics and a proof calculus. Sealean is the second, and the C
 semantics it borrows is the same one a compiler would target.

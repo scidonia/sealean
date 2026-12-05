@@ -21,6 +21,10 @@ scope; item 7 records what a future scope decision would need to add.
   straight-line, loop-invariant and digit-run proofs; axiom reports clean.
 - **S0 — checks.** `Sealean/Checks.lean` and `tests/checks/axioms.sh` pin the
   executable arithmetic, encoding and fault facts and the allowed axiom set.
+- **M4 — extern kernel contracts.** `Semantics/Extern.lean` and
+  `Contracts/Extern.lean`: an `extern` statement runs a verified kernel's
+  pre/post-governed transition; one verified fixture kernel and a two-call
+  composition are proved total correct.
 
 ## Next
 

@@ -87,6 +87,13 @@ def stepFun (s : State) : Outcome :=
       | .ok vs =>
           .step ⟨bindParams f.params vs, s.mem, f.body, .frame s.env dest s.k⟩
       | .error f => .fault f
+  | .extern kd args dest =>
+      match evalExprs s.env s.mem args with
+      | .error f => .fault f
+      | .ok vs =>
+          match kd.kernel.exec vs s.mem with
+          | .ok v m' => finish (bindDest s.env dest v) m' s.k
+          | .fault f => .fault f
   | .ret none => finishRet s.env s.mem s.k .undef
   | .ret (some e) =>
       match evalExpr s.env s.mem e with
@@ -209,6 +216,34 @@ theorem Step_stepFun (s : State) : Step s (stepFun s) := by
           | error f => simpa [stepFun, h] using Step.retFault h
   | «break» => exact Step.breakStep (ResumeBreak_finish env m k)
   | «continue» => exact Step.continueStep (ResumeContinue_finish env m k)
+  | «extern» kd args dest =>
+      cases hargs : evalExprs env m args with
+      | error f => simpa [stepFun, hargs] using Step.externArgFault hargs
+      | ok vs =>
+          cases hpre : kd.kernel.pre vs m with
+          | false =>
+              cases hexec : kd.kernel.exec vs m with
+              | ok v m' =>
+                  have hstep : Step ⟨env, m, .extern kd args dest, k⟩
+                      (finish (bindDest env dest v) m' k) :=
+                    Step.externOutOfContract hargs hpre hexec
+                      (Resume_finish (bindDest env dest v) m' k)
+                  simpa [stepFun, hargs, hpre, hexec] using hstep
+              | fault f =>
+                  simpa [stepFun, hargs, hpre, hexec] using
+                    Step.externOutOfContractFault hargs hpre hexec
+          | true =>
+              cases hexec : kd.kernel.exec vs m with
+              | ok v m' =>
+                  have hstep : Step ⟨env, m, .extern kd args dest, k⟩
+                      (finish (bindDest env dest v) m' k) :=
+                    Step.extern hargs hpre hexec
+                      (Resume_finish (bindDest env dest v) m' k)
+                  simpa [stepFun, hargs, hpre, hexec] using hstep
+              | fault f =>
+                  obtain ⟨v', m', hexec', _⟩ := kd.sound vs m hpre
+                  rw [hexec] at hexec'
+                  exact absurd hexec' (by simp)
 
 /-- Run the machine under fuel. `none` means the fuel was exhausted. -/
 def run : Nat → State → Option Outcome
@@ -241,5 +276,10 @@ theorem run_sound {n : Nat} {s : State} {o : Outcome}
           subst ho
           have hstep : Step s (.fault f) := by simpa [hs] using Step_stepFun s
           exact HaltsTo.fault hstep
+
+/-! ## Axiom report -/
+
+#print axioms Step_stepFun
+#print axioms run_sound
 
 end Sealean

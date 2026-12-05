@@ -44,9 +44,11 @@ bash tests/checks/axioms.sh
 | `Sealean/Core/Stmt.lean` | statements and functions |
 | `Sealean/Semantics/Eval.lean` | expression and lvalue evaluation |
 | `Sealean/Semantics/Step.lean` | small-step statement semantics and outcomes |
+| `Sealean/Semantics/Extern.lean` | verified external kernel fixtures and the extern step contract |
 | `Sealean/Contracts/Footprint.lean` | finite byte footprints and separation |
 | `Sealean/Contracts/Assertion.lean` | byte-range, points-to, initialization and permission assertions |
 | `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |
+| `Sealean/Contracts/Extern.lean` | kernel contract view and a two-call composed contract |
 | `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
 | `Sealean/Examples/Skip.lean` | total-correctness fixture for `skip` |
 | `Sealean/Examples/Whitespace.lean` | whitespace scanner with a loop invariant |
