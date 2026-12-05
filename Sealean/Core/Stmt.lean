@@ -14,8 +14,12 @@ structure Param where
   ty : Ty
 deriving Repr, DecidableEq
 
+mutual
+
 /-- A statement. `while` is structured (unlike Clight's `Sloop`), with `break`
-and `continue` defined against it. `block` scopes a nested statement. -/
+and `continue` defined against it. `block` scopes a nested statement. `call`
+evaluates its arguments left to right, runs the callee, and binds the result
+into `dest` when it names one. -/
 inductive Stmt where
   | skip
   | seq (a b : Stmt)
@@ -26,6 +30,7 @@ inductive Stmt where
   | ret (e : Option Expr)
   | break
   | continue
+  | call (f : Func) (args : List Expr) (dest : Option VarName)
 deriving Repr
 
 /-- A function: name, parameters, result type, and body. Parameters are bound
@@ -36,5 +41,7 @@ structure Func where
   ret : Ty
   body : Stmt
 deriving Repr
+
+end
 
 end Sealean

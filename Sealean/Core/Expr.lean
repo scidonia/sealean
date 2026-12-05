@@ -3,9 +3,9 @@ The typed core expressions of the admitted C subset. Expressions are pure and
 side-effect free, as in Clight: every effect is a statement, so the evaluation
 order of an expression is fully determined by its syntax and the semantics.
 
-An `LValue` names a storage location for reading (via `addrOf`, `deref` or
-`index`) and writing (via `assign`). Locals are registers and cannot have their
-address taken; an attempt faults.
+An `LValue` names a storage location for reading (via `addrOf`, `deref`,
+`index` or `field`) and writing (via `assign`). Locals are registers and cannot
+have their address taken; an attempt faults.
 -/
 
 import Sealean.Core.Val
@@ -15,12 +15,14 @@ namespace Sealean
 
 mutual
 
-/-- A storage location. `.local` names a register-like local; `.deref` and
-`.index` name bytes in the heap. -/
+/-- A storage location. `.local` names a register-like local; `.deref`,
+`.index` and `.field` name bytes in the heap. A field carries the byte offset a
+front end computed for it and the field's type. -/
 inductive LValue where
   | local (x : VarName)
   | deref (p : Expr) (t : Ty)
   | index (arr : Expr) (idx : Expr) (t : Ty)
+  | field (base : LValue) (off : Offset) (t : Ty)
 deriving Repr
 
 /-- A typed expression. `arith`/`unop` carry the C type the operation is
@@ -50,6 +52,7 @@ def ty : LValue → Ty
   | .local _ => .void
   | .deref _ t => t
   | .index _ _ t => t
+  | .field _ _ t => t
 
 end LValue
 

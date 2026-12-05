@@ -59,8 +59,10 @@ a contract promise about it".
 
 Types (`Core/Ty.lean`) are `void`, `bool`, the fixed-width unsigned and signed
 integers `u8`…`u64` and `i8`…`i64`, pointers, arrays of known length, and a
-`struct` carrying the size and alignment a front end computed. There are no
-floats, no variable-length arrays, and no struct field access yet.
+`struct` carrying the size and alignment a front end computed. A struct field is
+an lvalue: `field` carries the byte offset the front end computed for it and the
+field's type, so field access needs no layout function in the model. There are
+no floats and no variable-length arrays.
 
 A value (`Core/Val.lean`) is one of:
 
@@ -192,11 +194,27 @@ restriction on the admitted C, recorded in section 8.
 
 A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
 (the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
-enclosing loop), or `block k` (leave a nested scope). The statement semantics is
-a syntax-directed small-step relation `Step : State → Outcome → Prop` with three
-outcomes: the next state, a scalar return with its heap, or a fault. `break` and
-`continue` unwind to the nearest `loop` continuation; a `while` re-tests its
-condition when the body resumes and when `continue` is taken.
+enclosing loop), `block k` (leave a nested scope), or `frame env' dest k` (a
+pending call, holding the caller's locals, the caller's destination for the
+result when it named one, and the caller's continuation). The statement
+semantics is a syntax-directed small-step relation
+`Step : State → Outcome → Prop` with three outcomes: the next state, a scalar
+return with its heap, or a fault. `break` and `continue` unwind to the nearest
+`loop` continuation; a `while` re-tests its condition when the body resumes and
+when `continue` is taken.
+
+A call statement `f(args)` evaluates its argument list left to right, stopping
+at the first fault, binds the parameters in a fresh local environment, and runs
+the callee's body under a frame holding the caller's continuation. A `return`
+unwinds the callee's own continuations, discarding its pending statements and
+loops, and at the frame restores the caller's locals, binds the result into the
+caller's destination when the call named one, and resumes the caller's
+continuation. Falling off the end of a body inside a frame faults `fellOffEnd`,
+and `break`/`continue` never cross a frame: they fault `breakOutsideLoop` and
+`continueOutsideLoop`. Calls are first order — a call names its `Func` term
+directly, there is no global environment and no recursion. Argument arity,
+argument conversions and the conversion of a returned value are the front end's
+obligations, not the semantics'.
 
 The relation is syntax-directed: for a state whose statement is `s`, only the
 rules for `s` apply, and the premises are equalities of the computable
@@ -290,10 +308,9 @@ constructs the run `seq → assign → skip → ret` from `Step`, using
 `Mem.store_eq_stored`, `Mem.stored_load`, and the two frame lemmas. Its axiom
 report is `[propext, Classical.choice, Quot.sound]`.
 
-What is not yet available is the loop rule: an invariant that holds at the loop
-head, a variant that decreases, and a soundness proof against `Step`. Until it
-exists, a loop contract can be stated but not proved by rule; section 10 records
-the order in which that is added.
+A generic while rule is available: an invariant that holds at the loop head, a
+strictly decreasing variant, and a soundness proof against `Step`, so a loop
+contract can be discharged by rule.
 
 ## 8. Deliberate differences from CompCert and C
 
@@ -307,8 +324,8 @@ the order in which that is added.
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
-| Calls and globals | Clight functions, global environment | not modelled yet |
-| Structs, arrays | fields and array types | `array` size; `struct` size/alignment only, no field access |
+| Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
+| Structs, arrays | fields and array types | `array` size; `struct` size/alignment; field lvalues carry a front-end offset, element addresses are scaled by the element size |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
@@ -328,25 +345,28 @@ semantics it borrows is the same one a compiler would target.
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
-- `Step`'s determinism and totality are not yet proved. `FaultFree` is therefore
-  a separate contract component rather than a consequence of `SatisfiesTotal`.
-- There is no call rule, no global environment, no struct field layout, no
-  loop rule, and no separation-logic frame rule beyond the assertion footprints
-  and `agreesOutside`.
+- `Step`'s determinism is not yet proved; `Step_stepFun` gives a step for every
+  state. `FaultFree` is therefore a separate contract component rather than a
+  consequence of `SatisfiesTotal`.
+- There is no global environment, no recursion, no struct layout function, and
+  no separation-logic frame rule beyond the assertion footprints and
+  `agreesOutside`.
 - The model deliberately rejects forms rather than approximating them. An
   admitted program that uses a rejected form is a modelling gap to add with a
   test and an update to this document, not something to widen silently.
 
 ## 10. Open items
 
-1. Prove `Step` deterministic (mutual induction over `Resume`, `ResumeBreak`,
-   `ResumeContinue`, `Step`) and total (every state has a step), then derive
-   `SatisfiesTotal → FaultFree` and simplify `Verified`.
-2. Prove the statement rules: assignment, sequence, conditional, and a `while`
-   rule with an invariant and a decreasing variant, sound against `Step`; use
-   them for a loop kernel.
-3. Add function calls and a global environment, with contract composition.
-4. Add struct fields and array indexing over a computed layout.
+1. Prove `Step` deterministic (mutual induction over `Resume`, `ResumeRet`,
+   `ResumeBreak`, `ResumeContinue`, `Step`), then derive `SatisfiesTotal →
+   FaultFree` and simplify `Verified`; existence of a step for every state is
+   `Step_stepFun`.
+2. Prove the remaining statement rules: assignment, sequence and conditional,
+   sound against `Step`; the generic `while` rule is available.
+3. Add a global environment and recursion, and compose contracts across calls;
+   the call rule and its frame continuation are in place.
+4. Compute a struct layout function and derive field offsets from it; field
+   lvalues and element addressing are in place.
 5. Build the C front end: a parser and elaborator for the admitted surface,
    carrying source spans and attaching adjacent Lean contracts to functions.
 6. Add the frame/access-confinement rule: a postcondition that says exactly

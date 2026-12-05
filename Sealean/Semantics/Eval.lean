@@ -4,7 +4,8 @@ operational semantics of statements calls these functions, so every expression
 form has exactly one evaluation order.
 
 An lvalue address is `(block, byte offset)`; index addresses are formed by
-pointer addition, so they obey the same block and one-past rules.
+scaled pointer addition, so they obey the same block and one-past rules. A field
+address is its base object's address plus the field's byte offset.
 -/
 
 import Sealean.Core.Expr
@@ -99,7 +100,7 @@ def evalAddr (env : Env) (m : Mem) : LValue → Except Fault (Block × Offset)
           match v with
           | .ptr b o => .ok (b, o)
           | _ => .error .undefinedValue
-  | .index arr idx _ =>
+  | .index arr idx t =>
       match evalExpr env m arr with
       | .error f => .error f
       | .ok av =>
@@ -110,14 +111,101 @@ def evalAddr (env : Env) (m : Mem) : LValue → Except Fault (Block × Offset)
               | .ptr b o =>
                   match iv with
                   | .int k =>
-                      match m.ptrAdd (.ptr b o) (idx.ty.interpret k) with
+                      match m.ptrAdd (.ptr b o)
+                          (idx.ty.interpret k * (Ty.sizeOf t : Int)) with
                       | .ok (.ptr b' o') => .ok (b', o')
                       | .ok _ => .error .undefinedValue
                       | .error f => .error f
                   | _ => .error .undefinedValue
               | _ => .error .undefinedValue
+  | .field base off _ =>
+      match evalAddr env m base with
+      | .error f => .error f
+      | .ok (b, o) => .ok (b, o + off)
 
 end
+
+/-- Evaluate an argument list left to right, stopping at the first fault. -/
+def evalExprs (env : Env) (m : Mem) : List Expr → Except Fault (List Val)
+  | [] => .ok []
+  | e :: es =>
+      match evalExpr env m e with
+      | .error f => .error f
+      | .ok v =>
+          match evalExprs env m es with
+          | .error f => .error f
+          | .ok vs => .ok (v :: vs)
+
+private theorem except_bind_ok {ε α β : Type} (a : α) (f : α → Except ε β) :
+    (Except.ok a : Except ε α).bind f = f a := rfl
+
+private theorem except_bind_error {ε α β : Type} (e : ε) (f : α → Except ε β) :
+    (Except.error e : Except ε α).bind f = Except.error e := rfl
+
+private theorem except_map_ok {ε α β : Type} (a : α) (f : α → β) :
+    (Except.ok a : Except ε α).map f = Except.ok (f a) := rfl
+
+private theorem except_map_error {ε α β : Type} (e : ε) (f : α → β) :
+    (Except.error e : Except ε α).map f = Except.error e := rfl
+
+/-- Appending one expression evaluates the prefix first and the new expression
+last: the value list is the prefix's values followed by the last value. -/
+theorem evalExprs_append_singleton (env : Env) (m : Mem) (es : List Expr) (e : Expr) :
+    evalExprs env m (es ++ [e]) =
+      (evalExprs env m es).bind (fun vs => (evalExpr env m e).map (fun v => vs ++ [v])) := by
+  induction es with
+  | nil =>
+      simp only [List.nil_append, evalExprs, except_bind_ok]
+      cases evalExpr env m e with
+      | error f => rfl
+      | ok v => simp [except_map_ok]
+  | cons a as ih =>
+      simp only [List.cons_append, evalExprs]
+      cases ha : evalExpr env m a with
+      | error f => simp [except_bind_error]
+      | ok v =>
+          cases hs : evalExprs env m as with
+          | error f => simp [hs, ih, except_bind_error]
+          | ok vs =>
+              simp only [hs, except_bind_ok, ih]
+              cases he : evalExpr env m e with
+              | error f => simp [except_map_error]
+              | ok w => simp [except_map_ok, List.cons_append]
+
+/-- Nested field access addresses the base object plus the sum of the offsets:
+each field is a byte offset inside its base. -/
+theorem evalAddr_field_field (env : Env) (m : Mem) (base : LValue) (off₁ : Offset)
+    (t₁ : Ty) (off₂ : Offset) (t₂ : Ty) :
+    evalAddr env m (.field (.field base off₁ t₁) off₂ t₂) =
+      (evalAddr env m base).map (fun p => (p.1, p.2 + off₁ + off₂)) := by
+  cases h : evalAddr env m base with
+  | error f => simp [evalAddr, h, except_map_error]
+  | ok p =>
+      obtain ⟨b, o⟩ := p
+      simp [evalAddr, h, except_map_ok, Nat.add_assoc]
+
+/-- `a[i]` is `*(a + i)` in C's element units: the address is the base plus the
+index value times the element size. -/
+theorem evalAddr_index_scale (env : Env) (m : Mem) (arr idx : Expr) (t : Ty) (b : Block)
+    (o : Offset) (i : Nat) (blk : Alloc)
+    (harr : evalExpr env m arr = .ok (.ptr b o))
+    (hidx : evalExpr env m idx = .ok (.int (i : Int)))
+    (hint : idx.ty.interpret (i : Int) = (i : Int))
+    (hblk : m.blocks b = some blk)
+    (hin : o + i * Ty.sizeOf t ≤ blk.size) :
+    evalAddr env m (.index arr idx t) = .ok (b, o + i * Ty.sizeOf t) := by
+  have hcast : ((o + i * Ty.sizeOf t : Nat) : Int) =
+      (o : Int) + idx.ty.interpret (i : Int) * (Ty.sizeOf t : Int) := by
+    rw [hint]
+    simp
+  have hnonneg : ¬ ((o : Int) + idx.ty.interpret (i : Int) * (Ty.sizeOf t : Int)) < 0 := by
+    rw [← hcast]
+    exact Int.not_lt.2 (Int.natCast_nonneg _)
+  have htoNat : ((o : Int) + idx.ty.interpret (i : Int) * (Ty.sizeOf t : Int)).toNat =
+      o + i * Ty.sizeOf t := by
+    rw [← hcast]
+    exact Int.toNat_natCast _
+  simp [evalAddr, harr, hidx, Mem.ptrAdd, hblk, hnonneg, htoNat, hin]
 
 /-- Evaluate a condition: a concrete integer or pointer, interpreted at C truth
 values. -/

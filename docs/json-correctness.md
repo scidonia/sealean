@@ -75,29 +75,30 @@ The C program's own execution is not connected to that model at this revision.
 
 ## Why the proof is not in Sealean
 
-Sealean's admitted C subset is a scalar, first-order fragment: no function
-calls, no globals, no struct fields, no arrays of unknown layout, no SIMD
-intrinsics, no allocation, no integer/pointer casts. The producer uses all of
-them:
+Sealean's admitted C subset is a first-order fragment: first-order calls over
+`Func` terms with no global environment and no recursion, and struct field and
+array element lvalues; no arrays of unknown layout, no SIMD intrinsics, no
+allocation, and no integer/pointer casts. The producer also uses the forms the
+subset lacks:
 
 - `s1_block.c`, `entry.c`, `escape.c` and `utf8.c` are AVX2/PCLMUL kernels;
 - `tape_flat.c` stages the document with `malloc`, builds entry, escape and
   position arrays, and dispatches between a policy-free and a policy walk;
-- `tape_flat_walk.c` is a multi-function state machine over packed structures;
+- `tape_flat_walk.c` is a state machine over packed structures, so it needs
+  packed loads;
 - the producer's contract is stated over the Lean adapter's ABI, not over a
   scalar return.
 
-A white-box proof would first need calls, structs, allocation, packed
-load/store, 64-bit vector operations and the intrinsic semantics. That is a
-larger surface than the semantics currently admits.
+A white-box proof would first need allocation, packed load/store, 64-bit vector
+operations and the intrinsic semantics. That is a larger surface than the
+semantics currently admits.
 
 ## Routes to total correctness
 
-1. **Extend Sealean to the producer's subset and prove the walk.** Add calls,
-   globals, structs/field offsets, allocation, packed loads and the vector
-   operations the benchmark selects, then prove the flat walk against the tape
-   contract. The performance artifact and the proof would then share one source.
-   This is the largest route.
+1. **Extend Sealean to the producer's subset and prove the walk.** Add globals,
+   allocation, packed loads and the vector operations the benchmark selects,
+   then prove the flat walk against the tape contract. The performance artifact
+   and the proof would then share one source. This is the largest route.
 2. **Use Lean-LLVM's LLVM semantics for the compiled body.** Prove the emitted
    body refines the walk model (`CompiledWalkImplementsModel`) and keep the
    model-side `simFamily` proof. Sealean contributes the C-level ABI contract:

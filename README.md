@@ -73,8 +73,9 @@ uses the kernel-checked load-after-store and frame lemmas in `Core/Mem.lean`.
 ## Limits
 
 Contracts are stated over the core `Func` term, not yet over C text: the
-front-end that parses and elaborates a C subset is the next item. The model has
-no function calls, globals, struct fields, floats, `switch`/`goto`, or
-integer/pointer casts. Nothing here claims correspondence to a C compiler or to
-machine code. `ROADMAP.md` records these as explicit items rather than silent
-gaps.
+front-end that parses and elaborates a C subset is the next item. Calls are
+first order over `Func` terms, with no global environment and no recursion;
+struct fields and array elements are lvalues over the caller's memory. There
+are no floats, no `switch`/`goto`, and no integer/pointer casts. Nothing here
+claims correspondence to a C compiler or to machine code. `ROADMAP.md` records
+these as explicit items rather than silent gaps.

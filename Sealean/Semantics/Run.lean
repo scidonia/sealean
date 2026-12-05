@@ -1,11 +1,12 @@
 /-
 A computable interpreter for the statement semantics.
 
-`finish` evaluates a continuation; `stepFun` is the one-step function the
-relational `Step` describes; `run` iterates it under fuel. `Step_stepFun`
-proves the function is a legal step, and `run_sound` turns any interpreter run
-into a `HaltsTo` derivation. Loop and parser proofs can therefore induct on a
-computable fuel instead of inverting the relational derivations.
+`finish` evaluates a continuation; `finishRet` unwinds a return to its call
+frame; `stepFun` is the one-step function the relational `Step` describes;
+`run` iterates it under fuel. `Step_stepFun` proves the function is a legal
+step, and `run_sound` turns any interpreter run into a `HaltsTo` derivation.
+Loop and parser proofs can therefore induct on a computable fuel instead of
+inverting the relational derivations.
 -/
 
 import Sealean.Semantics.Step
@@ -22,6 +23,7 @@ def finish (env : Env) (m : Mem) : Cont → Outcome
       | .ok true => .step ⟨env, m, body, .loop c body k⟩
       | .ok false => finish env m k
       | .error f => .fault f
+  | .frame _ _ _ => .fault .fellOffEnd
 
 /-- The outcome of unwinding a `break` to the nearest loop. -/
 def finishBreak (env : Env) (m : Mem) : Cont → Outcome
@@ -29,6 +31,7 @@ def finishBreak (env : Env) (m : Mem) : Cont → Outcome
   | .seq _ k => finishBreak env m k
   | .block k => finishBreak env m k
   | .loop _ _ k => finish env m k
+  | .frame _ _ _ => .fault .breakOutsideLoop
 
 /-- The outcome of unwinding a `continue` to the nearest loop. -/
 def finishContinue (env : Env) (m : Mem) : Cont → Outcome
@@ -36,6 +39,23 @@ def finishContinue (env : Env) (m : Mem) : Cont → Outcome
   | .seq _ k => finishContinue env m k
   | .block k => finishContinue env m k
   | .loop c body k => finish env m (.loop c body k)
+  | .frame _ _ _ => .fault .continueOutsideLoop
+
+/-- The outcome of returning `v` through a continuation: discard the callee's
+remaining statements, and at the call frame restore the caller's locals, bind
+the result into the caller's destination when it named one, and resume the
+caller's continuation. -/
+def finishRet (env : Env) (m : Mem) : Cont → Val → Outcome
+  | .stop, v => .ret v m
+  | .seq _ k, v => finishRet env m k v
+  | .block k, v => finishRet env m k v
+  | .loop _ _ k, v => finishRet env m k v
+  | .frame env' dest k, v =>
+      match dest with
+      | some x => finish (env'.update x v) m k
+      | none => finish env' m k
+
+attribute [simp] finishRet
 
 /-- One step as a function. -/
 def stepFun (s : State) : Outcome :=
@@ -62,10 +82,15 @@ def stepFun (s : State) : Outcome :=
       | .error f => .fault f
   | .while c body => finish s.env s.mem (.loop c body s.k)
   | .block b => .step ⟨s.env, s.mem, b, .block s.k⟩
-  | .ret none => .ret .undef s.mem
+  | .call f args dest =>
+      match evalExprs s.env s.mem args with
+      | .ok vs =>
+          .step ⟨bindParams f.params vs, s.mem, f.body, .frame s.env dest s.k⟩
+      | .error f => .fault f
+  | .ret none => finishRet s.env s.mem s.k .undef
   | .ret (some e) =>
       match evalExpr s.env s.mem e with
-      | .ok v => .ret v s.mem
+      | .ok v => finishRet s.env s.mem s.k v
       | .error f => .fault f
   | .break => finishBreak s.env s.mem s.k
   | .continue => finishContinue s.env s.mem s.k
@@ -85,6 +110,20 @@ theorem Resume_finish (env : Env) (m : Mem) (k : Cont) :
           · exact Resume.loopFalse h ih
           · exact Resume.loopTrue h
       | error f => exact Resume.loopFault h
+  | frame env' dest k => exact Resume.frame
+
+/-- The relational `ResumeRet` is the function `finishRet`. -/
+theorem ResumeRet_finishRet (env : Env) (m : Mem) (k : Cont) (v : Val) :
+    ResumeRet env m k v (finishRet env m k v) := by
+  induction k with
+  | stop => exact ResumeRet.stop env m v
+  | seq b k ih => exact ResumeRet.seq ih
+  | block k ih => exact ResumeRet.block ih
+  | loop c body k ih => exact ResumeRet.loop ih
+  | frame env' dest k ih =>
+      cases dest with
+      | some x => exact ResumeRet.frameSome (Resume_finish (env'.update x v) m k)
+      | none => exact ResumeRet.frameNone (Resume_finish env' m k)
 
 /-- The relational `ResumeBreak` is the function `finishBreak`. -/
 theorem ResumeBreak_finish (env : Env) (m : Mem) (k : Cont) :
@@ -94,6 +133,7 @@ theorem ResumeBreak_finish (env : Env) (m : Mem) (k : Cont) :
   | seq b k ih => exact ResumeBreak.seq ih
   | block k ih => exact ResumeBreak.block ih
   | loop c body k ih => exact ResumeBreak.loop (Resume_finish env m k)
+  | frame env' dest k => exact ResumeBreak.frame
 
 /-- The relational `ResumeContinue` is the function `finishContinue`. -/
 theorem ResumeContinue_finish (env : Env) (m : Mem) (k : Cont) :
@@ -103,6 +143,7 @@ theorem ResumeContinue_finish (env : Env) (m : Mem) (k : Cont) :
   | seq b k ih => exact ResumeContinue.seq ih
   | block k ih => exact ResumeContinue.block ih
   | loop c body k ih => exact ResumeContinue.loop (Resume_finish env m (.loop c body k))
+  | frame env' dest k => exact ResumeContinue.frame
 
 /-- The computable one-step function is a legal `Step`. -/
 theorem Step_stepFun (s : State) : Step s (stepFun s) := by
@@ -135,6 +176,15 @@ theorem Step_stepFun (s : State) : Step s (stepFun s) := by
                   Step.assignHeap he hs (Resume_finish env m' k)
               | error f => simpa [stepFun, he, hs] using
                   Step.assignHeapStoreFault he hs
+      | field base off t =>
+          cases he : evalExpr env m e with
+          | error f => simpa [stepFun, he] using Step.assignHeapEvalFault he
+          | ok v =>
+              cases hs : storeLValue env m (.field base off t) v with
+              | ok m' => simpa [stepFun, he, hs] using
+                  Step.assignHeap he hs (Resume_finish env m' k)
+              | error f => simpa [stepFun, he, hs] using
+                  Step.assignHeapStoreFault he hs
   | ite c t e =>
       cases h : evalCond env m c with
       | ok b =>
@@ -144,12 +194,18 @@ theorem Step_stepFun (s : State) : Step s (stepFun s) := by
       | error f => simpa [stepFun, h] using Step.iteFault h
   | «while» c body => exact Step.whileEnter (Resume_finish env m (.loop c body k))
   | «block» b => exact Step.blockEnter
+  | call f args dest =>
+      cases hargs : evalExprs env m args with
+      | ok vs => simpa [stepFun, hargs] using Step.call hargs
+      | error f => simpa [stepFun, hargs] using Step.callFault hargs
   | «ret» e =>
       cases e with
-      | none => exact Step.retNone
+      | none => simpa [stepFun] using
+          Step.retNoneResume (ResumeRet_finishRet env m k .undef)
       | some ex =>
           cases h : evalExpr env m ex with
-          | ok v => simpa [stepFun, h] using Step.retSome h
+          | ok v => simpa [stepFun, h] using
+              Step.retSomeResume h (ResumeRet_finishRet env m k v)
           | error f => simpa [stepFun, h] using Step.retFault h
   | «break» => exact Step.breakStep (ResumeBreak_finish env m k)
   | «continue» => exact Step.continueStep (ResumeContinue_finish env m k)

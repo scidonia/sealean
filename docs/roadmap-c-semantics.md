@@ -57,9 +57,11 @@ scope; item 7 records what a future scope decision would need to add.
 ## Known limits of the current state
 
 - Contracts are stated over core `Func` values, not C text (S5).
-- No function calls, globals, struct fields, floats, `switch`/`goto`, or
-  integer/pointer casts.
-- `Step` determinism and totality are unproved (S1), so `FaultFree` is a
-  separate conjunct.
-- No loop rule (S2), so loop contracts can be stated but not proved by rule.
+- Calls are first order over `Func` terms, with no global environment and no
+  recursion; struct fields and array elements are lvalues. There are no floats,
+  `switch`/`goto`, or integer/pointer casts.
+- `Step` determinism is unproved (S1); `Step_stepFun` gives a step for every
+  state. `FaultFree` remains a separate conjunct.
+- The generic loop rule (S2) is available, so loop contracts can be proved by
+  rule; the remaining statement rules are open.
 - No correspondence to a C compiler or machine code (S7).

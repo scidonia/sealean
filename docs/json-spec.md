@@ -209,11 +209,11 @@ Its Sealean contract is a `Contract` at the current C semantics:
   limits in `pre`.
 
 That contract cannot yet be written as a Sealean `Func`: the producer uses
-function calls, structs, `malloc`, packed 64-bit loads and AVX2/PCLMUL
-intrinsics, none of which the admitted subset has (see
-`docs/json-correctness.md`). The specification is nevertheless complete: the
-obligation above is the implementation proof, and the composition theorem is the
-same one.
+`malloc`, packed 64-bit loads and AVX2/PCLMUL intrinsics, none of which the
+admitted subset has; first-order calls and struct field access are in the
+subset (see `docs/json-correctness.md`). The specification is nevertheless
+complete: the obligation above is the implementation proof, and the
+composition theorem is the same one.
 
 ## 8. Evidence map
 
@@ -239,8 +239,8 @@ same one.
 ## 10. What a completed implementation proof must add
 
 1. A Sealean `Func` for `leanllvm_json_tape_flat` (after the subset gains the
-   calls, structs, allocation, packed loads and vector operations the producer
-   uses), or an LLVM-level refinement of the same body.
+   allocation, packed loads and vector operations the producer uses), or an
+   LLVM-level refinement of the same body.
 2. `SatisfiesTotal` for that `Func` at the pre/post of section 7.
 3. `Agrees leanllvmReference cProducer`, with the `Observation` decoded from the
    written `out` words and records.

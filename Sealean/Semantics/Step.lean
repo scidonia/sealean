@@ -7,12 +7,19 @@ a fault.
 Expressions are evaluated by `Sealean.evalExpr`; statements are relational, so
 the semantics needs no termination proof and derivations are inductive data a
 proof can recurse on. Continuations carry the surrounding statement and the
-enclosing loop, which is what gives `break` and `continue` their target.
+enclosing loop, which is what gives `break` and `continue` their target. A
+`frame` continuation marks a call boundary: it holds the caller's locals, where
+the result is bound, and the caller's continuation.
 -/
 
 import Sealean.Semantics.Eval
 
 namespace Sealean
+
+/-- Bind a parameter list to an argument list in the local environment. -/
+def bindParams : List Param → List Val → Env
+  | p :: ps, v :: vs => fun x => if x = p.name then some v else bindParams ps vs x
+  | _, _ => fun _ => none
 
 /-- A continuation: what to do when the current statement finishes. -/
 inductive Cont where
@@ -24,7 +31,10 @@ inductive Cont where
   | loop (c : Expr) (body : Stmt) (k : Cont)
   /-- Leave a nested block. -/
   | block (k : Cont)
-deriving Repr
+  /-- A call boundary: restore the caller's locals, bind the result into `dest`
+  when there is one, and resume the caller's continuation. Falling off the end
+  of the callee body at a frame faults `fellOffEnd`. -/
+  | frame (env : Env) (dest : Option VarName) (k : Cont)
 
 /-- A machine state. -/
 structure State where
@@ -53,6 +63,7 @@ inductive Resume : Env → Mem → Cont → Outcome → Prop
       (hk : Resume env m k o) : Resume env m (.loop c body k) o
   | loopFault {env m c body k f} (h : evalCond env m c = .error f) :
       Resume env m (.loop c body k) (.fault f)
+  | frame {env m env' dest k} : Resume env m (.frame env' dest k) (.fault .fellOffEnd)
 
 /-- `break` unwinds to the nearest loop and continues after it. -/
 inductive ResumeBreak : Env → Mem → Cont → Outcome → Prop
@@ -60,6 +71,8 @@ inductive ResumeBreak : Env → Mem → Cont → Outcome → Prop
   | seq {env m b k o} (h : ResumeBreak env m k o) : ResumeBreak env m (.seq b k) o
   | block {env m k o} (h : ResumeBreak env m k o) : ResumeBreak env m (.block k) o
   | loop {env m c body k o} (h : Resume env m k o) : ResumeBreak env m (.loop c body k) o
+  | frame {env m env' dest k} :
+      ResumeBreak env m (.frame env' dest k) (.fault .breakOutsideLoop)
 
 /-- `continue` unwinds to the nearest loop and re-tests its condition. -/
 inductive ResumeContinue : Env → Mem → Cont → Outcome → Prop
@@ -68,8 +81,23 @@ inductive ResumeContinue : Env → Mem → Cont → Outcome → Prop
   | block {env m k o} (h : ResumeContinue env m k o) : ResumeContinue env m (.block k) o
   | loop {env m c body k o} (h : Resume env m (.loop c body k) o) :
       ResumeContinue env m (.loop c body k) o
+  | frame {env m env' dest k} :
+      ResumeContinue env m (.frame env' dest k) (.fault .continueOutsideLoop)
 
 end
+
+/-- A return unwinds the callee's continuations, binds the result at the call
+frame, and resumes the caller's continuation. -/
+inductive ResumeRet : Env → Mem → Cont → Val → Outcome → Prop
+  | stop (env m v) : ResumeRet env m .stop v (.ret v m)
+  | seq {env m b k v o} (h : ResumeRet env m k v o) : ResumeRet env m (.seq b k) v o
+  | block {env m k v o} (h : ResumeRet env m k v o) : ResumeRet env m (.block k) v o
+  | loop {env m c body k v o} (h : ResumeRet env m k v o) :
+      ResumeRet env m (.loop c body k) v o
+  | frameSome {env m env' x k v o} (h : Resume (env'.update x v) m k o) :
+      ResumeRet env m (.frame env' (some x) k) v o
+  | frameNone {env m env' k v o} (h : Resume env' m k o) :
+      ResumeRet env m (.frame env' none k) v o
 
 /-- One step. -/
 inductive Step : State → Outcome → Prop
@@ -99,15 +127,35 @@ inductive Step : State → Outcome → Prop
       Step ⟨env, m, .while c body, k⟩ o
   | blockEnter {env m s k} :
       Step ⟨env, m, .block s, k⟩ (.step ⟨env, m, s, .block k⟩)
-  | retNone {env m k} : Step ⟨env, m, .ret none, k⟩ (.ret .undef m)
-  | retSome {env m e v k} (h : evalExpr env m e = .ok v) :
-      Step ⟨env, m, .ret (some e), k⟩ (.ret v m)
+  | retNoneResume {env m k o} (h : ResumeRet env m k .undef o) :
+      Step ⟨env, m, .ret none, k⟩ o
+  | retSomeResume {env m e v k o} (he : evalExpr env m e = .ok v)
+      (h : ResumeRet env m k v o) :
+      Step ⟨env, m, .ret (some e), k⟩ o
   | retFault {env m e f k} (h : evalExpr env m e = .error f) :
       Step ⟨env, m, .ret (some e), k⟩ (.fault f)
+  | call {env m f args dest k vs} (hargs : evalExprs env m args = .ok vs) :
+      Step ⟨env, m, .call f args dest, k⟩
+        (.step ⟨bindParams f.params vs, m, f.body, .frame env dest k⟩)
+  | callFault {env m f args dest k f'} (hargs : evalExprs env m args = .error f') :
+      Step ⟨env, m, .call f args dest, k⟩ (.fault f')
   | breakStep {env m k o} (h : ResumeBreak env m k o) :
       Step ⟨env, m, .break, k⟩ o
   | continueStep {env m k o} (h : ResumeContinue env m k o) :
       Step ⟨env, m, .continue, k⟩ o
+
+namespace Step
+
+/-- A `void` return at the function-body boundary. -/
+theorem retNone {env m} : Step ⟨env, m, .ret none, .stop⟩ (.ret .undef m) :=
+  Step.retNoneResume (ResumeRet.stop env m .undef)
+
+/-- A value return at the function-body boundary. -/
+theorem retSome {env m e v} (h : evalExpr env m e = .ok v) :
+    Step ⟨env, m, .ret (some e), .stop⟩ (.ret v m) :=
+  Step.retSomeResume h (ResumeRet.stop env m v)
+
+end Step
 
 /-- A run that ends in an outcome. -/
 inductive HaltsTo : State → Outcome → Prop
