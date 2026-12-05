@@ -705,6 +705,11 @@ revision and are recorded here for their interfaces.
       "interface": "STAGE1",
       "commit": "9bad658",
       "reason": "stage-1 kernel contracts landed"
+    },
+    {
+      "interface": "GRAMMAR",
+      "commit": "a83cfd9",
+      "reason": "structural grammar landed"
     }
   ]
 }
