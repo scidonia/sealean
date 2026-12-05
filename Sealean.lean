@@ -18,6 +18,7 @@ import Sealean.Contracts.Footprint
 import Sealean.Contracts.Assertion
 import Sealean.Contracts.Contract
 import Sealean.Examples.StoreByte
+import Sealean.Examples.Skip
 import Sealean.Json.Contract
 
 namespace Sealean

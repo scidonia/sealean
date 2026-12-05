@@ -15,6 +15,7 @@ namespace Sealean.Checks
 
 open Sealean
 open Sealean.Contracts
+open Sealean.Examples
 
 /-- Observers over `Except` results, since the core library does not give
 `Except` a `BEq`/`DecidableEq` instance. -/
@@ -75,23 +76,13 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 
 /-! ## The computable interpreter -/
 
-/-- `size_t skip(size_t i, size_t n) { while (i < n) { i = i + 1; } return i; }` -/
-def skipFunc : Func where
-  name := "skip"
-  params := [{ name := "i", ty := .u64 }, { name := "n", ty := .u64 }]
-  ret := .u64
-  body :=
-    .seq
-      (.while (.cmp .lt (.var "i" .u64) (.var "n" .u64))
-        (.assign (.local "i")
-          (.arith .add (.var "i" .u64) (.const (.int 1) .u64) .u64)))
-      (.ret (some (.var "i" .u64)))
+/-! ## The computable interpreter -/
 
-#guard (match run 40 (initState skipFunc [.int 3, .int 7] Mem.empty) with
+#guard (match run 40 (initState Examples.skipFunc [.int 3, .int 7] Mem.empty) with
   | some (.ret (.int 7) _) => true
   | _ => false)
 
-#guard (match run 8 (initState skipFunc [.int 5, .int 5] Mem.empty) with
+#guard (match run 8 (initState Examples.skipFunc [.int 5, .int 5] Mem.empty) with
   | some (.ret (.int 5) _) => true
   | _ => false)
 
@@ -110,5 +101,6 @@ def skipFunc : Func where
 #print axioms Json.toyReference_correct
 #print axioms Step_stepFun
 #print axioms run_sound
+#print axioms Examples.skip_totalCorrect
 
 end Sealean.Checks
