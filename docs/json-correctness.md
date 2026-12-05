@@ -39,6 +39,12 @@ record contents are all part of that claim.
 - The stage-1 units have their own C/IR refinement proofs under
   `LeanLLVM/JSON/Refinement/` (classification, entry, escape, UTF-8), including
   the validate-only body check.
+- Sealean models the same four units as named extern kernels in
+  `Sealean/Json/Stage1.lean`: block masks, entry positions, escape positions
+  and the UTF-8 verdict are `VerifiedKernel` values with pre/post contracts and
+  soundness proofs, joined by `Stage1`. The units are pinned to the Lean-LLVM
+  revision, but equality to the Lean-LLVM functions is not proved: that needs
+  the Lean-LLVM dependency and is outside this no-dependency library.
 - The walk model has a universal simulation theorem,
   `LeanLLVM/JSON/Refinement/JsonTapeValueResumeUniversal.lean` `simFamily`:
   every reference call at a reachable cursor has a walk counterpart, for every

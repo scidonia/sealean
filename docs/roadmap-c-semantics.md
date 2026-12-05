@@ -30,6 +30,9 @@ scope; item 7 records what a future scope decision would need to add.
 - **M3 — allocation contract.** `Semantics/Alloc.lean`: `alloc` and `free` are
   extern kernels with freshness, extent and release contracts; a program
   allocates through the kernel boundary without a new statement.
+- **D1 — stage-1 kernel contracts.** `Json/Stage1.lean`: block masks, entry
+  positions, escape positions and the UTF-8 verdict as verified extern kernels,
+  joined by `Stage1`; Lean-LLVM equality is pinned but not proved.
 
 ## Next
 

@@ -29,6 +29,7 @@ import Sealean.Examples.Literal
 import Sealean.Examples.Emit
 import Sealean.Examples.String
 import Sealean.Json.Contract
+import Sealean.Json.Stage1
 
 namespace Sealean
 

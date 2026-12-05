@@ -109,6 +109,10 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.number_maximal
 #print axioms extern_step_contract
 #print axioms stage1Compose_totalCorrect
+#print axioms Json.Stage1.masksKernel_satisfies
+#print axioms Json.Stage1.entryKernel_satisfies
+#print axioms Json.Stage1.escapeKernel_satisfies
+#print axioms Json.Stage1.utf8Kernel_satisfies
 #print axioms allocKernel_satisfies
 #print axioms freeKernel_satisfies
 #print axioms allocPost_fresh

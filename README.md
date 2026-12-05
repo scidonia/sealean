@@ -64,6 +64,7 @@ bash tests/checks/axioms.sh
 | `docs/json-spec.md` | the complete JSON correctness specification and its instantiation |
 | `experiments/json-bench/` | the flat C producer against simdjson and yyjson, with raw results |
 | `Sealean/Json/Contract.lean` | the reference/producer interface and its composition theorem |
+| `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
 
 ## Example
 
