@@ -26,6 +26,45 @@ revision and are recorded here for their interfaces.
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "M1's gate required the root import and its semantics change contradicted five status documents",
+      "changes": [
+        {
+          "item": "M1",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/Core/Ty.lean",
+            "Sealean/Core/Expr.lean",
+            "Sealean/Core/Stmt.lean",
+            "Sealean/Semantics/Eval.lean",
+            "Sealean/Semantics/Step.lean",
+            "Sealean/Semantics/Run.lean",
+            "Sealean/Semantics/Call.lean"
+          ],
+          "to": [
+            "Sealean.lean",
+            "Sealean/Core/Ty.lean",
+            "Sealean/Core/Expr.lean",
+            "Sealean/Core/Stmt.lean",
+            "Sealean/Semantics/Eval.lean",
+            "Sealean/Semantics/Step.lean",
+            "Sealean/Semantics/Run.lean",
+            "Sealean/Semantics/Call.lean",
+            "docs/c-semantics.md",
+            "docs/roadmap-c-semantics.md",
+            "docs/json-correctness.md",
+            "docs/json-spec.md",
+            "README.md"
+          ],
+          "basis": "boundary"
+        }
+      ]
+    }
+  ],
   "collector": "dag/json-proof",
   "base": "origin/main",
   "merge": "merge",
@@ -208,13 +247,19 @@ revision and are recorded here for their interfaces.
         "RUN"
       ],
       "ownedPaths": [
+        "Sealean.lean",
         "Sealean/Core/Ty.lean",
         "Sealean/Core/Expr.lean",
         "Sealean/Core/Stmt.lean",
         "Sealean/Semantics/Eval.lean",
         "Sealean/Semantics/Step.lean",
         "Sealean/Semantics/Run.lean",
-        "Sealean/Semantics/Call.lean"
+        "Sealean/Semantics/Call.lean",
+        "docs/c-semantics.md",
+        "docs/roadmap-c-semantics.md",
+        "docs/json-correctness.md",
+        "docs/json-spec.md",
+        "README.md"
       ],
       "profile": "Standard",
       "workflow": "build-first",
@@ -611,6 +656,11 @@ revision and are recorded here for their interfaces.
       "interface": "WHILE",
       "commit": "89bc19d",
       "reason": "generic while rule landed"
+    },
+    {
+      "interface": "CALL",
+      "commit": "5493f96",
+      "reason": "calls, fields and arrays landed"
     }
   ]
 }
