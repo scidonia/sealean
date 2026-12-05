@@ -93,7 +93,12 @@ def Correct (r : Reference) (p : Producer) : Prop :=
       ∃ t v, r.parse bs = .ok t ∧ r.decodeTape t = some v ∧
         r.ValidDocument bs v ∧ o.tokens = r.tokensOf t) ∧
     (∀ o, p.run bs = o → o.status = .invalid →
-      ¬ ∃ v, r.ValidDocument bs v)
+      ¬ ∃ v, r.ValidDocument bs v) ∧
+    (∀ o, p.run bs = o →
+      (o.status = .inputTooLong ∨ o.status = .depthExceeded ∨
+        o.status = .outOfCapacity) →
+      ∃ e, r.parse bs = .error e ∧ r.statusOf e = o.status ∧
+        o.refusal = some (r.errorOf e))
 
 def Complete (r : Reference) (p : Producer) : Prop :=
   ∀ bs v, r.ValidDocument bs v → r.withinLimits bs v →
@@ -104,9 +109,10 @@ def SpecCorrect (r : Reference) (p : Producer) : Prop :=
 ```
 
 `Agrees` is the one implementation obligation. `Correct` is the JSON
-soundness/refusal contract; `Complete` is the acceptance direction. A limit
-outcome is not a syntax verdict: `Agrees` fixes its status and payload to the
-reference's, and `Correct` makes no validity claim about it.
+soundness, refusal and limit-status contract; `Complete` is the acceptance
+direction. A limit outcome is not a syntax verdict: the third conjunct requires
+it to be the reference's own limit error, and makes no validity claim about the
+input.
 
 ## 5. Instantiation with Lean-LLVM's JSON semantics
 

@@ -120,7 +120,12 @@ def Correct (r : Reference) (p : Producer) : Prop :=
       ∃ t v, r.parse bs = .ok t ∧ r.decodeTape t = some v ∧
         r.ValidDocument bs v ∧ o.tokens = r.tokensOf t) ∧
     (∀ o, p.run bs = o → o.status = .invalid →
-      ¬ ∃ v, r.ValidDocument bs v)
+      ¬ ∃ v, r.ValidDocument bs v) ∧
+    (∀ o, p.run bs = o →
+      (o.status = .inputTooLong ∨ o.status = .depthExceeded ∨
+        o.status = .outOfCapacity) →
+      ∃ e, r.parse bs = .error e ∧ r.statusOf e = o.status ∧
+        o.refusal = some (r.errorOf e))
 
 /-- The completeness direction: every document the reference accepts within its
 limits is a success of the producer. -/
@@ -139,7 +144,7 @@ supply the relation to the specification. -/
 theorem correct_of_agrees (r : Reference) (p : Producer)
     (h : Agrees r p) : Correct r p := by
   intro bs
-  constructor
+  refine ⟨?_, ?_, ?_⟩
   · intro o ho hok
     have ha := h bs o ho
     cases hp : r.parse bs with
@@ -170,6 +175,18 @@ theorem correct_of_agrees (r : Reference) (p : Producer)
           rw [← hpair.1]
           exact hinv
         exact r.invalid bs e hp heinv
+  · intro o ho hlim
+    have ha := h bs o ho
+    cases hp : r.parse bs with
+    | ok t =>
+        have hpair : o.status = .ok ∧ o.tokens = r.tokensOf t := by
+          simpa [hp] using ha
+        rcases hlim with h | h | h <;> rw [hpair.1] at h <;> cases h
+    | error e =>
+        have hpair : o.status = r.statusOf e ∧
+            o.refusal = some (r.errorOf e) := by
+          simpa [hp] using ha
+        exact ⟨e, rfl, hpair.1.symm, hpair.2⟩
 
 /-- Agreement gives completeness too: the reference's completeness supplies the
 tape, and agreement makes the producer's status the reference's. -/
