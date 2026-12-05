@@ -5,6 +5,10 @@ This page records the correctness target for the JSON producer benchmarked in
 prevents a total-correctness claim about the C program at this revision. It is
 a status record, not a proof.
 
+**Verdict.** The benchmarked C artifact is not proved totally correct at the
+revisions inspected. The reference parser and the producer *model* are proved;
+the C walk's implementation of that model is the open premise.
+
 ## The target
 
 The reference semantics is Lean-LLVM's, not a new one:
@@ -40,18 +44,23 @@ record contents are all part of that claim.
   every reference call at a reachable cursor has a walk counterpart, for every
   byte list satisfying the stage facts (`ep = entryPositions bs`,
   `xp = stagedEscapes bs`, `hi = anyHi bs`, `Utf8Chars bs`).
-- Lean-LLVM's recorded state at `649ec5b` reports `producerSound :
-  ProducerSound Limits.default`, which closes reference acceptance against walk
-  acceptance and record agreement at the default limits.
+- Lean-LLVM's recorded state at `649ec5b` proves `producerSound :
+  ProducerSound Limits.default` (`NativeEntry.lean:1570`), which closes
+  reference acceptance against walk acceptance and record agreement at the
+  default limits. `nativeParserCorrect_of_sound` (`NativeEntry.lean:1578`) then
+  takes `NativeRunRefines Limits.default` as its only premise.
 
 ## What is not proved
 
 The C program's own execution is not connected to that model at this revision.
 
-- The public native entry is assembled from premises. The recorded handoff
-  names `NativeABI` (packing), `FlatValidateBodyArtifact` (the emitted validator
-  against the pinned one), and `CompiledWalkImplementsModel` (the compiled walk
-  against the producer model). The third premise is algorithmic: a
+- The public native entry is assembled from premises. `nativeParserCorrect_of_trust`
+  (`JsonTapeNativeRun.lean:303`) takes `compiledWalk : CompiledWalkImplementsModel l emit`
+  and `artifact : FlatValidateBodyArtifact emit`. `CompiledWalkImplementsModel`
+  (`JsonTapeNativeRun.lean:212`) is itself defined as the chain
+  `FlatValidateBodyArtifact emit → flatValidateBody_refines → NativeCRefines l`;
+  the module records that a walk model is still needed to make it a proved
+  statement rather than an assumed one. The premise is algorithmic: a
   semantics-preserving compiler can faithfully compile a walk that emits the
   wrong token, so compilation correctness alone does not discharge it.
 - `ParseNative.lean` states the refusal replay is sound only under "the producer
