@@ -225,6 +225,7 @@ composition theorem is the same one.
 | The interface is inhabited | `toyReference_correct` | proved |
 | The C producer agrees with the reference | `CompiledWalkImplementsModel` / `NativeCRefines` | **open** |
 | The adapter packs and decodes the object | `NativeABI`, `decodeNativeOut` | named premise; decoder has `#guard` witnesses |
+| The Sealean tape ABI decodes the packed object | `Sealean/Json/Abi.lean`: `decodeTape_encodeTape`, `decodeTape_projections`, `encodeTape_length` | proved; equality with `decodeNativeOut` is not claimed |
 | The body check refines the pinned body | `flatValidateBody_refines_proof` | proved |
 
 ## 9. Checks

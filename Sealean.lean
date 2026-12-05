@@ -30,6 +30,7 @@ import Sealean.Examples.Emit
 import Sealean.Examples.String
 import Sealean.Json.Contract
 import Sealean.Json.Stage1
+import Sealean.Json.Abi
 
 namespace Sealean
 

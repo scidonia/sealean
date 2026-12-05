@@ -65,6 +65,7 @@ bash tests/checks/axioms.sh
 | `experiments/json-bench/` | the flat C producer against simdjson and yyjson, with raw results |
 | `Sealean/Json/Contract.lean` | the reference/producer interface and its composition theorem |
 | `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
+| `Sealean/Json/Abi.lean` | tape header, status, refusal and record decode with the 16 + 8*count extent |
 
 ## Example
 

@@ -113,6 +113,15 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.Stage1.entryKernel_satisfies
 #print axioms Json.Stage1.escapeKernel_satisfies
 #print axioms Json.Stage1.utf8Kernel_satisfies
+#print axioms Json.Abi.wordOf_wordBytes
+#print axioms Json.Abi.statusOfCode?_statusCode
+#print axioms Json.Abi.decodeHeader_statusWord
+#print axioms Json.Abi.decodeRecord_encodeRecord_token
+#print axioms Json.Abi.decodeTokens_recordWords_recordBytes
+#print axioms Json.Abi.encodeTape_length
+#print axioms Json.Abi.encodeTape_count
+#print axioms Json.Abi.decodeTape_encodeTape
+#print axioms Json.Abi.decodeTape_projections
 #print axioms allocKernel_satisfies
 #print axioms freeKernel_satisfies
 #print axioms allocPost_fresh

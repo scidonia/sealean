@@ -39,6 +39,10 @@ record contents are all part of that claim.
 - The stage-1 units have their own C/IR refinement proofs under
   `LeanLLVM/JSON/Refinement/` (classification, entry, escape, UTF-8), including
   the validate-only body check.
+- Sealean models the tape ABI in `Sealean/Json/Abi.lean`: the packed header,
+  status, refusal payload and record buffer decode to the specification's
+  `Observation`, with the `16 + 8*count` extent; equality with Lean-LLVM's
+  `decodeNativeOut` is not claimed.
 - Sealean models the same four units as named extern kernels in
   `Sealean/Json/Stage1.lean`: block masks, entry positions, escape positions
   and the UTF-8 verdict are `VerifiedKernel` values with pre/post contracts and
