@@ -700,6 +700,11 @@ revision and are recorded here for their interfaces.
       "interface": "EMIT",
       "commit": "7408d60",
       "reason": "record emission landed"
+    },
+    {
+      "interface": "STAGE1",
+      "commit": "9bad658",
+      "reason": "stage-1 kernel contracts landed"
     }
   ]
 }
