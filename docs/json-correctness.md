@@ -49,6 +49,13 @@ record contents are all part of that claim.
   soundness proofs, joined by `Stage1`. The units are pinned to the Lean-LLVM
   revision, but equality to the Lean-LLVM functions is not proved: that needs
   the Lean-LLVM dependency and is outside this no-dependency library.
+- Sealean proves a model-side walk in `Sealean/Json/Walk.lean`: a canonical
+  tokenizer over `Sealean/Json/Stage1.lean`'s byte-class predicates, the C2
+  model's `observe` observation at the limits, ABI record agreement, and total
+  correctness of an emission `Func` over caller-provided buffers. It does not
+  traverse the staged entry/escape arrays, and no lemma ties
+  `Stage1.entryPositions`/`stagedEscapes` to token boundaries; the C walk is
+  still the open premise below.
 - The walk model has a universal simulation theorem,
   `LeanLLVM/JSON/Refinement/JsonTapeValueResumeUniversal.lean` `simFamily`:
   every reference call at a reachable cursor has a walk counterpart, for every

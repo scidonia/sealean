@@ -33,6 +33,7 @@ scope; item 7 records what a future scope decision would need to add.
 - **D1 — stage-1 kernel contracts.** `Json/Stage1.lean`: block masks, entry
   positions, escape positions and the UTF-8 verdict as verified extern kernels,
   joined by `Stage1`; Lean-LLVM equality is pinned but not proved.
+- **D2 — tape walk.** `Json/Walk.lean`: a canonical tokenizer over Stage1's byte-class predicates, the C2 `observe` observation at the limits, ABI record agreement, and total correctness of an emission `Func` over caller buffers; the literal staged-array C walk remains open.
 - **D3 — tape ABI.** `Json/Abi.lean`: the packed header, status, refusal and
   record buffer decode to `Observation`, with the `16 + 8*count` extent.
 - **C1 — structural grammar.** `Examples/Grammar.lean`: the bracket, comma and
