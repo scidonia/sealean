@@ -210,4 +210,11 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.skip_faultFree
 #print axioms Examples.skip_zero_one_no_addressOfLocal
 
+#print axioms Examples.jsonParse_totalCorrect
+#print axioms Examples.jsonParse_verified
+#print axioms Examples.jsonParse_faultFree
+#print axioms Examples.jsonParse_null_slice
+#print axioms Examples.jsonParse_invalid_return
+#print axioms Examples.jsonParse_limit_return
+
 end Sealean.Checks

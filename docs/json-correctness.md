@@ -81,7 +81,11 @@ record contents are all part of that claim.
 
 ## What is not proved
 
-The C program's own execution is not connected to that model at this revision.
+The benchmarked C program's own execution is not connected to that model at this
+revision. The separate scalar parser slice (`c/json_parser.c` +
+`Sealean/Examples/ParserSlice.lean`) is bound to exact C text, but it handles
+only whitespace plus `null`, refuses the rest as invalid, and claims no
+reference agreement.
 
 - The public native entry is assembled from premises. `nativeParserCorrect_of_trust`
   (`JsonTapeNativeRun.lean:303`) takes `compiledWalk : CompiledWalkImplementsModel l emit`
