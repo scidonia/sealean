@@ -81,6 +81,10 @@ record contents are all part of that claim.
 
 ## What is not proved
 
+- The source-bound scalar parser now covers whitespace, `null`, strings, escapes,
+  UTF-8 policy, numbers and literals in `Sealean/Examples/ParserScalars.lean`
+  over the shipped C entry. It is not a complete parser and claims no reference
+  agreement.
 The benchmarked C program's own execution is not connected to that model at this
 revision. The separate scalar parser slice (`c/json_parser.c` +
 `Sealean/Examples/ParserSlice.lean`) is bound to exact C text, but it handles

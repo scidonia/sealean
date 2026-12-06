@@ -10,7 +10,7 @@ SOURCE=c/json_parser.c
 HEADER=c/json_parser.h
 USE_DIGEST=1
 
-SOURCE_SHA256=486ed7b723a003682e2abafe3a5f36bbdfa1a77fa6f5dd2534760701f91008ca
+SOURCE_SHA256=d358c47019c7e08cc236c9e196a78c170df75d0ec3523877cae6ada2d2b384ce
 HEADER_SHA256=fc0d48b4fc2a65417e8bf57d4f0dd8de89dd382f2124bd7a8efcbed782dbf6f1
 
 usage() {
@@ -138,6 +138,56 @@ BODY_LINES=(
   '  }'
   '  tape[0] = 1; tape[1] = 0; return 1;'
   '}'
+  'static uint64_t scan_string(const uint8_t *p, uint64_t start, uint64_t n) {'
+  '  uint64_t bad = 0;'
+  '  while (i < n && bad == 0) {'
+  '    if (p[i] == 34) { bad = 2; i = i + 1; }'
+  '    else if (p[i] == 92) {'
+  '        else if (p[i+1] == 117) {'
+  '    else if (p[i] < 32) { bad = 1; i = 0; }'
+  '    else if (p[i] < 128) { i = i + 1; }'
+  '    else if (p[i] < 194) { bad = 1; i = 0; }'
+  '    else if (p[i] < 224) {'
+  '    else if (p[i] < 240) {'
+  '    else if (p[i] < 245) {'
+  '  if (bad == 2) { return i; }'
+  'static uint64_t literal(const uint8_t *p, uint64_t i, uint64_t n) {'
+  '  uint64_t r = 0;'
+  '  else if (i < n && p[i] == 116 && i + 4 <= n && p[i+1] == 114 && p[i+2] == 117 && p[i+3] == 101) { r = i + 4; }'
+  '  else if (i < n && p[i] == 102 && i + 5 <= n && p[i+1] == 97 && p[i+2] == 108 && p[i+3] == 115 && p[i+4] == 101) { r = i + 5; }'
+  'static uint64_t scan_number(const uint8_t *data, uint64_t n, uint64_t i) {'
+  '  uint64_t value = 0;'
+  '  uint64_t over = 0;'
+  '  while (i < n && 48 <= data[i] && data[i] <= 57) {'
+  '    over = over || value > 1844674407370955161 || (value == 1844674407370955161 && ((uint64_t)data[i] - 48) > 5);'
+  '    value = value * 10 + ((uint64_t)data[i] - 48);'
+  '  return i * (1 - over);'
+  'static uint64_t rfc_number(const uint8_t *data, uint64_t i, uint64_t n) {'
+  '  uint64_t s = i;'
+  '  if (s < n && data[s] == 45) { s = s + 1; }'
+  '  if (!(s < n && 48 <= data[s] && data[s] <= 57)) { return 0; }'
+  '  d = scan_number(data, n, s);'
+  '  if (data[s] == 48 && d > s + 1) { return 0; }'
+  '  if (e < n && data[e] == 46) {'
+  '    if (!(e + 1 < n && 48 <= data[e+1] && data[e+1] <= 57)) { return 0; }'
+  '    d = scan_number(data, n, e + 1);'
+  '  if (e < n && (data[e] == 101 || data[e] == 69)) {'
+  '    if (e < n && (data[e] == 43 || data[e] == 45)) { e = e + 1; }'
+  '  if (e < n && data[e] != 34 && data[e] != 44 && data[e] != 58 && data[e] != 91 && data[e] != 93 &&'
+  '  uint64_t j = 0;'
+  '  uint64_t kind = 0;'
+  '  if (i < n && data[i] == 34) {'
+  '    j = scan_string(data, i, n);'
+  '    if (j != 0) {'
+  '      tape[0] = 0; tape[1] = 0; tape[2] = 10 + i * 16 + j * 17179869184; return 0;'
+  '  if (i < n && (data[i] == 45 || (48 <= data[i] && data[i] <= 57))) {'
+  '    j = rfc_number(data, i, n);'
+  '      tape[0] = 0; tape[1] = 0; tape[2] = 9 + i * 16 + j * 17179869184; return 0;'
+  '  if (i < n && (data[i] == 116 || data[i] == 102)) {'
+  '    j = literal(data, i, n);'
+  '      kind = 7;'
+  '      if (data[i] == 102) { kind = 8; }'
+  '      tape[0] = 0; tape[1] = 0; tape[2] = kind + i * 16 + j * 17179869184; return 0;'
 )
 for line in "${BODY_LINES[@]}"; do
   check_line "$SOURCE" "$line" "canonical body line"

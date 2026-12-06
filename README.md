@@ -58,6 +58,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Examples/Literal.lean` | exact `null`/`true`/`false` scanner |
 | `Sealean/Examples/Emit.lean` | packed 64-bit record store and decoder |
 | `Sealean/Examples/ParserSlice.lean` | source-bound whitespace + null slice of the shipped scalar parser |
+| `Sealean/Examples/ParserScalars.lean` | source-bound scalar-value slice: strings, escapes, UTF-8, numbers, literals |
 | `Sealean/Examples/String.lean` | quoted-string scanner with escapes and strict UTF-8 |
 | `Sealean/Examples/Grammar.lean` | structural grammar state machine and accept/refuse agreement |
 | `Sealean/Examples/FullGrammar.lean` | full value grammar proof module over the structural machine |

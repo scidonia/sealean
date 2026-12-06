@@ -217,4 +217,34 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.jsonParse_invalid_return
 #print axioms Examples.jsonParse_limit_return
 
+#print axioms Examples.extern_step_ofContract
+#print axioms Examples.input_bytes_of_readable
+#print axioms Examples.bytes_unique
+#print axioms Examples.rfcEnd_sound
+#print axioms Examples.rfcEnd_complete
+#print axioms Examples.rfcEnd_eq_scalarEnd_iff
+#print axioms Examples.rfcEnd_le_scalarEnd
+#print axioms Examples.stringKernel_pre
+#print axioms Examples.numberKernel_pre
+#print axioms Examples.literalKernel_pre
+#print axioms Examples.rfcNumber_totalCorrect
+#print axioms Examples.rfcNumber_accepts
+#print axioms Examples.rfcNumber_refuses
+#print axioms Examples.rfcNumberKernel_pre
+#print axioms Examples.jsonScalars_entry_steps
+#print axioms Examples.jsonScalars_totalCorrect
+#print axioms Examples.jsonScalars_verified
+#print axioms Examples.jsonScalars_string_slice
+#print axioms Examples.jsonScalars_number_slice
+#print axioms Examples.jsonScalars_true_slice
+#print axioms Examples.jsonScalars_false_slice
+#print axioms Examples.jsonScalars_tokenAt_accept
+#print axioms Examples.jsonScalars_frame_of_post
+#print axioms Examples.jsonScalars_header_of_post
+#print axioms Examples.jsonScalars_record_of_post
+#print axioms Examples.scalarsBodyLines_nonempty
+#print axioms Examples.jsonScalarsWitness_string_escape
+#print axioms Examples.jsonScalarsWitness_string_utf8
+#print axioms Examples.jsonScalarsWitness_number
+
 end Sealean.Checks

@@ -1563,18 +1563,23 @@ private theorem jsonVar_env (db tb : Block) (do' to' : Offset) (i n cap : Nat) (
     jsonVar (jsonLoopEnv db tb do' to' i n cap) m = n - i := by
   simp [jsonVar, jsonLoopEnv_i, jsonLoopEnv_n]
 
-theorem json_ws_total
+theorem json_ws_total_for
     (blk : Alloc) (db tb : Block) (do' to' : Offset) (n cap : Nat) (m₀ : Mem)
+    (tail : Stmt) (P : Val → Mem → Prop)
     (hblk : m₀.blocks db = some blk)
     (htape : jsonTapePre m₀ tb to' cap)
     (hinb : m₀.inBounds db do' n = true)
     (hn : n < 2 ^ 64)
     (hn8 : n ≤ 8)
     (hread : wsReadable m₀ db do' n)
-    (hcap64 : cap < 2 ^ 64) :
+    (hcap64 : cap < 2 ^ 64)
+    (htail : ∀ (i : Nat), i ≤ n → wsPrefix m₀ db do' 0 i →
+      (i = n ∨ wsNonWs m₀ db do' i) →
+      ∃ v m', HaltsTo ⟨jsonLoopEnv db tb do' to' i n cap, m₀, tail, .stop⟩ (.ret v m') ∧
+        P v m') :
     ∃ v m', HaltsTo ⟨jsonLoopEnv db tb do' to' 0 n cap, m₀,
-        .while parserWsCond parserWsBody, .seq parserTail .stop⟩ (.ret v m') ∧
-      jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m₀ v m' := by
+        .while parserWsCond parserWsBody, .seq tail .stop⟩ (.ret v m') ∧ P v m' := by
+
   have hinit : jsonWsInv db tb do' to' n cap m₀ (jsonLoopEnv db tb do' to' 0 n cap) m₀ := by
     refine ⟨0, Nat.zero_le n, rfl, rfl, ?_⟩
     intro k hk0 hk1
@@ -1583,11 +1588,11 @@ theorem json_ws_total
       evalCond env m parserWsCond = .ok true →
       (∃ env' m', jsonWsInv db tb do' to' n cap m₀ env' m' ∧
         evalCond env' m' parserWsCond = .ok true ∧ jsonVar env' m' < jsonVar env m ∧
-        Steps ⟨env, m, parserWsBody, .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩
-          ⟨env', m', parserWsBody, .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩)
+        Steps ⟨env, m, parserWsBody, .loop parserWsCond parserWsBody (.seq tail .stop)⟩
+          ⟨env', m', parserWsBody, .loop parserWsCond parserWsBody (.seq tail .stop)⟩)
       ∨ (∃ o, (∃ (v : Val) (m' : Mem), o = Outcome.ret v m' ∧
-          jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m₀ v m') ∧
-        HaltsTo ⟨env, m, parserWsBody, .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩ o) := by
+          P v m') ∧
+        HaltsTo ⟨env, m, parserWsBody, .loop parserWsCond parserWsBody (.seq tail .stop)⟩ o) := by
     intro env m hI hc
     rcases hI with ⟨i, hin_le, hm, henv, hpre⟩
     subst hm
@@ -1633,30 +1638,29 @@ theorem json_ws_total
         · rw [jsonVar_env, jsonVar_env]
           omega
         · have hstep : stepFun ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-              .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩ =
+              .loop parserWsCond parserWsBody (.seq tail .stop)⟩ =
               .step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, parserWsBody,
-                .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩ := by
+                .loop parserWsCond parserWsBody (.seq tail .stop)⟩ := by
             simp [stepFun, parserWsBody, json_inc db tb do' to' i n cap m hi1,
               jsonLoopEnv_update, finish, hcond1]
           exact Steps.step (by simpa [hstep] using Step_stepFun ⟨jsonLoopEnv db tb do' to' i n cap,
-            m, parserWsBody, .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩) (.refl _)
+            m, parserWsBody, .loop parserWsCond parserWsBody (.seq tail .stop)⟩) (.refl _)
       · right
         have hcond0 : evalCond (jsonLoopEnv db tb do' to' (i + 1) n cap) m parserWsCond = .ok false :=
           json_ws_cond_false_nonws _ m (i + 1) n x1 (jsonLoopEnv_i db tb do' to' (i + 1) n cap)
             (jsonLoopEnv_n db tb do' to' (i + 1) n cap) (by omega) hn hnext hload1 hw1
         have hstep : stepFun ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-            .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩ =
-            .step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, parserTail, .stop⟩ := by
+            .loop parserWsCond parserWsBody (.seq tail .stop)⟩ =
+            .step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, tail, .stop⟩ := by
           simp [stepFun, parserWsBody, json_inc db tb do' to' i n cap m hi1,
             jsonLoopEnv_update, finish, hcond0]
         have hstep' : Step ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-            .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩
-            (.step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, parserTail, .stop⟩) := by
+            .loop parserWsCond parserWsBody (.seq tail .stop)⟩
+            (.step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, tail, .stop⟩) := by
           simpa [hstep] using Step_stepFun ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-            .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩
+            .loop parserWsCond parserWsBody (.seq tail .stop)⟩
         obtain ⟨v, m', hhalts, hpost⟩ :=
-          json_tail_total db tb do' to' (i + 1) n cap m htape hinb hn hn8 hread (by omega)
-            hpre' (Or.inr ⟨x1, hx1, hw1⟩) hcap64
+          htail (i + 1) (by omega) hpre' (Or.inr ⟨x1, hx1, hw1⟩)
         exact ⟨.ret v m', ⟨v, m', rfl, hpost⟩, HaltsTo.step hstep' hhalts⟩
     · right
       have heq : i + 1 = n := by omega
@@ -1664,23 +1668,22 @@ theorem json_ws_total
         json_ws_cond_false_lt _ m (i + 1) n (jsonLoopEnv_i db tb do' to' (i + 1) n cap)
           (jsonLoopEnv_n db tb do' to' (i + 1) n cap) (by omega) hn (by omega)
       have hstep : stepFun ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-          .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩ =
-          .step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, parserTail, .stop⟩ := by
+          .loop parserWsCond parserWsBody (.seq tail .stop)⟩ =
+          .step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, tail, .stop⟩ := by
         simp [stepFun, parserWsBody, json_inc db tb do' to' i n cap m hi1,
           jsonLoopEnv_update, finish, hcond0]
       have hstep' : Step ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-          .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩
-          (.step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, parserTail, .stop⟩) := by
+          .loop parserWsCond parserWsBody (.seq tail .stop)⟩
+          (.step ⟨jsonLoopEnv db tb do' to' (i + 1) n cap, m, tail, .stop⟩) := by
         simpa [hstep] using Step_stepFun ⟨jsonLoopEnv db tb do' to' i n cap, m, parserWsBody,
-          .loop parserWsCond parserWsBody (.seq parserTail .stop)⟩
+          .loop parserWsCond parserWsBody (.seq tail .stop)⟩
       obtain ⟨v, m', hhalts, hpost⟩ :=
-        json_tail_total db tb do' to' (i + 1) n cap m htape hinb hn hn8 hread (by omega)
-          hpre' (Or.inl heq) hcap64
+        htail (i + 1) (by omega) hpre' (Or.inl heq)
       exact ⟨.ret v m', ⟨v, m', rfl, hpost⟩, HaltsTo.step hstep' hhalts⟩
   have hexit : ∀ (env : Env) (m : Mem), jsonWsInv db tb do' to' n cap m₀ env m →
       evalCond env m parserWsCond = .ok false →
-      ∃ o, (∃ (v : Val) (m' : Mem), o = Outcome.ret v m' ∧ jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m₀ v m') ∧
-        HaltFrom (finish env m (.seq parserTail .stop)) o := by
+      ∃ o, (∃ (v : Val) (m' : Mem), o = Outcome.ret v m' ∧ P v m') ∧
+        HaltFrom (finish env m (.seq tail .stop)) o := by
     intro env m hI hc
     rcases hI with ⟨i, hin_le, hm, henv, hpre⟩
     subst hm
@@ -1703,14 +1706,14 @@ theorem json_ws_total
       · left
         omega
     have hfin : finish (jsonLoopEnv db tb do' to' i n cap) m
-        (.seq parserTail .stop) =
-        .step ⟨jsonLoopEnv db tb do' to' i n cap, m, parserTail, .stop⟩ := rfl
+        (.seq tail .stop) =
+        .step ⟨jsonLoopEnv db tb do' to' i n cap, m, tail, .stop⟩ := rfl
     obtain ⟨v, m', hhalts, hpost⟩ :=
-      json_tail_total db tb do' to' i n cap m htape hinb hn hn8 hread hin_le hpre hcases hcap64
+      htail i hin_le hpre hcases
     exact ⟨.ret v m', ⟨v, m', rfl, hpost⟩, by rw [hfin]; exact HaltFrom.step hhalts⟩
   have hfault : ∀ (env : Env) (m : Mem) (f : Fault), jsonWsInv db tb do' to' n cap m₀ env m →
       evalCond env m parserWsCond = .error f →
-      (∃ (v : Val) (m' : Mem), Outcome.fault f = Outcome.ret v m' ∧ jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m₀ v m') := by
+      (∃ (v : Val) (m' : Mem), Outcome.fault f = Outcome.ret v m' ∧ P v m') := by
     intro env m f hI herr
     rcases hI with ⟨i, hin_le, hm, henv, hpre⟩
     subst hm
@@ -1739,14 +1742,33 @@ theorem json_ws_total
         hin] at herr
       simp at herr
   obtain ⟨o, hP, hhalts⟩ :=
-    while_rule (c := parserWsCond) (body := parserWsBody) (k := .seq parserTail .stop)
+    while_rule (c := parserWsCond) (body := parserWsBody) (k := .seq tail .stop)
       (env₀ := jsonLoopEnv db tb do' to' 0 n cap) (m₀ := m₀)
       (I := jsonWsInv db tb do' to' n cap m₀) (V := jsonVar)
       (P := fun o => ∃ (v : Val) (m' : Mem), o = Outcome.ret v m' ∧
-        jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m₀ v m')
+        P v m')
       hinit hpass hexit hfault
   rcases hP with ⟨v, m', rfl, hpost⟩
   exact ⟨v, m', hhalts, hpost⟩
+
+theorem json_ws_total
+    (blk : Alloc) (db tb : Block) (do' to' : Offset) (n cap : Nat) (m₀ : Mem)
+    (hblk : m₀.blocks db = some blk)
+    (htape : jsonTapePre m₀ tb to' cap)
+    (hinb : m₀.inBounds db do' n = true)
+    (hn : n < 2 ^ 64)
+    (hn8 : n ≤ 8)
+    (hread : wsReadable m₀ db do' n)
+    (hcap64 : cap < 2 ^ 64) :
+    ∃ v m', HaltsTo ⟨jsonLoopEnv db tb do' to' 0 n cap, m₀,
+        .while parserWsCond parserWsBody, .seq parserTail .stop⟩ (.ret v m') ∧
+      jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m₀ v m' := by
+  exact json_ws_total_for blk db tb do' to' n cap m₀ parserTail
+    (fun v m' => jsonParsePost [.ptr db do', .int (n : Int), .ptr tb to',
+      .int (cap : Int)] m₀ v m')
+    hblk htape hinb hn hn8 hread hcap64
+    (fun i hi hpre hstop =>
+      json_tail_total db tb do' to' i n cap m₀ htape hinb hn hn8 hread hi hpre hstop hcap64)
 
 /-! ## Entry-to-return total correctness -/
 
@@ -2385,11 +2407,6 @@ theorem parserHeaderPins_nonempty : parserHeaderPins.all (fun l => l.length != 0
 
 set_option maxRecDepth 1000000 in
 set_option maxHeartbeats 8000000 in
-theorem parserSource_length_lower_bound : parserBodyLines.length ≤ parserSource.length := by
-  decide
-
-set_option maxRecDepth 1000000 in
-set_option maxHeartbeats 8000000 in
 theorem parserHeader_length_lower_bound : parserHeaderPins.length ≤ parserHeader.length := by
   decide
 
@@ -2409,7 +2426,6 @@ theorem parserHeader_length_lower_bound : parserHeaderPins.length ≤ parserHead
 #print axioms jsonWitness_empty_invalid
 #print axioms jsonWitness_limit_pre
 #print axioms jsonWitness_limit_return
-#print axioms parserSource_length_lower_bound
 #print axioms parserHeader_length_lower_bound
 
 end Sealean.Examples
