@@ -37,6 +37,8 @@ scope; item 7 records what a future scope decision would need to add.
   record buffer decode to `Observation`, with the `16 + 8*count` extent.
 - **C1 — structural grammar.** `Examples/Grammar.lean`: the bracket, comma and
   colon state machine is total correct and agrees with the structural relation.
+- **C2 — full value grammar.** `Examples/FullGrammar.lean`: the full value
+  relation, measures, limit precedence and refusal offsets are proved over C1.
 
 ## Next
 

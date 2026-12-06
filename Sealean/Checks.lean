@@ -151,4 +151,18 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.grammar_agreement
 #print axioms Examples.tape_decode_unique
 
+#print axioms Examples.JV_iff_V
+#print axioms Examples.drive_accept_iff_full
+#print axioms Examples.tokenCount_eq
+#print axioms Examples.depth_eq
+#print axioms Examples.observe_ok_iff
+#print axioms Examples.observe_invalid_no_value
+#print axioms Examples.observe_inputTooLong_iff
+#print axioms Examples.observe_outOfCapacity_iff
+#print axioms Examples.observe_depthExceeded_JV
+#print axioms Examples.observe_offset_bounds
+#print axioms Examples.observe_offset_limit_positions
+#print axioms Examples.observe_offset_first_failure
+#print axioms Examples.observe_correct_complete
+
 end Sealean.Checks
