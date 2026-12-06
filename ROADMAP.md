@@ -710,6 +710,11 @@ revision and are recorded here for their interfaces.
       "interface": "GRAMMAR",
       "commit": "a83cfd9",
       "reason": "structural grammar landed"
+    },
+    {
+      "interface": "FULL",
+      "commit": "d3f1265",
+      "reason": "full value grammar landed"
     }
   ]
 }
