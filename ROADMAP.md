@@ -37,6 +37,32 @@ has landed and re-check the earlier slice's source binding.
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "C2 must re-elaborate C1's source-length binding after extending the C unit; ParserSlice is shared only for the heartbeat bound",
+      "changes": [
+        {
+          "item": "C2",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "c/json_parser.c",
+            "Sealean/Examples/ParserScalars.lean",
+            "tools/check_parser_source.sh"
+          ],
+          "to": [
+            "c/json_parser.c",
+            "Sealean/Examples/ParserScalars.lean",
+            "tools/check_parser_source.sh",
+            "Sealean/Examples/ParserSlice.lean"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
+    }
+  ],
   "collector": "dag/c-json-parser",
   "base": "bbd6d89",
   "merge": "merge",
@@ -152,7 +178,8 @@ has landed and re-check the earlier slice's source binding.
       "ownedPaths": [
         "c/json_parser.c",
         "Sealean/Examples/ParserScalars.lean",
-        "tools/check_parser_source.sh"
+        "tools/check_parser_source.sh",
+        "Sealean/Examples/ParserSlice.lean"
       ],
       "overlap": "serialize",
       "order": 2,
