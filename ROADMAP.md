@@ -76,6 +76,11 @@ has landed and re-check the earlier slice's source binding.
       "interface": "DET",
       "commit": "a771a3c",
       "reason": "deterministic semantics landed"
+    },
+    {
+      "interface": "CABI",
+      "commit": "0b67cae",
+      "reason": "source-bound parser slice landed"
     }
   ],
   "items": [
