@@ -155,3 +155,5 @@ artifact; it does not certify it.
 
 The benchmark result is in `experiments/json-bench/README.md`; the complete
 specification and its instantiation are in `docs/json-spec.md`.
+
+The final proof report, with the theorem, axioms and trust boundary, is in `docs/json-proof.md`.

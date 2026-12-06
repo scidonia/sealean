@@ -249,3 +249,5 @@ composition theorem is the same one.
 
 Until item 3 is closed, the honest claim is: **the specification is complete and
 its composition is proved; the C producer is not proved to satisfy it.**
+
+The final proof report, with the theorem, axioms and trust boundary, is in `docs/json-proof.md`.

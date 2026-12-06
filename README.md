@@ -63,6 +63,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
 | `docs/c-semantics.md` | the normative description of the model |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
+| `docs/json-proof.md` | the final JSON producer proof report: theorem, axioms, artifact identity and trust boundary |
 | `docs/json-spec.md` | the complete JSON correctness specification and its instantiation |
 | `experiments/json-bench/` | the flat C producer against simdjson and yyjson, with raw results |
 | `Sealean/Json/Contract.lean` | the reference/producer interface and its composition theorem |
