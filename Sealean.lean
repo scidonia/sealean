@@ -36,6 +36,7 @@ import Sealean.Json.Abi
 import Sealean.Json.Walk
 import Sealean.Json.Correct
 import Sealean.Json.Main
+import Sealean.Json.Artifact
 
 namespace Sealean
 

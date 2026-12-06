@@ -71,6 +71,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Json/Walk.lean` | model-side tape walk: canonical tokenizer, C2 observation, ABI record agreement, emission `Func` |
 | `Sealean/Json/Correct.lean` | conditional producer agreement over a named reference premise |
 | `Sealean/Json/Main.lean` | conditional `SpecCorrect` theorems for the model producer |
+| `Sealean/Json/Artifact.lean` | benchmark limits and artifact-identity record |
 
 ## Example
 

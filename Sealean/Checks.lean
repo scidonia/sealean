@@ -195,4 +195,10 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.specCorrect_leanllvm
 #print axioms Json.specCorrect_walkReference
 
+#print axioms Json.benchmarkLimits_maxInput_lt_two_pow_30
+#print axioms Json.withinLimits_length_lt_two_pow_30
+#print axioms Json.benchmarkLimits_capacity
+#print axioms Json.statusCode_ok
+#print axioms Json.benchmark_specCorrect
+
 end Sealean.Checks

@@ -49,6 +49,11 @@ record contents are all part of that claim.
   soundness proofs, joined by `Stage1`. The units are pinned to the Lean-LLVM
   revision, but equality to the Lean-LLVM functions is not proved: that needs
   the Lean-LLVM dependency and is outside this no-dependency library.
+- `experiments/json-bench` records the measured source, build, corpus and
+  reproduction identity, and `Sealean/Json/Artifact.lean` instantiates the
+  theorem at the harness limits. The original measured binary was never hashed,
+  and no theorem ties `tape_flat.c` to `Walk.walkObservation`; both gaps are
+  recorded, not claimed closed.
 - `Sealean/Json/Main.lean` composes the final `SpecCorrect` theorem
   conditionally on the same five-field reference premise, with the canonical
   model instance as non-vacuity; it does not claim the compiled producer.

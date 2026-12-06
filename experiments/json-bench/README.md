@@ -82,3 +82,64 @@ lean-llvm `649ec5b`; the corpus is the sibling checkout's
 The recorded run used clang 21.1.8, simdjson 5.1.1, yyjson 0.13.0, and the
 ten documents of that corpus. The raw TSV is the evidence; this file is the
 summary.
+
+## Artifact identity
+
+`artifact-identity.tsv` records the identity of the measured configuration: the
+lean-llvm revision `649ec5b` (commit and tree ids), the eight producer
+translation units, the ten reachable headers, the two conditional headers, the
+two quoted-included sources, the corpus generator, manifest and ten documents,
+the Sealean harness and model sources, the build flags and compiler version, the
+nix-reproduced binary, and the per-document rerun status/count/digest. Every row
+is classed `repo`, `git`, `runtime` or `recorded`; `check-artifact.sh`
+recomputes the first three and never treats `recorded` as verified.
+
+The limits the harness passes are transcribed, not extracted: `bench_flat.c`
+calls the producer with `1u<<20, 128, 1u<<20`, and `gen.py` uses
+`MAX_DEPTH = 128` and `MAX_TOKENS = 1048576`. `Sealean/Json/Artifact.lean`
+defines `benchmarkLimits` as that triple, proves the D5 composition at exactly
+those limits, and checks a success witness there. **No theorem relates
+`kernel/json/tape_flat.c` to `Walk.walkObservation`**; the compiled producer
+remains the open premise, and the record's `model.c_walk_link` row says so.
+Nothing here verifies the compiled producer.
+
+Reproduce the flat arm under the recorded toolchain:
+
+```bash
+LEAN_LLVM=/path/to/lean-llvm nix shell nixpkgs#clang --command \
+  bash experiments/json-bench/reproduce-flat.sh
+```
+
+The script reads `git archive 649ec5b kernel/json` from the lean-llvm checkout
+(never its worktree) and the corpus from the same revision, builds only the flat
+objects with the flags in `build.sh`, runs the ten documents once each, prints
+the binary path and sha256, and writes `results/flat-repro.tsv`
+(`doc/status/count/digest/ns`; `ns` is host-dependent). The nix-reproduced
+binary recorded here is `f51dd082…`, the output this recipe produces under
+clang 21.1.8. Two other builds of the same sources are recorded with the same
+rerun rows: a host-override link (`ec4108…`) and the default `build.sh` recipe
+(`8f85be…`, not executable on this host).
+
+**The original measured binary was never hashed and no longer exists.**
+`matrix-cpu.tsv` carries timings only, so the recorded run cannot be tied
+bit-for-bit to any binary. The rebuilt `f51dd082…` binary is a reproduction, not
+the measured binary; its per-document status/count/digest match, which is an
+identity observation, not a performance result. The corpus documents live at
+lean-llvm `649ec5b`, not in this repository.
+
+Check the record with:
+
+```bash
+bash experiments/json-bench/check-artifact.sh --repo-only
+bash experiments/json-bench/check-artifact.sh --lean-llvm /path/to/lean-llvm
+bash experiments/json-bench/check-artifact.sh --rerun experiments/json-bench/results/flat-repro.tsv
+bash experiments/json-bench/check-artifact.sh --corpus /path/to/corpus --binary /path/to/bench_flat
+```
+
+`--repo-only` checks the tracked hashes, the `bench_flat.c` limit literal, the
+matrix header and its 90 rows (10 documents × 3 rounds × 3 arms), the key set,
+and the `unrecorded`/`open` rows. `--lean-llvm` reads the producer and corpus
+from git objects at `649ec5b`; `--corpus` reads an extracted corpus; `--binary`
+hashes and runs the reproduced binary; `--rerun` compares the TSV, ignoring
+`ns`. Exit 0 means every selected row matched, 1 names the mismatching rows, and
+2 means a malformed record or unusable input.

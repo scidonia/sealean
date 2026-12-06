@@ -1,0 +1,126 @@
+key	value	class	source
+schema.version	1	repo	schema revision of this record
+record.producer-revision	lean-llvm 649ec5b3c1e7a2072c5c17715ed41ffda6a07e2a	recorded	README.md:10 and build.sh LEAN_LLVM_REV default
+leanllvm.commit	649ec5b3c1e7a2072c5c17715ed41ffda6a07e2a	git	git -C LEAN_LLVM rev-parse 649ec5b^{commit}
+leanllvm.commit.tree	1421e461e1aec609c4e16b6398f5048a8da6282a	git	git -C LEAN_LLVM rev-parse 649ec5b^{tree}
+leanllvm.kernel_json.tree	ec3d5a8b26933580902fb0c4b9bd2613f52d800f	git	git -C LEAN_LLVM rev-parse 649ec5b:kernel/json
+producer.file.kernel/json/s1_block.c	892775bd5ddd5695ad34396968487da1347ba30c03519323a3908c9c42c3ef88	git	git -C LEAN_LLVM show 649ec5b:kernel/json/s1_block.c
+producer.file.kernel/json/entry.c	91cf17437c104a52d310067afd62ffa71a28848cb2370be304e6cded6af6e2d0	git	git -C LEAN_LLVM show 649ec5b:kernel/json/entry.c
+producer.file.kernel/json/escape.c	3dda2c9f5b926681a93ca135c11b3f7f584c52a9ad69dd37b41b7793a4820834	git	git -C LEAN_LLVM show 649ec5b:kernel/json/escape.c
+producer.file.kernel/json/utf8.c	382a933422f19c36e54f24f260af6ce9a347cea8763639d95e99d75b15221793	git	git -C LEAN_LLVM show 649ec5b:kernel/json/utf8.c
+producer.file.kernel/json/tape_native.c	b27ca8229b437ad85569f39312b993c85b789efd55264a42b1cdd9318083cb8a	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_native.c
+producer.file.kernel/json/tape_flat.c	e3d0e37a14511dedad8ac199a0db5dba671d657401b2fe6cf720ff5d99bd7155	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_flat.c
+producer.file.kernel/json/tape_flat_walk.c	93bb66f320c71406f7cadc133c3c4fe6e5417555d931560b67ef914bd4160b72	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_flat_walk.c
+producer.file.kernel/json/tape_flat_walk_empty.c	ac5a5041be896b26391027f1c7002cc64815245c5426bb63b3f6ee98304635ad	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_flat_walk_empty.c
+producer.header.kernel/json/s1_block.h	a4b1906ffe6e748b5d81f00592e63668164b422b5a224ce97f44459fc1506e85	git	git -C LEAN_LLVM show 649ec5b:kernel/json/s1_block.h
+producer.header.kernel/json/s1_block_impl.h	10ac093f7ff9c6fb40fd4c59e770403242e40067ddf43d2f3169e21e26dbfe7e	git	git -C LEAN_LLVM show 649ec5b:kernel/json/s1_block_impl.h
+producer.header.kernel/json/entry.h	1573bd6340be133067141ed7dc211b71be8f4001cd1d11727b766038453b0a40	git	git -C LEAN_LLVM show 649ec5b:kernel/json/entry.h
+producer.header.kernel/json/escape.h	5c6fe0fa1de825b5da7258b1f0e7fa5d1358dc2dd538271f9f0e442cef1a8f17	git	git -C LEAN_LLVM show 649ec5b:kernel/json/escape.h
+producer.header.kernel/json/utf8.h	720ba6d4ffb001d6c0d8c10a6bd75b0439164c8f6ed12718c3348446efdf4ef2	git	git -C LEAN_LLVM show 649ec5b:kernel/json/utf8.h
+producer.header.kernel/json/tape_native.h	c7211931764a6400d2e94cbb87676a730e808086cd82232de3264b550a38014f	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_native.h
+producer.header.kernel/json/tape_bodyscan.h	45576d3680a6900b61a1e61bcce4d2a1e964faea7799a8b9497dbbab10a5b0f8	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_bodyscan.h
+producer.header.kernel/json/tape_sink.h	9be4306ba1e25745800872e3bb6ee2f6f565d8a23866b7418b9c3677e9589aed	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_sink.h
+producer.header.kernel/json/tape_flat.h	5bd604eb146fbcee4fcec79c0554faf12c1c2f5283e548ca7b7b4b7929ea6398	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_flat.h
+producer.header.kernel/json/stage2.h	bf05956d5960969b03437d5cbe93f3d29d16def082235599f04f955e8f1f50cf	git	git -C LEAN_LLVM show 649ec5b:kernel/json/stage2.h
+producer.header.conditional.kernel/json/tape_pos.h	9ce9a07d8f2f80c986d6cf87a3e086c5e9226ae87d67b56db2c3ad4a5d2daae6	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_pos.h; inside #ifdef TAPE_WALK_STREAM, not defined by the build
+producer.header.conditional.kernel/json/tape_deliver.h	02cb5f76a362ed0e8cf279d136d595fbf191620767a09c10a3a4c1e49a689aa6	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_deliver.h; inside #if FLAT_DELIVER, default 0
+producer.included-source.kernel/json/tape_walk.c	f4f00e2abd659b802cffa1c5352aec770ba51ea8e677d2a6ef445907f0abf1e6	git	git -C LEAN_LLVM show 649ec5b:kernel/json/tape_walk.c; textually included by tape_native.c
+producer.included-source.kernel/json/stage2.c	c598539c9e6a0b83ec4477cc1b4a8392f355fb2f6394557a8ba6ee025d6b9443	git	git -C LEAN_LLVM show 649ec5b:kernel/json/stage2.c; textually included by the walk units
+corpus.gen.py	d5aa5885e9e4039975ef0d218790a254a2de8097cce96bc2d876596e66fb8c7f	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/gen.py
+corpus.gen.max_depth	128	git	gen.py MAX_DEPTH = 128
+corpus.gen.max_tokens	1048576	git	gen.py MAX_TOKENS = 1048576
+corpus.manifest.path	probes/bench/flat/corpus/manifest.tsv	git	corpus manifest at lean-llvm 649ec5b
+corpus.manifest.sha256	890bda80e88f40e3b916591b31191e68978c7be3f804360042b406668163c3a2	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/manifest.tsv
+corpus.document.api-64k.json.sha256	db981bf152d5614ef1e915ebe18459852d92653d54562ef01339004f8bdcfeb7	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/api-64k.json
+corpus.document.config-16k.json.sha256	91bda9527eac9f07f02df032b92eeaaeb107a1a62d084ede830edf09e79a6dfe	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/config-16k.json
+corpus.document.dense-1m.json.sha256	12d2e86112941982c03b53d23912822578a97ecb3c2975d3d04ad9c269288d65	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/dense-1m.json
+corpus.document.escaped-1m.json.sha256	818b98acc80a14c2453502c3fde40a680a05873c8cea6e22a2ccf45fde13317f	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/escaped-1m.json
+corpus.document.escaped-32k.json.sha256	db178e7697c2cf13003e964b69d48c7ca4c328441ff62529e07b48c038f10008	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/escaped-32k.json
+corpus.document.geo-64k.json.sha256	ef26f961e3b47f7676da6a4536a9bda38caa449f9808a14fa80663ebdea549f1	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/geo-64k.json
+corpus.document.log-64k.json.sha256	3f3a996334787ebfa28204ed14e19dd3eadbd4a3ada87b33d05d68a2777c5f2e	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/log-64k.json
+corpus.document.nested-1m.json.sha256	c0100892efc7a717f47c17c7d39d84ba793f3f88084b08385d59b13b4838ca4b	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/nested-1m.json
+corpus.document.numeric-1m.json.sha256	1f5e881d4a6b87d7fca20eea79b1ef159d7aec84e6d941bbc5d645181045c4ca	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/numeric-1m.json
+corpus.document.unicode-32k.json.sha256	7b2350e885d57349e7c0969ae33883451583e13880781dad590f0889b178c1fb	git	git -C LEAN_LLVM show 649ec5b:probes/bench/flat/corpus/unicode-32k.json
+corpus.max-tags	1040387	git	maximum tags column in probes/bench/flat/corpus/manifest.tsv
+corpus.tags_vocabulary	structural ASCII tag bytes (gen.py); distinct from Sealean.Json.Abi.Kind	recorded	gen.py tag table
+corpus.digest_vocabulary	FNV-1a-64 over tag bytes; distinct from the harness fold over 64-bit record words	recorded	gen.py digest and bench_flat.c fnv_words
+harness.file.experiments/json-bench/bench_flat.c	d8b29db030e2a6e62ce92523eb17dd3daac215f8d43e62eae700cec1b414379f	repo	sha256sum experiments/json-bench/bench_flat.c
+harness.file.experiments/json-bench/bench_simdjson.cc	7f6fb2f650a7bb4c8d9a9566ae2e7582445ef9242b7b5e3fccb0755350afd1b2	repo	sha256sum experiments/json-bench/bench_simdjson.cc
+harness.file.experiments/json-bench/bench_simdjson_od.cc	3ca59fb638de7d9e185b2171d220fa3adc2011a5d228a050cf3104a9edebcfed	repo	sha256sum experiments/json-bench/bench_simdjson_od.cc
+harness.file.experiments/json-bench/bench_yyjson.c	3daaecdc6b941e4ca9d8ab66f6d57f01e802735a051002b20ff03388de2b62f0	repo	sha256sum experiments/json-bench/bench_yyjson.c
+harness.file.experiments/json-bench/build.sh	f2041e9f74a05282ff76fdc76524d73f717dc9bccf5e25b12423879dfa97303f	repo	sha256sum experiments/json-bench/build.sh
+harness.file.experiments/json-bench/run.sh	4ef9c35c060d2c2efd0c84776c5bd8a732ddc443a11c663ac87d883eac328c4e	repo	sha256sum experiments/json-bench/run.sh
+harness.file.experiments/json-bench/summary.py	7f1e383cb2f3e672f5849252ba366c4447f20ad439430a13b53270a88c79f10b	repo	sha256sum experiments/json-bench/summary.py
+harness.file.experiments/json-bench/results/matrix-cpu.tsv	6d3319be94579986de0d6592f64c54d45e59ba38873e20926866c7183be17bfa	repo	sha256sum experiments/json-bench/results/matrix-cpu.tsv
+harness.file.experiments/json-bench/reproduce-flat.sh	1886e35dad0be78a18ef62316484ae92765c3b9f2ca032970d053d9abdf9e67a	repo	sha256sum experiments/json-bench/reproduce-flat.sh
+model.file.Sealean/Json/Walk.lean	168655dc86acddfc8f56a46ec0e3f828672aa9c5b778d52839588d508aad04f2	repo	sha256sum Sealean/Json/Walk.lean
+model.file.Sealean/Json/Correct.lean	4808a96c6f72a7d099bd2aee9bc8528cd29f3eeb7b85e9284552599bcfcd319d	repo	sha256sum Sealean/Json/Correct.lean
+model.file.Sealean/Json/Main.lean	cb5012bc39b392180bcfa7b15ec3eafdd3b6dec9ff4d4033c31b98351cc2350b	repo	sha256sum Sealean/Json/Main.lean
+model.file.Sealean/Json/Artifact.lean	e8ff011c1c7252d55404c90156fc03c6a736b33a5d242594e96a14fa9d53de5e	repo	sha256sum Sealean/Json/Artifact.lean
+model.file.Sealean/Examples/FullGrammar.lean	2d35f07dafb1f349898ed260fe6e60a6405910314a67d378d6c710ab99d4d7dc	repo	sha256sum Sealean/Examples/FullGrammar.lean
+model.file.Sealean/Json/Abi.lean	6555d045f13417257a32fd47b1c28a7ab1886a5de71cd11787ccc27bb6a3a80c	repo	sha256sum Sealean/Json/Abi.lean
+model.limits	maxInput=1048576,maxDepth=128,maxTokens=1048576	repo	Sealean/Json/Artifact.lean benchmarkLimits
+model.limits.c-literal	1u<<20, 128, 1u<<20	repo	experiments/json-bench/bench_flat.c producer call
+model.limits.side_condition	benchmarkLimits.maxInput < 2^30	recorded	Sealean/Json/Artifact.lean benchmarkLimits_maxInput_lt_two_pow_30
+model.spec_correct	SpecCorrect (walkReference benchmarkLimits …) (cProducer benchmarkLimits)	recorded	Sealean/Json/Artifact.lean benchmark_specCorrect
+model.status.ok	0	recorded	Sealean/Json/Abi.lean statusCode .ok and kernel/json/tape_native.h TAPE_STATUS_OK 0
+model.c_walk_link	open; no theorem relates kernel/json/tape_flat.c to Walk.walkObservation	recorded	docs/json-correctness.md:8,78-84
+build.cc	clang	recorded	build.sh CC default
+build.cxx	clang++	recorded	build.sh CXX default
+build.cc.version	clang version 21.1.8	recorded	clang --version under nix shell nixpkgs#clang
+build.cflags.common	-O3 -march=x86-64-v3 -mpclmul -std=gnu11 -falign-loops=64 -falign-functions=64 -I <src>	recorded	build.sh:43-45
+build.cflags.tape_flat	-DFLAT_INLINE_S1=1 -DFLAT_ESCLIST_GATE=1 -DFLAT_ASCII_UTF8_SKIP=1 -DFLAT_EMIT_POS8=0 -DFLAT_EMIT_AUTO=1 -DFLAT_EMPTY_WALK=1	recorded	build.sh:49-51
+build.cflags.walk	-DFLAT_SEP=1 -DFLAT_SKIP_EXPANDER=1 -DFLAT_VALIDATE_ONLY=1 -DFLAT_BODYVAL_TABLE=1 -DFLAT_PADDED_BASE=1 -DFLAT_FAST_NUM=1 -DFLAT_RUNTIME_NOESC=0	recorded	build.sh:53-55
+build.cflags.walk_nopol	-DFLAT_WALK_NAME=leanllvm_json_walk_flat_nopol -DFLAT_STAGE2_NAME=stage2_flat_nopol -DFLAT_POLICY=0	recorded	build.sh:56-58
+build.cflags.walk_pol	-DFLAT_WALK_NAME=leanllvm_json_walk_flat_pol -DFLAT_STAGE2_NAME=stage2_flat_pol -DFLAT_POLICY=1	recorded	build.sh:59-61
+build.cflags.walk_empty	-DFLAT_POLICY=0 -DFLAT_WALK_SECTION=1 -DFLAT_WALK_ALIGN=4096	recorded	build.sh:62-64
+build.link.objects	s1_block.o entry.o escape.o utf8.o tape_native.o tape_flat.o walk_nopol.o walk_pol.o walk_empty.o	recorded	build.sh:65-67
+build.deps.simdjson.version	5.1.1	recorded	README.md recorded run
+build.deps.yyjson.version	0.13.0	recorded	build.sh yyjson tarball
+build.deps.yyjson.tarball.sha256	34e0f62a2bc11ab20d601e8ca1cc2b2079503aa45119a19133d89d19b94a0fae	recorded	build.sh:92 want=
+build.deps.simdjson.identity	nix store realization; hash not recorded	recorded	build.sh nix build nixpkgs#simdjson
+binary.recipe	LEAN_LLVM=<sibling checkout> nix shell nixpkgs#clang --command bash experiments/json-bench/reproduce-flat.sh (flat arm only; LEAN_LLVM_REV=649ec5b; git archive, never the worktree)	recorded	README.md reproduction recipe and reproduce-flat.sh
+binary.recipe.toolchain	nixpkgs#clang 21.1.8; nix glibc	recorded	clang wrapper /nix/store/jk1gs3v3ykcn4k7kdwrl5i20gpf6g7nj-clang-wrapper-21.1.8; glibc /nix/store/754mnxiiif3q5jm5qvczm0a0d50bp9zf-glibc-2.44-57
+binary.bench_flat.sha256.reproduced	f51dd082f847e75ac26e0c63e6f491827fcef7f82f0c3d8403076f964bf5dfcb	runtime	sha256sum of the reproduce-flat.sh build under nixpkgs#clang 21.1.8
+binary.bench_flat.sha256.host-override	ec41080684b640e185f1de7430c2cc3f80af32b4f765ad31b1c25d1bc959a141	recorded	host-override build with -Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2; same rerun rows
+binary.host-override.link-flags	-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2	recorded	this host lacks the toolchain-default /lib/ld64.so.1
+binary.bench_flat.sha256.buildsh-default	8f85be091ca4497bfa1f43b1810a0ee472f8a850444bc94b167771099dacc086	recorded	faithful build.sh recipe; not executable on this host
+binary.original.sha256	unrecorded	recorded	the recorded run's binary no longer exists and no hash was recorded
+binary.original.note	the recorded run's binary no longer exists and no hash was recorded; matrix-cpu.tsv carries timings only	recorded	README.md recorded result and matrix-cpu.tsv header
+rerun.tsv.path	experiments/json-bench/results/flat-repro.tsv	recorded	reproduce-flat.sh OUT default
+rerun.tsv.columns	doc,status,count,digest,ns	recorded	results/flat-repro.tsv header
+rerun.tsv.ns	host-dependent; not compared	recorded	reproduce-flat.sh and process CPU time
+rerun.reps	1	runtime	reproduce-flat.sh reps
+rerun.api-64k.status	0	runtime	results/flat-repro.tsv
+rerun.api-64k.count	17956	runtime	results/flat-repro.tsv
+rerun.api-64k.digest	49c13c61ca646cd2	runtime	results/flat-repro.tsv
+rerun.config-16k.status	0	runtime	results/flat-repro.tsv
+rerun.config-16k.count	4882	runtime	results/flat-repro.tsv
+rerun.config-16k.digest	72c7429b30c39a48	runtime	results/flat-repro.tsv
+rerun.dense-1m.status	0	runtime	results/flat-repro.tsv
+rerun.dense-1m.count	456471	runtime	results/flat-repro.tsv
+rerun.dense-1m.digest	f467e50d4779e7c1	runtime	results/flat-repro.tsv
+rerun.escaped-1m.status	0	runtime	results/flat-repro.tsv
+rerun.escaped-1m.count	97973	runtime	results/flat-repro.tsv
+rerun.escaped-1m.digest	1d151657dafd153a	runtime	results/flat-repro.tsv
+rerun.escaped-32k.status	0	runtime	results/flat-repro.tsv
+rerun.escaped-32k.count	3109	runtime	results/flat-repro.tsv
+rerun.escaped-32k.digest	c8b85f3007b4fc6a	runtime	results/flat-repro.tsv
+rerun.geo-64k.status	0	runtime	results/flat-repro.tsv
+rerun.geo-64k.count	20659	runtime	results/flat-repro.tsv
+rerun.geo-64k.digest	1cfd33286901709f	runtime	results/flat-repro.tsv
+rerun.log-64k.status	0	runtime	results/flat-repro.tsv
+rerun.log-64k.count	13225	runtime	results/flat-repro.tsv
+rerun.log-64k.digest	e3576a277af22f3f	runtime	results/flat-repro.tsv
+rerun.nested-1m.status	0	runtime	results/flat-repro.tsv
+rerun.nested-1m.count	1048451	runtime	results/flat-repro.tsv
+rerun.nested-1m.digest	55f2b72534e3a343	runtime	results/flat-repro.tsv
+rerun.numeric-1m.status	0	runtime	results/flat-repro.tsv
+rerun.numeric-1m.count	234009	runtime	results/flat-repro.tsv
+rerun.numeric-1m.digest	becf5925d8230eb2	runtime	results/flat-repro.tsv
+rerun.unicode-32k.status	0	runtime	results/flat-repro.tsv
+rerun.unicode-32k.count	6961	runtime	results/flat-repro.tsv
+rerun.unicode-32k.digest	985cc88a350ad942	runtime	results/flat-repro.tsv
+matrix.tsv.header	doc,arm,round,ns	repo	results/matrix-cpu.tsv:1 (file separator is TAB)
+matrix.tsv.data-rows	90	repo	results/matrix-cpu.tsv data rows
+matrix.tsv.identity	timings-only; no producer revision, source hash, binary hash, count or digest columns	recorded	results/matrix-cpu.tsv header
