@@ -71,7 +71,13 @@ has landed and re-check the earlier slice's source binding.
       ]
     }
   ],
-  "settlements": [],
+  "settlements": [
+    {
+      "interface": "DET",
+      "commit": "a771a3c",
+      "reason": "deterministic semantics landed"
+    }
+  ],
   "items": [
     {
       "id": "S1",
