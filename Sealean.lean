@@ -34,6 +34,7 @@ import Sealean.Json.Contract
 import Sealean.Json.Stage1
 import Sealean.Json.Abi
 import Sealean.Json.Walk
+import Sealean.Json.Correct
 
 namespace Sealean
 

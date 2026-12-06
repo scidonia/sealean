@@ -69,6 +69,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
 | `Sealean/Json/Abi.lean` | tape header, status, refusal and record decode with the 16 + 8*count extent |
 | `Sealean/Json/Walk.lean` | model-side tape walk: canonical tokenizer, C2 observation, ABI record agreement, emission `Func` |
+| `Sealean/Json/Correct.lean` | conditional producer agreement over a named reference premise |
 
 ## Example
 

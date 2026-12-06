@@ -176,4 +176,19 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.Walk.walk_outcome
 #print axioms Json.Walk.walk_worked_example
 
+#print axioms Json.cProducer_agrees
+#print axioms Json.cProducer_agrees_of_premise
+#print axioms Json.cProducer_agrees_accept
+#print axioms Json.cProducer_agrees_refuse
+#print axioms Json.walkReference_premise
+#print axioms Json.walkReference_agrees
+#print axioms Json.cProducer_abi_decode
+#print axioms Json.walkParse_sound
+#print axioms Json.walkParse_complete
+#print axioms Json.walkParse_invalid
+#print axioms Json.walkParse_ok_witness
+#print axioms Json.observe_refusal_some
+#print axioms Json.walkParse
+#print axioms Json.walkReference
+
 end Sealean.Checks
