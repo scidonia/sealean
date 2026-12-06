@@ -61,6 +61,31 @@ has landed and re-check the earlier slice's source binding.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "the full parser extends the C unit; the earlier source-bound slices must be rebound inside this item",
+      "changes": [
+        {
+          "item": "C3",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "c/json_parser.c",
+            "Sealean/Examples/ParserFull.lean",
+            "tools/check_parser_source.sh"
+          ],
+          "to": [
+            "c/json_parser.c",
+            "Sealean/Examples/ParserFull.lean",
+            "tools/check_parser_source.sh",
+            "Sealean/Examples/ParserSlice.lean",
+            "Sealean/Examples/ParserScalars.lean"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/c-json-parser",
@@ -209,7 +234,9 @@ has landed and re-check the earlier slice's source binding.
       "ownedPaths": [
         "c/json_parser.c",
         "Sealean/Examples/ParserFull.lean",
-        "tools/check_parser_source.sh"
+        "tools/check_parser_source.sh",
+        "Sealean/Examples/ParserSlice.lean",
+        "Sealean/Examples/ParserScalars.lean"
       ],
       "overlap": "serialize",
       "order": 3,
