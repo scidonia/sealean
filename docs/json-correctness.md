@@ -49,6 +49,9 @@ record contents are all part of that claim.
   soundness proofs, joined by `Stage1`. The units are pinned to the Lean-LLVM
   revision, but equality to the Lean-LLVM functions is not proved: that needs
   the Lean-LLVM dependency and is outside this no-dependency library.
+- `Sealean/Json/Main.lean` composes the final `SpecCorrect` theorem
+  conditionally on the same five-field reference premise, with the canonical
+  model instance as non-vacuity; it does not claim the compiled producer.
 - `Sealean/Json/Correct.lean` proves `cProducer = walkObservation`, both
   agreement branches from an explicit five-field `ReferencePremise`, and an
   unconditional canonical-model `Agrees`. The premise is not proved of
