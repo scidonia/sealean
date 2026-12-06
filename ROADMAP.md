@@ -1,720 +1,242 @@
-# JSON parser correctness DAG
+# C JSON parser correctness DAG
 
-The goal is a theorem that the C JSON producer is correct against the JSON
-specification. The proof lives in Sealean's C semantics and composes with the
-reference semantics already proved in Lean-LLVM through the `Reference` /
-`Producer` interface in `Sealean/Json/Contract.lean`.
+The deliverable is a scalar JSON parser written in C, with a Lean theorem about
+execution of the exact shipped C entry point. For every call admitted by the C
+buffer contract, the call terminates, is fault-free, respects caller memory, and
+produces the specified result. On success the source-backed tape decodes and its
+token spans agree with the reference; refusal and limit outcomes follow the
+reference policy. The starting point is the completed model-side JSON work at
+`bbd6d89` plus the handoff in
+`docs/sealean-c-json-parser-handoff-09d80ca.md`.
 
-The work splits into four bands:
+The work is split by the real proof boundary:
 
-- **Semantics and proof principles.** The computable interpreter and the first
-  scanner loop are the base. The generic loop rule, calls, fields, arrays,
-  allocation and extern-kernel contracts extend the semantics to the producer's
-  C subset.
-- **Scanner primitives.** Whitespace, numbers, literals, strings and packed
-  record emission, each a total-correctness proof at its own contract.
-- **Grammar.** The structural stack machine and the full value grammar,
-  including strings, UTF-8, escapes and refusals.
-- **Producer and composition.** Stage-1 kernel contracts, the tape walk, the
-  ABI header and records, `Agrees` at the Lean-LLVM reference, and the final
-  `SpecCorrect` instantiation.
+- **Semantics.** Repair assignment scope and prove the step relation is exactly
+  the computable step function, with terminal determinism and a
+  `SatisfiesTotal → Verified` package.
+- **First source-linked slice.** Check in the parser translation unit, bind the
+  proof to the shipped entry, and prove whitespace plus `null` from entry to
+  returned observation, including a tape record, extent, invalid input and a
+  limit return.
+- **Scalar values.** Strings and escapes, UTF-8/Unicode policy, numbers and
+  literals, over the same bounded cursor.
+- **Containers.** Arrays, objects, the explicit nesting stack, trailing input,
+  limits and precedence, and the full parser.
+- **C call boundary.** The final theorem names the shipped entry, starts from its
+  actual arguments and initial heap, and composes the execution theorem with the
+  reference contract. Lean-LLVM field equalities are named premises, not
+  invented facts.
+- **Report.** Exact theorem, transitive axioms, source revision, data model and
+  the trusted boundary.
 
-Items are independent where the interface registry says so. Paths are disjoint;
-no two items edit the same file. `W0` and `S0` are already landed on the base
-revision and are recorded here for their interfaces.
+The parser source is one translation unit shared by the three proof slices; the
+chain is intentionally serial, because each proof slice supplies the premise the
+next one consumes. Later items extend the source only after the previous slice
+has landed and re-check the earlier slice's source binding.
 
 ```json
 {
   "version": 2,
-  "amendments": [
-    {
-      "revision": 2,
-      "source": "#proposal",
-      "reason": "M1's gate required the root import and its semantics change contradicted five status documents",
-      "changes": [
-        {
-          "item": "M1",
-          "field": "ownedPaths",
-          "kind": "ownership",
-          "from": [
-            "Sealean/Core/Ty.lean",
-            "Sealean/Core/Expr.lean",
-            "Sealean/Core/Stmt.lean",
-            "Sealean/Semantics/Eval.lean",
-            "Sealean/Semantics/Step.lean",
-            "Sealean/Semantics/Run.lean",
-            "Sealean/Semantics/Call.lean"
-          ],
-          "to": [
-            "Sealean.lean",
-            "Sealean/Core/Ty.lean",
-            "Sealean/Core/Expr.lean",
-            "Sealean/Core/Stmt.lean",
-            "Sealean/Semantics/Eval.lean",
-            "Sealean/Semantics/Step.lean",
-            "Sealean/Semantics/Run.lean",
-            "Sealean/Semantics/Call.lean",
-            "docs/c-semantics.md",
-            "docs/roadmap-c-semantics.md",
-            "docs/json-correctness.md",
-            "docs/json-spec.md",
-            "README.md"
-          ],
-          "basis": "boundary"
-        }
-      ]
-    },
-    {
-      "revision": 3,
-      "source": "#proposal",
-      "reason": "an extern step needs the statement, expression, step and interpreter files",
-      "changes": [
-        {
-          "item": "M4",
-          "field": "ownedPaths",
-          "kind": "ownership",
-          "from": [
-            "Sealean/Semantics/Extern.lean",
-            "Sealean/Contracts/Extern.lean"
-          ],
-          "to": [
-            "Sealean/Semantics/Extern.lean",
-            "Sealean/Contracts/Extern.lean",
-            "Sealean/Semantics/Step.lean",
-            "Sealean/Semantics/Run.lean",
-            "Sealean/Core/Stmt.lean",
-            "Sealean/Core/Expr.lean"
-          ],
-          "basis": "boundary"
-        }
-      ]
-    }
-  ],
-  "collector": "dag/json-proof",
-  "base": "origin/main",
+  "collector": "dag/c-json-parser",
+  "base": "bbd6d89",
   "merge": "merge",
   "delivery": "branch",
   "ci": "advisory",
   "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh",
   "interfaces": [
     {
-      "id": "RUN",
-      "name": "computable interpreter",
-      "owner": "W0",
+      "id": "DET",
+      "name": "deterministic step relation",
+      "owner": "S1",
       "surface": [
+        "Sealean/Semantics/Step.lean",
         "Sealean/Semantics/Run.lean"
       ]
     },
     {
-      "id": "WHILE",
-      "name": "generic loop rule",
-      "owner": "W1",
-      "surface": [
-        "Sealean/Proofs/While.lean"
-      ]
-    },
-    {
-      "id": "CALL",
-      "name": "call and return semantics",
-      "owner": "M1",
-      "surface": [
-        "Sealean/Semantics/Call.lean"
-      ]
-    },
-    {
-      "id": "EXTERN",
-      "name": "extern kernel contracts",
-      "owner": "M4",
-      "surface": [
-        "Sealean/Semantics/Extern.lean"
-      ]
-    },
-    {
-      "id": "WS",
-      "name": "whitespace scanner",
-      "owner": "B1",
-      "surface": [
-        "Sealean/Examples/Whitespace.lean"
-      ]
-    },
-    {
-      "id": "NUM",
-      "name": "number scanner",
-      "owner": "B2",
-      "surface": [
-        "Sealean/Examples/Number.lean"
-      ]
-    },
-    {
-      "id": "LIT",
-      "name": "literal scanner",
-      "owner": "B3",
-      "surface": [
-        "Sealean/Examples/Literal.lean"
-      ]
-    },
-    {
-      "id": "STR",
-      "name": "string scanner",
-      "owner": "B4",
-      "surface": [
-        "Sealean/Examples/String.lean"
-      ]
-    },
-    {
-      "id": "EMIT",
-      "name": "record emission",
-      "owner": "B5",
-      "surface": [
-        "Sealean/Examples/Emit.lean"
-      ]
-    },
-    {
-      "id": "GRAMMAR",
-      "name": "structural grammar",
+      "id": "CABI",
+      "name": "shipped C parser entry and buffer contract",
       "owner": "C1",
       "surface": [
-        "Sealean/Examples/Grammar.lean"
+        "c/json_parser.c",
+        "Sealean/Examples/ParserSlice.lean"
       ]
     },
     {
-      "id": "FULL",
-      "name": "full value grammar",
-      "owner": "C2",
+      "id": "CBOUND",
+      "name": "C call-boundary theorem and reference premise",
+      "owner": "C4",
       "surface": [
-        "Sealean/Examples/FullGrammar.lean"
-      ]
-    },
-    {
-      "id": "STAGE1",
-      "name": "stage-1 kernel contracts",
-      "owner": "D1",
-      "surface": [
-        "Sealean/Json/Stage1.lean"
-      ]
-    },
-    {
-      "id": "SPEC",
-      "name": "reference and producer contract",
-      "owner": "S0",
-      "surface": [
-        "Sealean/Json/Contract.lean"
+        "Sealean/Json/CBoundary.lean"
       ]
     }
   ],
+  "settlements": [],
   "items": [
     {
-      "id": "W0",
-      "title": "Computable interpreter and first scanner loop",
-      "outcome": "The relational step is a computable function with a sound fuel runner, and size_t skip is total correct at its call contract.",
+      "id": "S1",
+      "title": "Deterministic semantics and assignment scope",
+      "outcome": "Heap assignment is admitted only through nonlocal lvalues, the relational step is exactly the computable step function including continuation unwinding, terminal outcomes are determined, and a total-correctness proof packages as Verified. The scanner regression cannot reach addressOfLocal.",
       "dependsOn": [],
       "ownedPaths": [
-        "Sealean/Semantics/Run.lean",
-        "Sealean/Examples/Skip.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "Step_stepFun",
-        "run_sound",
-        "skip_totalCorrect",
-        "axiom report: propext, Classical.choice, Quot.sound; no sorryAx"
-      ],
-      "commit": "semantics: prove a C scanner loop total correct"
-    },
-    {
-      "id": "S0",
-      "title": "Reference/producer specification",
-      "outcome": "The JSON contract is an interface with Agreement, Correct, Complete and SpecCorrect, and Agreement plus the reference theorems yields SpecCorrect.",
-      "dependsOn": [],
-      "ownedPaths": [
-        "Sealean/Json/Contract.lean",
-        "docs/json-spec.md"
-      ],
-      "profile": "Assurance",
-      "workflow": "build-first",
-      "evidence": [
-        "specCorrect_of_agrees reports no axioms",
-        "docs/json-spec.md maps every field to Lean-LLVM"
-      ],
-      "commit": "json: specify the producer contract against the reference semantics"
-    },
-    {
-      "id": "W1",
-      "title": "Generic loop rule",
-      "outcome": "A while loop over the computable semantics is proved total from an invariant and a strictly decreasing variant, parametrized by the loop condition and body.",
-      "dependsOn": [
-        "W0"
-      ],
-      "consumes": [
-        "RUN"
-      ],
-      "ownedPaths": [
-        "Sealean/Proofs/While.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "while_rule theorem",
-        "one fixture loop discharged through the rule",
-        "axiom report"
-      ],
-      "commit": "proof: add the generic while rule"
-    },
-    {
-      "id": "M1",
-      "title": "Calls, fields and arrays",
-      "outcome": "The semantics executes first-order calls with frames and returns, and struct fields and array elements are lvalues over caller memory with typed loads, stores and address computation; the step function and interpreter cover all of them.",
-      "dependsOn": [
-        "W0"
-      ],
-      "consumes": [
-        "RUN"
-      ],
-      "ownedPaths": [
-        "Sealean.lean",
-        "Sealean/Core/Ty.lean",
-        "Sealean/Core/Expr.lean",
-        "Sealean/Core/Stmt.lean",
-        "Sealean/Semantics/Eval.lean",
         "Sealean/Semantics/Step.lean",
         "Sealean/Semantics/Run.lean",
-        "Sealean/Semantics/Call.lean",
-        "docs/c-semantics.md",
-        "docs/roadmap-c-semantics.md",
-        "docs/json-correctness.md",
-        "docs/json-spec.md",
+        "Sealean/Semantics/Eval.lean",
+        "Sealean/Examples/Skip.lean"
+      ],
+      "overlap": "serialize",
+      "order": 1,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Step s o iff stepFun s = o, including continuation unwinding",
+        "terminal-outcome determinism",
+        "SatisfiesTotal to Verified package",
+        "scanner fault-free regression over the fixed assignment rules",
+        "axiom report"
+      ],
+      "commit": "semantics: restrict heap assignment and prove determinism"
+    },
+    {
+      "id": "C1",
+      "title": "Parser source and first source-linked slice",
+      "outcome": "The shipped scalar parser translation unit and its entry contract are checked in, the proof is bound to that exact source by a reproducible source check, and whitespace followed by null is proved from entry to a returned observation with a tape record and output extent, plus one invalid return and one limit return. A source edit that invalidates the binding fails the check.",
+      "dependsOn": [
+        "S1"
+      ],
+      "consumes": [
+        "DET"
+      ],
+      "ownedPaths": [
+        "c/json_parser.c",
+        "c/json_parser.h",
+        "Sealean/Examples/ParserSlice.lean",
+        "tools/check_parser_source.sh"
+      ],
+      "overlap": "serialize",
+      "order": 1,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "source hash and entry identity check",
+        "entry-to-return whitespace/null theorem",
+        "tape record and output extent",
+        "invalid input and limit return",
+        "negative source-change check",
+        "axiom report"
+      ],
+      "commit": "c: prove the first parser slice from the shipped source"
+    },
+    {
+      "id": "C2",
+      "title": "Scalar values",
+      "outcome": "The parser consumes strings with escapes and strict UTF-8/Unicode policy, numbers and literals over the bounded cursor, matches the reference grammar on those arms, and stays within the input and output extents.",
+      "dependsOn": [
+        "C1"
+      ],
+      "consumes": [
+        "DET",
+        "CABI"
+      ],
+      "ownedPaths": [
+        "c/json_parser.c",
+        "Sealean/Examples/ParserScalars.lean",
+        "tools/check_parser_source.sh"
+      ],
+      "overlap": "serialize",
+      "order": 2,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "string, escape and UTF-8 arms",
+        "number and literal arms",
+        "grammar agreement on scalar values",
+        "earlier slice source binding re-checked",
+        "extent and frame preservation",
+        "axiom report"
+      ],
+      "commit": "c: prove scalar JSON values"
+    },
+    {
+      "id": "C3",
+      "title": "Containers and full parser",
+      "outcome": "The parser consumes arrays and objects with an explicit bounded nesting stack and rejects trailing input, with limits and precedence following the reference policy. The full scalar parser is total, fault-free and returns the reference observation on every admitted input.",
+      "dependsOn": [
+        "C2"
+      ],
+      "consumes": [
+        "DET",
+        "CABI"
+      ],
+      "ownedPaths": [
+        "c/json_parser.c",
+        "Sealean/Examples/ParserFull.lean",
+        "tools/check_parser_source.sh"
+      ],
+      "overlap": "serialize",
+      "order": 3,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "array and object arms with a nesting-stack invariant",
+        "trailing-input refusal",
+        "limit and precedence policy",
+        "full-parser total correctness",
+        "earlier slice source bindings re-checked",
+        "writes remain in the output and scratch regions",
+        "axiom report"
+      ],
+      "commit": "c: prove the full scalar JSON parser"
+    },
+    {
+      "id": "C4",
+      "title": "C call boundary and reference agreement",
+      "outcome": "The final theorem names the shipped C entry and starts from its actual arguments and initial heap; every admitted call terminates, is fault-free and returns consistently. On success the decoded tape and ordered token spans agree with the reference, and refusal status and public error fields follow the reference contract. Lean-LLVM field equalities enter only as named premises.",
+      "dependsOn": [
+        "C3"
+      ],
+      "consumes": [
+        "CABI"
+      ],
+      "ownedPaths": [
+        "Sealean/Json/CBoundary.lean",
+        "Sealean/Json/CReference.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "entry-to-return theorem over the shipped arguments and heap",
+        "fault-freedom and terminal consistency",
+        "decoded tape and token-span agreement under the named reference premise",
+        "refusal status and payload agreement",
+        "axiom report"
+      ],
+      "commit": "json: compose the C parser at the call boundary"
+    },
+    {
+      "id": "C5",
+      "title": "Final artifact and report",
+      "outcome": "The final report names the exact theorem, source revision, data model, transitive axiom set and trusted boundary; the repository gate covers the new theorems, and a clean build reproduces the checked source-to-model link.",
+      "dependsOn": [
+        "C4"
+      ],
+      "consumes": [
+        "CBOUND"
+      ],
+      "ownedPaths": [
+        "docs/c-json-parser.md",
+        "Sealean/Checks.lean",
         "README.md"
       ],
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
-        "call and return step rules",
-        "field and element load/store fixtures",
-        "Step_stepFun covers call states",
-        "interpreter fixture with one call"
+        "clean build and consolidated axiom report",
+        "source and artifact identity",
+        "documented trusted assumptions",
+        "one evidence row per item"
       ],
-      "commit": "semantics: add calls, fields and arrays"
-    },
-    {
-      "id": "M3",
-      "title": "Allocation contract",
-      "outcome": "Allocation and release are extern call contracts with freshness, extent and release semantics, so a program allocates through the kernel boundary without a new statement.",
-      "dependsOn": [
-        "M4"
-      ],
-      "consumes": [
-        "EXTERN"
-      ],
-      "ownedPaths": [
-        "Sealean/Semantics/Alloc.lean"
-      ],
-      "profile": "Standard",
-      "workflow": "build-first",
-      "evidence": [
-        "alloc/free step rules",
-        "freshness and extent theorems",
-        "interpreter fixture"
-      ],
-      "commit": "semantics: add program allocation"
-    },
-    {
-      "id": "M4",
-      "title": "Extern kernel contracts",
-      "outcome": "A call to an external kernel is a semantic step governed by a named pre/post contract; the producer can call the stage-1 SIMD units without modelling their instructions.",
-      "dependsOn": [
-        "M1"
-      ],
-      "consumes": [
-        "CALL"
-      ],
-      "ownedPaths": [
-        "Sealean/Semantics/Extern.lean",
-        "Sealean/Contracts/Extern.lean",
-        "Sealean/Semantics/Step.lean",
-        "Sealean/Semantics/Run.lean",
-        "Sealean/Core/Stmt.lean",
-        "Sealean/Core/Expr.lean"
-      ],
-      "profile": "Standard",
-      "workflow": "build-first",
-      "evidence": [
-        "extern step and call rule",
-        "a fixture kernel call satisfies its contract",
-        "contract composition"
-      ],
-      "commit": "semantics: add extern kernel contracts"
-    },
-    {
-      "id": "B1",
-      "title": "Whitespace scanner",
-      "outcome": "A C whitespace scanner over a caller buffer returns the first non-whitespace index or the end, leaves the heap unchanged, and is total correct at its contract.",
-      "dependsOn": [
-        "W1"
-      ],
-      "consumes": [
-        "WHILE"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/Whitespace.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "SatisfiesTotal at the scanner contract",
-        "prefix-all-whitespace and first-non-whitespace post",
-        "axiom report"
-      ],
-      "commit": "examples: verify the whitespace scanner"
-    },
-    {
-      "id": "B2",
-      "title": "Number scanner",
-      "outcome": "A C unsigned-decimal scanner consumes a maximal digit run, rejects overflow of the target width, and is total correct at its contract.",
-      "dependsOn": [
-        "W1"
-      ],
-      "consumes": [
-        "WHILE"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/Number.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "digit-run maximality and value bound",
-        "overflow refusal",
-        "axiom report"
-      ],
-      "commit": "examples: verify the number scanner"
-    },
-    {
-      "id": "B3",
-      "title": "Literal scanner",
-      "outcome": "A C literal scanner accepts null, true and false exactly and returns their end index, total correct at its contract.",
-      "dependsOn": [
-        "W1"
-      ],
-      "consumes": [
-        "WHILE"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/Literal.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "three literal arms and their refusal",
-        "SatisfiesTotal",
-        "axiom report"
-      ],
-      "commit": "examples: verify the literal scanner"
-    },
-    {
-      "id": "B4",
-      "title": "String scanner",
-      "outcome": "A C string scanner consumes a quoted string, validates escapes and UTF-8, and is total correct at its contract.",
-      "dependsOn": [
-        "W1"
-      ],
-      "consumes": [
-        "WHILE"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/String.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "raw, escape and UTF-8 arms",
-        "unterminated and bad-escape refusals",
-        "axiom report"
-      ],
-      "commit": "examples: verify the string scanner"
-    },
-    {
-      "id": "B5",
-      "title": "Record emission",
-      "outcome": "A C store writes a packed 64-bit record with the kind and source span, and the written buffer decodes to the token, total correct at its contract.",
-      "dependsOn": [
-        "W1"
-      ],
-      "consumes": [
-        "WHILE"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/Emit.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "enc/dec round-trip for kind and 30-bit spans",
-        "SatisfiesTotal of the record store",
-        "axiom report"
-      ],
-      "commit": "examples: verify record emission"
-    },
-    {
-      "id": "C1",
-      "title": "Structural grammar",
-      "outcome": "A C state machine over a caller stack accepts exactly the bracket, comma and colon structure, emitting the structural records, and is total correct at its contract.",
-      "dependsOn": [
-        "B1",
-        "B2",
-        "B3",
-        "B5"
-      ],
-      "consumes": [
-        "WS",
-        "NUM",
-        "LIT",
-        "EMIT"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/Grammar.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "stack invariant and depth bound",
-        "accept/refuse agreement with the structural relation",
-        "axiom report"
-      ],
-      "commit": "examples: verify the structural grammar"
-    },
-    {
-      "id": "C2",
-      "title": "Full value grammar",
-      "outcome": "The state machine consumes strings, numbers, literals and nested containers, matches the JSON value relation, and is total correct with the §5.1 limits and refusal offsets.",
-      "dependsOn": [
-        "C1",
-        "B4"
-      ],
-      "consumes": [
-        "GRAMMAR",
-        "STR"
-      ],
-      "ownedPaths": [
-        "Sealean/Examples/FullGrammar.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "value relation agreement",
-        "limit outcomes and refusal offsets",
-        "axiom report"
-      ],
-      "commit": "examples: verify the full value grammar"
-    },
-    {
-      "id": "D1",
-      "title": "Stage-1 kernel contracts",
-      "outcome": "The entry positions, escape list, UTF-8 verdict and block masks are named extern contracts with the Lean-LLVM unit specifications, and their conjunction is available to the walk proof.",
-      "dependsOn": [
-        "M4"
-      ],
-      "consumes": [
-        "EXTERN"
-      ],
-      "ownedPaths": [
-        "Sealean/Json/Stage1.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "four kernel contracts and their conjunction",
-        "hash pins to the Lean-LLVM unit proofs",
-        "axiom report"
-      ],
-      "commit": "json: add stage-1 kernel contracts"
-    },
-    {
-      "id": "D2",
-      "title": "Tape walk",
-      "outcome": "The C walk over the staged arrays emits the reference token stream on every input, or refuses with the reference's reason, total correct at its contract.",
-      "dependsOn": [
-        "C2",
-        "D1",
-        "M1",
-        "M3"
-      ],
-      "consumes": [
-        "FULL",
-        "STAGE1",
-        "EMIT"
-      ],
-      "ownedPaths": [
-        "Sealean/Json/Walk.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "walk simulation against the value relation",
-        "record agreement",
-        "axiom report"
-      ],
-      "commit": "json: verify the tape walk"
-    },
-    {
-      "id": "D3",
-      "title": "Tape ABI",
-      "outcome": "The header, status, refusal payload and record buffer decode to the observation the specification names, with the count and extent contract.",
-      "dependsOn": [
-        "B5",
-        "S0"
-      ],
-      "consumes": [
-        "EMIT",
-        "SPEC"
-      ],
-      "ownedPaths": [
-        "Sealean/Json/Abi.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "header and record decode theorems",
-        "extent 16 + 8*count",
-        "axiom report"
-      ],
-      "commit": "json: verify the tape ABI"
-    },
-    {
-      "id": "D4",
-      "title": "Producer agreement",
-      "outcome": "The C producer's observation agrees with the Lean-LLVM reference on every input: the same tokens on success, the same status and refusal payload otherwise.",
-      "dependsOn": [
-        "D2",
-        "D3",
-        "S0"
-      ],
-      "consumes": [
-        "FULL",
-        "STAGE1",
-        "SPEC"
-      ],
-      "ownedPaths": [
-        "Sealean/Json/Correct.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "Agrees leanllvmReference cProducer",
-        "both acceptance and refusal directions",
-        "axiom report"
-      ],
-      "commit": "json: prove producer agreement"
-    },
-    {
-      "id": "D5",
-      "title": "JSON specification theorem",
-      "outcome": "SpecCorrect leanllvmReference cProducer follows from producer agreement, with soundness, refusal and completeness at the limits.",
-      "dependsOn": [
-        "D4",
-        "S0"
-      ],
-      "consumes": [
-        "SPEC"
-      ],
-      "ownedPaths": [
-        "Sealean/Json/Main.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "specCorrect_of_agrees applied",
-        "no axioms beyond the allowed set",
-        "no sorryAx"
-      ],
-      "commit": "json: prove the JSON specification theorem"
-    },
-    {
-      "id": "D6",
-      "title": "Artifact alignment",
-      "outcome": "The proved producer is the measured source: source hash, build configuration, corpus and binary are recorded and checked against the benchmark artifact.",
-      "dependsOn": [
-        "D5"
-      ],
-      "ownedPaths": [
-        "Sealean/Json/Artifact.lean",
-        "experiments/json-bench/"
-      ],
-      "profile": "Standard",
-      "workflow": "build-first",
-      "evidence": [
-        "source and binary hashes",
-        "check script",
-        "benchmark rerun at the recorded revision"
-      ],
-      "commit": "json: align the proof artifact with the benchmark"
-    },
-    {
-      "id": "D7",
-      "title": "Proof report",
-      "outcome": "The final report names the theorem, the allowed axioms, the source and artifact at each boundary, and the evidence for every item.",
-      "dependsOn": [
-        "D6"
-      ],
-      "ownedPaths": [
-        "docs/json-proof.md",
-        "Sealean/Checks.lean"
-      ],
-      "profile": "Standard",
-      "workflow": "build-first",
-      "evidence": [
-        "lake build",
-        "axiom report",
-        "documented trust boundary"
-      ],
-      "commit": "docs: report the JSON proof"
-    }
-  ],
-  "settlements": [
-    {
-      "interface": "RUN",
-      "commit": "09d80ca",
-      "reason": "interpreter and skip loop landed"
-    },
-    {
-      "interface": "SPEC",
-      "commit": "b02da46",
-      "reason": "reference/producer contract landed"
-    },
-    {
-      "interface": "WHILE",
-      "commit": "89bc19d",
-      "reason": "generic while rule landed"
-    },
-    {
-      "interface": "CALL",
-      "commit": "5493f96",
-      "reason": "calls, fields and arrays landed"
-    },
-    {
-      "interface": "EXTERN",
-      "commit": "47a28b5",
-      "reason": "extern kernel contracts landed"
-    },
-    {
-      "interface": "EMIT",
-      "commit": "7408d60",
-      "reason": "record emission landed"
-    },
-    {
-      "interface": "STAGE1",
-      "commit": "9bad658",
-      "reason": "stage-1 kernel contracts landed"
-    },
-    {
-      "interface": "GRAMMAR",
-      "commit": "a83cfd9",
-      "reason": "structural grammar landed"
-    },
-    {
-      "interface": "FULL",
-      "commit": "d3f1265",
-      "reason": "full value grammar landed"
+      "commit": "docs: report the C JSON parser proof"
     }
   ]
 }
