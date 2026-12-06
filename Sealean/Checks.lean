@@ -201,4 +201,13 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.statusCode_ok
 #print axioms Json.benchmark_specCorrect
 
+#print axioms Step_iff_stepFun
+#print axioms run_deterministic
+#print axioms HaltsTo.exists_run
+#print axioms HaltsTo_deterministic
+#print axioms Contracts.satisfiesTotal_verified
+#print axioms Examples.skip_verified
+#print axioms Examples.skip_faultFree
+#print axioms Examples.skip_zero_one_no_addressOfLocal
+
 end Sealean.Checks

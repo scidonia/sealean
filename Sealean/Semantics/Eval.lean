@@ -224,4 +224,27 @@ def storeLValue (env : Env) (m : Mem) (lv : LValue) (v : Val) : Except Fault Mem
       | none => .error .badChunk
       | some c => m.store c b o v
 
+/-- An lvalue whose form is anything but a bare local name: a dereference, an
+index, or a field, with any base. This predicate alone does not assert that
+the lvalue has a heap address; a field of a local is admitted here and still
+faults `addressOfLocal` through `evalAddr`. -/
+inductive LValue.IsNonlocal : LValue → Prop
+  | deref (p : Expr) (t : Ty) : IsNonlocal (.deref p t)
+  | index (a i : Expr) (t : Ty) : IsNonlocal (.index a i t)
+  | field (b : LValue) (o : Offset) (t : Ty) : IsNonlocal (.field b o t)
+
+instance : DecidablePred LValue.IsNonlocal
+  | .local _ => isFalse (fun h => by cases h)
+  | .deref p t => isTrue (.deref p t)
+  | .index a i t => isTrue (.index a i t)
+  | .field b o t => isTrue (.field b o t)
+
+theorem LValue.isNonlocal_local_iff (x : VarName) :
+    LValue.IsNonlocal (.local x) ↔ False := by
+  constructor
+  · intro h
+    cases h
+  · intro h
+    exact h.elim
+
 end Sealean

@@ -236,4 +236,35 @@ theorem skip_totalCorrect :
   rcases run_skip i n m hin h64 with ⟨fuel, hrun⟩
   exact ⟨.int n, m, run_sound hrun, ⟨i, n, rfl, hin, rfl, rfl⟩⟩
 
+/-- The scanner example carries the full `Verified` package. -/
+theorem skip_verified :
+    Verified skipFunc { pre := skipPre, post := skipPost } :=
+  satisfiesTotal_verified skip_totalCorrect
+
+/-- No admitted `skip` call reaches a fault. -/
+theorem skip_faultFree :
+    FaultFree skipFunc { pre := skipPre, post := skipPost } :=
+  skip_verified.2
+
+/-- `skip(0, 1)` takes exactly four machine steps to return `1` with the heap
+unchanged. -/
+theorem run_skip_zero_one (m : Mem) :
+    run 4 (initState skipFunc [.int 0, .int 1] m) = some (.ret (.int 1) m) := by
+  change run 4 (initState skipFunc [.int (0 : Nat), .int (1 : Nat)] m) = _
+  rw [show 4 = 3 + 1 by omega, run_step (step_init 0 1 m)]
+  rw [show 3 = 2 + 1 by omega,
+    run_step (step_while_true 0 1 m (by decide) (by decide) (by decide))]
+  rw [show 2 = 1 + 1 by omega,
+    run_step (step_body_exit 0 1 m (by decide) (by decide) (by omega))]
+  exact run_ret (step_ret 1 1 m (by decide))
+
+/-- The `addressOfLocal` fault the base semantics admitted for `skip(0, 1)` is
+unreachable. -/
+theorem skip_zero_one_no_addressOfLocal (m : Mem) :
+    ¬ HaltsTo (initState skipFunc [.int 0, .int 1] m) (.fault .addressOfLocal) := by
+  intro hf
+  have hr : HaltsTo (initState skipFunc [.int 0, .int 1] m) (.ret (.int 1) m) :=
+    run_sound (run_skip_zero_one m)
+  exact nomatch HaltsTo_deterministic hr hf
+
 end Sealean.Examples

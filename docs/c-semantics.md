@@ -241,8 +241,9 @@ values, so no allocation statement form is added to the syntax.
 
 The relation is syntax-directed: for a state whose statement is `s`, only the
 rules for `s` apply, and the premises are equalities of the computable
-evaluation functions. It is intended to be deterministic (section 10 records
-the proof obligation this leaves open); the contract layer therefore states
+evaluation functions. It is deterministic: `Step_iff_stepFun` identifies the
+relation with the computable step function, and `HaltsTo_deterministic` and
+`run_deterministic` fix the terminal outcome; the contract layer therefore states
 fault-freedom separately rather than inferring it from a returning run.
 
 ## 7. Contracts
@@ -284,9 +285,9 @@ def Verified (f) (c) : Prop := SatisfiesTotal f c ∧ FaultFree f c
 
 This is the same shape as the total-correctness predicate used for the Zig
 surface: an existential finite execution to a return plus its postcondition.
-`FaultFree` is separate until `Step`'s determinism is proved; once it is, a
-returning run and a faulting run cannot both exist for one call, and a `Verified`
-obligation can be discharged by the returning run alone.
+`FaultFree` remains a separate contract component; `satisfiesTotal_verified`
+packages a total-correctness proof with fault-freedom into `Verified`. A
+returning run and a faulting run cannot both exist for one call.
 
 Assertions (`Contracts/Assertion.lean`) are predicates on the heap, each with a
 finite footprint (`Contracts/Footprint.lean`):
@@ -372,9 +373,9 @@ semantics it borrows is the same one a compiler would target.
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
-- `Step`'s determinism is not yet proved; `Step_stepFun` gives a step for every
-  state. `FaultFree` is therefore a separate contract component rather than a
-  consequence of `SatisfiesTotal`.
+- Determinism is proved (`Step_iff_stepFun`, `HaltsTo_deterministic`,
+  `run_deterministic`); `FaultFree` remains a separate contract component, and
+  `satisfiesTotal_verified` composes the two into `Verified`.
 - There is no global environment, no recursion, no struct layout function, and
   no separation-logic frame rule beyond the assertion footprints and
   `agreesOutside`.
@@ -384,10 +385,9 @@ semantics it borrows is the same one a compiler would target.
 
 ## 10. Open items
 
-1. Prove `Step` deterministic (mutual induction over `Resume`, `ResumeRet`,
-   `ResumeBreak`, `ResumeContinue`, `Step`), then derive `SatisfiesTotal →
-   FaultFree` and simplify `Verified`; existence of a step for every state is
-   `Step_stepFun`.
+1. Determinism and existence of a step are proved (`Step_iff_stepFun`,
+   `HaltsTo_deterministic`, `run_deterministic`); `satisfiesTotal_verified`
+   composes `SatisfiesTotal` and `FaultFree` into `Verified`.
 2. Prove the remaining statement rules: assignment, sequence and conditional,
    sound against `Step`; the generic `while` rule is available.
 3. Add a global environment and recursion, and compose contracts across calls;

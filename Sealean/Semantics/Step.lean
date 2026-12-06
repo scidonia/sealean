@@ -116,12 +116,14 @@ inductive Step : State → Outcome → Prop
   | assignLocalFault {env m x e f k} (he : evalExpr env m e = .error f) :
       Step ⟨env, m, .assign (.local x) e, k⟩ (.fault f)
   | assignHeap {env m lv e v m' k o} (he : evalExpr env m e = .ok v)
-      (hs : storeLValue env m lv v = .ok m') (h : Resume env m' k o) :
+      (hs : storeLValue env m lv v = .ok m') (h : Resume env m' k o)
+      (hlv : lv.IsNonlocal := by decide) :
       Step ⟨env, m, .assign lv e, k⟩ o
-  | assignHeapEvalFault {env m lv e f k} (he : evalExpr env m e = .error f) :
+  | assignHeapEvalFault {env m lv e f k} (he : evalExpr env m e = .error f)
+      (hlv : lv.IsNonlocal := by decide) :
       Step ⟨env, m, .assign lv e, k⟩ (.fault f)
   | assignHeapStoreFault {env m lv e v f k} (he : evalExpr env m e = .ok v)
-      (hs : storeLValue env m lv v = .error f) :
+      (hs : storeLValue env m lv v = .error f) (hlv : lv.IsNonlocal := by decide) :
       Step ⟨env, m, .assign lv e, k⟩ (.fault f)
   | iteTrue {env m c t e k} (h : evalCond env m c = .ok true) :
       Step ⟨env, m, .ite c t e, k⟩ (.step ⟨env, m, t, k⟩)
@@ -182,6 +184,20 @@ theorem retSome {env m e v} (h : evalExpr env m e = .ok v) :
   Step.retSomeResume h (ResumeRet.stop env m v)
 
 end Step
+
+/-- A local assignment has only the two local step shapes: the updated local
+resuming the continuation, or the evaluated expression's fault. -/
+theorem Step.assignLocal_cases {env : Env} {m : Mem} {x : VarName}
+    {e : Expr} {k : Cont} {o : Outcome}
+    (h : Step ⟨env, m, .assign (.local x) e, k⟩ o) :
+    (∃ v, evalExpr env m e = .ok v ∧ Resume (env.update x v) m k o) ∨
+      (∃ f, evalExpr env m e = .error f ∧ o = .fault f) := by
+  cases h with
+  | assignLocal he hres => exact .inl ⟨_, he, hres⟩
+  | assignLocalFault he => exact .inr ⟨_, he, rfl⟩
+  | assignHeap he hs hres hlv => cases hlv
+  | assignHeapEvalFault he hlv => cases hlv
+  | assignHeapStoreFault he hs hlv => cases hlv
 
 /-- A run that ends in an outcome. -/
 inductive HaltsTo : State → Outcome → Prop

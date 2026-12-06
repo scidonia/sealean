@@ -10,6 +10,7 @@ inverting the relational derivations.
 -/
 
 import Sealean.Semantics.Step
+import Sealean.Contracts.Contract
 
 namespace Sealean
 
@@ -152,7 +153,97 @@ theorem ResumeContinue_finish (env : Env) (m : Mem) (k : Cont) :
   | loop c body k ih => exact ResumeContinue.loop (Resume_finish env m (.loop c body k))
   | frame env' dest k => exact ResumeContinue.frame
 
-/-- The computable one-step function is a legal `Step`. -/
+/-- `Resume`, `ResumeBreak` and `ResumeContinue` are mutually inductive, while
+`ResumeRet` is a separate inductive that `induction` alone could handle. The
+soundness lemmas recurse structurally on the continuation for uniformity, not
+because the mutual definition forces it. -/
+private theorem Resume_eq_finish_aux (env : Env) (m : Mem) :
+    ∀ (k : Cont) {o : Outcome}, Resume env m k o → finish env m k = o
+  | .stop, o, h => by cases h; rfl
+  | .seq b k', o, h => by cases h; rfl
+  | .block k', o, h => by
+      cases h with
+      | block h' => exact Resume_eq_finish_aux env m k' h'
+  | .loop c body k', o, h => by
+      cases h with
+      | loopTrue hc => simp [finish, hc]
+      | loopFalse hc hk => simp [finish, hc, Resume_eq_finish_aux env m k' hk]
+      | loopFault hc => simp [finish, hc]
+  | .frame env' dest k', o, h => by cases h; rfl
+
+/-- A relational resume always produces the computable continuation result. -/
+theorem Resume_eq_finish {env : Env} {m : Mem} {k : Cont} {o : Outcome}
+    (h : Resume env m k o) : finish env m k = o :=
+  Resume_eq_finish_aux env m k h
+
+private theorem ResumeRet_eq_finishRet_aux (env : Env) (m : Mem) :
+    ∀ (k : Cont) (v : Val) {o : Outcome}, ResumeRet env m k v o → finishRet env m k v = o
+  | .stop, v, o, h => by cases h; rfl
+  | .seq b k', v, o, h => by
+      cases h with
+      | seq h' => exact ResumeRet_eq_finishRet_aux env m k' v h'
+  | .block k', v, o, h => by
+      cases h with
+      | block h' => exact ResumeRet_eq_finishRet_aux env m k' v h'
+  | .loop c body k', v, o, h => by
+      cases h with
+      | loop h' => exact ResumeRet_eq_finishRet_aux env m k' v h'
+  | .frame env' dest k', v, o, h => by
+      cases dest with
+      | none =>
+          cases h with
+          | frameNone h' => simpa [finishRet] using Resume_eq_finish_aux env' m k' h'
+      | some x =>
+          cases h with
+          | frameSome h' =>
+              simpa [finishRet] using Resume_eq_finish_aux (env'.update x v) m k' h'
+
+/-- A relational return always produces the computable continuation result. -/
+theorem ResumeRet_eq_finishRet {env : Env} {m : Mem} {k : Cont} {v : Val} {o : Outcome}
+    (h : ResumeRet env m k v o) : finishRet env m k v = o :=
+  ResumeRet_eq_finishRet_aux env m k v h
+
+private theorem ResumeBreak_eq_finish_aux (env : Env) (m : Mem) :
+    ∀ (k : Cont) {o : Outcome}, ResumeBreak env m k o → finishBreak env m k = o
+  | .stop, o, h => by cases h; rfl
+  | .seq b k', o, h => by
+      cases h with
+      | seq h' => exact ResumeBreak_eq_finish_aux env m k' h'
+  | .block k', o, h => by
+      cases h with
+      | block h' => exact ResumeBreak_eq_finish_aux env m k' h'
+  | .loop c body k', o, h => by
+      cases h with
+      | loop h' => exact Resume_eq_finish_aux env m k' h'
+  | .frame env' dest k', o, h => by cases h; rfl
+
+/-- A relational `break` always produces the computable continuation result. -/
+theorem ResumeBreak_eq_finish {env : Env} {m : Mem} {k : Cont} {o : Outcome}
+    (h : ResumeBreak env m k o) : finishBreak env m k = o :=
+  ResumeBreak_eq_finish_aux env m k h
+
+private theorem ResumeContinue_eq_finish_aux (env : Env) (m : Mem) :
+    ∀ (k : Cont) {o : Outcome}, ResumeContinue env m k o → finishContinue env m k = o
+  | .stop, o, h => by cases h; rfl
+  | .seq b k', o, h => by
+      cases h with
+      | seq h' => exact ResumeContinue_eq_finish_aux env m k' h'
+  | .block k', o, h => by
+      cases h with
+      | block h' => exact ResumeContinue_eq_finish_aux env m k' h'
+  | .loop c body k', o, h => by
+      cases h with
+      | loop h' => exact Resume_eq_finish_aux env m (.loop c body k') h'
+  | .frame env' dest k', o, h => by cases h; rfl
+
+/-- A relational `continue` always produces the computable continuation result. -/
+theorem ResumeContinue_eq_finish {env : Env} {m : Mem} {k : Cont} {o : Outcome}
+    (h : ResumeContinue env m k o) : finishContinue env m k = o :=
+  ResumeContinue_eq_finish_aux env m k h
+
+/-- The computable one-step function is a legal `Step`. The three heap-store
+rules name their nonlocal lvalue explicitly, because the patterns bound in this
+proof are not closed terms. -/
 theorem Step_stepFun (s : State) : Step s (stepFun s) := by
   rcases s with ⟨env, m, stmt, k⟩
   cases stmt with
@@ -167,31 +258,32 @@ theorem Step_stepFun (s : State) : Step s (stepFun s) := by
           | error f => simpa [stepFun, h] using Step.assignLocalFault h
       | deref p t =>
           cases he : evalExpr env m e with
-          | error f => simpa [stepFun, he] using Step.assignHeapEvalFault he
+          | error f => simpa [stepFun, he] using Step.assignHeapEvalFault he (.deref p t)
           | ok v =>
               cases hs : storeLValue env m (.deref p t) v with
               | ok m' => simpa [stepFun, he, hs] using
-                  Step.assignHeap he hs (Resume_finish env m' k)
+                  Step.assignHeap he hs (Resume_finish env m' k) (.deref p t)
               | error f => simpa [stepFun, he, hs] using
-                  Step.assignHeapStoreFault he hs
+                  Step.assignHeapStoreFault he hs (.deref p t)
       | index a i t =>
           cases he : evalExpr env m e with
-          | error f => simpa [stepFun, he] using Step.assignHeapEvalFault he
+          | error f => simpa [stepFun, he] using Step.assignHeapEvalFault he (.index a i t)
           | ok v =>
               cases hs : storeLValue env m (.index a i t) v with
               | ok m' => simpa [stepFun, he, hs] using
-                  Step.assignHeap he hs (Resume_finish env m' k)
+                  Step.assignHeap he hs (Resume_finish env m' k) (.index a i t)
               | error f => simpa [stepFun, he, hs] using
-                  Step.assignHeapStoreFault he hs
+                  Step.assignHeapStoreFault he hs (.index a i t)
       | field base off t =>
           cases he : evalExpr env m e with
-          | error f => simpa [stepFun, he] using Step.assignHeapEvalFault he
+          | error f => simpa [stepFun, he] using
+              Step.assignHeapEvalFault he (.field base off t)
           | ok v =>
               cases hs : storeLValue env m (.field base off t) v with
               | ok m' => simpa [stepFun, he, hs] using
-                  Step.assignHeap he hs (Resume_finish env m' k)
+                  Step.assignHeap he hs (Resume_finish env m' k) (.field base off t)
               | error f => simpa [stepFun, he, hs] using
-                  Step.assignHeapStoreFault he hs
+                  Step.assignHeapStoreFault he hs (.field base off t)
   | ite c t e =>
       cases h : evalCond env m c with
       | ok b =>
@@ -245,6 +337,88 @@ theorem Step_stepFun (s : State) : Step s (stepFun s) := by
                   rw [hexec] at hexec'
                   exact absurd hexec' (by simp)
 
+/-- The relational step's outcome is what the computable step function returns. -/
+theorem Step_stepFun_eq {s : State} {o : Outcome} (h : Step s o) :
+    stepFun s = o := by
+  rcases s with ⟨env, m, stmt, k⟩
+  cases stmt with
+  | skip =>
+      cases h with
+      | skip hres => simpa [stepFun] using Resume_eq_finish hres
+  | seq a b =>
+      cases h with
+      | seq => simp [stepFun]
+  | assign lv e =>
+      cases h with
+      | assignLocal he hres => simpa [stepFun, he] using Resume_eq_finish hres
+      | assignLocalFault he => simp [stepFun, he]
+      | assignHeap he hs hres hlv =>
+          cases lv with
+          | «local» x => cases hlv
+          | deref p t => simpa [stepFun, he, hs] using Resume_eq_finish hres
+          | index a i t => simpa [stepFun, he, hs] using Resume_eq_finish hres
+          | field b o t => simpa [stepFun, he, hs] using Resume_eq_finish hres
+      | assignHeapEvalFault he hlv =>
+          cases lv with
+          | «local» x => cases hlv
+          | deref p t => simp [stepFun, he]
+          | index a i t => simp [stepFun, he]
+          | field b o t => simp [stepFun, he]
+      | assignHeapStoreFault he hs hlv =>
+          cases lv with
+          | «local» x => cases hlv
+          | deref p t => simp [stepFun, he, hs]
+          | index a i t => simp [stepFun, he, hs]
+          | field b o t => simp [stepFun, he, hs]
+  | ite c t e =>
+      cases h with
+      | iteTrue hc => simp [stepFun, hc]
+      | iteFalse hc => simp [stepFun, hc]
+      | iteFault hc => simp [stepFun, hc]
+  | «while» c body =>
+      cases h with
+      | whileEnter hres => simpa [stepFun] using Resume_eq_finish hres
+  | «block» b =>
+      cases h with
+      | blockEnter => simp [stepFun]
+  | «ret» ex =>
+      cases ex with
+      | none =>
+          cases h with
+          | retNoneResume hres => simpa [stepFun] using ResumeRet_eq_finishRet hres
+      | some e =>
+          cases h with
+          | retSomeResume he hres => simpa [stepFun, he] using ResumeRet_eq_finishRet hres
+          | retFault he => simp [stepFun, he]
+  | «break» =>
+      cases h with
+      | breakStep hres => simpa [stepFun] using ResumeBreak_eq_finish hres
+  | «continue» =>
+      cases h with
+      | continueStep hres => simpa [stepFun] using ResumeContinue_eq_finish hres
+  | call f args dest =>
+      cases h with
+      | call hargs => simp [stepFun, hargs]
+      | callFault hargs => simp [stepFun, hargs]
+  | extern kd args dest =>
+      cases h with
+      | extern hargs hpre hexec hres =>
+          simpa [stepFun, hargs, hexec] using Resume_eq_finish hres
+      | externOutOfContract hargs hpre hexec hres =>
+          simpa [stepFun, hargs, hexec] using Resume_eq_finish hres
+      | externOutOfContractFault hargs hpre hexec => simp [stepFun, hargs, hexec]
+      | externArgFault hargs => simp [stepFun, hargs]
+
+/-- The relational step and the computable step function are interderivable. -/
+theorem Step_iff_stepFun (s : State) (o : Outcome) :
+    Step s o ↔ stepFun s = o :=
+  ⟨Step_stepFun_eq, fun h => h ▸ Step_stepFun s⟩
+
+/-- A state has at most one outcome. -/
+theorem Step_deterministic {s : State} {o₁ o₂ : Outcome}
+    (h₁ : Step s o₁) (h₂ : Step s o₂) : o₁ = o₂ := by
+  rw [← Step_stepFun_eq h₁, ← Step_stepFun_eq h₂]
+
 /-- Run the machine under fuel. `none` means the fuel was exhausted. -/
 def run : Nat → State → Option Outcome
   | 0, _ => none
@@ -252,6 +426,29 @@ def run : Nat → State → Option Outcome
       match stepFun s with
       | .step s' => run n s'
       | o => some o
+
+/-- Two fuels from one state cannot disagree. -/
+theorem run_deterministic {n k : Nat} {s : State} {o₁ o₂ : Outcome}
+    (h₁ : run n s = some o₁) (h₂ : run k s = some o₂) : o₁ = o₂ := by
+  induction n generalizing s k with
+  | zero => simp [run] at h₁
+  | succ n ih =>
+      cases k with
+      | zero => simp [run] at h₂
+      | succ k =>
+          cases hs : stepFun s with
+          | step s' =>
+              have h1 : run n s' = some o₁ := by simpa [run, hs] using h₁
+              have h2 : run k s' = some o₂ := by simpa [run, hs] using h₂
+              exact ih h1 h2
+          | ret v m =>
+              have h1 : some (.ret v m) = some o₁ := by simpa [run, hs] using h₁
+              have h2 : some (.ret v m) = some o₂ := by simpa [run, hs] using h₂
+              simpa using h1.symm.trans h2
+          | fault f =>
+              have h1 : some (.fault f) = some o₁ := by simpa [run, hs] using h₁
+              have h2 : some (.fault f) = some o₂ := by simpa [run, hs] using h₂
+              simpa using h1.symm.trans h2
 
 /-- An interpreter run is a `HaltsTo` derivation. -/
 theorem run_sound {n : Nat} {s : State} {o : Outcome}
@@ -277,9 +474,50 @@ theorem run_sound {n : Nat} {s : State} {o : Outcome}
           have hstep : Step s (.fault f) := by simpa [hs] using Step_stepFun s
           exact HaltsTo.fault hstep
 
+/-- Every halting derivation is produced by some finite run. -/
+theorem HaltsTo.exists_run {s : State} {o : Outcome} (h : HaltsTo s o) :
+    ∃ n, run n s = some o := by
+  induction h with
+  | ret hstep => exact ⟨1, by simp [run, Step_stepFun_eq hstep]⟩
+  | fault hstep => exact ⟨1, by simp [run, Step_stepFun_eq hstep]⟩
+  | step hstep ht ih =>
+      obtain ⟨n, hn⟩ := ih
+      exact ⟨n + 1, by simpa [run, Step_stepFun_eq hstep] using hn⟩
+
+/-- A halting outcome is determined. -/
+theorem HaltsTo_deterministic {s : State} {o₁ o₂ : Outcome}
+    (h₁ : HaltsTo s o₁) (h₂ : HaltsTo s o₂) : o₁ = o₂ := by
+  obtain ⟨n, hn⟩ := h₁.exists_run
+  obtain ⟨k, hk⟩ := h₂.exists_run
+  exact run_deterministic hn hk
+
+namespace Contracts
+
+/-- Total correctness packages as `Verified`: fault-freedom follows from
+determinism rather than being a separate obligation. -/
+theorem satisfiesTotal_verified {f : Func} {c : Contract}
+    (h : SatisfiesTotal f c) : Verified f c := by
+  refine ⟨h, ?_⟩
+  intro args m hpre fl hf
+  obtain ⟨v, m', hr, _⟩ := h args m hpre
+  exact nomatch HaltsTo_deterministic hr hf
+
+end Contracts
+
 /-! ## Axiom report -/
 
 #print axioms Step_stepFun
 #print axioms run_sound
+#print axioms Resume_eq_finish
+#print axioms ResumeRet_eq_finishRet
+#print axioms ResumeBreak_eq_finish
+#print axioms ResumeContinue_eq_finish
+#print axioms Step_stepFun_eq
+#print axioms Step_iff_stepFun
+#print axioms Step_deterministic
+#print axioms run_deterministic
+#print axioms HaltsTo.exists_run
+#print axioms HaltsTo_deterministic
+#print axioms Contracts.satisfiesTotal_verified
 
 end Sealean
