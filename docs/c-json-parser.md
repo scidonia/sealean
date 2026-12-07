@@ -90,7 +90,7 @@ the exact replacement lines are in section 8. The Lean source pins in
 
 ## 1. The theorem
 
-The declaration is `Sealean/Json/CBoundary.lean:585`, reproduced here unchanged:
+The declaration is `Sealean/Json/CBoundary.lean:593`, reproduced here unchanged:
 
 ```lean
 theorem jsonParse_entry_correct (cap : Nat) (r : Reference)
@@ -139,7 +139,7 @@ admits the call. The conclusion reads as follows.
   reference's `errorOf e`.
 
 The entry-only precursor `Sealean.Json.jsonParse_entry`
-(`Sealean/Json/CBoundary.lean:497`) carries the same run facts, the returned
+(`Sealean/Json/CBoundary.lean:505`) carries the same run facts, the returned
 status word and the decoded-heap equality, together with the written-region
 frame; it has no reference premise or reference match. This form adds the
 reference agreement through `P`. These two theorems keep the revision-1
@@ -194,11 +194,11 @@ In construction order, with module anchors:
   the entry facts are obtained first, then the reference's parse result is
   matched and the premise supplies the `.ok` and `.error` branches.
 - `jsonParse_entry` is `Examples.jsonFull_totalCorrect`
-  (`Sealean/Examples/ParserFull.lean:9830`), `Examples.jsonFull_faultFree`
-  (`:10152`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
-  `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8641`),
-  `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:290`) and
-  `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:134`).
+  (`Sealean/Examples/ParserFull.lean:9814`), `Examples.jsonFull_faultFree`
+  (`:10136`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
+  `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8625`),
+  `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:286`) and
+  `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:130`).
 - `jsonFull_totalCorrect` rests on the lexer and machine total-correctness
   theorems and on the reference policy `machineStatus`/`lexCode`/`refStatus`
   (`Sealean/Examples/ParserFull.lean:63`, `:78`, `:82`), `refLex` (`:49`) and
@@ -231,7 +231,7 @@ the canonical reference side is `cReference_specCorrect` ←
 `cEntry_specCorrect` ← `cEntry_agrees` ← `cReference_premise`. The reference
 policy's machine reading is `machineStatus` ← `consume`, `stepStkInf`, and its
 observation agreement is `refStatus_refObservation_general`
-(`Sealean/Examples/ParserFull.lean:819`).
+(`Sealean/Examples/ParserFull.lean:801`).
 
 ## 3. The data model
 
@@ -377,10 +377,10 @@ The trusted items beyond the theorem are:
 - The three axioms of section 5.
 - The digest-and-canonical-line binding from `c/json_parser.c` to the modelled
   body text. This is a text binding, not a refinement proof: `jsonFullFunc` is a
-  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:272`) fixes
+  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:268`) fixes
   only its name.
 - The caller preconditions `jsonFullPre` states
-  (`Sealean/Examples/ParserFull.lean:8474`): the argument shape, `2 ≤ cap`,
+  (`Sealean/Examples/ParserFull.lean:8458`): the argument shape, `2 ≤ cap`,
   `cap < 2^64`, the tape's writability and record permissions, the input's
   readability, and the revision-1 record-window clause
   `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16`. The stronger source
@@ -447,13 +447,13 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | --- | --- | --- | --- |
 | A | Final theorem type and ABI revision 2: observable success count, full input/tape disjointness including both header words, decoder over the returned prefix | `jsonParse_source_entry`, `decodePublicResult_public`, `decodePublicResult_congr`, `decodePublicResult_none_of_missing_prefix`, `publicCount_eq_tokens_length`, `fullDisjoint_header_safe`, `oldDisjoint_admits_overlap`, `oldStatusStore_regression`, `fullWitnessSourceCall`, `decodePublicResult_null_run` (`Sealean/Json/CBoundary.lean`); `tapeCountWord`/`tapeWords` and the count-store model in `Sealean/Examples/ParserFull.lean`; `c/json_parser.c`, `c/json_parser.h`; `lake build`, `bash tests/checks/axioms.sh` | proved at the model level; the source-level type is recorded and realized by E on D |
 | S1 | The relational step is computable, the fuel runner is sound, and runs are deterministic | `Step_stepFun`, `Step_iff_stepFun`, `run_sound`, `run_deterministic`, `HaltsTo_deterministic` (`Sealean/Semantics/Run.lean`) | proved |
-| C1 | The shipped scalar entry's whitespace and null slice, bound to the C text | `jsonParse_totalCorrect`, `jsonParse_verified`, `jsonParse_faultFree`, `jsonParse_null_slice`, `jsonParse_invalid_return`, `jsonParse_limit_return` (`Sealean/Examples/ParserSlice.lean`); `bash tools/check_parser_source.sh` | proved |
+| C1 | The shipped scalar entry's whitespace and null slice, bound to the C text | `jsonParse_totalCorrect`, `jsonParse_verified`, `jsonParse_faultFree`, `jsonParse_null_slice`, `jsonParse_invalid_return`, `jsonParse_limit_return` (`Sealean/Examples/ParserSlice.lean`); `bash tools/check_parser_source.sh` (expected red until D re-pins) | proved |
 | C2 | The scalar-value arms: string, escape, UTF-8, number and literal | `scalar_null_then`, `scalar_string_then`, `scalar_number_then`, `scalar_literal_then`, `jsonScalars_totalCorrect`, `jsonScalars_verified` (`Sealean/Examples/ParserScalars.lean`) | proved |
 | C3 | The full parser: total correctness, fault freedom, reference status and tape, with witnesses | `jsonFull_totalCorrect`, `jsonFull_verified`, `jsonFull_faultFree`, `jsonFullWitness_null`, `jsonFullWitness_array`, `jsonFullWitness_trailing`, `jsonFullWitness_capacity` (`Sealean/Examples/ParserFull.lean`) | proved |
-| C6 | Arbitrary input length: no length alone returns `inputTooLong` inside `n < 2^30`, long numerals and deep documents are decided by depth 8 and the caller's capacity | `jsonFull_totalCorrect`, `refStatus_refObservation_general`, `refStatus_ne_depthExceeded_of_short`, `refStatus_depthExceeded_no_document`, `jsonFullWitness_array_nine`, `jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep` (`Sealean/Examples/ParserFull.lean`); `bash tools/check_parser_source.sh` | proved |
+| C6 | Arbitrary input length: no length alone returns `inputTooLong` inside `n < 2^30`, long numerals and deep documents are decided by depth 8 and the caller's capacity | `jsonFull_totalCorrect`, `refStatus_refObservation_general`, `refStatus_ne_depthExceeded_of_short`, `refStatus_depthExceeded_no_document`, `jsonFullWitness_array_nine`, `jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep` (`Sealean/Examples/ParserFull.lean`); `bash tools/check_parser_source.sh` (expected red until D re-pins) | proved |
 | C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement (revision-1 ghost-count form; the revision-2 count form is `jsonParse_source_entry`) | `jsonParse_entry_correct`, `jsonParse_entry`, `jsonParse_entry_correct_cReference`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
 | C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes (revision-1 ghost-count form; revision 2 is `jsonParse_source_entry`) | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
-| C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh` | delivered |
+| C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh` (expected red until D re-pins) | delivered |
 
 ## 10. The carried macro mismatch
 
