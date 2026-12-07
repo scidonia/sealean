@@ -189,7 +189,8 @@ theorem heapRecordWordsOpt_eq_recordWords {m : Mem} {tb : Block} {base : Offset}
       have htail : tapeRecords m tb (base + 8) ts := by
         intro k tk hk
         have h0 := hrec (k + 1) tk (by simpa [List.get?] using hk)
-        have hidx : base + 8 * (k + 1) = (base + 8) + 8 * k := by omega
+        have hidx : base + 8 * (k + 1) = (base + 8) + 8 * k := by
+          rw [Nat.mul_succ]; ac_rfl
         rwa [hidx] at h0
       have hih := ih hwfT htail
       unfold heapRecordWordsOpt
@@ -219,7 +220,8 @@ theorem heapRecordWordsOpt_congr {m m' : Mem} {tb : Block} {base : Offset} {k : 
             m'.load .u64 tb ((base + 8) + 8 * j) := by
         intro j hj
         have h' := h (j + 1) (by omega)
-        simpa [show base + 8 * (j + 1) = (base + 8) + 8 * j by omega] using h'
+        simpa [show base + 8 * (j + 1) = (base + 8) + 8 * j by
+          rw [Nat.mul_succ]; ac_rfl] using h'
       unfold heapRecordWordsOpt
       rw [h0]
       cases hl : m'.load .u64 tb base with
@@ -257,7 +259,9 @@ theorem heapRecordWordsOpt_eq_none_of_load_fail {m : Mem} {tb : Block} {base : O
                   intro w' hw'
                   apply hfail w'
                   have hsub : j - 1 + 1 = j := Nat.sub_add_cancel hj1
-                  have hidx : (base + 8) + 8 * (j - 1) = base + 8 * j := by omega
+                  have hidx : (base + 8) + 8 * (j - 1) = base + 8 * j := by
+                    rw [Nat.add_assoc, Nat.add_comm 8, ← Nat.mul_succ,
+                      Nat.succ_eq_add_one, Nat.sub_add_cancel hj1]
                   rwa [hidx] at hw'
                 have hnone := ih (base := base + 8) (j := j - 1) hj' htail
                 simp [hnone]
@@ -403,10 +407,10 @@ theorem decodePublicResult_public_ok {m : Mem} {tb : Block} {to' : Offset}
   simp only
   rw [hcnt]
   rw [heapRecordWordsOpt_eq_recordWords (Examples.refLex_tokensWellFormed h30) hrecFull]
-  simp only
+  simp only [Option.bind_some]
   rw [Abi.decodeTokens_recordWords_recordBytes (refLex bs)
     (Examples.refLex_tokensWellFormed h30)]
-  simp [publicHeader_observation, hst]
+  simpa [hst] using publicHeader_observation bs cap
 
 /-- Off success the public decoder reads no record word at all. -/
 theorem decodePublicResult_public_refusal {m : Mem} {tb : Block} {to' : Offset}
@@ -414,23 +418,21 @@ theorem decodePublicResult_public_refusal {m : Mem} {tb : Block} {to' : Offset}
     (hne : refStatus bs cap ≠ .ok)
     (hwords : publicWords m tb to' bs cap) :
     decodePublicResult m tb to' = some (cEntryObservation bs cap) := by
-  have hcnt : publicCount bs cap = 0 := by
-    unfold publicCount Examples.tapeCountWord
-    rw [if_neg hne]
-  have hhne : (publicHeader bs cap).status ≠ .ok := by
-    simp [publicHeader, hne]
   have hdh : decodePublicHeader m tb to' = some (publicHeader bs cap, 0) := by
     unfold decodePublicHeader
     obtain ⟨hw0, hw1⟩ := hwords
     rw [hw0, hw1]
-    simp only [Int.toNat_natCast, hcnt]
+    simp only [Int.toNat_natCast]
     rw [decodeHeader_publicHeader]
     simp [publicHeader, hne]
   unfold decodePublicResult
   rw [hdh]
-  simp only
-  rw [if_neg hhne]
-  simp [publicHeader_observation, hne]
+  dsimp only
+  rw [show heapRecordWordsOpt m tb (to' + 16) 0 = some [] from rfl]
+  simp only [Option.bind_some]
+  rw [show Abi.decodeTokens ([] : List Nat) = some [] from rfl]
+  simp only [Option.map_some]
+  simpa [hne] using publicHeader_observation bs cap
 
 /-- The public decoder reconstructs the entry observation from the two header
 words and the prefix the entry commits. -/
@@ -476,18 +478,15 @@ theorem decodePublicResult_none_of_missing_prefix {m : Mem} {tb : Block} {to' : 
   have hdh : decodePublicHeader m tb to' = some (h, k + 1) := by
     unfold decodePublicHeader
     rw [h0, h1]
-    simp only [Int.toNat_natCast, hcount]
+    simp only [Int.toNat_natCast]
     rw [hdec]
-    simp [hstatus]
+    simp [hcount, hstatus]
   unfold decodePublicResult
   rw [hdh]
   simp only
-  rw [if_pos hstatus]
-  rw [show k + 1 = k + 1 from rfl]
   rw [heapRecordWordsOpt_eq_none_of_load_fail (k := k + 1) (j := j) hj]
   · simp
-  · intro w
-    simpa [Nat.add_assoc] using hfail w
+  · exact hfail
 
 /-- **Entry to return over the shipped arguments and initial heap.** Every
 admitted `json_parse` call terminates, does not fault, returns consistently,
@@ -879,13 +878,13 @@ theorem sourceAdmittedCall_jsonFullPre {cap : Nat} {bs : Bytes} {args : List Val
   rcases hdis with h | h | h
   · exact Or.inl h
   · exact Or.inr (Or.inl h)
-  · exact Or.inr (Or.inr (by omega))
+  · exact Or.inr (Or.inr (Nat.le_trans h (Nat.le_add_right to' 16)))
 
 /-- Inside one block the whole header, both words, is outside the input. -/
 theorem fullDisjoint_header_safe {do' to' n cap i j : Nat}
     (h2 : 2 ≤ cap) (hd : do' + n ≤ to' ∨ to' + 8 * cap ≤ do')
     (hi : i < n) (hj : j < 16) : do' + i ≠ to' + j := by
-  rintro rfl
+  intro heq
   rcases hd with h | h <;> omega
 
 /-- The memory-location form: no input byte address is a header byte address. -/
@@ -934,12 +933,19 @@ theorem jsonParse_source_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : M
   obtain ⟨v, m', hhalts, hpost⟩ := Examples.jsonFull_totalCorrect args m hpre
   obtain ⟨db, tb, do', to', n, cap', bs', hargs, hbslen, h30, hbytes, hv, htwo,
     hrec, hframe, hokimp⟩ := hpost
+  obtain ⟨db0, tb0, do0, to0, n0, hargs0, hn0, hcap0, -, -, -, -, hbytes0⟩ := hcall
+  have hcapEq : cap' = cap := by
+    have h := congrArg (fun l => l.get? 3) (hargs.symm.trans hargs0)
+    simp only [List.get?] at h
+    injection h with hInt
+    injection hInt with hInt'
+    exact_mod_cast hInt'
   have hbsEq : bs' = bs := by
-    obtain ⟨db0, tb0, do0, to0, n0, hargs0, hn0, hcap0, -, -, -, -, hbytes0⟩ := hcall
     rw [hargs] at hargs0
     cases hargs0
     exact (bytes_unique hn0.symm hbslen hbytes0 hbytes).symm
-  subst hbsEq
+  subst cap'
+  subst bs'
   have hff : ∀ fl, ¬ HaltsTo (initState jsonFullFunc args m) (.fault fl) :=
     Examples.jsonFull_faultFree args m hpre
   have hcons : ∀ v' m'', HaltsTo (initState jsonFullFunc args m) (.ret v' m'') →
@@ -963,7 +969,7 @@ theorem jsonParse_source_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : M
       have hrec' : tapeRecords m' tb (to' + 16)
           ((refLex bs).take (publicCount bs cap)) := by
         simpa [hcnt] using hrec
-      exact decodePublicResult_public (by omega) hwords hrec'
+      exact decodePublicResult_public h30 hwords hrec'
     · have hcnt : publicCount bs cap = 0 := by
         unfold publicCount Examples.tapeCountWord
         rw [if_neg hst]
@@ -972,15 +978,16 @@ theorem jsonParse_source_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : M
         rw [hcnt]
         intro k tk hk
         simp [List.get?] at hk
-      exact decodePublicResult_public (by omega) hwords hrec'
-  exact ⟨db, tb, do', to', n, v, m', hargs, hbslen, hhalts, hcons, hff, hv, hdec⟩
+      exact decodePublicResult_public h30 hwords hrec'
+  exact ⟨db, tb, do', to', n, v, m', hargs, hbslen.symm, hhalts, hcons, hff, hv, hdec⟩
 
 /-- The old record-window clause admits the header-aliasing shape that full
 disjointness refuses. -/
 theorem oldDisjoint_admits_overlap :
     (1 ≠ 1 ∨ 0 + 8 * 3 ≤ 8 ∨ 8 + 4 ≤ 0 + 16) ∧
       ¬ fullDisjointInputTape 1 1 8 0 4 3 := by
-  refine ⟨?_, ?_⟩ <;> decide
+  refine ⟨by decide, ?_⟩
+  simp [fullDisjointInputTape]
 
 /-- The observable count of the `null` witness is one. -/
 theorem publicCount_nullBytes : publicCount nullBytes 3 = 1 := by
@@ -1008,9 +1015,7 @@ theorem decodePublicResult_zeroCount {m : Mem} {tb : Block} {to' : Offset}
     (decodePublicResult m tb to').map (fun o => o.tokens.length) = some 0 := by
   unfold decodePublicResult
   rw [hdr]
-  simp only
-  rw [if_pos hok]
-  simp
+  simp [heapRecordWordsOpt, Abi.decodeTokens, Abi.Header.observation]
 
 /-- **Status-store regression.** The old second-word store (`tape[1] = 0`)
 loses the committed token on the accepting `null` input: the public decoder
@@ -1031,10 +1036,11 @@ theorem decodePublicResult_null_run :
         (fullWitnessMem nullBytes 3)) (.ret (.int 0) m') ∧
       decodePublicResult m' 2 0 = some (cEntryObservation nullBytes 3) := by
   obtain ⟨m', hhalts, h0, h8l, h16, hst⟩ := Examples.jsonFullWitness_null
+  have hst' : refStatus nullBytes 3 = .ok := by simpa [nullBytes] using hst
   refine ⟨m', hhalts, ?_⟩
   have hwords : publicWords m' 2 0 nullBytes 3 := by
     refine ⟨?_, ?_⟩
-    · simpa [publicHeader, hst, Abi.statusWord, Abi.statusCode] using h0
+    · simpa [publicHeader, hst', Abi.statusWord, Abi.statusCode] using h0
     · simpa [publicCount_nullBytes] using h8l
   have hrec0 : tapeRecords m' 2 (0 + 16) [⟨.null, 0, 4⟩] := by
     intro k tk hk
