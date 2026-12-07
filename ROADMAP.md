@@ -1,11 +1,10 @@
 # C JSON parser: arbitrary input length
 
-The shipped C parser proves the reference parser at a pinned depth and capacity,
-but it still refuses every input longer than eight bytes with `inputTooLong`.
-That refusal is a compile-time guard, not a property of the lexer or the
-structural machine. This roadmap removes the input-length cap while keeping the
-public depth and capacity policy explicit, then composes the general result at
-the shipped entry and records the final trust boundary.
+The shipped C parser proves the reference parser at a pinned depth and capacity.
+The eight-byte input refusal was a compile-time guard, not a property of the
+lexer or the structural machine; C6 retired it and proved the parser for the
+admitted input domain. This roadmap composes the general result at the shipped
+entry and records the final trust boundary.
 
 ## Decisions
 
