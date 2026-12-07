@@ -10749,6 +10749,14 @@ theorem jsonFullWitness_longNumber :
   · rw [hv0] at hhalts; exact hhalts
   · simpa using hrec 0 ⟨.number, 0, 21⟩ (by decide)
 
+/-- The canonical prefix of the twenty-one-byte numeral is the single number
+token spanning bytes 0 through 21. -/
+theorem refLex_longNumber :
+    refLex [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31,
+      0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] =
+      [⟨.number, 0, 21⟩] :=
+  refLex_eq_of_tokenize jsonTokenize_longNumber
+
 /-- A valid document nested nine deep reports the depth limit. -/
 theorem jsonFullWitness_tooDeep :
     ∃ m', HaltsTo (initState jsonFullFunc

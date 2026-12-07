@@ -10,13 +10,17 @@ changed by work item C6 at revision `2618efd02217875a95428a7773fdb9137c148365`
 about a compiled program.
 
 **Verdict.** The model-side result is complete at the call boundary.
-`Sealean.Json.jsonParse_entry_correct` starts from the entry's actual arguments
-and initial heap, proves termination, terminal uniqueness and fault freedom,
-identifies the returned status word with the reference status, and identifies
-the decoded final heap with the entry's observation and the reference's outcome.
-Lean-LLVM field equalities enter only as the five named fields of
-`CReferencePremise`. **No compiled binary, compiler, lowering or machine
-correspondence is claimed**; the boundary is section 12.
+`Sealean.Json.jsonParse_entry_correct_cReference` is the unconditional
+shipped-entry theorem: it starts from the entry's actual arguments and initial
+heap, proves termination, terminal uniqueness and fault freedom, identifies the
+returned status word with the reference status, identifies the decoded final
+heap with the entry's observation, and states the reference's `ok`, `invalid`,
+capacity and depth policy under the shipped `json_parse` name. It discharges
+the five-field `CReferencePremise` at the constructed canonical `cReference`, so
+it carries no reference premise of its own. `Sealean.Json.jsonParse_entry_correct`
+remains the general-premise form; the five fields are Lean-LLVM equalities only
+for a reference other than `cReference`. **No compiled binary, compiler,
+lowering or machine correspondence is claimed**; the boundary is section 12.
 
 ## 1. The theorem
 
@@ -71,8 +75,47 @@ admits the call. The conclusion reads as follows.
 The entry-only precursor `Sealean.Json.jsonParse_entry`
 (`Sealean/Json/CBoundary.lean:125`) carries the same run facts, the returned
 status word and the decoded-heap equality, together with the written-region
-frame; it has no reference premise or reference match. The final theorem adds
-the reference agreement through `P`.
+frame; it has no reference premise or reference match. This form adds the
+reference agreement through `P`.
+
+### The unconditional form
+
+`Sealean.Json.jsonParse_entry_correct_cReference` removes `P` at the canonical
+reference. It keeps every run fact of the conditional statement, adds
+`jsonFullFunc.name = "json_parse"`, and replaces the `match` on `r.parse bs`
+with two `refStatus`-keyed implications:
+
+```lean
+theorem jsonParse_entry_correct_cReference (cap : Nat) (bs : Bytes)
+    (args : List Val) (m : Mem) (hcall : jsonParseCall cap bs args m) :
+    jsonFullFunc.name = "json_parse" ∧
+      ∃ (db tb : Block) (do' to' : Offset) (n : Nat) (v : Val) (m' : Mem),
+        args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+          n = bs.length ∧
+          HaltsTo (initState jsonFullFunc args m) (.ret v m') ∧
+          (∀ v' m'', HaltsTo (initState jsonFullFunc args m) (.ret v' m'') →
+            v' = v ∧ m'' = m') ∧
+          (∀ fl, ¬ HaltsTo (initState jsonFullFunc args m) (.fault fl)) ∧
+          v = .int (Abi.statusCode (refStatus bs cap) : Int) ∧
+          decodeHeapWords m' tb to' ((cEntryObservation bs cap).tokens.length) =
+            some (cEntryObservation bs cap) ∧
+          (refStatus bs cap = .ok →
+            (cEntryObservation bs cap).status = .ok ∧
+              (cEntryObservation bs cap).tokens = refLex bs ∧
+              ∃ w : JValue, walkValidDocument bs w ∧
+                withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs w) ∧
+          (refStatus bs cap ≠ .ok →
+            (cEntryObservation bs cap).status = refStatus bs cap ∧
+              (cEntryObservation bs cap).refusal = some ⟨0, 0, 0, 0⟩)
+```
+
+`cReferenceParse` selects its `.ok` or `.error` branch by `refStatus bs cap`
+(`cReference_parse_refuses` names the refusal branch), `cReference`'s
+`statusOf` is the error's status field and its `errorOf` is `⟨0, 0, 0, 0⟩`, and
+on `ok` the premise's `acceptTokens` identifies the tape's tokens with
+`refLex bs` while `acceptDocument` supplies the walk-valid in-limits document.
+The theorem is derived from `jsonParse_entry_correct` at
+`r := cReference cap`, `P := cReference_premise cap`; it adds no parser proof.
 
 ## 2. Composition chain
 
@@ -102,6 +145,14 @@ On the reference side, the canonical form is `cReference_specCorrect`
 premise form is conditional: `cEntry_specCorrect cap r P` assumes
 `P : CReferencePremise cap r`; only the constructed canonical reference has its
 premise discharged.
+
+At the call boundary, `jsonParse_entry_correct_cReference` is
+`jsonParse_entry_correct` at `r := cReference cap`, `P := cReference_premise cap`,
+with the reference match rewritten by `cReference_parse_refuses` and
+`cReference`'s status and error fields. It adds no parser proof. Its entry-level
+instantiations are `jsonParse_entry_invalid`, `jsonParse_entry_capacity`,
+`jsonParse_entry_depth` and `jsonParse_entry_longNumber`, packaged through
+`fullWitnessCall` and `jsonParse_entry_policy_run`.
 
 The chain written as identifiers is
 `jsonParse_entry_correct` ← `jsonParse_entry` + `CReferencePremise` ←
@@ -159,6 +210,15 @@ representation is claimed.
   policy also has a representability refusal at `2 ^ 30 ≤ bs.length` for byte
   strings outside the entry's admitted domain; no admitted call takes it, so
   the shipped entry never returns `2`.
+- The unconditional entry theorem `jsonParse_entry_correct_cReference` is stated
+  for every `hcall : jsonParseCall cap bs args m`. `jsonParseCall` carries
+  `n = bs.length` and `jsonFullPre`'s `n < 2 ^ 30`, so the theorem has no length
+  case split and covers every admitted input length. Its four entry witnesses
+  exercise statuses `1` (`jsonParse_entry_invalid`, `1 2` at capacity 5), `4`
+  (`jsonParse_entry_capacity`, `[1]` at capacity 3), `3`
+  (`jsonParse_entry_depth`, the 19-byte nine-deep input at capacity 21) and `0`
+  (`jsonParse_entry_longNumber`, the 21-byte numeral at capacity 3); status `2`
+  is never returned by an admitted call.
 - `depthExceeded` is a limit outcome and carries no validity claim: neither
   `refStatus_refObservation` nor `refStatus_refObservation_general` compares it
   with `observe` on a structurally invalid tape, and
@@ -185,15 +245,23 @@ when `sorryAx` appears. The reporting file is `Sealean/Checks.lean`; the script
 reads its report lines and proves none of the statements itself. The gate covers
 the theorems printed in that file and nothing else.
 
-The ten `CBoundary` declarations are printed at `Sealean/Checks.lean:301-310`,
-ending with `Json.jsonParse_entry_correct` at `:310`, and the eighteen
-`CReference` declarations are printed at `:283-300`, ending with
-`Json.cEntryObservation_null` at `:300`.
+The new `CBoundary` entries are `Json.jsonParse_entry_correct_cReference`,
+`Json.fullWitnessCall`, `Json.jsonParse_entry_policy_run`,
+`Json.jsonParse_entry_invalid`, `Json.jsonParse_entry_capacity`,
+`Json.jsonParse_entry_depth` and `Json.jsonParse_entry_longNumber`. The
+`ParserFull` report adds the policy facts `Examples.refLex_longNumber`,
+`Examples.refStatus_spaced_two`, `Examples.refStatus_array_capacity`,
+`Examples.refStatus_tooDeep` and `Examples.refStatus_longNumber`. The
+`CReference` report covers `Json.cEntryObservation` through
+`Json.cEntryObservation_null`, including `Json.cReference_premise` and
+`Json.cReference_specCorrect`. Read the names from `Sealean/Checks.lean` rather
+than a line number.
 
 ## 6. The trusted boundary
 
 The five `CReferencePremise` fields (`Sealean/Json/CReference.lean:28`) are the
-only Lean-LLVM equalities the final theorem assumes:
+only Lean-LLVM equalities the conditional theorem `jsonParse_entry_correct`
+assumes:
 
 - `acceptStatus`: if the reference parses `bs` to `t`, the entry's status is
   `ok`.
@@ -208,7 +276,10 @@ only Lean-LLVM equalities the final theorem assumes:
 
 They are hypotheses. `cReference` (`Sealean/Json/CReference.lean:278`) is a
 canonical reference constructed inside Lean, and `cReference_premise` (`:309`)
-discharges all five for it at every capacity. Nothing here constructs
+discharges all five for it at every capacity. Therefore
+`jsonParse_entry_correct_cReference` has no `CReferencePremise` argument: it is
+unconditional about the constructed canonical reference only, and the five
+fields remain hypotheses for any other reference. Nothing here constructs
 Lean-LLVM's parser or proves an equality with `decodeNativeOut`. The reference
 status and `observe` agree on every tokenized, structurally valid input below
 `2 ^ 30` (`refStatus_refObservation_general`); they diverge on a tape whose
@@ -239,7 +310,9 @@ The reference is the model tokenizer `Walk.tokenize` plus the structural machine
 and the policy `refStatus`/`refLex`, observed through `Examples.observe`. It
 is not Lean-LLVM's parser. `cReference cap` is the canonical reference built
 from that policy, and the conditional `cEntry_specCorrect` leaves the premise to
-the caller.
+the caller. The unconditional entry theorem
+`jsonParse_entry_correct_cReference` specializes the conditional form to
+`cReference`; it does not identify `cReference` with Lean-LLVM's parser.
 
 ## 8. Source and artifact identity
 
@@ -284,7 +357,8 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | C2 | The scalar-value arms: string, escape, UTF-8, number and literal | `scalar_null_then`, `scalar_string_then`, `scalar_number_then`, `scalar_literal_then`, `jsonScalars_totalCorrect`, `jsonScalars_verified` (`Sealean/Examples/ParserScalars.lean`) | proved |
 | C3 | The full parser: total correctness, fault freedom, reference status and tape, with witnesses | `jsonFull_totalCorrect`, `jsonFull_verified`, `jsonFull_faultFree`, `jsonFullWitness_null`, `jsonFullWitness_array`, `jsonFullWitness_trailing`, `jsonFullWitness_capacity` (`Sealean/Examples/ParserFull.lean`) | proved |
 | C6 | Arbitrary input length: no length alone returns `inputTooLong` inside `n < 2^30`, long numerals and deep documents are decided by depth 8 and the caller's capacity | `jsonFull_totalCorrect`, `refStatus_refObservation_general`, `refStatus_ne_depthExceeded_of_short`, `refStatus_depthExceeded_no_document`, `jsonFullWitness_array_nine`, `jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep` (`Sealean/Examples/ParserFull.lean`); `bash tools/check_parser_source.sh` | proved |
-| C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement | `jsonParse_entry_correct`, `jsonParse_entry` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
+| C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement | `jsonParse_entry_correct`, `jsonParse_entry`, `jsonParse_entry_correct_cReference`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
+| C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
 | C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh` | delivered |
 
 ## 10. The carried macro mismatch
@@ -319,7 +393,9 @@ section 8.
 - No compiler, lowering, or target correspondence; the repository models C
   semantics and does not lower to LLVM (`AGENTS.md`).
 - No Lean-LLVM parser, `Reference` instance, or equality with
-  `decodeNativeOut`.
+  `decodeNativeOut`. `jsonParse_entry_correct_cReference` is unconditional only
+  with respect to the constructed canonical `cReference`, not with respect to
+  Lean-LLVM's parser, `decodeNativeOut`, or the compiled C binary.
 - No relation between the C text and the `Func` term stronger than the digest
   and canonical-line check.
 - No length policy beyond the `n < 2 ^ 30` representability bound, and no
