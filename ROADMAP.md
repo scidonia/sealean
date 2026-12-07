@@ -132,6 +132,11 @@ has landed and re-check the earlier slice's source binding.
       "interface": "CABI",
       "commit": "0b67cae",
       "reason": "source-bound parser slice landed"
+    },
+    {
+      "interface": "CBOUND",
+      "commit": "c384468",
+      "reason": "final C entry boundary landed"
     }
   ],
   "items": [
