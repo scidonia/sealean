@@ -1,20 +1,39 @@
 #!/usr/bin/env bash
 # usage: tools/check_parser_source.sh [--source PATH] [--header PATH] [--no-digest]
-# gates: sha256 pin of source and header; entry declaration line in the header;
-#        every canonical body line present as an exact whole line.
-# exit 0 on success, 1 on a digest or line failure with the failing item named,
-# and 2 on usage.
+#        tools/check_parser_source.sh --gate
+#        tools/check_parser_source.sh --negative
+#
+# Default: sha256 pin of the shipped source and header, the entry declaration
+# and ABI revision line in the header, and every canonical body line as an
+# exact whole line; the removed flat store, length guard and overflow sentinel
+# must stay absent.
+#
+# --gate: the default pins, then re-elaborate Sealean/C/SourceSemantics.lean so
+#         the C file is read again (a plain `lake build` does not track it),
+#         and require an axiom report for every theorem within
+#         {propext, Classical.choice, Quot.sound}, with no `sorryAx`.
+#
+# --negative: the default pins, then three fixtures in a temporary tree outside
+#         the repository: the control must elaborate; replacing the entry's
+#         ternary header store with `tape[1] = 0;` must fail with
+#         "source gate: json_parse"; changing `if (w % 4 == 1)` to
+#         `if (w % 4 == 0)` must fail with "source gate: json_machine".
+#
+# exit 0 on success, 1 on a failing item, and 2 on usage.
 set -u
 
 SOURCE=c/json_parser.c
 HEADER=c/json_parser.h
 USE_DIGEST=1
+MODE=check
 
-SOURCE_SHA256=8312010c67d0d3e34a49ea29346ab4b90b7e362ff111235df708b70dc5325ba9
-HEADER_SHA256=af3aeb50795f76b856b47731789382caadbcf545cfd5ec2e2f4968a696d55992
+SOURCE_SHA256=ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37
+HEADER_SHA256=75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4
+
+LAKE_BIN=${LAKE:-lake}
 
 usage() {
-  sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -32,6 +51,16 @@ while [ $# -gt 0 ]; do
       ;;
     --no-digest)
       USE_DIGEST=0
+      shift
+      ;;
+    --gate)
+      [ "$MODE" = check ] || usage
+      MODE=gate
+      shift
+      ;;
+    --negative)
+      [ "$MODE" = check ] || usage
+      MODE=negative
       shift
       ;;
     *)
@@ -115,8 +144,10 @@ check_absent() {
 
 ENTRY_DECL='uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap);'
 ENTRY_DEF='uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {'
+ABI_LINE='/* ABI revision 2: cap counts 64-bit tape words, at least the two header'
 
 check_line "$HEADER" "$ENTRY_DECL" "entry declaration"
+check_line "$HEADER" "$ABI_LINE" "ABI revision line"
 
 HEADER_PINS=(
   '#define JSON_MAX_DEPTH ((uint64_t)8)'
@@ -127,6 +158,7 @@ HEADER_PINS=(
   '#define JSON_STATUS_DEPTH_EXCEEDED ((uint64_t)3)'
   '#define JSON_STATUS_OUT_OF_CAPACITY ((uint64_t)4)'
   "$ENTRY_DECL"
+  "$ABI_LINE"
 )
 for line in "${HEADER_PINS[@]}"; do
   check_line "$HEADER" "$line" "header contract line"
@@ -271,7 +303,8 @@ BODY_LINES=(
   '  r = json_lex(data, n, tape, cap);'
   '  s = r % 16;'
   '  if (s == 0) { s = json_machine(tape, r / 16); }'
-  '  tape[0] = s; tape[1] = 0;'
+  '  tape[0] = s;'
+  '  tape[1] = s == 0 ? r / 16 : 0;'
   '  return s;'
   '}'
 )
@@ -279,7 +312,10 @@ for line in "${BODY_LINES[@]}"; do
   check_line "$SOURCE" "$line" "canonical body line"
 done
 
-# The eight-byte guard, its macro and the number overflow sentinel must not return.
+# The ABI revision-1 flat store, its exact replacement line, the eight-byte
+# guard and macro, and the number overflow sentinel must not return.
+check_absent "$SOURCE" '  tape[0] = s; tape[1] = 0;' "flat header store"
+check_absent "$SOURCE" '  tape[1] = 0;' "unconditional count store"
 check_absent "$SOURCE" '  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }' "input-length guard"
 check_absent "$SOURCE" '#define JSON_MAX_INPUT ((uint64_t)8)' "input-length macro"
 check_absent "$HEADER" '#define JSON_MAX_INPUT ((uint64_t)8)' "input-length macro"
@@ -296,8 +332,191 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "source check OK (digest tool: $DIGEST_TOOL)"
-echo "  $SOURCE  sha256 $SOURCE_DIGEST  (${#BODY_LINES[@]} canonical body lines present)"
-echo "  $HEADER  sha256 $HEADER_DIGEST  (${#HEADER_PINS[@]} header contract lines present)"
-echo "  entry: $ENTRY_DECL"
+# --- source gate: re-elaborate the semantic boundary on the current bytes ---
+
+NAMESPACE=Sealean.C.SourceSemantics
+EXPECTED_THEOREMS=(
+  source_json_parse_eq
+  source_json_lex_eq
+  source_json_machine_eq
+  source_grammar_step_eq
+  source_scan_number_eq
+  elaboration_certificate
+  eval_andThen_assoc
+  u8_compare_promotion
+  packed_record_fits
+  source_index_scale
+  target_facts
+  jsonFull_has_ternary
+  jsonLex_census
+  jsonMachine_has_mod4
+  grammarStep_census
+  number_has_digit_bound
+)
+
+run_gate() {
+  local log name line axs ax ok=0
+  if ! "$LAKE_BIN" build Sealean.C.Frontend >/dev/null 2>&1; then
+    echo "gate: cannot build Sealean.C.Frontend" >&2
+    return 1
+  fi
+  if ! log=$("$LAKE_BIN" env lean ./Sealean/C/SourceSemantics.lean 2>&1); then
+    printf '%s\n' "$log" >&2
+    echo "gate: re-elaborating Sealean/C/SourceSemantics.lean failed" >&2
+    return 1
+  fi
+  for name in "${EXPECTED_THEOREMS[@]}"; do
+    line=$(printf '%s\n' "$log" | grep -F "'$NAMESPACE.$name'" | head -n 1)
+    if [ -z "$line" ]; then
+      echo "gate: no axiom report for $NAMESPACE.$name" >&2
+      ok=1
+      continue
+    fi
+    case "$line" in
+      *"does not depend on any axioms"*) ;;
+      *"depends on axioms:"*)
+        axs=$(printf '%s\n' "$line" | sed -n 's/.*depends on axioms: \[\(.*\)\].*/\1/p')
+        if [ -z "$axs" ]; then
+          echo "gate: cannot parse the axiom report for $name" >&2
+          ok=1
+          continue
+        fi
+        for ax in $(printf '%s\n' "$axs" | tr ',' ' '); do
+          case "$ax" in
+            propext|Classical.choice|Quot.sound) ;;
+            *)
+              echo "gate: disallowed axiom '$ax' in $NAMESPACE.$name" >&2
+              ok=1
+              ;;
+          esac
+        done
+        ;;
+      *)
+        echo "gate: unexpected report for $name: $line" >&2
+        ok=1
+        ;;
+    esac
+  done
+  if [ "$ok" -ne 0 ]; then
+    echo "source gate FAILED" >&2
+    return 1
+  fi
+  echo "source gate OK (C revision $SOURCE_SHA256)"
+  echo "  re-elaborated ./Sealean/C/SourceSemantics.lean"
+  echo "  ${#EXPECTED_THEOREMS[@]} axiom reports within {propext, Classical.choice, Quot.sound}"
+  return 0
+}
+
+write_gate() {
+  # path, namespace suffix
+  cat > "$1" <<EOF
+import Sealean.C.Frontend
+open Lean Elab Command
+namespace Sealean.C.Gate$2
+c_source_gate (include_str "json_parser.c") (include_str "json_parser.h")
+end Sealean.C.Gate$2
+EOF
+}
+
+run_negative() {
+  local tmp dir log old_store new_store old_branch new_branch count
+  tmp=$(mktemp -d) || { echo "negative: mktemp failed" >&2; return 1; }
+  trap 'rm -rf "'"$tmp"'"' EXIT
+  if ! "$LAKE_BIN" build Sealean.C.Frontend >/dev/null 2>&1; then
+    echo "negative: cannot build Sealean.C.Frontend" >&2
+    return 1
+  fi
+
+  # control: the unmutated bytes must elaborate
+  dir="$tmp/control"
+  mkdir -p "$dir"
+  cp "$SOURCE" "$dir/json_parser.c"
+  cp "$HEADER" "$dir/json_parser.h"
+  write_gate "$dir/Gate.lean" Control
+  if ! ( cd "$ROOT" && "$LAKE_BIN" env lean "$dir/Gate.lean" > "$dir/log" 2>&1 ); then
+    echo "negative: control elaboration failed" >&2
+    cat "$dir/log" >&2
+    return 1
+  fi
+  echo "negative gate: control elaborated"
+
+  # store mutation: the exact ABI-2 ternary store becomes the flat zero store
+  dir="$tmp/store"
+  mkdir -p "$dir"
+  cp "$HEADER" "$dir/json_parser.h"
+  old_store='  tape[1] = s == 0 ? r / 16 : 0;'
+  new_store='  tape[1] = 0;'
+  if ! grep -Fqx -- "$old_store" "$SOURCE"; then
+    echo "negative: store line is not present in the source" >&2
+    return 1
+  fi
+  sed 's|^  tape\[1\] = s == 0 ? r / 16 : 0;$|  tape[1] = 0;|' "$SOURCE" > "$dir/json_parser.c"
+  if grep -Fqx -- "$old_store" "$dir/json_parser.c"; then
+    echo "negative: store mutation did not replace the store line" >&2
+    return 1
+  fi
+  if ! grep -Fqx -- "$new_store" "$dir/json_parser.c"; then
+    echo "negative: store mutation did not write the new store line" >&2
+    return 1
+  fi
+  write_gate "$dir/Gate.lean" Store
+  if ( cd "$ROOT" && "$LAKE_BIN" env lean "$dir/Gate.lean" > "$dir/log" 2>&1 ); then
+    echo "negative: store mutation elaborated (expected the equality to fail)" >&2
+    return 1
+  fi
+  if ! grep -Fq 'source gate: json_parse' "$dir/log"; then
+    echo "negative: store mutation failed without the json_parse marker" >&2
+    cat "$dir/log" >&2
+    return 1
+  fi
+  echo "negative gate: store mutation rejected (source gate: json_parse)"
+
+  # branch mutation: one dispatch test changes
+  dir="$tmp/branch"
+  mkdir -p "$dir"
+  cp "$HEADER" "$dir/json_parser.h"
+  old_branch='if (w % 4 == 1)'
+  new_branch='if (w % 4 == 0)'
+  count=$(grep -Fc -- "$old_branch" "$SOURCE" || true)
+  if [ "$count" -ne 1 ]; then
+    echo "negative: branch test does not occur exactly once (found $count)" >&2
+    return 1
+  fi
+  sed 's|if (w % 4 == 1)|if (w % 4 == 0)|' "$SOURCE" > "$dir/json_parser.c"
+  if grep -Fq -- "$old_branch" "$dir/json_parser.c"; then
+    echo "negative: branch mutation did not replace the branch test" >&2
+    return 1
+  fi
+  if ! grep -Fq -- "$new_branch" "$dir/json_parser.c"; then
+    echo "negative: branch mutation did not write the new branch test" >&2
+    return 1
+  fi
+  write_gate "$dir/Gate.lean" Branch
+  if ( cd "$ROOT" && "$LAKE_BIN" env lean "$dir/Gate.lean" > "$dir/log" 2>&1 ); then
+    echo "negative: branch mutation elaborated (expected the equality to fail)" >&2
+    return 1
+  fi
+  if ! grep -Fq 'source gate: json_machine' "$dir/log"; then
+    echo "negative: branch mutation failed without the json_machine marker" >&2
+    cat "$dir/log" >&2
+    return 1
+  fi
+  echo "negative gate: branch mutation rejected (source gate: json_machine)"
+  return 0
+}
+
+case "$MODE" in
+  gate)
+    run_gate || exit 1
+    ;;
+  negative)
+    run_negative || exit 1
+    ;;
+  *)
+    echo "source check OK (digest tool: $DIGEST_TOOL)"
+    echo "  $SOURCE  sha256 $SOURCE_DIGEST  (${#BODY_LINES[@]} canonical body lines present)"
+    echo "  $HEADER  sha256 $HEADER_DIGEST  (${#HEADER_PINS[@]} header contract lines present)"
+    echo "  entry: $ENTRY_DECL"
+    ;;
+esac
 exit 0
