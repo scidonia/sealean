@@ -90,8 +90,11 @@ record contents are all part of that claim.
   bounds, leaves every other block and the rest of the tape block unchanged, and
   returns the reference status, with the reference token list written on `ok`.
   The reference there is the tokenizer of `Sealean/Json/Walk.lean` and the
-  structural machine of `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser,
-  and the refusal payload is proved at the call boundary under the five-field `CReferencePremise` (the canonical `cReference` discharges it); without that premise only the status word is claimed.
+  structural machine of `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser.
+  The refusal payload's agreement with the reference is proved at the call
+  boundary under the five-field `CReferencePremise` (the canonical `cReference`
+  discharges it); without that premise the entry's own observation is claimed,
+  but not its agreement with the reference.
 - That result is at the entry's own limits: every byte string shorter than
   `2 ^ 30`, the bound the record word's 30-bit token offsets impose, with no
   length refusal inside that domain; an eight-level explicit nesting stack,

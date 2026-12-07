@@ -5,8 +5,9 @@ theorem that is proved, the axioms the proof may use, the data model and the
 entry limits, the source and artifact identity, the evidence behind each
 roadmap item, and the trust boundary. It is a status record: the theorem is a
 kernel-checked statement about a Lean model of the shipped `json_parse` entry as
-changed by work item C6, based on revision `b07fb5c064cf531adf17935e0705e8529d98f84c`,
-and it is not a statement about a compiled program.
+changed by work item C6 at revision `2618efd02217875a95428a7773fdb9137c148365`
+(base `b07fb5c064cf531adf17935e0705e8529d98f84c`), and it is not a statement
+about a compiled program.
 
 **Verdict.** The model-side result is complete at the call boundary.
 `Sealean.Json.jsonParse_entry_correct` starts from the entry's actual arguments
@@ -242,8 +243,8 @@ the caller.
 
 ## 8. Source and artifact identity
 
-Base revision `b07fb5c064cf531adf17935e0705e8529d98f84c` (work item C6,
-2026-12-07).
+Source revision `2618efd02217875a95428a7773fdb9137c148365` (work item C6,
+2026-12-07), on base `b07fb5c064cf531adf17935e0705e8529d98f84c`.
 
 | File | sha256 |
 | --- | --- |
@@ -268,9 +269,9 @@ guard removal makes load-bearing — the `n > JSON_MAX_INPUT` line, the
 check — and checks the three proof targets `machineStatus`, `refStatus` and
 `jsonFull_totalCorrect` by exact declaration line. It establishes a textual
 binding, not semantic equivalence: a source edit that invalidates the binding
-fails the check rather than changing the theorem. The model side is the C6 change
-on top of this base revision; its `lake build` and axiom report are reproduced by
-the commands in section 11.
+fails the check rather than changing the theorem. The model side is this C6
+revision; its `lake build` and axiom report are reproduced by the commands in
+section 11.
 
 ## 9. Evidence for every roadmap item
 
