@@ -94,7 +94,7 @@ same time.
       "workflow": "lean-proof",
       "evidence": [
         "remote lake build and tests/checks/axioms.sh",
-        "jsonParse_entry_correct is unconditional at cReference",
+        "jsonParse_entry_correct_cReference is unconditional at cReference",
         "invalid JSON, capacity, depth and arbitrary-length success cases",
         "the final theorem names the shipped json_parse"
       ],
