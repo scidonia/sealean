@@ -57,6 +57,14 @@ record contents are all part of that claim.
 - `Sealean/Json/Main.lean` composes the final `SpecCorrect` theorem
   conditionally on the same five-field reference premise, with the canonical
   model instance as non-vacuity; it does not claim the compiled producer.
+- `Sealean/Json/CBoundary.lean` proves `jsonParse_entry_correct_cReference`,
+  the shipped-entry theorem specialized to `cReference` with
+  `CReferencePremise` discharged: starting from the entry's actual arguments and
+  initial heap it covers every admitted input length and states the `ok`,
+  `invalid`, capacity and depth policy under the shipped `json_parse` name. The
+  entry-level witnesses `jsonParse_entry_invalid`, `jsonParse_entry_capacity`,
+  `jsonParse_entry_depth` and `jsonParse_entry_longNumber` instantiate it. It is
+  unconditional only with respect to the constructed canonical reference.
 - `Sealean/Json/Correct.lean` proves `cProducer = walkObservation`, both
   agreement branches from an explicit five-field `ReferencePremise`, and an
   unconditional canonical-model `Agrees`. The premise is not proved of
@@ -83,7 +91,11 @@ record contents are all part of that claim.
 
 - The benchmarked C program's own execution is not connected to that model at
   this revision.
-- The call boundary is `Sealean/Json/CBoundary.lean`: `jsonParse_entry_correct` names the shipped `json_parse` entry, starts from its actual arguments and initial heap, and composes reference agreement under `CReferencePremise`; `cReference` inhabits the premise. No Lean-LLVM equality is an axiom.
+- The call boundary is `Sealean/Json/CBoundary.lean`:
+  `jsonParse_entry_correct_cReference` is the unconditional form at
+  `cReference`, and `jsonParse_entry_correct` remains the general-premise form
+  whose five fields `cReference` inhabits. Neither closes the C walk premise or
+  constructs Lean-LLVM's parser. No Lean-LLVM equality is an axiom.
 - The shipped scalar parser `json_parse` is proved in
   `Sealean/Examples/ParserFull.lean`: every call admitted by its buffer contract
   terminates, does not fault, writes only the tape prefix its record count

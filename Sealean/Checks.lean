@@ -280,6 +280,12 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.jsonFullWitness_longNumber
 #print axioms Examples.jsonFullWitness_tooDeep
 
+#print axioms Examples.refLex_longNumber
+#print axioms Examples.refStatus_spaced_two
+#print axioms Examples.refStatus_array_capacity
+#print axioms Examples.refStatus_tooDeep
+#print axioms Examples.refStatus_longNumber
+
 #print axioms Json.cEntryObservation
 #print axioms Json.cEntryProducer
 #print axioms Json.CReferencePremise
@@ -308,5 +314,12 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.decodeHeapWords_eq
 #print axioms Json.jsonParse_entry
 #print axioms Json.jsonParse_entry_correct
+#print axioms Json.fullWitnessCall
+#print axioms Json.jsonParse_entry_correct_cReference
+#print axioms Json.jsonParse_entry_policy_run
+#print axioms Json.jsonParse_entry_invalid
+#print axioms Json.jsonParse_entry_capacity
+#print axioms Json.jsonParse_entry_depth
+#print axioms Json.jsonParse_entry_longNumber
 
 end Sealean.Checks
