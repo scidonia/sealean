@@ -77,6 +77,9 @@ source-body branches, then C, E and F compose and report.
       "ownedPaths": [
         "c/json_parser.c",
         "c/json_parser.h",
+        "Sealean/Examples/ParserFull.lean",
+        "Sealean/Examples/ParserSlice.lean",
+        "Sealean/Examples/ParserScalars.lean",
         "Sealean/Json/CBoundary.lean",
         "Sealean/Json/CReference.lean",
         "Sealean/Checks.lean",
