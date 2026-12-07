@@ -379,4 +379,11 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.C.SourceSemantics.jsonMachine_has_mod4
 #print axioms Sealean.C.SourceSemantics.grammarStep_census
 #print axioms Sealean.C.SourceSemantics.number_has_digit_bound
+#print axioms Sealean.C.Digit.number_totalCorrect_wide
+#print axioms Sealean.C.Digit.sourceScanNumber_body
+#print axioms Sealean.C.Digit.numberKernel_exec
+#print axioms Sealean.C.Digit.scan_number_boundary_witness
+#print axioms Sealean.C.GrammarTable.sourceGrammarStep_body
+#print axioms Sealean.C.GrammarTable.grammarStep_kernel_exec
+#print axioms Sealean.C.GrammarTable.grammarStep_boundary_witness
 end Sealean.Checks
