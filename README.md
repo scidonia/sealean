@@ -59,6 +59,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Examples/Emit.lean` | packed 64-bit record store and decoder |
 | `Sealean/Examples/ParserSlice.lean` | source-bound whitespace + null slice of the shipped scalar parser |
 | `Sealean/Examples/ParserScalars.lean` | source-bound scalar-value slice: strings, escapes, UTF-8, numbers, literals |
+| `Sealean/Examples/ParserFull.lean` | full scalar parser over the shipped `json_parse` entry: total correctness, fault freedom, reference status and tape |
 | `Sealean/Examples/String.lean` | quoted-string scanner with escapes and strict UTF-8 |
 | `Sealean/Examples/Grammar.lean` | structural grammar state machine and accept/refuse agreement |
 | `Sealean/Examples/FullGrammar.lean` | full value grammar proof module over the structural machine |
@@ -94,10 +95,18 @@ uses the kernel-checked load-after-store and frame lemmas in `Core/Mem.lean`.
 ## Limits
 
 Contracts are stated over the core `Func` term. The benchmarked SIMD producer is
-not yet connected to it; the separate scalar parser slice in
-`Sealean/Examples/ParserSlice.lean` is bound to the exact C text of
-`c/json_parser.c`, but no reference agreement or complete-parser claim is made. Calls are
-first order over `Func` terms, with no global environment and no recursion;
+not yet connected to it. The shipped scalar entry `json_parse` in
+`c/json_parser.c` is proved total and fault-free in
+`Sealean/Examples/ParserFull.lean`, whose canonical-line guards and source
+digest bind it to that exact C text: every admitted call terminates, writes only
+the tape prefix its record count bounds, leaves the rest of memory unchanged,
+and returns the reference status, with the reference token list on `ok`. Its
+reference is the tokenizer in `Sealean/Json/Walk.lean` and the machine in
+`Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser; its limits are the
+`JSON_MAX_INPUT` bound of eight bytes and an eight-level nesting stack, with a
+record budget of `cap - 2` from the caller's `cap`. `ParserSlice.lean` and
+`ParserScalars.lean` keep the earlier narrower bodies. Calls are first order
+over `Func` terms, with no global environment and no recursion;
 struct fields and array elements are lvalues over the caller's memory. There
 are no floats, no `switch`/`goto`, and no integer/pointer casts. Nothing here
 claims correspondence to a C compiler or to machine code. `ROADMAP.md` records

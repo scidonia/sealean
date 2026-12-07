@@ -1,10 +1,12 @@
 /-
-Scalar values: the shipped entry's string, number and literal arms, the
-`rfc_number` helper and the RFC-number recognizer it implements, and the
+Scalar values: the string, number and literal arms of the pre-container entry,
+the `rfc_number` helper and the RFC-number recognizer it implements, and the
 contract the scalar slice is stated against.
 
 The entry's `Func` extends the first slice's body with the three scalar arms
-after the `null` arm. A helper call is an external kernel built by
+after the `null` arm; that body is no longer the shipped entry's text. The
+shipped entry's `Func` and its source binding live in
+`Sealean/Examples/ParserFull.lean`. A helper call is an external kernel built by
 `Kernel.ofContract` from the helper's proved total-correctness contract, so the
 entry proof composes contracts instead of replaying a helper's step tree. The
 helper transcripts, the C source and the canonical source lines are bound by
@@ -3592,15 +3594,7 @@ def scalarsHeaderLines : List String := scalarsHeader.splitOn "\n"
 def scalarsBodyLines : List String :=
   [ "#include \"json_parser.h\"",
     "uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {",
-    "  uint64_t i = 0;",
     "  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }",
-    "  while (i < n && (data[i] == 32 || data[i] == 9 || data[i] == 10 || data[i] == 13)) { i = i + 1; }",
-    "  if (i + 4 <= n && data[i] == 110 && data[i+1] == 117 && data[i+2] == 108 && data[i+3] == 108) {",
-    "    if (cap < 3) { tape[0] = 4; tape[1] = 0; return 4; }",
-    "    tape[0] = 0; tape[1] = 0; tape[2] = 6 + i * 16 + (i + 4) * 17179869184; return 0;",
-    "  }",
-    "  tape[0] = 1; tape[1] = 0; return 1;",
-    "}",
     "static uint64_t scan_string(const uint8_t *p, uint64_t start, uint64_t n) {",
     "  uint64_t bad = 0;",
     "  while (i < n && bad == 0) {",
@@ -3636,27 +3630,13 @@ def scalarsBodyLines : List String :=
     "    d = scan_number(data, n, e + 1);",
     "  if (e < n && (data[e] == 101 || data[e] == 69)) {",
     "    if (e < n && (data[e] == 43 || data[e] == 45)) { e = e + 1; }",
-    "  if (e < n && data[e] != 34 && data[e] != 44 && data[e] != 58 && data[e] != 91 && data[e] != 93 &&",
-    "  uint64_t j = 0;",
-    "  uint64_t kind = 0;",
-    "  if (i < n && data[i] == 34) {",
-    "    j = scan_string(data, i, n);",
-    "    if (j != 0) {",
-    "      tape[0] = 0; tape[1] = 0; tape[2] = 10 + i * 16 + j * 17179869184; return 0;",
-    "  if (i < n && (data[i] == 45 || (48 <= data[i] && data[i] <= 57))) {",
-    "    j = rfc_number(data, i, n);",
-    "      tape[0] = 0; tape[1] = 0; tape[2] = 9 + i * 16 + j * 17179869184; return 0;",
-    "  if (i < n && (data[i] == 116 || data[i] == 102)) {",
-    "    j = literal(data, i, n);",
-    "      kind = 7;",
-    "      if (data[i] == 102) { kind = 8; }",
-    "      tape[0] = 0; tape[1] = 0; tape[2] = kind + i * 16 + j * 17179869184; return 0;" ]
+    "  if (e < n && data[e] != 34 && data[e] != 44 && data[e] != 58 && data[e] != 91 && data[e] != 93 &&" ]
 
 def scalarsHeaderPins : List String := parserHeaderPins
 def scalarsEntryDefinition : String := parserEntryDefinition
 def scalarsEntryDeclaration : String := parserEntryDeclaration
 
-example : scalarsBodyLines.length = 61 := rfl
+example : scalarsBodyLines.length = 39 := rfl
 
 #guard scalarsBodyLines.all scalarsSourceLines.contains
 #guard scalarsHeaderPins.all scalarsHeaderLines.contains

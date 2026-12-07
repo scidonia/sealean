@@ -247,4 +247,31 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.jsonScalarsWitness_string_utf8
 #print axioms Examples.jsonScalarsWitness_number
 
+#print axioms Examples.refLex_eq_of_tokenize
+#print axioms Examples.refLex_length_le
+#print axioms Examples.refLexCount_le_length
+#print axioms Examples.refLexCount_eq_length
+#print axioms Examples.refLexCount_eq_maxTokens
+#print axioms Examples.depth_le_length
+#print axioms Examples.refStatus_ne_depthExceeded
+#print axioms Examples.refStatus_refObservation
+#print axioms Examples.scanToken_totalCorrect
+#print axioms Examples.scanTokenKernel_pre
+#print axioms Examples.grammarStep_totalCorrect
+#print axioms Examples.grammarStepKernel_exec
+#print axioms Examples.jsonLex_totalCorrect
+#print axioms Examples.jsonLexKernel_pre
+#print axioms Examples.jsonMachine_totalCorrect
+#print axioms Examples.jsonMachineKernel_pre
+#print axioms Examples.jsonFull_totalCorrect
+#print axioms Examples.jsonFull_verified
+#print axioms Examples.jsonFull_faultFree
+#print axioms Examples.fullBodyLines_nonempty
+#print axioms Examples.fullWitnessPre
+#print axioms Examples.jsonFullWitness_null
+#print axioms Examples.jsonFullWitness_array
+#print axioms Examples.jsonFullWitness_trailing
+#print axioms Examples.jsonFullWitness_capacity
+#print axioms Examples.jsonFullWitness_tooLong
+
 end Sealean.Checks

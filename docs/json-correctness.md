@@ -81,15 +81,23 @@ record contents are all part of that claim.
 
 ## What is not proved
 
-- The source-bound scalar parser now covers whitespace, `null`, strings, escapes,
-  UTF-8 policy, numbers and literals in `Sealean/Examples/ParserScalars.lean`
-  over the shipped C entry. It is not a complete parser and claims no reference
-  agreement.
-The benchmarked C program's own execution is not connected to that model at this
-revision. The separate scalar parser slice (`c/json_parser.c` +
-`Sealean/Examples/ParserSlice.lean`) is bound to exact C text, but it handles
-only whitespace plus `null`, refuses the rest as invalid, and claims no
-reference agreement.
+- The benchmarked C program's own execution is not connected to that model at
+  this revision.
+- The shipped scalar parser `json_parse` is proved in
+  `Sealean/Examples/ParserFull.lean`: every call admitted by its buffer contract
+  terminates, does not fault, writes only the tape prefix its record count
+  bounds, leaves every other block and the rest of the tape block unchanged, and
+  returns the reference status, with the reference token list written on `ok`.
+  The reference there is the tokenizer of `Sealean/Json/Walk.lean` and the
+  structural machine of `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser,
+  and the refusal payload beyond the status word is out of scope.
+- That result is at the entry's own limits: the `JSON_MAX_INPUT` bound of eight
+  bytes, an eight-level explicit nesting stack, and a record budget of `cap - 2`
+  from the caller's `cap`, which the input bound already limits to eight
+  records. It claims no Lean-LLVM agreement.
+- `Sealean/Examples/ParserSlice.lean` and `Sealean/Examples/ParserScalars.lean`
+  retain the earlier, narrower bodies (whitespace plus `null`; the scalar
+  values). Those bodies are no longer the shipped entry's text.
 
 - The public native entry is assembled from premises. `nativeParserCorrect_of_trust`
   (`JsonTapeNativeRun.lean:303`) takes `compiledWalk : CompiledWalkImplementsModel l emit`

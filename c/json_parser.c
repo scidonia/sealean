@@ -93,38 +93,120 @@ static uint64_t rfc_number(const uint8_t *data, uint64_t i, uint64_t n) {
   return e;
 }
 
-uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {
+static uint64_t scan_token(const uint8_t *p, uint64_t i, uint64_t n) {
+  uint64_t r = 0;
+  if (i < n && p[i] == 91) { r = (i + 1) * 16; }
+  else if (i < n && p[i] == 93) { r = (i + 1) * 16 + 1; }
+  else if (i < n && p[i] == 123) { r = (i + 1) * 16 + 2; }
+  else if (i < n && p[i] == 125) { r = (i + 1) * 16 + 3; }
+  else if (i < n && p[i] == 44) { r = (i + 1) * 16 + 4; }
+  else if (i < n && p[i] == 58) { r = (i + 1) * 16 + 5; }
+  else if (i < n && p[i] == 34) {
+    r = scan_string(p, i, n);
+    if (r != 0) { r = r * 16 + 10; }
+  }
+  else if (i < n && (p[i] == 110 || p[i] == 116 || p[i] == 102)) {
+    r = literal(p, i, n);
+    if (r != 0 && (r == n || p[r] == 34 || p[r] == 44 || p[r] == 58 ||
+        p[r] == 91 || p[r] == 93 || p[r] == 123 || p[r] == 125 ||
+        p[r] == 32 || p[r] == 9 || p[r] == 10 || p[r] == 13)) {
+      r = r * 16 + 6 + (p[i] != 110) * (1 + (p[i] == 102));
+    } else { r = 0; }
+  }
+  else if (i < n && (p[i] == 45 || (48 <= p[i] && p[i] <= 57))) {
+    r = rfc_number(p, i, n);
+    if (r != 0) { r = r * 16 + 9; }
+  }
+  return r;
+}
+
+static uint64_t grammar_step(uint64_t st, uint64_t tag) {
+  uint64_t r = 0;
+  if (st == 0) {
+    if (6 <= tag && tag <= 10) { r = 1 + 4 * 1; }
+    else if (tag == 0) { r = 2 + 4 * 1 + 64 * 2; }
+    else if (tag == 2) { r = 2 + 4 * 1 + 64 * 5; }
+  } else if (st == 2) {
+    if (6 <= tag && tag <= 10) { r = 1 + 4 * 4; }
+    else if (tag == 0) { r = 2 + 4 * 4 + 64 * 2; }
+    else if (tag == 2) { r = 2 + 4 * 4 + 64 * 5; }
+    else if (tag == 1) { r = 3; }
+  } else if (st == 3) {
+    if (6 <= tag && tag <= 10) { r = 1 + 4 * 4; }
+    else if (tag == 0) { r = 2 + 4 * 4 + 64 * 2; }
+    else if (tag == 2) { r = 2 + 4 * 4 + 64 * 5; }
+  } else if (st == 4) {
+    if (tag == 4) { r = 1 + 4 * 3; }
+    else if (tag == 1) { r = 3; }
+  } else if (st == 5) {
+    if (tag == 10) { r = 1 + 4 * 7; }
+    else if (tag == 3) { r = 3; }
+  } else if (st == 6) {
+    if (tag == 10) { r = 1 + 4 * 7; }
+  } else if (st == 7) {
+    if (tag == 5) { r = 1 + 4 * 8; }
+  } else if (st == 8) {
+    if (6 <= tag && tag <= 10) { r = 1 + 4 * 9; }
+    else if (tag == 0) { r = 2 + 4 * 9 + 64 * 2; }
+    else if (tag == 2) { r = 2 + 4 * 9 + 64 * 5; }
+  } else if (st == 9) {
+    if (tag == 4) { r = 1 + 4 * 6; }
+    else if (tag == 3) { r = 3; }
+  }
+  return r;
+}
+
+static uint64_t json_lex(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {
   uint64_t i = 0;
-  uint64_t j = 0;
-  uint64_t kind = 0;
+  uint64_t k = 0;
+  uint64_t r = 0;
+  while (i < n) {
+    while (i < n && (data[i] == 32 || data[i] == 9 || data[i] == 10 || data[i] == 13)) { i = i + 1; }
+    if (i < n) {
+      r = scan_token(data, i, n);
+      if (r == 0) { return 16 + k; }
+      if (k + 2 >= cap) { return 64 + k; }
+      tape[2 + k] = r % 16 + i * 16 + (r / 16) * 17179869184;
+      k = k + 1;
+      i = r / 16;
+    }
+  }
+  return k;
+}
+
+static uint64_t json_machine(const uint64_t *tape, uint64_t count) {
+  uint64_t k = 0;
+  uint64_t stk = 0;
+  uint64_t sp = 1;
+  uint64_t w = 0;
+  while (k < count) {
+    w = grammar_step(stk % 16, tape[2 + k] % 16);
+    if (w == 0) { return 1; }
+    if (w % 4 == 1) { stk = stk - stk % 16 + (w / 4) % 16; }
+    else if (w % 4 == 2) {
+      if (sp < 9) { stk = (stk - stk % 16 + (w / 4) % 16) * 16 + (w / 64) % 16; sp = sp + 1; }
+      else { return 3; }
+    } else { stk = stk / 16; sp = sp - 1; }
+    k = k + 1;
+  }
+  if (sp == 1 && stk % 16 == 1) { return 0; }
+  return 1;
+}
+
+/* The input buffer [data, data + n) and the tape's record window
+   [tape + 2, tape + cap) must not overlap: either they are distinct objects
+   (the usual case) or, when they are the same object, their byte ranges are
+   disjoint. The lexer reads the input while it writes records, so a record
+   store into an aliased input byte would change a byte not yet read. The two
+   header words may overlap the input because they are written after lexing,
+   and the machine reads records, not input. */
+uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {
+  uint64_t r = 0;
+  uint64_t s = 0;
   if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }
-  while (i < n && (data[i] == 32 || data[i] == 9 || data[i] == 10 || data[i] == 13)) { i = i + 1; }
-  if (i + 4 <= n && data[i] == 110 && data[i+1] == 117 && data[i+2] == 108 && data[i+3] == 108) {
-    if (cap < 3) { tape[0] = 4; tape[1] = 0; return 4; }
-    tape[0] = 0; tape[1] = 0; tape[2] = 6 + i * 16 + (i + 4) * 17179869184; return 0;
-  }
-  if (i < n && data[i] == 34) {
-    j = scan_string(data, i, n);
-    if (j != 0) {
-      if (cap < 3) { tape[0] = 4; tape[1] = 0; return 4; }
-      tape[0] = 0; tape[1] = 0; tape[2] = 10 + i * 16 + j * 17179869184; return 0;
-    }
-  }
-  if (i < n && (data[i] == 45 || (48 <= data[i] && data[i] <= 57))) {
-    j = rfc_number(data, i, n);
-    if (j != 0) {
-      if (cap < 3) { tape[0] = 4; tape[1] = 0; return 4; }
-      tape[0] = 0; tape[1] = 0; tape[2] = 9 + i * 16 + j * 17179869184; return 0;
-    }
-  }
-  if (i < n && (data[i] == 116 || data[i] == 102)) {
-    j = literal(data, i, n);
-    if (j != 0) {
-      kind = 7;
-      if (data[i] == 102) { kind = 8; }
-      if (cap < 3) { tape[0] = 4; tape[1] = 0; return 4; }
-      tape[0] = 0; tape[1] = 0; tape[2] = kind + i * 16 + j * 17179869184; return 0;
-    }
-  }
-  tape[0] = 1; tape[1] = 0; return 1;
+  r = json_lex(data, n, tape, cap);
+  s = r / 16;
+  if (s == 0) { s = json_machine(tape, r % 16); }
+  tape[0] = s; tape[1] = 0;
+  return s;
 }

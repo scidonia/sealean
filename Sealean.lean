@@ -39,6 +39,7 @@ import Sealean.Json.Main
 import Sealean.Json.Artifact
 import Sealean.Examples.ParserSlice
 import Sealean.Examples.ParserScalars
+import Sealean.Examples.ParserFull
 
 namespace Sealean
 
