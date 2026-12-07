@@ -274,4 +274,33 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.jsonFullWitness_capacity
 #print axioms Examples.jsonFullWitness_tooLong
 
+#print axioms Json.cEntryObservation
+#print axioms Json.cEntryProducer
+#print axioms Json.CReferencePremise
+#print axioms Json.refStatus_ok_witness
+#print axioms Json.refStatus_ok_of_valid
+#print axioms Json.refStatus_invalid_no_document
+#print axioms Json.cReferenceParse
+#print axioms Json.cReferenceParse_sound
+#print axioms Json.cReferenceParse_complete
+#print axioms Json.cReferenceParse_invalid
+#print axioms Json.cReferenceParse_error_not_ok
+#print axioms Json.cReference
+#print axioms Json.cReference_parse_refuses
+#print axioms Json.cReference_premise
+#print axioms Json.cEntry_agrees
+#print axioms Json.cEntry_specCorrect
+#print axioms Json.cReference_specCorrect
+#print axioms Json.cEntryObservation_null
+#print axioms Json.heapRecordWords
+#print axioms Json.decodeHeapWords
+#print axioms Json.jsonParseCall
+#print axioms Json.headerWellFormed_refusal
+#print axioms Json.heapRecordWords_recordBytes
+#print axioms Json.jsonFullFunc_name
+#print axioms Json.fullWitnessMem_bytes
+#print axioms Json.decodeHeapWords_eq
+#print axioms Json.jsonParse_entry
+#print axioms Json.jsonParse_entry_correct
+
 end Sealean.Checks
