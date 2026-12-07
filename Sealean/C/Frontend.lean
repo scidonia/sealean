@@ -23,10 +23,11 @@ The admitted subset for the five elaborated functions is exactly what they
 use: `uint64_t`, `uint8_t`, pointers to them, `const`, local declarations with
 initializers, assignment, `if`/`else if`/`else`, `while`, `return`, calls to
 the summarised helpers, the operators `+ - * / %`, `== != < <= > >=`, `&&`,
-`||`, and one conditional expression in an assignment. The helper bodies that
-are not elaborated may use constructs the lowering does not accept (for
-example unary `!`); their bodies are parsed but not lowered. Anything else in
-an elaborated function is an error, never a silent guess.
+`||`, and one conditional expression in an assignment. A caller that reifies a
+helper body also admits unary `!` and supplies the kernel binding for each of
+that body's static calls through `sourceFuncExprWithKernels`; the gate passes
+no extra binding. Anything else in an elaborated function is an error, never a
+silent guess.
 
 Two shape rules are calibrated to the proved models rather than to a general
 pretty-printer, and the kernel check is what validates them:
@@ -772,6 +773,12 @@ private def checkAt (t : Ty) (e : CIRE) : Except String CIRE :=
   if e.ty = t then .ok e
   else .error s!"operand has type {repr e.ty}, expected {repr t}"
 
+/-- An arithmetic operand at an integer type: an integer-typed expression, or a
+boolean-typed comparison result, which C promotes to 0/1 and `Val.arith`
+interprets at the result type. -/
+private def arithOperand (t : Ty) (e : CIRE) : Except String CIRE :=
+  if e.ty = .bool then .ok e else checkAt t e
+
 private def arithOpOf : COp → Val.ArithOp
   | .add => .add | .sub => .sub | .mul => .mul | .div => .div | .mod => .mod
   | _ => .add
@@ -781,7 +788,8 @@ private def cmpOpOf : COp → Val.CmpOp
   | _ => .eq
 
 private def kernelNames : List String :=
-  ["scan_token", "json_lex", "json_machine", "grammar_step"]
+  ["scan_token", "json_lex", "json_machine", "grammar_step",
+   "scan_string", "literal", "rfc_number", "scan_number"]
 
 private def flattenedAnd : CExpr → List CExpr
   | .bin .land a b => flattenedAnd a ++ flattenedAnd b
@@ -833,10 +841,15 @@ private partial def lowerExpr (le : LEnv) (expected : Option Ty) : CExpr → Exc
           | some t => do
               let x ← lowerExpr le (some t) a
               let y ← lowerExpr le (some t) b
-              let x' ← checkAt t x
-              let y' ← checkAt t y
+              let x' ← arithOperand t x
+              let y' ← arithOperand t y
               pure (.arith (arithOpOf op) x' y' t)
-  | .un _ _ => .error "unsupported unary operator in an elaborated body"
+  | .un op a =>
+      match op with
+      | .not => do
+          let x ← lowerExpr le none a
+          pure (.unop .logicalNot x .bool)
+      | .neg => .error "unsupported unary operator in an elaborated body"
   | .ternary _ _ _ => .error "a conditional is admitted only as an assignment's right side"
 
 private partial def lowerAndList (le : LEnv) : List CExpr → Except String CIRE
@@ -1018,12 +1031,18 @@ private def emitOptStr : Option String → Lean.Expr
   | none => mkApp (mkConst ``Option.none [0]) (mkConst ``String)
   | some s => mkApp2 (mkConst ``Option.some [0]) (mkConst ``String) (mkStrLit s)
 
-private def kernelConst : String → Lean.Expr
-  | "scan_token" => mkConst ``Sealean.Examples.scanTokenKernel
-  | "json_lex" => mkConst ``Sealean.Examples.jsonLexKernel
-  | "json_machine" => mkConst ``Sealean.Examples.jsonMachineKernel
-  | "grammar_step" => mkConst ``Sealean.Examples.grammarStepVerified
-  | _ => mkConst ``Sealean.Stmt.skip
+/-- A call's kernel expression: the caller's extra binding wins, then the
+fixed summarised helpers, then `.skip`. -/
+private def kernelConst (extra : List (String × Lean.Expr)) (nm : String) : Lean.Expr :=
+  match extra.find? (fun p => p.1 = nm) with
+  | some p => p.2
+  | none =>
+    match nm with
+    | "scan_token" => mkConst ``Sealean.Examples.scanTokenKernel
+    | "json_lex" => mkConst ``Sealean.Examples.jsonLexKernel
+    | "json_machine" => mkConst ``Sealean.Examples.jsonMachineKernel
+    | "grammar_step" => mkConst ``Sealean.Examples.grammarStepVerified
+    | _ => mkConst ``Sealean.Stmt.skip
 
 mutual
 
@@ -1050,37 +1069,46 @@ private def emitOptExpr : Option CIRE → Lean.Expr
   | none => mkApp (mkConst ``Option.none [0]) (mkConst ``Sealean.Expr)
   | some e => mkApp2 (mkConst ``Option.some [0]) (mkConst ``Sealean.Expr) (emitExpr e)
 
-private def emitStmt : CIRS → Lean.Expr
+private def emitStmt (extra : List (String × Lean.Expr)) : CIRS → Lean.Expr
   | .skip => mkConst ``Sealean.Stmt.skip
-  | .seq a b => mkApp2 (mkConst ``Sealean.Stmt.seq) (emitStmt a) (emitStmt b)
+  | .seq a b => mkApp2 (mkConst ``Sealean.Stmt.seq) (emitStmt extra a) (emitStmt extra b)
   | .assign lv e => mkApp2 (mkConst ``Sealean.Stmt.assign) (emitLValue lv) (emitExpr e)
-  | .ite c t e => mkApp3 (mkConst ``Sealean.Stmt.ite) (emitExpr c) (emitStmt t) (emitStmt e)
-  | .while c b => mkApp2 (mkConst ``Sealean.Stmt.while) (emitExpr c) (emitStmt b)
-  | .block s => mkApp (mkConst ``Sealean.Stmt.block) (emitStmt s)
+  | .ite c t e =>
+      mkApp3 (mkConst ``Sealean.Stmt.ite) (emitExpr c) (emitStmt extra t) (emitStmt extra e)
+  | .while c b => mkApp2 (mkConst ``Sealean.Stmt.while) (emitExpr c) (emitStmt extra b)
+  | .block s => mkApp (mkConst ``Sealean.Stmt.block) (emitStmt extra s)
   | .ret e => mkApp (mkConst ``Sealean.Stmt.ret) (emitOptExpr e)
   | .extern nm args dest =>
-      mkApp3 (mkConst ``Sealean.Stmt.extern) (kernelConst nm)
+      mkApp3 (mkConst ``Sealean.Stmt.extern) (kernelConst extra nm)
         (emitList (mkConst ``Sealean.Expr) (args.map emitExpr)) (emitOptStr dest)
 
-private def emitFunc (f : CIRFunc) : Lean.Expr :=
+private def emitFunc (extra : List (String × Lean.Expr)) (f : CIRFunc) : Lean.Expr :=
   mkApp4 (mkConst ``Sealean.Func.mk) (mkStrLit f.name)
     (emitList (mkConst ``Sealean.Param)
       (f.params.map (fun p => mkApp2 (mkConst ``Sealean.Param.mk) (mkStrLit p.1) (emitTy p.2))))
-    (emitTy f.ret) (emitStmt f.body)
+    (emitTy f.ret) (emitStmt extra f.body)
 
 /--
 Lower and reify one named function of the given translation unit without a
 model: the result is the `Sealean.Func` term for `fname`'s shipped body, or an
-error when the translation unit does not define that name. The lowering is the
-same one the gate uses; only the model comparison is left to the caller.
+error when the translation unit does not define that name. A call to a name in
+`extra` emits the bound kernel expression; every other summarised helper keeps
+its fixed kernel. The lowering is the same one the gate uses; only the model
+comparison is left to the caller.
 -/
-def sourceFuncExpr (src hdr fname : String) : Except String Lean.Expr := do
+def sourceFuncExprWithKernels (src hdr fname : String)
+    (extra : List (String × Lean.Expr)) : Except String Lean.Expr := do
   let prog ← parseProgram src hdr
   let fd ← match prog.funcs.find? (fun f => f.name = fname) with
     | some f => pure f
     | none => .error s!"function {fname} is not defined in the translation unit"
   let ir ← lowerFunc prog fd
-  pure (emitFunc ir)
+  pure (emitFunc extra ir)
+
+/-- The no-extra-kernel entry point: the gate's five functions and the leaf
+helper bodies with no static calls. -/
+def sourceFuncExpr (src hdr fname : String) : Except String Lean.Expr :=
+  sourceFuncExprWithKernels src hdr fname []
 
 /-! ## The command -/
 
@@ -1135,7 +1163,7 @@ elab "c_source_gate " "(" src:term ")" ppSpace "(" hdr:term ")" : command => do
     let name := ns.str spec.abbrevName
     liftCoreM <| addDecl (.defnDecl
       { name := name, levelParams := [], type := mkConst ``Sealean.Func,
-        value := emitFunc ir, hints := .abbrev, safety := .safe })
+        value := emitFunc [] ir, hints := .abbrev, safety := .safe })
     let lhs := mkConst name
     let rhs := mkConst spec.modelName
     let eqTy := mkApp3 (mkConst ``Eq [1]) (mkConst ``Sealean.Func) lhs rhs
