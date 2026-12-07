@@ -25,8 +25,8 @@ initializers, assignment, `if`/`else if`/`else`, `while`, `return`, calls to
 the summarised helpers, the operators `+ - * / %`, `== != < <= > >=`, `&&`,
 `||`, and one conditional expression in an assignment. The helper bodies that
 are not elaborated may use constructs the lowering does not accept (for
-example unary `!`); they are skipped by brace matching. Anything else in an
-elaborated function is an error, never a silent guess.
+example unary `!`); their bodies are parsed but not lowered. Anything else in
+an elaborated function is an error, never a silent guess.
 
 Two shape rules are calibrated to the proved models rather than to a general
 pretty-printer, and the kernel check is what validates them:
