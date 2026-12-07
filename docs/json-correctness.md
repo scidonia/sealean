@@ -43,6 +43,18 @@ record contents are all part of that claim.
   status, refusal payload and record buffer decode to the specification's
   `Observation`, with the `16 + 8*count` extent; equality with Lean-LLVM's
   `decodeNativeOut` is not claimed.
+- At work item A the tape ABI revision 2 makes the success count observable:
+  `c/json_parser.c` stores the status octet in word 0 and the committed record
+  count in word 1 on success (zero on refusal), and requires the whole tape,
+  both header words included, to be disjoint from the input. The public Lean
+  path is `decodePublicResult`/`heapRecordWordsOpt` in
+  `Sealean/Json/CBoundary.lean`: it derives the count from word 1, reads
+  exactly that many initialized record words, and refuses a missing word inside
+  the count. `Sealean/Examples/ParserFull.lean`'s `jsonFullPost`, `tapeWords`
+  and `tapeCountWord` model the same two words. `jsonParse_source_entry` is the
+  model-level rev-2 entry contract; `jsonParse_entry_correct_cReference` remains
+  the revision-1 ghost-count form. The revision-1 `decodeHeapWords` is not the
+  public decoder.
 - Sealean models the same four units as named extern kernels in
   `Sealean/Json/Stage1.lean`: block masks, entry positions, escape positions
   and the UTF-8 verdict are `VerifiedKernel` values with pre/post contracts and
@@ -58,13 +70,19 @@ record contents are all part of that claim.
   conditionally on the same five-field reference premise, with the canonical
   model instance as non-vacuity; it does not claim the compiled producer.
 - `Sealean/Json/CBoundary.lean` proves `jsonParse_entry_correct_cReference`,
-  the shipped-entry theorem specialized to `cReference` with
+  the revision-1 ghost-count entry theorem specialized to `cReference` with
   `CReferencePremise` discharged: starting from the entry's actual arguments and
   initial heap it covers every admitted input length and states the `ok`,
-  `invalid`, capacity and depth policy under the shipped `json_parse` name. The
-  entry-level witnesses `jsonParse_entry_invalid`, `jsonParse_entry_capacity`,
-  `jsonParse_entry_depth` and `jsonParse_entry_longNumber` instantiate it. It is
-  unconditional only with respect to the constructed canonical reference.
+  `invalid`, capacity and depth policy under the shipped `json_parse` name. At
+  revision 2, `jsonParse_source_entry` is the observable-count entry contract
+  over `sourceAdmittedCall` and `decodePublicResult`; `jsonParse_entry_correct`
+  remains its general-premise rev-1 form. The source admission requires the
+  tape's two-word minimum, `2 ≤ cap`, and 8-byte alignment; a smaller capacity
+  is not admitted. The entry-level witnesses
+  `jsonParse_entry_invalid`, `jsonParse_entry_capacity`,
+  `jsonParse_entry_depth` and `jsonParse_entry_longNumber` instantiate the rev-1
+  form. It is unconditional only with respect to the constructed canonical
+  reference.
 - `Sealean/Json/Correct.lean` proves `cProducer = walkObservation`, both
   agreement branches from an explicit five-field `ReferencePremise`, and an
   unconditional canonical-model `Agrees`. The premise is not proved of

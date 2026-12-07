@@ -322,4 +322,45 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.jsonParse_entry_depth
 #print axioms Json.jsonParse_entry_longNumber
 
+#print axioms Examples.tapeWords
+#print axioms Examples.tapeCountWord
+#print axioms Json.publicCount
+#print axioms Json.publicHeader
+#print axioms Json.publicWords
+#print axioms Json.heapRecordWordsOpt
+#print axioms Json.decodePublicHeader
+#print axioms Json.decodePublicResult
+#print axioms Json.fullDisjointInputTape
+#print axioms Json.sourceAdmittedCall
+#print axioms Json.sourceAdmittedCall_cap_two
+#print axioms Json.decodeHeader_ok_any
+#print axioms Json.heapRecordWordsOpt_eq_recordWords
+#print axioms Json.heapRecordWordsOpt_congr
+#print axioms Json.heapRecordWordsOpt_eq_none_of_load_fail
+#print axioms Json.refLexStatus_ok_of_refStatus_ok
+#print axioms Json.publicCount_eq_tokens_length
+#print axioms Json.publicHeader_wellFormed
+#print axioms Json.statusWord_zeroPayload
+#print axioms Json.statusWord_publicHeader
+#print axioms Json.decodeHeader_publicHeader
+#print axioms Json.publicHeader_observation
+#print axioms Json.decodePublicHeader_congr
+#print axioms Json.decodePublicResult_public_ok
+#print axioms Json.decodePublicResult_public_refusal
+#print axioms Json.decodePublicResult_public
+#print axioms Json.decodePublicResult_congr
+#print axioms Json.decodePublicResult_none_of_missing_prefix
+#print axioms Json.sourceAdmittedCall_jsonFullPre
+#print axioms Json.fullDisjoint_header_safe
+#print axioms Json.fullDisjoint_input_header_ne
+#print axioms Json.fullWitnessSourceCall
+#print axioms Json.jsonParse_source_entry
+#print axioms Json.oldDisjoint_admits_overlap
+#print axioms Json.publicCount_nullBytes
+#print axioms Json.oldStatusStoreMem
+#print axioms Json.decodePublicHeader_oldStatusStore
+#print axioms Json.decodePublicResult_zeroCount
+#print axioms Json.oldStatusStore_regression
+#print axioms Json.decodePublicResult_null_run
+
 end Sealean.Checks

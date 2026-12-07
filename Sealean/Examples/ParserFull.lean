@@ -8447,32 +8447,50 @@ theorem jsonMachineKernel_pre {tb : Block} {to' : Offset} {count : Nat}
 
 /-! ## The full entry -/
 
-/-- The full entry's precondition: C1's, plus every tape word below `cap`
-writable and the input outside the record window `[to' + 16, to' + 8 * cap)`. -/
+/-- The input side of the entry's precondition: the representability bound,
+the buffer's bounds and its readable bytes. -/
 def jsonFullInputPre (m : Mem) (db : Block) (do' : Offset) (n : Nat) : Prop :=
   n < 2 ^ 30 ∧ m.inBounds db do' n = true ∧ wsReadable m db do' n
 
+/-- The full entry's precondition: the argument shape, the two-word tape
+minimum, `cap < 2^64`, every tape word below `cap` writable, the input side,
+and the revision-1 record-window clause `[to' + 16, to' + 8 * cap)`. -/
 def jsonFullPre (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+      2 ≤ cap ∧
       cap < 2 ^ 64 ∧
       jsonTapePre m tb to' cap ∧ jsonTapeRecordsPre m tb to' cap ∧
       jsonFullInputPre m db do' n ∧
       (db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16)
 
+/-- Two observable header words: the status word at `to'` and the value at
+`to' + 8`, which is the committed record count on success and zero on
+refusal. -/
+def tapeWords (m : Mem) (tb : Block) (to' : Offset) (sw ow : Nat) : Prop :=
+  m.load .u64 tb to' = .ok (.int (sw : Int)) ∧
+    m.load .u64 tb (to' + 8) = .ok (.int (ow : Int))
+
+/-- The number of records the entry commits on success, zero on refusal. -/
+def tapeCountWord (bs : Json.Bytes) (cap : Nat) : Nat :=
+  if refStatus bs cap = .ok then refLexCount bs cap else 0
+
 /-- The full entry's postcondition: the reference status, the written record
-prefix, the framed region, and on `ok` the decoded observation. -/
+prefix, the observable status and count words, the framed region, and on `ok`
+the decoded observation. -/
 def jsonFullPost (args : List Val) (m : Mem) (v : Val) (m' : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat) (bs : Json.Bytes),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
       bs.length = n ∧ bs.length < 2 ^ 30 ∧ (Assertion.bytes db do' bs).holds m ∧
       v = .int (Json.Abi.statusCode (refStatus bs cap) : Int) ∧
-      twoWords m' tb to' ⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ ∧
+      tapeWords m' tb to'
+        (Json.Abi.statusWord ⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩)
+        (tapeCountWord bs cap) ∧
       tapeRecords m' tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) ∧
       jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap) ∧
       (refStatus bs cap = .ok →
         refLexCount bs cap = (refLex bs).length ∧
-        twoWords m' tb to' okHeader ∧
+        tapeWords m' tb to' (Json.Abi.statusWord okHeader) (refLexCount bs cap) ∧
         ∃ obs, Json.Abi.decodeTape
             (Json.Abi.encodeTape okHeader (refLex bs)) = some obs ∧
           obs.status = .ok ∧ obs.tokens = refLex bs)
@@ -8502,7 +8520,11 @@ noncomputable def jsonFullFunc : Func where
                    .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64]
                   (some "s")) .skip)
               (.seq (.assign (parserTapeIdx 0) (.var "s" .u64))
-                (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
+                (.seq
+                  (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+                    (.assign (parserTapeIdx 1)
+                      (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+                    (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
                   (.ret (some (.var "s" .u64)))))))))
 
 /-! ## Proof helpers for the full entry
@@ -9453,11 +9475,15 @@ theorem refStatus_eq_invalid_of_refLexStatus {bs : Json.Bytes} {cap : Nat}
       rw [if_neg (by omega), if_neg hcap, if_pos ht]
     · rw [if_neg ht] at h; exact absurd h (by decide)
 
-/-- The entry's tail after the machine: store the status word, clear the offset
-word, and return the status. -/
+/-- The entry's tail after the machine: store the status word, store the
+committed record count on success (zero on refusal), and return the status. -/
 noncomputable def fullTailBody : Stmt :=
   .seq (.assign (parserTapeIdx 0) (.var "s" .u64))
-    (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
+    (.seq
+      (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+        (.assign (parserTapeIdx 1)
+          (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+        (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
       (.ret (some (.var "s" .u64))))
 
 /-- The entry's machine step: on a zero lexer status, fold in the structural
@@ -9488,22 +9514,32 @@ noncomputable def fullInnerBody : Stmt :=
 /-- The shared tail of the entry: two header stores and the return, from a
 writable tape. -/
 theorem jsonFull_tail_halts {env : Env} {tb : Block} {to' : Offset} {m : Mem}
-    {blk : Alloc} {s : Json.Status} {w : Nat}
+    {blk : Alloc} {s : Json.Status} {w rv : Nat}
     (hblk : m.blocks tb = some blk) (htape : env "tape" = some (.ptr tb to'))
     (hs : env "s" = some (.int (w : Int))) (hw : w = Json.Abi.statusCode s)
+    (hr : env "r" = some (.int (rv : Int))) (hrv64 : rv < 2 ^ 64)
     (hin0 : m.inBounds tb to' 8 = true) (hwr0 : m.writable tb to' 8 = true)
     (hin1 : m.inBounds tb (to' + 8) 8 = true) (hwr1 : m.writable tb (to' + 8) 8 = true)
     (hal : to' % 8 = 0) :
     HaltsTo ⟨env, m, fullTailBody, .stop⟩
       (.ret (.int (w : Int)) (storedU64 (storedU64 m blk tb to' (w : Int))
-        (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8) 0)) ∧
-      twoWords (storedU64 (storedU64 m blk tb to' (w : Int))
-        (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8) 0) tb to'
-        ⟨s, some ⟨0, 0, 0, 0⟩⟩ := by
+        (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8)
+        ((if s = .ok then rv / 16 else 0 : Nat) : Int))) ∧
+      tapeWords (storedU64 (storedU64 m blk tb to' (w : Int))
+        (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8)
+        ((if s = .ok then rv / 16 else 0 : Nat) : Int)) tb to'
+        (Json.Abi.statusWord ⟨s, some ⟨0, 0, 0, 0⟩⟩)
+        (if s = .ok then rv / 16 else 0) := by
   have hw0 : (0 : Int) ≤ (w : Int) := by
     rw [hw]; cases s <;> decide
   have hw64 : (w : Int) < 2 ^ 64 := by
     rw [hw]; cases s <;> decide
+  have hk64 : (((if s = .ok then rv / 16 else 0 : Nat)) : Int) < 2 ^ 64 := by
+    by_cases h : s = .ok
+    · simp only [if_pos h]
+      have hle : rv / 16 ≤ rv := Nat.div_le_self rv 16
+      omega
+    · simp only [if_neg h]; decide
   have hb0 : to' + 8 ≤ blk.size := by simpa [Mem.inBounds, hblk] using hin0
   have hc0 : blk.canWrite to' 8 = true := by simpa [Mem.writable, hblk] using hwr0
   have hb1 : to' + 8 * 1 + 8 ≤ blk.size := by
@@ -9514,18 +9550,34 @@ theorem jsonFull_tail_halts {env : Env} {tb : Block} {to' : Offset} {m : Mem}
       simpa [Mem.writable, hblk] using hwr1)
   have hstep1 : Step ⟨env, m, fullTailBody, .stop⟩
       (.step ⟨env, m, .assign (parserTapeIdx 0) (.var "s" .u64),
-        .seq (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-          (.ret (some (.var "s" .u64)))) .stop⟩) := Step.seq
+        Cont.seq
+          (.seq (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+              (.assign (parserTapeIdx 1)
+                (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+              (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
+            (.ret (some (.var "s" .u64))))
+          .stop⟩) := Step.seq
   have hstep2 : Step ⟨env, m, .assign (parserTapeIdx 0) (.var "s" .u64),
-        .seq (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-          (.ret (some (.var "s" .u64)))) .stop⟩
+        Cont.seq
+          (.seq (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+              (.assign (parserTapeIdx 1)
+                (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+              (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
+            (.ret (some (.var "s" .u64))))
+          .stop⟩
       (.step ⟨env, storedU64 m blk tb to' (w : Int),
-        .seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
+        .seq (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+            (.assign (parserTapeIdx 1)
+              (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+            (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
           (.ret (some (.var "s" .u64))), .stop⟩) :=
     json_store_expr_step_env (env := env) (tb := tb) (to' := to') (q := 0) (w := w)
       (m := m) (blk := blk) (e := .var "s" .u64)
-      (s := .seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-        (.ret (some (.var "s" .u64)))) (k := .stop)
+      (s := .seq (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+            (.assign (parserTapeIdx 1)
+              (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+            (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
+          (.ret (some (.var "s" .u64)))) (k := .stop)
       (by simp [evalExpr, hs]) hblk htape (by simpa using hb0) (by decide) hal hc0 hw64
   have hm2blk : (storedU64 m blk tb to' (w : Int)).blocks tb =
       some (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) :=
@@ -9538,62 +9590,168 @@ theorem jsonFull_tail_halts {env : Env} {tb : Block} {to' : Offset} {m : Mem}
     simpa [Alloc.canWrite_writeRange] using hc1
   have hal1 : (to' + 8 * 1) % 8 = 0 := by simp [Nat.add_mod, hal]
   have hstep3 : Step ⟨env, storedU64 m blk tb to' (w : Int),
-        .seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
+        .seq (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+            (.assign (parserTapeIdx 1)
+              (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+            (.assign (parserTapeIdx 1) (.const (.int 0) .u64)))
           (.ret (some (.var "s" .u64))), .stop⟩
       (.step ⟨env, storedU64 m blk tb to' (w : Int),
-        .assign (parserTapeIdx 1) (.const (.int 0) .u64),
-        .seq (.ret (some (.var "s" .u64))) .stop⟩) := Step.seq
-  have hstep4 : Step ⟨env, storedU64 m blk tb to' (w : Int),
-        .assign (parserTapeIdx 1) (.const (.int 0) .u64),
-        .seq (.ret (some (.var "s" .u64))) .stop⟩
-      (.step ⟨env,
-        storedU64 (storedU64 m blk tb to' (w : Int))
-          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-          tb (to' + 8 * 1) 0,
-        .ret (some (.var "s" .u64)), .stop⟩) :=
-    json_store_expr_step_env (env := env) (tb := tb) (to' := to') (q := 1) (w := 0)
-      (m := storedU64 m blk tb to' (w : Int))
-      (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-      (e := .const (.int 0) .u64) (s := .ret (some (.var "s" .u64))) (k := .stop)
-      (by simp [evalExpr]) hm2blk htape hb1q (by decide) hal hc1q (by decide)
-  have hstep5 : Step ⟨env,
-        storedU64 (storedU64 m blk tb to' (w : Int))
-          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-          tb (to' + 8 * 1) 0,
-        .ret (some (.var "s" .u64)), .stop⟩
-      (.ret (.int (w : Int)) (storedU64 (storedU64 m blk tb to' (w : Int))
-        (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-        tb (to' + 8 * 1) 0)) :=
-    Step.retSomeResume (by simp [evalExpr, hs]) (ResumeRet.stop _ _ (.int (w : Int)))
-  refine ⟨HaltsTo.step hstep1 (HaltsTo.step hstep2 (HaltsTo.step hstep3
-    (HaltsTo.step hstep4 (HaltsTo.ret hstep5)))), ?_, ?_⟩
-  · have hm2load : (storedU64 m blk tb to' (w : Int)).load .u64 tb to' =
-        .ok (.int (w : Int)) :=
-      storedU64_load (m := m) (blk := blk) (b := tb) (o := to') (w := (w : Int))
-        hblk hb0 hal hw0 hw64
-    have hm3load : (storedU64 (storedU64 m blk tb to' (w : Int))
-          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-          tb (to' + 8 * 1) 0).load .u64 tb to' = .ok (.int (w : Int)) := by
-      rw [storedU64_load_disjoint (m := storedU64 m blk tb to' (w : Int))
+        .ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+          (.assign (parserTapeIdx 1)
+            (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+          (.assign (parserTapeIdx 1) (.const (.int 0) .u64)),
+        Cont.seq (.ret (some (.var "s" .u64))) .stop⟩) := Step.seq
+  have heS : evalExpr env (storedU64 m blk tb to' (w : Int)) (.var "s" .u64) =
+      .ok (.int (w : Int)) := by simp [evalExpr, hs]
+  by_cases hsok : s = .ok
+  · have hw0' : (w : Int) = 0 := by rw [hw, hsok]; rfl
+    have hcondT : evalCond env (storedU64 m blk tb to' (w : Int))
+        (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok true :=
+      evalCond_true (eval_cmp_eq_int heS (by rfl) (by exact hw0'))
+        (by decide : (1 : Int) ≠ 0)
+    have hiteT : Step ⟨env, storedU64 m blk tb to' (w : Int),
+          .ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+            (.assign (parserTapeIdx 1)
+              (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+            (.assign (parserTapeIdx 1) (.const (.int 0) .u64)),
+          .seq (.ret (some (.var "s" .u64))) .stop⟩
+        (.step ⟨env, storedU64 m blk tb to' (w : Int),
+          .assign (parserTapeIdx 1)
+            (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64),
+          .seq (.ret (some (.var "s" .u64))) .stop⟩) := Step.iteTrue hcondT
+    have hdiv : evalExpr env (storedU64 m blk tb to' (w : Int))
+        (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64) =
+        .ok (.int ((rv / 16 : Nat) : Int)) :=
+      eval_u64_div16 env (storedU64 m blk tb to' (w : Int)) (.var "r" .u64) rv
+        (by simp [evalExpr, hr]) hrv64
+    have hstep4T : Step ⟨env, storedU64 m blk tb to' (w : Int),
+          .assign (parserTapeIdx 1)
+            (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64),
+          .seq (.ret (some (.var "s" .u64))) .stop⟩
+        (.step ⟨env,
+          storedU64 (storedU64 m blk tb to' (w : Int))
+            (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+            tb (to' + 8 * 1) ((rv / 16 : Nat) : Int),
+          .ret (some (.var "s" .u64)), .stop⟩) :=
+      json_store_expr_step_env (env := env) (tb := tb) (to' := to') (q := 1)
+        (w := rv / 16)
+        (m := storedU64 m blk tb to' (w : Int))
         (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-        (b := tb) (o := to' + 8 * 1) (w := 0) (c := .u64) (o' := to') hm2blk
-        (Or.inl (by simp [Chunk.size]))]
-      exact hm2load
-    simpa [Json.Abi.statusWord, hw] using hm3load
-  · have hm3load1 : (storedU64 (storedU64 m blk tb to' (w : Int))
-        (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-        tb (to' + 8 * 1) 0).load .u64 tb (to' + 8) = .ok (.int 0) :=
-      storedU64_load (m := storedU64 m blk tb to' (w : Int))
+        (e := .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64)
+        (s := .ret (some (.var "s" .u64))) (k := .stop)
+        hdiv hm2blk htape hb1q (by decide) hal hc1q (by
+          have hle : rv / 16 ≤ rv := Nat.div_le_self rv 16
+          omega)
+    have hstep5T : Step ⟨env,
+          storedU64 (storedU64 m blk tb to' (w : Int))
+            (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+            tb (to' + 8 * 1) ((rv / 16 : Nat) : Int),
+          .ret (some (.var "s" .u64)), .stop⟩
+        (.ret (.int (w : Int)) (storedU64 (storedU64 m blk tb to' (w : Int))
+          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          tb (to' + 8 * 1) ((rv / 16 : Nat) : Int))) :=
+      Step.retSomeResume (by simp [evalExpr, hs]) (ResumeRet.stop _ _ (.int (w : Int)))
+    have htail := HaltsTo.step hstep1 (HaltsTo.step hstep2 (HaltsTo.step hstep3
+      (HaltsTo.step hiteT (HaltsTo.step hstep4T (HaltsTo.ret hstep5T)))))
+    refine ⟨by simpa [if_pos hsok] using htail, ?_, ?_⟩
+    · have hm2load : (storedU64 m blk tb to' (w : Int)).load .u64 tb to' =
+          .ok (.int (w : Int)) :=
+        storedU64_load (m := m) (blk := blk) (b := tb) (o := to') (w := (w : Int))
+          hblk hb0 hal hw0 hw64
+      have hm3load : (storedU64 (storedU64 m blk tb to' (w : Int))
+            (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+            tb (to' + 8 * 1) ((rv / 16 : Nat) : Int)).load .u64 tb to' =
+          .ok (.int (w : Int)) := by
+        rw [storedU64_load_disjoint (m := storedU64 m blk tb to' (w : Int))
+          (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          (b := tb) (o := to' + 8 * 1) (w := ((rv / 16 : Nat) : Int))
+          (c := .u64) (o' := to') hm2blk (Or.inl (by simp [Chunk.size]))]
+        exact hm2load
+      simpa [tapeWords, Json.Abi.statusWord, hw, if_pos hsok] using hm3load
+    · have hm3load1 : (storedU64 (storedU64 m blk tb to' (w : Int))
+          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          tb (to' + 8 * 1) ((rv / 16 : Nat) : Int)).load .u64 tb (to' + 8) =
+          .ok (.int ((rv / 16 : Nat) : Int)) :=
+        storedU64_load (m := storedU64 m blk tb to' (w : Int))
+          (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          (b := tb) (o := to' + 8 * 1) (w := ((rv / 16 : Nat) : Int))
+          hm2blk hb1q hal1 (by omega) (by
+            have hle : rv / 16 ≤ rv := Nat.div_le_self rv 16
+            omega)
+      simpa [tapeWords, if_pos hsok] using hm3load1
+  · have hcondF : evalCond env (storedU64 m blk tb to' (w : Int))
+        (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok false := by
+      have hwne : (w : Int) ≠ 0 := by
+        rw [hw]
+        cases s with
+        | ok => exact absurd rfl hsok
+        | invalid => decide
+        | inputTooLong => decide
+        | depthExceeded => decide
+        | outOfCapacity => decide
+      exact evalCond_false (eval_cmp_eq_zero heS (by rfl) (by exact hwne))
+        (by decide : (0 : Int) = 0)
+    have hiteF : Step ⟨env, storedU64 m blk tb to' (w : Int),
+          .ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+            (.assign (parserTapeIdx 1)
+              (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+            (.assign (parserTapeIdx 1) (.const (.int 0) .u64)),
+          .seq (.ret (some (.var "s" .u64))) .stop⟩
+        (.step ⟨env, storedU64 m blk tb to' (w : Int),
+          .assign (parserTapeIdx 1) (.const (.int 0) .u64),
+          .seq (.ret (some (.var "s" .u64))) .stop⟩) := Step.iteFalse hcondF
+    have hstep4F : Step ⟨env, storedU64 m blk tb to' (w : Int),
+          .assign (parserTapeIdx 1) (.const (.int 0) .u64),
+          .seq (.ret (some (.var "s" .u64))) .stop⟩
+        (.step ⟨env,
+          storedU64 (storedU64 m blk tb to' (w : Int))
+            (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+            tb (to' + 8 * 1) 0,
+          .ret (some (.var "s" .u64)), .stop⟩) :=
+      json_store_expr_step_env (env := env) (tb := tb) (to' := to') (q := 1) (w := 0)
+        (m := storedU64 m blk tb to' (w : Int))
         (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
-        (b := tb) (o := to' + 8 * 1) (w := 0) hm2blk hb1q hal1 (by decide) (by decide)
-    simpa [Json.Abi.offsetWord] using hm3load1
+        (e := .const (.int 0) .u64) (s := .ret (some (.var "s" .u64))) (k := .stop)
+        (by simp [evalExpr]) hm2blk htape hb1q (by decide) hal hc1q (by decide)
+    have hstep5F : Step ⟨env,
+          storedU64 (storedU64 m blk tb to' (w : Int))
+            (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+            tb (to' + 8 * 1) 0,
+          .ret (some (.var "s" .u64)), .stop⟩
+        (.ret (.int (w : Int)) (storedU64 (storedU64 m blk tb to' (w : Int))
+          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          tb (to' + 8 * 1) 0)) :=
+      Step.retSomeResume (by simp [evalExpr, hs]) (ResumeRet.stop _ _ (.int (w : Int)))
+    have htail := HaltsTo.step hstep1 (HaltsTo.step hstep2 (HaltsTo.step hstep3
+      (HaltsTo.step hiteF (HaltsTo.step hstep4F (HaltsTo.ret hstep5F)))))
+    refine ⟨by simpa [if_neg hsok] using htail, ?_, ?_⟩
+    · have hm2load : (storedU64 m blk tb to' (w : Int)).load .u64 tb to' =
+          .ok (.int (w : Int)) :=
+        storedU64_load (m := m) (blk := blk) (b := tb) (o := to') (w := (w : Int))
+          hblk hb0 hal hw0 hw64
+      have hm3load : (storedU64 (storedU64 m blk tb to' (w : Int))
+            (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+            tb (to' + 8 * 1) 0).load .u64 tb to' = .ok (.int (w : Int)) := by
+        rw [storedU64_load_disjoint (m := storedU64 m blk tb to' (w : Int))
+          (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          (b := tb) (o := to' + 8 * 1) (w := 0) (c := .u64) (o' := to') hm2blk
+          (Or.inl (by simp [Chunk.size]))]
+        exact hm2load
+      simpa [tapeWords, Json.Abi.statusWord, hw, if_neg hsok] using hm3load
+    · have hm3load1 : (storedU64 (storedU64 m blk tb to' (w : Int))
+          (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          tb (to' + 8 * 1) 0).load .u64 tb (to' + 8) = .ok (.int 0) :=
+        storedU64_load (m := storedU64 m blk tb to' (w : Int))
+          (blk := blk.writeRange to' (Chunk.encode .u64 (.int (w : Int))))
+          (b := tb) (o := to' + 8 * 1) (w := 0) hm2blk hb1q hal1 (by decide) (by decide)
+      simpa [tapeWords, if_neg hsok] using hm3load1
 
 /-- The two header stores leave the record words below the header untouched. -/
 theorem jsonFull_tail_records {tb : Block} {to' : Offset} {m : Mem} {blk : Alloc}
-    {toks : List Json.Token} {w : Nat}
+    {toks : List Json.Token} {w k : Nat}
     (hrec : tapeRecords m tb (to' + 16) toks) (hblk : m.blocks tb = some blk) :
     tapeRecords (storedU64 (storedU64 m blk tb to' (w : Int))
-      (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8) 0)
+      (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8) (k : Int))
       tb (to' + 16) toks := by
   have h1 : tapeRecords (storedU64 m blk tb to' (w : Int)) tb (to' + 16) toks :=
     tapeRecords_storedU64 hrec hblk (o := to')
@@ -9606,11 +9764,11 @@ theorem jsonFull_tail_records {tb : Block} {to' : Offset} {m : Mem} {blk : Alloc
 
 /-- The two header stores keep the written-region frame. -/
 theorem jsonFull_tail_frame {m m₁ : Mem} {tb : Block} {to' : Offset} {blk : Alloc}
-    {len : Nat} {w : Nat}
+    {len : Nat} {w k : Nat}
     (hfr : jsonFrame m m₁ tb to' len) (hblk : m₁.blocks tb = some blk)
     (hlen : 16 ≤ len) :
     jsonFrame m (storedU64 (storedU64 m₁ blk tb to' (w : Int))
-      (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8) 0)
+      (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) tb (to' + 8) (k : Int))
       tb to' len := by
   have h1 : jsonFrame m (storedU64 m₁ blk tb to' (w : Int)) tb to' len :=
     jsonFrame_store (o := to') (len := len) (w := (w : Int)) hfr hblk
@@ -9619,7 +9777,7 @@ theorem jsonFull_tail_frame {m m₁ : Mem} {tb : Block} {to' : Offset} {blk : Al
   have hblk2 : (storedU64 m₁ blk tb to' (w : Int)).blocks tb =
       some (blk.writeRange to' (Chunk.encode .u64 (.int (w : Int)))) :=
     storedU64_blocks_same
-  exact jsonFrame_store (o := to' + 8) (len := len) (w := 0) h1 hblk2
+  exact jsonFrame_store (o := to' + 8) (len := len) (w := (k : Int)) h1 hblk2
     ⟨Nat.le_add_right to' 8,
       Nat.le_trans (by rw [Nat.add_assoc]; exact Nat.le_refl _)
         (Nat.add_le_add_left hlen to')⟩
@@ -9630,16 +9788,18 @@ theorem jsonFull_post_of_frame {db tb : Block} {do' to' : Offset} {n cap : Nat}
     (hbslen : bs.length = n) (h30 : bs.length < 2 ^ 30)
     (hbytes : (Assertion.bytes db do' bs).holds m)
     (hstatus : refStatus bs cap = s) (hw : w = Json.Abi.statusCode s)
-    (hwords : twoWords m' tb to' ⟨s, some ⟨0, 0, 0, 0⟩⟩)
+    (hwords : tapeWords m' tb to'
+      (Json.Abi.statusWord ⟨s, some ⟨0, 0, 0, 0⟩⟩) (tapeCountWord bs cap))
     (hrec : tapeRecords m' tb (to' + 16) ((refLex bs).take (refLexCount bs cap)))
     (hfr : jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap))
     (hok : s = .ok → refLexCount bs cap = (refLex bs).length ∧
-      twoWords m' tb to' okHeader ∧
+      tapeWords m' tb to' (Json.Abi.statusWord okHeader) (refLexCount bs cap) ∧
       ∃ obs, Json.Abi.decodeTape (Json.Abi.encodeTape okHeader (refLex bs)) = some obs ∧
         obs.status = .ok ∧ obs.tokens = refLex bs) :
     jsonFullPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m
       (.int (w : Int)) m' := by
-  refine ⟨db, tb, do', to', n, cap, bs, rfl, hbslen, h30, hbytes, ?_, ?_, hrec, hfr, ?_⟩
+  refine ⟨db, tb, do', to', n, cap, bs, rfl, hbslen, h30, hbytes, ?_, ?_,
+    hrec, hfr, ?_⟩
   · rw [hstatus, hw]
   · rw [hstatus]
     exact hwords
@@ -9654,7 +9814,7 @@ full postcondition. -/
 theorem jsonFull_totalCorrect :
     SatisfiesTotal jsonFullFunc jsonFullContract := by
   intro args m hpre
-  obtain ⟨db, tb, do', to', n, cap, hargs, hcap64, htape, hrecpre, hinp, hdis⟩ := hpre
+  obtain ⟨db, tb, do', to', n, cap, hargs, h2, hcap64, htape, hrecpre, hinp, hdis⟩ := hpre
   subst hargs
   obtain ⟨h30, hinb, hread⟩ := hinp
   obtain ⟨hal, hin0, hwr0, hin1, hwr1, hrest⟩ := htape
@@ -9855,12 +10015,26 @@ theorem jsonFull_totalCorrect :
       obtain ⟨htail, hwords⟩ :=
         jsonFull_tail_halts (env := E5) (tb := tb) (to' := to') (m := m₁)
           (blk := tblk) (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
-          hblk (by simp [E5]) (by simp [E5, hsw'])
-          (by rfl) htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
+          (rv := cnt * 16 + stc)
+          hblk (by simp [E5]) (by simp [E5, hsw']) (by rfl)
+          (by simp [E5, rv]) hrv64
+          htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
+      have hkw : (if refStatus bs cap = .ok then (cnt * 16 + stc) / 16 else 0) =
+          tapeCountWord bs cap := by
+        unfold tapeCountWord
+        by_cases hr : refStatus bs cap = .ok
+        · rw [if_pos hr, if_pos hr, hcntlen]
+          omega
+        · rw [if_neg hr, if_neg hr]
       let mfin : Mem := storedU64 (storedU64 m₁ tblk tb to'
           (Json.Abi.statusCode (refStatus bs cap) : Int))
         (tblk.writeRange to' (Chunk.encode .u64
-          (.int (Json.Abi.statusCode (refStatus bs cap) : Int)))) tb (to' + 8) 0
+          (.int (Json.Abi.statusCode (refStatus bs cap) : Int)))) tb (to' + 8)
+        (((if refStatus bs cap = .ok then (cnt * 16 + stc) / 16 else 0 : Nat)) : Int)
+      have hwords' : tapeWords mfin tb to'
+          (Json.Abi.statusWord ⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩)
+          (tapeCountWord bs cap) := by
+        simpa [mfin, hkw] using hwords
       have hrecFin : tapeRecords mfin tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) :=
         jsonFull_tail_records hrec' hblk
       have hframeFin : jsonFrame m mfin tb to' (16 + 8 * refLexCount bs cap) :=
@@ -9871,13 +10045,22 @@ theorem jsonFull_totalCorrect :
       · exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do') (to' := to')
           (n := n) (cap := cap) (m := m) (m' := mfin) (bs := bs)
           (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
-          hbslen (by omega) hbytes rfl rfl hwords hrecFin hframeFin
+          hbslen (by omega) hbytes rfl rfl hwords' hrecFin hframeFin
           (fun hs => by
             refine ⟨hcntlen, ?_, full_decode_ok (by omega)⟩
-            have hw := hwords
-            rw [hs] at hw
-            simpa [okHeader, twoWords, Json.Abi.statusWord, Json.Abi.statusCode,
-              Json.Abi.offsetWord, mfin, hs] using hw)
+            have hc : tapeCountWord bs cap = refLexCount bs cap := by
+              unfold tapeCountWord
+              rw [hs]
+              rfl
+            have hz : Json.Abi.statusWord
+                (⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Json.Abi.Header) = 0 := by
+              rw [hs]
+              rfl
+            refine ⟨?_, ?_⟩
+            · have hw0 := hwords'.1
+              rw [hz] at hw0
+              simpa [okHeader, Json.Abi.statusWord, Json.Abi.statusCode] using hw0
+            · simpa [hc] using hwords'.2)
   · -- the lexer refused: its packed status stands
     have hstatEq : refStatus bs cap = refLexStatus bs cap := by
       rcases refLexStatus_cases bs cap with h | h | h
@@ -9911,12 +10094,28 @@ theorem jsonFull_totalCorrect :
       obtain ⟨htail, hwords⟩ :=
         jsonFull_tail_halts (env := E4) (tb := tb) (to' := to') (m := m₁)
           (blk := tblk) (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
-          hblk (by simp [E4]) (by simp [E4, hstcw])
-          (by rfl) htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
+          (rv := cnt * 16 + stc)
+          hblk (by simp [E4]) (by simp [E4, hstcw]) (by rfl)
+          (by simp [E4, rv]) hrv64
+          htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
+      have hne : refStatus bs cap ≠ .ok := by
+        intro h
+        have h1 : refLexStatus bs cap = .ok := by
+          rw [← hstatEq]; exact h
+        exact hstc0 (hstc0_iff.mpr h1)
+      have hkw : (if refStatus bs cap = .ok then (cnt * 16 + stc) / 16 else 0) =
+          tapeCountWord bs cap := by
+        unfold tapeCountWord
+        rw [if_neg hne, if_neg hne]
       let mfin : Mem := storedU64 (storedU64 m₁ tblk tb to'
           (Json.Abi.statusCode (refStatus bs cap) : Int))
         (tblk.writeRange to' (Chunk.encode .u64
-          (.int (Json.Abi.statusCode (refStatus bs cap) : Int)))) tb (to' + 8) 0
+          (.int (Json.Abi.statusCode (refStatus bs cap) : Int)))) tb (to' + 8)
+        (((if refStatus bs cap = .ok then (cnt * 16 + stc) / 16 else 0 : Nat)) : Int)
+      have hwords' : tapeWords mfin tb to'
+          (Json.Abi.statusWord ⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩)
+          (tapeCountWord bs cap) := by
+        simpa [mfin, hkw] using hwords
       have hrecFin : tapeRecords mfin tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) :=
         jsonFull_tail_records hrec' hblk
       have hframeFin : jsonFrame m mfin tb to' (16 + 8 * refLexCount bs cap) :=
@@ -9927,7 +10126,7 @@ theorem jsonFull_totalCorrect :
       · exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do') (to' := to')
           (n := n) (cap := cap) (m := m) (m' := mfin) (bs := bs)
           (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
-          hbslen (by omega) hbytes rfl rfl hwords hrecFin hframeFin
+          hbslen (by omega) hbytes rfl rfl hwords' hrecFin hframeFin
           (fun h => absurd (hstcw.trans (by rw [h]; rfl)) hstc0)
 
 theorem jsonFull_verified : Verified jsonFullFunc jsonFullContract := by
@@ -10051,7 +10250,8 @@ def fullBodyLines : List String :=
     "  r = json_lex(data, n, tape, cap);",
     "  s = r % 16;",
     "  if (s == 0) { s = json_machine(tape, r / 16); }",
-    "  tape[0] = s; tape[1] = 0;",
+    "  tape[0] = s;",
+    "  tape[1] = s == 0 ? r / 16 : 0;",
     "  return s;",
     "}" ]
 
@@ -10117,7 +10317,7 @@ theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
   have hblk2 : (fullWitnessMem bytes cap).blocks 2 =
       some { size := 8 * cap, data := fun _ => .byte 0, writable := fun _ => true } := by
     simp [fullWitnessMem]
-  refine ⟨1, 2, 0, 0, bytes.length, cap, rfl, hcap, ?_, ?_, ?_, ?_⟩
+  refine ⟨1, 2, 0, 0, bytes.length, cap, rfl, h2, hcap, ?_, ?_, ?_, ?_⟩
   · refine ⟨by decide, ?_, ?_, ?_, ?_, ?_⟩
     · have h : 0 + 8 ≤ 8 * cap := by omega
       simp [Mem.inBounds, hblk2, h]
@@ -10605,7 +10805,7 @@ theorem jsonFullWitness_null :
         [.ptr 1 0, .int (4 : Int), .ptr 2 0, .int (3 : Int)]
         (fullWitnessMem [0x6E, 0x75, 0x6C, 0x6C] 3))
         (.ret (.int 0) m') ∧
-      m'.load .u64 2 0 = .ok (.int 0) ∧ m'.load .u64 2 8 = .ok (.int 0) ∧
+      m'.load .u64 2 0 = .ok (.int 0) ∧ m'.load .u64 2 8 = .ok (.int 1) ∧
       m'.load .u64 2 16 = .ok (.int (encodeRecord .null 0 4 : Int)) ∧
       refStatus [0x6E, 0x75, 0x6C, 0x6C] 3 = .ok := by
   obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
@@ -10624,8 +10824,12 @@ theorem jsonFullWitness_null :
   rw [hcount, List.take_length, hlex] at hrec
   refine ⟨m', ?_, ?_, ?_, ?_, hst⟩
   · rw [hv0] at hhalts; exact hhalts
-  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.1
-  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.2
+  · simpa [hst, tapeWords, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.1
+  · have hcnt : tapeCountWord [0x6E, 0x75, 0x6C, 0x6C] 3 = 1 := by
+      unfold tapeCountWord refLexCount
+      rw [if_pos hst, hlex]
+      decide
+    simpa [hst, tapeWords, Json.Abi.statusWord, Json.Abi.statusCode, hcnt] using htwo.2
   · simpa using hrec 0 ⟨.null, 0, 4⟩ (by decide)
 
 theorem jsonFullWitness_array :
@@ -10677,8 +10881,8 @@ theorem jsonFullWitness_trailing :
   have hv0 : v = .int 1 := by rw [hv, hst]; rfl
   refine ⟨m', ?_, ?_, ?_, hst⟩
   · rw [hv0] at hhalts; exact hhalts
-  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.1
-  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.2
+  · simpa [hst, tapeWords, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.1
+  · simpa [hst, tapeWords, tapeCountWord, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.2
 
 theorem jsonFullWitness_capacity :
     ∃ m', HaltsTo (initState jsonFullFunc
@@ -10699,8 +10903,8 @@ theorem jsonFullWitness_capacity :
   have hv0 : v = .int 4 := by rw [hv, hst]; rfl
   refine ⟨m', ?_, ?_, ?_, hst⟩
   · rw [hv0] at hhalts; exact hhalts
-  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.1
-  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.2
+  · simpa [hst, tapeWords, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.1
+  · simpa [hst, tapeWords, tapeCountWord, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.2
 
 /-- A valid nine-byte document is accepted, and its status word is `0`. -/
 theorem jsonFullWitness_array_nine :

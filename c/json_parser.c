@@ -187,19 +187,27 @@ static uint64_t json_machine(const uint64_t *tape, uint64_t count) {
   return 1;
 }
 
-/* The input buffer [data, data + n) and the tape's record window
-   [tape + 2, tape + cap) must not overlap: either they are distinct objects
-   (the usual case) or, when they are the same object, their byte ranges are
-   disjoint. The lexer reads the input while it writes records, so a record
-   store into an aliased input byte would change a byte not yet read. The two
-   header words may overlap the input because they are written after lexing,
-   and the machine reads records, not input. */
+/* ABI revision 2. cap counts 64-bit words, at least the two header words
+   (cap >= 2), and tape is 8-byte aligned. The whole tape region
+   [tape, tape + 8*cap) is disjoint from
+   the input [data, data + n), both header words included: either they are
+   distinct objects (the usual case) or, when they are the same object, their
+   byte ranges do not intersect. The caller must not alias the input with any
+   header or record word, because the entry writes both header words after
+   lexing and those writes would otherwise change bytes a committed token span
+   still refers to.
+
+   Word 0 is the status code. On success word 1 is the number of committed
+   record words that follow at tape + 2; on refusal word 1 is the refusal
+   offset, which this policy always stores as zero. A caller decodes exactly
+   word 1 record words from tape + 2, with no separate count argument. */
 uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {
   uint64_t r = 0;
   uint64_t s = 0;
   r = json_lex(data, n, tape, cap);
   s = r % 16;
   if (s == 0) { s = json_machine(tape, r / 16); }
-  tape[0] = s; tape[1] = 0;
+  tape[0] = s;
+  tape[1] = s == 0 ? r / 16 : 0;
   return s;
 }
