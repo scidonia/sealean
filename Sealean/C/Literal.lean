@@ -427,11 +427,6 @@ private theorem haltsTo_unique {s t : State} {out o : Outcome}
     rw [HaltsTo_deterministic h ht]
     exact hs
 
-private theorem steps_trans {s t u : State} (h : Steps s t) (h' : Steps t u) : Steps s u := by
-  induction h with
-  | refl => exact h'
-  | step hs _ ih => exact Steps.step hs (ih h')
-
 /-! ## The two spines halt alike -/
 
 private theorem rest_eq (env : Env) (m : Mem) (k : Cont) (o : Outcome) :

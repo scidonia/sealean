@@ -8,6 +8,13 @@ The reified body is the front end's lowering of the shipped bytes, not the
 model's spelling. It reaches the same outcome as the proved model
 `Sealean.Examples.scanStringFunc`; the lemmas below transport the model's total
 correctness through that fact.
+
+`sourceScanString_body_eq` — the behavioural link to `scanStringFunc` — is open
+(`sorry`), so `sourceScanString_totalCorrect` and the three witnesses are
+conditional on it and print `sorryAx`. Closing it needs a `Steps`-level
+`&&`-split congruence (one emitted step against the model's two) and the
+per-iteration loop rule; `HaltsTo`-level equivalence alone does not preserve the
+step correspondence the rule needs.
 -/
 
 import Lean
@@ -765,6 +772,8 @@ theorem haltsTo_while_emit_iff (c : Expr) (body : Stmt) (k : Cont) (e : Env) (m 
 theorem sourceScanString_body_eq (env : Env) (m : Mem) (k : Cont) (o : Outcome) :
     HaltsTo ⟨env, m, sourceScanString.body, k⟩ o ↔
       HaltsTo ⟨env, m, Sealean.Examples.scanStringFunc.body, k⟩ o := by
+  -- open: the emitted body runs at its own loop continuation; needs the
+  -- Steps-level split and the per-iteration rule described in the header.
   sorry
 
 /-- The item's source-body theorem. -/
@@ -852,12 +861,14 @@ theorem sourceScanString_escape_refuse_witness :
     HaltsTo (initState sourceScanString [.ptr 1 0, .int 0, .int 4]
       (Sealean.Examples.memOf Sealean.Examples.escapeBadBytes 8))
       (.ret (.int 0) (Sealean.Examples.memOf Sealean.Examples.escapeBadBytes 8)) := by
+  -- open: transported through `sourceScanString_body_eq`, which is open.
   sorry
 
 theorem sourceScanString_unterminated_witness :
     HaltsTo (initState sourceScanString [.ptr 1 0, .int 0, .int 4]
       (Sealean.Examples.memOf Sealean.Examples.unterminatedBytes 8))
       (.ret (.int 0) (Sealean.Examples.memOf Sealean.Examples.unterminatedBytes 8)) := by
+  -- open: transported through `sourceScanString_body_eq`, which is open.
   sorry
 
 /-! ## Axiom report -/
@@ -872,5 +883,10 @@ theorem sourceScanString_unterminated_witness :
 #print axioms haltsTo_ite_congr
 #print axioms haltsTo_final_if_fold
 #print axioms sourceScanString_census
+#print axioms sourceScanString_body_eq
+#print axioms sourceScanString_totalCorrect
+#print axioms sourceScanString_accept_witness
+#print axioms sourceScanString_escape_refuse_witness
+#print axioms sourceScanString_unterminated_witness
 
 end Sealean.C.String
