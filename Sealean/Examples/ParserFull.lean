@@ -842,7 +842,7 @@ theorem refStatus_refObservation_general (bs : Json.Bytes) (cap : Nat)
         · rw [href, hms]
           rw [observe_eq_ok (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
             (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
-        · intro _ 
+        · intro _
           rw [observe_eq_ok (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
             (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
     | invalid =>
@@ -9771,7 +9771,7 @@ theorem jsonFull_totalCorrect :
     intro s' o hstep hrest
     exact HaltsTo.step s1 (HaltsTo.step s2 (HaltsTo.step s3 (HaltsTo.step s4
       (HaltsTo.step s5 (HaltsTo.step s6 (HaltsTo.step s7 (HaltsTo.step s8
-        (HaltsTo.step s9 (HaltsTo.step hstep hrest))))))))) 
+        (HaltsTo.step s9 (HaltsTo.step hstep hrest)))))))))
   by_cases hstc0 : stc = 0
   · -- the lexer accepted: the machine decides
     have hok : refLexStatus bs cap = .ok := hstc0_iff.mp hstc0
