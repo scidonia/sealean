@@ -972,6 +972,56 @@ theorem drive_none_of_consume_lt (cap : Nat) (stk : List GState) (toks : List Js
           simp [tapeKinds, drive, hs]
           exact ih'
 
+/-! ### The instrumented run's first failure -/
+
+/-- A capped `consume` run of a token list that stops before the end stops at
+the first token whose capped step is `none`, on the stack reached by the
+successful prefix. -/
+theorem consume_eq_take_of_fail (cap : Nat) (stk : List GState) (toks : List Json.Token) :
+    ∀ (k : Nat) (stk' : List GState) (tk : Json.Token),
+      toks.get? k = some tk →
+      drive cap stk (tapeKinds (toks.take k)) = some stk' →
+      stepStk cap stk' tk.kind = none →
+      consume cap stk toks 0 = (k, stk') := by
+  have key : ∀ (toks : List Json.Token) (stk : List GState) (i : Nat)
+      (k : Nat) (stk' : List GState) (tk : Json.Token),
+      toks.get? k = some tk →
+      drive cap stk (tapeKinds (toks.take k)) = some stk' →
+      stepStk cap stk' tk.kind = none →
+      consume cap stk toks i = (i + k, stk') := by
+    intro toks
+    induction toks with
+    | nil =>
+        intro stk i k stk' tk hget _ _
+        simp [List.get?] at hget
+    | cons t ts ih =>
+        intro stk i k stk' tk hget hdrive hfail
+        cases k with
+        | zero =>
+            have ht : t = tk := by simpa [List.get?] using hget
+            subst ht
+            simp only [List.take_zero, tapeKinds, List.map_nil, drive] at hdrive
+            have hstk : stk = stk' := by injection hdrive
+            subst hstk
+            simp [consume, hfail]
+        | succ k' =>
+            have hget' : ts.get? k' = some tk := by
+              simpa [List.get?] using hget
+            have htake : (t :: ts).take (k' + 1) = t :: ts.take k' := rfl
+            have hdrive' : drive cap stk (t.kind :: tapeKinds (ts.take k')) =
+                some stk' := by
+              simpa [htake, tapeKinds] using hdrive
+            cases hs : stepStk cap stk t.kind with
+            | none => simp [drive, hs] at hdrive'
+            | some stk1 =>
+                have hrest : drive cap stk1 (tapeKinds (ts.take k')) = some stk' := by
+                  simpa [drive, hs] using hdrive'
+                have ih' := ih stk1 (i + 1) k' stk' tk hget' hrest hfail
+                simp only [consume, hs]
+                simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using ih'
+  intro k stk' tk hget hdrive hfail
+  simpa using key toks stk 0 k stk' tk hget hdrive hfail
+
 /-! ### The observation's branches -/
 
 /-- The observation's `inputTooLong` branch. -/

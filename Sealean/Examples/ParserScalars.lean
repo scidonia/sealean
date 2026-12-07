@@ -411,7 +411,7 @@ minus or a digit. -/
 def rfcNumberPre (bs : Json.Bytes) (args : List Val) (m : Mem) : Prop :=
   ∃ (b : Block) (o i n : Nat),
     args = [.ptr b o, .int (i : Int), .int (n : Int)] ∧
-      bs.length = n ∧ i < n ∧ n < 2 ^ 64 ∧ n ≤ 8 ∧
+      bs.length = n ∧ i < n ∧ n < 2 ^ 30 ∧
       (Assertion.bytes b o bs).holds m ∧
       (bs.get? i = some 0x2D ∨
         ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57)
@@ -2047,58 +2047,13 @@ private theorem byteOf_le (m : Mem) (b o k : Nat) : byteOf m b o k ≤ 255 := by
     omega
   · exact Nat.zero_le _
 
-private theorem decVal_le_crude (get : Nat → Nat) (s k : Nat)
-    (hget : ∀ j, get j ≤ 255) : decVal get s k ≤ 255 * 10 ^ k := by
-  have hmain : decVal get s k ≤ 23 * (10 ^ k - 1) := by
-    induction k with
-    | zero => simp [decVal]
-    | succ n ih =>
-        have hd : get (s + n) - 48 ≤ 207 := by
-          have := hget (s + n)
-          omega
-        have hp : (10 : Nat) ^ (n + 1) = 10 ^ n * 10 := Nat.pow_succ 10 n
-        show decVal get s n * 10 + (get (s + n) - 48) ≤ 23 * (10 ^ (n + 1) - 1)
-        rw [hp]
-        have hm : decVal get s n * 10 ≤ 23 * (10 ^ n - 1) * 10 :=
-          Nat.mul_le_mul_right 10 ih
-        have h10 : 1 ≤ 10 ^ n := Nat.succ_le_of_lt (Nat.pow_pos (by decide : 0 < 10))
-        have hid : 23 * (10 ^ n * 10 - 1) = 23 * (10 ^ n - 1) * 10 + 207 := by omega
-        rw [hid]
-        exact Nat.add_le_add hm hd
-  calc decVal get s k ≤ 23 * (10 ^ k - 1) := hmain
-    _ ≤ 23 * 10 ^ k := Nat.mul_le_mul_left 23 (Nat.sub_le _ _)
-    _ ≤ 255 * 10 ^ k := by
-        have h := Nat.mul_le_mul_right (10 ^ k) (by decide : 23 ≤ 255)
-        simpa [Nat.mul_comm] using h
-
-private theorem decVal_lt_two64_crude (get : Nat → Nat) (s k : Nat) (hk : k ≤ 8)
-    (hget : ∀ j, get j ≤ 255) : decVal get s k < 2 ^ 64 := by
-  have h1 := decVal_le_crude get s k hget
-  have h2 : 10 ^ k ≤ 10 ^ 8 := Nat.pow_le_pow_right (by decide : 1 ≤ 10) hk
-  have h3 : 255 * 10 ^ k ≤ 255 * (10 ^ 8) := Nat.mul_le_mul_left 255 h2
-  have h8 : (10 : Nat) ^ 8 = 100000000 := by decide
-  have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
-  omega
-
 private theorem numberResult_eq_runEnd {bs : List UInt8} {b o n s : Nat} {m : Mem}
-    (hlen : bs.length = n) (hn8 : n ≤ 8)
+    (hlen : bs.length = n)
     (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n) :
     numberResult (byteOf m b o) n s = s + (digitRun (bs.drop s)).1.length := by
-  have hstop : scanStop (byteOf m b o) n s = s + (digitRun (bs.drop s)).1.length := by
-    rw [← hlen]
-    exact scanStop_digitRun hbytes s (by omega)
-  have hlen2 : (digitRun (bs.drop s)).1.length ≤ n - s := by
-    have h1 := digitRun_len_le (bs.drop s)
-    rw [List.length_drop, hlen] at h1
-    omega
-  have hk8 : (digitRun (bs.drop s)).1.length ≤ 8 := by omega
   unfold numberResult
-  rw [hstop]
-  have hlt : decVal (byteOf m b o) s
-      (s + (digitRun (bs.drop s)).1.length - s) < 2 ^ 64 := by
-    rw [Nat.add_sub_cancel_left]
-    exact decVal_lt_two64_crude (byteOf m b o) s _ hk8 (fun j => byteOf_le m b o j)
-  rw [if_pos hlt]
+  rw [show n = bs.length from hlen.symm]
+  exact scanStop_digitRun hbytes s (by rw [hlen]; exact hs)
 
 private theorem start_of_RfcNumber {bs : List UInt8} {i : Nat}
     (h : RfcNumber (runOf bs i) = true) :
@@ -2467,7 +2422,7 @@ private theorem Steps_one {s s' : State} (h : Step s (.step s')) : Steps s s' :=
 
 private theorem rfc_scan_block_steps {bs : List UInt8} {b o i n s d k : Nat} {m : Mem}
     {next : Stmt} {K : Cont}
-    (hlen : bs.length = n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
     (hbytes : (Assertion.bytes b o bs).holds m) (hk : k ≤ n)
     (hdigit : k < n ∧ cNumDigit bs k = true) :
     Steps ⟨rfcEnvAt b o i n s d k, m,
@@ -2493,7 +2448,7 @@ private theorem rfc_scan_block_steps {bs : List UInt8} {b o i n s d k : Nat} {m 
     rw [evalCond_digit_e hlen hn64 hbytes hk]
     simp [hdigit]
   have hres : numberResult (byteOf m b o) n k = k + (digitRun (bs.drop k)).1.length :=
-    numberResult_eq_runEnd hlen hn8 hbytes hk
+    numberResult_eq_runEnd hlen hbytes hk
   have hpre : numberPre [.ptr b o, .int (n : Int), .int (k : Int)] m := by
     refine ⟨b, o, n, k, rfl, hdigit.1, hn64, ?_, ?_⟩
     · intro j hj
@@ -2791,7 +2746,7 @@ private theorem rfc_minus_steps {bs : List UInt8} {b o i n : Nat} {m : Mem}
 /-! ### The exponent digit-run segment -/
 
 private theorem rfc_exp_digit_halts {bs : List UInt8} {b o i n s d e0 q : Nat} {m : Mem}
-    (hlen : bs.length = n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hgo : (bs.drop e0).get? 0 = some 0x65 ∨ (bs.drop e0).get? 0 = some 0x45)
     (hq : cNumExpQ (bs.drop e0) = q) (heq : e0 + q ≤ n) :
@@ -2808,7 +2763,7 @@ private theorem rfc_exp_digit_halts {bs : List UInt8} {b o i n s d e0 q : Nat} {
     have hdigit : e0 + q < n ∧ cNumDigit bs (e0 + q) = true := ⟨hklt, hdbs⟩
     have hsteps := rfc_scan_block_steps (bs := bs) (b := b) (o := o) (i := i) (n := n)
       (s := s) (d := d) (k := e0 + q) (m := m) (next := rfcB10) (K := .stop)
-      hlen hn64 hn8 hbytes (by omega) hdigit
+      hlen hn64 hbytes (by omega) hdigit
     have hlenD : (digitRun (bs.drop (e0 + q))).1.length ≤ n - (e0 + q) := by
       have h1 := digitRun_len_le (bs.drop (e0 + q))
       rw [List.length_drop, hlen] at h1
@@ -2874,7 +2829,7 @@ private theorem rfc_exp_digit_halts {bs : List UInt8} {b o i n s d e0 q : Nat} {
 /-! ### The exponent branch -/
 
 private theorem rfc_exp_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
-    (hlen : bs.length = n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
     (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
     HaltsTo ⟨rfcEnvAt b o i n s d e, m, rfcExpBranch, .seq rfcB10 .stop⟩
       (.ret (.int (absOpt e (cNumExp (bs.drop e)) : Int)) m) := by
@@ -2931,7 +2886,7 @@ private theorem rfc_exp_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
         exact Steps.refl _
       exact Steps.sound hsteps
         (rfc_exp_digit_halts (bs := bs) (b := b) (o := o) (i := i) (n := n)
-          (s := s) (d := d) (e0 := e) (q := 2) hlen hn64 hn8 hbytes hgo_u hq
+          (s := s) (d := d) (e0 := e) (q := 2) hlen hn64 hbytes hgo_u hq
           (by omega))
     · have hq : cNumExpQ (bs.drop e) = 1 := by rw [hqeq]; simp [hs]
       have hsigncond : evalCond (rfcEnvAt b o i n s d (e + 1)) m rfcExpSignCond = .ok false := by
@@ -2953,7 +2908,7 @@ private theorem rfc_exp_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
         exact Steps.refl _
       exact Steps.sound hsteps
         (rfc_exp_digit_halts (bs := bs) (b := b) (o := o) (i := i) (n := n)
-          (s := s) (d := d) (e0 := e) (q := 1) hlen hn64 hn8 hbytes hgo_u hq
+          (s := s) (d := d) (e0 := e) (q := 1) hlen hn64 hbytes hgo_u hq
           (by omega))
   · have hskip : ¬ ((bs.drop e).get? 0 = some 0x65 ∨ (bs.drop e).get? 0 = some 0x45) := by
       rintro (h | h)
@@ -2985,7 +2940,7 @@ private theorem rfc_exp_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
 /-! ### The fraction branch -/
 
 private theorem rfc_frac_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
-    (hlen : bs.length = n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
     (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
     HaltsTo ⟨rfcEnvAt b o i n s d e, m, rfcFracBranch, .seq rfcB9 .stop⟩
       (.ret (.int (absOpt e (cNumTail (bs.drop e)) : Int)) m) := by
@@ -3034,7 +2989,7 @@ private theorem rfc_frac_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
           (rfc_eval_add1 (rfcEnvAt_e b o i n s d e) (by omega))
       have hres : numberResult (byteOf m b o) n (e + 1)
           = (e + 1) + (digitRun (bs.drop (e + 1))).1.length :=
-        numberResult_eq_runEnd hlen hn8 hbytes (by omega)
+        numberResult_eq_runEnd hlen hbytes (by omega)
       have hD : (e + 1) + (digitRun (bs.drop (e + 1))).1.length
           = e + cNumRunEnd (bs.drop e) 1 := by
         unfold cNumRunEnd
@@ -3090,7 +3045,7 @@ private theorem rfc_frac_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
       have hexp := rfc_exp_halts (bs := bs) (b := b) (o := o) (i := i) (n := n)
         (s := s) (d := ((e + 1) + (digitRun (bs.drop (e + 1))).1.length))
         (e := (e + 1) + (digitRun (bs.drop (e + 1))).1.length) (m := m)
-        hlen hn64 hn8 hbytes (by
+        hlen hn64 hbytes (by
           have h1 := digitRun_len_le (bs.drop (e + 1))
           rw [List.length_drop, hlen] at h1
           omega)
@@ -3157,12 +3112,12 @@ private theorem rfc_frac_halts {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
       absOpt_cNumTail_nodot hnodot
     simpa [hval] using Steps.sound hsteps
       (rfc_exp_halts (bs := bs) (b := b) (o := o) (i := i) (n := n)
-        (s := s) (d := d) (e := e) (m := m) hlen hn64 hn8 hbytes he)
+        (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes he)
 
 /-! ### The integer prefix and the whole tail -/
 
 private theorem rfc_int_halts {bs : List UInt8} {b o i n : Nat} {m : Mem}
-    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hstart : bs.get? i = some 0x2D ∨ ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57) :
     HaltsTo ⟨rfcEnvAt b o i n i 0 0, m, rfcB2, .stop⟩
@@ -3222,7 +3177,7 @@ private theorem rfc_int_halts {bs : List UInt8} {b o i n : Nat} {m : Mem}
         (rfc_eval_var (rfcEnvAt_s b o i n (i + s0) 0 0))
     have hres : numberResult (byteOf m b o) n (i + s0)
         = (i + s0) + (digitRun (bs.drop (i + s0))).1.length :=
-      numberResult_eq_runEnd hlen hn8 hbytes (by omega)
+      numberResult_eq_runEnd hlen hbytes (by omega)
     have hleneq : (digitRun (bs.drop (i + s0))).1.length
         = (digitRun (l.drop s0)).1.length := by
       rw [← hl, List.drop_drop]
@@ -3347,7 +3302,7 @@ private theorem rfc_int_halts {bs : List UInt8} {b o i n : Nat} {m : Mem}
       have hfrac := rfc_frac_halts (bs := bs) (b := b) (o := o) (i := i) (n := n)
         (s := i + s0) (d := (i + s0) + (digitRun (bs.drop (i + s0))).1.length)
         (e := (i + s0) + (digitRun (bs.drop (i + s0))).1.length) (m := m)
-        hlen hn64 hn8 hbytes (by
+        hlen hn64 hbytes (by
           have h1 := digitRun_len_le (bs.drop (i + s0))
           rw [List.length_drop, hlen] at h1
           omega)
@@ -3376,7 +3331,7 @@ private theorem rfc_int_halts {bs : List UInt8} {b o i n : Nat} {m : Mem}
 /-! ### The whole call -/
 
 private theorem rfc_number_trace {bs : List UInt8} {b o i n : Nat} {m : Mem}
-    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hstart : bs.get? i = some 0x2D ∨ ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57) :
     HaltsTo (initState rfcNumberFunc [.ptr b o, .int (i : Int), .int (n : Int)] m)
@@ -3406,7 +3361,7 @@ private theorem rfc_number_trace {bs : List UInt8} {b o i n : Nat} {m : Mem}
   have hhalt : HaltsTo ⟨rfcEnvAt b o i n i 0 0, m, rfcB2, .stop⟩
       (.ret (.int ((rfcEnd bs i) : Int)) m) := by
     have h := rfc_int_halts (bs := bs) (b := b) (o := o) (i := i) (n := n)
-      (m := m) hlen hi hn64 hn8 hbytes hstart
+      (m := m) hlen hi hn64 hbytes hstart
     rwa [hval] at h
   have hall := Steps.sound hsteps hhalt
   rw [hinit]
@@ -3418,10 +3373,11 @@ end
 theorem rfcNumber_totalCorrect (bs : Json.Bytes) :
     SatisfiesTotal rfcNumberFunc (rfcNumberContract bs) := by
   intro args m hpre
-  obtain ⟨b, o, i, n, hargs, hlen, hi, hn64, hn8, hbytes, hstart⟩ := hpre
+  obtain ⟨b, o, i, n, hargs, hlen, hi, hn30, hbytes, hstart⟩ := hpre
+  have hn64 : n < 2 ^ 64 := by omega
   refine ⟨.int ((rfcEnd bs i : Nat) : Int), m, ?_, ?_⟩
   · rw [hargs]
-    exact rfc_number_trace hlen hi hn64 hn8 hbytes hstart
+    exact rfc_number_trace hlen hi hn64 hbytes hstart
   · exact ⟨b, o, i, n, hargs, hlen, rfl, rfl⟩
 
 def rfcNumberGenericPre (args : List Val) (m : Mem) : Prop :=
@@ -3437,9 +3393,10 @@ def rfcNumberGenericContract : Contract :=
 private theorem rfcNumber_generic :
     SatisfiesTotal rfcNumberFunc rfcNumberGenericContract := by
   intro args m hpre
-  obtain ⟨bs, b, o, i, n, hargs, hlen, hi, hn64, hn8, hbytes, hstart⟩ := hpre
+  obtain ⟨bs, b, o, i, n, hargs, hlen, hi, hn30, hbytes, hstart⟩ := hpre
+  have hn64 : n < 2 ^ 64 := by omega
   obtain ⟨v, m', hh, hpost⟩ :=
-    rfcNumber_totalCorrect bs args m ⟨b, o, i, n, hargs, hlen, hi, hn64, hn8, hbytes, hstart⟩
+    rfcNumber_totalCorrect bs args m ⟨b, o, i, n, hargs, hlen, hi, hn30, hbytes, hstart⟩
   exact ⟨v, m', hh, bs, b, o, i, n, hargs, hpost, hbytes⟩
 
 noncomputable def rfcNumberKernel : VerifiedKernel :=
@@ -3594,7 +3551,6 @@ def scalarsHeaderLines : List String := scalarsHeader.splitOn "\n"
 def scalarsBodyLines : List String :=
   [ "#include \"json_parser.h\"",
     "uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {",
-    "  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }",
     "static uint64_t scan_string(const uint8_t *p, uint64_t start, uint64_t n) {",
     "  uint64_t bad = 0;",
     "  while (i < n && bad == 0) {",
@@ -3613,12 +3569,8 @@ def scalarsBodyLines : List String :=
     "  else if (i < n && p[i] == 116 && i + 4 <= n && p[i+1] == 114 && p[i+2] == 117 && p[i+3] == 101) { r = i + 4; }",
     "  else if (i < n && p[i] == 102 && i + 5 <= n && p[i+1] == 97 && p[i+2] == 108 && p[i+3] == 115 && p[i+4] == 101) { r = i + 5; }",
     "static uint64_t scan_number(const uint8_t *data, uint64_t n, uint64_t i) {",
-    "  uint64_t value = 0;",
-    "  uint64_t over = 0;",
-    "  while (i < n && 48 <= data[i] && data[i] <= 57) {",
-    "    over = over || value > 1844674407370955161 || (value == 1844674407370955161 && ((uint64_t)data[i] - 48) > 5);",
-    "    value = value * 10 + ((uint64_t)data[i] - 48);",
-    "  return i * (1 - over);",
+    "  while (i < n && 48 <= data[i] && data[i] <= 57) { i = i + 1; }",
+    "  return i;",
     "static uint64_t rfc_number(const uint8_t *data, uint64_t i, uint64_t n) {",
     "  uint64_t s = i;",
     "  if (s < n && data[s] == 45) { s = s + 1; }",
@@ -3636,7 +3588,7 @@ def scalarsHeaderPins : List String := parserHeaderPins
 def scalarsEntryDefinition : String := parserEntryDefinition
 def scalarsEntryDeclaration : String := parserEntryDeclaration
 
-example : scalarsBodyLines.length = 39 := rfl
+example : scalarsBodyLines.length = 34 := rfl
 
 #guard scalarsBodyLines.all scalarsSourceLines.contains
 #guard scalarsHeaderPins.all scalarsHeaderLines.contains
@@ -3756,7 +3708,7 @@ theorem literalKernel_pre {b o i n : Nat} {m : Mem}
 /-! ## S4 — The `rfc_number` helper's total correctness -/
 
 theorem rfcNumber_accepts {bs : List UInt8} {b o i n : Nat} {m : Mem}
-    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hi : i < n) (hn30 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hr : RfcNumber (runOf bs i) = true) :
     ∃ m', HaltsTo (initState rfcNumberFunc
@@ -3765,7 +3717,7 @@ theorem rfcNumber_accepts {bs : List UInt8} {b o i n : Nat} {m : Mem}
   have hstart := start_of_RfcNumber hr
   obtain ⟨v, m', hh, hpost⟩ :=
     rfcNumber_totalCorrect bs [.ptr b o, .int (i : Int), .int (n : Int)] m
-      ⟨b, o, i, n, rfl, hlen, hi, hn64, hn8, hbytes, hstart⟩
+      ⟨b, o, i, n, rfl, hlen, hi, hn30, hbytes, hstart⟩
   obtain ⟨b', o', i', n', hargs, hlen', hm', hv⟩ := hpost
   have hii : i' = i := by
     have h2 : Val.int ((i : Nat) : Int) = Val.int ((i' : Nat) : Int) := by
@@ -3779,7 +3731,7 @@ theorem rfcNumber_accepts {bs : List UInt8} {b o i n : Nat} {m : Mem}
   simpa [hv, rfcEnd_complete hr] using hh
 
 theorem rfcNumber_refuses {bs : List UInt8} {b o i n : Nat} {m : Mem}
-    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hi : i < n) (hn30 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hstart : bs.get? i = some 0x2D ∨
       ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57)
@@ -3789,7 +3741,7 @@ theorem rfcNumber_refuses {bs : List UInt8} {b o i n : Nat} {m : Mem}
         (.ret (.int 0) m') ∧ m' = m := by
   obtain ⟨v, m', hh, hpost⟩ :=
     rfcNumber_totalCorrect bs [.ptr b o, .int (i : Int), .int (n : Int)] m
-      ⟨b, o, i, n, rfl, hlen, hi, hn64, hn8, hbytes, hstart⟩
+      ⟨b, o, i, n, rfl, hlen, hi, hn30, hbytes, hstart⟩
   obtain ⟨b', o', i', n', hargs, hlen', hm', hv⟩ := hpost
   have hii : i' = i := by
     have h2 : Val.int ((i : Nat) : Int) = Val.int ((i' : Nat) : Int) := by
@@ -3805,14 +3757,14 @@ theorem rfcNumber_refuses {bs : List UInt8} {b o i n : Nat} {m : Mem}
 /-! ## S2e — The number helper lift -/
 
 theorem rfcNumberKernel_pre {bs : List UInt8} {b o i n : Nat} {m : Mem}
-    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64) (hn8 : n ≤ 8)
+    (hlen : bs.length = n) (hi : i < n) (hn30 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hstart : bs.get? i = some 0x2D ∨
       ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57) :
     rfcNumberKernel.kernel.pre [.ptr b o, .int (i : Int), .int (n : Int)] m = true := by
   classical
   have hpre : rfcNumberGenericPre [.ptr b o, .int (i : Int), .int (n : Int)] m :=
-    ⟨bs, b, o, i, n, rfl, hlen, hi, hn64, hn8, hbytes, hstart⟩
+    ⟨bs, b, o, i, n, rfl, hlen, hi, hn30, hbytes, hstart⟩
   dsimp only [rfcNumberKernel, Kernel.ofContract]
   exact decide_eq_true hpre
 
@@ -5733,7 +5685,7 @@ private theorem scalar_number_extern
       .ok [.ptr db do', .int (i : Int), .int (n : Int)] := by
     simp [evalExprs, evalExpr, scalarLoopEnv_data, jsonLoopEnv_i, jsonLoopEnv_n]
   have hpreGen : rfcNumberGenericPre [.ptr db do', .int (i : Int), .int (n : Int)] m :=
-    ⟨bs, db, do', i, n, rfl, hbslen, hi, hn, hn8, hbytes, hstart⟩
+    ⟨bs, db, do', i, n, rfl, hbslen, hi, (by omega : n < 2 ^ 30), hbytes, hstart⟩
   obtain ⟨v, mpost, hpost, hstep⟩ :=
     extern_step_ofContract (f := rfcNumberFunc) (c := rfcNumberGenericContract)
       (h := rfcNumber_generic) (env := jsonLoopEnv db tb do' to' i n cap) (m := m)

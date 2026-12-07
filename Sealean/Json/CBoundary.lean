@@ -36,7 +36,7 @@ def jsonParseCall (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem) : Prop :=
     ∃ (db tb : Block) (do' to' : Offset) (n : Nat),
       args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
         n = bs.length ∧
-        (n ≤ 8 → (Assertion.bytes db do' bs).holds m)
+        (Assertion.bytes db do' bs).holds m
 
 /-- A refusal header with a zero payload is well-formed off success. -/
 theorem headerWellFormed_refusal {s : Status} (h : s ≠ .ok) :
@@ -132,16 +132,19 @@ theorem jsonParse_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
           v' = v ∧ m'' = m') ∧
         (∀ fl, ¬ HaltsTo (initState jsonFullFunc args m) (.fault fl)) ∧
         v = .int (Abi.statusCode (refStatus bs cap) : Int) ∧
-        jsonFrame m m' tb to'
-          (if 8 < bs.length then 16
-            else 16 + 8 * (refLex bs).length) ∧
+        jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap) ∧
         decodeHeapWords m' tb to' ((cEntryObservation bs cap).tokens.length) =
           some (cEntryObservation bs cap) := by
-  obtain ⟨hpre, db, tb, do', to', n, hargs, hn, hread⟩ := hcall
+  obtain ⟨hpre, db, tb, do', to', n, hargs, hn, hbytes⟩ := hcall
   obtain ⟨v, m', hhalts, hpost⟩ := Examples.jsonFull_totalCorrect args m hpre
-  obtain ⟨db', tb', do'', to'', n', cap', hargs', hdisj⟩ := hpost
+  obtain ⟨db', tb', do'', to'', n', cap', bs', hargs', hbslen, hb30, hbytesM, hv,
+    htwo, hrec, hframe, hokimp⟩ := hpost
   rw [hargs] at hargs'
   cases hargs'
+  have hbsEq : bs' = bs := by
+    have h := bytes_unique hn.symm hbslen hbytes hbytesM
+    exact h.symm
+  subst bs'
   have hcons : ∀ v' m'',
       HaltsTo (initState jsonFullFunc args m) (.ret v' m'') → v' = v ∧ m'' = m' := by
     intro v' m'' h'
@@ -149,76 +152,41 @@ theorem jsonParse_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
     exact ⟨rfl, rfl⟩
   have hff : ∀ fl, ¬ HaltsTo (initState jsonFullFunc args m) (.fault fl) :=
     Examples.jsonFull_faultFree args m hpre
-  rcases hdisj with ⟨h8n, hv, hwords, hframe⟩ |
-    ⟨hn8, bs', hbs'len, hbytes, hv, hokimp, hbad, hframe⟩
-  · have hlt : 8 < bs.length := by omega
-    have hst : refStatus bs cap = .inputTooLong := by
-      unfold refStatus
-      rw [ite_eq_left hlt]
-    have hne : refStatus bs cap ≠ .ok := by rw [hst]; decide
-    have hcount : (cEntryObservation bs cap).tokens.length = 0 := by
+  refine ⟨db, tb, do', to', n, v, m', hargs, hn, hhalts, hcons, hff, hv, hframe, ?_⟩
+  by_cases hst : refStatus bs cap = .ok
+  · obtain ⟨hcount, hwords2, -⟩ := hokimp hst
+    have htoksw : Abi.TokensWellFormed (refLex bs) := Examples.refLex_tokensWellFormed hb30
+    have hlen : (cEntryObservation bs cap).tokens.length = (refLex bs).length := by
+      simp [cEntryObservation, hst]
+    have hrecFull : tapeRecords m' tb (to' + 16) (refLex bs) := by
+      have h2 := hrec
+      rw [hcount, List.take_length] at h2
+      exact h2
+    have hdec := decodeHeapWords_eq (h := okHeader) Examples.okHeader_wellFormed
+      htoksw hwords2 hrecFull
+    rw [hlen, hdec]
+    congr 1
+    simp [cEntryObservation, hst, Abi.Header.observation, Examples.okHeader]
+  · have hne : refStatus bs cap ≠ .ok := hst
+    have hlen : (cEntryObservation bs cap).tokens.length = 0 := by
       simp [cEntryObservation, hne]
-    have hwf : Abi.HeaderWellFormed tooLongHeader :=
-      headerWellFormed_refusal (s := .inputTooLong) (by decide)
+    have hwf : Abi.HeaderWellFormed
+        (⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Abi.Header) :=
+      headerWellFormed_refusal hne
     have htoksw : Abi.TokensWellFormed ([] : List Token) := by
       intro t ht
       simp at ht
     have hrec0 : tapeRecords m' tb (to' + 16) ([] : List Token) := by
       intro k tk hk
       simp [List.get?] at hk
-    have hdec : decodeHeapWords m' tb to' 0 =
-        some (tooLongHeader.observation []) := by
-      simpa using decodeHeapWords_eq (h := tooLongHeader) (toks := ([] : List Token))
-        hwf htoksw hwords hrec0
-    refine ⟨db, tb, do', to', n, v, m', hargs, hn, hhalts, hcons, hff, ?_, ?_, ?_⟩
-    · rw [hv, hst]
-      rfl
-    · rw [ite_eq_left hlt]
-      exact hframe
-    · rw [hcount, hdec]
-      congr 1
-      simp [cEntryObservation, hst, Abi.Header.observation, Examples.tooLongHeader]
-  · have hbsEq : bs' = bs :=
-      (bytes_unique hn.symm hbs'len (hread hn8) hbytes).symm
-    rw [hbsEq] at hokimp hbad hframe hv
-    have hle8 : bs.length ≤ 8 := by omega
-    refine ⟨db, tb, do', to', n, v, m', hargs, hn, hhalts, hcons, hff, ?_, ?_, ?_⟩
-    · exact hv
-    · rw [ite_eq_right (by omega)]
-      exact hframe
-    · by_cases hst : refStatus bs cap = .ok
-      · obtain ⟨hwords, hrec, -⟩ := hokimp hst
-        have htoksw : Abi.TokensWellFormed (refLex bs) :=
-          Examples.refLex_tokensWellFormed hle8
-        have hcount : (cEntryObservation bs cap).tokens.length = (refLex bs).length := by
-          simp [cEntryObservation, hst]
-        have hdec : decodeHeapWords m' tb to' (refLex bs).length =
-            some (okHeader.observation (refLex bs)) :=
-          decodeHeapWords_eq (h := okHeader) Examples.okHeader_wellFormed htoksw hwords hrec
-        rw [hcount, hdec]
-        congr 1
-        simp [cEntryObservation, hst, Abi.Header.observation, Examples.okHeader]
-      · have hne : refStatus bs cap ≠ .ok := hst
-        have hcount : (cEntryObservation bs cap).tokens.length = 0 := by
-          simp [cEntryObservation, hne]
-        have hwords := hbad hne
-        have hwf : Abi.HeaderWellFormed
-            (⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Abi.Header) :=
-          headerWellFormed_refusal hne
-        have htoksw : Abi.TokensWellFormed ([] : List Token) := by
-          intro t ht
-          simp at ht
-        have hrec0 : tapeRecords m' tb (to' + 16) ([] : List Token) := by
-          intro k tk hk
-          simp [List.get?] at hk
-        have hdec : decodeHeapWords m' tb to' 0 =
-            some ((⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Abi.Header).observation []) := by
-          simpa using decodeHeapWords_eq
-            (h := (⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Abi.Header))
-            hwf htoksw hwords hrec0
-        rw [hcount, hdec]
-        congr 1
-        simp [cEntryObservation, hne, Abi.Header.observation]
+    have hdec := decodeHeapWords_eq
+      (h := (⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Abi.Header)) hwf htoksw htwo hrec0
+    have hobsEq : (⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ : Abi.Header).observation [] =
+        cEntryObservation bs cap := by
+      simp [cEntryObservation, hne, Abi.Header.observation]
+    rw [show ([] : List Token).length = 0 from rfl, hobsEq] at hdec
+    rw [hlen]
+    exact hdec
 
 /-- **The C call boundary and the reference agreement.** The final theorem
 names the shipped entry and starts from its actual arguments and initial heap;
@@ -245,7 +213,7 @@ theorem jsonParse_entry_correct (cap : Nat) (r : Reference)
              (cEntryObservation bs cap).status = .ok ∧
                (cEntryObservation bs cap).tokens = r.tokensOf t ∧
                ∃ w : JValue, walkValidDocument bs w ∧
-                 withinLimits ⟨8, 8, fullRefMaxTokens cap⟩ bs w
+                 withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs w
          | .error e =>
              (cEntryObservation bs cap).status = r.statusOf e ∧
                (cEntryObservation bs cap).refusal = some (r.errorOf e)) := by
@@ -310,9 +278,7 @@ example :
       [.ptr 1 0, .int (4 : Int), .ptr 2 0, .int (3 : Int)]
       (fullWitnessMem nullBytes 3) := by
     refine ⟨Examples.fullWitnessPre nullBytes 3 (by decide) (by decide) (by decide),
-      1, 2, 0, 0, 4, rfl, by decide, ?_⟩
-    intro _
-    exact fullWitnessMem_bytes nullBytes 3
+      1, 2, 0, 0, 4, rfl, by decide, fullWitnessMem_bytes nullBytes 3⟩
   refine ⟨hcall, ?_⟩
   obtain ⟨m', hhalts, h0, h8l, h16, -⟩ := Examples.jsonFullWitness_null
   refine ⟨m', hhalts, ?_⟩
@@ -360,7 +326,7 @@ example :
     unfold refStatus
     rw [ite_eq_right (by decide), ite_eq_right (by decide)]
     rw [ite_eq_right (by rw [htk]; simp)]
-    rw [ite_eq_right (by decide)]
+    decide
   have hne : refStatus [0x5D] 3 ≠ .ok := by rw [hst]; decide
   refine ⟨⟨refStatus [0x5D] 3, hne⟩, cReference_parse_refuses hne, hst, ?_, ?_⟩
   · exact hst

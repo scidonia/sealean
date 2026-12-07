@@ -105,7 +105,6 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.skipWs_totalCorrect
 #print axioms Examples.number_totalCorrect
 #print axioms Examples.number_value_bound
-#print axioms Examples.number_guard
 #print axioms Examples.number_maximal
 #print axioms extern_step_contract
 #print axioms stage1Compose_totalCorrect
@@ -253,8 +252,13 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.refLexCount_eq_length
 #print axioms Examples.refLexCount_eq_maxTokens
 #print axioms Examples.depth_le_length
-#print axioms Examples.refStatus_ne_depthExceeded
+#print axioms Examples.machineStatus_ok_iff
+#print axioms Examples.machineStatus_invalid_iff
+#print axioms Examples.machineStatus_depthExceeded_iff
 #print axioms Examples.refStatus_refObservation
+#print axioms Examples.refStatus_refObservation_general
+#print axioms Examples.refStatus_ne_depthExceeded_of_short
+#print axioms Examples.refStatus_depthExceeded_no_document
 #print axioms Examples.scanToken_totalCorrect
 #print axioms Examples.scanTokenKernel_pre
 #print axioms Examples.grammarStep_totalCorrect
@@ -272,7 +276,9 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Examples.jsonFullWitness_array
 #print axioms Examples.jsonFullWitness_trailing
 #print axioms Examples.jsonFullWitness_capacity
-#print axioms Examples.jsonFullWitness_tooLong
+#print axioms Examples.jsonFullWitness_array_nine
+#print axioms Examples.jsonFullWitness_longNumber
+#print axioms Examples.jsonFullWitness_tooDeep
 
 #print axioms Json.cEntryObservation
 #print axioms Json.cEntryProducer

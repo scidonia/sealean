@@ -92,10 +92,20 @@ record contents are all part of that claim.
   The reference there is the tokenizer of `Sealean/Json/Walk.lean` and the
   structural machine of `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser,
   and the refusal payload is proved at the call boundary under the five-field `CReferencePremise` (the canonical `cReference` discharges it); without that premise only the status word is claimed.
-- That result is at the entry's own limits: the `JSON_MAX_INPUT` bound of eight
-  bytes, an eight-level explicit nesting stack, and a record budget of `cap - 2`
-  from the caller's `cap`, which the input bound already limits to eight
-  records. It claims no Lean-LLVM agreement.
+- That result is at the entry's own limits: every byte string shorter than
+  `2 ^ 30`, the bound the record word's 30-bit token offsets impose, with no
+  length refusal inside that domain; an eight-level explicit nesting stack,
+  whose ninth push returns `depthExceeded` as a limit outcome carrying no
+  validity claim; a record budget of `cap - 2` from the caller's `cap`; and a
+  lexer return word packing the record count in the high bits and the status
+  code in the low nibble. Arbitrary-length numerals are accepted: a
+  twenty-one-digit integer is `ok` with one record, and a nine-deep valid array
+  is `depthExceeded` (`jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep`).
+  The reference status and the document observation agree on every tokenized,
+  structurally valid input below `2 ^ 30`
+  (`refStatus_refObservation_general`); they diverge on a tape whose first
+  failure is a refused push followed by a trailing syntax error
+  (`refStatus_depthExceeded_no_document`). It claims no Lean-LLVM agreement.
 - `Sealean/Examples/ParserSlice.lean` and `Sealean/Examples/ParserScalars.lean`
   retain the earlier, narrower bodies (whitespace plus `null`; the scalar
   values). Those bodies are no longer the shipped entry's text.

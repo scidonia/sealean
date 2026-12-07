@@ -54,14 +54,8 @@ static uint64_t literal(const uint8_t *p, uint64_t i, uint64_t n) {
 }
 
 static uint64_t scan_number(const uint8_t *data, uint64_t n, uint64_t i) {
-  uint64_t value = 0;
-  uint64_t over = 0;
-  while (i < n && 48 <= data[i] && data[i] <= 57) {
-    over = over || value > 1844674407370955161 || (value == 1844674407370955161 && ((uint64_t)data[i] - 48) > 5);
-    value = value * 10 + ((uint64_t)data[i] - 48);
-    i = i + 1;
-  }
-  return i * (1 - over);
+  while (i < n && 48 <= data[i] && data[i] <= 57) { i = i + 1; }
+  return i;
 }
 
 static uint64_t rfc_number(const uint8_t *data, uint64_t i, uint64_t n) {
@@ -164,14 +158,14 @@ static uint64_t json_lex(const uint8_t *data, uint64_t n, uint64_t *tape, uint64
     while (i < n && (data[i] == 32 || data[i] == 9 || data[i] == 10 || data[i] == 13)) { i = i + 1; }
     if (i < n) {
       r = scan_token(data, i, n);
-      if (r == 0) { return 16 + k; }
-      if (k + 2 >= cap) { return 64 + k; }
+      if (r == 0) { return k * 16 + 1; }
+      if (k + 2 >= cap) { return k * 16 + 4; }
       tape[2 + k] = r % 16 + i * 16 + (r / 16) * 17179869184;
       k = k + 1;
       i = r / 16;
     }
   }
-  return k;
+  return k * 16;
 }
 
 static uint64_t json_machine(const uint64_t *tape, uint64_t count) {
@@ -203,10 +197,9 @@ static uint64_t json_machine(const uint64_t *tape, uint64_t count) {
 uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {
   uint64_t r = 0;
   uint64_t s = 0;
-  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }
   r = json_lex(data, n, tape, cap);
-  s = r / 16;
-  if (s == 0) { s = json_machine(tape, r % 16); }
+  s = r % 16;
+  if (s == 0) { s = json_machine(tape, r / 16); }
   tape[0] = s; tape[1] = 0;
   return s;
 }

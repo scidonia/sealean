@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 
-#define JSON_MAX_INPUT ((uint64_t)8)
 #define JSON_MAX_DEPTH ((uint64_t)8)
 #define JSON_MAX_TOKENS ((uint64_t)8)
 #define JSON_STATUS_OK ((uint64_t)0)

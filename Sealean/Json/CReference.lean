@@ -37,7 +37,7 @@ structure CReferencePremise (cap : Nat) (r : Reference) : Prop where
   limits. -/
   acceptDocument : ∀ (bs : Bytes) (t : r.Tape), r.parse bs = .ok t →
     ∃ w : JValue, walkValidDocument bs w ∧
-      withinLimits ⟨8, 8, fullRefMaxTokens cap⟩ bs w
+      withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs w
   /-- A refusal's status is the entry's status word. -/
   refuseStatus : ∀ (bs : Bytes) (e : r.Error), r.parse bs = .error e →
     refStatus bs cap = r.statusOf e
@@ -45,50 +45,69 @@ structure CReferencePremise (cap : Nat) (r : Reference) : Prop where
   refuseRefusal : ∀ (bs : Bytes) (e : r.Error), r.parse bs = .error e →
     (some ⟨0, 0, 0, 0⟩ : Option Refusal) = some (r.errorOf e)
 
-/-- The entry's success witness: `.ok` implies a walk-valid, within-limits
-document (and therefore that the reference tokenizer observes `bs`). -/
+/-- The observation at the 30-bit input bound and at the document's own length
+agree: neither input-limit branch is taken. -/
+theorem observe_limits_agree {bs : Bytes} {cap : Nat} (h30 : bs.length < 2 ^ 30) :
+    observe ⟨bs.length, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc) =
+      observe ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc) := by
+  unfold observe docRun
+  rw [if_neg (Nat.lt_irrefl _), if_neg (by omega : ¬ 2 ^ 30 - 1 < bs.length)]
+
 theorem refStatus_ok_witness {bs : Bytes} {cap : Nat}
     (h : refStatus bs cap = .ok) :
     ∃ v : JValue, walkValidDocument bs v ∧
-      withinLimits ⟨8, 8, fullRefMaxTokens cap⟩ bs v := by
-  have h8 : ¬ 8 < bs.length := by
-    intro hlt
+      withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs v := by
+  have h30le : ¬ 2 ^ 30 ≤ bs.length := by
+    intro hbig
     unfold refStatus at h
-    rw [ite_eq_left hlt] at h
+    rw [ite_eq_left hbig] at h
     exact absurd h (by decide)
-  have h8' : bs.length ≤ 8 := by omega
+  have h30 : bs.length < 2 ^ 30 := by omega
   have hcap : ¬ fullRefMaxTokens cap < (refLex bs).length := by
     intro hc
     unfold refStatus at h
-    rw [ite_eq_right h8, ite_eq_left hc] at h
+    rw [ite_eq_right h30le, ite_eq_left hc] at h
     exact absurd h (by decide)
+  have hlex : Walk.tokenize bs ≠ none := by
+    intro ht
+    unfold refStatus at h
+    rw [ite_eq_right h30le, ite_eq_right hcap, ite_eq_left ht] at h
+    exact absurd h (by decide)
+  have hms : machineStatus (refLex bs) = .ok := by
+    unfold refStatus at h
+    rw [ite_eq_right h30le, ite_eq_right hcap, ite_eq_right hlex] at h
+    exact h
+  have hstruct : StructValid (tapeKinds (refLex bs)) := by
+    have hdrive := (machineStatus_ok_iff (refLex bs)).1 hms
+    exact (driveInf_accept_iff (tapeKinds (refLex bs))).1
+      (drive_to_inf 9 [.docValue] (tapeKinds (refLex bs)) hdrive)
   cases htk : Walk.tokenize bs with
-  | none =>
-      unfold refStatus at h
-      rw [ite_eq_right h8, ite_eq_right hcap, ite_eq_left htk] at h
-      exact absurd h (by decide)
+  | none => exact absurd htk hlex
   | some toks =>
       have hlexEq : refLex bs = toks := refLex_eq_of_tokenize htk
       have hsp : ToksSpell (⟨bs, refLex bs⟩ : Doc) := by
         rw [hlexEq]
         exact Walk.tokenize_sound (by omega) htk
-      have hobs : (observe ⟨8, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc)).status = .ok := by
-        rw [← (refStatus_refObservation bs cap h8' (by rw [htk]; simp)).1]
+      have hobs : (observe ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+          (⟨bs, refLex bs⟩ : Doc)).status = .ok := by
+        rw [← observe_limits_agree h30,
+          ← (refStatus_refObservation_general bs cap h30 hlex hstruct).1]
         exact h
       obtain ⟨v, hjv, hlim⟩ :=
-        (observe_ok_iff ⟨8, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc) hsp).1 hobs
-      have hspT : ToksSpell ⟨bs, toks⟩ := by rw [← hlexEq]; exact hsp
-      have hjvT : JV bs toks [] v := by rw [← hlexEq]; exact hjv
+        (observe_ok_iff ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+          (⟨bs, refLex bs⟩ : Doc) hsp).1 hobs
       refine ⟨v, ?_, hlim⟩
-      exact ⟨toks, htk, hspT, hjvT⟩
+      exact ⟨toks, htk, by rw [← hlexEq]; exact hsp, by rw [← hlexEq]; exact hjv⟩
 
 /-- Every valid document within the entry's limits is accepted. -/
 theorem refStatus_ok_of_valid {bs : Bytes} {cap : Nat} {v : JValue}
     (hv : walkValidDocument bs v)
-    (hlim : withinLimits ⟨8, 8, fullRefMaxTokens cap⟩ bs v) :
+    (hlim : withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs v) :
     refStatus bs cap = .ok := by
   obtain ⟨toks, htk, hsp, hjv⟩ := hv
-  have h8 : bs.length ≤ 8 := hlim.1
+  have h30 : bs.length < 2 ^ 30 := by
+    have hle : bs.length ≤ 2 ^ 30 - 1 := hlim.1
+    omega
   have hlex : Walk.tokenize bs ≠ none := by rw [htk]; simp
   have hlexEq : refLex bs = toks := refLex_eq_of_tokenize htk
   have hspR : ToksSpell (⟨bs, refLex bs⟩ : Doc) := by
@@ -97,45 +116,111 @@ theorem refStatus_ok_of_valid {bs : Bytes} {cap : Nat} {v : JValue}
   have hjvR : JV bs (refLex bs) [] v := by
     rw [hlexEq]
     exact hjv
-  have hobs : (observe ⟨8, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc)).status = .ok :=
-    (observe_ok_iff ⟨8, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc) hspR).2
-      ⟨v, hjvR, hlim⟩
-  rw [(refStatus_refObservation bs cap h8 hlex).1]
+  have hstruct : StructValid (tapeKinds (refLex bs)) := by
+    have := (JV_to_V_bodies (bs := bs)).1 (refLex bs) [] v hjvR
+    simpa [StructValid, tapeKinds] using this
+  have hobs : (observe ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+      (⟨bs, refLex bs⟩ : Doc)).status = .ok :=
+    (observe_ok_iff ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+      (⟨bs, refLex bs⟩ : Doc) hspR).2 ⟨v, hjvR, hlim⟩
+  rw [(refStatus_refObservation_general bs cap h30 hlex hstruct).1,
+    observe_limits_agree h30]
   exact hobs
 
 /-- An `invalid` status proves no walk-valid document. -/
 theorem refStatus_invalid_no_document {bs : Bytes} {cap : Nat}
     (h : refStatus bs cap = .invalid) :
     ¬ ∃ v : JValue, walkValidDocument bs v := by
-  rintro ⟨v, toks, htk, hvd⟩
-  have h8 : ¬ 8 < bs.length := by
-    intro hlt
+  have h30le : ¬ 2 ^ 30 ≤ bs.length := by
+    intro hbig
     unfold refStatus at h
-    rw [ite_eq_left hlt] at h
+    rw [ite_eq_left hbig] at h
     exact absurd h (by decide)
-  have h8' : bs.length ≤ 8 := by omega
-  cases htk' : Walk.tokenize bs with
+  have h30 : bs.length < 2 ^ 30 := by omega
+  have hcap : ¬ fullRefMaxTokens cap < (refLex bs).length := by
+    intro hc
+    unfold refStatus at h
+    rw [ite_eq_right h30le, ite_eq_left hc] at h
+    exact absurd h (by decide)
+  cases htk : Walk.tokenize bs with
   | none =>
-      rw [htk'] at htk
-      cases htk
-  | some toks' =>
-      have hlexEq : refLex bs = toks' := refLex_eq_of_tokenize htk'
-      have hinvObs : (observe ⟨8, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc)).status = .invalid := by
-        rw [← (refStatus_refObservation bs cap h8' (by rw [htk']; simp)).1]
+      rintro ⟨v, toks, htk', -, -⟩
+      rw [htk] at htk'
+      cases htk'
+  | some toks =>
+      have hlex : Walk.tokenize bs ≠ none := by rw [htk]; simp
+      have hms : machineStatus (refLex bs) = .invalid := by
+        unfold refStatus at h
+        rw [ite_eq_right h30le, ite_eq_right hcap, ite_eq_right hlex] at h
         exact h
-      have hspR : ToksSpell (⟨bs, refLex bs⟩ : Doc) := by
-        rw [hlexEq]
-        exact Walk.tokenize_sound (by omega) htk'
-      have hwtoks : toks' = toks := by
-        rw [htk'] at htk
-        exact Option.some.inj htk
-      have hvdR : ValidDocument (⟨bs, refLex bs⟩ : Doc) v := by
-        refine ⟨hspR, ?_⟩
-        show JV bs (refLex bs) [] v
-        rw [hlexEq, hwtoks]
-        exact hvd.2
-      exact (observe_invalid_no_value ⟨8, 8, fullRefMaxTokens cap⟩ (⟨bs, refLex bs⟩ : Doc))
-        hinvObs ⟨v, hvdR⟩
+      obtain ⟨hdrive_ne, hnoWit⟩ := (machineStatus_invalid_iff (refLex bs)).1 hms
+      have h1 : ¬ (⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ : Limits).maxInput <
+          (⟨bs, refLex bs⟩ : Doc).bytes.length := by
+        show ¬ 2 ^ 30 - 1 < bs.length
+        omega
+      have h2 : ¬ (⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ : Limits).maxTokens <
+          (⟨bs, refLex bs⟩ : Doc).toks.length := by
+        show ¬ fullRefMaxTokens cap < (refLex bs).length
+        exact hcap
+      obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] (refLex bs) 0 = (k, stk) :=
+        ⟨_, _, rfl⟩
+      have hobs : (observe ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+          (⟨bs, refLex bs⟩ : Doc)).status = .invalid := by
+        by_cases hk : k = (refLex bs).length
+        · have hc : consume 9 [.docValue] (refLex bs) 0 = (0 + (refLex bs).length, stk) := by
+            rw [hcons, hk]; simp
+          have hdrive := drive_eq_of_consume 9 [.docValue] stk (refLex bs) 0 hc
+          have hstk : ¬ stk = [.docDone] := by
+            intro hs
+            exact hdrive_ne (by rw [hdrive, hs])
+          have h3 : (docRun ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+              (⟨bs, refLex bs⟩ : Doc)).1 = (refLex bs).length := by
+            simp only [docRun, Doc.toks]
+            rw [hcons, hk]
+          have h4 : ¬ (docRun ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+              (⟨bs, refLex bs⟩ : Doc)).2 = [.docDone] := by
+            intro hh
+            simp only [docRun] at hh
+            rw [hcons] at hh
+            exact hstk hh
+          rw [observe_eq_invalid_done (l := ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩)
+            (d := ⟨bs, refLex bs⟩) h1 h2 h3 h4]
+        · have hklt : k < (refLex bs).length := by
+            have := consume_fst_le 9 [.docValue] (refLex bs) 0
+            rw [hcons] at this
+            omega
+          obtain ⟨tk, hget, hnone⟩ := consume_stop_step_none 9 [.docValue] (refLex bs) 0 (by
+            rw [hcons]; simp only; omega)
+          rw [hcons] at hget hnone
+          simp only [Nat.sub_zero] at hget
+          have hcons0 : consume 9 [.docValue] (refLex bs) 0 = (0 + k, stk) := by
+            rw [hcons]; simp
+          have hprefix : consume 9 [.docValue] ((refLex bs).take k) 0 = (0 + k, stk) :=
+            consume_prefix 9 [.docValue] (refLex bs) 0 k stk hcons0 (by omega)
+          have hdrive : drive 9 [.docValue] (tapeKinds ((refLex bs).take k)) = some stk :=
+            drive_eq_of_consume 9 [.docValue] stk ((refLex bs).take k) 0 (by
+              rw [hprefix]
+              simp [tapeKinds, List.length_take]
+              omega)
+          have h5 : ¬ driveInf [.docValue] (tapeKinds (refLex bs)) = some [.docDone] := by
+            intro hinf
+            have hinfSome :=
+              stepStkInf_some_of_driveInf (refLex bs) k stk tk hget hdrive hnone hinf
+            exact hnoWit ⟨k, stk, tk, hklt, hget, hdrive, hnone, hinfSome⟩
+          have h3 : ¬ (docRun ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+              (⟨bs, refLex bs⟩ : Doc)).1 = (refLex bs).length := by
+            intro hh
+            simp only [docRun, Doc.toks] at hh
+            rw [hcons] at hh
+            simp at hh
+            omega
+          rw [observe_eq_invalid_short (l := ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩)
+            (d := ⟨bs, refLex bs⟩) h1 h2 h3 h5]
+      rintro ⟨v, toks', htk', hsp, hjv⟩
+      have hlexEq : refLex bs = toks' := refLex_eq_of_tokenize htk'
+      exact (observe_invalid_no_value ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
+        (⟨bs, refLex bs⟩ : Doc)) hobs
+        ⟨v, by rw [hlexEq]; exact hsp, by rw [hlexEq]; exact hjv⟩
 
 /-- The canonical parse for the entry's own policy. `cReference` is constructed: this
 module does not build Lean-LLVM's parser. -/
@@ -162,7 +247,7 @@ theorem cReferenceParse_sound (cap : Nat) :
 
 theorem cReferenceParse_complete (cap : Nat) :
     ∀ (bs : Bytes) (v : JValue), walkValidDocument bs v →
-      withinLimits ⟨8, 8, fullRefMaxTokens cap⟩ bs v →
+      withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs v →
       ∃ t : WalkTape, cReferenceParse cap bs = .ok t := by
   intro bs v hv hw
   have h : refStatus bs cap = .ok := refStatus_ok_of_valid hv hw
@@ -196,10 +281,10 @@ noncomputable def cReference (cap : Nat) : Reference where
   Tape := WalkTape
   decodeTape := walkDecodeTape
   tokensOf := walkTokensOf
-  MaxInput := 8
+  MaxInput := 2 ^ 30 - 1
   MaxDepth := 8
   MaxTokens := fullRefMaxTokens cap
-  withinLimits := withinLimits ⟨8, 8, fullRefMaxTokens cap⟩
+  withinLimits := withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩
   Error := { s : Status // s ≠ .ok }
   statusOf := fun e => e.1
   errorOf := fun _ => ⟨0, 0, 0, 0⟩

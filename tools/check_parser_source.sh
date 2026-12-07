@@ -10,8 +10,8 @@ SOURCE=c/json_parser.c
 HEADER=c/json_parser.h
 USE_DIGEST=1
 
-SOURCE_SHA256=c98bf4eea989076bc5f97dfe9235e23e10e19608a903b2413a7282a19963c195
-HEADER_SHA256=fc0d48b4fc2a65417e8bf57d4f0dd8de89dd382f2124bd7a8efcbed782dbf6f1
+SOURCE_SHA256=8312010c67d0d3e34a49ea29346ab4b90b7e362ff111235df708b70dc5325ba9
+HEADER_SHA256=af3aeb50795f76b856b47731789382caadbcf545cfd5ec2e2f4968a696d55992
 
 usage() {
   sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -104,13 +104,21 @@ check_line() {
   fi
 }
 
+check_absent() {
+  # file, line, label
+  if grep -Fqx -- "$2" "$1"; then
+    echo "unexpected $3 in $1:" >&2
+    printf '  %s\n' "$2" >&2
+    fail=1
+  fi
+}
+
 ENTRY_DECL='uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap);'
 ENTRY_DEF='uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {'
 
 check_line "$HEADER" "$ENTRY_DECL" "entry declaration"
 
 HEADER_PINS=(
-  '#define JSON_MAX_INPUT ((uint64_t)8)'
   '#define JSON_MAX_DEPTH ((uint64_t)8)'
   '#define JSON_MAX_TOKENS ((uint64_t)8)'
   '#define JSON_STATUS_OK ((uint64_t)0)'
@@ -129,7 +137,6 @@ check_line "$SOURCE" "$ENTRY_DEF" "entry definition"
 BODY_LINES=(
   '#include "json_parser.h"'
   "$ENTRY_DEF"
-  '  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }'
   'static uint64_t scan_string(const uint8_t *p, uint64_t start, uint64_t n) {'
   '  uint64_t bad = 0;'
   '  while (i < n && bad == 0) {'
@@ -148,12 +155,8 @@ BODY_LINES=(
   '  else if (i < n && p[i] == 116 && i + 4 <= n && p[i+1] == 114 && p[i+2] == 117 && p[i+3] == 101) { r = i + 4; }'
   '  else if (i < n && p[i] == 102 && i + 5 <= n && p[i+1] == 97 && p[i+2] == 108 && p[i+3] == 115 && p[i+4] == 101) { r = i + 5; }'
   'static uint64_t scan_number(const uint8_t *data, uint64_t n, uint64_t i) {'
-  '  uint64_t value = 0;'
-  '  uint64_t over = 0;'
-  '  while (i < n && 48 <= data[i] && data[i] <= 57) {'
-  '    over = over || value > 1844674407370955161 || (value == 1844674407370955161 && ((uint64_t)data[i] - 48) > 5);'
-  '    value = value * 10 + ((uint64_t)data[i] - 48);'
-  '  return i * (1 - over);'
+  '  while (i < n && 48 <= data[i] && data[i] <= 57) { i = i + 1; }'
+  '  return i;'
   'static uint64_t rfc_number(const uint8_t *data, uint64_t i, uint64_t n) {'
   '  uint64_t s = i;'
   '  if (s < n && data[s] == 45) { s = s + 1; }'
@@ -235,14 +238,14 @@ BODY_LINES=(
   '    while (i < n && (data[i] == 32 || data[i] == 9 || data[i] == 10 || data[i] == 13)) { i = i + 1; }'
   '    if (i < n) {'
   '      r = scan_token(data, i, n);'
-  '      if (r == 0) { return 16 + k; }'
-  '      if (k + 2 >= cap) { return 64 + k; }'
+  '      if (r == 0) { return k * 16 + 1; }'
+  '      if (k + 2 >= cap) { return k * 16 + 4; }'
   '      tape[2 + k] = r % 16 + i * 16 + (r / 16) * 17179869184;'
   '      k = k + 1;'
   '      i = r / 16;'
   '    }'
   '  }'
-  '  return k;'
+  '  return k * 16;'
   '}'
   'static uint64_t json_machine(const uint64_t *tape, uint64_t count) {'
   '  uint64_t k = 0;'
@@ -265,10 +268,9 @@ BODY_LINES=(
   'uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {'
   '  uint64_t r = 0;'
   '  uint64_t s = 0;'
-  '  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }'
   '  r = json_lex(data, n, tape, cap);'
-  '  s = r / 16;'
-  '  if (s == 0) { s = json_machine(tape, r % 16); }'
+  '  s = r % 16;'
+  '  if (s == 0) { s = json_machine(tape, r / 16); }'
   '  tape[0] = s; tape[1] = 0;'
   '  return s;'
   '}'
@@ -276,6 +278,18 @@ BODY_LINES=(
 for line in "${BODY_LINES[@]}"; do
   check_line "$SOURCE" "$line" "canonical body line"
 done
+
+# The eight-byte guard, its macro and the number overflow sentinel must not return.
+check_absent "$SOURCE" '  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }' "input-length guard"
+check_absent "$SOURCE" '#define JSON_MAX_INPUT ((uint64_t)8)' "input-length macro"
+check_absent "$HEADER" '#define JSON_MAX_INPUT ((uint64_t)8)' "input-length macro"
+check_absent "$SOURCE" '  return i * (1 - over);' "number overflow sentinel"
+
+# The proof targets are named by the packed status policy; a rename fails here.
+PROOF=Sealean/Examples/ParserFull.lean
+check_line "$PROOF" 'def machineStatus (toks : List Json.Token) : Json.Status :=' "machineStatus target"
+check_line "$PROOF" 'def refStatus (bs : Json.Bytes) (cap : Nat) : Json.Status :=' "refStatus target"
+check_line "$PROOF" 'theorem jsonFull_totalCorrect :' "entry totality target"
 
 if [ "$fail" -ne 0 ]; then
   echo "source check FAILED" >&2

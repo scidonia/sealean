@@ -2366,8 +2366,8 @@ example : Json.Abi.wordOf (Json.Abi.wordBytes (encodeRecord .null 1 5)) = encode
 
 The shipped entry's canonical lines are bound in
 `Sealean/Examples/ParserFull.lean`; the lines kept here are the ones the
-transcribed body still shares with the shipped unit: the include, the entry
-signature and the input-limit return. -/
+transcribed body still shares with the shipped unit: the include and the entry
+signature. -/
 
 def parserSource : String := include_str "../../c/json_parser.c"
 def parserHeader : String := include_str "../../c/json_parser.h"
@@ -2375,12 +2375,10 @@ def parserSourceLines : List String := parserSource.splitOn "\n"
 def parserHeaderLines : List String := parserHeader.splitOn "\n"
 def parserBodyLines : List String :=
   [ "#include \"json_parser.h\"",
-    "uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {",
-    "  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }" ]
+    "uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {" ]
 
 def parserHeaderPins : List String :=
-  [ "#define JSON_MAX_INPUT ((uint64_t)8)",
-    "#define JSON_MAX_DEPTH ((uint64_t)8)",
+  [ "#define JSON_MAX_DEPTH ((uint64_t)8)",
     "#define JSON_MAX_TOKENS ((uint64_t)8)",
     "#define JSON_STATUS_OK ((uint64_t)0)",
     "#define JSON_STATUS_INVALID ((uint64_t)1)",

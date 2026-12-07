@@ -58,13 +58,32 @@ def refLexStatus (bs : Json.Bytes) (cap : Nat) : Json.Status :=
   else if Walk.tokenize bs = none then .invalid
   else .ok
 
+/-- The machine's status over a token tape: `0` exactly at the end on
+`[.docDone]`, `3` at a push the nine-frame stack refuses, and `1` otherwise. -/
+def machineStatus (toks : List Json.Token) : Json.Status :=
+  match consume 9 [.docValue] toks 0 with
+  | (k, stk) =>
+      if k = toks.length then
+        (if stk = [.docDone] then .ok else .invalid)
+      else
+        match toks.get? k with
+        | some tk =>
+            match stepStkInf stk tk.kind with
+            | some _ => .depthExceeded
+            | none => .invalid
+        | none => .invalid
+
+/-- The lexer's return word: the record count in the high bits and the lexer
+status in the low nibble. -/
+def lexCode (st : Json.Status) (count : Nat) : Nat :=
+  count * 16 + Json.Abi.statusCode st
+
 /-- The status the shipped entry must return. -/
 def refStatus (bs : Json.Bytes) (cap : Nat) : Json.Status :=
-  if 8 < bs.length then .inputTooLong
+  if 2 ^ 30 ≤ bs.length then .inputTooLong
   else if fullRefMaxTokens cap < (refLex bs).length then .outOfCapacity
   else if Walk.tokenize bs = none then .invalid
-  else if drive 9 [.docValue] (tapeKinds (refLex bs)) = some [.docDone] then .ok
-  else .invalid
+  else machineStatus (refLex bs)
 
 /-! ## Reference agreement -/
 
@@ -207,27 +226,698 @@ theorem depth_le_length (ks : List Json.Kind) : depth ks ≤ ks.length := by
   have h0 : depthAux 0 0 ks ≤ 0 + ks.length := key 0 0 ks (by omega)
   simpa [depth] using h0
 
+/-! ## The machine status over a token tape -/
+
+/-- `consume` never moves its index before the start. -/
+theorem consume_fst_ge (cap : Nat) (stk : List GState) (toks : List Json.Token) (i : Nat) :
+    i ≤ (consume cap stk toks i).1 := by
+  induction toks generalizing stk i with
+  | nil => simp [consume]
+  | cons tk tks ih =>
+      cases hs : stepStk cap stk tk.kind with
+      | none => simp [consume, hs]
+      | some stk1 =>
+          simp only [consume, hs]
+          exact Nat.le_trans (Nat.le_succ i) (ih stk1 (i + 1))
+
+/-- The stack a `consume` run stops on is the stack of the prefix it consumed. -/
+theorem consume_prefix (cap : Nat) (stk : List GState) (toks : List Json.Token) (i : Nat) :
+    ∀ (k : Nat) (stk' : List GState), consume cap stk toks i = (i + k, stk') →
+      k ≤ toks.length → consume cap stk (toks.take k) i = (i + k, stk') := by
+  induction toks generalizing stk i with
+  | nil =>
+      intro k stk' h hk
+      simp only [List.length_nil] at hk
+      have hk0 : k = 0 := Nat.le_zero.mp hk
+      rw [hk0] at h ⊢
+      simpa [consume] using h
+  | cons tk tks ih =>
+      intro k stk' h hk
+      cases hs : stepStk cap stk tk.kind with
+      | none =>
+          simp only [consume, hs, Prod.mk.injEq] at h
+          obtain ⟨hk0, hstk⟩ := h
+          have hkz : k = 0 := by omega
+          subst hkz
+          subst hstk
+          simp [consume]
+      | some stk1 =>
+          simp only [consume, hs] at h
+          have hkpos : 0 < k := by
+            have hge := consume_fst_ge cap stk1 tks (i + 1)
+            rw [h] at hge
+            omega
+          obtain ⟨k', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt hkpos)
+          have hk' : k' ≤ tks.length := by simpa [List.length_cons] using hk
+          have hlen : i + (k' + 1) = (i + 1) + k' := by omega
+          rw [hlen] at h
+          have hrec := ih stk1 (i + 1) k' stk' h hk'
+          have htake : (tk :: tks).take (k' + 1) = tk :: tks.take k' := rfl
+          rw [htake]
+          simp only [consume, hs]
+          rw [hrec]
+          congr 1
+          omega
+
+/-- A capped step that fails while the cap-free step succeeds means the stack
+was already at the cap. -/
+theorem stepStk_none_inf_some_length {cap : Nat} {stk : List GState} {k : Json.Kind}
+    (hnone : stepStk cap stk k = none) (hinf : (stepStkInf stk k).isSome) :
+    cap ≤ stk.length := by
+  match stk with
+  | [] =>
+      simp [stepStkInf] at hinf
+  | s :: tl =>
+      cases hst : stepState s k with
+      | none => simp [stepStkInf, hst] at hinf
+      | some act =>
+          rw [stepStk, hst] at hnone
+          simp only [Option.bind_some] at hnone
+          cases act with
+          | replace t => simp [applyAction] at hnone
+          | push t c =>
+              simp only [applyAction] at hnone
+              split at hnone
+              · simp at hnone
+              · rename_i hge
+                simp only [List.length_cons]
+                omega
+          | pop => simp [applyAction] at hnone
+
+/-- A `consume` run that stops before the end stopped at a token whose capped
+step is `none`. -/
+theorem consume_stop_step_none (cap : Nat) (stk : List GState) (toks : List Json.Token)
+    (i : Nat) (h : (consume cap stk toks i).1 < i + toks.length) :
+    ∃ tk, toks.get? ((consume cap stk toks i).1 - i) = some tk ∧
+      stepStk cap (consume cap stk toks i).2 tk.kind = none := by
+  induction toks generalizing stk i with
+  | nil => simp [consume] at h
+  | cons tk tks ih =>
+      cases hs : stepStk cap stk tk.kind with
+      | none =>
+          exact ⟨tk, by simp [consume, hs, List.get?], by simpa [consume, hs] using hs⟩
+      | some stk1 =>
+          simp only [consume, hs] at h ⊢
+          have h' : (consume cap stk1 tks (i + 1)).1 < (i + 1) + tks.length := by
+            rw [List.length_cons] at h
+            omega
+          obtain ⟨tk', hget, hstep⟩ := ih stk1 (i + 1) h'
+          refine ⟨tk', ?_, hstep⟩
+          have hge := consume_fst_ge cap stk1 tks (i + 1)
+          have hidx : (consume cap stk1 tks (i + 1)).1 - i =
+              ((consume cap stk1 tks (i + 1)).1 - (i + 1)) + 1 := by omega
+          rw [hidx]
+          simpa [List.get?] using hget
+
+/-- The cap-free run composes over an appended kind list. -/
+theorem driveInf_append (stk : List GState) (p q : List Json.Kind) :
+    driveInf stk (p ++ q) = (driveInf stk p).bind (fun s => driveInf s q) := by
+  induction p generalizing stk with
+  | nil => rfl
+  | cons k ks ih =>
+      simp only [List.cons_append, driveInf, Option.bind_eq_bind]
+      cases h : stepStkInf stk k with
+      | none => simp
+      | some stk' =>
+          simp only [Option.bind_some]
+          exact ih stk'
+
+/-- The status assigned to a stopped `consume` run. -/
+def machineStatusStep (toks : List Json.Token) (k : Nat) (stk : List GState) : Json.Status :=
+  if k = toks.length then
+    (if stk = [.docDone] then .ok else .invalid)
+  else
+    match toks.get? k with
+    | some tk =>
+        match stepStkInf stk tk.kind with
+        | some _ => .depthExceeded
+        | none => .invalid
+    | none => .invalid
+
+/-- A stopped run's status is never one of the lexer's refusal statuses. -/
+theorem machineStatusStep_ne_refusal (toks : List Json.Token) (k : Nat) (stk : List GState) :
+    machineStatusStep toks k stk ≠ .inputTooLong ∧
+      machineStatusStep toks k stk ≠ .outOfCapacity := by
+  unfold machineStatusStep
+  by_cases hk : k = toks.length
+  · rw [if_pos hk]
+    by_cases hd : stk = [.docDone] <;> simp [hd]
+  · rw [if_neg hk]
+    cases h : toks.get? k with
+    | none => simp
+    | some tk => cases hs : stepStkInf stk tk.kind <;> simp [hs]
+
+/-- The machine status, read off the `consume` result. -/
+theorem machineStatus_eq_of_consume (toks : List Json.Token) (k : Nat) (stk : List GState)
+    (hcons : consume 9 [.docValue] toks 0 = (k, stk)) :
+    machineStatus toks = machineStatusStep toks k stk := by
+  unfold machineStatus machineStatusStep
+  rw [hcons]
+
+/-- The machine status is never `inputTooLong`. -/
+theorem machineStatus_ne_inputTooLong (toks : List Json.Token) :
+    machineStatus toks ≠ .inputTooLong := by
+  obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+  rw [machineStatus_eq_of_consume toks k stk hcons]
+  exact (machineStatusStep_ne_refusal toks k stk).1
+
+/-- The machine status is never `outOfCapacity`. -/
+theorem machineStatus_ne_outOfCapacity (toks : List Json.Token) :
+    machineStatus toks ≠ .outOfCapacity := by
+  obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+  rw [machineStatus_eq_of_consume toks k stk hcons]
+  exact (machineStatusStep_ne_refusal toks k stk).2
+
+/-- A token tape whose capped run stops before the end at a refused push reports
+`depthExceeded`. -/
+theorem machineStatus_depthExceeded_of_witness {toks : List Json.Token} {k : Nat}
+    {stk : List GState} {tk : Json.Token} (hk : k < toks.length)
+    (hget : toks.get? k = some tk)
+    (hdrive : drive 9 [.docValue] (tapeKinds (toks.take k)) = some stk)
+    (hnone : stepStk 9 stk tk.kind = none)
+    (hinf : (stepStkInf stk tk.kind).isSome) :
+    machineStatus toks = .depthExceeded := by
+  have hcons := consume_eq_take_of_fail 9 [.docValue] toks k stk tk hget hdrive hnone
+  rw [machineStatus_eq_of_consume toks k stk hcons]
+  unfold machineStatusStep
+  rw [if_neg (by omega)]
+  cases hstep : stepStkInf stk tk.kind with
+  | none => rw [hstep] at hinf; simp at hinf
+  | some stk' => simp only [hget, hstep]
+
+/-- `machineStatus` is `ok` exactly on capped acceptance. -/
+theorem machineStatus_ok_iff (toks : List Json.Token) :
+    machineStatus toks = .ok ↔
+      drive 9 [.docValue] (tapeKinds toks) = some [.docDone] := by
+  constructor
+  · intro h
+    obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+    rw [machineStatus_eq_of_consume toks k stk hcons] at h
+    unfold machineStatusStep at h
+    by_cases hk : k = toks.length
+    · rw [if_pos hk] at h
+      by_cases hd : stk = [.docDone]
+      · rw [if_pos hd] at h
+        have hc : consume 9 [.docValue] toks 0 = (0 + toks.length, [.docDone]) := by
+          rw [hcons, hk, hd]
+          simp
+        simpa using drive_eq_of_consume 9 [.docValue] [.docDone] toks 0 hc
+      · rw [if_neg hd] at h
+        exact absurd h (by decide)
+    · rw [if_neg hk] at h
+      have hklt : k < toks.length := by
+        have := consume_fst_le 9 [.docValue] toks 0
+        rw [hcons] at this
+        omega
+      obtain ⟨tk, hget⟩ : ∃ tk, toks.get? k = some tk := by
+        refine ⟨toks[k]'hklt, ?_⟩
+        simpa [List.get?] using
+          (List.getElem?_eq_some_getElem_iff (xs := toks) (i := k) hklt).mpr trivial
+      cases hstep : stepStkInf stk tk.kind with
+      | none =>
+          simp only [hget, hstep] at h
+          exact absurd h (by decide)
+      | some stk2 =>
+          simp only [hget, hstep] at h
+          exact absurd h (by decide)
+  · intro h
+    have hcons := consume_eq_of_drive 9 [.docValue] toks 0 h
+    rw [machineStatus_eq_of_consume toks (0 + toks.length) [.docDone] hcons]
+    unfold machineStatusStep
+    rw [if_pos (by simp)]
+    rw [if_pos rfl]
+
+/-- `machineStatus` is `invalid` exactly off capped acceptance and off a
+refused push. -/
+theorem machineStatus_invalid_iff (toks : List Json.Token) :
+    machineStatus toks = .invalid ↔
+      drive 9 [.docValue] (tapeKinds toks) ≠ some [.docDone] ∧
+        ¬ ∃ (k : Nat) (stk : List GState) (tk : Json.Token),
+            k < toks.length ∧ toks.get? k = some tk ∧
+              drive 9 [.docValue] (tapeKinds (toks.take k)) = some stk ∧
+                stepStk 9 stk tk.kind = none ∧ (stepStkInf stk tk.kind).isSome := by
+  constructor
+  · intro h
+    obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+    rw [machineStatus_eq_of_consume toks k stk hcons] at h
+    unfold machineStatusStep at h
+    by_cases hk : k = toks.length
+    · rw [if_pos hk] at h
+      by_cases hd : stk = [.docDone]
+      · rw [if_pos hd] at h
+        exact absurd h (by decide)
+      · rw [if_neg hd] at h
+        refine ⟨?_, ?_⟩
+        · intro hacc
+          have hc : consume 9 [.docValue] toks 0 = (0 + toks.length, stk) := by
+            rw [hcons, hk]
+            simp
+          have hdrive := drive_eq_of_consume 9 [.docValue] stk toks 0 hc
+          rw [hdrive] at hacc
+          injection hacc with hstk
+          exact hd hstk
+        · rintro ⟨k', stk', tk', hk', hget, hdrive, hnone, hinf⟩
+          have hc := consume_eq_take_of_fail 9 [.docValue] toks k' stk' tk' hget hdrive hnone
+          rw [hc] at hcons
+          simp only [Prod.mk.injEq] at hcons
+          omega
+    · rw [if_neg hk] at h
+      have hklt : k < toks.length := by
+        have := consume_fst_le 9 [.docValue] toks 0
+        rw [hcons] at this
+        omega
+      obtain ⟨tk, hget⟩ : ∃ tk, toks.get? k = some tk := by
+        refine ⟨toks[k]'hklt, ?_⟩
+        simpa [List.get?] using
+          (List.getElem?_eq_some_getElem_iff (xs := toks) (i := k) hklt).mpr trivial
+      simp only [hget] at h
+      cases hstep : stepStkInf stk tk.kind with
+      | some stk2 =>
+          simp only [hget, hstep] at h
+          exact absurd h (by decide)
+      | none =>
+          refine ⟨?_, ?_⟩
+          · have hlt := drive_none_of_consume_lt 9 [.docValue] toks 0 (by
+              rw [hcons]; simp only; omega)
+            rw [hlt]
+            simp
+          · rintro ⟨k', stk', tk', hk', hget', hdrive, hnone, hinf⟩
+            have hc := consume_eq_take_of_fail 9 [.docValue] toks k' stk' tk' hget' hdrive hnone
+            rw [hc] at hcons
+            simp only [Prod.mk.injEq] at hcons
+            obtain ⟨rfl, rfl⟩ := hcons
+            have htk : tk = tk' := by
+              rw [hget] at hget'
+              exact Option.some.inj hget'
+            subst htk
+            rw [hstep] at hinf
+            simp at hinf
+  · rintro ⟨hacc, hnoWit⟩
+    obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+    rw [machineStatus_eq_of_consume toks k stk hcons]
+    unfold machineStatusStep
+    by_cases hk : k = toks.length
+    · rw [if_pos hk]
+      by_cases hd : stk = [.docDone]
+      · exact absurd (by
+          have hc : consume 9 [.docValue] toks 0 = (0 + toks.length, [.docDone]) := by
+            rw [hcons, hk, hd]
+            simp
+          simpa using drive_eq_of_consume 9 [.docValue] [.docDone] toks 0 hc) hacc
+      · rw [if_neg hd]
+    · rw [if_neg hk]
+      have hklt : k < toks.length := by
+        have := consume_fst_le 9 [.docValue] toks 0
+        rw [hcons] at this
+        omega
+      obtain ⟨tk, hget⟩ : ∃ tk, toks.get? k = some tk := by
+        refine ⟨toks[k]'hklt, ?_⟩
+        simpa [List.get?] using
+          (List.getElem?_eq_some_getElem_iff (xs := toks) (i := k) hklt).mpr trivial
+      obtain ⟨tk', hget', hnone⟩ := consume_stop_step_none 9 [.docValue] toks 0 (by
+        rw [hcons]; simp only; omega)
+      rw [hcons] at hget' hnone
+      simp only [Nat.sub_zero] at hget'
+      have htk : tk = tk' := by
+        rw [hget] at hget'
+        exact Option.some.inj hget'
+      subst htk
+      have hcons0 : consume 9 [.docValue] toks 0 = (0 + k, stk) := by
+        rw [hcons]; simp
+      have hdrive : drive 9 [.docValue] (tapeKinds (toks.take k)) = some stk := by
+        have hprefix : consume 9 [.docValue] (toks.take k) 0 = (0 + k, stk) :=
+          consume_prefix 9 [.docValue] toks 0 k stk hcons0 (by omega)
+        exact drive_eq_of_consume 9 [.docValue] stk (toks.take k) 0 (by
+          rw [hprefix]
+          simp [tapeKinds, List.length_take]
+          omega)
+      cases hstepInf : stepStkInf stk tk.kind with
+      | some stk2 =>
+          exact absurd ⟨k, stk, tk, hklt, hget, hdrive, hnone,
+            by rw [hstepInf]; rfl⟩ hnoWit
+      | none => simp only [hget, hstepInf]
+
+/-- The first failure of the capped run at a fired push is the only difference
+from a cap-free accepting run. -/
+theorem stepStkInf_some_of_driveInf (toks : List Json.Token) (k : Nat)
+    (stk : List GState) (tk : Json.Token) (hget : toks.get? k = some tk)
+    (hdrive : drive 9 [.docValue] (tapeKinds (toks.take k)) = some stk)
+    (hnone : stepStk 9 stk tk.kind = none)
+    (hinf : driveInf [.docValue] (tapeKinds toks) = some [.docDone]) :
+    (stepStkInf stk tk.kind).isSome := by
+  cases hstep : stepStkInf stk tk.kind with
+  | some stk' => rfl
+  | none =>
+      exfalso
+      have hspec := List.getElem?_eq_some_iff.mp hget
+      obtain ⟨hlt, hval⟩ := hspec
+      have hdrop : toks.drop k = tk :: toks.drop (k + 1) := by
+        rw [List.drop_eq_getElem_cons hlt]
+        rw [hval]
+      have hkinds : tapeKinds toks =
+          tapeKinds (toks.take k) ++ (tk.kind :: tapeKinds (toks.drop (k + 1))) := by
+        have h1 : tapeKinds toks = tapeKinds (toks.take k) ++ tapeKinds (toks.drop k) := by
+          simp [tapeKinds]
+        rw [h1, hdrop]
+        simp [tapeKinds]
+      have hdi : driveInf [.docValue] (tapeKinds (toks.take k)) = some stk :=
+        drive_to_inf 9 [.docValue] (tapeKinds (toks.take k)) hdrive
+      rw [hkinds, driveInf_append, hdi] at hinf
+      simp only [Option.bind_some] at hinf
+      dsimp only [driveInf] at hinf
+      rw [hstep] at hinf
+      simp at hinf
+
+/-- `machineStatus` is `depthExceeded` exactly at a refused push. -/
+theorem machineStatus_depthExceeded_iff (toks : List Json.Token) :
+    machineStatus toks = .depthExceeded ↔
+      ∃ (k : Nat) (stk : List GState) (tk : Json.Token),
+        k < toks.length ∧ toks.get? k = some tk ∧
+          drive 9 [.docValue] (tapeKinds (toks.take k)) = some stk ∧
+            stepStk 9 stk tk.kind = none ∧ (stepStkInf stk tk.kind).isSome := by
+  constructor
+  · intro h
+    obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+    rw [machineStatus_eq_of_consume toks k stk hcons] at h
+    unfold machineStatusStep at h
+    by_cases hk : k = toks.length
+    · rw [if_pos hk] at h
+      by_cases hd : stk = [.docDone]
+      · rw [if_pos hd] at h
+        exact absurd h (by decide)
+      · rw [if_neg hd] at h
+        exact absurd h (by decide)
+    · rw [if_neg hk] at h
+      have hklt : k < toks.length := by
+        have := consume_fst_le 9 [.docValue] toks 0
+        rw [hcons] at this
+        omega
+      obtain ⟨tk, hget⟩ : ∃ tk, toks.get? k = some tk := by
+        refine ⟨toks[k]'hklt, ?_⟩
+        simpa [List.get?] using
+          (List.getElem?_eq_some_getElem_iff (xs := toks) (i := k) hklt).mpr trivial
+      simp only [hget] at h
+      cases hstep : stepStkInf stk tk.kind with
+      | none =>
+          simp only [hstep] at h
+          exact absurd h (by decide)
+      | some stk2 =>
+          obtain ⟨tk', hget', hnone⟩ := consume_stop_step_none 9 [.docValue] toks 0 (by
+            rw [hcons]; simp only; omega)
+          rw [hcons] at hget' hnone
+          simp only [Nat.sub_zero] at hget'
+          have htk : tk = tk' := by
+            rw [hget] at hget'
+            exact Option.some.inj hget'
+          subst htk
+          have hcons0 : consume 9 [.docValue] toks 0 = (0 + k, stk) := by
+            rw [hcons]; simp
+          have hprefix : consume 9 [.docValue] (toks.take k) 0 = (0 + k, stk) :=
+            consume_prefix 9 [.docValue] toks 0 k stk hcons0 (by omega)
+          have hdrive : drive 9 [.docValue] (tapeKinds (toks.take k)) = some stk :=
+            drive_eq_of_consume 9 [.docValue] stk (toks.take k) 0 (by
+              rw [hprefix]
+              simp [tapeKinds, List.length_take]
+              omega)
+          exact ⟨k, stk, tk, hklt, hget, hdrive, hnone, by rw [hstep]; rfl⟩
+  · rintro ⟨k, stk, tk, hk, hget, hdrive, hnone, hinf⟩
+    exact machineStatus_depthExceeded_of_witness hk hget hdrive hnone hinf
+
+/-- `consume` depends on the token kinds only. -/
+theorem consume_eq_of_tapeKinds (cap : Nat) :
+    ∀ (toks toks' : List Json.Token) (stk : List GState) (i : Nat),
+      tapeKinds toks = tapeKinds toks' →
+      consume cap stk toks i = consume cap stk toks' i := by
+  intro toks
+  induction toks with
+  | nil =>
+      intro toks' stk i hk
+      cases toks' with
+      | nil => rfl
+      | cons tk' tks' =>
+          have hnil : ([] : List Json.Kind) = tk'.kind :: tapeKinds tks' := hk
+          exact absurd hnil (by simp)
+  | cons tk tks ih =>
+      intro toks' stk i hk
+      cases toks' with
+      | nil =>
+          have hnil : tk.kind :: tapeKinds tks = ([] : List Json.Kind) := hk
+          exact absurd hnil (by simp)
+      | cons tk' tks' =>
+          simp only [tapeKinds, List.map_cons, List.cons.injEq] at hk
+          obtain ⟨hhd, htl⟩ := hk
+          cases hs : stepStk cap stk tk.kind with
+          | none =>
+              have hs' : stepStk cap stk tk'.kind = none := by rw [← hhd]; exact hs
+              simp [consume, hs, hs']
+          | some stk1 =>
+              have hs' : stepStk cap stk tk'.kind = some stk1 := by rw [← hhd]; exact hs
+              simp only [consume, hs, hs']
+              exact ih tks' stk1 (i + 1) htl
+
+/-- The token-kind list's entry at an index is the token's kind there. -/
+theorem tapeKinds_get? (toks : List Json.Token) (k : Nat) :
+    (tapeKinds toks).get? k = (toks.get? k).map (fun tk => tk.kind) := by
+  induction toks generalizing k with
+  | nil => cases k <;> rfl
+  | cons tk tks ih =>
+      cases k with
+      | zero => rfl
+      | succ k => exact ih k
+
+/-- The machine status depends on the token kinds and the token count only. -/
+theorem machineStatus_eq_of_tapeKinds {toks toks' : List Json.Token}
+    (hk : tapeKinds toks = tapeKinds toks') (hlen : toks.length = toks'.length) :
+    machineStatus toks = machineStatus toks' := by
+  have hcons := consume_eq_of_tapeKinds 9 toks toks' [.docValue] 0 hk
+  obtain ⟨k, stk, hc⟩ : ∃ k stk, consume 9 [.docValue] toks 0 = (k, stk) := ⟨_, _, rfl⟩
+  have hc' : consume 9 [.docValue] toks' 0 = (k, stk) := by
+    rw [← hcons]; exact hc
+  rw [machineStatus_eq_of_consume toks k stk hc, machineStatus_eq_of_consume toks' k stk hc']
+  unfold machineStatusStep
+  by_cases hklen : k = toks.length
+  · have hklen' : k = toks'.length := by omega
+    rw [if_pos hklen, if_pos hklen']
+  · have hklen' : ¬ k = toks'.length := by omega
+    rw [if_neg hklen, if_neg hklen']
+    have hlenlt : k < toks.length := by
+      have := consume_fst_le 9 [.docValue] toks 0
+      rw [hc] at this
+      omega
+    obtain ⟨tk, hget⟩ : ∃ tk, toks.get? k = some tk := by
+      refine ⟨toks[k]'hlenlt, ?_⟩
+      simpa [List.get?] using
+        (List.getElem?_eq_some_getElem_iff (xs := toks) (i := k) hlenlt).mpr trivial
+    have hopt : (tapeKinds toks).get? k = (tapeKinds toks').get? k :=
+      congrArg (fun l => l.get? k) hk
+    rw [tapeKinds_get?, tapeKinds_get?, hget] at hopt
+    have hopt' : Option.map (fun tk => tk.kind) (toks'.get? k) = some tk.kind := hopt.symm
+    obtain ⟨tk', hget', hkind⟩ := Option.map_eq_some_iff.mp hopt'
+    simp [hget, hget', hkind]
+
+/-- The reference status is `outOfCapacity` exactly on a token prefix over the
+lexer's budget within the 30-bit representability bound. -/
+theorem refStatus_outOfCapacity_iff (bs : Json.Bytes) (cap : Nat) :
+    refStatus bs cap = .outOfCapacity ↔
+      2 ^ 30 > bs.length ∧ fullRefMaxTokens cap < (refLex bs).length := by
+  unfold refStatus
+  constructor
+  · intro h
+    by_cases h30 : 2 ^ 30 ≤ bs.length
+    · rw [if_pos h30] at h; exact absurd h (by decide)
+    · rw [if_neg h30] at h
+      refine ⟨by omega, ?_⟩
+      by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
+      · exact hcap
+      · rw [if_neg hcap] at h
+        by_cases hlex : Walk.tokenize bs = none
+        · rw [if_pos hlex] at h; exact absurd h (by decide)
+        · rw [if_neg hlex] at h
+          exact absurd h (machineStatus_ne_outOfCapacity (refLex bs))
+  · rintro ⟨h30, hcap⟩
+    rw [if_neg (by omega), if_pos hcap]
+
+/-- Within the 30-bit bound and off the capacity and tokenizer refusals, the
+reference status is the machine's. -/
+theorem refStatus_eq_machineStatus {bs : Json.Bytes} {cap : Nat}
+    (h30 : bs.length < 2 ^ 30)
+    (hcap : ¬ fullRefMaxTokens cap < (refLex bs).length)
+    (hlex : Walk.tokenize bs ≠ none) :
+    refStatus bs cap = machineStatus (refLex bs) := by
+  unfold refStatus
+  rw [if_neg (by omega), if_neg hcap, if_neg hlex]
+
+/-- The reference status is `depthExceeded` exactly on a token prefix within
+the bound and budget whose machine status is a refused push. -/
+theorem refStatus_depthExceeded_iff (bs : Json.Bytes) (cap : Nat) :
+    refStatus bs cap = .depthExceeded ↔
+      2 ^ 30 > bs.length ∧ ¬ fullRefMaxTokens cap < (refLex bs).length ∧
+        Walk.tokenize bs ≠ none ∧ machineStatus (refLex bs) = .depthExceeded := by
+  constructor
+  · intro h
+    unfold refStatus at h
+    by_cases h30 : 2 ^ 30 ≤ bs.length
+    · rw [if_pos h30] at h; exact absurd h (by decide)
+    · rw [if_neg h30] at h
+      by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
+      · rw [if_pos hcap] at h; exact absurd h (by decide)
+      · rw [if_neg hcap] at h
+        by_cases hlex : Walk.tokenize bs = none
+        · rw [if_pos hlex] at h; exact absurd h (by decide)
+        · rw [if_neg hlex] at h
+          exact ⟨by omega, hcap, hlex, h⟩
+  · rintro ⟨h30, hcap, hlex, hms⟩
+    rw [refStatus_eq_machineStatus (by omega) hcap hlex]
+    exact hms
+
 /-- Eight input bytes cannot exceed the eight-frame stack, so the reference
 never reports `depthExceeded`. -/
-theorem refStatus_ne_depthExceeded (bs : Json.Bytes) (cap : Nat) :
+theorem refStatus_ne_depthExceeded_of_short (bs : Json.Bytes) (cap : Nat)
+    (h8 : bs.length ≤ 8) :
     refStatus bs cap ≠ .depthExceeded := by
   intro h
-  unfold refStatus at h
-  by_cases h1 : 8 < bs.length
-  · rw [if_pos h1] at h; exact absurd h (by decide)
-  · rw [if_neg h1] at h
-    by_cases h2 : fullRefMaxTokens cap < (refLex bs).length
-    · rw [if_pos h2] at h; exact absurd h (by decide)
-    · rw [if_neg h2] at h
-      by_cases h3 : Walk.tokenize bs = none
-      · rw [if_pos h3] at h; exact absurd h (by decide)
-      · rw [if_neg h3] at h
-        by_cases h4 : drive 9 [.docValue] (tapeKinds (refLex bs)) = some [.docDone]
-        · rw [if_pos h4] at h; exact absurd h (by decide)
-        · rw [if_neg h4] at h; exact absurd h (by decide)
+  obtain ⟨h30, hcap, hlex, hms⟩ := (refStatus_depthExceeded_iff bs cap).1 h
+  obtain ⟨k, stk, tk, hk, hget, hdrive, hnone, hinf⟩ :=
+    (machineStatus_depthExceeded_iff (refLex bs)).1 hms
+  have hcapLen : 9 ≤ stk.length := stepStk_none_inf_some_length hnone hinf
+  have hbnd := drive_stack_bound 9 [.docValue] stk (tapeKinds ((refLex bs).take k)) hdrive
+  have hlen : (tapeKinds ((refLex bs).take k)).length = ((refLex bs).take k).length := by
+    simp [tapeKinds]
+  have hdepth := depth_le_length (tapeKinds ((refLex bs).take k))
+  have hklen : ((refLex bs).take k).length ≤ k := by
+    rw [List.length_take]; omega
+  have htoklen : (refLex bs).length ≤ bs.length := refLex_length_le bs
+  simp only [List.length_cons, List.length_nil] at hbnd
+  omega
 
 /-- The reference status is the observation's status, and its tokens agree on
-success.
+success, on every tokenized, structurally valid input shorter than the 30-bit
+record bound.
+
+The hypotheses are exactly where the two agree: `hlex` keeps the tokenizer's
+refusal out of the comparison, and `hsp` keeps the machine's `depthExceeded`
+(the first refused push) from being reported by `observe` (which requires a
+whole-tape structural failure) as anything but its own limit. -/
+theorem refStatus_refObservation_general (bs : Json.Bytes) (cap : Nat)
+    (h30 : bs.length < 2 ^ 30) (hlex : Walk.tokenize bs ≠ none)
+    (hsp : StructValid (tapeKinds (refLex bs))) :
+    refStatus bs cap =
+        (observe ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).status ∧
+      (refStatus bs cap = .ok →
+        (observe ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).tokens =
+          refLex bs) := by
+  have hinf : driveInf [.docValue] (tapeKinds (refLex bs)) = some [.docDone] :=
+    (driveInf_accept_iff _).2 hsp
+  have h1 : ¬ (⟨bs.length, 8, fullRefMaxTokens cap⟩ : Limits).maxInput <
+      (⟨bs, refLex bs⟩ : Doc).bytes.length := Nat.lt_irrefl _
+  by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
+  · have href : refStatus bs cap = .outOfCapacity := by
+      unfold refStatus
+      rw [if_neg (by omega), if_pos hcap]
+    refine ⟨?_, ?_⟩
+    · rw [href]
+      rw [observe_eq_outOfCapacity (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
+        (d := ⟨bs, refLex bs⟩) h1 hcap]
+    · intro h
+      rw [href] at h
+      exact absurd h (by decide)
+  · have href : refStatus bs cap = machineStatus (refLex bs) :=
+      refStatus_eq_machineStatus (by omega) hcap hlex
+    cases hms : machineStatus (refLex bs) with
+    | inputTooLong => exact absurd hms (machineStatus_ne_inputTooLong (refLex bs))
+    | outOfCapacity => exact absurd hms (machineStatus_ne_outOfCapacity (refLex bs))
+    | ok =>
+        have hdrive := (machineStatus_ok_iff (refLex bs)).1 hms
+        have hcons := consume_eq_of_drive 9 [.docValue] (refLex bs) 0 hdrive
+        have h3 : (docRun ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
+            (⟨bs, refLex bs⟩ : Doc).toks.length := by
+          simp only [docRun, Doc.toks]
+          rw [hcons]
+          simp
+        have h4 : (docRun ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).2 =
+            [.docDone] := by
+          simp only [docRun]
+          rw [hcons]
+        refine ⟨?_, ?_⟩
+        · rw [href, hms]
+          rw [observe_eq_ok (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
+            (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
+        · intro _ 
+          rw [observe_eq_ok (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
+            (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
+    | invalid =>
+        have hne := (machineStatus_invalid_iff (refLex bs)).1 hms
+        obtain ⟨hdrive_ne, hnoWit⟩ := hne
+        obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] (refLex bs) 0 = (k, stk) :=
+          ⟨_, _, rfl⟩
+        by_cases hk : k = (refLex bs).length
+        · -- every token consumed, on a non-`docDone` stack
+          have hc : consume 9 [.docValue] (refLex bs) 0 = (0 + (refLex bs).length, stk) := by
+            rw [hcons, hk]
+            simp
+          have hdrive := drive_eq_of_consume 9 [.docValue] stk (refLex bs) 0 hc
+          have hstk : ¬ stk = [.docDone] := by
+            intro hs
+            exact hdrive_ne (by rw [hdrive, hs])
+          have h3 : (docRun ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
+              (⟨bs, refLex bs⟩ : Doc).toks.length := by
+            simp only [docRun, Doc.toks]
+            rw [hcons, hk]
+          have h4 : ¬ (docRun ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).2 =
+              [.docDone] := by
+            intro h
+            simp only [docRun] at h
+            rw [hcons] at h
+            exact hstk h
+          refine ⟨?_, ?_⟩
+          · rw [href, hms]
+            rw [observe_eq_invalid_done (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
+              (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
+          · intro h
+            rw [href, hms] at h
+            exact absurd h (by decide)
+        · -- the run stopped at a non-push failure
+          have hklt : k < (refLex bs).length := by
+            have := consume_fst_le 9 [.docValue] (refLex bs) 0
+            rw [hcons] at this
+            omega
+          obtain ⟨tk, hget, hnone⟩ := consume_stop_step_none 9 [.docValue] (refLex bs) 0 (by
+            rw [hcons]; simp only; omega)
+          rw [hcons] at hget hnone
+          simp only [Nat.sub_zero] at hget
+          have hcons0 : consume 9 [.docValue] (refLex bs) 0 = (0 + k, stk) := by
+            rw [hcons]; simp
+          have hprefix : consume 9 [.docValue] ((refLex bs).take k) 0 = (0 + k, stk) :=
+            consume_prefix 9 [.docValue] (refLex bs) 0 k stk hcons0 (by omega)
+          have hdrive : drive 9 [.docValue] (tapeKinds ((refLex bs).take k)) = some stk :=
+            drive_eq_of_consume 9 [.docValue] stk ((refLex bs).take k) 0 (by
+              rw [hprefix]
+              simp [tapeKinds, List.length_take]
+              omega)
+          have hinfSome : (stepStkInf stk tk.kind).isSome :=
+            stepStkInf_some_of_driveInf (refLex bs) k stk tk hget hdrive hnone hinf
+          exact absurd ⟨k, stk, tk, hklt, hget, hdrive, hnone, hinfSome⟩ hnoWit
+    | depthExceeded =>
+        have hwit := (machineStatus_depthExceeded_iff (refLex bs)).1 hms
+        obtain ⟨k, stk, tk, hk, hget, hdrive, hnone, hinfSome⟩ := hwit
+        have hcons := consume_eq_take_of_fail 9 [.docValue] (refLex bs) k stk tk hget hdrive hnone
+        have h3 : ¬ (docRun ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
+            (⟨bs, refLex bs⟩ : Doc).toks.length := by
+          intro h
+          simp only [docRun, Doc.toks] at h
+          rw [hcons] at h
+          simp at h
+          omega
+        refine ⟨?_, ?_⟩
+        · rw [href, hms]
+          rw [observe_eq_depthExceeded (l := ⟨bs.length, 8, fullRefMaxTokens cap⟩)
+            (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 hinf]
+        · intro h
+          rw [href, hms] at h
+          exact absurd h (by decide)
+
+/-- On inputs of at most eight bytes the historical agreement holds at the
+pinned `⟨8, 8, cap - 2⟩` limits.
 
 The hypothesis `hlex` is essential: `observe` is defined on a token prefix, so it
 cannot see bytes the reference tokenizer refuses. On `[1]x` the prefix is the
@@ -241,95 +931,117 @@ theorem refStatus_refObservation (bs : Json.Bytes) (cap : Nat)
         (observe ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).status ∧
       (refStatus bs cap = .ok →
         (observe ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).tokens = refLex bs) := by
-  cases htk : Walk.tokenize bs with
-  | none => exact absurd htk hlex
-  | some toks =>
-    have hlexEq : refLex bs = toks := refLex_eq_of_tokenize htk
-    have h8' : ¬ 8 < bs.length := by omega
-    have hktoks : (tapeKinds toks).length ≤ 8 := by
-      rw [← hlexEq]
-      simpa [tapeKinds] using Nat.le_trans (refLex_length_le bs) h8
-    by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
-    · have href : refStatus bs cap = .outOfCapacity := by
-        unfold refStatus
-        rw [if_neg h8', if_pos hcap]
-      refine ⟨?_, ?_⟩
-      · rw [href]
-        rw [observe_eq_outOfCapacity (l := ⟨8, 8, fullRefMaxTokens cap⟩)
-          (d := ⟨bs, refLex bs⟩) h8' hcap]
-      · intro h
-        rw [href] at h
-        exact absurd h (by decide)
-    · by_cases hdrive : drive 9 [.docValue] (tapeKinds (refLex bs)) = some [.docDone]
-      · have hdrive' : drive 9 [.docValue] (tapeKinds toks) = some [.docDone] := by
-          rw [← hlexEq]; exact hdrive
-        have hcons := consume_eq_of_drive 9 [.docValue] toks 0 hdrive'
+  have h30 : bs.length < 2 ^ 30 := by omega
+  have hlt : ¬ 8 < bs.length := by omega
+  have hobs : observe ⟨bs.length, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩ =
+      observe ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩ := by
+    have hL : ¬ bs.length < bs.length := Nat.lt_irrefl _
+    unfold observe docRun
+    rw [if_neg hL, if_neg hlt]
+  have h1 : ¬ (⟨8, 8, fullRefMaxTokens cap⟩ : Limits).maxInput <
+      (⟨bs, refLex bs⟩ : Doc).bytes.length := by simpa using hlt
+  by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
+  · have href : refStatus bs cap = .outOfCapacity := by
+      unfold refStatus
+      rw [if_neg (by omega), if_pos hcap]
+    refine ⟨?_, ?_⟩
+    · rw [href]
+      rw [observe_eq_outOfCapacity (l := ⟨8, 8, fullRefMaxTokens cap⟩)
+        (d := ⟨bs, refLex bs⟩) h1 hcap]
+    · intro h
+      rw [href] at h
+      exact absurd h (by decide)
+  · have href : refStatus bs cap = machineStatus (refLex bs) :=
+      refStatus_eq_machineStatus (by omega) hcap hlex
+    cases hms : machineStatus (refLex bs) with
+    | inputTooLong => exact absurd hms (machineStatus_ne_inputTooLong (refLex bs))
+    | outOfCapacity => exact absurd hms (machineStatus_ne_outOfCapacity (refLex bs))
+    | ok =>
+        have hdrive := (machineStatus_ok_iff (refLex bs)).1 hms
+        have hcons := consume_eq_of_drive 9 [.docValue] (refLex bs) 0 hdrive
         have h3 : (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
             (⟨bs, refLex bs⟩ : Doc).toks.length := by
-          simp only [docRun, hlexEq, Doc.toks]
+          simp only [docRun, Doc.toks]
           rw [hcons]
           simp
         have h4 : (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).2 = [.docDone] := by
-          simp only [docRun, hlexEq]
+          simp only [docRun]
           rw [hcons]
-        have href : refStatus bs cap = .ok := by
-          unfold refStatus
-          rw [if_neg h8', if_neg hcap, if_neg hlex, if_pos hdrive]
         refine ⟨?_, ?_⟩
-        · rw [href]
+        · rw [href, hms]
           rw [observe_eq_ok (l := ⟨8, 8, fullRefMaxTokens cap⟩)
-            (d := ⟨bs, refLex bs⟩) h8' hcap h3 h4]
+            (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
         · intro _
           rw [observe_eq_ok (l := ⟨8, 8, fullRefMaxTokens cap⟩)
-            (d := ⟨bs, refLex bs⟩) h8' hcap h3 h4]
-      · have href : refStatus bs cap = .invalid := by
-          unfold refStatus
-          rw [if_neg h8', if_neg hcap, if_neg hlex, if_neg hdrive]
-        by_cases hdone : (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
-            (⟨bs, refLex bs⟩ : Doc).toks.length
-        · by_cases h4 : (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).2 = [.docDone]
-          · exfalso
-            have hcons : consume 9 [.docValue] toks 0 = (0 + toks.length, [.docDone]) := by
-              have h1 : (consume 9 [.docValue] toks 0).1 = toks.length := by
-                simpa [docRun, hlexEq] using hdone
-              have h2 : (consume 9 [.docValue] toks 0).2 = [.docDone] := by
-                simpa [docRun, hlexEq] using h4
-              exact Prod.ext (by rw [h1]; simp) h2
-            have hcontra : drive 9 [.docValue] (tapeKinds toks) = some [.docDone] :=
-              drive_eq_of_consume 9 [.docValue] [.docDone] toks 0 hcons
-            exact hdrive (by rw [hlexEq]; exact hcontra)
-          · refine ⟨?_, ?_⟩
-            · rw [href]
-              rw [observe_eq_invalid_done (l := ⟨8, 8, fullRefMaxTokens cap⟩)
-                (d := ⟨bs, refLex bs⟩) h8' hcap hdone h4]
-            · intro h
-              rw [href] at h
-              exact absurd h (by decide)
-        · have hnone : drive 9 [.docValue] (tapeKinds toks) = none := by
-            apply drive_none_of_consume_lt 9 [.docValue] toks 0
-            have h1 : (consume 9 [.docValue] toks 0).1 ≠ toks.length := by
-              simpa [docRun, hlexEq] using hdone
-            have h2 := consume_fst_le 9 [.docValue] toks 0
-            omega
-          have hshort : ¬ (driveInf [.docValue] (tapeKinds (refLex bs)) = some [.docDone]) := by
-            rw [hlexEq]
-            intro hinf
-            have hmax : runMaxInf [.docValue] (tapeKinds toks) ≤ 9 := by
-              have hb := runMaxInf_bound 1 0 [.docValue] (tapeKinds toks) (by simp)
-              have hd : depthAux 0 0 (tapeKinds toks) ≤ (tapeKinds toks).length := by
-                simpa [depth] using depth_le_length (tapeKinds toks)
-              omega
-            have hcontra := inf_to_drive 9 [.docValue] (tapeKinds toks) hmax hinf
-            rw [hnone] at hcontra
-            exact absurd hcontra (by simp)
+            (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
+    | invalid =>
+        have hne := (machineStatus_invalid_iff (refLex bs)).1 hms
+        obtain ⟨hdrive_ne, hnoWit⟩ := hne
+        obtain ⟨k, stk, hcons⟩ : ∃ k stk, consume 9 [.docValue] (refLex bs) 0 = (k, stk) :=
+          ⟨_, _, rfl⟩
+        by_cases hk : k = (refLex bs).length
+        · have hc : consume 9 [.docValue] (refLex bs) 0 = (0 + (refLex bs).length, stk) := by
+            rw [hcons, hk]
+            simp
+          have hdrive := drive_eq_of_consume 9 [.docValue] stk (refLex bs) 0 hc
+          have hstk : ¬ stk = [.docDone] := by
+            intro hs
+            exact hdrive_ne (by rw [hdrive, hs])
+          have h3 : (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
+              (⟨bs, refLex bs⟩ : Doc).toks.length := by
+            simp only [docRun, Doc.toks]
+            rw [hcons, hk]
+          have h4 : ¬ (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).2 = [.docDone] := by
+            intro h
+            simp only [docRun] at h
+            rw [hcons] at h
+            exact hstk h
           refine ⟨?_, ?_⟩
-          · rw [href]
-            rw [observe_eq_invalid_short (l := ⟨8, 8, fullRefMaxTokens cap⟩)
-              (d := ⟨bs, refLex bs⟩) h8' hcap hdone hshort]
+          · rw [href, hms]
+            rw [observe_eq_invalid_done (l := ⟨8, 8, fullRefMaxTokens cap⟩)
+              (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h4]
           · intro h
-            rw [href] at h
+            rw [href, hms] at h
             exact absurd h (by decide)
-
+        · have hklt : k < (refLex bs).length := by
+            have := consume_fst_le 9 [.docValue] (refLex bs) 0
+            rw [hcons] at this
+            omega
+          obtain ⟨tk, hget, hnone⟩ := consume_stop_step_none 9 [.docValue] (refLex bs) 0 (by
+            rw [hcons]; simp only; omega)
+          rw [hcons] at hget hnone
+          simp only [Nat.sub_zero] at hget
+          have hcons0 : consume 9 [.docValue] (refLex bs) 0 = (0 + k, stk) := by
+            rw [hcons]; simp
+          have hprefix : consume 9 [.docValue] ((refLex bs).take k) 0 = (0 + k, stk) :=
+            consume_prefix 9 [.docValue] (refLex bs) 0 k stk hcons0 (by omega)
+          have hdrive : drive 9 [.docValue] (tapeKinds ((refLex bs).take k)) = some stk :=
+            drive_eq_of_consume 9 [.docValue] stk ((refLex bs).take k) 0 (by
+              rw [hprefix]
+              simp [tapeKinds, List.length_take]
+              omega)
+          have h5 : ¬ driveInf [.docValue] (tapeKinds (refLex bs)) = some [.docDone] := by
+            intro hinfAcc
+            have hinfSome := stepStkInf_some_of_driveInf (refLex bs) k stk tk hget hdrive hnone
+              hinfAcc
+            exact hnoWit ⟨k, stk, tk, hklt, hget, hdrive, hnone, hinfSome⟩
+          have h3 : ¬ (docRun ⟨8, 8, fullRefMaxTokens cap⟩ ⟨bs, refLex bs⟩).1 =
+              (⟨bs, refLex bs⟩ : Doc).toks.length := by
+            intro h
+            simp only [docRun, Doc.toks] at h
+            rw [hcons] at h
+            simp at h
+            omega
+          refine ⟨?_, ?_⟩
+          · rw [href, hms]
+            rw [observe_eq_invalid_short (l := ⟨8, 8, fullRefMaxTokens cap⟩)
+              (d := ⟨bs, refLex bs⟩) h1 (by simpa using hcap) h3 h5]
+          · intro h
+            rw [href, hms] at h
+            exact absurd h (by decide)
+    | depthExceeded =>
+        have hdepth : refStatus bs cap = .depthExceeded := by rw [href, hms]
+        exact absurd hdepth (refStatus_ne_depthExceeded_of_short bs cap h8)
 /-! ## Tape records and the record-word range -/
 
 /-- The record words of a token list, at `base + 8 * k` in block `tb`. -/
@@ -357,7 +1069,7 @@ before `n`. -/
 def scanTokenPre (args : List Val) (m : Mem) : Prop :=
   ∃ (b : Block) (o : Offset) (i n : Nat) (bs : Json.Bytes),
     args = [.ptr b o, .int (i : Int), .int (n : Int)] ∧
-      i ≤ n ∧ n = bs.length ∧ n ≤ 8 ∧
+      i ≤ n ∧ n = bs.length ∧ n < 2 ^ 30 ∧
       (Assertion.bytes b o bs).holds m
 
 /-- The packed recogniser word: `stop * 16 + kindTag`, or `0` at no token. -/
@@ -1105,9 +1817,9 @@ theorem scanTokenAux_scanString_generic : SatisfiesTotal scanStringFunc scanGene
 
 theorem scanTokenAux_rfcNumber_generic : SatisfiesTotal rfcNumberFunc rfcNumberGenericContract := by
   intro args m hpre
-  obtain ⟨bs, b, o, i, n, hargs, hlen, hi, hn64, hn8, hbytes, hstart⟩ := hpre
+  obtain ⟨bs, b, o, i, n, hargs, hlen, hi, hn30, hbytes, hstart⟩ := hpre
   obtain ⟨v, m', hhalt, hpost⟩ :=
-    rfcNumber_totalCorrect bs args m ⟨b, o, i, n, hargs, hlen, hi, hn64, hn8, hbytes, hstart⟩
+    rfcNumber_totalCorrect bs args m ⟨b, o, i, n, hargs, hlen, hi, hn30, hbytes, hstart⟩
   exact ⟨v, m', hhalt, bs, b, o, i, n, hargs, hpost, hbytes⟩
 
 theorem scanTokenAux_string_extern {env : Env} {m : Mem} {vs : List Val}
@@ -1668,7 +2380,7 @@ theorem scanTokenAux_bytes_get? {m : Mem} {b : Block} {o : Offset} {bs : Json.By
   exact hb
 
 theorem scanTokenAux_eval_byte_of_get {b o i n : Nat} {bs : Json.Bytes} {m : Mem} {c : UInt8}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m) (hget : bs.get? i = some c) :
     evalExpr (scanTokenAux_env0 b o i n) m
       (u8AtIndex (.var "p" (.ptr .u8)) (.var "i" .u64)) = .ok (.int (c.toNat : Int)) := by
@@ -1978,7 +2690,7 @@ theorem scanTokenAux_word_colon {bs : Json.Bytes} {i : Nat}
 /-! ### The structural byte arms -/
 
 theorem scanTokenAux_arm_openBracket {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x5B) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2014,7 +2726,7 @@ theorem scanTokenAux_arm_openBracket {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
     (Steps.sound (Steps.refl _) (HaltsTo.step hstep (scanTokenAux_assign_halts _ _ _ _ hval)))
 
 theorem scanTokenAux_arm_closeBracket {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x5D) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2059,7 +2771,7 @@ theorem scanTokenAux_arm_closeBracket {b o i n : Nat} {bs : Json.Bytes} {m : Mem
       (HaltsTo.step hstep (scanTokenAux_assign_halts _ _ _ _ hval)))
 
 theorem scanTokenAux_arm_openBrace {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x7B) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2108,7 +2820,7 @@ theorem scanTokenAux_arm_openBrace {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
       (HaltsTo.step hstep (scanTokenAux_assign_halts _ _ _ _ hval)))
 
 theorem scanTokenAux_arm_closeBrace {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x7D) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2161,7 +2873,7 @@ theorem scanTokenAux_arm_closeBrace {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
       (HaltsTo.step hstep (scanTokenAux_assign_halts _ _ _ _ hval)))
 
 theorem scanTokenAux_arm_comma {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x2C) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2218,7 +2930,7 @@ theorem scanTokenAux_arm_comma {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
       (HaltsTo.step hstep (scanTokenAux_assign_halts _ _ _ _ hval)))
 
 theorem scanTokenAux_arm_colon {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x3A) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2299,7 +3011,7 @@ theorem scanTokenAux_word_false {bs : Json.Bytes} {i e : Nat}
   simp [scanTokenWord, h, kindTag]
 
 theorem scanTokenAux_arm_quote {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some 0x22) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
@@ -2418,7 +3130,7 @@ theorem scanTokenAux_arm_quote {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
         (by simp [Env.update]))))))
 
 theorem scanTokenAux_arm_number {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     {c : UInt8} (hget : bs.get? i = some c)
     (hd : isDigitByte c = true ∨ c = 0x2D) :
@@ -2548,7 +3260,7 @@ theorem scanTokenAux_arm_number {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
   have hargs := scanTokenAux_eval_args (m := m) (scanTokenAux_env0_p b o i n) (scanTokenAux_env0_i b o i n)
     (scanTokenAux_env0_n b o i n)
   have hpre : rfcNumberGenericPre [.ptr b o, .int (i : Int), .int (n : Int)] m := by
-    refine ⟨bs, b, o, i, n, rfl, hlen.symm, hi, by omega, h8, hbytes, ?_⟩
+    refine ⟨bs, b, o, i, n, rfl, hlen.symm, hi, by omega, hbytes, ?_⟩
     rcases hd with hd | hm
     · exact Or.inr ⟨c, hget, of_decide_eq_true hd⟩
     · exact Or.inl (by rw [← hm]; exact hget)
@@ -2619,7 +3331,7 @@ theorem scanTokenAux_arm_number {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
       have hw := scanTokenAux_word_some htok
       rw [hstop, hkind] at hw
       simpa [kindTag] using hw
-    have hjle : j ≤ 8 := by
+    have hjle : j < 2 ^ 30 := by
       have hle := (tokenAt_stop_bounds htok).2
       rw [hstop] at hle
       omega
@@ -2778,7 +3490,7 @@ theorem scanTokenAux_val_mul_zero (y : Int) :
 /-- The cursor byte load, stated over the environment after `r` has been set. -/
 theorem scanTokenAux_eval_byte_of_get_update {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
     {c : UInt8} (j : Nat)
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m) (hget : bs.get? i = some c) :
     evalExpr ((scanTokenAux_env0 b o i n).update "r" (.int (j : Int))) m
       (u8AtIndex (.var "p" (.ptr .u8)) (.var "i" .u64)) = .ok (.int (c.toNat : Int)) := by
@@ -2792,7 +3504,7 @@ theorem scanTokenAux_eval_byte_of_get_update {b o i n : Nat} {bs : Json.Bytes} {
 /-- The literal branch's own test `i < n && (p[i] == 'n' || p[i] == 't' || p[i] == 'f')`
 holds exactly when the cursor's byte is one of the three keyword starts. -/
 theorem scanTokenAux_literalCond {b o i n : Nat} {bs : Json.Bytes} {m : Mem} {c : UInt8}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some c)
     (hlit : c.toNat = 110 ∨ c.toNat = 116 ∨ c.toNat = 102) :
@@ -2983,7 +3695,7 @@ theorem scanTokenAux_literal_zero_halts {b o i n : Nat} {bs : Json.Bytes} {m : M
 kind-tag branch and returns the packed word. -/
 theorem scanTokenAux_literal_hit {b o i n : Nat} {bs : Json.Bytes} {m : Mem} {c : UInt8}
     {e : Nat} {lit : Json.Bytes}
-    (hi : i < bs.length) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < bs.length) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hget : bs.get? i = some c)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hscalar : AllScalar lit)
@@ -3176,7 +3888,7 @@ theorem scanTokenAux_word_zero_of_literal {m : Mem} {b : Block} {o : Offset}
 /-- The literal arm of the recogniser: a keyword start reaches the literal helper
 and the packed word comes back through the shifted tag. -/
 theorem scanTokenAux_arm_literal {b o i n : Nat} {bs : Json.Bytes} {m : Mem} {c : UInt8}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some c)
     (hlit : c.toNat = 110 ∨ c.toNat = 116 ∨ c.toNat = 102) :
@@ -3395,7 +4107,7 @@ theorem scanTokenAux_arm_literal {b o i n : Nat} {bs : Json.Bytes} {m : Mem} {c 
 
 /-- A cursor with no byte left starts no token: every branch is refused. -/
 theorem scanTokenAux_arm_none_ge {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hin : ¬ i < n) (hinle : i ≤ n) (h8 : n ≤ 8) (hlen : n = bs.length)
+    (hin : ¬ i < n) (hinle : i ≤ n) (h8 : n < 2 ^ 30) (hlen : n = bs.length)
     (hget : bs.get? i = none) :
     HaltsTo ⟨scanTokenAux_env0 b o i n, m, scanTokenAux_ites, .seq scanTokenAux_retStmt .stop⟩
       (.ret (.int (scanTokenWord bs i : Int)) m) := by
@@ -3440,7 +4152,7 @@ theorem scanTokenAux_arm_none_ge {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
 
 /-- A cursor on a byte that starts no token returns zero and changes nothing. -/
 theorem scanTokenAux_arm_none {b o i n : Nat} {bs : Json.Bytes} {m : Mem} {c : UInt8}
-    (hi : i < n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m)
     (hget : bs.get? i = some c)
     (h91 : c.toNat ≠ 91) (h93 : c.toNat ≠ 93) (h123 : c.toNat ≠ 123)
@@ -3627,7 +4339,7 @@ noncomputable def scanTokenKernel : VerifiedKernel :=
 
 /-- A `scan_token` kernel call is legal under the contract's precondition. -/
 theorem scanTokenKernel_pre {b o i n : Nat} {bs : Json.Bytes} {m : Mem}
-    (hi : i ≤ n) (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hi : i ≤ n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes b o bs).holds m) :
     scanTokenKernel.kernel.pre [.ptr b o, .int (i : Int), .int (n : Int)] m = true := by
   classical
@@ -3803,13 +4515,13 @@ theorem grammarStepKernel_exec (st tag : Nat) (m : Mem) :
 
 /-! ## `json_lex` -/
 
-/-- The lexer's precondition: readable `n ≤ 8` bytes, an eight-aligned tape,
+/-- The lexer's precondition: readable `n < 2^30` bytes, an eight-aligned tape,
 every word below `cap` writable, and the input outside the record window
 `[to' + 16, to' + 8 * cap)` the lexer writes. -/
 def jsonLexPre (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat) (bs : Json.Bytes),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
-      n = bs.length ∧ n ≤ 8 ∧ n < 2 ^ 30 ∧ cap < 2 ^ 64 ∧ to' % 8 = 0 ∧
+      n = bs.length ∧ n < 2 ^ 30 ∧ cap < 2 ^ 64 ∧ to' % 8 = 0 ∧
       (Assertion.bytes db do' bs).holds m ∧
       jsonTapeRecordsPre m tb to' cap ∧
       (db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16)
@@ -3820,8 +4532,7 @@ def jsonLexPost (args : List Val) (m : Mem) (v : Val) (m' : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat) (bs : Json.Bytes),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
       n = bs.length ∧ (Assertion.bytes db do' bs).holds m ∧
-      v = .int (Json.Abi.statusCode (refLexStatus bs cap) * 16 +
-        refLexCount bs cap : Int) ∧
+      v = .int (lexCode (refLexStatus bs cap) (refLexCount bs cap) : Int) ∧
       tapeRecords m' tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) ∧
       jsonFrame m m' tb (to' + 16) (8 * refLexCount bs cap)
 
@@ -3831,7 +4542,7 @@ def jsonLexContract : Contract where
 
 /-- `uint64_t json_lex(const uint8_t *data, uint64_t n, uint64_t *tape,
 uint64_t cap)`: whitespace, one token per step, a record word per token, and
-`status * 16 + count` returned. -/
+`count * 16 + statusCode` returned. -/
 noncomputable def jsonLexFunc : Func where
   name := "json_lex"
   params := [{ name := "data", ty := .ptr .u8 }, { name := "n", ty := .u64 },
@@ -3862,9 +4573,11 @@ noncomputable def jsonLexFunc : Func where
           (List.foldr Stmt.seq .skip
             [ .extern scanTokenKernel [data, i, n] (some "r"),
               .ite (.cmp .eq r zero)
-                (.ret (some (.arith .add (.const (.int 16) .u64) k .u64))) .skip,
+                (.ret (some (.arith .add
+                  (.arith .mul k sixteen .u64) (.const (.int 1) .u64) .u64))) .skip,
               .ite (.cmp .ge (.arith .add k two .u64) cap)
-                (.ret (some (.arith .add (.const (.int 64) .u64) k .u64))) .skip,
+                (.ret (some (.arith .add
+                  (.arith .mul k sixteen .u64) (.const (.int 4) .u64) .u64))) .skip,
               .assign (.index tape (.arith .add two k .u64) .u64)
                 (.arith .add (.arith .add
                     (.arith .mod r sixteen .u64)
@@ -3874,7 +4587,7 @@ noncomputable def jsonLexFunc : Func where
               .assign (.local "k") (.arith .add k one .u64),
               .assign (.local "i") (.arith .div r sixteen .u64) ])
           .skip)
-    List.foldr Stmt.seq (.ret (some k))
+    List.foldr Stmt.seq (.ret (some (.arith .mul k sixteen .u64)))
       [ .assign (.local "i") zero,
         .assign (.local "k") zero,
         .assign (.local "r") zero,
@@ -3892,7 +4605,8 @@ noncomputable def jsonLexAux_lexEnv (db tb : Block) (do' to' : Offset) (i n cap 
 
 def jsonLexAux_outerCond : Expr := .cmp .lt (.var "i" .u64) (.var "n" .u64)
 
-def jsonLexAux_lexK : Cont := .seq (.ret (some (.var "k" .u64))) .stop
+def jsonLexAux_lexK : Cont :=
+  .seq (.ret (some (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64))) .stop
 
 /-! Environment lookups and updates -/
 
@@ -4184,7 +4898,7 @@ theorem jsonLexAux_load_of_get? {bs : Json.Bytes} {db : Block} {do' : Offset} {m
 theorem jsonLexAux_ws_body_steps
     (db tb : Block) (do' to' : Offset) (n cap k r : Nat) (m : Mem) (bs : Json.Bytes)
     (rest : Stmt) (K : Cont)
-    (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes db do' bs).holds m) :
     ∀ w i, skipWs bs i - i ≤ w → i ≤ n → i < skipWs bs i →
       Steps ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m, parserWsBody,
@@ -4294,7 +5008,7 @@ theorem jsonLexAux_ws_body_steps
 theorem jsonLexAux_ws_steps
     (db tb : Block) (do' to' : Offset) (n cap k r : Nat) (m : Mem) (bs : Json.Bytes)
     (rest : Stmt) (K : Cont) (i : Nat)
-    (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes db do' bs).holds m) (hi : i ≤ n) :
     Steps ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m, .while parserWsCond parserWsBody,
         .seq rest K⟩
@@ -4665,10 +5379,14 @@ def jsonLexAux_capCond : Expr :=
   .cmp .ge (.arith .add (.var "k" .u64) (.const (.int 2) .u64) .u64) (.var "cap" .u64)
 
 def jsonLexAux_zeroBranch : Stmt :=
-  .ret (some (.arith .add (.const (.int 16) .u64) (.var "k" .u64) .u64))
+  .ret (some (.arith .add
+    (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)
+    (.const (.int 1) .u64) .u64))
 
 def jsonLexAux_capBranch : Stmt :=
-  .ret (some (.arith .add (.const (.int 64) .u64) (.var "k" .u64) .u64))
+  .ret (some (.arith .add
+    (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)
+    (.const (.int 4) .u64) .u64))
 
 def jsonLexAux_zeroTest : Stmt := .ite jsonLexAux_zeroCond jsonLexAux_zeroBranch .skip
 
@@ -4778,6 +5496,20 @@ private theorem jsonLexAux_eval_u64_div (env : Env) (m : Mem) (a b : Expr) (x y 
   rw [hx, hy]
   simp [hval]
 
+/-- The lexer's packed return value `k * 16 + c`. -/
+private theorem jsonLexAux_eval_k16_add (env : Env) (m : Mem) (k c : Nat)
+    (hk : evalExpr env m (.var "k" .u64) = .ok (.int (k : Int)))
+    (hk16 : k * 16 < 2 ^ 64) (hs : k * 16 + c < 2 ^ 64) (hc : c < 16) :
+    evalExpr env m
+        (.arith .add
+          (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)
+          (.const (.int c) .u64) .u64) =
+      .ok (.int ((k * 16 + c : Nat) : Int)) := by
+  have hmul := jsonLexAux_eval_u64_mul env m (.var "k" .u64) (.const (.int 16) .u64) k 16
+    hk (by simp [evalExpr]) (by omega) (by decide) hk16
+  exact jsonLexAux_eval_u64_add env m _ _ (k * 16) c hmul (by simp [evalExpr])
+    (by omega) (by omega) hs
+
 /-! ### Condition evaluation -/
 
 theorem jsonLexAux_zero_cond {env : Env} {m : Mem} {rd : Nat}
@@ -4849,7 +5581,7 @@ private theorem jsonLexAux_record_word_eval {env : Env} {m : Mem} {rd i : Nat}
     {tk : Json.Token}
     (hi : env "i" = some (.int (i : Int))) (hr : env "r" = some (.int (rd : Int)))
     (hmod : rd % 16 = kindTag tk.kind) (hdiv : rd / 16 = tk.stop)
-    (hrd64 : rd < 2 ^ 64) (hi8 : i ≤ 8) (hstop8 : tk.stop ≤ 8)
+    (hrd64 : rd < 2 ^ 64) (hi8 : i < 2 ^ 30) (hstop8 : tk.stop < 2 ^ 30)
     (hid : i = tk.start) :
     evalExpr env m jsonLexAux_recordWord =
       .ok (.int (encodeRecord tk.kind tk.start tk.stop : Int)) := by
@@ -4907,7 +5639,7 @@ private theorem jsonLexAux_record_word_eval {env : Env} {m : Mem} {rd i : Nat}
 theorem jsonLexAux_scanCall_steps {db tb : Block} {do' to' : Offset} {j n cap k r : Nat}
     {m : Mem} {bs : Json.Bytes} (K : Cont)
     (hbytes : (Assertion.bytes db do' bs).holds m)
-    (hj : j ≤ n) (hlen : n = bs.length) (h8 : n ≤ 8) :
+    (hj : j ≤ n) (hlen : n = bs.length) (h8 : n < 2 ^ 30) :
     Steps ⟨jsonLexAux_lexEnv db tb do' to' j n cap k r, m,
         jsonLexAux_scanCall, .seq jsonLexAux_afterScan K⟩
       ⟨jsonLexAux_lexEnv db tb do' to' j n cap k (scanTokenWord bs j), m,
@@ -5053,18 +5785,21 @@ theorem jsonLexAux_ret_halt {env : Env} {m : Mem} {e : Expr} {v : Val} {K : Cont
 
 theorem jsonLexAux_exit_k {db tb : Block} {do' to' : Offset} {i n cap k r : Nat} {m : Mem}
     (hcondF : evalCond (jsonLexAux_lexEnv db tb do' to' i n cap k r) m
-      jsonLexAux_outerCond = .ok false) :
+      jsonLexAux_outerCond = .ok false) (hk16 : k * 16 < 2 ^ 64) :
     HaltsTo ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m, .skip, jsonLexAux_loopK⟩
-      (.ret (.int (k : Int)) m) := by
-  have he : evalExpr (jsonLexAux_lexEnv db tb do' to' i n cap k r) m (.var "k" .u64) =
-      .ok (.int (k : Int)) := by
-    simp [evalExpr, jsonLexAux_lexEnv_k]
+      (.ret (.int ((k * 16 : Nat) : Int)) m) := by
+  have he : evalExpr (jsonLexAux_lexEnv db tb do' to' i n cap k r) m
+      (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64) =
+      .ok (.int ((k * 16 : Nat) : Int)) :=
+    jsonLexAux_eval_u64_mul _ m _ _ k 16 (by simp [evalExpr, jsonLexAux_lexEnv_k])
+      (by simp [evalExpr]) (by omega) (by decide) hk16
   have hret : Step ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
-      .ret (some (.var "k" .u64)), .stop⟩ (.ret (.int (k : Int)) m) :=
+      .ret (some (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)), .stop⟩
+      (.ret (.int ((k * 16 : Nat) : Int)) m) :=
     Step.retSomeResume he (ResumeRet.stop _ _ _)
   have hres : Resume (jsonLexAux_lexEnv db tb do' to' i n cap k r) m jsonLexAux_loopK
       (.step ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
-        .ret (some (.var "k" .u64)), .stop⟩) :=
+        .ret (some (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)), .stop⟩) :=
     Resume.loopFalse hcondF (Resume.seq _ _ _ _)
   exact HaltsTo.step (Step.skip hres) (HaltsTo.ret hret)
 
@@ -5097,7 +5832,7 @@ theorem jsonLexAux_post_ok {db tb : Block} {do' to' n cap k : Nat} {m0 m : Mem}
     (hframe : jsonFrame m0 m tb (to' + 16) (8 * k))
     (htok : Walk.tokenize bs ≠ none) :
     jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0
-      (.int (k : Int)) m := by
+      (.int ((k * 16 : Nat) : Int)) m := by
   have hlenRef : (refLex bs).length = k := by
     rw [hlexEq, List.length_take]
     exact Nat.min_eq_left hk_len
@@ -5106,7 +5841,7 @@ theorem jsonLexAux_post_ok {db tb : Block} {do' to' n cap k : Nat} {m0 m : Mem}
   have hcount : refLexCount bs cap = k := jsonLexAux_refLexCount_eq hlenRef hk_cap
   refine ⟨db, tb, do', to', n, cap, bs, rfl, hlen, hbytes, ?_, ?_, ?_⟩
   · rw [hstatus, hcount]
-    simp [Json.Abi.statusCode]
+    simp [lexCode, Json.Abi.statusCode]
   · rw [hcount]
     exact htape
   · rw [hcount]
@@ -5122,7 +5857,7 @@ theorem jsonLexAux_post_invalid {db tb : Block} {do' to' n cap k : Nat} {m0 m : 
     (hframe : jsonFrame m0 m tb (to' + 16) (8 * k))
     (htok : Walk.tokenize bs = none) :
     jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0
-      (.int ((16 + k : Nat) : Int)) m := by
+      (.int ((k * 16 + 1 : Nat) : Int)) m := by
   have hlenRef : (refLex bs).length = k := by
     rw [hlexEq, List.length_take]
     exact Nat.min_eq_left hk_len
@@ -5131,7 +5866,7 @@ theorem jsonLexAux_post_invalid {db tb : Block} {do' to' n cap k : Nat} {m0 m : 
   have hcount : refLexCount bs cap = k := jsonLexAux_refLexCount_eq hlenRef hk_cap
   refine ⟨db, tb, do', to', n, cap, bs, rfl, hlen, hbytes, ?_, ?_, ?_⟩
   · rw [hstatus, hcount]
-    simp [Json.Abi.statusCode]
+    simp [lexCode, Json.Abi.statusCode]
   · rw [hcount]
     exact htape
   · rw [hcount]
@@ -5145,7 +5880,7 @@ theorem jsonLexAux_post_cap {db tb : Block} {do' to' n cap k : Nat} {m0 m : Mem}
     (htape : tapeRecords m tb (to' + 16) ((refLex bs).take k))
     (hframe : jsonFrame m0 m tb (to' + 16) (8 * k)) :
     jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0
-      (.int ((64 + k : Nat) : Int)) m := by
+      (.int ((k * 16 + 4 : Nat) : Int)) m := by
   have hstatus : refLexStatus bs cap = .outOfCapacity := jsonLexAux_refLexStatus_cap hlt
   have hcount : refLexCount bs cap = k := by
     unfold refLexCount
@@ -5153,7 +5888,7 @@ theorem jsonLexAux_post_cap {db tb : Block} {do' to' n cap k : Nat} {m0 m : Mem}
     exact Nat.min_eq_right (Nat.le_of_lt hlt)
   refine ⟨db, tb, do', to', n, cap, bs, rfl, hlen, hbytes, ?_, ?_, ?_⟩
   · rw [hstatus, hcount]
-    simp [Json.Abi.statusCode]
+    simp [lexCode, Json.Abi.statusCode]
   · rw [hcount]
     exact htape
   · rw [hcount]
@@ -5173,7 +5908,7 @@ noncomputable def jsonLexAux_zeroRest : Stmt := .seq jsonLexAux_capTest jsonLexA
 
 theorem jsonLexAux_pass_scan {db tb : Block} {do' to' : Offset} {n cap i k r : Nat}
     {m : Mem} {bs : Json.Bytes}
-    (hlen : n = bs.length) (h8 : n ≤ 8)
+    (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Assertion.bytes db do' bs).holds m)
     (hi : i ≤ n) (hj : skipWs bs i < n) :
     Steps ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
@@ -5216,7 +5951,7 @@ theorem jsonLexAux_pass_scan {db tb : Block} {do' to' : Offset} {n cap i k r : N
 
 theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
     (bs : Json.Bytes)
-    (hlen : n = bs.length) (h8 : n ≤ 8) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
     (hal : to' % 8 = 0)
     (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
     ∀ (fuel' i k r : Nat) (m : Mem),
@@ -5242,26 +5977,29 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
   · have hjlen : skipWs bs i < bs.length := by rw [← hlen]; exact hj
     have hscan := jsonLexAux_pass_scan (db := db) (tb := tb) (do' := do') (to' := to')
       (n := n) (cap := cap) (i := i) (k := k) (r := r) (m := m) (bs := bs)
-      hlen h8 hbytes (by omega) hj
+      hlen h30 hbytes (by omega) hj
     by_cases hword0 : scanTokenWord bs (skipWs bs i) = 0
     · -- no token at the cursor: the invalid return
       have hcondZ : evalCond (jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
           (scanTokenWord bs (skipWs bs i))) m jsonLexAux_zeroCond = .ok true := by
         rw [jsonLexAux_zero_cond (rd := scanTokenWord bs (skipWs bs i)) (jsonLexAux_lexEnv_r ..)]
         simp [hword0]
+      have hk16 : k * 16 < 2 ^ 64 := by omega
       have heval16 : evalExpr (jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
           (scanTokenWord bs (skipWs bs i))) m
-          (.arith .add (.const (.int 16) .u64) (.var "k" .u64) .u64) =
-          .ok (.int ((16 + k : Nat) : Int)) :=
-        jsonLexAux_eval_u64_add _ m _ _ 16 k (by simp [evalExpr])
-          (by simp [evalExpr, jsonLexAux_lexEnv_k]) (by decide) hk64 (by omega)
+          (.arith .add
+            (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)
+            (.const (.int 1) .u64) .u64) =
+          .ok (.int ((k * 16 + 1 : Nat) : Int)) :=
+        jsonLexAux_eval_k16_add _ m k 1 (by simp [evalExpr, jsonLexAux_lexEnv_k]) hk16 (by omega)
+          (by decide)
       have hK : finishRet (jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
           (scanTokenWord bs (skipWs bs i))) m (.seq jsonLexAux_zeroRest jsonLexAux_loopK)
-          (.int ((16 + k : Nat) : Int)) = .ret (.int ((16 + k : Nat) : Int)) m := by
+          (.int ((k * 16 + 1 : Nat) : Int)) = .ret (.int ((k * 16 + 1 : Nat) : Int)) m := by
         simp [finishRet, jsonLexAux_loopK, jsonLexAux_lexK]
       have hhalt : HaltsTo ⟨jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
             (scanTokenWord bs (skipWs bs i)), m, jsonLexAux_afterScan, jsonLexAux_loopK⟩
-          (.ret (.int ((16 + k : Nat) : Int)) m) :=
+          (.ret (.int ((k * 16 + 1 : Nat) : Int)) m) :=
         HaltsTo.step Step.seq
           (HaltsTo.step (Step.iteTrue hcondZ)
             (jsonLexAux_ret_halt heval16 hK))
@@ -5310,10 +6048,10 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
           simpa [Mem.writable, hblk] using this
         have hspec := tokenAt_spec (by rw [← hlen]; exact h30) htkSome
         have htkStart : tk.start = skipWs bs i := hspec.1
-        have hstop8 : tk.stop ≤ 8 := by
+        have hstop8 : tk.stop < 2 ^ 30 := by
           have := hspec.2.2.1
           omega
-        have hi8j : skipWs bs i ≤ 8 := by omega
+        have hi8j : skipWs bs i < 2 ^ 30 := by omega
         have hrd64 : scanTokenWord bs (skipWs bs i) < 2 ^ 64 := by
           rw [jsonLexAux_scanTokenWord_some htkSome]
           have := kindTag_lt tk.kind
@@ -5497,8 +6235,8 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
               (r := scanTokenWord bs (skipWs bs i)) (m := m') hcont hi64' hn64
           have hhalt : HaltsTo ⟨jsonLexAux_lexEnv db tb do' to' tk.stop n cap (k + 1)
                 (scanTokenWord bs (skipWs bs i)), m', .skip, jsonLexAux_loopK⟩
-              (.ret (.int ((k + 1 : Nat) : Int)) m') :=
-            jsonLexAux_exit_k hcondF'
+              (.ret (.int (((k + 1) * 16 : Nat) : Int)) m') :=
+            jsonLexAux_exit_k hcondF' (by omega)
           have hstopEq : tk.stop = bs.length := by omega
           have hskipGe : bs.length ≤ skipWs bs tk.stop := by
             have h := skipWs_ge bs tk.stop
@@ -5533,20 +6271,23 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
             (scanTokenWord bs (skipWs bs i))) m jsonLexAux_capCond = .ok true :=
           jsonLexAux_cap_cond_true (jsonLexAux_lexEnv_k ..) (jsonLexAux_lexEnv_cap ..)
             (by omega) hcap64 hcapGe
+        have hk16 : k * 16 < 2 ^ 64 := by omega
         have heval64 : evalExpr (jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
             (scanTokenWord bs (skipWs bs i))) m
-            (.arith .add (.const (.int 64) .u64) (.var "k" .u64) .u64) =
-            .ok (.int ((64 + k : Nat) : Int)) :=
-          jsonLexAux_eval_u64_add _ m _ _ 64 k (by simp [evalExpr])
-            (by simp [evalExpr, jsonLexAux_lexEnv_k]) (by decide) hk64 (by omega)
+            (.arith .add
+              (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)
+              (.const (.int 4) .u64) .u64) =
+            .ok (.int ((k * 16 + 4 : Nat) : Int)) :=
+          jsonLexAux_eval_k16_add _ m k 4 (by simp [evalExpr, jsonLexAux_lexEnv_k]) hk16 (by omega)
+            (by decide)
         have hK : finishRet (jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
             (scanTokenWord bs (skipWs bs i))) m (.seq jsonLexAux_capRest jsonLexAux_loopK)
-            (.int ((64 + k : Nat) : Int)) = .ret (.int ((64 + k : Nat) : Int)) m := by
+            (.int ((k * 16 + 4 : Nat) : Int)) = .ret (.int ((k * 16 + 4 : Nat) : Int)) m := by
           simp [finishRet, jsonLexAux_loopK, jsonLexAux_lexK]
         have hhalt : HaltsTo ⟨jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k
               (scanTokenWord bs (skipWs bs i)), m, jsonLexAux_capTest,
               .seq jsonLexAux_capRest jsonLexAux_loopK⟩
-            (.ret (.int ((64 + k : Nat) : Int)) m) :=
+            (.ret (.int ((k * 16 + 4 : Nat) : Int)) m) :=
           HaltsTo.step (Step.iteTrue hcondCapT) (jsonLexAux_ret_halt heval64 hK)
         have hkmle : fullRefMaxTokens cap ≤ k := by
           unfold fullRefMaxTokens
@@ -5588,7 +6329,7 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
       exact jsonLexAux_cond_false (db := db) (tb := tb) (do' := do') (to' := to')
         (i := skipWs bs i) (n := n) (cap := cap) (k := k) (r := r) (m := m) hj hj64 hn64b
     have hws := jsonLexAux_ws_steps db tb do' to' n cap k r m bs
-      (.ite jsonLexAux_outerCond jsonLexAux_scanSeq .skip) jsonLexAux_loopK i hlen h8 hbytes
+      (.ite jsonLexAux_outerCond jsonLexAux_scanSeq .skip) jsonLexAux_loopK i hlen h30 hbytes
       (by omega)
     have hseq : Steps ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
         jsonLexAux_scanBody, jsonLexAux_loopK⟩
@@ -5608,8 +6349,8 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
       refine Steps_trans (Steps.step (Step.iteFalse hcondF) (Steps.refl _)) ?_
       exact Steps.refl _
     have hhalt : HaltsTo ⟨jsonLexAux_lexEnv db tb do' to' (skipWs bs i) n cap k r, m,
-        .skip, jsonLexAux_loopK⟩ (.ret (.int (k : Int)) m) :=
-      jsonLexAux_exit_k hcondF
+        .skip, jsonLexAux_loopK⟩ (.ret (.int ((k * 16 : Nat) : Int)) m) :=
+      jsonLexAux_exit_k hcondF (by omega)
     have hlex0 : refLexAux bs (fuel' + 1) i = [] :=
       jsonLexAux_refLexAux_nil bs fuel' i (by rw [← hlen]; exact hj)
     have hlexEq : refLex bs = (refLex bs).take k := by
@@ -5628,7 +6369,7 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
 
 theorem jsonLexAux_body_run (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
     (bs : Json.Bytes)
-    (hlen : n = bs.length) (h8 : n ≤ 8) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
     (hal : to' % 8 = 0)
     (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
     ∀ (fuel i k r : Nat) (m : Mem),
@@ -5646,7 +6387,7 @@ theorem jsonLexAux_body_run (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0
       have := refLex_length_le bs
       omega
     obtain ⟨fuel', rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
-    rcases jsonLexAux_body_pass db tb do' to' n cap m0 bs hlen h8 h30 hcap64 hal hdis
+    rcases jsonLexAux_body_pass db tb do' to' n cap m0 bs hlen h30 hcap64 hal hdis
       fuel' i k r m ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0, hbytes, hrecm, htape,
         hframe, htok_none, htok_some⟩ with ⟨i', k', r', m', hinv', hsteps⟩ |
         ⟨v, m', hhalt, hpost⟩
@@ -5656,7 +6397,7 @@ theorem jsonLexAux_body_run (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0
 
 theorem jsonLexAux_head (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
     (bs : Json.Bytes)
-    (hlen : n = bs.length) (h8 : n ≤ 8) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
     (hal : to' % 8 = 0)
     (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
     ∀ (fuel i k r : Nat) (m : Mem),
@@ -5676,7 +6417,7 @@ theorem jsonLexAux_head (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : M
         jsonLexAux_outerCond = .ok true :=
       jsonLexAux_cond_true (db := db) (tb := tb) (do' := do') (to' := to')
         (i := i) (n := n) (cap := cap) (k := k) (r := r) (m := m) hin hi64 hn64
-    obtain ⟨v, m', hh, hp⟩ := jsonLexAux_body_run db tb do' to' n cap m0 bs hlen h8 h30
+    obtain ⟨v, m', hh, hp⟩ := jsonLexAux_body_run db tb do' to' n cap m0 bs hlen h30
       hcap64 hal hdis fuel i k r m ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0,
         hbytes, hrecm, htape, hframe, htok_none, htok_some⟩
     exact ⟨v, m', HaltsTo.step (Step.whileEnter (Resume.loopTrue hcondT)) hh, hp⟩
@@ -5704,26 +6445,33 @@ theorem jsonLexAux_head (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : M
       have := htok_some [] hts
       rw [hnone] at this
       exact absurd this (by simp)
-    have he : evalExpr (jsonLexAux_lexEnv db tb do' to' i n cap k r) m (.var "k" .u64) =
-        .ok (.int (k : Int)) := by
-      simp [evalExpr, jsonLexAux_lexEnv_k]
+    have hk16 : k * 16 < 2 ^ 64 := by
+      have := refLex_length_le bs
+      omega
+    have he : evalExpr (jsonLexAux_lexEnv db tb do' to' i n cap k r) m
+        (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64) =
+        .ok (.int ((k * 16 : Nat) : Int)) :=
+      jsonLexAux_eval_u64_mul _ m _ _ k 16 (by simp [evalExpr, jsonLexAux_lexEnv_k])
+        (by simp [evalExpr]) (by omega) (by decide) hk16
     have hret : Step ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
-        .ret (some (.var "k" .u64)), .stop⟩ (.ret (.int (k : Int)) m) :=
+        .ret (some (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)), .stop⟩
+        (.ret (.int ((k * 16 : Nat) : Int)) m) :=
       Step.retSomeResume he (ResumeRet.stop _ _ _)
     have hres : Resume (jsonLexAux_lexEnv db tb do' to' i n cap k r) m
         (.loop jsonLexAux_outerCond jsonLexAux_scanBody jsonLexAux_lexK)
         (.step ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
-          .ret (some (.var "k" .u64)), .stop⟩) :=
+          .ret (some (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)), .stop⟩) :=
       Resume.loopFalse hcondF (Resume.seq _ _ _ _)
     have hhalt : HaltsTo ⟨jsonLexAux_lexEnv db tb do' to' i n cap k r, m,
         .while jsonLexAux_outerCond jsonLexAux_scanBody, jsonLexAux_lexK⟩
-        (.ret (.int (k : Int)) m) :=
+        (.ret (.int ((k * 16 : Nat) : Int)) m) :=
       HaltsTo.step (Step.whileEnter hres) (HaltsTo.ret hret)
     exact ⟨_, _, hhalt,
       jsonLexAux_post_ok hlen hbytes0 hk_len hk_cap hlexEq htape hframe htok⟩
 
 noncomputable def jsonLexAux_initK : Stmt :=
-  .seq (.while jsonLexAux_outerCond jsonLexAux_scanBody) (.ret (some (.var "k" .u64)))
+  .seq (.while jsonLexAux_outerCond jsonLexAux_scanBody)
+    (.ret (some (.arith .mul (.var "k" .u64) (.const (.int 16) .u64) .u64)))
 
 noncomputable def jsonLexAux_initR : Stmt :=
   .seq (.assign (.local "r") (.const (.int 0) .u64)) jsonLexAux_initK
@@ -5762,7 +6510,7 @@ postcondition. -/
 theorem jsonLex_totalCorrect :
     SatisfiesTotal jsonLexFunc jsonLexContract := by
   intro args m hpre
-  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hlen, h8, h30, hcap, hal, hbytes, hrec,
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hlen, h30, hcap, hal, hbytes, hrec,
     hdis⟩ := hpre
   subst hargs
   have hinv : jsonLexAux_inv db tb do' to' n cap m bs (bs.length + 1) 0 0 m := by
@@ -5778,7 +6526,7 @@ theorem jsonLex_totalCorrect :
     · intro t ht
       simpa [Walk.tokenize, List.take_zero, List.nil_append] using ht
   obtain ⟨v, m', hhalt, hpost⟩ :=
-    jsonLexAux_head db tb do' to' n cap m bs hlen h8 h30 hcap hal hdis
+    jsonLexAux_head db tb do' to' n cap m bs hlen h30 hcap hal hdis
       (bs.length + 1) 0 0 0 m hinv
   exact ⟨v, m', Steps.sound (jsonLexAux_init_steps db tb do' to' n cap m) hhalt, hpost⟩
 
@@ -5789,7 +6537,7 @@ noncomputable def jsonLexKernel : VerifiedKernel :=
 /-- A `json_lex` kernel call is legal under the contract's precondition. -/
 theorem jsonLexKernel_pre {db tb : Block} {do' to' : Offset} {n cap : Nat}
     {bs : Json.Bytes} {m : Mem}
-    (hlen : n = bs.length) (h8 : n ≤ 8) (h30 : n < 2 ^ 30) (hcap : cap < 2 ^ 64)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap : cap < 2 ^ 64)
     (hal : to' % 8 = 0) (hbytes : (Assertion.bytes db do' bs).holds m)
     (hrec : jsonTapeRecordsPre m tb to' cap)
     (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
@@ -5797,27 +6545,26 @@ theorem jsonLexKernel_pre {db tb : Block} {do' to' : Offset} {n cap : Nat}
       [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m = true := by
   classical
   have hpre : jsonLexPre [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m :=
-    ⟨db, tb, do', to', n, cap, bs, rfl, hlen, h8, h30, hcap, hal, hbytes, hrec, hdis⟩
+    ⟨db, tb, do', to', n, cap, bs, rfl, hlen, h30, hcap, hal, hbytes, hrec, hdis⟩
   dsimp only [jsonLexKernel, Kernel.ofContract]
   exact decide_eq_true hpre
 
 
 /-! ## `json_machine` -/
 
-/-- The machine's precondition: `count ≤ 8` record words from `to' + 16`. -/
+/-- The machine's precondition: `count + 2 < 2^64` record words from `to' + 16`. -/
 def jsonMachinePre (args : List Val) (m : Mem) : Prop :=
   ∃ (tb : Block) (to' : Offset) (count : Nat) (toks : List Json.Token),
     args = [.ptr tb to', .int (count : Int)] ∧
-      count = toks.length ∧ count ≤ 8 ∧ to' % 8 = 0 ∧
+      count = toks.length ∧ count + 2 < 2 ^ 64 ∧ to' % 8 = 0 ∧
       tapeRecords m tb (to' + 16) toks
 
-/-- The machine's postcondition: `0` exactly on the reference's acceptance. -/
+/-- The machine's postcondition: the packed machine status, the heap unchanged. -/
 def jsonMachinePost (args : List Val) (m : Mem) (v : Val) (m' : Mem) : Prop :=
   ∃ (tb : Block) (to' : Offset) (count : Nat) (toks : List Json.Token),
     args = [.ptr tb to', .int (count : Int)] ∧
       count = toks.length ∧ tapeRecords m tb (to' + 16) toks ∧ m' = m ∧
-      v = .int (if drive 9 [.docValue] (tapeKinds toks) = some [.docDone]
-        then 0 else 1)
+      v = .int (Json.Abi.statusCode (machineStatus toks) : Int)
 
 def jsonMachineContract : Contract where
   pre := jsonMachinePre
@@ -6443,6 +7190,7 @@ def jsonMachineInv (tb : Block) (to' : Offset) (toks : List Json.Token) (m₀ : 
       env "sp" = some (.int (((s :: tl).length : Nat) : Int)) ∧
       k ≤ toks.length ∧
       (s :: tl).length ≤ k + 1 ∧
+      (s :: tl).length ≤ 9 ∧
       drive 9 [.docValue] (tapeKinds (toks.take k)) = some (s :: tl)
 
 /-- The loop's variant: the tokens still to consume. -/
@@ -6866,11 +7614,27 @@ theorem jsonMachine_inv_init (tb : Block) (to' : Offset) (toks : List Json.Token
     jsonMachineInv tb to' toks m (jsonMachineSetupEnv tb to' toks.length) m := by
   refine ⟨rfl, jsonMachineSetupEnv_tape tb to' toks.length,
     jsonMachineSetupEnv_count tb to' toks.length, 0, .docValue, [],
-    jsonMachineSetupEnv_k tb to' toks.length, ?_, ?_, Nat.zero_le _, ?_, ?_⟩
+    jsonMachineSetupEnv_k tb to' toks.length, ?_, ?_, Nat.zero_le _, ?_, ?_, ?_⟩
   · simpa [jsonMachineAux_encStack, stateCode] using jsonMachineSetupEnv_stk tb to' toks.length
   · simpa using jsonMachineSetupEnv_sp tb to' toks.length
   · simp
+  · simp
   · simp [tapeKinds, drive]
+
+/-- A successful run on a non-`docDone` stack reports `invalid`. -/
+theorem machineStatus_eq_invalid_of_drive_of_ne {toks : List Json.Token}
+    {stk : List GState}
+    (hdrive : drive 9 [.docValue] (tapeKinds toks) = some stk)
+    (hne : drive 9 [.docValue] (tapeKinds toks) ≠ some [.docDone]) :
+    machineStatus toks = .invalid := by
+  have hcons := consume_eq_of_drive 9 [.docValue] toks 0 hdrive
+  have hstk : stk ≠ [.docDone] := by
+    intro h
+    exact hne (by rw [hdrive, h])
+  rw [machineStatus_eq_of_consume toks (0 + toks.length) stk hcons]
+  unfold machineStatusStep
+  rw [if_pos (by simp)]
+  rw [if_neg hstk]
 
 /-- The accepting exit test returns `0`. -/
 theorem jsonMachine_exitTrue (tb : Block) (to' : Offset) (toks : List Json.Token)
@@ -6880,38 +7644,44 @@ theorem jsonMachine_exitTrue (tb : Block) (to' : Offset) (toks : List Json.Token
     (hcondT : evalCond env m jsonMachineExitCond = .ok true) :
     ∃ o, jsonMachineOutcomePost tb to' toks m₀ o ∧
       HaltsTo ⟨env, m, jsonMachineTail, .stop⟩ o := by
+  have hms : machineStatus toks = .ok := (machineStatus_ok_iff toks).2 hdone
   refine ⟨.ret (.int 0) m, ⟨.int 0, m, rfl, ?_⟩, ?_⟩
   · refine ⟨tb, to', toks.length, toks, rfl, rfl, hrec, hm, ?_⟩
-    rw [hdone, if_pos rfl]
+    rw [hms]
+    simp [Json.Abi.statusCode]
   · refine HaltsTo.step Step.seq (HaltsTo.step (Step.iteTrue hcondT)
       (HaltsTo.ret (Step.retSomeResume (by simp [evalExpr]) (ResumeRet_finishRet env m _ (.int 0)))))
 
 /-- The refusing exit test returns `1`. -/
 theorem jsonMachine_exitFalse (tb : Block) (to' : Offset) (toks : List Json.Token)
     (m₀ : Mem) (env : Env) (m : Mem) (hrec : tapeRecords m₀ tb (to' + 16) toks)
-    (hm : m = m₀)
+    (hm : m = m₀) {stk : List GState}
+    (hdrive : drive 9 [.docValue] (tapeKinds toks) = some stk)
     (hne : drive 9 [.docValue] (tapeKinds toks) ≠ some [.docDone])
     (hcondF : evalCond env m jsonMachineExitCond = .ok false) :
     ∃ o, jsonMachineOutcomePost tb to' toks m₀ o ∧
       HaltsTo ⟨env, m, jsonMachineTail, .stop⟩ o := by
+  have hms : machineStatus toks = .invalid :=
+    machineStatus_eq_invalid_of_drive_of_ne hdrive hne
   refine ⟨.ret (.int 1) m, ⟨.int 1, m, rfl, ?_⟩, ?_⟩
   · refine ⟨tb, to', toks.length, toks, rfl, rfl, hrec, hm, ?_⟩
-    rw [if_neg hne]
+    rw [hms]
+    simp [Json.Abi.statusCode]
   · refine HaltsTo.step Step.seq (HaltsTo.step (Step.iteFalse hcondF)
       (HaltsTo.step (Step.skip (Resume_finish env m _))
         (HaltsTo.ret (Step.retSomeResume (by simp [evalExpr])
           (ResumeRet_finishRet env m _ (.int 1))))))
 
-/-- After the loop, the exit test decides `0` or `1` from the packed stack and
+/-- After the loop, the exit test decides the status from the packed stack and
 the reference run over the whole tape. -/
 theorem jsonMachine_exitTail (tb : Block) (to' : Offset) (toks : List Json.Token) (m₀ : Mem)
-    (hrec : tapeRecords m₀ tb (to' + 16) toks) (h8 : toks.length ≤ 8) :
+    (hrec : tapeRecords m₀ tb (to' + 16) toks) (hc2 : toks.length + 2 < 2 ^ 64) :
     ∀ (env : Env) (m : Mem), jsonMachineInv tb to' toks m₀ env m →
       evalCond env m jsonMachineCond = .ok false →
       ∃ o, jsonMachineOutcomePost tb to' toks m₀ o ∧
         HaltsTo ⟨env, m, jsonMachineTail, .stop⟩ o := by
   intro env m hI hcond
-  obtain ⟨hm, htape, hcount, k, s, tl, hk, hstk, hsp, hklen, hsplen, hdrive⟩ := hI
+  obtain ⟨hm, htape, hcount, k, s, tl, hk, hstk, hsp, hklen, hsplen, hsplen9, hdrive⟩ := hI
   have hrec₀ : tapeRecords m₀ tb (to' + 16) toks := hrec
   rw [← hm] at hrec
   have hk64 : k < 2 ^ 64 := by omega
@@ -6925,8 +7695,7 @@ theorem jsonMachine_exitTail (tb : Block) (to' : Offset) (toks : List Json.Token
   have hkeq : k = toks.length := by omega
   have htake : toks.take k = toks := by rw [hkeq]; exact List.take_length
   rw [htake] at hdrive
-  have hsplen' : tl.length + 1 ≤ k + 1 := hsplen
-  have hlen9 : tl.length + 1 ≤ 9 := by omega
+  have hlen9 : tl.length + 1 ≤ 9 := hsplen9
   have hstk64 : jsonMachineAux_encStack (s :: tl) < 2 ^ 64 :=
     jsonMachineAux_encStack_lt _ hlen9
   have hsp64 : (s :: tl).length < 2 ^ 64 := by
@@ -6959,7 +7728,7 @@ theorem jsonMachine_exitTail (tb : Block) (to' : Offset) (toks : List Json.Token
         rw [h] at hdrive
         obtain ⟨_, hcode⟩ := jsonMachineAux_drive_done_iff.mp hdrive.symm
         exact (of_decide_eq_false h2) (by rw [jsonMachineAux_encStack_mod]; exact hcode)
-      exact jsonMachine_exitFalse tb to' toks m₀ env m hrec₀ hm hne hcondF
+      exact jsonMachine_exitFalse tb to' toks m₀ env m hrec₀ hm hdrive hne hcondF
   | false =>
     have hcondF : evalCond env m jsonMachineExitCond = .ok false := by
       rw [hcondExit', h1] <;> rfl
@@ -6968,17 +7737,17 @@ theorem jsonMachine_exitTail (tb : Block) (to' : Offset) (toks : List Json.Token
       rw [h] at hdrive
       obtain ⟨hlen1, _⟩ := jsonMachineAux_drive_done_iff.mp hdrive.symm
       exact (of_decide_eq_false h1) hlen1
-    exact jsonMachine_exitFalse tb to' toks m₀ env m hrec₀ hm hne hcondF
+    exact jsonMachine_exitFalse tb to' toks m₀ env m hrec₀ hm hdrive hne hcondF
 
 /-- The loop's exit case for `while_rule`. -/
 theorem jsonMachine_hexit (tb : Block) (to' : Offset) (toks : List Json.Token) (m₀ : Mem)
-    (hrec : tapeRecords m₀ tb (to' + 16) toks) (h8 : toks.length ≤ 8) :
+    (hrec : tapeRecords m₀ tb (to' + 16) toks) (hc2 : toks.length + 2 < 2 ^ 64) :
     ∀ (env : Env) (m : Mem), jsonMachineInv tb to' toks m₀ env m →
       evalCond env m jsonMachineCond = .ok false →
       ∃ o, jsonMachineOutcomePost tb to' toks m₀ o ∧
         HaltFrom (finish env m jsonMachineLoopK) o := by
   intro env m hI hcond
-  obtain ⟨o, hpost, hhalt⟩ := jsonMachine_exitTail tb to' toks m₀ hrec h8 env m hI hcond
+  obtain ⟨o, hpost, hhalt⟩ := jsonMachine_exitTail tb to' toks m₀ hrec hc2 env m hI hcond
   have hfin : finish env m jsonMachineLoopK = .step ⟨env, m, jsonMachineTail, .stop⟩ := rfl
   rw [hfin]
   exact ⟨o, hpost, HaltFrom.step hhalt⟩
@@ -7045,7 +7814,7 @@ theorem jsonMachine_setup (tb : Block) (to' : Offset) (count : Nat) (m : Mem) :
 /-- One loop pass: the extern, the refusal test, the dispatch and the advance,
 with the invariant restored at the next loop head or the exit reached. -/
 theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m₀ : Mem)
-    (hrec : tapeRecords m₀ tb (to' + 16) toks) (h8 : toks.length ≤ 8) :
+    (hrec : tapeRecords m₀ tb (to' + 16) toks) (hc2 : toks.length + 2 < 2 ^ 64) :
     ∀ (env : Env) (m : Mem), jsonMachineInv tb to' toks m₀ env m →
     evalCond env m jsonMachineCond = .ok true →
     (∃ env' m',
@@ -7061,7 +7830,7 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
         HaltsTo ⟨env, m, jsonMachineStepBody,
             .loop jsonMachineCond jsonMachineStepBody jsonMachineLoopK⟩ o) := by
   intro env m hI hcond
-  obtain ⟨hm, htape, hcount, k, s, tl, hk, hstk, hsp, hklen, hsplen, hdrive⟩ := hI
+  obtain ⟨hm, htape, hcount, k, s, tl, hk, hstk, hsp, hklen, hsplen, hsplen9, hdrive⟩ := hI
   have hrec₀ : tapeRecords m₀ tb (to' + 16) toks := hrec
   rw [← hm] at hrec
   have hk64 : k < 2 ^ 64 := by omega
@@ -7075,7 +7844,7 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
       (List.getElem?_eq_some_getElem_iff (xs := toks) (i := k) hklt).mpr trivial
   have hk2 : k + 2 < 2 ^ 64 := by omega
   have hsplen' : tl.length + 1 ≤ k + 1 := hsplen
-  have hlen9 : tl.length + 1 ≤ 9 := by omega
+  have hlen9 : tl.length + 1 ≤ 9 := hsplen9
   let envW : Env := env.update "w" (.int (grammarStepWord (stateCode s) (kindTag tk.kind)))
   let LP : Cont := .loop jsonMachineCond jsonMachineStepBody jsonMachineLoopK
   have hstepExtern : Step
@@ -7116,11 +7885,17 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
           (by omega) rfl hdriveK1
       refine Or.inr ⟨.ret (.int 1) m, ⟨.int 1, m, rfl, ?_⟩, ?_⟩
       · refine ⟨tb, to', toks.length, toks, rfl, rfl, hrec₀, hm, ?_⟩
-        have hne : drive 9 [.docValue] (tapeKinds toks) ≠ some [.docDone] := by
-          intro h
-          rw [hnoneAll] at h
-          exact absurd h (by simp)
-        rw [if_neg hne]
+        have hstepStk : stepStk 9 (s :: tl) tk.kind = none := by
+          simp [stepStk, hstepN]
+        have hcons := consume_eq_take_of_fail 9 [.docValue] toks k (s :: tl) tk
+          hget hdrive hstepStk
+        have hms : machineStatus toks = .invalid := by
+          rw [machineStatus_eq_of_consume toks k (s :: tl) hcons]
+          unfold machineStatusStep
+          rw [if_neg (by omega), hget]
+          simp [stepStkInf, hstepN]
+        rw [hms]
+        rfl
       · exact Steps.sound hprefix
           (HaltsTo.step (Step.iteTrue hcondRefT)
             (HaltsTo.ret (Step.retSomeResume (by simp [evalExpr])
@@ -7226,7 +8001,7 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
           simp only [Option.bind_some]
           exact jsonMachineAux_drive_replace s tl tk.kind hstep
         have hinvK : jsonMachineInv tb to' toks m₀ envK m := by
-          refine ⟨hm, htapeK, hcountK, k + 1, t, tl, hkK, hstkK, hspK, by omega, ?_, hdriveK⟩
+          refine ⟨hm, htapeK, hcountK, k + 1, t, tl, hkK, hstkK, hspK, by omega, ?_, (by simpa using hsplen9), hdriveK⟩
           have hh : tl.length + 1 ≤ k + 1 + 1 := by omega
           exact hh
         have hcondNext := jsonMachineAux_cond_eval envK m hkK hcountK (by omega) hlen64
@@ -7245,7 +8020,7 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
               exact hlt
             rw [hdec]
           obtain ⟨o, hpost, hhalt⟩ :=
-            jsonMachine_exitTail tb to' toks m₀ hrec₀ h8 envK m hinvK hcondF
+            jsonMachine_exitTail tb to' toks m₀ hrec₀ hc2 envK m hinvK hcondF
           exact Or.inr ⟨o, hpost, Steps.sound hstepsBody
             (HaltsTo.step (Step.skip (Resume.loopFalse hcondF
               (Resume_finish envK m jsonMachineLoopK))) hhalt)⟩
@@ -7274,113 +8049,160 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
           dsimp only [envW]
           rw [Env.update_other (by decide)]
           exact hsp
-        have hcondSpT : evalCond envW m
-            (.cmp .lt (.var "sp" .u64) (.const (.int 9) .u64)) = .ok true := by
-          have h : evalCond envW m
-              (.cmp .lt (.var "sp" .u64) (.const (.int 9) .u64)) =
-              .ok (decide ((s :: tl).length < 9)) := by
-            simpa using evalCond_lt_const envW m "sp" ((s :: tl).length) 9 hspW
-              (by omega) (by decide)
-          rw [h]
-          have hdec : decide ((s :: tl).length < 9) = true := by
-            rw [decide_eq_true_eq]
-            omega
-          rw [hdec]
-        have hsplen8 : tl.length + 1 ≤ 8 := by omega
-        have hEvalStk : evalExpr envW m
-            (.arith .add
-              (.arith .mul
-                (.arith .add
-                  (.arith .sub (.var "stk" .u64)
-                    (.arith .mod (.var "stk" .u64) (.const (.int 16) .u64) .u64) .u64)
-                  (.arith .mod
-                    (.arith .div (.var "w" .u64) (.const (.int 4) .u64) .u64)
-                    (.const (.int 16) .u64) .u64) .u64)
-                (.const (.int 16) .u64) .u64)
-              (.arith .mod
-                (.arith .div (.var "w" .u64) (.const (.int 64) .u64) .u64)
-                (.const (.int 16) .u64) .u64) .u64)
-            = .ok (.int ((jsonMachineAux_encStack (ch :: t :: tl) : Nat) : Int)) :=
-          jsonMachineAux_eval_pushStk envW m s t ch tl hstk henvW hnlt hclt hn hch
-            hsplen8 hw64
-        let envR : Env := envW.update "stk"
-          (.int ((jsonMachineAux_encStack (ch :: t :: tl) : Nat) : Int))
-        let envR2 : Env := envR.update "sp" (.int (((ch :: t :: tl).length : Nat) : Int))
-        let envK : Env := envR2.update "k" (.int (((k + 1) : Nat) : Int))
-        have hspR : envR "sp" = some (.int (((s :: tl).length : Nat) : Int)) := by
-          dsimp only [envR]
-          rw [Env.update_other (by decide)]
-          exact hspW
-        have hEvalSp : evalExpr envR m
-            (.arith .add (.var "sp" .u64) (.const (.int 1) .u64) .u64)
-            = .ok (.int (((ch :: t :: tl).length : Nat) : Int)) :=
-          jsonMachineAux_eval_pushSp envR m s t ch tl hspR hsplen8
-        have hkR2 : envR2 "k" = some (.int (k : Int)) := by
-          dsimp only [envR2, envR, envW]
-          simp [Env.update, hk]
-        have hAdv : evalExpr envR2 m
-            (.arith .add (.var "k" .u64) (.const (.int 1) .u64) .u64)
-            = .ok (.int (((k + 1) : Nat) : Int)) :=
-          jsonMachineAux_eval_advance envR2 m k hkR2 (by omega)
-        have hbody : Steps ⟨envW, m, jsonMachineDispatchStmt,
-              .seq (.seq jsonMachineAdvanceStmt .skip) LP⟩
-            ⟨envK, m, .skip, LP⟩ := by
-          refine Steps.step (Step.iteFalse hcond1F)
-            (Steps.step (Step.iteTrue hcond2T)
-              (Steps.step (Step.iteTrue hcondSpT)
-                (Steps.step Step.seq
-                  (Steps.step (Step.assignLocal hEvalStk (Resume_finish envR m _))
-                    (Steps.step (Step.assignLocal hEvalSp (Resume_finish envR2 m _))
-                      (Steps.step Step.seq
-                        (Steps.step (Step.assignLocal hAdv (Resume_finish envK m _))
-                          (Steps.refl _))))))))
-        have hstepsBody : Steps ⟨env, m, jsonMachineStepBody, LP⟩ ⟨envK, m, .skip, LP⟩ :=
-          Steps_trans hprefix' hbody
-        have htapeK : envK "tape" = some (.ptr tb to') := by
-          dsimp only [envK, envR2, envR, envW]
-          simp [Env.update, htape]
-        have hcountK : envK "count" = some (.int (toks.length : Int)) := by
-          dsimp only [envK, envR2, envR, envW]
-          simp [Env.update, hcount]
-        have hkK : envK "k" = some (.int ((k + 1 : Nat) : Int)) := by
-          dsimp only [envK]
-          simp [Env.update]
-        have hstkK : envK "stk" = some
-            (.int ((jsonMachineAux_encStack (ch :: t :: tl) : Nat) : Int)) := by
-          dsimp only [envK, envR2, envR]
-          simp [Env.update]
-        have hspK : envK "sp" = some (.int (((ch :: t :: tl).length : Nat) : Int)) := by
-          dsimp only [envK, envR2, envR]
-          simp [Env.update]
-        have hdriveK : drive 9 [.docValue] (tapeKinds (toks.take (k + 1)))
-            = some (ch :: t :: tl) := by
-          rw [tapeKinds_take_succ hget, drive_append, hdrive]
-          simp only [Option.bind_some]
-          exact jsonMachineAux_drive_push s tl tk.kind hstep (by omega)
-        have hinvK : jsonMachineInv tb to' toks m₀ envK m := by
-          refine ⟨hm, htapeK, hcountK, k + 1, ch, t :: tl, hkK, hstkK, hspK, by omega, ?_, hdriveK⟩
-          have hh : tl.length + 2 ≤ k + 1 + 1 := by omega
-          exact hh
-        have hcondNext := jsonMachineAux_cond_eval envK m hkK hcountK (by omega) hlen64
-        by_cases hlt : k + 1 < toks.length
-        · have hcondT : evalCond envK m jsonMachineCond = .ok true := by
-            rw [hcondNext, decide_eq_true hlt]
-          refine Or.inl ⟨envK, m, hinvK, hcondT, ?_, ?_⟩
-          · rw [jsonMachineVariant_eq envK m hkK hcountK, jsonMachineVariant_eq env m hk hcount]
-            omega
-          · exact Steps_trans hstepsBody
-              (Steps.step (Step.skip (Resume.loopTrue hcondT)) (Steps.refl _))
-        · have hcondF : evalCond envK m jsonMachineCond = .ok false := by
-            rw [hcondNext]
-            have hdec : decide (k + 1 < toks.length) = false := by
-              rw [decide_eq_false_iff_not]
-              exact hlt
+        by_cases hspLt : (s :: tl).length < 9
+        ·
+          have hcondSpT : evalCond envW m
+              (.cmp .lt (.var "sp" .u64) (.const (.int 9) .u64)) = .ok true := by
+            have h : evalCond envW m
+                (.cmp .lt (.var "sp" .u64) (.const (.int 9) .u64)) =
+                .ok (decide ((s :: tl).length < 9)) := by
+              simpa using evalCond_lt_const envW m "sp" ((s :: tl).length) 9 hspW
+                (by omega) (by decide)
+            rw [h]
+            have hdec : decide ((s :: tl).length < 9) = true := by
+              rw [decide_eq_true_eq]
+              omega
             rw [hdec]
-          obtain ⟨o, hpost, hhalt⟩ :=
-            jsonMachine_exitTail tb to' toks m₀ hrec₀ h8 envK m hinvK hcondF
-          exact Or.inr ⟨o, hpost, Steps.sound hstepsBody
-            (HaltsTo.step (Step.skip (Resume.loopFalse hcondF
-              (Resume_finish envK m jsonMachineLoopK))) hhalt)⟩
+          have hsplen8 : tl.length + 1 ≤ 8 := by
+            simp only [List.length_cons] at hspLt
+            omega
+          have hEvalStk : evalExpr envW m
+              (.arith .add
+                (.arith .mul
+                  (.arith .add
+                    (.arith .sub (.var "stk" .u64)
+                      (.arith .mod (.var "stk" .u64) (.const (.int 16) .u64) .u64) .u64)
+                    (.arith .mod
+                      (.arith .div (.var "w" .u64) (.const (.int 4) .u64) .u64)
+                      (.const (.int 16) .u64) .u64) .u64)
+                  (.const (.int 16) .u64) .u64)
+                (.arith .mod
+                  (.arith .div (.var "w" .u64) (.const (.int 64) .u64) .u64)
+                  (.const (.int 16) .u64) .u64) .u64)
+              = .ok (.int ((jsonMachineAux_encStack (ch :: t :: tl) : Nat) : Int)) :=
+            jsonMachineAux_eval_pushStk envW m s t ch tl hstk henvW hnlt hclt hn hch
+              hsplen8 hw64
+          let envR : Env := envW.update "stk"
+            (.int ((jsonMachineAux_encStack (ch :: t :: tl) : Nat) : Int))
+          let envR2 : Env := envR.update "sp" (.int (((ch :: t :: tl).length : Nat) : Int))
+          let envK : Env := envR2.update "k" (.int (((k + 1) : Nat) : Int))
+          have hspR : envR "sp" = some (.int (((s :: tl).length : Nat) : Int)) := by
+            dsimp only [envR]
+            rw [Env.update_other (by decide)]
+            exact hspW
+          have hEvalSp : evalExpr envR m
+              (.arith .add (.var "sp" .u64) (.const (.int 1) .u64) .u64)
+              = .ok (.int (((ch :: t :: tl).length : Nat) : Int)) :=
+            jsonMachineAux_eval_pushSp envR m s t ch tl hspR hsplen8
+          have hkR2 : envR2 "k" = some (.int (k : Int)) := by
+            dsimp only [envR2, envR, envW]
+            simp [Env.update, hk]
+          have hAdv : evalExpr envR2 m
+              (.arith .add (.var "k" .u64) (.const (.int 1) .u64) .u64)
+              = .ok (.int (((k + 1) : Nat) : Int)) :=
+            jsonMachineAux_eval_advance envR2 m k hkR2 (by omega)
+          have hbody : Steps ⟨envW, m, jsonMachineDispatchStmt,
+                .seq (.seq jsonMachineAdvanceStmt .skip) LP⟩
+              ⟨envK, m, .skip, LP⟩ := by
+            refine Steps.step (Step.iteFalse hcond1F)
+              (Steps.step (Step.iteTrue hcond2T)
+                (Steps.step (Step.iteTrue hcondSpT)
+                  (Steps.step Step.seq
+                    (Steps.step (Step.assignLocal hEvalStk (Resume_finish envR m _))
+                      (Steps.step (Step.assignLocal hEvalSp (Resume_finish envR2 m _))
+                        (Steps.step Step.seq
+                          (Steps.step (Step.assignLocal hAdv (Resume_finish envK m _))
+                            (Steps.refl _))))))))
+          have hstepsBody : Steps ⟨env, m, jsonMachineStepBody, LP⟩ ⟨envK, m, .skip, LP⟩ :=
+            Steps_trans hprefix' hbody
+          have htapeK : envK "tape" = some (.ptr tb to') := by
+            dsimp only [envK, envR2, envR, envW]
+            simp [Env.update, htape]
+          have hcountK : envK "count" = some (.int (toks.length : Int)) := by
+            dsimp only [envK, envR2, envR, envW]
+            simp [Env.update, hcount]
+          have hkK : envK "k" = some (.int ((k + 1 : Nat) : Int)) := by
+            dsimp only [envK]
+            simp [Env.update]
+          have hstkK : envK "stk" = some
+              (.int ((jsonMachineAux_encStack (ch :: t :: tl) : Nat) : Int)) := by
+            dsimp only [envK, envR2, envR]
+            simp [Env.update]
+          have hspK : envK "sp" = some (.int (((ch :: t :: tl).length : Nat) : Int)) := by
+            dsimp only [envK, envR2, envR]
+            simp [Env.update]
+          have hdriveK : drive 9 [.docValue] (tapeKinds (toks.take (k + 1)))
+              = some (ch :: t :: tl) := by
+            rw [tapeKinds_take_succ hget, drive_append, hdrive]
+            simp only [Option.bind_some]
+            exact jsonMachineAux_drive_push s tl tk.kind hstep (by omega)
+          have hinvK : jsonMachineInv tb to' toks m₀ envK m := by
+            refine ⟨hm, htapeK, hcountK, k + 1, ch, t :: tl, hkK, hstkK, hspK, by omega, ?_, ?_, hdriveK⟩
+            · have hh : (ch :: t :: tl).length ≤ k + 1 + 1 := by
+                simp only [List.length_cons]
+                omega
+              exact hh
+            · have hh : (ch :: t :: tl).length ≤ 9 := by
+                simp only [List.length_cons]
+                omega
+              exact hh
+          have hcondNext := jsonMachineAux_cond_eval envK m hkK hcountK (by omega) hlen64
+          by_cases hlt : k + 1 < toks.length
+          · have hcondT : evalCond envK m jsonMachineCond = .ok true := by
+              rw [hcondNext, decide_eq_true hlt]
+            refine Or.inl ⟨envK, m, hinvK, hcondT, ?_, ?_⟩
+            · rw [jsonMachineVariant_eq envK m hkK hcountK, jsonMachineVariant_eq env m hk hcount]
+              omega
+            · exact Steps_trans hstepsBody
+                (Steps.step (Step.skip (Resume.loopTrue hcondT)) (Steps.refl _))
+          · have hcondF : evalCond envK m jsonMachineCond = .ok false := by
+              rw [hcondNext]
+              have hdec : decide (k + 1 < toks.length) = false := by
+                rw [decide_eq_false_iff_not]
+                exact hlt
+              rw [hdec]
+            obtain ⟨o, hpost, hhalt⟩ :=
+              jsonMachine_exitTail tb to' toks m₀ hrec₀ hc2 envK m hinvK hcondF
+            exact Or.inr ⟨o, hpost, Steps.sound hstepsBody
+              (HaltsTo.step (Step.skip (Resume.loopFalse hcondF
+                (Resume_finish envK m jsonMachineLoopK))) hhalt)⟩
+        · -- the push is refused: the machine returns 3
+          have hge : 9 ≤ tl.length + 1 := by
+            simpa using (show 9 ≤ (s :: tl).length from by omega)
+          have hnoneFull : stepStk 9 (s :: tl) tk.kind = none := by
+            simp only [stepStk, hstep, Option.bind_some, applyAction]
+            rw [if_neg (by omega)]
+          have hinfSome : (stepStkInf (s :: tl) tk.kind).isSome := by
+            simp only [stepStkInf, hstep, Option.bind_some, applyActionInf]
+            rfl
+          have hms : machineStatus toks = .depthExceeded :=
+            machineStatus_depthExceeded_of_witness hklt hget hdrive hnoneFull hinfSome
+          have hcondSpF : evalCond envW m
+              (.cmp .lt (.var "sp" .u64) (.const (.int 9) .u64)) = .ok false := by
+            have h : evalCond envW m
+                (.cmp .lt (.var "sp" .u64) (.const (.int 9) .u64)) =
+                .ok (decide ((s :: tl).length < 9)) := by
+              simpa using evalCond_lt_const envW m "sp" ((s :: tl).length) 9 hspW
+                (by omega) (by decide)
+            rw [h]
+            rw [decide_eq_false_iff_not.mpr hspLt]
+          have hstepD : Steps ⟨envW, m, jsonMachineDispatchStmt,
+                .seq (.seq jsonMachineAdvanceStmt .skip) LP⟩
+              ⟨envW, m, .ret (some (.const (.int 3) .u64)),
+                .seq (.seq jsonMachineAdvanceStmt .skip) LP⟩ := by
+            refine Steps.step (Step.iteFalse hcond1F)
+              (Steps.step (Step.iteTrue hcond2T)
+                (Steps.step (Step.iteFalse hcondSpF) (Steps.refl _)))
+          have hhalt : HaltsTo ⟨envW, m, .ret (some (.const (.int 3) .u64)),
+                .seq (.seq jsonMachineAdvanceStmt .skip) LP⟩ (.ret (.int 3) m) := by
+            exact HaltsTo.ret (Step.retSomeResume (v := .int 3) (by simp [evalExpr])
+              (ResumeRet.seq (ResumeRet.loop (ResumeRet.seq
+                (ResumeRet.stop envW m (.int 3))))))
+          refine Or.inr ⟨.ret (.int 3) m, ⟨.int 3, m, rfl, ?_⟩,
+            Steps.sound (Steps_trans hprefix' hstepD) hhalt⟩
+          refine ⟨tb, to', toks.length, toks, rfl, rfl, hrec₀, hm, ?_⟩
+          rw [hms]
+          simp [Json.Abi.statusCode]
       · -- pop
         subst hn0
         subst hc0
@@ -7469,7 +8291,7 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
             simp only [Option.bind_some]
             exact jsonMachineAux_drive_pop s (t' :: tl') tk.kind hstep
           have hinvK : jsonMachineInv tb to' toks m₀ envK m := by
-            refine ⟨hm, htapeK, hcountK, k + 1, t', tl', hkK, hstkK, hspK, by omega, ?_, hdriveK⟩
+            refine ⟨hm, htapeK, hcountK, k + 1, t', tl', hkK, hstkK, hspK, by omega, ?_, (by omega), hdriveK⟩
             have hsplen'' : tl'.length + 2 ≤ k + 1 := hsplen
             have hh : tl'.length + 1 ≤ k + 1 + 1 := by omega
             exact hh
@@ -7489,14 +8311,14 @@ theorem jsonMachine_pass (tb : Block) (to' : Offset) (toks : List Json.Token) (m
                 exact hlt
               rw [hdec]
             obtain ⟨o, hpost, hhalt⟩ :=
-              jsonMachine_exitTail tb to' toks m₀ hrec₀ h8 envK m hinvK hcondF
+              jsonMachine_exitTail tb to' toks m₀ hrec₀ hc2 envK m hinvK hcondF
             exact Or.inr ⟨o, hpost, Steps.sound hstepsBody
               (HaltsTo.step (Step.skip (Resume.loopFalse hcondF
                 (Resume_finish envK m jsonMachineLoopK))) hhalt)⟩
 
 /-- The loop's total correctness from any invariant state. -/
 theorem jsonMachine_loop (tb : Block) (to' : Offset) (toks : List Json.Token) (m₀ : Mem)
-    (hrec : tapeRecords m₀ tb (to' + 16) toks) (h8 : toks.length ≤ 8) :
+    (hrec : tapeRecords m₀ tb (to' + 16) toks) (hc2 : toks.length + 2 < 2 ^ 64) :
     ∀ (env : Env) (m : Mem), jsonMachineInv tb to' toks m₀ env m →
       ∃ o, jsonMachineOutcomePost tb to' toks m₀ o ∧
         HaltsTo ⟨env, m, .while jsonMachineCond jsonMachineStepBody, jsonMachineLoopK⟩ o := by
@@ -7504,15 +8326,15 @@ theorem jsonMachine_loop (tb : Block) (to' : Offset) (toks : List Json.Token) (m
   exact while_rule (c := jsonMachineCond) (body := jsonMachineStepBody) (k := jsonMachineLoopK)
     (jsonMachineInv tb to' toks m₀) (jsonMachineVariant)
     (jsonMachineOutcomePost tb to' toks m₀)
-    hI (jsonMachine_pass tb to' toks m₀ hrec h8)
-    (jsonMachine_hexit tb to' toks m₀ hrec h8) (jsonMachine_hfault tb to' toks m₀)
+    hI (jsonMachine_pass tb to' toks m₀ hrec hc2)
+    (jsonMachine_hexit tb to' toks m₀ hrec hc2) (jsonMachine_hfault tb to' toks m₀)
 
 /-- Every admitted `json_machine` call terminates, does not fault and returns
 `0` exactly on the reference's acceptance. -/
 theorem jsonMachine_totalCorrect :
     SatisfiesTotal jsonMachineFunc jsonMachineContract := by
   intro args m hpre
-  obtain ⟨tb, to', count, toks, hargs, hlen, hc8, hal, hrec⟩ := hpre
+  obtain ⟨tb, to', count, toks, hargs, hlen, hc, hal, hrec⟩ := hpre
   subst hargs
   subst hlen
   have hsetup : Steps (initState jsonMachineFunc [.ptr tb to', .int (toks.length : Int)] m)
@@ -7525,7 +8347,7 @@ theorem jsonMachine_totalCorrect :
     rw [jsonMachineBody_eq]
     exact jsonMachine_setup tb to' toks.length m
   obtain ⟨o, ⟨v, m', ho, hpost⟩, hhalt⟩ :=
-    jsonMachine_loop tb to' toks m hrec hc8 (jsonMachineSetupEnv tb to' toks.length) m
+    jsonMachine_loop tb to' toks m hrec hc (jsonMachineSetupEnv tb to' toks.length) m
       (jsonMachine_inv_init tb to' toks m)
   refine ⟨v, m', ?_, hpost⟩
   rw [← ho]
@@ -7613,7 +8435,7 @@ noncomputable def jsonMachineKernel : VerifiedKernel :=
 /-- A `json_machine` kernel call is legal under the contract's precondition. -/
 theorem jsonMachineKernel_pre {tb : Block} {to' : Offset} {count : Nat}
     {toks : List Json.Token} {m : Mem}
-    (hlen : count = toks.length) (hc : count ≤ 8) (hal : to' % 8 = 0)
+    (hlen : count = toks.length) (hc : count + 2 < 2 ^ 64) (hal : to' % 8 = 0)
     (hrec : tapeRecords m tb (to' + 16) toks) :
     jsonMachineKernel.kernel.pre [.ptr tb to', .int (count : Int)] m = true := by
   classical
@@ -7627,40 +8449,40 @@ theorem jsonMachineKernel_pre {tb : Block} {to' : Offset} {count : Nat}
 
 /-- The full entry's precondition: C1's, plus every tape word below `cap`
 writable and the input outside the record window `[to' + 16, to' + 8 * cap)`. -/
+def jsonFullInputPre (m : Mem) (db : Block) (do' : Offset) (n : Nat) : Prop :=
+  n < 2 ^ 30 ∧ m.inBounds db do' n = true ∧ wsReadable m db do' n
+
 def jsonFullPre (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
-      n < 2 ^ 64 ∧ cap < 2 ^ 64 ∧
+      cap < 2 ^ 64 ∧
       jsonTapePre m tb to' cap ∧ jsonTapeRecordsPre m tb to' cap ∧
-      jsonInputPre m db do' n ∧
+      jsonFullInputPre m db do' n ∧
       (db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16)
 
-/-- The full entry's postcondition: the reference status, the reference token
-list on `ok`, and the written tape region. -/
+/-- The full entry's postcondition: the reference status, the written record
+prefix, the framed region, and on `ok` the decoded observation. -/
 def jsonFullPost (args : List Val) (m : Mem) (v : Val) (m' : Mem) : Prop :=
-  ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat),
+  ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat) (bs : Json.Bytes),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
-      ((8 < n ∧ v = .int 2 ∧ twoWords m' tb to' tooLongHeader ∧
-          jsonFrame m m' tb to' 16) ∨
-       (n ≤ 8 ∧
-          ∃ bs : Json.Bytes, bs.length = n ∧ (Assertion.bytes db do' bs).holds m ∧
-            v = .int (Json.Abi.statusCode (refStatus bs cap) : Int) ∧
-            (refStatus bs cap = .ok →
-              twoWords m' tb to' okHeader ∧
-                tapeRecords m' tb (to' + 16) (refLex bs) ∧
-                ∃ obs, Json.Abi.decodeTape
-                    (Json.Abi.encodeTape okHeader (refLex bs)) = some obs ∧
-                  obs.status = .ok ∧ obs.tokens = refLex bs) ∧
-            (refStatus bs cap ≠ .ok →
-              twoWords m' tb to' ⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩) ∧
-            jsonFrame m m' tb to' (16 + 8 * (refLex bs).length)))
+      bs.length = n ∧ bs.length < 2 ^ 30 ∧ (Assertion.bytes db do' bs).holds m ∧
+      v = .int (Json.Abi.statusCode (refStatus bs cap) : Int) ∧
+      twoWords m' tb to' ⟨refStatus bs cap, some ⟨0, 0, 0, 0⟩⟩ ∧
+      tapeRecords m' tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) ∧
+      jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap) ∧
+      (refStatus bs cap = .ok →
+        refLexCount bs cap = (refLex bs).length ∧
+        twoWords m' tb to' okHeader ∧
+        ∃ obs, Json.Abi.decodeTape
+            (Json.Abi.encodeTape okHeader (refLex bs)) = some obs ∧
+          obs.status = .ok ∧ obs.tokens = refLex bs)
 
 def jsonFullContract : Contract where
   pre := jsonFullPre
   post := jsonFullPost
 
 /-- `uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape,
-uint64_t cap)`: the limit check, the lexer, the machine and the header stores. -/
+uint64_t cap)`: the lexer, the machine and the header stores. -/
 noncomputable def jsonFullFunc : Func where
   name := "json_parse"
   params := jsonParseFunc.params
@@ -7668,25 +8490,20 @@ noncomputable def jsonFullFunc : Func where
   body :=
     .seq (.assign (.local "r") (.const (.int 0) .u64))
       (.seq (.assign (.local "s") (.const (.int 0) .u64))
-        (.seq
-          (.ite (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64))
-            (.seq (.assign (parserTapeIdx 0) (.const (.int 2) .u64))
-              (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-                (.ret (some (.const (.int 2) .u64))))) .skip)
-          (.seq (.extern jsonLexKernel
-              [.var "data" (.ptr .u8), .var "n" .u64,
-               .var "tape" (.ptr .u64), .var "cap" .u64] (some "r"))
-            (.seq (.assign (.local "s") (.arith .div (.var "r" .u64)
-                (.const (.int 16) .u64) .u64))
-              (.seq
-                (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
-                  (.extern jsonMachineKernel
-                    [.var "tape" (.ptr .u64),
-                     .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64]
-                    (some "s")) .skip)
-                (.seq (.assign (parserTapeIdx 0) (.var "s" .u64))
-                  (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-                    (.ret (some (.var "s" .u64))))))))))
+        (.seq (.extern jsonLexKernel
+            [.var "data" (.ptr .u8), .var "n" .u64,
+             .var "tape" (.ptr .u64), .var "cap" .u64] (some "r"))
+          (.seq (.assign (.local "s") (.arith .mod (.var "r" .u64)
+              (.const (.int 16) .u64) .u64))
+            (.seq
+              (.ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+                (.extern jsonMachineKernel
+                  [.var "tape" (.ptr .u64),
+                   .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64]
+                  (some "s")) .skip)
+              (.seq (.assign (parserTapeIdx 0) (.var "s" .u64))
+                (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
+                  (.ret (some (.var "s" .u64)))))))))
 
 /-! ## Proof helpers for the full entry
 
@@ -7747,7 +8564,7 @@ theorem jsonFullEnv_update_s (db tb : Block) (do' to' : Offset) (n cap : Nat)
 
 /-- Every fuel-bounded canonical prefix is token-well-formed.
 -/
-theorem refLexAux_tokensWellFormed (bs : Json.Bytes) (h8 : bs.length ≤ 8) :
+theorem refLexAux_tokensWellFormed (bs : Json.Bytes) (h30 : bs.length < 2 ^ 30) :
     ∀ fuel i, Json.Abi.TokensWellFormed (refLexAux bs fuel i) := by
   intro fuel
   induction fuel with
@@ -7781,11 +8598,11 @@ theorem refLexAux_tokensWellFormed (bs : Json.Bytes) (h8 : bs.length ≤ 8) :
       · rw [if_neg hj] at ht
         exact absurd ht (by simp)
 
-/-- The canonical prefix of a short input is token-well-formed.
--/
-theorem refLex_tokensWellFormed {bs : Json.Bytes} (h8 : bs.length ≤ 8) :
+/-- The canonical prefix of an input below the 30-bit record bound is
+token-well-formed. -/
+theorem refLex_tokensWellFormed {bs : Json.Bytes} (h30 : bs.length < 2 ^ 30) :
     Json.Abi.TokensWellFormed (refLex bs) :=
-  refLexAux_tokensWellFormed bs h8 (bs.length + 1) 0
+  refLexAux_tokensWellFormed bs h30 (bs.length + 1) 0
 
 /-- A successful call of a contract-derived kernel exposes a halting run of
 the function and the contract's postcondition.
@@ -8513,7 +9330,7 @@ theorem tapeRecords_storedU64 {m : Mem} {blk : Alloc} {tb : Block} {base : Offse
 /-- Decoding the encoded ok header and prefix returns the reference
 observation.
 -/
-theorem full_decode_ok {bs : Json.Bytes} (h8 : bs.length ≤ 8) :
+theorem full_decode_ok {bs : Json.Bytes} (h30 : bs.length < 2 ^ 30) :
     ∃ obs, Json.Abi.decodeTape (Json.Abi.encodeTape okHeader (refLex bs)) = some obs ∧
       obs.status = .ok ∧ obs.tokens = refLex bs := by
   have hwf : Json.Abi.WellFormed okHeader (refLex bs) :=
@@ -8527,7 +9344,7 @@ header words writable.
 -/
 theorem jsonLexKernel_exec_full {db tb : Block} {do' to' : Offset} {n cap : Nat}
     {bs : Json.Bytes} {m : Mem}
-    (hlen : n = bs.length) (h8 : n ≤ 8) (h30 : n < 2 ^ 30) (hcap : cap < 2 ^ 64)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap : cap < 2 ^ 64)
     (hal : to' % 8 = 0) (hbytes : (Assertion.bytes db do' bs).holds m)
     (hrec : jsonTapeRecordsPre m tb to' cap)
     (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16)
@@ -8536,21 +9353,21 @@ theorem jsonLexKernel_exec_full {db tb : Block} {do' to' : Offset} {n cap : Nat}
         [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m = .ok v m' ∧
       jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m v m' ∧
       jsonTapePre m' tb to' cap := by
-  have hpre := jsonLexKernel_pre hlen h8 h30 hcap hal hbytes hrec hdis
+  have hpre := jsonLexKernel_pre hlen h30 hcap hal hbytes hrec hdis
   obtain ⟨v, m', hexec, hpost⟩ := jsonLexKernel.sound _ _ hpre
   obtain ⟨-, hhalts, -⟩ := ofContract_exec_halts jsonLex_totalCorrect hexec
   exact ⟨v, m', hexec, hpost, jsonLex_writable_frame hhalts htape⟩
 
-/-- An admitted machine kernel call returns the acceptance word and leaves
-the heap unchanged.
+/-- An admitted machine kernel call returns the packed machine status and
+leaves the heap unchanged.
 -/
 theorem jsonMachineKernel_exec {tb : Block} {to' : Offset} {count : Nat}
     {toks : List Json.Token} {m : Mem}
-    (hlen : count = toks.length) (hc : count ≤ 8) (hal : to' % 8 = 0)
+    (hlen : count = toks.length) (hc : count + 2 < 2 ^ 64) (hal : to' % 8 = 0)
     (hrec : tapeRecords m tb (to' + 16) toks) :
     ∃ b : Nat, jsonMachineKernel.kernel.exec [.ptr tb to', .int (count : Int)] m =
         .ok (.int (b : Int)) m ∧
-      b = (if drive 9 [.docValue] (tapeKinds toks) = some [.docDone] then 0 else 1) := by
+      b = Json.Abi.statusCode (machineStatus toks) := by
   have hpre := jsonMachineKernel_pre hlen hc hal hrec
   obtain ⟨v, m', hexec, hpost⟩ := jsonMachineKernel.sound _ _ hpre
   obtain ⟨tb', to'', count', toks', hargs, hlen', hrec', hm, hv⟩ := hpost
@@ -8558,12 +9375,13 @@ theorem jsonMachineKernel_exec {tb : Block} {to' : Offset} {count : Nat}
   rw [hm] at hexec
   have hkinds : tapeKinds toks = tapeKinds toks' :=
     tapeKinds_eq_of_tapeRecords hrec hrec' (by omega)
-  refine ⟨(if drive 9 [.docValue] (tapeKinds toks) = some [.docDone] then 0 else 1),
-    ?_, rfl⟩
+  have hlenEq : toks.length = toks'.length := by omega
+  have hms := machineStatus_eq_of_tapeKinds hkinds hlenEq
+  refine ⟨Json.Abi.statusCode (machineStatus toks), ?_, rfl⟩
   rw [hexec]
   simp only [KernelOutcome.ok.injEq]
-  rw [hv, hkinds]
-  by_cases hd : drive 9 [.docValue] (tapeKinds toks') = some [.docDone] <;> simp [hd]
+  rw [hv, hms]
+  simp
 
 
 
@@ -8609,67 +9427,31 @@ theorem refLexStatus_cases (bs : Json.Bytes) (cap : Nat) :
 
 /-- The reference status agrees with the lexer's when the lexer runs out of
 capacity. -/
-theorem refStatus_eq_outOfCapacity {bs : Json.Bytes} {cap : Nat}
-    (h8 : bs.length ≤ 8) (h : refLexStatus bs cap = .outOfCapacity) :
+theorem refStatus_eq_outOfCapacity_of_refLexStatus {bs : Json.Bytes} {cap : Nat}
+    (h30 : bs.length < 2 ^ 30) (h : refLexStatus bs cap = .outOfCapacity) :
     refStatus bs cap = .outOfCapacity := by
   unfold refLexStatus at h
-  by_cases hc : fullRefMaxTokens cap < (refLex bs).length
+  by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
   · unfold refStatus
-    rw [if_neg (by omega : ¬ 8 < bs.length), if_pos hc]
-  · rw [if_neg hc] at h
-    by_cases ht : Walk.tokenize bs = none <;> simp [ht] at h
+    rw [if_neg (by omega), if_pos hcap]
+  · rw [if_neg hcap] at h
+    by_cases ht : Walk.tokenize bs = none
+    · rw [if_pos ht] at h; exact absurd h (by decide)
+    · rw [if_neg ht] at h; exact absurd h (by decide)
 
 /-- The reference status agrees with the lexer's when the lexer's tokenizer
 refuses the input. -/
-theorem refStatus_eq_invalid {bs : Json.Bytes} {cap : Nat}
-    (h8 : bs.length ≤ 8) (h : refLexStatus bs cap = .invalid) :
+theorem refStatus_eq_invalid_of_refLexStatus {bs : Json.Bytes} {cap : Nat}
+    (h30 : bs.length < 2 ^ 30) (h : refLexStatus bs cap = .invalid) :
     refStatus bs cap = .invalid := by
   unfold refLexStatus at h
-  by_cases hc : fullRefMaxTokens cap < (refLex bs).length
-  · rw [if_pos hc] at h
-    exact absurd h (by decide)
-  rw [if_neg hc] at h
-  by_cases ht : Walk.tokenize bs = none
-  · unfold refStatus
-    rw [if_neg (by omega : ¬ 8 < bs.length), if_neg hc, if_pos ht]
-  · rw [if_neg ht] at h
-    exact absurd h (by decide)
-
-/-- The reference status is `ok` when the lexer's is and the machine's walk
-accepts the prefix. -/
-theorem refStatus_eq_ok {bs : Json.Bytes} {cap : Nat}
-    (h8 : bs.length ≤ 8) (h : refLexStatus bs cap = .ok)
-    (hdr : drive 9 [.docValue] (tapeKinds (refLex bs)) = some [.docDone]) :
-    refStatus bs cap = .ok := by
-  unfold refLexStatus at h
-  by_cases hc : fullRefMaxTokens cap < (refLex bs).length
-  · rw [if_pos hc] at h
-    exact absurd h (by decide)
-  rw [if_neg hc] at h
-  by_cases ht : Walk.tokenize bs = none
-  · rw [if_pos ht] at h
-    exact absurd h (by decide)
-  unfold refStatus
-  rw [if_neg (by omega : ¬ 8 < bs.length), if_neg hc, if_neg ht, if_pos hdr]
-
-/-- The reference status is `invalid` when the lexer's is `ok` but the
-machine's walk rejects the prefix. -/
-theorem refStatus_eq_invalid_of_not_drive {bs : Json.Bytes} {cap : Nat}
-    (h8 : bs.length ≤ 8) (h : refLexStatus bs cap = .ok)
-    (hdr : ¬ drive 9 [.docValue] (tapeKinds (refLex bs)) = some [.docDone]) :
-    refStatus bs cap = .invalid := by
-  unfold refLexStatus at h
-  by_cases hc : fullRefMaxTokens cap < (refLex bs).length
-  · rw [if_pos hc] at h
-    exact absurd h (by decide)
-  rw [if_neg hc] at h
-  by_cases ht : Walk.tokenize bs = none
-  · rw [if_pos ht] at h
-    exact absurd h (by decide)
-  unfold refStatus
-  rw [if_neg (by omega : ¬ 8 < bs.length), if_neg hc, if_neg ht, if_neg hdr]
-
-/-! ### The entry's statement pieces -/
+  by_cases hcap : fullRefMaxTokens cap < (refLex bs).length
+  · rw [if_pos hcap] at h; exact absurd h (by decide)
+  · rw [if_neg hcap] at h
+    by_cases ht : Walk.tokenize bs = none
+    · unfold refStatus
+      rw [if_neg (by omega), if_neg hcap, if_pos ht]
+    · rw [if_neg ht] at h; exact absurd h (by decide)
 
 /-- The entry's tail after the machine: store the status word, clear the offset
 word, and return the status. -/
@@ -8683,12 +9465,12 @@ verdict; otherwise keep the status. -/
 noncomputable def fullMachineBody : Stmt :=
   .ite (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
     (.extern jsonMachineKernel [.var "tape" (.ptr .u64),
-      .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s")) .skip
+      .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s")) .skip
 
 /-- The entry's continuation after the lexer call. -/
 noncomputable def fullAfterLexBody : Stmt :=
   .seq (.assign (.local "s")
-      (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64))
+      (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64))
     (.seq fullMachineBody fullTailBody)
 
 /-- The lexer call and the rest of the entry. -/
@@ -8696,10 +9478,8 @@ noncomputable def fullLexStmt : Stmt :=
   .seq (.extern jsonLexKernel [.var "data" (.ptr .u8), .var "n" .u64,
     .var "tape" (.ptr .u64), .var "cap" .u64] (some "r")) fullAfterLexBody
 
-/-- The limit test and the rest of the entry. -/
-noncomputable def fullRestBody : Stmt :=
-  .seq (.ite (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64))
-    parserLimitThen .skip) fullLexStmt
+/-- The rest of the entry. -/
+noncomputable def fullRestBody : Stmt := fullLexStmt
 
 /-- The entry body after the status initialisers. -/
 noncomputable def fullInnerBody : Stmt :=
@@ -8847,51 +9627,25 @@ theorem jsonFull_tail_frame {m m₁ : Mem} {tb : Block} {to' : Offset} {blk : Al
 /-- The entry's postcondition from a completed tail. -/
 theorem jsonFull_post_of_frame {db tb : Block} {do' to' : Offset} {n cap : Nat}
     {m m' : Mem} {bs : Json.Bytes} {s : Json.Status} {w : Nat}
-    (hn8 : n ≤ 8) (hbslen : bs.length = n) (hbytes : (Assertion.bytes db do' bs).holds m)
+    (hbslen : bs.length = n) (h30 : bs.length < 2 ^ 30)
+    (hbytes : (Assertion.bytes db do' bs).holds m)
     (hstatus : refStatus bs cap = s) (hw : w = Json.Abi.statusCode s)
     (hwords : twoWords m' tb to' ⟨s, some ⟨0, 0, 0, 0⟩⟩)
-    (hfr : jsonFrame m m' tb to' (16 + 8 * (refLex bs).length))
-    (hok : s = .ok → tapeRecords m' tb (to' + 16) (refLex bs) ∧
+    (hrec : tapeRecords m' tb (to' + 16) ((refLex bs).take (refLexCount bs cap)))
+    (hfr : jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap))
+    (hok : s = .ok → refLexCount bs cap = (refLex bs).length ∧
+      twoWords m' tb to' okHeader ∧
       ∃ obs, Json.Abi.decodeTape (Json.Abi.encodeTape okHeader (refLex bs)) = some obs ∧
         obs.status = .ok ∧ obs.tokens = refLex bs) :
     jsonFullPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m
       (.int (w : Int)) m' := by
-  refine ⟨db, tb, do', to', n, cap, rfl,
-    Or.inr ⟨hn8, bs, hbslen, hbytes, ?_, ?_, ?_, hfr⟩⟩
+  refine ⟨db, tb, do', to', n, cap, bs, rfl, hbslen, h30, hbytes, ?_, ?_, hrec, hfr, ?_⟩
   · rw [hstatus, hw]
-  · intro h
-    rw [hstatus] at h
-    obtain ⟨hrec, hdec⟩ := hok h
-    rw [h] at hwords
-    refine ⟨?_, hrec, hdec⟩
-    simpa [twoWords, okHeader, Json.Abi.statusWord, Json.Abi.statusCode,
-        Json.Abi.offsetWord] using hwords
-  · intro _
-    simpa [twoWords, hstatus] using hwords
-
-/-- The machine returns zero exactly on acceptance. -/
-theorem jsonMachineKernel_exec_zero {tb : Block} {to' : Offset} {count : Nat}
-    {toks : List Json.Token} {m : Mem}
-    (hlen : count = toks.length) (hc : count ≤ 8) (hal : to' % 8 = 0)
-    (hrec : tapeRecords m tb (to' + 16) toks)
-    (hdrive : drive 9 [.docValue] (tapeKinds toks) = some [.docDone]) :
-    jsonMachineKernel.kernel.exec [.ptr tb to', .int (count : Int)] m =
-      .ok (.int 0) m := by
-  obtain ⟨b, hexec, hb⟩ := jsonMachineKernel_exec hlen hc hal hrec
-  have hb0 : b = 0 := by rw [hb]; simp [hdrive]
-  simpa [hb0] using hexec
-
-/-- The machine returns one on rejection. -/
-theorem jsonMachineKernel_exec_one {tb : Block} {to' : Offset} {count : Nat}
-    {toks : List Json.Token} {m : Mem}
-    (hlen : count = toks.length) (hc : count ≤ 8) (hal : to' % 8 = 0)
-    (hrec : tapeRecords m tb (to' + 16) toks)
-    (hdrive : ¬ drive 9 [.docValue] (tapeKinds toks) = some [.docDone]) :
-    jsonMachineKernel.kernel.exec [.ptr tb to', .int (count : Int)] m =
-      .ok (.int 1) m := by
-  obtain ⟨b, hexec, hb⟩ := jsonMachineKernel_exec hlen hc hal hrec
-  have hb1 : b = 1 := by rw [hb]; simp [hdrive]
-  simpa [hb1] using hexec
+  · rw [hstatus]
+    exact hwords
+  · intro hst
+    have hs : s = .ok := by rw [← hstatus]; exact hst
+    exact hok hs
 
 /-! ### Entry totality -/
 
@@ -8900,517 +9654,282 @@ full postcondition. -/
 theorem jsonFull_totalCorrect :
     SatisfiesTotal jsonFullFunc jsonFullContract := by
   intro args m hpre
-  obtain ⟨db, tb, do', to', n, cap, hargs, hn64, hcap64, htape, hrecpre, hinp, hdis⟩ := hpre
+  obtain ⟨db, tb, do', to', n, cap, hargs, hcap64, htape, hrecpre, hinp, hdis⟩ := hpre
   subst hargs
+  obtain ⟨h30, hinb, hread⟩ := hinp
   obtain ⟨hal, hin0, hwr0, hin1, hwr1, hrest⟩ := htape
   have htape0 : jsonTapePre m tb to' cap := ⟨hal, hin0, hwr0, hin1, hwr1, hrest⟩
+  obtain ⟨bs, hbslen, hbytes⟩ := input_bytes_of_readable hread
   let E0 : Env := jsonEnv db tb do' to' n cap
   let E1 : Env := E0.update "r" (.int 0)
   let E2 : Env := jsonFullEnv db tb do' to' n cap 0 0
-  have hstep1 : Step ⟨E0, m, jsonFullFunc.body, .stop⟩
-      (.step ⟨E0, m, .assign (.local "r") (.const (.int 0) .u64),
-        .seq fullInnerBody .stop⟩) := Step.seq
-  have hstep2 : Step ⟨E0, m, .assign (.local "r") (.const (.int 0) .u64),
+  have s1 : Step ⟨E0, m, jsonFullFunc.body, .stop⟩
+      (.step ⟨E0, m, .assign (.local "r") (.const (.int 0) .u64), .seq fullInnerBody .stop⟩) := by
+    change Step ⟨E0, m,
+      .seq (.assign (.local "r") (.const (.int 0) .u64)) fullInnerBody, .stop⟩ _
+    exact Step.seq
+  have s2 : Step ⟨E0, m, .assign (.local "r") (.const (.int 0) .u64),
         .seq fullInnerBody .stop⟩
       (.step ⟨E1, m, fullInnerBody, .stop⟩) :=
-    Step.assignLocal (by simp [evalExpr]) (Resume.seq E1 m fullInnerBody .stop)
-  have hstep3 : Step ⟨E1, m, fullInnerBody, .stop⟩
-      (.step ⟨E1, m, .assign (.local "s") (.const (.int 0) .u64),
-        .seq fullRestBody .stop⟩) := Step.seq
-  have hstep4 : Step ⟨E1, m, .assign (.local "s") (.const (.int 0) .u64),
+    Step.assignLocal (by simp [evalExpr]) (Resume.seq (E0.update "r" (.int 0)) m fullInnerBody .stop)
+  have s3 : Step ⟨E1, m, fullInnerBody, .stop⟩
+      (.step ⟨E1, m, .assign (.local "s") (.const (.int 0) .u64), .seq fullRestBody .stop⟩) := by
+    change Step ⟨E1, m, .seq (.assign (.local "s") (.const (.int 0) .u64)) fullRestBody, .stop⟩ _
+    exact Step.seq
+  have s4 : Step ⟨E1, m, .assign (.local "s") (.const (.int 0) .u64),
         .seq fullRestBody .stop⟩
       (.step ⟨E2, m, fullRestBody, .stop⟩) :=
-    Step.assignLocal (by simp [evalExpr]) (Resume.seq E2 m fullRestBody .stop)
-  have hstep5 : Step ⟨E2, m, fullRestBody, .stop⟩
-      (.step ⟨E2, m, .ite (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64))
-        parserLimitThen .skip, .seq fullLexStmt .stop⟩) := Step.seq
-  by_cases h8 : 8 < n
-  · -- the input exceeds the eight-byte limit
-    have hlimcond : evalCond E2 m (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64)) =
-        .ok true := by
-      refine evalCond_true ?_ (by decide : (1 : Int) ≠ 0)
-      refine eval_cmp_gt_int (wa := (n : Int)) (wb := 8) ?_ ?_ ?_
-      · simp [evalExpr, E2]
-      · simp [evalExpr]
-      · change Ty.interpret .u64 (n : Int) > Ty.interpret .u64 8
-        have hn : Ty.interpret .u64 (n : Int) = (n : Int) := by
-          simp [Ty.interpret, Ty.isSigned, Val.normalize]
-          exact nat_mod_2_64 n hn64
-        have h8' : Ty.interpret .u64 (8 : Int) = 8 := by
-          simp only [Ty.interpret, Ty.isSigned, Val.normalize, Ty.bitWidth]
-          exact Int.emod_eq_of_lt (by decide) (by decide)
-        rw [hn, h8']
-        exact_mod_cast h8
-    cases htb : m.blocks tb with
-    | none => simp [Mem.inBounds, htb] at hin0
-    | some tblk =>
-      have hb0 : to' + 8 ≤ tblk.size := by simpa [Mem.inBounds, htb] using hin0
-      have hc0 : tblk.canWrite to' 8 = true := by simpa [Mem.writable, htb] using hwr0
-      have hb1 : to' + 8 * 1 + 8 ≤ tblk.size := by
-        simpa only [Nat.mul_one] using (show (to' + 8) + 8 ≤ tblk.size from by
-          simpa [Mem.inBounds, htb] using hin1)
-      have hc1 : tblk.canWrite (to' + 8 * 1) 8 = true := by
-        simpa only [Nat.mul_one] using (show tblk.canWrite (to' + 8) 8 = true from by
-          simpa [Mem.writable, htb] using hwr1)
-      have hstep6 : Step ⟨E2, m,
-            .ite (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64))
-              parserLimitThen .skip, .seq fullLexStmt .stop⟩
-          (.step ⟨E2, m, parserLimitThen, .seq fullLexStmt .stop⟩) :=
-        Step.iteTrue hlimcond
-      have hstep7 : Step ⟨E2, m, parserLimitThen, .seq fullLexStmt .stop⟩
-          (.step ⟨E2, m, .assign (parserTapeIdx 0) (.const (.int 2) .u64),
-            .seq (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-              (.ret (some (.const (.int 2) .u64)))) (.seq fullLexStmt .stop)⟩) :=
-        Step.seq
-      have hstep8 : Step ⟨E2, m, .assign (parserTapeIdx 0) (.const (.int 2) .u64),
-            .seq (.seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-              (.ret (some (.const (.int 2) .u64)))) (.seq fullLexStmt .stop)⟩
-          (.step ⟨E2, storedU64 m tblk tb (to' + 8 * 0) 2,
-            .seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-              (.ret (some (.const (.int 2) .u64))),
-            .seq fullLexStmt .stop⟩) :=
-        json_store_expr_step_env (env := E2) (tb := tb) (to' := to') (q := 0) (w := 2)
-          (m := m) (blk := tblk) (e := .const (.int 2) .u64)
-          (s := .seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-            (.ret (some (.const (.int 2) .u64)))) (k := .seq fullLexStmt .stop)
-          (by simp [evalExpr]) htb (by simp [E2]) (by simpa using hb0) (by decide) hal
-          hc0 (by decide)
-      have hm1blk : (storedU64 m tblk tb (to' + 8 * 0) 2).blocks tb =
-          some (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2))) :=
-        storedU64_blocks_same
-      have hb1q : to' + 8 * 1 + 8 ≤
-          (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2))).size := by
-        simpa [Alloc.writeRange_size] using hb1
-      have hc1q : (tblk.writeRange (to' + 8 * 0)
-          (Chunk.encode .u64 (.int 2))).canWrite (to' + 8 * 1) 8 = true := by
-        simpa [Alloc.canWrite_writeRange] using hc1
-      have hal1 : (to' + 8 * 1) % 8 = 0 := by simp [Nat.add_mod, hal]
-      have hstep9 : Step ⟨E2, storedU64 m tblk tb (to' + 8 * 0) 2,
-            .seq (.assign (parserTapeIdx 1) (.const (.int 0) .u64))
-              (.ret (some (.const (.int 2) .u64))), .seq fullLexStmt .stop⟩
-          (.step ⟨E2, storedU64 m tblk tb (to' + 8 * 0) 2,
-            .assign (parserTapeIdx 1) (.const (.int 0) .u64),
-            .seq (.ret (some (.const (.int 2) .u64))) (.seq fullLexStmt .stop)⟩) :=
-        Step.seq
-      have hstep10 : Step ⟨E2, storedU64 m tblk tb (to' + 8 * 0) 2,
-            .assign (parserTapeIdx 1) (.const (.int 0) .u64),
-            .seq (.ret (some (.const (.int 2) .u64))) (.seq fullLexStmt .stop)⟩
-          (.step ⟨E2,
-            storedU64 (storedU64 m tblk tb (to' + 8 * 0) 2)
-              (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-              tb (to' + 8 * 1) 0,
-            .ret (some (.const (.int 2) .u64)), .seq fullLexStmt .stop⟩) :=
-        json_store_expr_step_env (env := E2) (tb := tb) (to' := to') (q := 1) (w := 0)
-          (m := storedU64 m tblk tb (to' + 8 * 0) 2)
-          (blk := tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-          (e := .const (.int 0) .u64)
-          (s := .ret (some (.const (.int 2) .u64))) (k := .seq fullLexStmt .stop)
-          (by simp [evalExpr]) hm1blk (by simp [E2]) hb1q (by decide) hal hc1q
-          (by decide)
-      have hstep11 : Step ⟨E2,
-            storedU64 (storedU64 m tblk tb (to' + 8 * 0) 2)
-              (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-              tb (to' + 8 * 1) 0,
-            .ret (some (.const (.int 2) .u64)), .seq fullLexStmt .stop⟩
-          (.ret (.int 2) (storedU64 (storedU64 m tblk tb (to' + 8 * 0) 2)
-              (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-              tb (to' + 8 * 1) 0)) :=
-        Step.retSomeResume (by simp [evalExpr])
-          (ResumeRet.seq (ResumeRet.stop _ _ (.int 2)))
-      refine ⟨.int 2,
-        storedU64 (storedU64 m tblk tb (to' + 8 * 0) 2)
-          (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-          tb (to' + 8 * 1) 0, ?_, ?_⟩
-      · exact HaltsTo.step hstep1 (HaltsTo.step hstep2 (HaltsTo.step hstep3
-          (HaltsTo.step hstep4 (HaltsTo.step hstep5 (HaltsTo.step hstep6
-          (HaltsTo.step hstep7 (HaltsTo.step hstep8 (HaltsTo.step hstep9
-          (HaltsTo.step hstep10 (HaltsTo.ret hstep11))))))))))
-      · refine ⟨db, tb, do', to', n, cap, rfl, Or.inl ⟨h8, rfl, ⟨?_, ?_⟩, ?_⟩⟩
-        · have hm2load : (storedU64 m tblk tb (to' + 8 * 0) 2).load .u64 tb to' =
-              .ok (.int 2) :=
-            storedU64_load (m := m) (blk := tblk) (b := tb) (o := to' + 8 * 0)
-              (w := 2) htb (by simpa using hb0) (by simpa using hal)
-              (by decide) (by decide)
-          have hm3load : (storedU64 (storedU64 m tblk tb (to' + 8 * 0) 2)
-                (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-                tb (to' + 8 * 1) 0).load .u64 tb to' = .ok (.int 2) := by
-            rw [storedU64_load_disjoint (m := storedU64 m tblk tb (to' + 8 * 0) 2)
-              (blk := tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-              (b := tb) (o := to' + 8 * 1) (w := 0) (c := .u64) (o' := to') hm1blk
-              (Or.inl (by simp [Chunk.size]))]
-            exact hm2load
-          simpa [tooLongHeader, Json.Abi.statusWord, Json.Abi.statusCode] using hm3load
-        · have hm3load1 : (storedU64 (storedU64 m tblk tb (to' + 8 * 0) 2)
-              (tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-              tb (to' + 8 * 1) 0).load .u64 tb (to' + 8) = .ok (.int 0) :=
-            storedU64_load (m := storedU64 m tblk tb (to' + 8 * 0) 2)
-              (blk := tblk.writeRange (to' + 8 * 0) (Chunk.encode .u64 (.int 2)))
-              (b := tb) (o := to' + 8 * 1) (w := 0) hm1blk hb1q hal1 (by decide)
-              (by decide)
-          simpa [tooLongHeader, Json.Abi.offsetWord] using hm3load1
-        · have hf0 : jsonFrame m m tb to' 16 := jsonFrame_refl_mem m tb to' 16
-          have hf1 : jsonFrame m (storedU64 m tblk tb (to' + 8 * 0) 2) tb to' 16 :=
-            jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := 2) hf0 htb
-              ⟨Nat.le_refl _, Nat.add_le_add_left (by decide : 8 ≤ 16) to'⟩
-          exact jsonFrame_store (o := to' + 8 * 1) (len := 16) (w := 0) hf1 hm1blk
-            ⟨Nat.le_add_right to' (8 * 1),
-              by rw [Nat.mul_one, Nat.add_assoc]; exact Nat.le_refl _⟩
-  · -- the input fits the eight-byte record budget
-    have hn8 : n ≤ 8 := Nat.le_of_not_lt h8
-    rcases hinp with hbig | ⟨-, hinb, hread⟩
-    · omega
-    · obtain ⟨bs, hbslen, hbytes⟩ := input_bytes_of_readable hread
-      have hb8 : bs.length ≤ 8 := by omega
-      have h30 : n < 2 ^ 30 := by omega
-      have hlimfalse : evalCond E2 m (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64)) =
-          .ok false := by
-        refine evalCond_false ?_ (by decide : (0 : Int) = 0)
-        refine eval_cmp_gt_zero (wa := (n : Int)) (wb := 8) ?_ ?_ ?_
-        · simp [evalExpr, E2]
-        · simp [evalExpr]
-        · change ¬ Ty.interpret .u64 (n : Int) > Ty.interpret .u64 8
-          have hn : Ty.interpret .u64 (n : Int) = (n : Int) := by
-            simp [Ty.interpret, Ty.isSigned, Val.normalize]
-            exact nat_mod_2_64 n hn64
-          have h8' : Ty.interpret .u64 (8 : Int) = 8 := by
-            simp only [Ty.interpret, Ty.isSigned, Val.normalize, Ty.bitWidth]
-            exact Int.emod_eq_of_lt (by decide) (by decide)
-          rw [hn, h8']
-          omega
-      have hhargsLex : evalExprs E2 m
-          [.var "data" (.ptr .u8), .var "n" .u64, .var "tape" (.ptr .u64),
-           .var "cap" .u64] =
-          .ok [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] := by
-        simp [evalExprs, evalExpr, E2]
-      have hpreLex : jsonLexKernel.kernel.pre
-          [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m = true :=
-        jsonLexKernel_pre hbslen.symm hn8 h30 hcap64 hal hbytes hrecpre hdis
-      obtain ⟨v₁, m₁, hexecLex, hlexpost, htape₁⟩ :=
-        jsonLexKernel_exec_full hbslen.symm hn8 h30 hcap64 hal hbytes hrecpre hdis htape0
-      obtain ⟨db', tb', do₂, to₂, n', cap', bs', hargs', hn', hbytes', hv, hrec', hframe'⟩ :=
-        hlexpost
-      cases hargs'
-      have hbs'eq : bs' = bs := (bytes_unique hbslen hn'.symm hbytes hbytes').symm
-      subst bs'
-      let stc : Nat := Json.Abi.statusCode (refLexStatus bs cap)
-      let cnt : Nat := refLexCount bs cap
-      let rv : Int := ((stc * 16 + cnt : Nat) : Int)
-      have hv1 : v₁ = .int rv := hv
-      subst v₁
-      have hcnt_le : cnt ≤ (refLex bs).length := refLexCount_le_length bs cap
-      have hcnt8 : cnt ≤ 8 := by have := refLex_length_le bs; omega
-      have hcnt16 : cnt < 16 := by omega
-      have hstc_le : stc ≤ 4 := by
-        have h : ∀ t : Json.Status, Json.Abi.statusCode t ≤ 4 := by
-          intro t; cases t <;> decide
-        exact h (refLexStatus bs cap)
-      have hrv64 : stc * 16 + cnt < 2 ^ 64 := by omega
-      let E3 : Env := jsonFullEnv db tb do' to' n cap rv 0
-      let E4 : Env := jsonFullEnv db tb do' to' n cap rv (stc : Int)
-      have hE3 : E2.update "r" (.int rv) = E3 :=
-        jsonFullEnv_update_r db tb do' to' n cap 0 0 rv
-      have hevalDiv : evalExpr E3 m₁
-          (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64) =
-          .ok (.int (stc : Int)) := by
-        have h := eval_u64_div16 E3 m₁ (.var "r" .u64) (stc * 16 + cnt)
-          (by simp [evalExpr, E3, rv]) hrv64
-        simpa [show (stc * 16 + cnt) / 16 = stc from by omega] using h
-      have hE4 : E3.update "s" (.int (stc : Int)) = E4 :=
-        jsonFullEnv_update_s db tb do' to' n cap rv 0 (stc : Int)
-      have hstep6 : Step ⟨E2, m,
-            .ite (.cmp .gt (.var "n" .u64) (.const (.int 8) .u64))
-              parserLimitThen .skip, .seq fullLexStmt .stop⟩
-          (.step ⟨E2, m, .skip, .seq fullLexStmt .stop⟩) :=
-        Step.iteFalse hlimfalse
-      have hstep7 : Step ⟨E2, m, .skip, .seq fullLexStmt .stop⟩
-          (.step ⟨E2, m, fullLexStmt, .stop⟩) := Step.skip (Resume.seq _ _ _ _)
-      have hstep8 : Step ⟨E2, m, fullLexStmt, .stop⟩
-          (.step ⟨E2, m,
-            .extern jsonLexKernel [.var "data" (.ptr .u8), .var "n" .u64,
-              .var "tape" (.ptr .u64), .var "cap" .u64] (some "r"),
-            .seq fullAfterLexBody .stop⟩) := Step.seq
-      have hstep9 : Step ⟨E2, m,
-            .extern jsonLexKernel [.var "data" (.ptr .u8), .var "n" .u64,
-              .var "tape" (.ptr .u64), .var "cap" .u64] (some "r"),
-            .seq fullAfterLexBody .stop⟩
-          (.step ⟨E2.update "r" (.int rv), m₁, fullAfterLexBody, .stop⟩) :=
-        Step.extern hhargsLex hpreLex hexecLex (Resume.seq _ _ _ _)
-      have hstep9' : Step ⟨E2, m,
-            .extern jsonLexKernel [.var "data" (.ptr .u8), .var "n" .u64,
-              .var "tape" (.ptr .u64), .var "cap" .u64] (some "r"),
-            .seq fullAfterLexBody .stop⟩
-          (.step ⟨E3, m₁, fullAfterLexBody, .stop⟩) := by
-        simpa [hE3] using hstep9
-      have hstep10 : Step ⟨E3, m₁, fullAfterLexBody, .stop⟩
-          (.step ⟨E3, m₁,
-            .assign (.local "s") (.arith .div (.var "r" .u64)
-              (.const (.int 16) .u64) .u64), .seq (.seq fullMachineBody fullTailBody) .stop⟩) :=
-        Step.seq
-      have hstep11 : Step ⟨E3, m₁,
-            .assign (.local "s") (.arith .div (.var "r" .u64)
-              (.const (.int 16) .u64) .u64), .seq (.seq fullMachineBody fullTailBody) .stop⟩
-          (.step ⟨E4, m₁, .seq fullMachineBody fullTailBody, .stop⟩) := by
-        have hs := Step.assignLocal hevalDiv
-          (Resume.seq (E3.update "s" (.int (stc : Int))) m₁
-            (.seq fullMachineBody fullTailBody) .stop)
-        simpa [hE4] using hs
-      have hstep12 : Step ⟨E4, m₁, .seq fullMachineBody fullTailBody, .stop⟩
-          (.step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩) := Step.seq
-      have hcntTake : cnt = ((refLex bs).take cnt).length := by
-        rw [List.length_take]; omega
-      have hmachPre : jsonMachineKernel.kernel.pre [.ptr tb to', .int (cnt : Int)] m₁ =
-          true := jsonMachineKernel_pre hcntTake hcnt8 htape₁.1 hrec'
-      have hmachArgs : evalExprs E4 m₁
-          [.var "tape" (.ptr .u64),
-           .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] =
-          .ok [.ptr tb to', .int (cnt : Int)] := by
-        have htapeEval : evalExpr E4 m₁ (.var "tape" (.ptr .u64)) = .ok (.ptr tb to') := by
-          simp [evalExpr, E4]
-        have hmodExpr : evalExpr E4 m₁
-            (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64) =
-            .ok (.int (cnt : Int)) := by
-          have h := eval_u64_mod16 E4 m₁ (.var "r" .u64) (stc * 16 + cnt)
-            (by simp [evalExpr, E4, rv]) hrv64
-          simpa [show (stc * 16 + cnt) % 16 = cnt from by omega] using h
-        rw [show evalExprs E4 m₁
-            [.var "tape" (.ptr .u64),
-             .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] =
-            (match evalExpr E4 m₁ (.var "tape" (.ptr .u64)) with
-             | .error f => .error f
-             | .ok v1 => match evalExprs E4 m₁
-                 [.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] with
-               | .error f => .error f
-               | .ok vs => .ok (v1 :: vs)) from rfl]
-        rw [htapeEval]
-        rw [show evalExprs E4 m₁
-            [.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] =
-            (match evalExpr E4 m₁
-                (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64) with
-             | .error f => .error f
-             | .ok v2 => .ok (v2 :: [])) from rfl]
-        rw [hmodExpr]
-      have hprefix : ∀ {s' : State} {o : Outcome},
-          Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩ (.step s') →
-          HaltsTo s' o → HaltsTo ⟨E0, m, jsonFullFunc.body, .stop⟩ o := by
-        intro s' o hstep hrest
-        exact HaltsTo.step hstep1 (HaltsTo.step hstep2 (HaltsTo.step hstep3
-          (HaltsTo.step hstep4 (HaltsTo.step hstep5 (HaltsTo.step hstep6
-          (HaltsTo.step hstep7 (HaltsTo.step hstep8 (HaltsTo.step hstep9'
-          (HaltsTo.step hstep10 (HaltsTo.step hstep11 (HaltsTo.step hstep12
-          (HaltsTo.step hstep hrest))))))))))))
-      have hframe1 : jsonFrame m m₁ tb to' (16 + 8 * cnt) :=
-        jsonFrame_shift (to' := to') (k := 16) hframe'
-      have hframe2 : jsonFrame m m₁ tb to' (16 + 8 * (refLex bs).length) := by
-        apply jsonFrame_mono hframe1
+    Step.assignLocal (by simp [evalExpr])
+      (Resume.seq (E1.update "s" (.int 0)) m fullRestBody .stop)
+  have s5 : Step ⟨E2, m, fullRestBody, .stop⟩
+      (.step ⟨E2, m, .extern jsonLexKernel
+        [.var "data" (.ptr .u8), .var "n" .u64, .var "tape" (.ptr .u64), .var "cap" .u64]
+        (some "r"), .seq fullAfterLexBody .stop⟩) := by
+    change Step ⟨E2, m, .seq (.extern jsonLexKernel
+        [.var "data" (.ptr .u8), .var "n" .u64, .var "tape" (.ptr .u64), .var "cap" .u64]
+        (some "r")) fullAfterLexBody, .stop⟩ _
+    exact Step.seq
+  have hhargsLex : evalExprs E2 m
+      [.var "data" (.ptr .u8), .var "n" .u64, .var "tape" (.ptr .u64), .var "cap" .u64] =
+      .ok [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] := by
+    simp [evalExprs, evalExpr, E2]
+  have hpreLex : jsonLexKernel.kernel.pre
+      [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m = true :=
+    jsonLexKernel_pre hbslen.symm h30 hcap64 hal hbytes hrecpre hdis
+  obtain ⟨v₁, m₁, hexecLex, hlexpost, htape₁⟩ :=
+    jsonLexKernel_exec_full hbslen.symm h30 hcap64 hal hbytes hrecpre hdis htape0
+  obtain ⟨db', tb', do₂, to₂, n', cap', bs', hargs', hn', hbytes', hv, hrec', hframe'⟩ := hlexpost
+  cases hargs'
+  have hbs'eq : bs = bs' := bytes_unique hbslen hn'.symm hbytes hbytes'
+  subst bs'
+  let stc : Nat := Json.Abi.statusCode (refLexStatus bs cap)
+  let cnt : Nat := refLexCount bs cap
+  let rv : Int := ((cnt * 16 + stc : Nat) : Int)
+  have hv1 : v₁ = .int rv := by
+    simpa [lexCode, rv, stc, cnt] using hv
+  have hcnt_le : cnt ≤ (refLex bs).length := refLexCount_le_length bs cap
+  have hcnt64 : cnt + 2 < 2 ^ 64 := by
+    have := refLex_length_le bs
+    omega
+  have hstc_lt : stc < 16 := by
+    unfold stc
+    cases refLexStatus bs cap <;> decide
+  have hrv64 : cnt * 16 + stc < 2 ^ 64 := by
+    have h1 : cnt * 16 ≤ 17179869168 := by
+      have h2 : cnt ≤ 1073741823 := by
+        have h3 := refLex_length_le bs
+        have h4 : cnt ≤ (refLex bs).length := refLexCount_le_length bs cap
         omega
-      rcases refLexStatus_cases bs cap with hok | hinv | hout
-      · -- the lexer accepted; the machine decides
-        have hstc0 : stc = 0 := by simp [stc, hok, Json.Abi.statusCode]
-        have hcntlen : cnt = (refLex bs).length := refLexCount_eq_length hok
-        have htakeFull' : (refLex bs).take (refLexCount bs cap) = refLex bs := by
-          rw [refLexCount_eq_length hok]; exact List.take_length
-        have hrec1 : tapeRecords m₁ tb (to' + 16) (refLex bs) := by
-          simpa [htakeFull', cnt] using hrec'
-        by_cases hdr : drive 9 [.docValue] (tapeKinds (refLex bs)) = some [.docDone]
-        · -- the walk accepts
-          have hstatus : refStatus bs cap = .ok :=
-            refStatus_eq_ok hb8 hok hdr
-          have hcond : evalCond E4 m₁
-              (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok true := by
-            refine evalCond_true ?_ (by decide : (1 : Int) ≠ 0)
-            refine eval_cmp_eq_int (wa := (stc : Int)) (wb := 0) ?_ ?_ ?_
-            · simp [evalExpr, E4]
-            · simp [evalExpr]
-            · simp [hstc0]
-          have hexecMach : jsonMachineKernel.kernel.exec [.ptr tb to', .int (cnt : Int)] m₁ =
-              .ok (.int 0) m₁ :=
-            jsonMachineKernel_exec_zero hcntTake hcnt8 htape₁.1 hrec'
-              (by simpa [htakeFull', cnt] using hdr)
-          have hstep13 : Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩
-              (.step ⟨E4, m₁,
-                .extern jsonMachineKernel [.var "tape" (.ptr .u64),
-                  .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
-                .seq fullTailBody .stop⟩) := Step.iteTrue hcond
-          let E5 : Env := jsonFullEnv db tb do' to' n cap rv 0
-          have hE5 : E4.update "s" (.int 0) = E5 :=
-            jsonFullEnv_update_s db tb do' to' n cap rv (stc : Int) 0
-          have hstep14 : Step ⟨E4, m₁,
-                .extern jsonMachineKernel [.var "tape" (.ptr .u64),
-                  .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
-                .seq fullTailBody .stop⟩
-              (.step ⟨E5, m₁, fullTailBody, .stop⟩) := by
-            have hs : Step ⟨E4, m₁,
-                  .extern jsonMachineKernel [.var "tape" (.ptr .u64),
-                    .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
-                  .seq fullTailBody .stop⟩
-                (.step ⟨E4.update "s" (.int 0), m₁, fullTailBody, .stop⟩) :=
-              Step.extern hmachArgs hmachPre hexecMach (Resume.seq _ _ _ _)
-            simpa [hE5] using hs
-          cases htb₁ : m₁.blocks tb with
-          | none =>
-            have hin := htape₁.2.1
-            rw [Mem.inBounds, htb₁] at hin
-            exact absurd hin (by simp)
-          | some tblk =>
-            have hblk := htb₁
-            obtain ⟨htail, hwords⟩ :=
-              jsonFull_tail_halts (env := E5) (tb := tb) (to' := to') (m := m₁)
-                (blk := tblk) (s := .ok) (w := 0) hblk
-                (by simp [E5]) (by simp [E5]) (by decide)
-                htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
-            have hrecFin : tapeRecords (storedU64 (storedU64 m₁ tblk tb to' (0 : Int))
-                  (tblk.writeRange to' (Chunk.encode .u64 (.int (0 : Int))))
-                  tb (to' + 8) 0) tb (to' + 16) (refLex bs) :=
-              jsonFull_tail_records hrec1 hblk
-            have hframeFin : jsonFrame m (storedU64 (storedU64 m₁ tblk tb to' (0 : Int))
-                  (tblk.writeRange to' (Chunk.encode .u64 (.int (0 : Int))))
-                  tb (to' + 8) 0) tb to' (16 + 8 * (refLex bs).length) :=
-              jsonFull_tail_frame hframe2 hblk (by omega)
-            refine ⟨.int (0 : Int),
-              storedU64 (storedU64 m₁ tblk tb to' (0 : Int))
-                (tblk.writeRange to' (Chunk.encode .u64 (.int (0 : Int))))
-                tb (to' + 8) 0, hprefix hstep13 (HaltsTo.step hstep14 htail), ?_⟩
-            exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do')
-              (to' := to') (n := n) (cap := cap) (m := m) (bs := bs) (s := .ok) (w := 0)
-              hn8 hbslen hbytes hstatus (by decide) hwords hframeFin
-              (fun _ => ⟨hrecFin, full_decode_ok hb8⟩)
-        · -- the walk rejects
-          have hstatus : refStatus bs cap = .invalid :=
-            refStatus_eq_invalid_of_not_drive hb8 hok hdr
-          have hcond : evalCond E4 m₁
-              (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok true := by
-            refine evalCond_true ?_ (by decide : (1 : Int) ≠ 0)
-            refine eval_cmp_eq_int (wa := (stc : Int)) (wb := 0) ?_ ?_ ?_
-            · simp [evalExpr, E4]
-            · simp [evalExpr]
-            · simp [hstc0]
-          have hexecMach : jsonMachineKernel.kernel.exec [.ptr tb to', .int (cnt : Int)] m₁ =
-              .ok (.int 1) m₁ :=
-            jsonMachineKernel_exec_one hcntTake hcnt8 htape₁.1 hrec'
-              (by simpa [htakeFull', cnt] using hdr)
-          have hstep13 : Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩
-              (.step ⟨E4, m₁,
-                .extern jsonMachineKernel [.var "tape" (.ptr .u64),
-                  .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
-                .seq fullTailBody .stop⟩) := Step.iteTrue hcond
-          let E5 : Env := jsonFullEnv db tb do' to' n cap rv 1
-          have hE5 : E4.update "s" (.int 1) = E5 :=
-            jsonFullEnv_update_s db tb do' to' n cap rv (stc : Int) 1
-          have hstep14 : Step ⟨E4, m₁,
-                .extern jsonMachineKernel [.var "tape" (.ptr .u64),
-                  .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
-                .seq fullTailBody .stop⟩
-              (.step ⟨E5, m₁, fullTailBody, .stop⟩) := by
-            have hs : Step ⟨E4, m₁,
-                  .extern jsonMachineKernel [.var "tape" (.ptr .u64),
-                    .arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
-                  .seq fullTailBody .stop⟩
-                (.step ⟨E4.update "s" (.int 1), m₁, fullTailBody, .stop⟩) :=
-              Step.extern hmachArgs hmachPre hexecMach (Resume.seq _ _ _ _)
-            simpa [hE5] using hs
-          cases htb₁ : m₁.blocks tb with
-          | none =>
-            have hin := htape₁.2.1
-            rw [Mem.inBounds, htb₁] at hin
-            exact absurd hin (by simp)
-          | some tblk =>
-            have hblk := htb₁
-            obtain ⟨htail, hwords⟩ :=
-              jsonFull_tail_halts (env := E5) (tb := tb) (to' := to') (m := m₁)
-                (blk := tblk) (s := .invalid) (w := 1) hblk
-                (by simp [E5]) (by simp [E5]) (by decide)
-                htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
-            have hframeFin : jsonFrame m (storedU64 (storedU64 m₁ tblk tb to' (1 : Int))
-                  (tblk.writeRange to' (Chunk.encode .u64 (.int (1 : Int))))
-                  tb (to' + 8) 0) tb to' (16 + 8 * (refLex bs).length) :=
-              jsonFull_tail_frame hframe2 hblk (by omega)
-            refine ⟨.int (1 : Int),
-              storedU64 (storedU64 m₁ tblk tb to' (1 : Int))
-                (tblk.writeRange to' (Chunk.encode .u64 (.int (1 : Int))))
-                tb (to' + 8) 0, hprefix hstep13 (HaltsTo.step hstep14 htail), ?_⟩
-            exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do')
-              (to' := to') (n := n) (cap := cap) (m := m) (bs := bs) (s := .invalid)
-              (w := 1) hn8 hbslen hbytes hstatus (by decide) hwords hframeFin
-              (fun h => by cases h)
-      · -- the lexer's tokenizer refuses the input
-        have hstc1 : stc = 1 := by simp [stc, hinv, Json.Abi.statusCode]
-        have hstatus : refStatus bs cap = .invalid := refStatus_eq_invalid hb8 hinv
-        have hcond : evalCond E4 m₁
-            (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok false := by
-          refine evalCond_false ?_ (by decide : (0 : Int) = 0)
-          refine eval_cmp_eq_zero (wa := (stc : Int)) (wb := 0) ?_ ?_ ?_
-          · simp [evalExpr, E4]
-          · simp [evalExpr]
-          · simp [hstc1]
-        have hstep13 : Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩
-            (.step ⟨E4, m₁, .skip, .seq fullTailBody .stop⟩) := Step.iteFalse hcond
-        have hstep14 : Step ⟨E4, m₁, .skip, .seq fullTailBody .stop⟩
-            (.step ⟨E4, m₁, fullTailBody, .stop⟩) := Step.skip (Resume.seq _ _ _ _)
-        cases htb₁ : m₁.blocks tb with
-        | none =>
-          have hin := htape₁.2.1
-          rw [Mem.inBounds, htb₁] at hin
-          exact absurd hin (by simp)
-        | some tblk =>
-          have hblk := htb₁
-          obtain ⟨htail, hwords⟩ :=
-            jsonFull_tail_halts (env := E4) (tb := tb) (to' := to') (m := m₁)
-              (blk := tblk) (s := .invalid) (w := 1) hblk
-              (by simp [E4, hstc1]) (by simp [E4, hstc1]) (by decide)
-              htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
-          have hframeFin : jsonFrame m (storedU64 (storedU64 m₁ tblk tb to' (1 : Int))
-                (tblk.writeRange to' (Chunk.encode .u64 (.int (1 : Int))))
-                tb (to' + 8) 0) tb to' (16 + 8 * (refLex bs).length) :=
-            jsonFull_tail_frame hframe2 hblk (by omega)
-          refine ⟨.int (1 : Int),
-            storedU64 (storedU64 m₁ tblk tb to' (1 : Int))
-              (tblk.writeRange to' (Chunk.encode .u64 (.int (1 : Int))))
-              tb (to' + 8) 0, hprefix hstep13 (HaltsTo.step hstep14 htail), ?_⟩
-          exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do')
-            (to' := to') (n := n) (cap := cap) (m := m) (bs := bs) (s := .invalid)
-            (w := 1) hn8 hbslen hbytes hstatus (by decide) hwords hframeFin
-            (fun h => by cases h)
-      · -- the lexer ran out of record capacity
-        have hstc4 : stc = 4 := by simp [stc, hout, Json.Abi.statusCode]
-        have hstatus : refStatus bs cap = .outOfCapacity :=
-          refStatus_eq_outOfCapacity hb8 hout
-        have hcond : evalCond E4 m₁
-            (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok false := by
-          refine evalCond_false ?_ (by decide : (0 : Int) = 0)
-          refine eval_cmp_eq_zero (wa := (stc : Int)) (wb := 0) ?_ ?_ ?_
-          · simp [evalExpr, E4]
-          · simp [evalExpr]
-          · simp [hstc4]
-        have hstep13 : Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩
-            (.step ⟨E4, m₁, .skip, .seq fullTailBody .stop⟩) := Step.iteFalse hcond
-        have hstep14 : Step ⟨E4, m₁, .skip, .seq fullTailBody .stop⟩
-            (.step ⟨E4, m₁, fullTailBody, .stop⟩) := Step.skip (Resume.seq _ _ _ _)
-        cases htb₁ : m₁.blocks tb with
-        | none =>
-          have hin := htape₁.2.1
-          rw [Mem.inBounds, htb₁] at hin
-          exact absurd hin (by simp)
-        | some tblk =>
-          have hblk := htb₁
-          obtain ⟨htail, hwords⟩ :=
-            jsonFull_tail_halts (env := E4) (tb := tb) (to' := to') (m := m₁)
-              (blk := tblk) (s := .outOfCapacity) (w := 4) hblk
-              (by simp [E4, hstc4]) (by simp [E4, hstc4]) (by decide)
-              htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
-          have hframeFin : jsonFrame m (storedU64 (storedU64 m₁ tblk tb to' (4 : Int))
-                (tblk.writeRange to' (Chunk.encode .u64 (.int (4 : Int))))
-                tb (to' + 8) 0) tb to' (16 + 8 * (refLex bs).length) :=
-            jsonFull_tail_frame hframe2 hblk (by omega)
-          refine ⟨.int (4 : Int),
-            storedU64 (storedU64 m₁ tblk tb to' (4 : Int))
-              (tblk.writeRange to' (Chunk.encode .u64 (.int (4 : Int))))
-              tb (to' + 8) 0, hprefix hstep13 (HaltsTo.step hstep14 htail), ?_⟩
-          exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do')
-            (to' := to') (n := n) (cap := cap) (m := m) (bs := bs) (s := .outOfCapacity)
-            (w := 4) hn8 hbslen hbytes hstatus (by decide) hwords hframeFin
-            (fun h => by cases h)
+      calc cnt * 16 ≤ 1073741823 * 16 := Nat.mul_le_mul_right 16 h2
+        _ = 17179869168 := by decide
+    have h2 : stc ≤ 15 := by omega
+    omega
+  have hstc0_iff : stc = 0 ↔ refLexStatus bs cap = .ok := by
+    unfold stc
+    cases refLexStatus bs cap <;> simp [Json.Abi.statusCode]
+  let E3 : Env := jsonFullEnv db tb do' to' n cap rv 0
+  let E4 : Env := jsonFullEnv db tb do' to' n cap rv (stc : Int)
+  have hE3 : E2.update "r" (.int rv) = E3 := jsonFullEnv_update_r db tb do' to' n cap 0 0 rv
+  have hevalMod : evalExpr E3 m₁
+      (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64) =
+      .ok (.int (stc : Int)) := by
+    have h := eval_u64_mod16 E3 m₁ (.var "r" .u64) (cnt * 16 + stc)
+      (by simp [evalExpr, E3, rv]) hrv64
+    simpa [show (cnt * 16 + stc) % 16 = stc from by omega] using h
+  have hE4 : E3.update "s" (.int (stc : Int)) = E4 :=
+    jsonFullEnv_update_s db tb do' to' n cap rv 0 (stc : Int)
+  have s6 : Step ⟨E2, m, .extern jsonLexKernel
+        [.var "data" (.ptr .u8), .var "n" .u64, .var "tape" (.ptr .u64), .var "cap" .u64]
+        (some "r"), .seq fullAfterLexBody .stop⟩
+      (.step ⟨E3, m₁, fullAfterLexBody, .stop⟩) := by
+    have h := Step.extern (env := E2) (m := m) (kd := jsonLexKernel)
+      (args := [.var "data" (.ptr .u8), .var "n" .u64, .var "tape" (.ptr .u64),
+        .var "cap" .u64]) (dest := some "r") (k := .seq fullAfterLexBody .stop)
+      hhargsLex hpreLex (by simpa [hv1] using hexecLex) (Resume.seq _ _ _ _)
+    simpa [bindDest, hE3] using h
+  have s7 : Step ⟨E3, m₁, fullAfterLexBody, .stop⟩
+      (.step ⟨E3, m₁,
+        .assign (.local "s") (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64),
+        .seq (.seq fullMachineBody fullTailBody) .stop⟩) := by
+    change Step ⟨E3, m₁, .seq
+      (.assign (.local "s") (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64))
+      (.seq fullMachineBody fullTailBody), .stop⟩ _
+    exact Step.seq
+  have s8 : Step ⟨E3, m₁,
+        .assign (.local "s") (.arith .mod (.var "r" .u64) (.const (.int 16) .u64) .u64),
+        .seq (.seq fullMachineBody fullTailBody) .stop⟩
+      (.step ⟨E4, m₁, .seq fullMachineBody fullTailBody, .stop⟩) := by
+    have hs := Step.assignLocal hevalMod
+      (Resume.seq (E3.update "s" (.int (stc : Int))) m₁
+        (.seq fullMachineBody fullTailBody) .stop)
+    simpa [hE4] using hs
+  have s9 : Step ⟨E4, m₁, .seq fullMachineBody fullTailBody, .stop⟩
+      (.step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩) := Step.seq
+  have hpref : ∀ {s' : State} {o : Outcome},
+      Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩ (.step s') →
+      HaltsTo s' o → HaltsTo ⟨E0, m, jsonFullFunc.body, .stop⟩ o := by
+    intro s' o hstep hrest
+    exact HaltsTo.step s1 (HaltsTo.step s2 (HaltsTo.step s3 (HaltsTo.step s4
+      (HaltsTo.step s5 (HaltsTo.step s6 (HaltsTo.step s7 (HaltsTo.step s8
+        (HaltsTo.step s9 (HaltsTo.step hstep hrest))))))))) 
+  by_cases hstc0 : stc = 0
+  · -- the lexer accepted: the machine decides
+    have hok : refLexStatus bs cap = .ok := hstc0_iff.mp hstc0
+    have hcntlen : cnt = (refLex bs).length := refLexCount_eq_length hok
+    have htake_full : (refLex bs).take cnt = refLex bs := by
+      rw [hcntlen]; exact List.take_length
+    have hnotCap : ¬ fullRefMaxTokens cap < (refLex bs).length := by
+      intro hc
+      unfold refLexStatus at hok
+      rw [if_pos hc] at hok
+      exact absurd hok (by decide)
+    have hlexne : Walk.tokenize bs ≠ none := by
+      intro ht
+      unfold refLexStatus at hok
+      rw [if_neg hnotCap, if_pos ht] at hok
+      exact absurd hok (by decide)
+    have hrefStat : refStatus bs cap = machineStatus (refLex bs) :=
+      refStatus_eq_machineStatus (by omega) hnotCap hlexne
+    let smach : Nat := Json.Abi.statusCode (machineStatus (refLex bs))
+    have hsw : smach = Json.Abi.statusCode (refStatus bs cap) := by
+      simp [smach, hrefStat]
+    have hcondT : evalCond E4 m₁
+        (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok true := by
+      refine evalCond_true ?_ (by decide : (1 : Int) ≠ 0)
+      exact eval_cmp_eq_int (wa := (stc : Int)) (wb := 0)
+        (by simp [evalExpr, E4]) (by simp [evalExpr]) (by simp [hstc0])
+    have hcntTake : cnt = ((refLex bs).take cnt).length := by
+      rw [List.length_take]; omega
+    have hmachPre : jsonMachineKernel.kernel.pre [.ptr tb to', .int (cnt : Int)] m₁ = true :=
+      jsonMachineKernel_pre hcntTake hcnt64 htape₁.1 hrec'
+    have htapeEval : evalExpr E4 m₁ (.var "tape" (.ptr .u64)) = .ok (.ptr tb to') := by
+      simp [evalExpr, E4]
+    have hdivExpr : evalExpr E4 m₁
+        (.arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64) =
+        .ok (.int (cnt : Int)) := by
+      have h := eval_u64_div16 E4 m₁ (.var "r" .u64) (cnt * 16 + stc)
+        (by simp [evalExpr, E4, rv]) hrv64
+      simpa [show (cnt * 16 + stc) / 16 = cnt from by omega] using h
+    have hmachArgs : evalExprs E4 m₁
+        [.var "tape" (.ptr .u64),
+         .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64] =
+        .ok [.ptr tb to', .int (cnt : Int)] := by
+      simp [evalExprs, htapeEval, hdivExpr]
+    have hmachExec : jsonMachineKernel.kernel.exec [.ptr tb to', .int (cnt : Int)] m₁ =
+        .ok (.int (Json.Abi.statusCode (machineStatus (refLex bs)) : Int)) m₁ := by
+      obtain ⟨b, hexec, hb⟩ := jsonMachineKernel_exec hcntTake hcnt64 htape₁.1 hrec'
+      rw [hb, htake_full] at hexec
+      exact hexec
+    let E5 : Env := jsonFullEnv db tb do' to' n cap rv (smach : Int)
+    have hE5 : E4.update "s" (.int (smach : Int)) = E5 :=
+      jsonFullEnv_update_s db tb do' to' n cap rv (stc : Int) (smach : Int)
+    have hstepM1 : Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩
+        (.step ⟨E4, m₁, .extern jsonMachineKernel [.var "tape" (.ptr .u64),
+          .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
+          .seq fullTailBody .stop⟩) := by
+      change Step ⟨E4, m₁, .ite
+        (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+        (.extern jsonMachineKernel [.var "tape" (.ptr .u64),
+          .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s")) .skip,
+        .seq fullTailBody .stop⟩ _
+      exact Step.iteTrue hcondT
+    have hstepM2 : Step ⟨E4, m₁, .extern jsonMachineKernel
+          [.var "tape" (.ptr .u64),
+           .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s"),
+          .seq fullTailBody .stop⟩
+        (.step ⟨E5, m₁, fullTailBody, .stop⟩) := by
+      have h := Step.extern (env := E4) (m := m₁) (kd := jsonMachineKernel)
+        (args := [.var "tape" (.ptr .u64),
+          .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64])
+        (dest := some "s") (k := .seq fullTailBody .stop)
+        hmachArgs hmachPre hmachExec (Resume.seq _ _ _ _)
+      simpa [bindDest, hE5, smach] using h
+    cases htb₁ : m₁.blocks tb with
+    | none =>
+      have hin := htape₁.2.1
+      rw [Mem.inBounds, htb₁] at hin
+      exact absurd hin (by simp)
+    | some tblk =>
+      have hblk := htb₁
+      have hsw' : smach = Json.Abi.statusCode (refStatus bs cap) := hsw
+      obtain ⟨htail, hwords⟩ :=
+        jsonFull_tail_halts (env := E5) (tb := tb) (to' := to') (m := m₁)
+          (blk := tblk) (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
+          hblk (by simp [E5]) (by simp [E5, hsw'])
+          (by rfl) htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
+      let mfin : Mem := storedU64 (storedU64 m₁ tblk tb to'
+          (Json.Abi.statusCode (refStatus bs cap) : Int))
+        (tblk.writeRange to' (Chunk.encode .u64
+          (.int (Json.Abi.statusCode (refStatus bs cap) : Int)))) tb (to' + 8) 0
+      have hrecFin : tapeRecords mfin tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) :=
+        jsonFull_tail_records hrec' hblk
+      have hframeFin : jsonFrame m mfin tb to' (16 + 8 * refLexCount bs cap) :=
+        jsonFull_tail_frame (jsonFrame_shift (k := 16) hframe') hblk (by omega)
+      refine ⟨.int (Json.Abi.statusCode (refStatus bs cap)),
+        mfin, ?_, ?_⟩
+      · exact hpref hstepM1 (HaltsTo.step hstepM2 htail)
+      · exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do') (to' := to')
+          (n := n) (cap := cap) (m := m) (m' := mfin) (bs := bs)
+          (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
+          hbslen (by omega) hbytes rfl rfl hwords hrecFin hframeFin
+          (fun hs => by
+            refine ⟨hcntlen, ?_, full_decode_ok (by omega)⟩
+            have hw := hwords
+            rw [hs] at hw
+            simpa [okHeader, twoWords, Json.Abi.statusWord, Json.Abi.statusCode,
+              Json.Abi.offsetWord, mfin, hs] using hw)
+  · -- the lexer refused: its packed status stands
+    have hstatEq : refStatus bs cap = refLexStatus bs cap := by
+      rcases refLexStatus_cases bs cap with h | h | h
+      · exact absurd (hstc0_iff.mpr h) hstc0
+      · exact (refStatus_eq_invalid_of_refLexStatus (by omega) h).trans h.symm
+      · exact (refStatus_eq_outOfCapacity_of_refLexStatus (by omega) h).trans h.symm
+    have hstcw : stc = Json.Abi.statusCode (refStatus bs cap) := by
+      rw [hstatEq]
+    have hcondF : evalCond E4 m₁
+        (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64)) = .ok false := by
+      refine evalCond_false ?_ (by decide : (0 : Int) = 0)
+      exact eval_cmp_eq_zero (wa := (stc : Int)) (wb := 0)
+        (by simp [evalExpr, E4]) (by simp [evalExpr]) (by simp [hstc0])
+    have hstepM1 : Step ⟨E4, m₁, fullMachineBody, .seq fullTailBody .stop⟩
+        (.step ⟨E4, m₁, .skip, .seq fullTailBody .stop⟩) := by
+      change Step ⟨E4, m₁, .ite
+        (.cmp .eq (.var "s" .u64) (.const (.int 0) .u64))
+        (.extern jsonMachineKernel [.var "tape" (.ptr .u64),
+          .arith .div (.var "r" .u64) (.const (.int 16) .u64) .u64] (some "s")) .skip,
+        .seq fullTailBody .stop⟩ _
+      exact Step.iteFalse hcondF
+    have hstepM2 : Step ⟨E4, m₁, .skip, .seq fullTailBody .stop⟩
+        (.step ⟨E4, m₁, fullTailBody, .stop⟩) := Step.skip (Resume.seq _ _ _ _)
+    cases htb₁ : m₁.blocks tb with
+    | none =>
+      have hin := htape₁.2.1
+      rw [Mem.inBounds, htb₁] at hin
+      exact absurd hin (by simp)
+    | some tblk =>
+      have hblk := htb₁
+      obtain ⟨htail, hwords⟩ :=
+        jsonFull_tail_halts (env := E4) (tb := tb) (to' := to') (m := m₁)
+          (blk := tblk) (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
+          hblk (by simp [E4]) (by simp [E4, hstcw])
+          (by rfl) htape₁.2.1 htape₁.2.2.1 htape₁.2.2.2.1 htape₁.2.2.2.2.1 hal
+      let mfin : Mem := storedU64 (storedU64 m₁ tblk tb to'
+          (Json.Abi.statusCode (refStatus bs cap) : Int))
+        (tblk.writeRange to' (Chunk.encode .u64
+          (.int (Json.Abi.statusCode (refStatus bs cap) : Int)))) tb (to' + 8) 0
+      have hrecFin : tapeRecords mfin tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) :=
+        jsonFull_tail_records hrec' hblk
+      have hframeFin : jsonFrame m mfin tb to' (16 + 8 * refLexCount bs cap) :=
+        jsonFull_tail_frame (jsonFrame_shift (k := 16) hframe') hblk (by omega)
+      refine ⟨.int (Json.Abi.statusCode (refStatus bs cap)),
+        mfin, ?_, ?_⟩
+      · exact hpref hstepM1 (HaltsTo.step hstepM2 htail)
+      · exact jsonFull_post_of_frame (db := db) (tb := tb) (do' := do') (to' := to')
+          (n := n) (cap := cap) (m := m) (m' := mfin) (bs := bs)
+          (s := refStatus bs cap) (w := Json.Abi.statusCode (refStatus bs cap))
+          hbslen (by omega) hbytes rfl rfl hwords hrecFin hframeFin
+          (fun h => absurd (hstcw.trans (by rw [h]; rfl)) hstc0)
 
-/-- The full entry is a verified function. -/
 theorem jsonFull_verified : Verified jsonFullFunc jsonFullContract := by
   exact satisfiesTotal_verified jsonFull_totalCorrect
 
@@ -9426,6 +9945,10 @@ def fullSourceLines : List String := fullSource.splitOn "\n"
 def fullHeaderLines : List String := fullHeader.splitOn "\n"
 def fullBodyLines : List String :=
   [ "#include \"json_parser.h\"",
+    "static uint64_t scan_number(const uint8_t *data, uint64_t n, uint64_t i) {",
+    "  while (i < n && 48 <= data[i] && data[i] <= 57) { i = i + 1; }",
+    "  return i;",
+    "}",
     "static uint64_t scan_token(const uint8_t *p, uint64_t i, uint64_t n) {",
     "  uint64_t r = 0;",
     "  if (i < n && p[i] == 91) { r = (i + 1) * 16; }",
@@ -9495,14 +10018,14 @@ def fullBodyLines : List String :=
     "    while (i < n && (data[i] == 32 || data[i] == 9 || data[i] == 10 || data[i] == 13)) { i = i + 1; }",
     "    if (i < n) {",
     "      r = scan_token(data, i, n);",
-    "      if (r == 0) { return 16 + k; }",
-    "      if (k + 2 >= cap) { return 64 + k; }",
+    "      if (r == 0) { return k * 16 + 1; }",
+    "      if (k + 2 >= cap) { return k * 16 + 4; }",
     "      tape[2 + k] = r % 16 + i * 16 + (r / 16) * 17179869184;",
     "      k = k + 1;",
     "      i = r / 16;",
     "    }",
     "  }",
-    "  return k;",
+    "  return k * 16;",
     "}",
     "static uint64_t json_machine(const uint64_t *tape, uint64_t count) {",
     "  uint64_t k = 0;",
@@ -9525,10 +10048,9 @@ def fullBodyLines : List String :=
     "uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {",
     "  uint64_t r = 0;",
     "  uint64_t s = 0;",
-    "  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }",
     "  r = json_lex(data, n, tape, cap);",
-    "  s = r / 16;",
-    "  if (s == 0) { s = json_machine(tape, r % 16); }",
+    "  s = r % 16;",
+    "  if (s == 0) { s = json_machine(tape, r / 16); }",
     "  tape[0] = s; tape[1] = 0;",
     "  return s;",
     "}" ]
@@ -9584,7 +10106,7 @@ private theorem fullWitness_load_u8 {m : Mem} {b : Block} {o : Offset} {c : UInt
     · simp [hb, hosz] at h
 
 theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
-    (h8 : bytes.length ≤ 8) (h2 : 2 ≤ cap) (hcap : cap < 2 ^ 64) :
+    (h30 : bytes.length < 2 ^ 30) (h2 : 2 ≤ cap) (hcap : cap < 2 ^ 64) :
     jsonFullPre [.ptr 1 0, .int (bytes.length : Int), .ptr 2 0, .int (cap : Int)]
       (fullWitnessMem bytes cap) := by
   have hblk1 : (fullWitnessMem bytes cap).blocks 1 =
@@ -9595,7 +10117,7 @@ theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
   have hblk2 : (fullWitnessMem bytes cap).blocks 2 =
       some { size := 8 * cap, data := fun _ => .byte 0, writable := fun _ => true } := by
     simp [fullWitnessMem]
-  refine ⟨1, 2, 0, 0, bytes.length, cap, rfl, by omega, hcap, ?_, ?_, ?_, ?_⟩
+  refine ⟨1, 2, 0, 0, bytes.length, cap, rfl, hcap, ?_, ?_, ?_, ?_⟩
   · refine ⟨by decide, ?_, ?_, ?_, ?_, ?_⟩
     · have h : 0 + 8 ≤ 8 * cap := by omega
       simp [Mem.inBounds, hblk2, h]
@@ -9622,14 +10144,10 @@ theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
       rw [decide_eq_true_eq]
       exact h
     · simp [Mem.writable, hblk2, Alloc.canWrite, List.all_eq_true]
-  · refine Or.inr ⟨h8, ?_, ?_⟩
-    · have hb : (fullWitnessMem bytes cap).blocks 1 =
-          some { size := bytes.length,
-                 data := fun j => if h : j < bytes.length then .byte (bytes[j]'h) else .undef,
-                 writable := fun _ => true } := hblk1
-      show (fullWitnessMem bytes cap).inBounds 1 0 bytes.length = true
+  · refine ⟨h30, ?_, ?_⟩
+    · show (fullWitnessMem bytes cap).inBounds 1 0 bytes.length = true
       unfold Mem.inBounds
-      rw [hb]
+      rw [hblk1]
       show decide (0 + bytes.length ≤ bytes.length) = true
       rw [decide_eq_true_eq]
       omega
@@ -9639,8 +10157,6 @@ theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
         simp [Mem.cell?, hblk1, hk]
       exact ⟨_, fullWitness_load_u8 hcell⟩
   · exact Or.inl (by decide)
-
-/-! ## Witness heaps and the concrete reference statuses -/
 
 /-- Two byte lists with the same length that both read back from the witness
 heap are equal. -/
@@ -9709,67 +10225,380 @@ private theorem jsonTokenize_spaced_two :
   rw [tokenize, h0, h1, h3]
   rfl
 
+private theorem jsonTokenize_array_nine :
+    Walk.tokenize [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] =
+      some [⟨.openBracket, 0, 1⟩, ⟨.number, 1, 2⟩, ⟨.comma, 2, 3⟩, ⟨.number, 3, 4⟩, ⟨.comma, 4, 5⟩, ⟨.number, 5, 8⟩, ⟨.closeBracket, 8, 9⟩] := by
+  have h0 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 0 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 1).map
+        (fun rest => ⟨.openBracket, 0, 1⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 0) (tk := ⟨.openBracket, 0, 1⟩)
+      (by decide) (by decide)
+  have h1 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 1 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 2).map
+        (fun rest => ⟨.number, 1, 2⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 1) (tk := ⟨.number, 1, 2⟩)
+      (by decide) (by decide)
+  have h2 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 2 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 3).map
+        (fun rest => ⟨.comma, 2, 3⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 2) (tk := ⟨.comma, 2, 3⟩)
+      (by decide) (by decide)
+  have h3 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 3 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 4).map
+        (fun rest => ⟨.number, 3, 4⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 3) (tk := ⟨.number, 3, 4⟩)
+      (by decide) (by decide)
+  have h4 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 4 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 5).map
+        (fun rest => ⟨.comma, 4, 5⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 4) (tk := ⟨.comma, 4, 5⟩)
+      (by decide) (by decide)
+  have h5 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 5 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 8).map
+        (fun rest => ⟨.number, 5, 8⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 5) (tk := ⟨.number, 5, 8⟩)
+      (by decide) (by decide)
+  have h6 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 8 =
+      (tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 9).map
+        (fun rest => ⟨.closeBracket, 8, 9⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D]) (i := 8) (tk := ⟨.closeBracket, 8, 9⟩)
+      (by decide) (by decide)
+  have h7 : tokenizeFrom [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 9 = some [] :=
+    tokenizeFrom_end [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] (i := 9) (by decide)
+  rw [Walk.tokenize, h0, h1, h2, h3, h4, h5, h6, h7]
+  rfl
+
+private theorem jsonTokenize_longNumber :
+    Walk.tokenize [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] =
+      some [⟨.number, 0, 21⟩] := by
+  have h0 : tokenizeFrom [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 0 =
+      (tokenizeFrom [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 21).map
+        (fun rest => ⟨.number, 0, 21⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31]) (i := 0) (tk := ⟨.number, 0, 21⟩)
+      (by decide) (by decide)
+  have h1 : tokenizeFrom [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 21 = some [] :=
+    tokenizeFrom_end [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] (i := 21) (by decide)
+  rw [Walk.tokenize, h0, h1]
+  rfl
+
+private theorem jsonTokenize_depth19 :
+    Walk.tokenize [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] =
+      some [⟨.openBracket, 0, 1⟩, ⟨.openBracket, 1, 2⟩, ⟨.openBracket, 2, 3⟩, ⟨.openBracket, 3, 4⟩, ⟨.openBracket, 4, 5⟩, ⟨.openBracket, 5, 6⟩, ⟨.openBracket, 6, 7⟩, ⟨.openBracket, 7, 8⟩, ⟨.openBracket, 8, 9⟩, ⟨.number, 9, 10⟩, ⟨.closeBracket, 10, 11⟩, ⟨.closeBracket, 11, 12⟩, ⟨.closeBracket, 12, 13⟩, ⟨.closeBracket, 13, 14⟩, ⟨.closeBracket, 14, 15⟩, ⟨.closeBracket, 15, 16⟩, ⟨.closeBracket, 16, 17⟩, ⟨.closeBracket, 17, 18⟩, ⟨.closeBracket, 18, 19⟩] := by
+  have h0 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 0 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 1).map
+        (fun rest => ⟨.openBracket, 0, 1⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 0) (tk := ⟨.openBracket, 0, 1⟩)
+      (by decide) (by decide)
+  have h1 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 1 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 2).map
+        (fun rest => ⟨.openBracket, 1, 2⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 1) (tk := ⟨.openBracket, 1, 2⟩)
+      (by decide) (by decide)
+  have h2 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 2 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 3).map
+        (fun rest => ⟨.openBracket, 2, 3⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 2) (tk := ⟨.openBracket, 2, 3⟩)
+      (by decide) (by decide)
+  have h3 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 3 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 4).map
+        (fun rest => ⟨.openBracket, 3, 4⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 3) (tk := ⟨.openBracket, 3, 4⟩)
+      (by decide) (by decide)
+  have h4 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 4 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 5).map
+        (fun rest => ⟨.openBracket, 4, 5⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 4) (tk := ⟨.openBracket, 4, 5⟩)
+      (by decide) (by decide)
+  have h5 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 5 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 6).map
+        (fun rest => ⟨.openBracket, 5, 6⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 5) (tk := ⟨.openBracket, 5, 6⟩)
+      (by decide) (by decide)
+  have h6 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 6 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 7).map
+        (fun rest => ⟨.openBracket, 6, 7⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 6) (tk := ⟨.openBracket, 6, 7⟩)
+      (by decide) (by decide)
+  have h7 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 7 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 8).map
+        (fun rest => ⟨.openBracket, 7, 8⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 7) (tk := ⟨.openBracket, 7, 8⟩)
+      (by decide) (by decide)
+  have h8 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 8 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 9).map
+        (fun rest => ⟨.openBracket, 8, 9⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 8) (tk := ⟨.openBracket, 8, 9⟩)
+      (by decide) (by decide)
+  have h9 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 9 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 10).map
+        (fun rest => ⟨.number, 9, 10⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 9) (tk := ⟨.number, 9, 10⟩)
+      (by decide) (by decide)
+  have h10 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 10 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 11).map
+        (fun rest => ⟨.closeBracket, 10, 11⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 10) (tk := ⟨.closeBracket, 10, 11⟩)
+      (by decide) (by decide)
+  have h11 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 11 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 12).map
+        (fun rest => ⟨.closeBracket, 11, 12⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 11) (tk := ⟨.closeBracket, 11, 12⟩)
+      (by decide) (by decide)
+  have h12 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 12 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 13).map
+        (fun rest => ⟨.closeBracket, 12, 13⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 12) (tk := ⟨.closeBracket, 12, 13⟩)
+      (by decide) (by decide)
+  have h13 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 13 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 14).map
+        (fun rest => ⟨.closeBracket, 13, 14⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 13) (tk := ⟨.closeBracket, 13, 14⟩)
+      (by decide) (by decide)
+  have h14 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 14 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 15).map
+        (fun rest => ⟨.closeBracket, 14, 15⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 14) (tk := ⟨.closeBracket, 14, 15⟩)
+      (by decide) (by decide)
+  have h15 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 15 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 16).map
+        (fun rest => ⟨.closeBracket, 15, 16⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 15) (tk := ⟨.closeBracket, 15, 16⟩)
+      (by decide) (by decide)
+  have h16 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 16 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 17).map
+        (fun rest => ⟨.closeBracket, 16, 17⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 16) (tk := ⟨.closeBracket, 16, 17⟩)
+      (by decide) (by decide)
+  have h17 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 17 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 18).map
+        (fun rest => ⟨.closeBracket, 17, 18⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 17) (tk := ⟨.closeBracket, 17, 18⟩)
+      (by decide) (by decide)
+  have h18 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 18 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 19).map
+        (fun rest => ⟨.closeBracket, 18, 19⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]) (i := 18) (tk := ⟨.closeBracket, 18, 19⟩)
+      (by decide) (by decide)
+  have h19 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 19 = some [] :=
+    tokenizeFrom_end [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] (i := 19) (by decide)
+  rw [Walk.tokenize, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19]
+  rfl
+
+private theorem jsonTokenize_noDoc :
+    Walk.tokenize [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] =
+      some [⟨.openBracket, 0, 1⟩, ⟨.openBracket, 1, 2⟩, ⟨.openBracket, 2, 3⟩, ⟨.openBracket, 3, 4⟩, ⟨.openBracket, 4, 5⟩, ⟨.openBracket, 5, 6⟩, ⟨.openBracket, 6, 7⟩, ⟨.openBracket, 7, 8⟩, ⟨.openBracket, 8, 9⟩, ⟨.number, 9, 10⟩, ⟨.closeBracket, 10, 11⟩, ⟨.closeBracket, 11, 12⟩, ⟨.closeBracket, 12, 13⟩, ⟨.closeBracket, 13, 14⟩, ⟨.closeBracket, 14, 15⟩, ⟨.closeBracket, 15, 16⟩, ⟨.closeBracket, 16, 17⟩, ⟨.closeBracket, 17, 18⟩, ⟨.closeBracket, 18, 19⟩, ⟨.number, 20, 21⟩] := by
+  have h0 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 0 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 1).map
+        (fun rest => ⟨.openBracket, 0, 1⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 0) (tk := ⟨.openBracket, 0, 1⟩)
+      (by decide) (by decide)
+  have h1 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 1 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 2).map
+        (fun rest => ⟨.openBracket, 1, 2⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 1) (tk := ⟨.openBracket, 1, 2⟩)
+      (by decide) (by decide)
+  have h2 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 2 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 3).map
+        (fun rest => ⟨.openBracket, 2, 3⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 2) (tk := ⟨.openBracket, 2, 3⟩)
+      (by decide) (by decide)
+  have h3 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 3 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 4).map
+        (fun rest => ⟨.openBracket, 3, 4⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 3) (tk := ⟨.openBracket, 3, 4⟩)
+      (by decide) (by decide)
+  have h4 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 4 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 5).map
+        (fun rest => ⟨.openBracket, 4, 5⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 4) (tk := ⟨.openBracket, 4, 5⟩)
+      (by decide) (by decide)
+  have h5 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 5 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 6).map
+        (fun rest => ⟨.openBracket, 5, 6⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 5) (tk := ⟨.openBracket, 5, 6⟩)
+      (by decide) (by decide)
+  have h6 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 6 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 7).map
+        (fun rest => ⟨.openBracket, 6, 7⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 6) (tk := ⟨.openBracket, 6, 7⟩)
+      (by decide) (by decide)
+  have h7 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 7 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 8).map
+        (fun rest => ⟨.openBracket, 7, 8⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 7) (tk := ⟨.openBracket, 7, 8⟩)
+      (by decide) (by decide)
+  have h8 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 8 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 9).map
+        (fun rest => ⟨.openBracket, 8, 9⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 8) (tk := ⟨.openBracket, 8, 9⟩)
+      (by decide) (by decide)
+  have h9 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 9 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 10).map
+        (fun rest => ⟨.number, 9, 10⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 9) (tk := ⟨.number, 9, 10⟩)
+      (by decide) (by decide)
+  have h10 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 10 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 11).map
+        (fun rest => ⟨.closeBracket, 10, 11⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 10) (tk := ⟨.closeBracket, 10, 11⟩)
+      (by decide) (by decide)
+  have h11 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 11 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 12).map
+        (fun rest => ⟨.closeBracket, 11, 12⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 11) (tk := ⟨.closeBracket, 11, 12⟩)
+      (by decide) (by decide)
+  have h12 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 12 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 13).map
+        (fun rest => ⟨.closeBracket, 12, 13⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 12) (tk := ⟨.closeBracket, 12, 13⟩)
+      (by decide) (by decide)
+  have h13 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 13 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 14).map
+        (fun rest => ⟨.closeBracket, 13, 14⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 13) (tk := ⟨.closeBracket, 13, 14⟩)
+      (by decide) (by decide)
+  have h14 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 14 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 15).map
+        (fun rest => ⟨.closeBracket, 14, 15⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 14) (tk := ⟨.closeBracket, 14, 15⟩)
+      (by decide) (by decide)
+  have h15 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 15 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 16).map
+        (fun rest => ⟨.closeBracket, 15, 16⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 15) (tk := ⟨.closeBracket, 15, 16⟩)
+      (by decide) (by decide)
+  have h16 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 16 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 17).map
+        (fun rest => ⟨.closeBracket, 16, 17⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 16) (tk := ⟨.closeBracket, 16, 17⟩)
+      (by decide) (by decide)
+  have h17 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 17 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 18).map
+        (fun rest => ⟨.closeBracket, 17, 18⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 17) (tk := ⟨.closeBracket, 17, 18⟩)
+      (by decide) (by decide)
+  have h18 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 18 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 19).map
+        (fun rest => ⟨.closeBracket, 18, 19⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 18) (tk := ⟨.closeBracket, 18, 19⟩)
+      (by decide) (by decide)
+  have h19 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 19 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 21).map
+        (fun rest => ⟨.number, 20, 21⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) (i := 19) (tk := ⟨.number, 20, 21⟩)
+      (by decide) (by decide)
+  have h20 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 21 = some [] :=
+    tokenizeFrom_end [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] (i := 21) (by decide)
+  rw [Walk.tokenize, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20]
+  rfl
+
+private theorem jsonTokenize_nineOpens :
+    Walk.tokenize [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] =
+      some [⟨.openBracket, 0, 1⟩, ⟨.openBracket, 1, 2⟩, ⟨.openBracket, 2, 3⟩, ⟨.openBracket, 3, 4⟩, ⟨.openBracket, 4, 5⟩, ⟨.openBracket, 5, 6⟩, ⟨.openBracket, 6, 7⟩, ⟨.openBracket, 7, 8⟩, ⟨.openBracket, 8, 9⟩] := by
+  have h0 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 0 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 1).map
+        (fun rest => ⟨.openBracket, 0, 1⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 0) (tk := ⟨.openBracket, 0, 1⟩)
+      (by decide) (by decide)
+  have h1 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 1 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 2).map
+        (fun rest => ⟨.openBracket, 1, 2⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 1) (tk := ⟨.openBracket, 1, 2⟩)
+      (by decide) (by decide)
+  have h2 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 2 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 3).map
+        (fun rest => ⟨.openBracket, 2, 3⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 2) (tk := ⟨.openBracket, 2, 3⟩)
+      (by decide) (by decide)
+  have h3 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 3 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 4).map
+        (fun rest => ⟨.openBracket, 3, 4⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 3) (tk := ⟨.openBracket, 3, 4⟩)
+      (by decide) (by decide)
+  have h4 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 4 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 5).map
+        (fun rest => ⟨.openBracket, 4, 5⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 4) (tk := ⟨.openBracket, 4, 5⟩)
+      (by decide) (by decide)
+  have h5 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 5 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 6).map
+        (fun rest => ⟨.openBracket, 5, 6⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 5) (tk := ⟨.openBracket, 5, 6⟩)
+      (by decide) (by decide)
+  have h6 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 6 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 7).map
+        (fun rest => ⟨.openBracket, 6, 7⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 6) (tk := ⟨.openBracket, 6, 7⟩)
+      (by decide) (by decide)
+  have h7 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 7 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 8).map
+        (fun rest => ⟨.openBracket, 7, 8⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 7) (tk := ⟨.openBracket, 7, 8⟩)
+      (by decide) (by decide)
+  have h8 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 8 =
+      (tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 9).map
+        (fun rest => ⟨.openBracket, 8, 9⟩ :: rest) :=
+    tokenizeFrom_step (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) (i := 8) (tk := ⟨.openBracket, 8, 9⟩)
+      (by decide) (by decide)
+  have h9 : tokenizeFrom [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 9 = some [] :=
+    tokenizeFrom_end [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] (i := 9) (by decide)
+  rw [Walk.tokenize, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9]
+  rfl
+
+/-! ## Reference statuses at the new witnesses -/
+
 theorem refStatus_null_four : refStatus [0x6E, 0x75, 0x6C, 0x6C] 3 = .ok := by
   unfold refStatus
   rw [if_neg (by decide), if_neg (by decide)]
   rw [if_neg (by rw [jsonTokenize_null_four]; simp)]
-  rw [if_pos (by decide)]
+  decide
 
 theorem refStatus_array_three : refStatus [0x5B, 0x31, 0x5D] 5 = .ok := by
   unfold refStatus
   rw [if_neg (by decide), if_neg (by decide)]
   rw [if_neg (by rw [jsonTokenize_array_three]; simp)]
-  rw [if_pos (by decide)]
+  decide
 
 theorem refStatus_spaced_two : refStatus [0x31, 0x20, 0x32] 5 = .invalid := by
   unfold refStatus
   rw [if_neg (by decide), if_neg (by decide)]
   rw [if_neg (by rw [jsonTokenize_spaced_two]; simp)]
-  rw [if_neg (by decide)]
+  decide
 
 theorem refStatus_array_capacity : refStatus [0x5B, 0x31, 0x5D] 3 = .outOfCapacity := by
   decide
 
-theorem refStatus_long :
-    refStatus [0x6E, 0x75, 0x6C, 0x6C, 0x6E, 0x75, 0x6C, 0x6C, 0x6E] 3 =
-      .inputTooLong := by
+theorem refStatus_array_nine :
+    refStatus [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 9 = .ok := by
+  unfold refStatus
+  rw [if_neg (by decide), if_neg (by decide)]
+  rw [if_neg (by rw [jsonTokenize_array_nine]; simp)]
   decide
 
-/-- The nine-byte witness call is admitted: the limit branch of the entry's
-precondition needs no readable input. -/
-theorem fullWitnessPre_long :
-    jsonFullPre [.ptr 1 0, .int (9 : Int), .ptr 2 0, .int (3 : Int)]
-      (fullWitnessMem [0x6E, 0x75, 0x6C, 0x6C, 0x6E, 0x75, 0x6C, 0x6C, 0x6E] 3) := by
-  have hblk2 : (fullWitnessMem [0x6E, 0x75, 0x6C, 0x6C, 0x6E, 0x75, 0x6C, 0x6C, 0x6E] 3).blocks 2 =
-      some ({ size := 24, data := fun _ => .byte 0, writable := fun _ => true } : Alloc) := by
-    simp [fullWitnessMem]
-  refine ⟨1, 2, 0, 0, 9, 3, rfl, by decide, by decide, ?_, ?_, ?_, ?_⟩
-  · refine ⟨by decide, ?_, ?_, ?_, ?_, ?_⟩
-    · have h : 0 + 8 ≤ 24 := by omega
-      simp [Mem.inBounds, hblk2, h]
-    · simp [Mem.writable, hblk2, Alloc.canWrite, List.all_eq_true]
-    · have h : 0 + 8 + 8 ≤ 24 := by omega
-      simp [Mem.inBounds, hblk2, h]
-    · simp [Mem.writable, hblk2, Alloc.canWrite, List.all_eq_true]
-    · intro _
-      exact ⟨by
-                have h : 0 + 16 + 8 ≤ 24 := by omega
-                simp [Mem.inBounds, hblk2, h],
-             by simp [Mem.writable, hblk2, Alloc.canWrite, List.all_eq_true]⟩
-  · intro w hw2 hwcap
-    have hw : w + 1 ≤ 3 := by omega
-    have h : 0 + 8 * w + 8 ≤ 24 := by omega
-    refine ⟨?_, ?_⟩
-    · show (fullWitnessMem [0x6E, 0x75, 0x6C, 0x6C, 0x6E, 0x75, 0x6C, 0x6C, 0x6E] 3).inBounds
-        2 (0 + 8 * w) 8 = true
-      unfold Mem.inBounds
-      rw [hblk2]
-      show decide (0 + 8 * w + 8 ≤ 24) = true
-      rw [decide_eq_true_eq]
-      exact h
-    · simp [Mem.writable, hblk2, Alloc.canWrite, List.all_eq_true]
-  · exact Or.inl (by decide)
-  · exact Or.inl (by decide)
+theorem refStatus_longNumber :
+    refStatus [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 3 = .ok := by
+  unfold refStatus
+  rw [if_neg (by decide), if_neg (by decide)]
+  rw [if_neg (by rw [jsonTokenize_longNumber]; simp)]
+  decide
+
+theorem refStatus_nineOpens :
+    refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 11 = .depthExceeded := by
+  refine (refStatus_depthExceeded_iff [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B] 11).2
+    ⟨by decide, by decide, ?_, by decide⟩
+  intro h
+  rw [jsonTokenize_nineOpens] at h
+  simp at h
+
+theorem refStatus_tooDeep :
+    refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21 = .depthExceeded := by
+  refine (refStatus_depthExceeded_iff [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21).2
+    ⟨by decide, by decide, ?_, by decide⟩
+  intro h
+  rw [jsonTokenize_depth19] at h
+  simp at h
+
+/-! ## Witness runs -/
 
 theorem jsonFullWitness_null :
     ∃ m', HaltsTo (initState jsonFullFunc
@@ -9781,28 +10610,23 @@ theorem jsonFullWitness_null :
       refStatus [0x6E, 0x75, 0x6C, 0x6C] 3 = .ok := by
   obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
     (fullWitnessPre [0x6E, 0x75, 0x6C, 0x6C] 3 (by decide) (by decide) (by decide))
-  obtain ⟨db, tb, do', to', n, cap, hargs, hdisj⟩ := hpost
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
   cases hargs
-  rcases hdisj with ⟨h8n, -, -, -⟩ | ⟨-, bs, hbslen, hbytes, hv, hokimp, -, -⟩
-  · exact absurd h8n (by decide)
-  · have hbs : bs = [0x6E, 0x75, 0x6C, 0x6C] :=
-      fullWitness_bytes_eq (by simpa using hbslen) hbytes
-    subst hbs
-    have hst : refStatus [0x6E, 0x75, 0x6C, 0x6C] 3 = .ok := refStatus_null_four
-    have hv0 : v = .int 0 := by rw [hv, hst]; rfl
-    obtain ⟨htwo, hrec, hobs⟩ := hokimp hst
-    have hlex : refLex [0x6E, 0x75, 0x6C, 0x6C] = [⟨.null, 0, 4⟩] :=
-      refLex_eq_of_tokenize jsonTokenize_null_four
-    rw [hlex] at hrec
-    have hload : m'.load .u64 2 16 = .ok (.int (encodeRecord .null 0 4 : Int)) := by
-      have := hrec 0 ⟨.null, 0, 4⟩ (by decide)
-      simpa using this
-    refine ⟨m', ?_, ?_, ?_, ?_, hst⟩
-    · rw [hv0] at hhalts; exact hhalts
-    · simpa [okHeader, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.1
-    · simpa [okHeader, Json.Abi.offsetWord] using htwo.2
-    · exact hload
-
+  have hbs : bs = [0x6E, 0x75, 0x6C, 0x6C] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x6E, 0x75, 0x6C, 0x6C] 3 = .ok := refStatus_null_four
+  have hv0 : v = .int 0 := by rw [hv, hst]; rfl
+  obtain ⟨hcount, -, -⟩ := hokimp hst
+  have hlex : refLex [0x6E, 0x75, 0x6C, 0x6C] = [⟨.null, 0, 4⟩] :=
+    refLex_eq_of_tokenize jsonTokenize_null_four
+  rw [hcount, List.take_length, hlex] at hrec
+  refine ⟨m', ?_, ?_, ?_, ?_, hst⟩
+  · rw [hv0] at hhalts; exact hhalts
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.1
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.2
+  · simpa using hrec 0 ⟨.null, 0, 4⟩ (by decide)
 
 theorem jsonFullWitness_array :
     ∃ m', HaltsTo (initState jsonFullFunc
@@ -9815,35 +10639,24 @@ theorem jsonFullWitness_array :
       refStatus [0x5B, 0x31, 0x5D] 5 = .ok := by
   obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
     (fullWitnessPre [0x5B, 0x31, 0x5D] 5 (by decide) (by decide) (by decide))
-  obtain ⟨db, tb, do', to', n, cap, hargs, hdisj⟩ := hpost
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
   cases hargs
-  rcases hdisj with ⟨h8n, -, -, -⟩ | ⟨-, bs, hbslen, hbytes, hv, hokimp, -, -⟩
-  · exact absurd h8n (by decide)
-  · have hbs : bs = [0x5B, 0x31, 0x5D] :=
-      fullWitness_bytes_eq (by simpa using hbslen) hbytes
-    subst hbs
-    have hst : refStatus [0x5B, 0x31, 0x5D] 5 = .ok := refStatus_array_three
-    have hv0 : v = .int 0 := by rw [hv, hst]; rfl
-    obtain ⟨htwo, hrec, hobs⟩ := hokimp hst
-    have hlex : refLex [0x5B, 0x31, 0x5D] =
-        [⟨.openBracket, 0, 1⟩, ⟨.number, 1, 2⟩, ⟨.closeBracket, 2, 3⟩] :=
-      refLex_eq_of_tokenize jsonTokenize_array_three
-    rw [hlex] at hrec
-    have h0 : m'.load .u64 2 16 = .ok (.int (encodeRecord .openBracket 0 1 : Int)) := by
-      have := hrec 0 ⟨.openBracket, 0, 1⟩ (by decide)
-      simpa using this
-    have h1 : m'.load .u64 2 24 = .ok (.int (encodeRecord .number 1 2 : Int)) := by
-      have := hrec 1 ⟨.number, 1, 2⟩ (by decide)
-      simpa using this
-    have h2 : m'.load .u64 2 32 = .ok (.int (encodeRecord .closeBracket 2 3 : Int)) := by
-      have := hrec 2 ⟨.closeBracket, 2, 3⟩ (by decide)
-      simpa using this
-    refine ⟨m', ?_, ?_, ?_, ?_, hst⟩
-    · rw [hv0] at hhalts; exact hhalts
-    · exact h0
-    · exact h1
-    · exact h2
-
+  have hbs : bs = [0x5B, 0x31, 0x5D] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x5B, 0x31, 0x5D] 5 = .ok := refStatus_array_three
+  have hv0 : v = .int 0 := by rw [hv, hst]; rfl
+  obtain ⟨hcount, -, -⟩ := hokimp hst
+  have hlex : refLex [0x5B, 0x31, 0x5D] =
+      [⟨.openBracket, 0, 1⟩, ⟨.number, 1, 2⟩, ⟨.closeBracket, 2, 3⟩] :=
+    refLex_eq_of_tokenize jsonTokenize_array_three
+  rw [hcount, List.take_length, hlex] at hrec
+  refine ⟨m', ?_, ?_, ?_, ?_, hst⟩
+  · rw [hv0] at hhalts; exact hhalts
+  · simpa using hrec 0 ⟨.openBracket, 0, 1⟩ (by decide)
+  · simpa using hrec 1 ⟨.number, 1, 2⟩ (by decide)
+  · simpa using hrec 2 ⟨.closeBracket, 2, 3⟩ (by decide)
 
 theorem jsonFullWitness_trailing :
     ∃ m', HaltsTo (initState jsonFullFunc
@@ -9854,22 +10667,18 @@ theorem jsonFullWitness_trailing :
       refStatus [0x31, 0x20, 0x32] 5 = .invalid := by
   obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
     (fullWitnessPre [0x31, 0x20, 0x32] 5 (by decide) (by decide) (by decide))
-  obtain ⟨db, tb, do', to', n, cap, hargs, hdisj⟩ := hpost
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
   cases hargs
-  rcases hdisj with ⟨h8n, -, -, -⟩ | ⟨-, bs, hbslen, hbytes, hv, -, hnonimp, -⟩
-  · exact absurd h8n (by decide)
-  · have hbs : bs = [0x31, 0x20, 0x32] :=
-      fullWitness_bytes_eq (by simpa using hbslen) hbytes
-    subst hbs
-    have hst : refStatus [0x31, 0x20, 0x32] 5 = .invalid := refStatus_spaced_two
-    have hv0 : v = .int 1 := by rw [hv, hst]; rfl
-    have hne : refStatus [0x31, 0x20, 0x32] 5 ≠ .ok := by rw [hst]; decide
-    obtain ⟨hl0, hl1⟩ := hnonimp hne
-    refine ⟨m', ?_, ?_, ?_, hst⟩
-    · rw [hv0] at hhalts; exact hhalts
-    · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode] using hl0
-    · simpa [Json.Abi.offsetWord] using hl1
-
+  have hbs : bs = [0x31, 0x20, 0x32] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x31, 0x20, 0x32] 5 = .invalid := refStatus_spaced_two
+  have hv0 : v = .int 1 := by rw [hv, hst]; rfl
+  refine ⟨m', ?_, ?_, ?_, hst⟩
+  · rw [hv0] at hhalts; exact hhalts
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.1
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.2
 
 theorem jsonFullWitness_capacity :
     ∃ m', HaltsTo (initState jsonFullFunc
@@ -9880,42 +10689,115 @@ theorem jsonFullWitness_capacity :
       refStatus [0x5B, 0x31, 0x5D] 3 = .outOfCapacity := by
   obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
     (fullWitnessPre [0x5B, 0x31, 0x5D] 3 (by decide) (by decide) (by decide))
-  obtain ⟨db, tb, do', to', n, cap, hargs, hdisj⟩ := hpost
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
   cases hargs
-  rcases hdisj with ⟨h8n, -, -, -⟩ | ⟨-, bs, hbslen, hbytes, hv, -, hnonimp, -⟩
-  · exact absurd h8n (by decide)
-  · have hbs : bs = [0x5B, 0x31, 0x5D] :=
-      fullWitness_bytes_eq (by simpa using hbslen) hbytes
-    subst hbs
-    have hst : refStatus [0x5B, 0x31, 0x5D] 3 = .outOfCapacity := refStatus_array_capacity
-    have hv0 : v = .int 4 := by rw [hv, hst]; rfl
-    have hne : refStatus [0x5B, 0x31, 0x5D] 3 ≠ .ok := by rw [hst]; decide
-    obtain ⟨hl0, hl1⟩ := hnonimp hne
-    refine ⟨m', ?_, ?_, ?_, hst⟩
-    · rw [hv0] at hhalts; exact hhalts
-    · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode] using hl0
-    · simpa [Json.Abi.offsetWord] using hl1
+  have hbs : bs = [0x5B, 0x31, 0x5D] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x5B, 0x31, 0x5D] 3 = .outOfCapacity := refStatus_array_capacity
+  have hv0 : v = .int 4 := by rw [hv, hst]; rfl
+  refine ⟨m', ?_, ?_, ?_, hst⟩
+  · rw [hv0] at hhalts; exact hhalts
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.1
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode, Json.Abi.offsetWord] using htwo.2
 
-
-theorem jsonFullWitness_tooLong :
+/-- A valid nine-byte document is accepted, and its status word is `0`. -/
+theorem jsonFullWitness_array_nine :
     ∃ m', HaltsTo (initState jsonFullFunc
-        [.ptr 1 0, .int (9 : Int), .ptr 2 0, .int (3 : Int)]
-        (fullWitnessMem [0x6E, 0x75, 0x6C, 0x6C, 0x6E, 0x75, 0x6C, 0x6C, 0x6E] 3))
-        (.ret (.int 2) m') ∧
-      m'.load .u64 2 0 = .ok (.int 2) ∧ m'.load .u64 2 8 = .ok (.int 0) ∧
-      refStatus [0x6E, 0x75, 0x6C, 0x6C, 0x6E, 0x75, 0x6C, 0x6C, 0x6E] 3 = .inputTooLong := by
-  obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _ fullWitnessPre_long
-  obtain ⟨db, tb, do', to', n, cap, hargs, hdisj⟩ := hpost
+        [.ptr 1 0, .int (9 : Int), .ptr 2 0, .int (9 : Int)]
+        (fullWitnessMem [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 9))
+        (.ret (.int 0) m') ∧
+      m'.load .u64 2 0 = .ok (.int 0) := by
+  obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
+    (fullWitnessPre [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 9 (by decide) (by decide) (by decide))
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
   cases hargs
-  rcases hdisj with ⟨h8n, hv, htwo, -⟩ | ⟨hn8, -, -, -, -, -, -, -⟩
-  · refine ⟨m', ?_, ?_, ?_, refStatus_long⟩
-    · rw [hv] at hhalts; exact hhalts
-    · simpa [tooLongHeader, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.1
-    · simpa [tooLongHeader, Json.Abi.offsetWord] using htwo.2
-  · exact absurd hn8 (by decide)
+  have hbs : bs = [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x5B, 0x31, 0x2C, 0x32, 0x2C, 0x33, 0x34, 0x35, 0x5D] 9 = .ok := refStatus_array_nine
+  have hv0 : v = .int 0 := by rw [hv, hst]; rfl
+  refine ⟨m', ?_, ?_⟩
+  · rw [hv0] at hhalts; exact hhalts
+  · simpa [hst, Json.Abi.statusWord, Json.Abi.statusCode] using htwo.1
 
+/-- A valid twenty-one-digit numeral is accepted and its record word is
+`⟨.number, 0, 21⟩`. -/
+theorem jsonFullWitness_longNumber :
+    ∃ m', HaltsTo (initState jsonFullFunc
+        [.ptr 1 0, .int (21 : Int), .ptr 2 0, .int (3 : Int)]
+        (fullWitnessMem [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 3))
+        (.ret (.int 0) m') ∧
+      m'.load .u64 2 16 = .ok (.int (encodeRecord .number 0 21 : Int)) := by
+  obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
+    (fullWitnessPre [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 3 (by decide) (by decide) (by decide))
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
+  cases hargs
+  have hbs : bs = [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] 3 = .ok := refStatus_longNumber
+  have hv0 : v = .int 0 := by rw [hv, hst]; rfl
+  obtain ⟨hcount, -, -⟩ := hokimp hst
+  have hlex : refLex [0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31, 0x31] = [⟨.number, 0, 21⟩] :=
+    refLex_eq_of_tokenize jsonTokenize_longNumber
+  rw [hcount, List.take_length, hlex] at hrec
+  refine ⟨m', ?_, ?_⟩
+  · rw [hv0] at hhalts; exact hhalts
+  · simpa using hrec 0 ⟨.number, 0, 21⟩ (by decide)
 
-/-! ## Reference statuses at concrete bytes -/
+/-- A valid document nested nine deep reports the depth limit. -/
+theorem jsonFullWitness_tooDeep :
+    ∃ m', HaltsTo (initState jsonFullFunc
+        [.ptr 1 0, .int (19 : Int), .ptr 2 0, .int (21 : Int)]
+        (fullWitnessMem [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21))
+        (.ret (.int 3) m') := by
+  obtain ⟨v, m', hhalts, hpost⟩ := jsonFull_totalCorrect _ _
+    (fullWitnessPre [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21 (by decide) (by decide) (by decide))
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hbslen, hb30, hbytes, hv, htwo, hrec,
+    hframe, hokimp⟩ := hpost
+  cases hargs
+  have hbs : bs = [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] :=
+    fullWitness_bytes_eq (by simpa using hbslen) hbytes
+  subst hbs
+  have hst : refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21 = .depthExceeded := refStatus_tooDeep
+  have hv0 : v = .int 3 := by rw [hv, hst]; rfl
+  refine ⟨m', ?_⟩
+  rw [hv0] at hhalts
+  exact hhalts
+
+/-- The depth limit is a limit outcome with no validity claim: the deep prefix
+is refused at the ninth push, and no value derivation exists for the tape. -/
+theorem refStatus_depthExceeded_no_document :
+    refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 23 = .depthExceeded ∧
+      ¬ ∃ v : JValue, JV [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] (refLex [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) [] v := by
+  have hstat : refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 23 = .depthExceeded := by
+    refine (refStatus_depthExceeded_iff [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31] 23).2
+      ⟨by decide, by decide, ?_, by decide⟩
+    intro h
+    rw [jsonTokenize_noDoc] at h
+    simp at h
+  refine ⟨hstat, ?_⟩
+  rintro ⟨v, hjv⟩
+  have hV : StructValid (tapeKinds (refLex [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31])) := by
+    have := (JV_to_V_bodies (bs := [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31])).1 (refLex [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]) [] v hjv
+    simpa [StructValid, tapeKinds] using this
+  have hinf := (driveInf_accept_iff (tapeKinds (refLex [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31]))).2 hV
+  have hnone : driveInf [.docValue] (tapeKinds (refLex [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x20, 0x31])) = none := by decide
+  rw [hnone] at hinf
+  simp at hinf
+
+/-! ## The return protocol and the depth limit at concrete values -/
+
+#guard lexCode .ok 20 = 320
+#guard lexCode .invalid 0 = 1
+#guard lexCode .outOfCapacity 5 = 84
+#guard machineStatus (refLex [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B]) = .depthExceeded
+#guard RfcNumber (List.replicate 21 0x31) = true
+#guard tokenAt (List.replicate 21 0x31) 0 = some ⟨.number, 0, 21⟩
 
 private theorem tokenize_close_one :
     tokenize [0x5D] = some [⟨.closeBracket, 0, 1⟩] := by
@@ -9932,10 +10814,7 @@ example : refStatus [0x5D] 3 = .invalid := by
   unfold refStatus
   rw [if_neg (by decide), if_neg (by decide)]
   rw [if_neg (by rw [tokenize_close_one]; simp)]
-  rw [if_neg (by decide)]
-example : refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5D, 0x5D, 0x5D, 0x5D] 10 ≠
-    .depthExceeded := by
-  exact refStatus_ne_depthExceeded _ _
+  decide
 
 /-! ## Axiom report -/
 
@@ -9945,8 +10824,13 @@ example : refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5D, 0x5D, 0x5D, 0x5D] 10 ≠
 #print axioms refLexCount_eq_length
 #print axioms refLexCount_eq_maxTokens
 #print axioms depth_le_length
-#print axioms refStatus_ne_depthExceeded
+#print axioms machineStatus_ok_iff
+#print axioms machineStatus_invalid_iff
+#print axioms machineStatus_depthExceeded_iff
 #print axioms refStatus_refObservation
+#print axioms refStatus_refObservation_general
+#print axioms refStatus_ne_depthExceeded_of_short
+#print axioms refStatus_depthExceeded_no_document
 #print axioms scanToken_totalCorrect
 #print axioms scanTokenKernel_pre
 #print axioms grammarStep_totalCorrect
@@ -9964,6 +10848,8 @@ example : refStatus [0x5B, 0x5B, 0x5B, 0x5B, 0x5D, 0x5D, 0x5D, 0x5D] 10 ≠
 #print axioms jsonFullWitness_array
 #print axioms jsonFullWitness_trailing
 #print axioms jsonFullWitness_capacity
-#print axioms jsonFullWitness_tooLong
+#print axioms jsonFullWitness_array_nine
+#print axioms jsonFullWitness_longNumber
+#print axioms jsonFullWitness_tooDeep
 
 end Sealean.Examples
