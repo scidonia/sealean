@@ -333,6 +333,7 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.decodePublicResult
 #print axioms Json.fullDisjointInputTape
 #print axioms Json.sourceAdmittedCall
+#print axioms Json.sourceAdmittedCall_cap_two
 #print axioms Json.decodeHeader_ok_any
 #print axioms Json.heapRecordWordsOpt_eq_recordWords
 #print axioms Json.heapRecordWordsOpt_congr

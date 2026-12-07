@@ -187,7 +187,9 @@ static uint64_t json_machine(const uint64_t *tape, uint64_t count) {
   return 1;
 }
 
-/* ABI revision 1. The whole tape region [tape, tape + cap) is disjoint from
+/* ABI revision 2. cap counts 64-bit words, at least the two header words
+   (cap >= 2), and tape is 8-byte aligned. The whole tape region
+   [tape, tape + 8*cap) is disjoint from
    the input [data, data + n), both header words included: either they are
    distinct objects (the usual case) or, when they are the same object, their
    byte ranges do not intersect. The caller must not alias the input with any

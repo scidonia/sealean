@@ -76,7 +76,9 @@ record contents are all part of that claim.
   `invalid`, capacity and depth policy under the shipped `json_parse` name. At
   revision 2, `jsonParse_source_entry` is the observable-count entry contract
   over `sourceAdmittedCall` and `decodePublicResult`; `jsonParse_entry_correct`
-  remains its general-premise rev-1 form. The entry-level witnesses
+  remains its general-premise rev-1 form. The source admission requires the
+  tape's two-word minimum, `2 ≤ cap`, and 8-byte alignment; a smaller capacity
+  is not admitted. The entry-level witnesses
   `jsonParse_entry_invalid`, `jsonParse_entry_capacity`,
   `jsonParse_entry_depth` and `jsonParse_entry_longNumber` instantiate the rev-1
   form. It is unconditional only with respect to the constructed canonical

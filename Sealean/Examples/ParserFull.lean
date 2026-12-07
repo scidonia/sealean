@@ -8466,13 +8466,15 @@ theorem jsonMachineKernel_pre {tb : Block} {to' : Offset} {count : Nat}
 /-! ## The full entry -/
 
 /-- The full entry's precondition: C1's, plus every tape word below `cap`
-writable and the input outside the record window `[to' + 16, to' + 8 * cap)`. -/
+writable and the input outside the record window `[to' + 16, to' + 8 * cap)`.
+The capacity counts 64-bit tape words and must hold the two header words. -/
 def jsonFullInputPre (m : Mem) (db : Block) (do' : Offset) (n : Nat) : Prop :=
   n < 2 ^ 30 ∧ m.inBounds db do' n = true ∧ wsReadable m db do' n
 
 def jsonFullPre (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+      2 ≤ cap ∧
       cap < 2 ^ 64 ∧
       jsonTapePre m tb to' cap ∧ jsonTapeRecordsPre m tb to' cap ∧
       jsonFullInputPre m db do' n ∧
@@ -9828,7 +9830,7 @@ full postcondition. -/
 theorem jsonFull_totalCorrect :
     SatisfiesTotal jsonFullFunc jsonFullContract := by
   intro args m hpre
-  obtain ⟨db, tb, do', to', n, cap, hargs, hcap64, htape, hrecpre, hinp, hdis⟩ := hpre
+  obtain ⟨db, tb, do', to', n, cap, hargs, h2, hcap64, htape, hrecpre, hinp, hdis⟩ := hpre
   subst hargs
   obtain ⟨h30, hinb, hread⟩ := hinp
   obtain ⟨hal, hin0, hwr0, hin1, hwr1, hrest⟩ := htape
@@ -10331,7 +10333,7 @@ theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
   have hblk2 : (fullWitnessMem bytes cap).blocks 2 =
       some { size := 8 * cap, data := fun _ => .byte 0, writable := fun _ => true } := by
     simp [fullWitnessMem]
-  refine ⟨1, 2, 0, 0, bytes.length, cap, rfl, hcap, ?_, ?_, ?_, ?_⟩
+  refine ⟨1, 2, 0, 0, bytes.length, cap, rfl, h2, hcap, ?_, ?_, ?_, ?_⟩
   · refine ⟨by decide, ?_, ?_, ?_, ?_, ?_⟩
     · have h : 0 + 8 ≤ 8 * cap := by omega
       simp [Mem.inBounds, hblk2, h]

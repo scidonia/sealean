@@ -11,11 +11,13 @@
 #define JSON_STATUS_DEPTH_EXCEEDED ((uint64_t)3)
 #define JSON_STATUS_OUT_OF_CAPACITY ((uint64_t)4)
 
-/* ABI revision 1: the whole tape region [tape, tape + cap) is disjoint from
-   the input [data, data + n), including both header words. tape[0] is the
-   status code; on success tape[1] is the committed record count, and on
-   refusal tape[1] is the refusal offset (zero here). The caller decodes
-   exactly tape[1] records from tape + 2. */
+/* ABI revision 2: cap counts 64-bit tape words, at least the two header
+   words (cap >= 2), and tape is 8-byte aligned. The whole tape region
+   [tape, tape + 8*cap) is disjoint from the input [data, data + n),
+   including both header words. tape[0] is the status code; on success
+   tape[1] is the committed record count, and on refusal tape[1] is the
+   refusal offset (zero here). The caller decodes exactly tape[1] records
+   from tape + 2. */
 uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap);
 
 #endif

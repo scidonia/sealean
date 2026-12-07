@@ -97,11 +97,13 @@ def fullDisjointInputTape (db tb : Block) (do' to' : Offset) (n cap : Nat) : Pro
   db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to'
 
 /-- The source-level admitted `json_parse` call: the revision-1 buffer
-preconditions plus full input/tape disjointness and the input bytes. -/
+preconditions plus full input/tape disjointness and the input bytes. The
+capacity counts 64-bit words, at least the two header words. -/
 def sourceAdmittedCall (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n : Nat),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
       n = bs.length ∧
+      2 ≤ cap ∧
       cap < 2 ^ 64 ∧
       jsonTapePre m tb to' cap ∧
       jsonTapeRecordsPre m tb to' cap ∧
@@ -873,12 +875,18 @@ example :
 record-window clause follows from the full-disjointness disjunct. -/
 theorem sourceAdmittedCall_jsonFullPre {cap : Nat} {bs : Bytes} {args : List Val}
     {m : Mem} (h : sourceAdmittedCall cap bs args m) : jsonFullPre args m := by
-  obtain ⟨db, tb, do', to', n, hargs, hn, hcap, htape, hrecpre, hinp, hdis, -⟩ := h
-  refine ⟨db, tb, do', to', n, cap, hargs, hcap, htape, hrecpre, hinp, ?_⟩
+  obtain ⟨db, tb, do', to', n, hargs, hn, h2, hcap, htape, hrecpre, hinp, hdis, -⟩ := h
+  refine ⟨db, tb, do', to', n, cap, hargs, h2, hcap, htape, hrecpre, hinp, ?_⟩
   rcases hdis with h | h | h
   · exact Or.inl h
   · exact Or.inr (Or.inl h)
   · exact Or.inr (Or.inr (Nat.le_trans h (Nat.le_add_right to' 16)))
+
+/-- The source admission carries the tape's two-word minimum. -/
+theorem sourceAdmittedCall_cap_two {cap : Nat} {bs : Bytes} {args : List Val} {m : Mem}
+    (h : sourceAdmittedCall cap bs args m) : 2 ≤ cap := by
+  obtain ⟨_, _, _, _, _, _, _, h2, _, _, _, _, _, _⟩ := h
+  exact h2
 
 /-- Inside one block the whole header, both words, is outside the input. -/
 theorem fullDisjoint_header_safe {do' to' n cap i j : Nat}
@@ -907,10 +915,10 @@ theorem fullWitnessSourceCall (bs : Bytes) (cap : Nat)
     sourceAdmittedCall cap bs
       [.ptr 1 0, .int (bs.length : Int), .ptr 2 0, .int (cap : Int)]
       (fullWitnessMem bs cap) := by
-  obtain ⟨db, tb, do', to', n, cap', hargs, hcap64, htape, hrecpre, hinp, hdis⟩ :=
+  obtain ⟨db, tb, do', to', n, cap', hargs, h2', hcap64, htape, hrecpre, hinp, hdis⟩ :=
     fullWitnessPre bs cap h30 h2 hcap
   cases hargs
-  exact ⟨1, 2, 0, 0, bs.length, rfl, rfl, hcap64, htape, hrecpre, hinp,
+  exact ⟨1, 2, 0, 0, bs.length, rfl, rfl, h2', hcap64, htape, hrecpre, hinp,
     Or.inl (by decide), fullWitnessMem_bytes bs cap⟩
 
 /-- **The observable-count entry contract.** Every source-admitted
@@ -933,7 +941,7 @@ theorem jsonParse_source_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : M
   obtain ⟨v, m', hhalts, hpost⟩ := Examples.jsonFull_totalCorrect args m hpre
   obtain ⟨db, tb, do', to', n, cap', bs', hargs, hbslen, h30, hbytes, hv, htwo,
     hrec, hframe, hokimp⟩ := hpost
-  obtain ⟨db0, tb0, do0, to0, n0, hargs0, hn0, hcap0, -, -, -, -, hbytes0⟩ := hcall
+  obtain ⟨db0, tb0, do0, to0, n0, hargs0, hn0, -, hcap0, -, -, -, -, hbytes0⟩ := hcall
   have hcapEq : cap' = cap := by
     have h := congrArg (fun l => l.get? 3) (hargs.symm.trans hargs0)
     simp only [List.get?] at h

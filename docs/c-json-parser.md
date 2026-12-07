@@ -29,10 +29,15 @@ The entry fixes the count-bearing ABI and the final source-level contract.
 - `c/json_parser.c` stores `tape[0] = s;` and
   `tape[1] = s == 0 ? r / 16 : 0;`. Word 0 is the status octet; word 1 is the
   committed record count on success (the refusal offset, zero, otherwise).
-- The whole tape `[tape, tape + cap)`, both header words included, is disjoint
-  from the input `[data, data + n)`: `db ≠ tb ∨ to' + 8*cap ≤ do' ∨ do' + n ≤ to'`
-  (`fullDisjointInputTape`). The revision-1 clause allowed the input to end at
-  `to' + 16`, inside both header words.
+- The capacity counts 64-bit words and has the tape's two-word minimum:
+  `sourceAdmittedCall` (and `jsonFullPre`) require `2 ≤ cap`, and the tape is
+  8-byte aligned (`to' % 8 = 0`). A call with `cap < 2` is not admitted.
+- The whole tape `[tape, tape + 8*cap)`, both header words included, is
+  disjoint from the input `[data, data + n)`:
+  `db ≠ tb ∨ to' + 8*cap ≤ do' ∨ do' + n ≤ to'` (`fullDisjointInputTape`).
+  Because `2 ≤ cap` implies `8*cap ≥ 16`, the clause covers both header words.
+  The revision-1 clause allowed the input to end at `to' + 16`, inside both
+  header words.
 - `jsonParse_source_entry` is the model-level entry contract at revision 2. It
   starts from `sourceAdmittedCall`, returns the policy status, and concludes
   `decodePublicResult m' tb to' = some (cEntryObservation bs cap)`. The decoder
@@ -46,7 +51,10 @@ The entry fixes the count-bearing ABI and the final source-level contract.
 - `oldDisjoint_admits_overlap` records the old-clause witness: same block,
   `do' = 8, to' = 0, n = 4, cap = 3` is admitted by the revision-1 clause and
   refused by revision 2; the second header word then starts at the input's first
-  byte. `oldStatusStore_regression` records the store regression: with the old
+  byte. The witness is admission-level: it shows the old clause admits the
+  aliasing shape, and full disjointness is what keeps the entry's header stores
+  off those input bytes. `oldStatusStore_regression` records the store
+  regression: with the old
   zero second word the public decoder returns zero tokens on the accepting
   `null` input, while the entry observation has one.
 
@@ -82,7 +90,7 @@ the exact replacement lines are in section 8. The Lean source pins in
 
 ## 1. The theorem
 
-The declaration is `Sealean/Json/CBoundary.lean:200`, reproduced here unchanged:
+The declaration is `Sealean/Json/CBoundary.lean:585`, reproduced here unchanged:
 
 ```lean
 theorem jsonParse_entry_correct (cap : Nat) (r : Reference)
@@ -131,10 +139,13 @@ admits the call. The conclusion reads as follows.
   reference's `errorOf e`.
 
 The entry-only precursor `Sealean.Json.jsonParse_entry`
-(`Sealean/Json/CBoundary.lean:125`) carries the same run facts, the returned
+(`Sealean/Json/CBoundary.lean:497`) carries the same run facts, the returned
 status word and the decoded-heap equality, together with the written-region
 frame; it has no reference premise or reference match. This form adds the
-reference agreement through `P`.
+reference agreement through `P`. These two theorems keep the revision-1
+ghost-count tape (`decodeHeapWords`, and a word 1 that is zero on success);
+the revision-2 observable-count contract is `jsonParse_source_entry`, stated
+over `sourceAdmittedCall`.
 
 ### The unconditional form
 
@@ -183,7 +194,7 @@ In construction order, with module anchors:
   the entry facts are obtained first, then the reference's parse result is
   matched and the premise supplies the `.ok` and `.error` branches.
 - `jsonParse_entry` is `Examples.jsonFull_totalCorrect`
-  (`Sealean/Examples/ParserFull.lean:9654`), `Examples.jsonFull_faultFree`
+  (`Sealean/Examples/ParserFull.lean:9830`), `Examples.jsonFull_faultFree`
   (`:9937`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
   `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8603`),
   `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:106`) and
@@ -258,6 +269,9 @@ representation is claimed.
   eight-byte guard are gone from `c/json_parser.c` and `c/json_parser.h`.
 - Nesting depth: 8 (`JSON_MAX_DEPTH`, `c/json_parser.h:6`), enforced by the
   machine's nine-level stack bound.
+- Capacity minimum: `2 ≤ cap`, the two header words; `sourceAdmittedCall` and
+  `jsonFullPre` state it, and a smaller capacity is outside the admitted
+  contract even though the header stores are in bounds by `jsonTapePre`.
 - Record budget: `fullRefMaxTokens cap = if 2 ≤ cap then cap - 2 else 0`
   (`Sealean/Examples/ParserFull.lean:32`), because `cap` counts the two header
   words and the records.
@@ -309,7 +323,13 @@ when `sorryAx` appears. The reporting file is `Sealean/Checks.lean`; the script
 reads its report lines and proves none of the statements itself. The gate covers
 the theorems printed in that file and nothing else.
 
-The new `CBoundary` entries are `Json.jsonParse_entry_correct_cReference`,
+The new `CBoundary` entries are the revision-2 decoder contracts
+`Json.publicCount` through `Json.decodePublicResult_none_of_missing_prefix`,
+the admission lemmas `Json.sourceAdmittedCall_cap_two`,
+`Json.fullDisjoint_header_safe`, `Json.oldDisjoint_admits_overlap`, the
+status-store regression `Json.oldStatusStore_regression`, the entry contract
+`Json.jsonParse_source_entry` with the null-run witness
+`Json.decodePublicResult_null_run`, and `Json.jsonParse_entry_correct_cReference`,
 `Json.fullWitnessCall`, `Json.jsonParse_entry_policy_run`,
 `Json.jsonParse_entry_invalid`, `Json.jsonParse_entry_capacity`,
 `Json.jsonParse_entry_depth` and `Json.jsonParse_entry_longNumber`. The
@@ -360,11 +380,13 @@ The trusted items beyond the theorem are:
   `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:96`) fixes
   only its name.
 - The caller preconditions `jsonFullPre` states
-  (`Sealean/Examples/ParserFull.lean:8455`): the argument shape, `n < 2^30`,
+  (`Sealean/Examples/ParserFull.lean:8474`): the argument shape, `2 ≤ cap`,
   `cap < 2^64`, the tape's writability and record permissions, the input's
-  readability, and the full input-versus-tape disjointness clause
-  `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to'`, both header words included
-  (`sourceAdmittedCall`/`fullDisjointInputTape`).
+  readability, and the revision-1 record-window clause
+  `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16`. The stronger source
+  admission `sourceAdmittedCall` replaces that clause with
+  `fullDisjointInputTape`'s `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to'`,
+  which both header words leave outside the input.
 - Input lifetime: records carry byte offsets into the caller's input, so the
   caller must keep `data` alive to read token spans. The theorem speaks only
   about the call's final heap.
@@ -386,8 +408,8 @@ Source at work item A (ABI revision 2, 2026-12-07), on base
 
 | File | sha256 |
 | --- | --- |
-| `c/json_parser.c` | `00a97c33364cd81552bf561cbc5ae08b164a5ba3ea0673c24a6bdb3a42c0c710` |
-| `c/json_parser.h` | `17877ad4eba212616c0c115e8bfdd1aeb5cbab7897e49d6b4fdf47e2662f25a9` |
+| `c/json_parser.c` | `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` |
+| `c/json_parser.h` | `75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4` |
 
 `tools/check_parser_source.sh` still pins the revision-1 digests
 (`8312010c…`/`af3aeb50…`) and the line `"  tape[0] = s; tape[1] = 0;"`; D must
@@ -429,8 +451,8 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | C2 | The scalar-value arms: string, escape, UTF-8, number and literal | `scalar_null_then`, `scalar_string_then`, `scalar_number_then`, `scalar_literal_then`, `jsonScalars_totalCorrect`, `jsonScalars_verified` (`Sealean/Examples/ParserScalars.lean`) | proved |
 | C3 | The full parser: total correctness, fault freedom, reference status and tape, with witnesses | `jsonFull_totalCorrect`, `jsonFull_verified`, `jsonFull_faultFree`, `jsonFullWitness_null`, `jsonFullWitness_array`, `jsonFullWitness_trailing`, `jsonFullWitness_capacity` (`Sealean/Examples/ParserFull.lean`) | proved |
 | C6 | Arbitrary input length: no length alone returns `inputTooLong` inside `n < 2^30`, long numerals and deep documents are decided by depth 8 and the caller's capacity | `jsonFull_totalCorrect`, `refStatus_refObservation_general`, `refStatus_ne_depthExceeded_of_short`, `refStatus_depthExceeded_no_document`, `jsonFullWitness_array_nine`, `jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep` (`Sealean/Examples/ParserFull.lean`); `bash tools/check_parser_source.sh` | proved |
-| C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement | `jsonParse_entry_correct`, `jsonParse_entry`, `jsonParse_entry_correct_cReference`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
-| C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
+| C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement (revision-1 ghost-count form; the revision-2 count form is `jsonParse_source_entry`) | `jsonParse_entry_correct`, `jsonParse_entry`, `jsonParse_entry_correct_cReference`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
+| C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes (revision-1 ghost-count form; revision 2 is `jsonParse_source_entry`) | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
 | C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh` | delivered |
 
 ## 10. The carried macro mismatch
@@ -459,11 +481,11 @@ bash tools/check_parser_source.sh
 `tools/check_parser_source.sh` applies the digest and canonical-line binding of
 section 8.
 
-On the merged revision `b0b864e` the build and axiom gate was recorded green:
+On the item A branch tip the build and axiom gate was recorded green:
 `lake build` completed 42 jobs, `bash tests/checks/axioms.sh` exited 0, every
 reported axiom was in `{propext, Classical.choice, Quot.sound}`, and no report
-named `sorryAx`. The record belongs to that merged revision; the commands above
-are how to re-run it.
+named `sorryAx`. The conductor re-runs the same commands on the merged
+revision; the commands above are how to re-run them.
 
 ## 12. What is not claimed
 
