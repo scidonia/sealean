@@ -363,4 +363,20 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.oldStatusStore_regression
 #print axioms Json.decodePublicResult_null_run
 
+#print axioms Sealean.C.SourceSemantics.source_json_parse_eq
+#print axioms Sealean.C.SourceSemantics.source_json_lex_eq
+#print axioms Sealean.C.SourceSemantics.source_json_machine_eq
+#print axioms Sealean.C.SourceSemantics.source_grammar_step_eq
+#print axioms Sealean.C.SourceSemantics.source_scan_number_eq
+#print axioms Sealean.C.SourceSemantics.elaboration_certificate
+#print axioms Sealean.C.SourceSemantics.eval_andThen_assoc
+#print axioms Sealean.C.SourceSemantics.u8_compare_promotion
+#print axioms Sealean.C.SourceSemantics.packed_record_fits
+#print axioms Sealean.C.SourceSemantics.source_index_scale
+#print axioms Sealean.C.SourceSemantics.target_facts
+#print axioms Sealean.C.SourceSemantics.jsonFull_has_ternary
+#print axioms Sealean.C.SourceSemantics.jsonLex_census
+#print axioms Sealean.C.SourceSemantics.jsonMachine_has_mod4
+#print axioms Sealean.C.SourceSemantics.grammarStep_census
+#print axioms Sealean.C.SourceSemantics.number_has_digit_bound
 end Sealean.Checks
