@@ -12,17 +12,16 @@ correctness through that fact.
 The two bodies differ only in how `||`/`&&` chains associate and in whether a
 conjunction is factored out of an `if`. `StEq`/`CtxRel` relate the statements
 and their continuations, `step_OEq` simulates one structural step, and `EvalEq`
-absorbs condition differences; `StEq_emitBody` relates the loop bodies through
-`normStmt`.
+absorbs condition differences; `StEq_emitBody` walks the loop bodies
+structurally, factoring each conjunction condition and regrouping `&&` chains
+into the model's nested pairs.
 
-Two obligations remain open (`sorry`). `haltsTo_StEq` is the statement
-transport: `HaltsTo` is a proposition indexed by `State`, so a step-counting
-measure is a rejected large elimination, and the structural induction leaves the
-conjunction-split case unable to name the loop state the tactic introduced.
-`normStmt_emitBody` is the definitional equality of the normalized emitted body
-with `scanBody`. `sourceScanString_body_eq`, and therefore
-`sourceScanString_totalCorrect` and the three witnesses, are proved from these
-two and print `sorryAx`.
+`haltsTo_StEq` is the statement transport. A step count cannot be extracted
+from a `HaltsTo` derivation as data, so the transport starts from
+`HaltsTo.exists_run`, recurses on the step count, and invokes `step_OEq` per
+structural step. From these,
+`sourceScanString_body_eq`, `sourceScanString_totalCorrect` and the three
+witnesses follow, and their axiom reports name only the allowed axioms.
 -/
 
 import Lean
@@ -308,72 +307,6 @@ theorem evalCond_andThen_true_error {env : Env} {m : Mem} {A B : Expr} {f : Faul
           simp only [evalExpr, h2]
           rw [show Val.truthy vb = .error f from by simpa [h2] using hB]
 
-/-- Factoring `if (A && B) T else E` into `if (A) (if (B) T else E) else E` is
-invisible to the halting outcomes, at every continuation. -/
-theorem haltsTo_ite_andThen_split (env : Env) (m : Mem) (A B : Expr) (T E : Stmt)
-    (k : Cont) (o : Outcome) :
-    HaltsTo ⟨env, m, .ite (.andThen A B) T E, k⟩ o ↔
-      HaltsTo ⟨env, m, .ite A (.ite B T E) E, k⟩ o := by
-  cases hA : evalCond env m A with
-  | error f =>
-      have hAB : evalCond env m (.andThen A B) = .error f := evalCond_andThen_error hA
-      exact (haltsTo_fault_iff
-          (Step.iteFault (c := .andThen A B) (t := T) (e := E) (k := k) hAB)).trans
-        (haltsTo_fault_iff
-          (Step.iteFault (c := A) (t := .ite B T E) (e := E) (k := k) hA)).symm
-  | ok x =>
-      cases x with
-      | false =>
-          have hAB : evalCond env m (.andThen A B) = .ok false := evalCond_andThen_false hA
-          have hL : HaltsTo ⟨env, m, .ite (.andThen A B) T E, k⟩ o ↔
-              HaltsTo ⟨env, m, E, k⟩ o :=
-            haltsTo_step
-              (Step.iteFalse (c := .andThen A B) (t := T) (e := E) (k := k) hAB)
-          have hR : HaltsTo ⟨env, m, .ite A (.ite B T E) E, k⟩ o ↔
-              HaltsTo ⟨env, m, E, k⟩ o :=
-            haltsTo_step (Step.iteFalse (c := A) (t := .ite B T E) (e := E) (k := k) hA)
-          exact hL.trans hR.symm
-      | true =>
-          cases hB : evalCond env m B with
-          | error f =>
-              have hAB : evalCond env m (.andThen A B) = .error f :=
-                evalCond_andThen_true_error (B := B) hA hB
-              exact (haltsTo_fault_iff
-                  (Step.iteFault (c := .andThen A B) (t := T) (e := E) (k := k) hAB)).trans
-                ((haltsTo_step
-                    (Step.iteTrue (c := A) (t := .ite B T E) (e := E) (k := k) hA)).trans
-                  (haltsTo_fault_iff
-                    (Step.iteFault (c := B) (t := T) (e := E) (k := k) hB))).symm
-          | ok y =>
-              cases y with
-              | true =>
-                  have hAB : evalCond env m (.andThen A B) = .ok true :=
-                    evalCond_andThen_true (B := B) (y := true) hA hB
-                  exact (haltsTo_step
-                      (Step.iteTrue (c := .andThen A B) (t := T) (e := E) (k := k) hAB)).trans
-                    ((haltsTo_step
-                        (Step.iteTrue (c := A) (t := .ite B T E) (e := E) (k := k) hA)).trans
-                      (haltsTo_step
-                        (Step.iteTrue (c := B) (t := T) (e := E) (k := k) hB))).symm
-              | false =>
-                  have hAB : evalCond env m (.andThen A B) = .ok false :=
-                    evalCond_andThen_true (B := B) (y := false) hA hB
-                  exact (haltsTo_step
-                      (Step.iteFalse (c := .andThen A B) (t := T) (e := E) (k := k) hAB)).trans
-                    ((haltsTo_step
-                        (Step.iteTrue (c := A) (t := .ite B T E) (e := E) (k := k) hA)).trans
-                      (haltsTo_step
-                        (Step.iteFalse (c := B) (t := T) (e := E) (k := k) hB))).symm
-
-/-- Replacing a `seq`'s first component by a statement equivalent at every
-continuation leaves the outcome alone. -/
-theorem haltsTo_seq_congr {e : Env} {m : Mem} {a a' b : Stmt} {k : Cont}
-    (h : ∀ (kl : Cont) (p : Outcome), HaltsTo ⟨e, m, a, kl⟩ p ↔ HaltsTo ⟨e, m, a', kl⟩ p)
-    (p : Outcome) :
-    HaltsTo ⟨e, m, .seq a b, k⟩ p ↔ HaltsTo ⟨e, m, .seq a' b, k⟩ p := by
-  rw [haltsTo_seq_iff, haltsTo_seq_iff]
-  exact h (.seq b k) p
-
 /-! ## Continuation transport -/
 
 /-- A pair of continuations: the same statement in front of both sides, closed
@@ -438,17 +371,6 @@ theorem resume_sim {k₁ k₂ : Cont}
       intro e m o₁ hr
       cases hr with
       | frame => exact ⟨.fault _, Resume.frame, Or.inl (fun p hp => hp)⟩
-
-/-- The computable halting outcome of a continuation pair is related. -/
-theorem finish_sim {k₁ k₂ : Cont}
-    (hfin : ∀ (e : Env) (m : Mem) (o : Outcome),
-      HaltFrom (finish e m k₁) o ↔ HaltFrom (finish e m k₂) o)
-    {C₁ C₂ : Cont} (hC : CPair k₁ k₂ C₁ C₂) (e : Env) (m : Mem) :
-    OSim k₁ k₂ (finish e m C₁) (finish e m C₂) := by
-  obtain ⟨o₂, h₂, hos⟩ := resume_sim hfin hC e m (finish e m C₁) (Resume_finish e m C₁)
-  have ho : o₂ = finish e m C₂ := (Resume_eq_finish h₂).symm
-  subst ho
-  exact hos
 
 /-- Returning through one side of a continuation pair produces the other side's
 return at a related outcome. -/
@@ -540,20 +462,6 @@ theorem resumeBreak_sim {k₁ k₂ : Cont}
       cases hr with
       | frame => exact ⟨.fault _, ResumeBreak.frame, Or.inl (fun p hp => hp)⟩
 
-/-- The computable break outcome of a continuation pair is related. -/
-theorem finishBreak_sim {k₁ k₂ : Cont}
-    (hfin : ∀ (e : Env) (m : Mem) (o : Outcome),
-      HaltFrom (finish e m k₁) o ↔ HaltFrom (finish e m k₂) o)
-    (hbrk : ∀ (e : Env) (m : Mem) (o : Outcome),
-      HaltFrom (finishBreak e m k₁) o → HaltFrom (finishBreak e m k₂) o)
-    {C₁ C₂ : Cont} (hC : CPair k₁ k₂ C₁ C₂) (e : Env) (m : Mem) :
-    OSim k₁ k₂ (finishBreak e m C₁) (finishBreak e m C₂) := by
-  obtain ⟨o₂, h₂, hos⟩ :=
-    resumeBreak_sim hfin hbrk hC e m (finishBreak e m C₁) (ResumeBreak_finish e m C₁)
-  have ho : o₂ = finishBreak e m C₂ := (ResumeBreak_eq_finish h₂).symm
-  subst ho
-  exact hos
-
 /-- Continuing in one side of a continuation pair produces the other side's
 continue at a related outcome. -/
 theorem resumeContinue_sim {k₁ k₂ : Cont}
@@ -594,21 +502,6 @@ theorem resumeContinue_sim {k₁ k₂ : Cont}
       intro e m o₁ hr
       cases hr with
       | frame => exact ⟨.fault _, ResumeContinue.frame, Or.inl (fun p hp => hp)⟩
-
-/-- The computable continue outcome of a continuation pair is related. -/
-theorem finishContinue_sim {k₁ k₂ : Cont}
-    (hfin : ∀ (e : Env) (m : Mem) (o : Outcome),
-      HaltFrom (finish e m k₁) o ↔ HaltFrom (finish e m k₂) o)
-    (hcnt : ∀ (e : Env) (m : Mem) (o : Outcome),
-      HaltFrom (finishContinue e m k₁) o → HaltFrom (finishContinue e m k₂) o)
-    {C₁ C₂ : Cont} (hC : CPair k₁ k₂ C₁ C₂) (e : Env) (m : Mem) :
-    OSim k₁ k₂ (finishContinue e m C₁) (finishContinue e m C₂) := by
-  obtain ⟨o₂, h₂, hos⟩ :=
-    resumeContinue_sim hfin hcnt hC e m (finishContinue e m C₁)
-      (ResumeContinue_finish e m C₁)
-  have ho : o₂ = finishContinue e m C₂ := (ResumeContinue_eq_finish h₂).symm
-  subst ho
-  exact hos
 
 /-- One relational step from a state of a continuation pair has a relational
 step on the other side at a related outcome. -/
@@ -1224,15 +1117,6 @@ inductive StEqBasic : Stmt → Stmt → Prop
   | loop {c1 c2 : Expr} {b1 b2 : Stmt} :
       EvalEq c1 c2 → StEq b1 b2 → StEqBasic (.while c1 b1) (.while c2 b2)
 
-/-- The structural fragment embeds in the statement relation. -/
-theorem StEqBasic.toStEq {a b : Stmt} (h : StEqBasic a b) : StEq a b := by
-  induction h with
-  | refl => exact StEq.refl _
-  | seq h1 h2 => exact StEq.seq h1 h2
-  | assign h1 h2 => exact StEq.assign h1 h2
-  | cond h1 h2 h3 => exact StEq.cond h1 h2 h3
-  | loop h1 h2 => exact StEq.loop h1 h2
-
 /-- One step from the left of a structural statement relation has a matching
 step on the right at a related outcome. -/
 theorem step_OEq {s t : State} (hst : StEqBasic s.stmt t.stmt) (hk : CtxRel s.k t.k)
@@ -1408,7 +1292,7 @@ theorem haltsTo_StEq_of_run (n : Nat) :
                 rw [Step_iff_stepFun]; exact hs
               cases hst with
               | refl =>
-                  obtain ⟨o2, h2, hoeq⟩ := step_OEq (t := ⟨e, m, _, C2⟩) (StEqBasic.refl _) hk rfl rfl h1
+                  obtain ⟨o2, h2, hoeq⟩ := step_OEq (s := ⟨e, m, st, C1⟩) (t := ⟨e, m, st, C2⟩) (StEqBasic.refl st) hk rfl rfl h1
                   rcases hoeq with hf | ⟨r1, r2, ho1, ho2, he1, hm1, hse, hce⟩
                   · exact HaltFrom.haltsTo h2 (hf _ (HaltFrom.step (run_sound hrun')))
                   · subst ho2
@@ -1514,7 +1398,7 @@ theorem haltsTo_StEq_of_run (n : Nat) :
                 rw [Step_iff_stepFun]; exact hs
               cases hst with
               | refl =>
-                  obtain ⟨o2, h2, hoeq⟩ := step_OEq (t := ⟨e, m, _, C2⟩) (StEqBasic.refl _) hk rfl rfl h1
+                  obtain ⟨o2, h2, hoeq⟩ := step_OEq (s := ⟨e, m, st, C1⟩) (t := ⟨e, m, st, C2⟩) (StEqBasic.refl st) hk rfl rfl h1
                   rcases hoeq with hf | ⟨r1, r2, ho1, _, _, _, _, _⟩
                   · exact HaltFrom.haltsTo h2 (hf _ HaltFrom.ret)
                   · cases ho1
@@ -1547,7 +1431,7 @@ theorem haltsTo_StEq_of_run (n : Nat) :
                 rw [Step_iff_stepFun]; exact hs
               cases hst with
               | refl =>
-                  obtain ⟨o2, h2, hoeq⟩ := step_OEq (t := ⟨e, m, _, C2⟩) (StEqBasic.refl _) hk rfl rfl h1
+                  obtain ⟨o2, h2, hoeq⟩ := step_OEq (s := ⟨e, m, st, C1⟩) (t := ⟨e, m, st, C2⟩) (StEqBasic.refl st) hk rfl rfl h1
                   rcases hoeq with hf | ⟨r1, r2, ho1, _, _, _, _, _⟩
                   · exact HaltFrom.haltsTo h2 (hf _ HaltFrom.fault)
                   · cases ho1
@@ -1603,43 +1487,6 @@ theorem haltsTo_StEq_iff {s t : State} (hst : StEq s.stmt t.stmt) (hk : CtxRel s
   ⟨fun h => haltsTo_StEq hst hk henv hmem h,
    fun h => haltsTo_StEq (StEq.symm hst) (CtxRel.symm hk) henv.symm hmem.symm h⟩
 
-/-! ## Normalizing the emitted body to the model's spelling -/
-
-/-- Normalize a statement: right-nest `||`/`&&` conditions and factor each
-`if (A && B)` into the model's `if (A) (if (B) ...) else ...`. -/
-def normStmt : Stmt → Stmt
-  | .seq a b => .seq (normStmt a) (normStmt b)
-  | .assign lv e => .assign lv (normExpr e)
-  | .ite c t e =>
-      match normExpr c with
-      | .andThen A B => .ite A (.ite B (normStmt t) (normStmt e)) (normStmt e)
-      | c' => .ite c' (normStmt t) (normStmt e)
-  | .while c b => .while (normExpr c) (normStmt b)
-  | s => s
-
-/-- Normalizing a statement leaves it in the statement relation. -/
-theorem StEq_normStmt : ∀ s : Stmt, StEq s (normStmt s)
-  | .seq a b => StEq.seq (StEq_normStmt a) (StEq_normStmt b)
-  | .assign lv e => StEq.assign rfl (EvalEq_normExpr e)
-  | .ite c t e => by
-      show StEq (.ite c t e) (match normExpr c with
-        | .andThen A B => .ite A (.ite B (normStmt t) (normStmt e)) (normStmt e)
-        | c' => .ite c' (normStmt t) (normStmt e))
-      cases hc : normExpr c with
-      | andThen A B =>
-          exact StEq.split (hc ▸ EvalEq_normExpr c) (EvalEq.refl _)
-            (StEq_normStmt t) (StEq_normStmt e)
-      | _ =>
-          exact StEq.cond (hc ▸ EvalEq_normExpr c) (StEq_normStmt t) (StEq_normStmt e)
-  | .while c b => StEq.loop (EvalEq_normExpr c) (StEq_normStmt b)
-  | .skip => StEq.refl _
-  | .block s => StEq.refl _
-  | .ret e => StEq.refl _
-  | .break => StEq.refl _
-  | .continue => StEq.refl _
-  | .call f args dest => StEq.refl _
-  | .extern kd args dest => StEq.refl _
-
 /-- The emitted while condition, read off the lowered body. -/
 def emitCondOf (s : Stmt) : Expr :=
   match s with
@@ -1672,16 +1519,43 @@ theorem scanStringFunc_body_shape :
 /-- The emitted while condition is the model's. -/
 theorem emitCond_eq_scanCond : (emitCondOf sourceScanString.body) = Sealean.Examples.scanCond := rfl
 
+/-- A flat right-nested `&&` chain of six operands regroups into the model's
+three nested pairs. -/
+private theorem EvalEq_andThen_chain6 (a b c d e f : Expr) :
+    EvalEq (.andThen a (.andThen b (.andThen c (.andThen d (.andThen e f)))))
+      (.andThen (.andThen a b) (.andThen (.andThen c d) (.andThen e f))) := by
+  refine ((EvalEq_and_assoc a b (.andThen c (.andThen d (.andThen e f)))).symm).trans ?_
+  exact EvalEq_andThen (EvalEq.refl _) (EvalEq_and_assoc c d (.andThen e f)).symm
+
+/-- A flat right-nested `&&` chain of eight operands regroups into the model's
+four nested pairs. -/
+private theorem EvalEq_andThen_chain8 (a b c d e f g h : Expr) :
+    EvalEq (.andThen a (.andThen b (.andThen c (.andThen d (.andThen e
+      (.andThen f (.andThen g h)))))))
+      (.andThen (.andThen a b) (.andThen (.andThen c d)
+        (.andThen (.andThen e f) (.andThen g h)))) := by
+  refine ((EvalEq_and_assoc a b (.andThen c (.andThen d (.andThen e
+    (.andThen f (.andThen g h)))))).symm).trans ?_
+  exact EvalEq_andThen (EvalEq.refl _) (EvalEq_andThen_chain6 c d e f g h)
+
 /-- The emitted loop body is related to the model body. -/
 theorem StEq_emitBody : StEq (emitBodyOf sourceScanString.body) Sealean.Examples.scanBody := by
+  -- `split` factors a conjunction-headed `if` against the model's factored
+  -- form; `EvalEq_andThen_chain6`/`chain8` regroup a residual 6/8-operand `&&`
+  -- chain into nested pairs; `EvalEq_normExpr` absorbs `||`/`&&` reassociation;
+  -- `cond` handles a plain `if` with related conditions.
   repeat' first
-    | exact EvalEq.refl _
-    | exact EvalEq_normExpr _
-    | apply StEq.refl
+    | exact StEq.refl _
     | apply StEq.seq
-    | apply StEq.split
-    | apply StEq.cond
     | apply StEq.loop
+    | (apply StEq.split
+       first | exact EvalEq.refl _ | exact EvalEq_normExpr _)
+    | (apply StEq.cond
+       first | exact EvalEq.refl _ | exact EvalEq_normExpr _)
+    | exact EvalEq_normExpr _
+    | exact EvalEq.refl _
+    | exact EvalEq_andThen_chain6 _ _ _ _ _ _
+    | exact EvalEq_andThen_chain8 _ _ _ _ _ _ _ _
     | fail "stEqWalk stuck"
 
 /-- The emitted loop is related to the model loop. -/
