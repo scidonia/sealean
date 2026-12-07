@@ -22,6 +22,64 @@ remains the general-premise form; the five fields are Lean-LLVM equalities only
 for a reference other than `cReference`. **No compiled binary, compiler,
 lowering or machine correspondence is claimed**; the boundary is section 12.
 
+## ABI revision 2 and the final source-level type
+
+The entry fixes the count-bearing ABI and the final source-level contract.
+
+- `c/json_parser.c` stores `tape[0] = s;` and
+  `tape[1] = s == 0 ? r / 16 : 0;`. Word 0 is the status octet; word 1 is the
+  committed record count on success (the refusal offset, zero, otherwise).
+- The whole tape `[tape, tape + cap)`, both header words included, is disjoint
+  from the input `[data, data + n)`: `db ≠ tb ∨ to' + 8*cap ≤ do' ∨ do' + n ≤ to'`
+  (`fullDisjointInputTape`). The revision-1 clause allowed the input to end at
+  `to' + 16`, inside both header words.
+- `jsonParse_source_entry` is the model-level entry contract at revision 2. It
+  starts from `sourceAdmittedCall`, returns the policy status, and concludes
+  `decodePublicResult m' tb to' = some (cEntryObservation bs cap)`. The decoder
+  reads word 0, word 1, and exactly `publicCount` record words from `tape + 2`
+  through `heapRecordWordsOpt`, which refuses a missing word in the declared
+  prefix. No ghost token count is passed to it.
+- `decodePublicResult_public` reconstructs the entry observation from the two
+  header words and the committed prefix; `decodePublicResult_congr` shows the
+  decoder consult only that prefix; `decodePublicResult_none_of_missing_prefix`
+  shows a missing word inside the count is a refusal.
+- `oldDisjoint_admits_overlap` records the old-clause witness: same block,
+  `do' = 8, to' = 0, n = 4, cap = 3` is admitted by the revision-1 clause and
+  refused by revision 2; the second header word then starts at the input's first
+  byte. `oldStatusStore_regression` records the store regression: with the old
+  zero second word the public decoder returns zero tokens on the accepting
+  `null` input, while the entry observation has one.
+
+The final source-level type is an interface whose realizability is work item E
+and whose source semantics is work item D; it is recorded here rather than
+declared in Lean because `CExec`, `CReturn`, `shippedTranslationUnit`,
+`AllMaximalExecutionsReturn` and `InputAndCallerFramePreserved` do not exist at
+`bf2bcfe`:
+
+```lean
+theorem json_parse_c_total_correct
+    (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
+    (hcall : sourceAdmittedCall cap bs args m) :
+    ∃ (db tb : Block) (do' to' : Offset) (final : CReturn),
+      args = [.ptr db do', .int (bs.length : Int), .ptr tb to', .int (cap : Int)] ∧
+        CExec shippedTranslationUnit "json_parse" args m final ∧
+        AllMaximalExecutionsReturn shippedTranslationUnit "json_parse" args m final ∧
+        InputAndCallerFramePreserved args m final.heap ∧
+        final.value = .int (Abi.statusCode (refStatus bs cap) : Int) ∧
+        decodePublicResult final.heap tb to' = some (cEntryObservation bs cap)
+```
+
+`DecodePublicResult` reads only observable outputs; `final.value` and
+`final.heap` are placeholder field names until D pins `CReturn`.
+
+**Source-pin status.** `tools/check_parser_source.sh` is D-owned and remains
+stale: it pins the old source digest
+`8312010c67d0d3e34a49ea29346ab4b90b7e362ff111235df708b70dc5325ba9`, the old
+header digest `af3aeb50795f76b856b47731789382caadbcf545cfd5ec2e2f4968a696d55992`,
+and the old canonical line `"  tape[0] = s; tape[1] = 0;"`. The new digests and
+the exact replacement lines are in section 8. The Lean source pins in
+`Sealean/Examples/ParserFull.lean` were updated in the same change.
+
 ## 1. The theorem
 
 The declaration is `Sealean/Json/CBoundary.lean:200`, reproduced here unchanged:
@@ -177,14 +235,19 @@ representation is claimed.
   undefined; a load of an undefined byte faults.
 - Values are `Val.undef`, an `Int`-carried canonical integer `Val.int`, or a
   pointer `Val.ptr` (`Sealean/Core/Val.lean:19`).
-- The tape is a run of 64-bit words (`Chunk.u64`, eight bytes). The status word
-  is at `to'`, the offset word at `to' + 8`, and one record word per token from
-  `to' + 16` in document order.
-- The observation is the `Json.Observation` (`Sealean/Json/Contract.lean:57`) built
-  by `decodeHeapWords` (`Sealean/Json/CBoundary.lean:23`): it loads the two header words, decodes them
-  through `Abi.decodeHeader` (`Sealean/Json/Abi.lean:90`), decodes the record
-  words through `Abi.decodeTokens` (`Sealean/Json/Abi.lean:118`), and assembles
-  the header's `observation`.
+- The tape is a run of 64-bit words (`Chunk.u64`, eight bytes). At revision 2
+  the status word is at `to'`, the count-or-zero word at `to' + 8`, and one
+  record word per committed token from `to' + 16` in document order. The
+  revision-1 `decodeHeapWords`/`twoWords` vocabulary remains for the older
+  model theorems; the public decoder is `decodePublicResult`.
+- The observation is the `Json.Observation` (`Sealean/Json/Contract.lean:57`). At
+  revision 2 the public path is `decodePublicResult` (`Sealean/Json/CBoundary.lean`):
+  it loads the two header words, decodes them through `Abi.decodeHeader`
+  (`Sealean/Json/Abi.lean:90`), takes the count from word 1 on success, reads
+  exactly that many records through `heapRecordWordsOpt`, decodes them through
+  `Abi.decodeTokens` (`Sealean/Json/Abi.lean:118`), and assembles the header's
+  `observation`. The older `decodeHeapWords` remains only for revision-1 model
+  theorems.
 
 ## 4. Entry limits
 
@@ -223,8 +286,9 @@ representation is claimed.
   `refStatus_refObservation` nor `refStatus_refObservation_general` compares it
   with `observe` on a structurally invalid tape, and
   `refStatus_depthExceeded_no_document` states the divergence witness.
-- The refusal payload is `⟨0, 0, 0, 0⟩`: the entry stores only the status and
-  clears the offset word, so the public refusal fields are all zero.
+- The refusal payload is `⟨0, 0, 0, 0⟩`: off success the entry stores the status
+  in word 0 and zero in word 1, so the public refusal fields are all zero. On
+  success word 1 is the committed record count, not an offset.
 - The written region is `16 + 8 * refLexCount bs cap`
   (`Sealean/Examples/ParserFull.lean` `jsonFullPost`).
 
@@ -298,8 +362,9 @@ The trusted items beyond the theorem are:
 - The caller preconditions `jsonFullPre` states
   (`Sealean/Examples/ParserFull.lean:8455`): the argument shape, `n < 2^30`,
   `cap < 2^64`, the tape's writability and record permissions, the input's
-  readability, and the input-versus-record-window disjointness clause
-  `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16`.
+  readability, and the full input-versus-tape disjointness clause
+  `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to'`, both header words included
+  (`sourceAdmittedCall`/`fullDisjointInputTape`).
 - Input lifetime: records carry byte offsets into the caller's input, so the
   caller must keep `data` alive to read token spans. The theorem speaks only
   about the call's final heap.
@@ -316,20 +381,23 @@ the caller. The unconditional entry theorem
 
 ## 8. Source and artifact identity
 
-Source revision `2618efd02217875a95428a7773fdb9137c148365` (work item C6,
-2026-12-07), on base `b07fb5c064cf531adf17935e0705e8529d98f84c`.
+Source at work item A (ABI revision 2, 2026-12-07), on base
+`bf2bcfe8a691b4332a1907029f154aca06bc5aea`.
 
 | File | sha256 |
 | --- | --- |
-| `c/json_parser.c` | `8312010c67d0d3e34a49ea29346ab4b90b7e362ff111235df708b70dc5325ba9` |
-| `c/json_parser.h` | `af3aeb50795f76b856b47731789382caadbcf545cfd5ec2e2f4968a696d55992` |
+| `c/json_parser.c` | `00a97c33364cd81552bf561cbc5ae08b164a5ba3ea0673c24a6bdb3a42c0c710` |
+| `c/json_parser.h` | `17877ad4eba212616c0c115e8bfdd1aeb5cbab7897e49d6b4fdf47e2662f25a9` |
 
-The entry lines the check requires are the declaration in the header and the
-definition in the source:
+`tools/check_parser_source.sh` still pins the revision-1 digests
+(`8312010c…`/`af3aeb50…`) and the line `"  tape[0] = s; tape[1] = 0;"`; D must
+re-pin both digests and replace that line with the two lines below. The entry
+lines are the declaration in the header and the definition in the source; the
+new store lines are:
 
 ```c
-uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap);
-uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap) {
+  tape[0] = s;
+  tape[1] = s == 0 ? r / 16 : 0;
 ```
 
 `bash tools/check_parser_source.sh` pins both digests, checks that the entry
@@ -342,8 +410,9 @@ guard removal makes load-bearing — the `n > JSON_MAX_INPUT` line, the
 check — and checks the three proof targets `machineStatus`, `refStatus` and
 `jsonFull_totalCorrect` by exact declaration line. It establishes a textual
 binding, not semantic equivalence: a source edit that invalidates the binding
-fails the check rather than changing the theorem. The C source is this C6
-revision; the model also includes the C7 entry composition in
+fails the check rather than changing the theorem. The C source is the work
+item A revision (ABI revision 2); the model also includes the C7 entry
+composition in
 `Sealean/Json/CBoundary.lean`, `Sealean/Examples/ParserFull.lean` and
 `Sealean/Checks.lean`. Its `lake build` and axiom report are reproduced by the
 commands in section 11.
@@ -354,6 +423,7 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 
 | Item | Claim | Evidence | Status |
 | --- | --- | --- | --- |
+| A | Final theorem type and ABI revision 2: observable success count, full input/tape disjointness including both header words, decoder over the returned prefix | `jsonParse_source_entry`, `decodePublicResult_public`, `decodePublicResult_congr`, `decodePublicResult_none_of_missing_prefix`, `publicCount_eq_tokens_length`, `fullDisjoint_header_safe`, `oldDisjoint_admits_overlap`, `oldStatusStore_regression`, `fullWitnessSourceCall`, `decodePublicResult_null_run` (`Sealean/Json/CBoundary.lean`); `tapeCountWord`/`tapeWords` and the count-store model in `Sealean/Examples/ParserFull.lean`; `c/json_parser.c`, `c/json_parser.h`; `lake build`, `bash tests/checks/axioms.sh` | proved at the model level; the source-level type is recorded and realized by E on D |
 | S1 | The relational step is computable, the fuel runner is sound, and runs are deterministic | `Step_stepFun`, `Step_iff_stepFun`, `run_sound`, `run_deterministic`, `HaltsTo_deterministic` (`Sealean/Semantics/Run.lean`) | proved |
 | C1 | The shipped scalar entry's whitespace and null slice, bound to the C text | `jsonParse_totalCorrect`, `jsonParse_verified`, `jsonParse_faultFree`, `jsonParse_null_slice`, `jsonParse_invalid_return`, `jsonParse_limit_return` (`Sealean/Examples/ParserSlice.lean`); `bash tools/check_parser_source.sh` | proved |
 | C2 | The scalar-value arms: string, escape, UTF-8, number and literal | `scalar_null_then`, `scalar_string_then`, `scalar_number_then`, `scalar_literal_then`, `jsonScalars_totalCorrect`, `jsonScalars_verified` (`Sealean/Examples/ParserScalars.lean`) | proved |
