@@ -67,11 +67,14 @@ bash tests/checks/axioms.sh
 | `docs/c-semantics.md` | the normative description of the model |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
 | `docs/json-proof.md` | the final JSON producer proof report: theorem, axioms, artifact identity and trust boundary |
+| `docs/c-json-parser.md` | the final C JSON parser report: theorem, axioms, source identity and trust boundary |
 | `docs/json-spec.md` | the complete JSON correctness specification and its instantiation |
 | `experiments/json-bench/` | the flat C producer against simdjson and yyjson, with raw results |
 | `Sealean/Json/Contract.lean` | the reference/producer interface and its composition theorem |
 | `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
 | `Sealean/Json/Abi.lean` | tape header, status, refusal and record decode with the 16 + 8*count extent |
+| `Sealean/Json/CReference.lean` | the entry observation and producer, the five-field reference premise, and the canonical reference that discharges it |
+| `Sealean/Json/CBoundary.lean` | the shipped entry's call-boundary theorem: termination, fault freedom, decoded tape and reference agreement |
 | `Sealean/Json/Walk.lean` | model-side tape walk: canonical tokenizer, C2 observation, ABI record agreement, emission `Func` |
 | `Sealean/Json/Correct.lean` | conditional producer agreement over a named reference premise |
 | `Sealean/Json/Main.lean` | conditional `SpecCorrect` theorems for the model producer |
@@ -104,7 +107,12 @@ and returns the reference status, with the reference token list on `ok`. Its
 reference is the tokenizer in `Sealean/Json/Walk.lean` and the machine in
 `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser; its limits are the
 `JSON_MAX_INPUT` bound of eight bytes and an eight-level nesting stack, with a
-record budget of `cap - 2` from the caller's `cap`. `ParserSlice.lean` and
+record budget of `cap - 2` from the caller's `cap`. `Sealean.Json.jsonParse_entry_correct`
+in `Sealean/Json/CBoundary.lean` starts from that entry's actual arguments and
+initial heap and adds the decoded final-heap observation and reference agreement,
+under a five-field reference premise that `cReference_premise` discharges at the
+canonical walk reference; `docs/c-json-parser.md` states the theorem and its trust
+boundary. `ParserSlice.lean` and
 `ParserScalars.lean` keep the earlier narrower bodies. Calls are first order
 over `Func` terms, with no global environment and no recursion;
 struct fields and array elements are lvalues over the caller's memory. There

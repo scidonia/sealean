@@ -83,6 +83,7 @@ record contents are all part of that claim.
 
 - The benchmarked C program's own execution is not connected to that model at
   this revision.
+- The call boundary is `Sealean/Json/CBoundary.lean`: `jsonParse_entry_correct` names the shipped `json_parse` entry, starts from its actual arguments and initial heap, and composes reference agreement under `CReferencePremise`; `cReference` inhabits the premise. No Lean-LLVM equality is an axiom.
 - The shipped scalar parser `json_parse` is proved in
   `Sealean/Examples/ParserFull.lean`: every call admitted by its buffer contract
   terminates, does not fault, writes only the tape prefix its record count
@@ -90,7 +91,7 @@ record contents are all part of that claim.
   returns the reference status, with the reference token list written on `ok`.
   The reference there is the tokenizer of `Sealean/Json/Walk.lean` and the
   structural machine of `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser,
-  and the refusal payload beyond the status word is out of scope.
+  and the refusal payload is proved at the call boundary under the five-field `CReferencePremise` (the canonical `cReference` discharges it); without that premise only the status word is claimed.
 - That result is at the entry's own limits: the `JSON_MAX_INPUT` bound of eight
   bytes, an eight-level explicit nesting stack, and a record budget of `cap - 2`
   from the caller's `cap`, which the input bound already limits to eight
@@ -172,4 +173,4 @@ artifact; it does not certify it.
 The benchmark result is in `experiments/json-bench/README.md`; the complete
 specification and its instantiation are in `docs/json-spec.md`.
 
-The final proof report, with the theorem, axioms and trust boundary, is in `docs/json-proof.md`.
+The final proof reports, with the theorem, axioms and trust boundary, are in `docs/json-proof.md` and `docs/c-json-parser.md`.
