@@ -350,6 +350,15 @@ theorem haltsTo_ite_andThen_split (env : Env) (m : Mem) (A B : Expr) (T E : Stmt
                       (haltsTo_step
                         (Step.iteFalse (c := B) (t := T) (e := E) (k := k) hB))).symm
 
+/-- Replacing a `seq`'s first component by a statement equivalent at every
+continuation leaves the outcome alone. -/
+theorem haltsTo_seq_congr {e : Env} {m : Mem} {a a' b : Stmt} {k : Cont}
+    (h : ∀ (kl : Cont) (p : Outcome), HaltsTo ⟨e, m, a, kl⟩ p ↔ HaltsTo ⟨e, m, a', kl⟩ p)
+    (p : Outcome) :
+    HaltsTo ⟨e, m, .seq a b, k⟩ p ↔ HaltsTo ⟨e, m, .seq a' b, k⟩ p := by
+  rw [haltsTo_seq_iff, haltsTo_seq_iff]
+  exact h (.seq b k) p
+
 /-! ## Continuation transport -/
 
 /-- A pair of continuations: the same statement in front of both sides, closed
