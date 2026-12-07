@@ -1068,6 +1068,20 @@ private def emitFunc (f : CIRFunc) : Lean.Expr :=
       (f.params.map (fun p => mkApp2 (mkConst ``Sealean.Param.mk) (mkStrLit p.1) (emitTy p.2))))
     (emitTy f.ret) (emitStmt f.body)
 
+/--
+Lower and reify one named function of the given translation unit without a
+model: the result is the `Sealean.Func` term for `fname`'s shipped body, or an
+error when the translation unit does not define that name. The lowering is the
+same one the gate uses; only the model comparison is left to the caller.
+-/
+def sourceFuncExpr (src hdr fname : String) : Except String Lean.Expr := do
+  let prog ← parseProgram src hdr
+  let fd ← match prog.funcs.find? (fun f => f.name = fname) with
+    | some f => pure f
+    | none => .error s!"function {fname} is not defined in the translation unit"
+  let ir ← lowerFunc prog fd
+  pure (emitFunc ir)
+
 /-! ## The command -/
 
 private structure FuncSpec where
