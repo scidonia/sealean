@@ -19,12 +19,14 @@ time, and the kernel equality of that term with the proved model. A changed C
 branch or store changes the term and the equality fails; `tools/check_parser_source.sh --negative`
 exercises that.
 
-The admitted subset is exactly what the shipped parser uses: `uint64_t`,
-`uint8_t`, pointers to them, `const`, local declarations with initializers,
-assignment, `if`/`else if`/`else`, `while`, `return`, calls to the summarised
-helpers, the operators `+ - * / %`, `== != < <= > >=`, `&&`, `||`, and one
-conditional expression in an assignment. Anything else in an elaborated
-function is an error, never a silent guess.
+The admitted subset for the five elaborated functions is exactly what they
+use: `uint64_t`, `uint8_t`, pointers to them, `const`, local declarations with
+initializers, assignment, `if`/`else if`/`else`, `while`, `return`, calls to
+the summarised helpers, the operators `+ - * / %`, `== != < <= > >=`, `&&`,
+`||`, and one conditional expression in an assignment. The helper bodies that
+are not elaborated may use constructs the lowering does not accept (for
+example unary `!`); they are skipped by brace matching. Anything else in an
+elaborated function is an error, never a silent guess.
 
 Two shape rules are calibrated to the proved models rather than to a general
 pretty-printer, and the kernel check is what validates them:

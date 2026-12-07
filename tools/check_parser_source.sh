@@ -33,7 +33,7 @@ HEADER_SHA256=75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4
 LAKE_BIN=${LAKE:-lake}
 
 usage() {
-  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 

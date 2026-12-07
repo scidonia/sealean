@@ -34,9 +34,10 @@ the term equality. The assumptions the lowering makes are:
    32, `char` 8. `uint8_t` is `Ty.u8` (1 byte, alignment 1, width 8,
    unsigned) and `uint64_t` is `Ty.u64` (8 bytes, alignment 8, width 64,
    unsigned) (`Sealean/Core/Ty.lean`; D11). The header is expanded through its
-   include guard: `#include <stdint.h>` supplies the two exact-width typedefs,
-   `#include "json_parser.h"` names the prototype, and `#define` lines are
-   recorded as text (a macro use in an elaborated body is rejected). The entry
+   include guard: the two exact-width typedefs are modelled directly, and the
+   TU's `#include <stdint.h>` and `#include "json_parser.h"` lines are required;
+   `#define` lines are recorded as text (a macro use in an elaborated body is
+   rejected). The entry
    prototype is checked against the definition: same return type, same
    parameter types, four parameters. Integers are little-endian in memory
    (`docs/c-semantics.md:119`). ABI revision 2: `cap >= 2`, the tape is 8-byte
