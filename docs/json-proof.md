@@ -119,7 +119,7 @@ report artifact itself.
 | M3 | Allocation and release as extern call contracts | `allocKernel_satisfies`, `freeKernel_satisfies`, `allocPost_fresh`, `allocPost_extent`, `freePost_release`, `allocFree_run` (`Sealean/Semantics/Alloc.lean`) | proved |
 | M4 | Extern kernel calls governed by named pre/post contracts | `extern_step_contract` (`Sealean/Semantics/Extern.lean:84`), `stage1Compose_totalCorrect` (`Sealean/Contracts/Extern.lean:56`) | proved |
 | B1 | Whitespace scanner total correct at its contract | `Examples.skipWs_totalCorrect` (`Sealean/Examples/Whitespace.lean:528`) | proved |
-| B2 | Number scanner: maximal digit run, value bound, overflow refusal | `Examples.number_totalCorrect`, `number_value_bound`, `number_guard`, `number_maximal` (`Sealean/Examples/Number.lean`) | proved |
+| B2 | Number scanner: maximal digit run and value bound | `Examples.number_totalCorrect`, `number_value_bound`, `number_maximal` (`Sealean/Examples/Number.lean`) | proved |
 | B3 | Literal scanner for `null`, `true`, `false` | `Examples.literal_totalCorrect` (`Sealean/Examples/Literal.lean:1017`) | proved |
 | B4 | String scanner: raw, escape and UTF-8 arms, refusals | `Examples.scanString_totalCorrect` (`Sealean/Examples/String.lean:2361`) | proved |
 | B5 | Packed record store and its decode | `Examples.emitRecord_totalCorrect` (`Sealean/Examples/Emit.lean:317`), `Json.Abi.decodeRecord_encodeRecord_token` (`Sealean/Json/Abi.lean:274`) | proved |

@@ -24,7 +24,7 @@ lowering or machine correspondence is claimed**; the boundary is section 12.
 
 ## 1. The theorem
 
-The declaration is `Sealean/Json/CBoundary.lean:198`, reproduced here unchanged:
+The declaration is `Sealean/Json/CBoundary.lean:200`, reproduced here unchanged:
 
 ```lean
 theorem jsonParse_entry_correct (cap : Nat) (r : Reference)
@@ -209,7 +209,7 @@ representation is claimed.
   push the nine-frame stack refuses, and `invalid` otherwise. The reference
   policy also has a representability refusal at `2 ^ 30 ≤ bs.length` for byte
   strings outside the entry's admitted domain; no admitted call takes it, so
-  the shipped entry never returns `2`.
+  the shipped entry never returns `inputTooLong` (status `2`).
 - The unconditional entry theorem `jsonParse_entry_correct_cReference` is stated
   for every `hcall : jsonParseCall cap bs args m`. `jsonParseCall` carries
   `n = bs.length` and `jsonFullPre`'s `n < 2 ^ 30`, so the theorem has no length
@@ -217,8 +217,8 @@ representation is claimed.
   exercise statuses `1` (`jsonParse_entry_invalid`, `1 2` at capacity 5), `4`
   (`jsonParse_entry_capacity`, `[1]` at capacity 3), `3`
   (`jsonParse_entry_depth`, the 19-byte nine-deep input at capacity 21) and `0`
-  (`jsonParse_entry_longNumber`, the 21-byte numeral at capacity 3); status `2`
-  is never returned by an admitted call.
+  (`jsonParse_entry_longNumber`, the 21-digit numeral at capacity 3); no
+  admitted call returns `inputTooLong` (status `2`).
 - `depthExceeded` is a limit outcome and carries no validity claim: neither
   `refStatus_refObservation` nor `refStatus_refObservation_general` compares it
   with `observe` on a structurally invalid tape, and
@@ -342,9 +342,11 @@ guard removal makes load-bearing — the `n > JSON_MAX_INPUT` line, the
 check — and checks the three proof targets `machineStatus`, `refStatus` and
 `jsonFull_totalCorrect` by exact declaration line. It establishes a textual
 binding, not semantic equivalence: a source edit that invalidates the binding
-fails the check rather than changing the theorem. The model side is this C6
-revision; its `lake build` and axiom report are reproduced by the commands in
-section 11.
+fails the check rather than changing the theorem. The C source is this C6
+revision; the model also includes the C7 entry composition in
+`Sealean/Json/CBoundary.lean`, `Sealean/Examples/ParserFull.lean` and
+`Sealean/Checks.lean`. Its `lake build` and axiom report are reproduced by the
+commands in section 11.
 
 ## 9. Evidence for every roadmap item
 
@@ -386,6 +388,12 @@ bash tools/check_parser_source.sh
 `Sealean/Checks.lean` and applies the axiom policy of section 5;
 `tools/check_parser_source.sh` applies the digest and canonical-line binding of
 section 8.
+
+On the merged revision `b0b864e` the build and axiom gate was recorded green:
+`lake build` completed 42 jobs, `bash tests/checks/axioms.sh` exited 0, every
+reported axiom was in `{propext, Classical.choice, Quot.sound}`, and no report
+named `sorryAx`. The record belongs to that merged revision; the commands above
+are how to re-run it.
 
 ## 12. What is not claimed
 
