@@ -329,7 +329,6 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.publicWords
 #print axioms Json.heapRecordWordsOpt
 #print axioms Json.decodePublicHeader
-#print axioms Json.publicResultCount
 #print axioms Json.decodePublicResult
 #print axioms Json.fullDisjointInputTape
 #print axioms Json.sourceAdmittedCall
@@ -341,6 +340,8 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.refLexStatus_ok_of_refStatus_ok
 #print axioms Json.publicCount_eq_tokens_length
 #print axioms Json.publicHeader_wellFormed
+#print axioms Json.statusWord_zeroPayload
+#print axioms Json.statusWord_publicHeader
 #print axioms Json.decodeHeader_publicHeader
 #print axioms Json.publicHeader_observation
 #print axioms Json.decodePublicHeader_congr

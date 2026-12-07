@@ -195,10 +195,10 @@ In construction order, with module anchors:
   matched and the premise supplies the `.ok` and `.error` branches.
 - `jsonParse_entry` is `Examples.jsonFull_totalCorrect`
   (`Sealean/Examples/ParserFull.lean:9830`), `Examples.jsonFull_faultFree`
-  (`:9937`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
-  `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8603`),
-  `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:106`) and
-  `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:52`).
+  (`:10152`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
+  `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8641`),
+  `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:290`) and
+  `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:134`).
 - `jsonFull_totalCorrect` rests on the lexer and machine total-correctness
   theorems and on the reference policy `machineStatus`/`lexCode`/`refStatus`
   (`Sealean/Examples/ParserFull.lean:63`, `:78`, `:82`), `refLex` (`:49`) and
@@ -231,7 +231,7 @@ the canonical reference side is `cReference_specCorrect` ←
 `cEntry_specCorrect` ← `cEntry_agrees` ← `cReference_premise`. The reference
 policy's machine reading is `machineStatus` ← `consume`, `stepStkInf`, and its
 observation agreement is `refStatus_refObservation_general`
-(`Sealean/Examples/ParserFull.lean:801`).
+(`Sealean/Examples/ParserFull.lean:819`).
 
 ## 3. The data model
 
@@ -377,7 +377,7 @@ The trusted items beyond the theorem are:
 - The three axioms of section 5.
 - The digest-and-canonical-line binding from `c/json_parser.c` to the modelled
   body text. This is a text binding, not a refinement proof: `jsonFullFunc` is a
-  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:96`) fixes
+  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:272`) fixes
   only its name.
 - The caller preconditions `jsonFullPre` states
   (`Sealean/Examples/ParserFull.lean:8474`): the argument shape, `2 ≤ cap`,
@@ -473,11 +473,13 @@ Build and gate commands, from the repository root:
 ```bash
 lake build
 bash tests/checks/axioms.sh
-bash tools/check_parser_source.sh
 ```
 
 `lake build` elaborates both modules; `tests/checks/axioms.sh` re-elaborates
-`Sealean/Checks.lean` and applies the axiom policy of section 5;
+`Sealean/Checks.lean` and applies the axiom policy of section 5.
+`bash tools/check_parser_source.sh` is deliberately not listed as a green gate:
+it still pins the revision-1 digests and old line (section 8), so it exits
+nonzero on this tip until work item D re-pins it.
 `tools/check_parser_source.sh` applies the digest and canonical-line binding of
 section 8.
 

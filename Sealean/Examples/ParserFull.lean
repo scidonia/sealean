@@ -161,24 +161,6 @@ theorem refLex_length_le (bs : Json.Bytes) :
           simp
   simpa [refLex] using key (bs.length + 1) 0 (by omega)
 
-/-- A success status implies the lexer status is `ok`. -/
-theorem refLexStatus_ok_of_refStatus_ok {bs : Json.Bytes} {cap : Nat}
-    (h : refStatus bs cap = .ok) : refLexStatus bs cap = .ok := by
-  unfold refStatus at h
-  by_cases h30 : 2 ^ 30 ≤ bs.length
-  · rw [if_pos h30] at h
-    exact absurd h (by decide)
-  · rw [if_neg h30] at h
-    by_cases hc : fullRefMaxTokens cap < (refLex bs).length
-    · rw [if_pos hc] at h
-      exact absurd h (by decide)
-    · rw [if_neg hc] at h
-      by_cases ht : Walk.tokenize bs = none
-      · rw [if_pos ht] at h
-        exact absurd h (by decide)
-      · unfold refLexStatus
-        rw [if_neg hc, if_neg ht]
-
 /-- The lexer's count never exceeds the prefix length. -/
 theorem refLexCount_le_length (bs : Json.Bytes) (cap : Nat) :
     refLexCount bs cap ≤ (refLex bs).length := by
@@ -8465,12 +8447,14 @@ theorem jsonMachineKernel_pre {tb : Block} {to' : Offset} {count : Nat}
 
 /-! ## The full entry -/
 
-/-- The full entry's precondition: C1's, plus every tape word below `cap`
-writable and the input outside the record window `[to' + 16, to' + 8 * cap)`.
-The capacity counts 64-bit tape words and must hold the two header words. -/
+/-- The input side of the entry's precondition: the representability bound,
+the buffer's bounds and its readable bytes. -/
 def jsonFullInputPre (m : Mem) (db : Block) (do' : Offset) (n : Nat) : Prop :=
   n < 2 ^ 30 ∧ m.inBounds db do' n = true ∧ wsReadable m db do' n
 
+/-- The full entry's precondition: the argument shape, the two-word tape
+minimum, `cap < 2^64`, every tape word below `cap` writable, the input side,
+and the revision-1 record-window clause `[to' + 16, to' + 8 * cap)`. -/
 def jsonFullPre (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧

@@ -77,10 +77,6 @@ def decodePublicHeader (m : Mem) (tb : Block) (to' : Offset) :
       | some h => some (h, if h.status = .ok then cw.toNat else 0)
   | _, _ => none
 
-/-- The count the public decoder actually consumes. -/
-def publicResultCount (m : Mem) (tb : Block) (to' : Offset) : Nat :=
-  ((decodePublicHeader m tb to').map (fun hc => hc.2)).getD 0
-
 /-- The public decoder: read word 0 and word 1, then exactly the declared
 number of record words from `tape + 2`. It reads nothing past that prefix and
 returns `none` when any word in it is uninitialized. -/
@@ -339,6 +335,18 @@ theorem publicHeader_wellFormed (bs : Bytes) (cap : Nat) :
     simpa [h, okHeader] using Examples.okHeader_wellFormed
   · rw [if_neg h]
     exact headerWellFormed_refusal h
+
+/-- A refusal payload of zeros contributes nothing to the status word. -/
+theorem statusWord_zeroPayload (s : Status) :
+    Abi.statusWord ⟨s, some ⟨0, 0, 0, 0⟩⟩ = Abi.statusCode s := by
+  simp [Abi.statusWord]
+
+/-- The public header's status word is its status code, on either status. -/
+theorem statusWord_publicHeader (bs : Bytes) (cap : Nat) :
+    Abi.statusWord (publicHeader bs cap) = Abi.statusCode (refStatus bs cap) := by
+  by_cases h : refStatus bs cap = .ok
+  · simp [publicHeader, h, Abi.statusWord]
+  · simp [publicHeader, h, Abi.statusWord]
 
 /-- The status word and the count word decode to the public header. -/
 theorem decodeHeader_publicHeader (bs : Bytes) (cap : Nat) :
@@ -963,11 +971,7 @@ theorem jsonParse_source_entry (cap : Nat) (bs : Bytes) (args : List Val) (m : M
     exact ⟨rfl, rfl⟩
   have hwords : publicWords m' tb to' bs cap := by
     refine ⟨?_, ?_⟩
-    · by_cases hst : refStatus bs cap = .ok
-      · simpa [publicWords, publicHeader, hst, Abi.statusWord, Abi.statusCode]
-          using htwo.1
-      · simpa [publicWords, publicHeader, hst, Abi.statusWord, Abi.statusCode]
-          using htwo.1
+    · simpa [publicWords, statusWord_publicHeader, statusWord_zeroPayload] using htwo.1
     · simpa [publicWords, publicCount] using htwo.2
   have hdec : decodePublicResult m' tb to' = some (cEntryObservation bs cap) := by
     by_cases hst : refStatus bs cap = .ok
