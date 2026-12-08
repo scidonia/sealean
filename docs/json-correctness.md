@@ -108,6 +108,26 @@ record contents are all part of that claim.
   reference acceptance against walk acceptance and record agreement at the
   default limits. `nativeParserCorrect_of_sound` (`NativeEntry.lean:1578`) then
   takes `NativeRunRefines Limits.default` as its only premise.
+- `Sealean.C.Source.ShippedJsonParseCCorrect`
+  (`Sealean/C/Source/Theorem.lean`) is the independent source-level contract,
+  **stated and not proved**. It is a `Prop` over `SourceAdmittedCall` — the
+  four-argument ABI signature plus `sourceAdmittedCall` — concluding existence
+  and terminal uniqueness of a return, fault freedom, absence of divergence,
+  tape-region and input preservation with the source-to-model relation being the
+  identity on `(Val, Mem)`, the returned status code, and the model's public
+  decoder reading the final heap back to `cEntryObservation bs cap`. Its
+  hypothesis class is inhabited (`admitted_call_inhabited`) and its decode half
+  is a concrete observation (`reference_result_null`). The same module pair
+  checks, as kernel facts, that `shippedProgram` is well formed, has the entry
+  signature `([.ptr .u8, .u64, .ptr .u64, .u64], .u64)`, has the nine functions
+  and eight call targets the source call graph names, carries the census's
+  load-bearing forms, and satisfies the source typing judgment
+  (`ProgramTyping shippedProgram`, through `checkProgram_sound` and a decided
+  checker verdict). A one-statement program whose assignment is an
+  integer/pointer conversion is rejected by the same checker
+  (`illTyped_not_check`). No declaration named
+  `shipped_json_parse_c_correct` exists at this revision, and no theorem here
+  analyses a run of the shipped entry.
 - `Sealean.Json.json_parse_c_total_correct` is the source-semantics entry
   theorem, in `Sealean/Json/CBoundary.lean`. For every call admitted by
   `sourceAdmittedCall` — the four-argument shape, `2 ≤ cap`, the 8-byte-aligned
@@ -129,14 +149,23 @@ record contents are all part of that claim.
 ## What is not proved
 
 - The benchmarked C program's own execution is not connected to that model at
-  this revision. What the theorem at the call boundary covers is the C source
-  semantics: `Sealean.Json.json_parse_c_total_correct` starts from the reified
-  `json_parse` body, not from a compiled artifact. The front end is trusted to
-  elaborate the C text into that term: `Sealean/C/Frontend.lean` reads
-  `c/json_parser.c` and `c/json_parser.h`, and the kernel checks only the
-  equality of the emitted term with the proved model. Those are the assumptions
-  recorded in `Sealean/C/SourceSemantics.lean`; the digest and canonical-line
-  binding of `docs/c-json-parser.md` section 8 is the textual half of that
+  this revision. Two things are now separate.
+  `Sealean.Json.json_parse_c_total_correct` is the proved theorem about the
+  reified body, and
+  `Sealean/C/Frontend.lean` reads `c/json_parser.c` and `c/json_parser.h` into
+  that term; the kernel checks only the equality of the emitted term with the
+  proved model, and the digest and canonical-line binding of
+  `docs/c-json-parser.md` section 8 is the textual half of that trust.
+  Independently, `Sealean.C.Source.ShippedJsonParseCCorrect` states the same
+  contract over the translation unit's own source semantics and the `Program`
+  term the reader emits from those bytes. That type is **stated and not
+  proved**: no run of `shippedProgram`'s `json_parse` or any helper is
+  analysed, and determinism and termination of the relational step relation are
+  not claimed. What the kernel does check is that the emitted program is well
+  formed, has the four-argument entry signature, carries the census's
+  load-bearing forms, and satisfies the source typing judgment
+  (`ProgramTyping shippedProgram`). The reader that produces the term is
+  trusted; the digest pin and its elaboration-time controls exercise that
   trust.
 - The call boundary is `Sealean/Json/CBoundary.lean`:
   `jsonParse_entry_correct_cReference` is the unconditional form at
