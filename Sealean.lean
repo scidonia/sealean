@@ -38,6 +38,7 @@ import Sealean.Json.CBoundary
 import Sealean.C.SourceSemantics
 import Sealean.C.GrammarTable
 import Sealean.C.Literal
+import Sealean.C.Lex
 import Sealean.C.String
 import Sealean.C.Digit
 import Sealean.Json.Walk
