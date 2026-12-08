@@ -1,0 +1,624 @@
+/-
+The relational execution of the admitted C source subset: a small-step
+relation over `(locals, memory, program, return type, statement,
+continuation)`, real calls with frames, and the run vocabulary a contract
+talks about.
+
+Expressions are evaluated by the total functions below, which read each node's
+declared type: arithmetic converts its operands to the operation's type with
+`Val.cast` and applies `Val.arith`, a comparison converts to the common operand
+type and applies `Val.compare`, a conditional expression evaluates one arm and
+converts it to the result type, indexing addresses `base + index * sizeof
+element`, and a load or store uses the element type's chunk. Statements are
+relational, so the semantics needs no termination proof and a derivation is
+data a proof can recurse on. Every function here is a structural recursion over
+the syntax, so the kernel can reduce the evaluator over a concrete program.
+
+Every conversion the typing judgment promises is performed by the relation.
+A declaration and a local assignment convert the initializer or right-hand
+side from the expression's type to the target's type; a heap assignment
+converts to the element type before the store; a `return` converts to the
+enclosing function's return type, which the state carries and a call frame
+restores for its caller; a call converts each argument from the argument
+expression's own type to the parameter type; and a call destination converts
+the callee's result to the destination local's declared type, which the call
+statement carries. Each of those conversions has a fault rule for the value
+the conversion rejects, so an unconvertible value faults instead of being
+stored. The entry binder `initState` binds the caller's argument values
+unchanged: those values are the ABI boundary's, not source expressions, and an
+entry caller's conversions are outside the source judgment.
+
+A call resolves its callee by name in the program and pushes a frame holding
+the caller's locals, destination, return type and continuation; a `return`
+unwinds to that frame, binds the converted value and resumes the caller. A call
+whose name does not resolve faults `Fault.unboundVariable`; there is no summary
+step, so "no summary is reached" is a syntactic property of this relation.
+Reaching the end of a body without returning faults `Fault.fellOffEnd`, and a
+value-less `return` has a step only in a `void` function.
+
+This module fixes the relation and its vocabulary only. It defines no
+computable step function, no runner, and no determinism or termination
+theorem; the one theorem it adds is the non-emptiness instance
+`source_step_inhabited`.
+-/
+
+import Sealean.C.Source.Syntax
+import Sealean.C.Source.Typing
+import Sealean.Core.Mem
+import Sealean.Core.Val
+
+namespace Sealean.C.Source
+
+/-! ## Expression evaluation -/
+
+/-- The core arithmetic operator of a source operator. -/
+def arithOpToVal : SArithOp → Val.ArithOp
+  | .add => .add
+  | .sub => .sub
+  | .mul => .mul
+  | .div => .div
+  | .mod => .mod
+
+/-- The core comparison operator of a source operator. -/
+def cmpOpToVal : SCmpOp → Val.CmpOp
+  | .eq => .eq
+  | .ne => .ne
+  | .lt => .lt
+  | .le => .le
+  | .gt => .gt
+  | .ge => .ge
+
+/-- The conversion C applies from one source type to another. An integer-to-
+integer conversion is `Val.cast` at the target type (modulo the target's width
+for an unsigned target, sign-interpreted for a signed one); two identical
+pointer types are the identity; an integer/pointer mixing is the cast the model
+rejects, and the conversion faults. -/
+def castVal (src dst : STy) (v : Val) : Except Fault Val :=
+  Val.cast src.target dst.target v
+
+/-- Evaluate an expression at its annotated type. -/
+def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
+  | .num n _ => .ok (.int (n : Int))
+  | .var x _ =>
+      match env x with
+      | some v => .ok v
+      | none => .error .unboundVariable
+  | .index a i t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok av =>
+          match evalExpr env m i with
+          | .error f => .error f
+          | .ok iv =>
+              match av, iv with
+              | .ptr b o, .int k =>
+                  match m.ptrAdd (.ptr b o)
+                      (Ty.interpret i.ty.target k * (Ty.sizeOf t.target : Int)) with
+                  | .ok (.ptr b' o') =>
+                      match Chunk.ofTy? t.target with
+                      | none => .error .badChunk
+                      | some c => m.load c b' o'
+                  | .ok _ => .error .undefinedValue
+                  | .error f => .error f
+              | _, _ => .error .undefinedValue
+  | .un op a t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok v =>
+          match op with
+          | .not => Val.unary .i32 .logicalNot v
+          | .neg =>
+              match castVal a.ty t v with
+              | .error f => .error f
+              | .ok v' => Val.unary t.target .neg v'
+  | .arith op a b t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok va =>
+          match evalExpr env m b with
+          | .error f => .error f
+          | .ok vb =>
+              match castVal a.ty t va, castVal b.ty t vb with
+              | .ok va', .ok vb' => Val.arith t.target (arithOpToVal op) va' vb'
+              | .error f, _ => .error f
+              | _, .error f => .error f
+  | .cmp op a b =>
+      match STy.usualConversion a.ty b.ty with
+      | none => .error .undefinedValue
+      | some tc =>
+          match evalExpr env m a with
+          | .error f => .error f
+          | .ok va =>
+              match evalExpr env m b with
+              | .error f => .error f
+              | .ok vb =>
+                  match castVal a.ty tc va, castVal b.ty tc vb with
+                  | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal op) va' vb'
+                  | .error f, _ => .error f
+                  | _, .error f => .error f
+  | .land a b =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok va =>
+          match Val.truthy va with
+          | .error f => .error f
+          | .ok false => .ok (.int 0)
+          | .ok true =>
+              match evalExpr env m b with
+              | .error f => .error f
+              | .ok vb =>
+                  match Val.truthy vb with
+                  | .error f => .error f
+                  | .ok r => .ok (.int (if r then 1 else 0))
+  | .lor a b =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok va =>
+          match Val.truthy va with
+          | .error f => .error f
+          | .ok true => .ok (.int 1)
+          | .ok false =>
+              match evalExpr env m b with
+              | .error f => .error f
+              | .ok vb =>
+                  match Val.truthy vb with
+                  | .error f => .error f
+                  | .ok r => .ok (.int (if r then 1 else 0))
+  | .cond c a b t =>
+      match evalExpr env m c with
+      | .error f => .error f
+      | .ok vc =>
+          match Val.truthy vc with
+          | .error f => .error f
+          | .ok true =>
+              match evalExpr env m a with
+              | .error f => .error f
+              | .ok va => castVal a.ty t va
+          | .ok false =>
+              match evalExpr env m b with
+              | .error f => .error f
+              | .ok vb => castVal b.ty t vb
+
+/-- Evaluate an lvalue to the address it names. A local is a register and has
+no address, so it faults `addressOfLocal`; an index is scaled pointer
+addition. -/
+def evalAddr (env : Env) (m : Mem) : SLValue → Except Fault (Block × Offset)
+  | .var _ _ => .error .addressOfLocal
+  | .index a i t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok av =>
+          match evalExpr env m i with
+          | .error f => .error f
+          | .ok iv =>
+              match av, iv with
+              | .ptr b o, .int k =>
+                  match m.ptrAdd (.ptr b o)
+                      (Ty.interpret i.ty.target k * (Ty.sizeOf t.target : Int)) with
+                  | .ok (.ptr b' o') => .ok (b', o')
+                  | .ok _ => .error .undefinedValue
+                  | .error f => .error f
+              | _, _ => .error .undefinedValue
+
+/-- Evaluate a call's argument list against the parameter type list, left to
+right, converting each value from its expression's type to the parameter type.
+A first fault stops the list. A length disagreement binds no argument, which
+leaves the parameters unbound: a read of one then faults `unboundVariable`. -/
+def evalArgs (env : Env) (m : Mem) : List SExpr → List STy → Except Fault (List Val)
+  | [], [] => .ok []
+  | a :: as, p :: ps =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok v =>
+          match castVal a.ty p v with
+          | .error f => .error f
+          | .ok v' =>
+              match evalArgs env m as ps with
+              | .error f => .error f
+              | .ok vs => .ok (v' :: vs)
+  | _, _ => .ok []
+
+/-- Evaluate a condition: a concrete integer or pointer at C's truth values. -/
+def evalCond (env : Env) (m : Mem) (e : SExpr) : Except Fault Bool :=
+  match evalExpr env m e with
+  | .error f => .error f
+  | .ok v => Val.truthy v
+
+/-- Store a value through a heap lvalue: convert it from the assigned
+expression's type to the element type, then store at that type's chunk. Local
+assignment is the statement relation's own rule. -/
+def storeLValue (env : Env) (m : Mem) (lv : SLValue) (src : STy) (v : Val) :
+    Except Fault Mem :=
+  match castVal src lv.ty v with
+  | .error f => .error f
+  | .ok v' =>
+      match evalAddr env m lv with
+      | .error f => .error f
+      | .ok (b, o) =>
+          match Chunk.ofTy? lv.ty.target with
+          | none => .error .badChunk
+          | some c => m.store c b o v'
+
+/-- Bind a parameter list to an argument list. A missing argument leaves the
+remaining parameters unbound, and a read of one faults `unboundVariable`. -/
+def bindParams : List (String × STy) → List Val → Env
+  | [], _ => fun _ => none
+  | _ :: _, [] => fun _ => none
+  | (x, _) :: ps, v :: vs => fun y => if y = x then some v else bindParams ps vs y
+
+/-! ## States and continuations -/
+
+/-- A continuation: what runs when the current statement finishes. A `frame`
+is a call boundary and holds the caller's locals, the destination it binds
+with that destination's declared type, the caller's return type and the
+continuation to resume. -/
+inductive SCont where
+  /-- The function body's end. Falling off it faults. -/
+  | stop
+  /-- Run the following statement. -/
+  | seq (b : SStmt) (k : SCont)
+  /-- A loop: re-evaluate the condition after the body finishes. -/
+  | loop (c : SExpr) (body : SStmt) (k : SCont)
+  /-- A call boundary. -/
+  | frame (env : Env) (dest : Option (VarName × STy)) (retTy : STy) (k : SCont)
+
+/-- A machine state: the visible locals, the heap, the program a call
+resolves its callee in, the return type of the function whose body is running,
+the statement being executed, and the continuation. -/
+structure SState where
+  env : Env
+  mem : Mem
+  prog : Program
+  retTy : STy
+  stmt : SStmt
+  k : SCont
+
+/-- The result of one step or a finished execution. -/
+inductive SOutcome where
+  | step (s : SState)
+  | ret (v : Val) (m : Mem)
+  | fault (f : Fault)
+
+/-! ## The step relation -/
+
+mutual
+
+/-- One step. -/
+inductive SStep : SState → SOutcome → Prop where
+  /-- The empty statement resumes its continuation. -/
+  | skipStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {k : SCont}
+      {o : SOutcome} (h : SResume env m p retTy k o) :
+      SStep ⟨env, m, p, retTy, .skip, k⟩ o
+  /-- A sequence runs its first statement with the second as its
+  continuation. -/
+  | seqStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {a b : SStmt}
+      {k : SCont} :
+      SStep ⟨env, m, p, retTy, .seq a b, k⟩
+        (.step ⟨env, m, p, retTy, a, .seq b k⟩)
+  /-- A declaration binds its initializer's value converted to the declared
+  type. -/
+  | declOk {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {e : SExpr} {v v' : Val} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v)
+      (hc : castVal e.ty t v = .ok v')
+      (h : SResume (Env.update env x v') m p retTy k o) :
+      SStep ⟨env, m, p, retTy, .decl x t e, k⟩ o
+  /-- A declaration's initializer faulted. -/
+  | declFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {e : SExpr} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .error f) :
+      SStep ⟨env, m, p, retTy, .decl x t e, k⟩ (.fault f)
+  /-- A declaration's initializer has no conversion to the declared type. -/
+  | declCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .error f) :
+      SStep ⟨env, m, p, retTy, .decl x t e, k⟩ (.fault f)
+  /-- A local assignment converts the right-hand side to the local's type and
+  updates the environment. -/
+  | assignLocal {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {e : SExpr} {v v' : Val} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v)
+      (hc : castVal e.ty t v = .ok v')
+      (h : SResume (Env.update env x v') m p retTy k o) :
+      SStep ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ o
+  /-- A local assignment's expression faulted. -/
+  | assignLocalFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {e : SExpr} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .error f) :
+      SStep ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ (.fault f)
+  /-- A local assignment's value has no conversion to the local's type. -/
+  | assignLocalCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .error f) :
+      SStep ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ (.fault f)
+  /-- A heap assignment converts the right-hand side to the element type and
+  stores through the lvalue. -/
+  | assignHeap {env : Env} {m : Mem} {p : Program} {retTy : STy} {lv : SLValue}
+      {e : SExpr} {v : Val} {m' : Mem} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v)
+      (hs : storeLValue env m lv e.ty v = .ok m')
+      (h : SResume env m' p retTy k o) :
+      SStep ⟨env, m, p, retTy, .assign lv e, k⟩ o
+  /-- A heap assignment's expression faulted. -/
+  | assignHeapEvalFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {lv : SLValue} {e : SExpr} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .error f) :
+      SStep ⟨env, m, p, retTy, .assign lv e, k⟩ (.fault f)
+  /-- A heap assignment's conversion or store faulted. -/
+  | assignHeapStoreFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {lv : SLValue} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v)
+      (hs : storeLValue env m lv e.ty v = .error f) :
+      SStep ⟨env, m, p, retTy, .assign lv e, k⟩ (.fault f)
+  /-- `if` with a true condition enters the then-branch. -/
+  | iteTrue {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok true) :
+      SStep ⟨env, m, p, retTy, .ite c t e, k⟩ (.step ⟨env, m, p, retTy, t, k⟩)
+  /-- `if` with a false condition enters the else-branch. -/
+  | iteFalse {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok false) :
+      SStep ⟨env, m, p, retTy, .ite c t e, k⟩ (.step ⟨env, m, p, retTy, e, k⟩)
+  /-- A condition faulted. -/
+  | iteFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {t e : SStmt} {k : SCont} {f : Fault} (h : evalCond env m c = .error f) :
+      SStep ⟨env, m, p, retTy, .ite c t e, k⟩ (.fault f)
+  /-- A loop tests its condition through the loop continuation. -/
+  | loopEnter {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {body : SStmt} {k : SCont} {o : SOutcome}
+      (h : SResume env m p retTy (.loop c body k) o) :
+      SStep ⟨env, m, p, retTy, .loop c body, k⟩ o
+  /-- A value-less return unwinds to the call frame, in a `void` function. -/
+  | retNone {env : Env} {m : Mem} {p : Program} {retTy : STy} {k : SCont}
+      {o : SOutcome} (hrt : retTy = .void)
+      (h : SResumeRet env m p retTy k .undef o) :
+      SStep ⟨env, m, p, retTy, .ret none, k⟩ o
+  /-- A value return converts to the function's return type and unwinds to the
+  call frame. -/
+  | retSome {env : Env} {m : Mem} {p : Program} {retTy : STy} {e : SExpr}
+      {v v' : Val} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty retTy v = .ok v')
+      (h : SResumeRet env m p retTy k v' o) :
+      SStep ⟨env, m, p, retTy, .ret (some e), k⟩ o
+  /-- A return expression faulted. -/
+  | retFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {e : SExpr}
+      {f : Fault} {k : SCont} (he : evalExpr env m e = .error f) :
+      SStep ⟨env, m, p, retTy, .ret (some e), k⟩ (.fault f)
+  /-- A return value has no conversion to the function's return type. -/
+  | retCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {e : SExpr}
+      {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty retTy v = .error f) :
+      SStep ⟨env, m, p, retTy, .ret (some e), k⟩ (.fault f)
+  /-- A call to a defined function converts its arguments to the parameter
+  types, pushes a frame and enters its body at the callee's return type. -/
+  | call {env : Env} {m : Mem} {p : Program} {retTy : STy} {fname : String}
+      {args : List SExpr} {dest : Option (VarName × STy)} {fn : SFunc}
+      {vs : List Val} {k : SCont}
+      (hfn : p.lookup fname = some fn)
+      (hargs : evalArgs env m args (fn.params.map (·.2)) = .ok vs) :
+      SStep ⟨env, m, p, retTy, .call fname args dest, k⟩
+        (.step ⟨bindParams fn.params vs, m, p, fn.ret, fn.body,
+                .frame env dest retTy k⟩)
+  /-- A call's argument list faulted. -/
+  | callFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {fname : String}
+      {args : List SExpr} {dest : Option (VarName × STy)} {fn : SFunc}
+      {k : SCont} {f : Fault} (hfn : p.lookup fname = some fn)
+      (hargs : evalArgs env m args (fn.params.map (·.2)) = .error f) :
+      SStep ⟨env, m, p, retTy, .call fname args dest, k⟩ (.fault f)
+  /-- A call to a name the program does not define faults. -/
+  | callUnresolved {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {fname : String} {args : List SExpr} {dest : Option (VarName × STy)}
+      {k : SCont} (hfn : p.lookup fname = none) :
+      SStep ⟨env, m, p, retTy, .call fname args dest, k⟩
+        (.fault .unboundVariable)
+
+/-- What happens when a statement finishes. -/
+inductive SResume : Env → Mem → Program → STy → SCont → SOutcome → Prop where
+  /-- Falling off the end of a function body faults. -/
+  | stop {env : Env} {m : Mem} {p : Program} {retTy : STy} :
+      SResume env m p retTy .stop (.fault .fellOffEnd)
+  /-- The following statement runs. -/
+  | seq {env : Env} {m : Mem} {p : Program} {retTy : STy} {b : SStmt}
+      {k : SCont} : SResume env m p retTy (.seq b k)
+        (.step ⟨env, m, p, retTy, b, k⟩)
+  /-- A true loop condition runs the body and re-tests. -/
+  | loopTrue {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {body : SStmt} {k : SCont} (h : evalCond env m c = .ok true) :
+      SResume env m p retTy (.loop c body k)
+        (.step ⟨env, m, p, retTy, body, .loop c body k⟩)
+  /-- A false loop condition leaves the loop. -/
+  | loopFalse {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {body : SStmt} {k : SCont} {o : SOutcome}
+      (h : evalCond env m c = .ok false) (hk : SResume env m p retTy k o) :
+      SResume env m p retTy (.loop c body k) o
+  /-- A loop condition faulted. -/
+  | loopFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {body : SStmt} {k : SCont} {f : Fault} (h : evalCond env m c = .error f) :
+      SResume env m p retTy (.loop c body k) (.fault f)
+  /-- Falling off the end of a callee body at a frame faults. -/
+  | frame {env : Env} {m : Mem} {p : Program} {retTy : STy} {env' : Env}
+      {dest : Option (VarName × STy)} {retTy' : STy} {k : SCont} :
+      SResume env m p retTy (.frame env' dest retTy' k) (.fault .fellOffEnd)
+
+/-- A return unwinds the callee's continuations, converts the result to the
+caller's destination type, binds it at the call frame, and resumes the
+caller. -/
+inductive SResumeRet : Env → Mem → Program → STy → SCont → Val → SOutcome → Prop where
+  /-- At the function body's end the return is the outcome. -/
+  | stop {env : Env} {m : Mem} {p : Program} {retTy : STy} (v : Val) :
+      SResumeRet env m p retTy .stop v (.ret v m)
+  /-- A return passes through the following statement. -/
+  | seq {env : Env} {m : Mem} {p : Program} {retTy : STy} {b : SStmt}
+      {k : SCont} {v : Val} {o : SOutcome}
+      (h : SResumeRet env m p retTy k v o) :
+      SResumeRet env m p retTy (.seq b k) v o
+  /-- A return passes out of a loop. -/
+  | loop {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {body : SStmt} {k : SCont} {v : Val} {o : SOutcome}
+      (h : SResumeRet env m p retTy k v o) :
+      SResumeRet env m p retTy (.loop c body k) v o
+  /-- A return binds its value at a frame with a destination and resumes the
+  caller: the callee's type is converted to the destination's declared type and
+  the caller's return type is restored. -/
+  | frameSome {env : Env} {m : Mem} {p : Program} {retTy : STy} {env' : Env}
+      {x : VarName} {t : STy} {retTy' : STy} {k : SCont} {v v' : Val}
+      {o : SOutcome} (hc : castVal retTy t v = .ok v')
+      (h : SResume (Env.update env' x v') m p retTy' k o) :
+      SResumeRet env m p retTy (.frame env' (some (x, t)) retTy' k) v o
+  /-- The callee's result has no conversion to the destination's type. -/
+  | frameCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {env' : Env} {x : VarName} {t : STy} {retTy' : STy} {k : SCont}
+      {v : Val} {f : Fault} (hc : castVal retTy t v = .error f) :
+      SResumeRet env m p retTy (.frame env' (some (x, t)) retTy' k) v (.fault f)
+  /-- A return resumes the caller at a frame without a destination. -/
+  | frameNone {env : Env} {m : Mem} {p : Program} {retTy : STy} {env' : Env}
+      {retTy' : STy} {k : SCont} {v : Val} {o : SOutcome}
+      (h : SResume env' m p retTy' k o) :
+      SResumeRet env m p retTy (.frame env' none retTy' k) v o
+
+end
+
+/-! ## Runs -/
+
+/-- `n` steps from `s` reach `o`. Fuel zero is the state itself, a one-step
+return or fault is the corresponding step, and a continuing step composes with
+the rest of the run. -/
+inductive SRunN : SState → Nat → SOutcome → Prop where
+  /-- Zero steps reach the state, encoded as a step outcome. -/
+  | zero (s : SState) : SRunN s 0 (.step s)
+  /-- A state that returns in one step. -/
+  | ret {s : SState} {v : Val} {m : Mem} (h : SStep s (.ret v m)) :
+      SRunN s 1 (.ret v m)
+  /-- A state that faults in one step. -/
+  | fault {s : SState} {f : Fault} (h : SStep s (.fault f)) : SRunN s 1 (.fault f)
+  /-- One continuing step and the rest of the run. -/
+  | step {s s' : SState} {o : SOutcome} {n : Nat} (h : SStep s (.step s'))
+      (ht : SRunN s' n o) : SRunN s (n + 1) o
+
+/-- A state halts at a scalar return or at a fault. -/
+inductive SHaltsTo : SState → SOutcome → Prop where
+  /-- The run ends in a return. -/
+  | ret {s : SState} {v : Val} {m : Mem} {n : Nat} (h : SRunN s n (.ret v m)) :
+      SHaltsTo s (.ret v m)
+  /-- The run ends in a fault. -/
+  | fault {s : SState} {f : Fault} {n : Nat} (h : SRunN s n (.fault f)) :
+      SHaltsTo s (.fault f)
+
+/-- A state diverges: after every positive step count there is a next state.
+A halting state therefore does not diverge. -/
+def SDiverges (s : SState) : Prop := ∀ n, ∃ s', SRunN s (n + 1) (.step s')
+
+/-- The initial state of a call: the callee's body from its parameter
+environment, at the callee's return type and at the function body's boundary.
+The argument values are the caller's, bound at the parameter types unchanged:
+their conversion belongs to the caller's side of the boundary, not to this
+relation. -/
+def initState (f : SFunc) (p : Program) (args : List Val) (m : Mem) : SState :=
+  { env := bindParams f.params args, mem := m, prog := p,
+    retTy := f.ret, stmt := f.body, k := .stop }
+
+/-! ## The non-emptiness instance -/
+
+/-- `uint64_t twoStmt(void) { uint64_t x = 0; x = 1; return x; }`: the local
+declaration, the assignment and the return the shipped bodies combine. -/
+def twoStmtFunc : SFunc where
+  name := "twoStmt"
+  ret := .u64
+  params := []
+  body := .seq (.decl "x" .u64 (.num 0 .int))
+    (.seq (.assign (.var "x" .u64) (.num 1 .int))
+      (.ret (some (.var "x" .u64))))
+
+/-- The program of the two-statement witness. -/
+def twoStmtProg : Program := { funcs := [twoStmtFunc] }
+
+/-- The same body with `x = helper();` as the call statement `helper()` bound
+to `x`; `helper` is defined nowhere in `unresolvedProg`. -/
+def unresolvedFunc : SFunc where
+  name := "unresolved"
+  ret := .u64
+  params := []
+  body := .seq (.decl "x" .u64 (.num 0 .int))
+    (.seq (.call "helper" [] (some ("x", .u64)))
+      (.ret (some (.var "x" .u64))))
+
+/-- The program that does not define the called name. -/
+def unresolvedProg : Program := { funcs := [unresolvedFunc] }
+
+/-- The step relation is inhabited and its unresolved-callee rule is
+reachable: the two-statement function returns `.int 1` with the initial memory,
+and the call to an absent name faults `unboundVariable`. -/
+theorem source_step_inhabited :
+    SHaltsTo (initState twoStmtFunc twoStmtProg [] Mem.empty) (.ret (.int 1) Mem.empty) ∧
+      SHaltsTo (initState unresolvedFunc unresolvedProg [] Mem.empty)
+        (.fault .unboundVariable) := by
+  constructor
+  · have h1 : SStep (initState twoStmtFunc twoStmtProg [] Mem.empty)
+        (.step ⟨bindParams [] [], Mem.empty, twoStmtProg, .u64,
+                .decl "x" .u64 (.num 0 .int),
+                .seq (.seq (.assign (.var "x" .u64) (.num 1 .int))
+                      (.ret (some (.var "x" .u64)))) SCont.stop⟩) :=
+      SStep.seqStep
+    have h2 : SStep ⟨bindParams [] [], Mem.empty, twoStmtProg, .u64,
+                .decl "x" .u64 (.num 0 .int),
+                .seq (.seq (.assign (.var "x" .u64) (.num 1 .int))
+                      (.ret (some (.var "x" .u64)))) SCont.stop⟩
+        (.step ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty, twoStmtProg,
+                .u64, .seq (.assign (.var "x" .u64) (.num 1 .int))
+                      (.ret (some (.var "x" .u64))), SCont.stop⟩) :=
+      SStep.declOk (v := .int 0) (v' := .int 0) rfl rfl SResume.seq
+    have h3 : SStep ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty,
+                twoStmtProg, .u64,
+                .seq (.assign (.var "x" .u64) (.num 1 .int))
+                      (.ret (some (.var "x" .u64))), SCont.stop⟩
+        (.step ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty, twoStmtProg,
+                .u64, .assign (.var "x" .u64) (.num 1 .int),
+                .seq (.ret (some (.var "x" .u64))) SCont.stop⟩) :=
+      SStep.seqStep
+    have h4 : SStep ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty,
+                twoStmtProg, .u64, .assign (.var "x" .u64) (.num 1 .int),
+                .seq (.ret (some (.var "x" .u64))) SCont.stop⟩
+        (.step ⟨Env.update (Env.update (bindParams [] []) "x" (.int 0)) "x" (.int 1),
+                Mem.empty, twoStmtProg, .u64, .ret (some (.var "x" .u64)),
+                SCont.stop⟩) :=
+      SStep.assignLocal (v := .int 1) (v' := .int 1) rfl rfl SResume.seq
+    have h5 : SStep ⟨Env.update (Env.update (bindParams [] []) "x" (.int 0)) "x" (.int 1),
+                Mem.empty, twoStmtProg, .u64, .ret (some (.var "x" .u64)),
+                SCont.stop⟩ (.ret (.int 1) Mem.empty) :=
+      SStep.retSome (v := .int 1) (v' := .int 1) rfl rfl
+        (SResumeRet.stop (.int 1))
+    exact SHaltsTo.ret
+      (SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.step h4 (SRunN.ret h5)))))
+  · have h1 : SStep (initState unresolvedFunc unresolvedProg [] Mem.empty)
+        (.step ⟨bindParams [] [], Mem.empty, unresolvedProg, .u64,
+                .decl "x" .u64 (.num 0 .int),
+                .seq (.seq (.call "helper" [] (some ("x", .u64)))
+                      (.ret (some (.var "x" .u64)))) SCont.stop⟩) :=
+      SStep.seqStep
+    have h2 : SStep ⟨bindParams [] [], Mem.empty, unresolvedProg, .u64,
+                .decl "x" .u64 (.num 0 .int),
+                .seq (.seq (.call "helper" [] (some ("x", .u64)))
+                      (.ret (some (.var "x" .u64)))) SCont.stop⟩
+        (.step ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty,
+                unresolvedProg, .u64,
+                .seq (.call "helper" [] (some ("x", .u64)))
+                  (.ret (some (.var "x" .u64))), SCont.stop⟩) :=
+      SStep.declOk (v := .int 0) (v' := .int 0) rfl rfl SResume.seq
+    have h3 : SStep ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty,
+                unresolvedProg, .u64,
+                .seq (.call "helper" [] (some ("x", .u64)))
+                  (.ret (some (.var "x" .u64))), SCont.stop⟩
+        (.step ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty,
+                unresolvedProg, .u64, .call "helper" [] (some ("x", .u64)),
+                .seq (.ret (some (.var "x" .u64))) SCont.stop⟩) :=
+      SStep.seqStep
+    have h4 : SStep ⟨Env.update (bindParams [] []) "x" (.int 0), Mem.empty,
+                unresolvedProg, .u64, .call "helper" [] (some ("x", .u64)),
+                .seq (.ret (some (.var "x" .u64))) SCont.stop⟩
+        (.fault .unboundVariable) :=
+      SStep.callUnresolved (by rfl)
+    exact SHaltsTo.fault
+      (SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.fault h4))))
+
+#print axioms source_step_inhabited
+
+end Sealean.C.Source

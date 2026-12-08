@@ -1,0 +1,712 @@
+/-
+The C typing judgment of the admitted source subset, its decision procedure,
+and the annotation algorithm the reader uses.
+
+The judgment is relational and syntax-directed: one rule per form, with the
+rule's conclusion fixing the type annotation the node carries. A rule's
+premises are decidable side conditions on the *annotations of its subterms*,
+so a node's rule can be applied without deriving a typing for the whole
+program, which is what later proof work over a single node needs.
+
+Two functions sit next to the judgment. `checkExpr`/`checkLValue`/`checkStmt`
+decide it: the checker's clause for a form is exactly that form's rule
+premises, and `checkProgram_sound` proves the forward direction
+(`checkProgram p = true → ProgramTyping p`). The converse is not claimed: a
+program the checker refuses carries no typing conclusion, and nothing here
+says the checker is the only typing witness. `inferExpr`/`inferStmt` produce
+the annotations in the first place; the reader parses the C text into the
+untyped forms below, calls them, and the kernel then decides the checker over
+the term they produced, so the annotations the reader picked are checked rather
+than trusted.
+
+Assignment is type-based, as C's assignment conversion is: the identity, any
+integer-to-integer conversion, or two identical pointer types. Whether a
+particular conversion preserves the value is a fact about a run, not a typing
+premise; the shipped bodies assign `int` expressions to `uint64_t` locals, and
+that conversion is an integer conversion whatever the value.
+-/
+
+import Sealean.C.Source.Syntax
+
+namespace Sealean.C.Source
+
+/-! ## The untyped forms the reader produces -/
+
+/-- An untyped source expression: what the parser reads before the typing
+algorithm annotates each node. -/
+inductive UExpr where
+  | num (n : Nat)
+  | var (x : VarName)
+  | index (a i : UExpr)
+  | un (op : SUnOp) (a : UExpr)
+  | arith (op : SArithOp) (a b : UExpr)
+  | cmp (op : SCmpOp) (a b : UExpr)
+  | land (a b : UExpr)
+  | lor (a b : UExpr)
+  | cond (c a b : UExpr)
+deriving Repr, DecidableEq
+
+/-- An untyped assignment target. -/
+inductive ULValue where
+  | var (x : VarName)
+  | index (a i : UExpr)
+deriving Repr, DecidableEq
+
+/-- An untyped source statement. -/
+inductive UStmt where
+  | skip
+  | seq (a b : UStmt)
+  | decl (x : VarName) (t : STy) (init : UExpr)
+  | assign (lv : ULValue) (rhs : UExpr)
+  | ite (c : UExpr) (t e : UStmt)
+  | loop (c : UExpr) (body : UStmt)
+  | ret (e : Option UExpr)
+  | call (f : String) (args : List UExpr) (dest : Option VarName)
+deriving Repr
+
+/-- An untyped source function definition. -/
+structure UFunc where
+  name : String
+  ret : STy
+  params : List (String × STy)
+  body : UStmt
+deriving Repr
+
+/-- A function signature: its name, return type and parameter types, in the
+order a call supplies its arguments. -/
+abbrev FuncSig := String × STy × List STy
+
+/-- The signatures of a program's functions. -/
+def sigsOf (fs : List UFunc) : List FuncSig :=
+  fs.map (fun f => (f.name, f.ret, f.params.map (·.2)))
+
+/-- The signature of a function by name. -/
+def lookupSig (sigs : List FuncSig) (f : String) : Option (STy × List STy) :=
+  match sigs.find? (fun s => s.1 = f) with
+  | some s => some (s.2.1, s.2.2)
+  | none => none
+
+/-! ## Assignability and promotion -/
+
+/-- C's assignment conversion, as a relation: the identity, any
+integer-to-integer conversion, and two identical pointer types (which the
+identity case covers, `const` having been dropped). Integer/pointer mixing is
+not assignable. -/
+inductive Assignable : STy → STy → Prop where
+  /-- A type is assignable to itself. -/
+  | refl (t : STy) : Assignable t t
+  /-- Any integral type converts to any integral type. -/
+  | integral {s d : STy} (hs : s.isIntegral = true) (hd : d.isIntegral = true) :
+      Assignable s d
+
+/-- The decision procedure for `Assignable`. -/
+def assignable (src dst : STy) : Bool :=
+  decide (src = dst) || (src.isIntegral && dst.isIntegral)
+
+/-- The decision procedure accepts only assignable pairs. -/
+theorem assignable_sound {src dst : STy} (h : assignable src dst = true) :
+    Assignable src dst := by
+  unfold assignable at h
+  rw [Bool.or_eq_true] at h
+  rcases h with h | h
+  · rw [decide_eq_true_eq] at h
+    cases h
+    exact Assignable.refl _
+  · rw [Bool.and_eq_true] at h
+    exact Assignable.integral h.1 h.2
+
+/-- The integer promotion as a relation: a type below `int`'s rank becomes
+`int`, every other type is its own promotion. -/
+inductive Promote : STy → STy → Prop where
+  /-- A type below `int`'s rank promotes to `int`. -/
+  | narrow (t : STy) (h : t.rank < 32) : Promote t .int
+  /-- A type at or above `int`'s rank is its own promotion. -/
+  | wide (t : STy) (h : ¬ t.rank < 32) : Promote t t
+
+/-- The decision procedure for `Promote`. -/
+def promotionB (t u : STy) : Bool := decide (u = t.promote)
+
+/-- The decision procedure accepts only promotions. -/
+theorem promotionB_sound {t u : STy} (h : promotionB t u = true) : Promote t u := by
+  unfold promotionB at h
+  rw [decide_eq_true_eq] at h
+  cases h
+  unfold STy.promote
+  by_cases hlt : t.rank < 32
+  · rw [if_pos hlt]
+    exact Promote.narrow t hlt
+  · rw [if_neg hlt]
+    exact Promote.wide t hlt
+
+/-! ## The typing judgment -/
+
+/-- Expression typing: the annotated expression `e` has type `t`. Every rule
+reads its subterms' annotations and concludes the node's own annotation. -/
+inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
+  /-- A decimal literal has the first of `int`, `long` that represents it. -/
+  | num {n : Nat} {t : STy} (h : STy.numTy n = some t) : ExprTyping Γ (.num n t) t
+  /-- A visible local has its declared type. -/
+  | var {x : VarName} {t : STy} (h : lookupLocal Γ x = some t) :
+      ExprTyping Γ (.var x t) t
+  /-- Indexing a pointer yields the pointed-to type; the index is integral. -/
+  | index {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
+      (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
+      ExprTyping Γ (.index a i τ) τ
+  /-- Logical not: a scalar operand, an `int` result. -/
+  | unNot {a : SExpr} (ha : ExprTyping Γ a a.ty) (hs : a.ty.isScalar = true) :
+      ExprTyping Γ (.un .not a .int) .int
+  /-- Arithmetic negation: an integral operand, the promoted type as result. -/
+  | unNeg {a : SExpr} {t : STy} (ha : ExprTyping Γ a a.ty) (hi : a.ty.isIntegral = true)
+      (ht : Promote a.ty t) : ExprTyping Γ (.un .neg a t) t
+  /-- Arithmetic at the usual arithmetic conversion of the operands. -/
+  | arith {op : SArithOp} {a b : SExpr} {t : STy} (ha : ExprTyping Γ a a.ty)
+      (hb : ExprTyping Γ b b.ty) (ht : STy.usualArith a.ty b.ty = some t) :
+      ExprTyping Γ (.arith op a b t) t
+  /-- A comparison at the common type of its operands yields an `int`. -/
+  | cmp {op : SCmpOp} {a b : SExpr} {tc : STy} (ha : ExprTyping Γ a a.ty)
+      (hb : ExprTyping Γ b b.ty) (hc : STy.usualConversion a.ty b.ty = some tc) :
+      ExprTyping Γ (.cmp op a b) .int
+  /-- Logical and: scalar operands, an `int` result. -/
+  | land {a b : SExpr} (ha : ExprTyping Γ a a.ty) (hb : ExprTyping Γ b b.ty)
+      (hsa : a.ty.isScalar = true) (hsb : b.ty.isScalar = true) :
+      ExprTyping Γ (.land a b) .int
+  /-- Logical or: scalar operands, an `int` result. -/
+  | lor {a b : SExpr} (ha : ExprTyping Γ a a.ty) (hb : ExprTyping Γ b b.ty)
+      (hsa : a.ty.isScalar = true) (hsb : b.ty.isScalar = true) :
+      ExprTyping Γ (.lor a b) .int
+  /-- The conditional expression: a scalar condition and two arms with a common
+  type, which is the result type. -/
+  | cond {c a b : SExpr} {t : STy} (hc : ExprTyping Γ c c.ty)
+      (hsc : c.ty.isScalar = true) (ha : ExprTyping Γ a a.ty)
+      (hb : ExprTyping Γ b b.ty) (ht : STy.usualConversion a.ty b.ty = some t) :
+      ExprTyping Γ (.cond c a b t) t
+
+/-- Lvalue typing: the target names an object of type `t`. -/
+inductive LValueTyping (Γ : EnvT) : SLValue → STy → Prop where
+  /-- A visible local names an object of its declared type. -/
+  | var {x : VarName} {t : STy} (h : lookupLocal Γ x = some t) :
+      LValueTyping Γ (.var x t) t
+  /-- An indexed pointer element has the pointed-to type. -/
+  | index {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
+      (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
+      LValueTyping Γ (.index a i τ) τ
+
+/-- Argument typing: an argument list against a parameter list, one pair at a
+time, each argument assignable to its parameter's type. -/
+inductive ArgsTyping (Γ : EnvT) : List SExpr → List (String × STy) → Prop where
+  /-- An empty call. -/
+  | nil : ArgsTyping Γ [] []
+  /-- One argument against one parameter, then the rest. -/
+  | cons {a : SExpr} {as : List SExpr} {p : String × STy} {ps : List (String × STy)}
+      (ha : ExprTyping Γ a a.ty) (hp : Assignable a.ty p.2)
+      (h : ArgsTyping Γ as ps) : ArgsTyping Γ (a :: as) (p :: ps)
+
+/-- Statement typing: `s` is well typed in `Γ` and leaves the environment
+`Γ'`. Declarations extend it; every other statement leaves it unchanged, and a
+branch typed in `Γ` leaves it unchanged too, which is what excludes a
+declaration inside a nested statement. -/
+inductive StmtTyping (p : Program) (rt : STy) : EnvT → SStmt → EnvT → Prop where
+  /-- The empty statement. -/
+  | skip {Γ : EnvT} : StmtTyping p rt Γ .skip Γ
+  /-- Two statements in order. -/
+  | seq {Γ Γ₁ Γ' : EnvT} {a b : SStmt} (ha : StmtTyping p rt Γ a Γ₁)
+      (hb : StmtTyping p rt Γ₁ b Γ') : StmtTyping p rt Γ (.seq a b) Γ'
+  /-- A declaration binds a fresh local of the declared type. -/
+  | decl {Γ : EnvT} {x : VarName} {t : STy} {e : SExpr} (he : ExprTyping Γ e e.ty)
+      (ha : Assignable e.ty t) : StmtTyping p rt Γ (.decl x t e) ((x, t) :: Γ)
+  /-- An assignment: assignable right-hand side to the target's type. -/
+  | assign {Γ : EnvT} {lv : SLValue} {e : SExpr} (hl : LValueTyping Γ lv lv.ty)
+      (he : ExprTyping Γ e e.ty) (ha : Assignable e.ty lv.ty) :
+      StmtTyping p rt Γ (.assign lv e) Γ
+  /-- `if` with both branches typed in `Γ`. -/
+  | ite {Γ : EnvT} {c : SExpr} {t e : SStmt} (hc : ExprTyping Γ c c.ty)
+      (hs : c.ty.isScalar = true) (ht : StmtTyping p rt Γ t Γ)
+      (he : StmtTyping p rt Γ e Γ) : StmtTyping p rt Γ (.ite c t e) Γ
+  /-- `while`: a scalar condition and a body typed in `Γ`. -/
+  | loop {Γ : EnvT} {c : SExpr} {body : SStmt} (hc : ExprTyping Γ c c.ty)
+      (hs : c.ty.isScalar = true) (hb : StmtTyping p rt Γ body Γ) :
+      StmtTyping p rt Γ (.loop c body) Γ
+  /-- A value-less return in a `void` function. -/
+  | retNone {Γ : EnvT} (h : rt = .void) : StmtTyping p rt Γ (.ret none) Γ
+  /-- A value return: assignable to the function's return type. -/
+  | retSome {Γ : EnvT} {e : SExpr} (he : ExprTyping Γ e e.ty)
+      (ha : Assignable e.ty rt) : StmtTyping p rt Γ (.ret (some e)) Γ
+  /-- A call whose result is discarded. -/
+  | callNone {Γ : EnvT} {f : String} {args : List SExpr} {fn : SFunc}
+      (hfn : p.lookup f = some fn) (hargs : ArgsTyping Γ args fn.params) :
+      StmtTyping p rt Γ (.call f args none) Γ
+  /-- A call whose result is bound to a local of an assignable type. -/
+  | callSome {Γ : EnvT} {f : String} {args : List SExpr} {x : VarName}
+      {fn : SFunc} {t : STy}
+      (hfn : p.lookup f = some fn) (hargs : ArgsTyping Γ args fn.params)
+      (hx : lookupLocal Γ x = some t) (ha : Assignable fn.ret t) :
+      StmtTyping p rt Γ (.call f args (some (x, t))) Γ
+
+/-- Function typing: the body types from the parameter environment. -/
+inductive FuncTyping (p : Program) : SFunc → Prop where
+  /-- A function whose body types from its parameters. -/
+  | mk {f : SFunc} {Γ' : EnvT} (hb : StmtTyping p f.ret f.params f.body Γ') :
+      FuncTyping p f
+
+/-- Program typing: every function of the translation unit is well typed. -/
+inductive ProgramTyping (p : Program) : Prop where
+  /-- Every member of the program types. -/
+  | mk (h : ∀ f, f ∈ p.funcs → FuncTyping p f) : ProgramTyping p
+
+/-! ## The decision procedure -/
+
+/-- Expression checking: the node's annotation and the annotations below it
+satisfy the judgment. -/
+def checkExpr (Γ : EnvT) : SExpr → Bool
+  | .num n t => decide (STy.numTy n = some t)
+  | .var x t => decide (lookupLocal Γ x = some t)
+  | .index a i t =>
+      checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = .ptr t) && i.ty.isIntegral))
+  | .un op a t =>
+      match op with
+      | .not => decide (t = .int) && (checkExpr Γ a && a.ty.isScalar)
+      | .neg => promotionB a.ty t && (checkExpr Γ a && a.ty.isIntegral)
+  | .arith _ a b t =>
+      checkExpr Γ a && (checkExpr Γ b && decide (STy.usualArith a.ty b.ty = some t))
+  | .cmp _ a b =>
+      checkExpr Γ a && (checkExpr Γ b && (STy.usualConversion a.ty b.ty).isSome)
+  | .land a b =>
+      checkExpr Γ a && (checkExpr Γ b && (a.ty.isScalar && b.ty.isScalar))
+  | .lor a b =>
+      checkExpr Γ a && (checkExpr Γ b && (a.ty.isScalar && b.ty.isScalar))
+  | .cond c a b t =>
+      checkExpr Γ c && (c.ty.isScalar &&
+        (checkExpr Γ a && (checkExpr Γ b && decide (STy.usualConversion a.ty b.ty = some t))))
+
+/-- Lvalue checking. -/
+def checkLValue (Γ : EnvT) : SLValue → Bool
+  | .var x t => decide (lookupLocal Γ x = some t)
+  | .index a i t =>
+      checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = .ptr t) && i.ty.isIntegral))
+
+/-- Argument checking. -/
+def checkArgs (Γ : EnvT) : List SExpr → List (String × STy) → Bool
+  | [], [] => true
+  | a :: as, p :: ps => checkExpr Γ a && (assignable a.ty p.2 && checkArgs Γ as ps)
+  | _, _ => false
+
+/-- Statement checking: the statement's typing rule premises, recursively. -/
+def checkStmt (p : Program) (rt : STy) (Γ : EnvT) : SStmt → Option EnvT
+  | .skip => some Γ
+  | .seq a b =>
+      match checkStmt p rt Γ a with
+      | none => none
+      | some Γ₁ => checkStmt p rt Γ₁ b
+  | .decl x t e =>
+      if checkExpr Γ e && assignable e.ty t then some ((x, t) :: Γ) else none
+  | .assign lv e =>
+      if (checkLValue Γ lv && checkExpr Γ e) && assignable e.ty lv.ty then some Γ
+      else none
+  | .ite c t e =>
+      if (checkExpr Γ c && c.ty.isScalar) &&
+          (decide (checkStmt p rt Γ t = some Γ) &&
+            decide (checkStmt p rt Γ e = some Γ)) then some Γ
+      else none
+  | .loop c body =>
+      if (checkExpr Γ c && c.ty.isScalar) &&
+          decide (checkStmt p rt Γ body = some Γ) then some Γ
+      else none
+  | .ret none => if decide (rt = .void) then some Γ else none
+  | .ret (some e) =>
+      if checkExpr Γ e && assignable e.ty rt then some Γ else none
+  | .call f args dest =>
+      match p.lookup f with
+      | none => none
+      | some fn =>
+          if checkArgs Γ args fn.params then
+            match dest with
+            | none => some Γ
+            | some (x, t) =>
+                if decide (lookupLocal Γ x = some t) && assignable fn.ret t then some Γ
+                else none
+          else none
+
+/-- Program checking: every function's body checks from its parameter
+environment. -/
+def checkProgram (p : Program) : Bool :=
+  p.funcs.all (fun f => (checkStmt p f.ret f.params f.body).isSome)
+
+/-! ## Soundness of the decision procedure -/
+
+/-- The expression checker accepts only typed expressions. -/
+theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
+    ExprTyping Γ e e.ty
+  | .num n t, h => by
+      simp only [checkExpr, decide_eq_true_eq] at h
+      exact ExprTyping.num h
+  | .var x t, h => by
+      simp only [checkExpr, decide_eq_true_eq] at h
+      exact ExprTyping.var h
+  | .index a i t, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨ha, hi, hp, hk⟩ := h
+      exact ExprTyping.index (checkExpr_sound Γ a ha) (checkExpr_sound Γ i hi) hp hk
+  | .un op a t, h => by
+      cases op with
+      | not =>
+          simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨ht, ha, hs⟩ := h
+          cases ht
+          exact ExprTyping.unNot (checkExpr_sound Γ a ha) hs
+      | neg =>
+          simp only [checkExpr, Bool.and_eq_true] at h
+          obtain ⟨hpr, ha, hi⟩ := h
+          exact ExprTyping.unNeg (checkExpr_sound Γ a ha) hi (promotionB_sound hpr)
+  | .arith op a b t, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨ha, hb, ht⟩ := h
+      exact ExprTyping.arith (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) ht
+  | .cmp op a b, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hb, hc⟩ := h
+      cases hconv : STy.usualConversion a.ty b.ty with
+      | none => simp [hconv] at hc
+      | some tc =>
+          exact ExprTyping.cmp (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) hconv
+  | .land a b, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hb, hsa, hsb⟩ := h
+      exact ExprTyping.land (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) hsa hsb
+  | .lor a b, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hb, hsa, hsb⟩ := h
+      exact ExprTyping.lor (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) hsa hsb
+  | .cond c a b t, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨hc, hsc, ha, hb, ht⟩ := h
+      exact ExprTyping.cond (checkExpr_sound Γ c hc) hsc (checkExpr_sound Γ a ha)
+        (checkExpr_sound Γ b hb) ht
+
+/-- The lvalue checker accepts only typed lvalues. -/
+theorem checkLValue_sound (Γ : EnvT) : ∀ (lv : SLValue), checkLValue Γ lv = true →
+    LValueTyping Γ lv lv.ty
+  | .var x t, h => by
+      simp only [checkLValue, decide_eq_true_eq] at h
+      exact LValueTyping.var h
+  | .index a i t, h => by
+      simp only [checkLValue, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨ha, hi, hp, hk⟩ := h
+      exact LValueTyping.index (checkExpr_sound Γ a ha) (checkExpr_sound Γ i hi) hp hk
+
+/-- The argument checker accepts only typed argument lists. -/
+theorem checkArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List (String × STy)),
+    checkArgs Γ args ps = true → ArgsTyping Γ args ps
+  | [], ps => by
+      cases ps with
+      | nil => intro _; exact ArgsTyping.nil
+      | cons p ps => intro h; simp [checkArgs] at h
+  | a :: as, ps => by
+      cases ps with
+      | nil => intro h; simp [checkArgs] at h
+      | cons p ps =>
+          intro h
+          simp only [checkArgs, Bool.and_eq_true] at h
+          obtain ⟨ha, hp, hrest⟩ := h
+          exact ArgsTyping.cons (checkExpr_sound Γ a ha) (assignable_sound hp)
+            (checkArgs_sound Γ as ps hrest)
+
+/-- The statement checker accepts only typed statements. -/
+theorem checkStmt_sound (p : Program) (rt : STy) :
+    ∀ (s : SStmt) (Γ : EnvT) (Γ' : EnvT),
+      checkStmt p rt Γ s = some Γ' → StmtTyping p rt Γ s Γ' := by
+  intro s
+  induction s with
+  | skip =>
+      intro Γ Γ' h
+      simp only [checkStmt, Option.some.injEq] at h
+      cases h
+      exact StmtTyping.skip
+  | seq a b iha ihb =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      cases ha : checkStmt p rt Γ a with
+      | none => simp [ha] at h
+      | some Γ₁ =>
+          simp only [ha] at h
+          exact StmtTyping.seq (iha Γ Γ₁ ha) (ihb Γ₁ Γ' h)
+  | decl x t e =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hc
+        have hc' : (checkExpr Γ e && assignable e.ty t) = true := hc
+        simp only [Bool.and_eq_true] at hc'
+        simp only [Option.some.injEq] at h
+        cases h
+        exact StmtTyping.decl (checkExpr_sound Γ e hc'.1) (assignable_sound hc'.2)
+      · simp_all
+  | assign lv e =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hc
+        have hc' : ((checkLValue Γ lv && checkExpr Γ e) &&
+            assignable e.ty lv.ty) = true := hc
+        simp only [Bool.and_eq_true] at hc'
+        simp only [Option.some.injEq] at h
+        cases h
+        exact StmtTyping.assign (checkLValue_sound Γ lv hc'.1.1)
+          (checkExpr_sound Γ e hc'.1.2) (assignable_sound hc'.2)
+      · simp_all
+  | ite c t e iht ihe =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hc
+        have hc' : ((checkExpr Γ c && c.ty.isScalar) &&
+            (decide (checkStmt p rt Γ t = some Γ) &&
+              decide (checkStmt p rt Γ e = some Γ))) = true := hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
+        simp only [Option.some.injEq] at h
+        cases h
+        exact StmtTyping.ite (checkExpr_sound Γ c hc'.1.1) hc'.1.2
+          (iht Γ Γ hc'.2.1) (ihe Γ Γ hc'.2.2)
+      · simp_all
+  | loop c body ihb =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hc
+        have hc' : ((checkExpr Γ c && c.ty.isScalar) &&
+            decide (checkStmt p rt Γ body = some Γ)) = true := hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
+        simp only [Option.some.injEq] at h
+        cases h
+        exact StmtTyping.loop (checkExpr_sound Γ c hc'.1.1) hc'.1.2 (ihb Γ Γ hc'.2)
+      · simp_all
+  | ret e =>
+      intro Γ Γ' h
+      cases e with
+      | none =>
+          simp only [checkStmt] at h
+          split at h
+          · rename_i hc
+            rw [decide_eq_true_eq] at hc
+            simp only [Option.some.injEq] at h
+            cases h
+            exact StmtTyping.retNone hc
+          · simp_all
+      | some e =>
+          simp only [checkStmt] at h
+          split at h
+          · rename_i hc
+            have hc' : (checkExpr Γ e && assignable e.ty rt) = true := hc
+            simp only [Bool.and_eq_true] at hc'
+            simp only [Option.some.injEq] at h
+            cases h
+            exact StmtTyping.retSome (checkExpr_sound Γ e hc'.1) (assignable_sound hc'.2)
+          · simp_all
+  | call f args dest =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      cases hlookup : p.lookup f with
+      | none => simp [hlookup] at h
+      | some fn =>
+          simp only [hlookup] at h
+          split at h
+          · rename_i hc
+            revert h
+            cases dest with
+            | none =>
+                intro h
+                simp only [Option.some.injEq] at h
+                cases h
+                exact StmtTyping.callNone hlookup
+                  (checkArgs_sound Γ args fn.params hc)
+            | some xt =>
+                intro h
+                obtain ⟨x, t⟩ := xt
+                simp only at h
+                split at h
+                · rename_i hd
+                  have hd' : (decide (lookupLocal Γ x = some t) &&
+                      assignable fn.ret t) = true := hd
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hd'
+                  simp only [Option.some.injEq] at h
+                  cases h
+                  exact StmtTyping.callSome hlookup
+                    (checkArgs_sound Γ args fn.params hc) hd'.1
+                    (assignable_sound hd'.2)
+                · simp_all
+          · simp_all
+
+/-- The program checker accepts only typed programs. -/
+theorem checkProgram_sound (p : Program) (h : checkProgram p = true) :
+    ProgramTyping p := by
+  unfold checkProgram at h
+  rw [List.all_eq_true] at h
+  refine ProgramTyping.mk fun f hf => ?_
+  have hf' := h f hf
+  rw [Option.isSome_iff_exists] at hf'
+  obtain ⟨Γ', hΓ'⟩ := hf'
+  exact FuncTyping.mk (checkStmt_sound p f.ret f.body f.params Γ' hΓ')
+
+/-! ## The annotation algorithm -/
+
+/-- Annotate an untyped expression: a type error is an error, never a guess. -/
+def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
+  | .num n =>
+      match STy.numTy n with
+      | some t => .ok (.num n t)
+      | none => .error s!"literal {n} has no type in the admitted subset"
+  | .var x =>
+      match lookupLocal Γ x with
+      | some t => .ok (.var x t)
+      | none => .error s!"undeclared local {x}"
+  | .index a i => do
+      let a' ← inferExpr Γ a
+      let i' ← inferExpr Γ i
+      match a'.ty with
+      | .ptr τ =>
+          if i'.ty.isIntegral then .ok (.index a' i' τ)
+          else .error "array index is not an integer"
+      | _ => .error "indexed expression is not a pointer"
+  | .un op a => do
+      let a' ← inferExpr Γ a
+      match op with
+      | .not =>
+          if a'.ty.isScalar then .ok (.un .not a' .int)
+          else .error "logical not of a non-scalar"
+      | .neg =>
+          if a'.ty.isIntegral then .ok (.un .neg a' a'.ty.promote)
+          else .error "negation of a non-integer"
+  | .arith op a b => do
+      let a' ← inferExpr Γ a
+      let b' ← inferExpr Γ b
+      match STy.usualArith a'.ty b'.ty with
+      | some t => .ok (.arith op a' b' t)
+      | none => .error "arithmetic operands have no common integer type"
+  | .cmp op a b => do
+      let a' ← inferExpr Γ a
+      let b' ← inferExpr Γ b
+      match STy.usualConversion a'.ty b'.ty with
+      | some _ => .ok (.cmp op a' b')
+      | none => .error "comparison operands have no common type"
+  | .land a b => do
+      let a' ← inferExpr Γ a
+      let b' ← inferExpr Γ b
+      if a'.ty.isScalar && b'.ty.isScalar then .ok (.land a' b')
+      else .error "logical and of a non-scalar"
+  | .lor a b => do
+      let a' ← inferExpr Γ a
+      let b' ← inferExpr Γ b
+      if a'.ty.isScalar && b'.ty.isScalar then .ok (.lor a' b')
+      else .error "logical or of a non-scalar"
+  | .cond c a b => do
+      let c' ← inferExpr Γ c
+      if !c'.ty.isScalar then .error "condition of a conditional expression is not a scalar"
+      let a' ← inferExpr Γ a
+      let b' ← inferExpr Γ b
+      match STy.usualConversion a'.ty b'.ty with
+      | some t => .ok (.cond c' a' b' t)
+      | none => .error "conditional arms have no common type"
+
+/-- Annotate an untyped assignment target. -/
+def inferLValue (Γ : EnvT) : ULValue → Except String SLValue
+  | .var x =>
+      match lookupLocal Γ x with
+      | some t => .ok (.var x t)
+      | none => .error s!"undeclared local {x}"
+  | .index a i => do
+      let a' ← inferExpr Γ a
+      let i' ← inferExpr Γ i
+      match a'.ty with
+      | .ptr τ =>
+          if i'.ty.isIntegral then .ok (.index a' i' τ)
+          else .error "array index is not an integer"
+      | _ => .error "indexed expression is not a pointer"
+
+/-- Annotate an argument list against a parameter type list. -/
+def inferArgs (Γ : EnvT) : List UExpr → List STy → Except String (List SExpr)
+  | [], [] => .ok []
+  | a :: as, p :: ps => do
+      let a' ← inferExpr Γ a
+      if assignable a'.ty p then pure ()
+      else .error "call argument is not assignable to its parameter type"
+      let rest ← inferArgs Γ as ps
+      pure (a' :: rest)
+  | _, _ => .error "call argument count disagrees with the parameter list"
+
+/-- Annotate an untyped statement, threading the local environment. -/
+def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
+    UStmt → Except String (SStmt × EnvT)
+  | .skip => .ok (.skip, Γ)
+  | .seq a b => do
+      let (a', Γ₁) ← inferStmt rt sigs Γ a
+      let (b', Γ') ← inferStmt rt sigs Γ₁ b
+      pure (.seq a' b', Γ')
+  | .decl x t e => do
+      let e' ← inferExpr Γ e
+      if assignable e'.ty t then pure () else
+        .error s!"initializer of {x} is not assignable to its declared type"
+      pure (.decl x t e', (x, t) :: Γ)
+  | .assign lv rhs => do
+      let lv' ← inferLValue Γ lv
+      let rhs' ← inferExpr Γ rhs
+      if assignable rhs'.ty lv'.ty then pure () else
+        .error "assigned value is not assignable to the target"
+      pure (.assign lv' rhs', Γ)
+  | .ite c t e => do
+      let c' ← inferExpr Γ c
+      if !c'.ty.isScalar then .error "if condition is not a scalar"
+      let (t', Γt) ← inferStmt rt sigs Γ t
+      if Γt = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      let (e', Γe) ← inferStmt rt sigs Γ e
+      if Γe = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      pure (.ite c' t' e', Γ)
+  | .loop c body => do
+      let c' ← inferExpr Γ c
+      if !c'.ty.isScalar then .error "while condition is not a scalar"
+      let (body', Γb) ← inferStmt rt sigs Γ body
+      if Γb = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      pure (.loop c' body', Γ)
+  | .ret none =>
+      if rt = .void then .ok (.ret none, Γ)
+      else .error "a value-returning function returns without a value"
+  | .ret (some e) => do
+      let e' ← inferExpr Γ e
+      if assignable e'.ty rt then pure () else
+        .error "returned value is not assignable to the return type"
+      pure (.ret (some e'), Γ)
+  | .call f args dest => do
+      let (kr, params) ← match lookupSig sigs f with
+        | some s => pure s
+        | none => .error s!"call to undefined function {f}"
+      let args' ← inferArgs Γ args params
+      match dest with
+      | none => pure (.call f args' none, Γ)
+      | some x =>
+          match lookupLocal Γ x with
+          | none => .error s!"call destination {x} is not declared"
+          | some t =>
+              if assignable kr t then pure () else
+                .error s!"call result is not assignable to {x}"
+              pure (.call f args' (some (x, t)), Γ)
+
+/-- Annotate one function. -/
+def inferFunc (sigs : List FuncSig) (f : UFunc) : Except String SFunc := do
+  let (body', _) ← inferStmt f.ret sigs f.params f.body
+  pure { name := f.name, ret := f.ret, params := f.params, body := body' }
+
+/-- Annotate a whole program. -/
+def inferProgram (fs : List UFunc) : Except String Program := do
+  let sigs := sigsOf fs
+  let fs' ← fs.mapM (inferFunc sigs)
+  pure { funcs := fs' }
+
+/-! ## Axiom census -/
+
+#print axioms assignable_sound
+#print axioms promotionB_sound
+#print axioms checkExpr_sound
+#print axioms checkLValue_sound
+#print axioms checkArgs_sound
+#print axioms checkStmt_sound
+#print axioms checkProgram_sound
+
+end Sealean.C.Source

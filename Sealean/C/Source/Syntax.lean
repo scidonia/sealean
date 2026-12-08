@@ -1,0 +1,315 @@
+/-
+The independent C source syntax of the admitted subset, with the declared C
+type of every expression and lvalue.
+
+This is the source language of `c/json_parser.c`, not the core statement form:
+a local carries the type it was declared with, a comparison is an `int`-valued
+expression, and a call is a statement that names its callee, so "no summary
+step is reached" is a syntactic property of the relation over this syntax.
+Nothing here reads the front end or the elaborated model; the only shared
+vocabulary is the value, memory, type and fault layer (`Sealean.Val`,
+`Sealean.Mem`, `Sealean.Ty`, `Sealean.Fault`).
+
+The admitted subset is what the translation unit uses: `void`, `uint8_t`,
+`uint64_t`, `int`, `long` and one pointer level; decimal literals; variables;
+indexing; calls as statements; `+ - * / %`; `== != < <= > >=`; `&&`, `||`; the
+conditional expression; unary `!` and `-`; declarations with an initializer,
+assignment, `if`/`else if`/`else`, `while`, compound statements, and `return`
+with or without a value. A local is declared at the top level of a function
+body only, the shape the shipped translation unit has.
+
+Bodies and compound statements are right-nested `seq` chains, with `skip` for
+the empty statement, which is the shape the core statement form (`Sealean.Stmt`)
+uses. Every walk over this syntax is therefore structural, so the kernel can
+reduce the checker and the evaluator over a concrete program.
+
+The target is LP64, stated by `STy.target`: `uint8_t` is `Ty.u8` (one byte),
+`uint64_t` is `Ty.u64` (eight bytes), `int` is `Ty.i32`, `long` is `Ty.i64`, and
+a pointer is `Ty.ptr` of the pointed-to type. That is the data model the
+semantics below is stated over; it is not a claim about a machine.
+-/
+
+import Sealean.Core.Basic
+import Sealean.Core.Ty
+import Sealean.Core.Val
+
+namespace Sealean.C.Source
+
+/-- The C types of the admitted source subset: the exact-width integer types,
+`int`, `long`, `void`, and one pointer level. -/
+inductive STy where
+  | void
+  | u8
+  | u64
+  | int
+  | long
+  | ptr (t : STy)
+deriving Repr, DecidableEq, BEq, Inhabited
+
+namespace STy
+
+/-- The core type a source type denotes at the LP64 target. -/
+def target : STy → Ty
+  | .void => .void
+  | .u8 => .u8
+  | .u64 => .u64
+  | .int => .i32
+  | .long => .i64
+  | .ptr t => .ptr t.target
+
+/-- Integer conversion rank: `u8` below `int`, `int` below `u64`/`long`, which
+share the 64-bit rank. A pointer has the width of `long`; `void` is outside the
+integer ranks. -/
+def rank : STy → Nat
+  | .void => 0
+  | .u8 => 8
+  | .int => 32
+  | .u64 => 64
+  | .long => 64
+  | .ptr _ => 64
+
+/-- Whether the type is signed. -/
+def isSigned : STy → Bool
+  | .int | .long => true
+  | _ => false
+
+/-- Integer type, signed or unsigned. -/
+def isIntegral : STy → Bool
+  | .u8 | .u64 | .int | .long => true
+  | _ => false
+
+/-- Pointer type. -/
+def isPointer : STy → Bool
+  | .ptr _ => true
+  | _ => false
+
+/-- Scalar type: an integer or a pointer, the types a condition may have. -/
+def isScalar (t : STy) : Bool := t.isIntegral || t.isPointer
+
+/-- The type of a decimal literal by value: `int` when the value fits `int`,
+`long` when it fits `long`, and no type otherwise. A decimal constant without a
+suffix takes the first of those two types that can represent it. -/
+def numTy (n : Nat) : Option STy :=
+  if n < 2 ^ 31 then some .int
+  else if n < 2 ^ 63 then some .long
+  else none
+
+/-- The integer promotion: a type of rank below `int` is promoted to `int`,
+every other admitted type is already at `int`'s rank or above. -/
+def promote (t : STy) : STy := if t.rank < 32 then .int else t
+
+/-- The usual arithmetic conversions on two integral types: after promotion,
+the same type wins, otherwise the unsigned operand wins when its rank is at
+least the signed operand's (so `long` and `u64` convert to `u64`), and the
+signed operand wins when its rank is strictly greater (it can represent every
+value of the narrower unsigned type). Non-integral operands have no common
+arithmetic type. -/
+def usualArith (a b : STy) : Option STy :=
+  if a.isIntegral && b.isIntegral then
+    let a' := a.promote
+    let b' := b.promote
+    if a' = b' then some a'
+    else if a'.isSigned = b'.isSigned then
+      some (if a'.rank ≥ b'.rank then a' else b')
+    else
+      let u := if a'.isSigned then b' else a'
+      let s := if a'.isSigned then a' else b'
+      some (if u.rank ≥ s.rank then u else s)
+  else none
+
+/-- The type two operands of a comparison or of a conditional expression share:
+the usual arithmetic conversions on integral operands, and the identical
+pointer type on two pointers of the same type. Integer/pointer mixing has no
+common type. -/
+def usualConversion (a b : STy) : Option STy :=
+  if a.isIntegral && b.isIntegral then usualArith a b
+  else if a = b && a.isPointer then some a
+  else none
+
+end STy
+
+/-- Unary operators of the admitted subset. -/
+inductive SUnOp where
+  | not
+  | neg
+deriving Repr, DecidableEq, BEq, Inhabited
+
+/-- Arithmetic operators of the admitted subset. -/
+inductive SArithOp where
+  | add
+  | sub
+  | mul
+  | div
+  | mod
+deriving Repr, DecidableEq, BEq, Inhabited
+
+/-- Comparison operators of the admitted subset. -/
+inductive SCmpOp where
+  | eq
+  | ne
+  | lt
+  | le
+  | gt
+  | ge
+deriving Repr, DecidableEq, BEq, Inhabited
+
+/-- A typed source expression. Every node carries the C type of its result; the
+typing judgment checks that annotation rather than recomputing the term, so an
+expression is a term the kernel can reduce. -/
+inductive SExpr where
+  | num (n : Nat) (t : STy)
+  | var (x : VarName) (t : STy)
+  | index (a i : SExpr) (t : STy)
+  | un (op : SUnOp) (a : SExpr) (t : STy)
+  | arith (op : SArithOp) (a b : SExpr) (t : STy)
+  | cmp (op : SCmpOp) (a b : SExpr)
+  | land (a b : SExpr)
+  | lor (a b : SExpr)
+  | cond (c a b : SExpr) (t : STy)
+deriving Repr, DecidableEq
+
+namespace SExpr
+
+/-- The C type of an expression's result, read from its annotation. -/
+def ty : SExpr → STy
+  | .num _ t => t
+  | .var _ t => t
+  | .index _ _ t => t
+  | .un _ _ t => t
+  | .arith _ _ _ t => t
+  | .cmp _ _ _ => .int
+  | .land _ _ => .int
+  | .lor _ _ => .int
+  | .cond _ _ _ t => t
+
+end SExpr
+
+/-- A typed assignment target: a local name or an indexed array element, with
+the type of the stored object. -/
+inductive SLValue where
+  | var (x : VarName) (t : STy)
+  | index (a i : SExpr) (t : STy)
+deriving Repr, DecidableEq
+
+namespace SLValue
+
+/-- The C type of the object an lvalue names. -/
+def ty : SLValue → STy
+  | .var _ t => t
+  | .index _ _ t => t
+
+end SLValue
+
+/-- A typed source statement. `call` is a statement, not an expression: the
+translation unit calls a function only for its value (`x = f(...);`), and that
+shape is this constructor with a destination. The destination carries the
+declared type of the local it binds, which the execution needs in order to
+apply the assignment conversion the typing judgment records. `loop` is a
+`while` statement; `ite` always has both branches, with `skip` for a missing
+`else`, which is exact because a declaration may not occur in a branch. -/
+inductive SStmt where
+  | skip
+  | seq (a b : SStmt)
+  | decl (x : VarName) (t : STy) (init : SExpr)
+  | assign (lv : SLValue) (rhs : SExpr)
+  | ite (c : SExpr) (t e : SStmt)
+  | loop (c : SExpr) (body : SStmt)
+  | ret (e : Option SExpr)
+  | call (f : String) (args : List SExpr) (dest : Option (VarName × STy))
+deriving Repr, DecidableEq
+
+namespace SStmt
+
+/-- Every local name the statement declares, including inside a loop or a
+branch. -/
+def declNames : SStmt → List String
+  | .decl x _ _ => [x]
+  | .seq a b => a.declNames ++ b.declNames
+  | .ite _ t e => t.declNames ++ e.declNames
+  | .loop _ body => body.declNames
+  | _ => []
+
+/-- Every call the statement makes, as its callee and argument count. -/
+def callSites : SStmt → List (String × Nat)
+  | .seq a b => a.callSites ++ b.callSites
+  | .ite _ t e => t.callSites ++ e.callSites
+  | .loop _ body => body.callSites
+  | .call f args _ => [(f, args.length)]
+  | _ => []
+
+/-- The local names a body declares at its top level, which is a `seq` chain up
+to the first statement that is not a sequence. -/
+def topDeclNames : SStmt → List String
+  | .decl x _ _ => [x]
+  | .seq a b => a.topDeclNames ++ b.topDeclNames
+  | _ => []
+
+/-- The local names a body declares inside a loop or a branch, which the
+admitted subset does not allow. -/
+def innerDeclNames : SStmt → List String
+  | .seq a b => a.innerDeclNames ++ b.innerDeclNames
+  | .ite _ t e => t.declNames ++ e.declNames
+  | .loop _ body => body.declNames
+  | _ => []
+
+end SStmt
+
+/-- A list has no repeated entry. -/
+def distinct (xs : List String) : Bool := xs.eraseDups.length == xs.length
+
+/-- A source function definition. -/
+structure SFunc where
+  name : String
+  ret : STy
+  params : List (String × STy)
+  body : SStmt
+deriving Repr, DecidableEq
+
+/-- A source program: the translation unit's function definitions in file
+order. -/
+structure Program where
+  funcs : List SFunc
+deriving Repr, DecidableEq
+
+namespace Program
+
+/-- The definition of a function by name. -/
+def lookup (p : Program) (x : String) : Option SFunc :=
+  p.funcs.find? (fun f => f.name = x)
+
+end Program
+
+/-- The ABI entry symbol of the shipped translation unit. -/
+def entrySymbol : String := "json_parse"
+
+/-- A type environment: the visible locals with their declared types. It is a
+list because declaration order is the scope order; a name occurs once per
+function body in the admitted subset. -/
+abbrev EnvT := List (String × STy)
+
+/-- The type of a local name, when it is visible. -/
+def lookupLocal (Γ : EnvT) (x : String) : Option STy :=
+  (Γ.find? (fun p => p.1 = x)).map (·.2)
+
+/-- A function is well formed: its parameter names are distinct, its top-level
+locals are distinct and do not shadow a parameter, it declares no local inside
+a loop or a branch, every call names a defined function with the callee's
+argument count, and the program's function names are distinct. -/
+def wellFormedFunc (p : Program) (f : SFunc) : Bool :=
+  distinct (f.params.map (·.1)) &&
+    distinct f.body.topDeclNames &&
+    (f.params.map (·.1)).all (fun x => !f.body.topDeclNames.contains x) &&
+    f.body.innerDeclNames.isEmpty &&
+    f.body.callSites.all (fun site =>
+      match p.lookup site.1 with
+      | some g => g.params.length == site.2
+      | none => false)
+
+/-- The whole-program well-formedness check: distinct function names, each
+function well formed, and the entry symbol defined. -/
+def wellFormed (p : Program) : Bool :=
+  distinct (p.funcs.map (·.name)) &&
+    p.funcs.all (wellFormedFunc p) &&
+    (p.lookup entrySymbol).isSome
+
+end Sealean.C.Source

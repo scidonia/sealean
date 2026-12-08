@@ -113,9 +113,13 @@ from the same initial state returns `v` and `m'`, and no run from it faults.
 `InputAndCallerFramePreserved` is the `jsonFrame` conjunct plus the per-byte
 input-preservation conjunct and the unrelated-cell conjunct.
 `final.value` is `v` and `final.heap` is `m'`; `DecodePublicResult` is
-`decodePublicResult`. No `CReturn`, `CExec`, `shippedTranslationUnit`,
-`AllMaximalExecutionsReturn` or `InputAndCallerFramePreserved` declaration
-exists.
+`decodePublicResult`. No `CReturn`, `CExec`, `shippedTranslationUnit` or
+`AllMaximalExecutionsReturn` declaration exists for the reified-body theorem.
+The independent source type described below declares its own vocabulary —
+`SourceResult`, `CReturns`, `AllMaximalSourceRunsReturn`,
+`InputAndCallerFramePreserved`, `DecodePublicResult`, `ReferenceResult` and
+`ReturnedStatusAgrees` — as the clauses of `ShippedJsonParseCCorrect`, which is
+stated and not proved.
 
 `sourceSummarySteps` is the definition that records the entry's two replaced
 summary steps: the `json_lex` call and, when the lexer's status is `ok`, the
@@ -132,6 +136,41 @@ neighbours in `Sealean/C/Lex.lean`, and
 stated in `Sealean/Json/CBoundary.lean`. The bundle is the conjunction of those
 eight proved statements, so a weakened link fails to elaborate there. Nothing
 in it claims a compiled correspondence.
+
+**The independent source type.** The contract is also stated over the
+translation unit's own source semantics, independently of the model.
+`Sealean.C.Source.ShippedJsonParseCCorrect`
+(`Sealean/C/Source/Theorem.lean`) quantifies over every call admitted by
+`SourceAdmittedCall` — the four-argument ABI signature plus the model's
+`sourceAdmittedCall` — and concludes, for one `SourceResult` carrying the
+returned value and the final heap:
+
+- `CReturns` and `AllMaximalSourceRunsReturn`: some run of `json_parse` returns
+  it, every maximal run returns the same value and heap, no run faults, and no
+  run diverges. The relation is the relational small-step `SStep`/`SRunN`, not a
+  computable runner; determinism and termination are not claimed here.
+- `InputAndCallerFramePreserved`: the run left every cell outside the tape
+  region `[tape, tape + 8*cap)` unchanged and left every input byte unchanged.
+  The `8 * cap` length is the weakening of the model's
+  `16 + 8 * refLexCount bs cap`: this type does not know the committed count.
+- `ReturnedStatusAgrees`: the returned word is the policy's status code.
+- `DecodePublicResult args r = ReferenceResult bs cap`: the model's public
+  decoder reads the source run's final heap back to `cEntryObservation bs cap`.
+
+That type is **stated and not proved** at this revision. No declaration named
+`shipped_json_parse_c_correct` exists here, and nothing in this item analyses a
+run of the shipped entry or any helper. Its subject is the `Program` term
+`Sealean.C.Source.shippedProgram` that the reader emits from the pinned bytes
+(sections 3, 6 and 8); its non-vacuity witnesses are `admitted_call_inhabited`
+and `reference_result_null`.
+
+The source program is also checked against the source typing judgment: the
+kernel proves `ProgramTyping Sealean.C.Source.shippedProgram` through
+`checkProgram_sound` applied to a `decide` of the checker's verdict
+(`shippedProgram_typed`), and the same checker rejects a one-statement program
+whose assignment is an integer/pointer conversion (`illTyped_not_check`). A
+`Bool` verdict alone is not the typing claim; the soundness lemma is what makes
+it one.
 
 **Source-pin status.** `tools/check_parser_source.sh` pins the source digest
 `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` and the
@@ -328,6 +367,29 @@ rather than a machine claim.
   bytes. This is the elaboration's assumption record, checked as `TargetFacts`
   by `target_facts` (`Sealean/C/SourceSemantics.lean`), not a claim about a
   machine.
+- The independent source type language (`Sealean/C/Source/Syntax.lean`) is
+  `void`, `uint8_t`, `uint64_t`, `int`, `long` and one pointer level, mapped to
+  the core types by `STy.target` at the same LP64 target: `uint8_t` is `Ty.u8`,
+  `uint64_t` is `Ty.u64`, `int` is `Ty.i32`, `long` is `Ty.i64`, and a pointer
+  is `Ty.ptr` of the pointed-to type. A decimal literal is typed by value —
+  `int` when it fits, `long` when it fits, so `17179869184 = 2^34` is `long`. An
+  integer promotion takes `uint8_t` to `int`; the usual arithmetic conversions
+  give `uint64_t` for a `long`/`uint64_t` pair (the unsigned operand's rank is
+  not smaller); assignment is type-based — the identity, any
+  integer-to-integer conversion, or two identical pointer types, with no
+  integer/pointer conversion.
+- The source syntax keeps the declared type of every local, types a comparison
+  as `int`, and makes a call a statement with a typed destination. Bodies and
+  compound statements are right-nested `seq` chains with `skip` for the empty
+  statement, which is the core statement form's shape; a local is declared at
+  the top level of a function body only.
+- The source memory is the model memory and the source-to-model relation is the
+  identity on `(Val, Mem)`: `SourceResult` is a model value and a model heap.
+  The relational execution performs every conversion the typing judgment
+  records — declaration, local and heap assignment, return, call argument and
+  call destination — and an unconvertible value faults rather than being
+  stored. The entry binder binds the caller's argument values unchanged; their
+  conversion is the caller's side of the ABI boundary.
 
 ## 4. Entry limits
 
@@ -472,6 +534,23 @@ The trusted items beyond the theorem are:
   emitted definition is definitionally equal to its proved model. There is no
   elaboration-preservation theorem; `--negative` and the digest pins exercise
   that trust (`Sealean/C/SourceSemantics.lean`, assumptions 1-10).
+- The source reader (`Sealean/C/Source/Program.lean`): tokenising, header
+  expansion, parsing, the choice of each expression's C type annotation and the
+  emitted term construction are trusted. The kernel checks the emitted `Program`
+  term, and the reader refuses rather than guessing: a missing include guard,
+  `<stdint.h>` or `json_parser.h`, a header/definition disagreement, an
+  unadmitted construct, and a declaration inside a nested block are elaboration
+  errors. The header's `#define` names are recorded as strings
+  (`shippedMacros`) and never expanded, so a macro name in a body is read as an
+  ordinary identifier. The annotations are checked, not
+  trusted: `checkProgram`'s verdict on the emitted term is a kernel fact
+  (`ProgramTyping shippedProgram`), so an annotation the judgment rejects fails
+  the module. The reader's own controls run at elaboration: a comment-only edit
+  of the translation unit must leave the emitted program equal to
+  `shippedProgram`, and replacing the entry's conditional header store must
+  change it or make the reader refuse it. The textual half of that binding is
+  the digest-and-line pin of section 8. What stays trusted is term production
+  itself, and no elaboration-preservation theorem is claimed.
 - The absence of a runtime library: the translation unit includes only
   `json_parser.h` and calls no allocator, `memcpy`, locale or I/O function, so
   none enters the statement.
@@ -533,6 +612,33 @@ macro or overflow sentinel fails the check — and checks the three proof target
 `machineStatus`, `refStatus` and `jsonFull_totalCorrect` by exact declaration
 line. It establishes a textual binding, not semantic equivalence: a source edit
 that invalidates the binding fails the check rather than changing the theorem.
+The independent source program has the same identity.
+`Sealean.C.Source.shippedProgram` is the `Program` term the reader emits at
+elaboration from the
+two files in the table above (`Sealean/C/Source/Program.lean`, `include_str`):
+the digests and canonical body lines above fix which bytes are read, a plain
+`lake build` does not track the C file, and `lake env lean
+./Sealean/C/Source/Program.lean` re-reads and re-emits it. The checked half is
+the census (`shippedProgram_census`, `shippedProgram_entry`,
+`shippedProgram_functions`, `shippedProgram_calls`) together with the reader's
+elaboration-time controls, so a load-bearing line changing shape fails the
+build. This is a term derived from the bytes, not a compiled artifact.
+
+The reader's preprocessing options are fixed, and it refuses anything else.
+`#include "json_parser.h"` resolves against the pinned header bytes; the
+header's `#ifndef`/`#define`/`#endif` guard is honoured and `#endif` is
+required; `#include <stdint.h>` is required and modelled as the LP64
+exact-width typedefs (`uint8_t` is `Ty.u8`, `uint64_t` is `Ty.u64`); comments
+are stripped; the header's `#define` names are recorded as strings in
+`shippedMacros`, and their bodies are not expanded or otherwise interpreted; a
+`#define` in the translation unit is rejected; no other preprocessor directive
+is admitted; macros are never expanded, so a macro name in a body would be an
+ordinary identifier and fail typing unless it named a local, and no shipped body
+uses one; and no compiler flag or compiled artifact is involved. The entry
+symbol is `json_parse`, and its prototype in the header must agree with the
+definition in the translation unit on the return type and the four parameter
+types.
+
 The C source is the work item A revision (ABI revision 2) and the header is its
 S6 revision; the model also includes the C7 entry composition in
 `Sealean/Json/CBoundary.lean`, `Sealean/Examples/ParserFull.lean` and
