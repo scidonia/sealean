@@ -1,87 +1,160 @@
-# C source-level JSON parser correctness
+# C source-semantics closure
 
-The published model-level result at `f901ec9` proves the shipped `json_parse`
-against SeaLean's canonical reference by a textual C binding. This roadmap moves
-the claim to the actual C translation unit: a source semantics, source-linked
-helper bodies, the public entry, and one reproducible evidence record.
+The source-level result at `78a9385` proves `json_parse_c_total_correct` over the
+elaborated, summary-backed semantics. This roadmap closes the remaining semantics
+gap: execute the shipped C translation unit in an independently specified C
+semantics and transport the public ABI theorem. The handoff is
+`docs/sealean-c-semantics-closure-handoff-78a9385.md`.
 
-The handoff names a local review commit `09494ff` on `review/c-source-proof`
-with the C frontend and source checks. That commit is not present in this
-checkout or any local object database, so item D reconstructs the checked
-frontend and records the missing commit as a prerequisite note. The first
-integration merge is the final theorem type and ABI plus one source-linked
-`scan_string`/`literal` call.
+Retained contract: ABI revision 2, input `< 2^30` bytes, nesting depth 8,
+caller-owned tape with capacity at least two words and disjoint input/tape,
+committed count/prefix, input and caller-frame preservation, SeaLean's canonical
+`cReference` policy. The front end may remain trusted if named precisely. No
+Lean-LLVM or compiled-binary claim is included.
 
-## Limits and boundary
-
-- Keep the scalar parser, the 30-bit span format, the input bound `n < 2^30`,
-  depth 8 and caller tape capacity.
-- Make the tape region fully disjoint from the input, including both header
-  words, and make the success count observable in the ABI.
-- The reference is the existing SeaLean grammar/tokenizer relation; Lean-LLVM
-  compatibility is a separate claim unless explicitly proved.
-- Stock compilation of the verified C is a separately stated trust assumption;
-  no compiled binary correspondence is claimed here.
-
-## Work
+The header/ABI cleanup lands first so the source artifact is cut against the
+final header. S1 then fixes the independent source semantics and theorem type.
+S2 and S3 prove the first source call path and the reachable fragment; S4
+composes the eight helper transitions; S5 transports the public theorem; S7
+publishes the reproducible record.
 
 | Item | Outcome |
 | --- | --- |
-| A | Final theorem type and ABI: disjoint input/tape, observable success count, decoder over the returned prefix. |
-| D | Checked C frontend/source semantics for the actual translation unit; the five required definitions kernel-check against their models; a changed C store fails. |
-| B1 | Source-body theorems for `scan_string` and `literal`. |
-| B2 | Source-body theorems for the digit scanner and grammar table. |
-| C | `rfc_number` and `scan_token` against their lexical contracts; every accepted lexer path connected. |
-| E | Public entry composition: termination, defined behavior, frame, returned count and reference agreement for all admitted inputs. |
-| F | Final source-level report and reproducible evidence. |
-
-The chain is serial at the source-semantics foundation: A fixes the ABI, D
-builds the checked frontend and source semantics, B1 and B2 are the independent
-source-body branches, then C, E and F compose and report.
+| S6 | Remove the unused `JSON_MAX_TOKENS` macro, re-pin the source gate, and keep the C ABI/regressions green. |
+| S1 | Fix the independent C source semantics (Clight or a restricted semantics) and the final theorem type, source artifact, target model and trust boundary. |
+| S2 | Prove the first real source call-and-return path (leading whitespace + `null`) through the source semantics. |
+| S3 | Prove the reachable source fragment semantics: types, promotions, literals, arithmetic, short-circuit, indexing, alignment and frame. |
+| S4 | Compose the eight helper transitions into source executions with matching returns and caller resumption. |
+| S5 | Transport `json_parse_c_total_correct` to the concrete source entry as `shipped_json_parse_c_correct`. |
+| S7 | Publish the final theorem, axioms, source/header identity, limits, reference boundary and trusted assumptions. |
 
 ```json
 {
   "version": 2,
-  "collector": "dag/c-source-correctness",
-  "base": "f901ec9",
+  "collector": "dag/c-semantics-closure",
+  "base": "78a9385",
   "merge": "merge",
   "delivery": "branch",
   "ci": "advisory",
-  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh",
+  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tools/check_parser_source.sh --gate",
   "interfaces": [
     {
-      "id": "CABI",
-      "name": "shipped C entry and ABI",
-      "owner": "A",
-      "surface": ["c/json_parser.c", "c/json_parser.h"]
+      "id": "SRCSEM",
+      "name": "independent source semantics",
+      "owner": "S1",
+      "surface": ["Sealean/C/Source/Program.lean", "Sealean/C/Source/Theorem.lean"],
+      "consumers": ["S2", "S3", "S4", "S5"]
     },
     {
-      "id": "SRC",
-      "name": "checked C source frontend",
-      "owner": "D",
-      "surface": ["Sealean/C/Frontend.lean", "Sealean/C/SourceSemantics.lean"]
-    },
-    {
-      "id": "ENTRY",
-      "name": "source-level public entry theorem",
-      "owner": "E",
-      "surface": ["Sealean/Json/CBoundary.lean"]
+      "id": "FINAL",
+      "name": "concrete source entry theorem",
+      "owner": "S5",
+      "surface": ["Sealean/C/Source/Public.lean"],
+      "consumers": ["S7"]
     }
   ],
   "items": [
     {
-      "id": "A",
-      "title": "Final contract and ABI",
-      "outcome": "The final source-level theorem type and ABI are fixed: input and tape are fully disjoint including both header words, the success count is observable, and the decoder consumes exactly the returned count and initialized prefix.",
+      "id": "S6",
+      "title": "Header macro and ABI regression cleanup",
+      "outcome": "The unused JSON_MAX_TOKENS macro is removed from the public header, the source pins and source gate are re-pinned, and the C API/regression checks stay green.",
       "dependsOn": [],
       "ownedPaths": [
-        "c/json_parser.c",
         "c/json_parser.h",
         "Sealean/Examples/ParserFull.lean",
         "Sealean/Examples/ParserSlice.lean",
         "Sealean/Examples/ParserScalars.lean",
+        "tools/check_parser_source.sh",
+        "docs/c-json-parser.md",
+        "docs/json-correctness.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "build-first",
+      "evidence": [
+        "JSON_MAX_TOKENS removed and JSON_MAX_DEPTH/INPUT documented as the ABI",
+        "source pins and source gate re-pinned to the final header",
+        "C API success/malformed/depth/capacity/boundary regressions",
+        "remote lake build, axiom gate and source gate"
+      ],
+      "commit": "c: remove the unused token macro and re-pin the source gate"
+    },
+    {
+      "id": "S1",
+      "title": "Independent source semantics and theorem contract",
+      "outcome": "An independent C source semantics (Clight or a restricted semantics defined without Frontend.lowerFunc), the concrete shipped source program, the source judgment, and the final theorem type are fixed with the target model, source/header and trust boundary stated.",
+      "dependsOn": ["S6"],
+      "ownedPaths": [
+        "Sealean/C/Source/Syntax.lean",
+        "Sealean/C/Source/Typing.lean",
+        "Sealean/C/Source/Exec.lean",
+        "Sealean/C/Source/Program.lean",
+        "Sealean/C/Source/Theorem.lean",
+        "docs/c-json-parser.md",
+        "docs/json-correctness.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "build-first",
+      "evidence": [
+        "independent source syntax, typing and execution",
+        "concrete shipped program and source judgment",
+        "final theorem type and source-to-model relation",
+        "target data model, source/header, entry and trust boundary"
+      ],
+      "commit": "c: fix the independent source semantics and theorem contract"
+    },
+    {
+      "id": "S2",
+      "title": "First source call-and-return path",
+      "outcome": "A real admitted call returns through the source semantics for leading whitespace + null, through both header stores, with the public decode and caller memory relation checked.",
+      "dependsOn": ["S1"],
+      "ownedPaths": ["Sealean/C/Source/CallPath.lean"],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "source run for a real admitted call",
+        "argument bindings, return value, frame and public decode",
+        "source-to-core state relation and caller resumption"
+      ],
+      "commit": "c: prove the first source call path"
+    },
+    {
+      "id": "S3",
+      "title": "Reachable source fragment semantics",
+      "outcome": "Every reachable source expression and statement form has its target type, promotion, literal, arithmetic, short-circuit, indexing, alignment and frame obligation proved for this translation unit, including early exits.",
+      "dependsOn": ["S1"],
+      "ownedPaths": ["Sealean/C/Source/Fragment.lean"],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "target types and promotions",
+        "literal/arithmetic/short-circuit/index/alignment/frame obligations",
+        "every reachable source form and early exit covered"
+      ],
+      "commit": "c: prove the reachable source fragment"
+    },
+    {
+      "id": "S4",
+      "title": "Compose the eight source helper transitions",
+      "outcome": "For each of the eight reachable sites a finite source run from the precondition is derived, with matching return and related memory, replacing the summary step; the caller resumes at the matching continuation.",
+      "dependsOn": ["S2", "S3"],
+      "ownedPaths": ["Sealean/C/Source/Compose.lean"],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "source runs for all eight helper sites",
+        "matching returns, nested calls and caller resumption",
+        "termination and absence of undefined/stuck/divergent admitted runs"
+      ],
+      "commit": "c: compose the eight source helper transitions"
+    },
+    {
+      "id": "S5",
+      "title": "Transport the public ABI theorem",
+      "outcome": "The concrete source entry satisfies shipped_json_parse_c_correct: universal terminated defined returns, frame, returned count and decoded tape, and cReference success/refusal agreement for every admitted call.",
+      "dependsOn": ["S4"],
+      "ownedPaths": [
+        "Sealean/C/Source/Public.lean",
         "Sealean/Json/CBoundary.lean",
-        "Sealean/Json/CReference.lean",
         "Sealean/Checks.lean",
         "docs/c-json-parser.md",
         "docs/json-correctness.md"
@@ -89,135 +162,28 @@ source-body branches, then C, E and F compose and report.
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "remote lake build and tests/checks/axioms.sh",
-        "final theorem type and ABI decision recorded",
-        "full input/tape disjointness, header, count and decoder theorem",
-        "changed C status-store regression and overlap witness"
+        "shipped_json_parse_c_correct over the concrete source program",
+        "public decoder count/status/tape agreement",
+        "cReference success and refusal agreement",
+        "final source mutation/negative gate"
       ],
-      "commit": "c: fix the parser ABI and final theorem type"
+      "commit": "c: transport the public source ABI theorem"
     },
     {
-      "id": "D",
-      "title": "C source frontend and semantics",
-      "outcome": "The actual C translation unit and header are elaborated through a checked source-semantics boundary; json_parse, json_lex, json_machine, grammar_step and scan_number kernel-check against their proved models; a changed C branch or store invalidates the source gate.",
-      "dependsOn": ["A"],
-      "consumes": ["CABI"],
-      "ownedPaths": [
-        "Sealean/C/Frontend.lean",
-        "Sealean/C/SourceSemantics.lean",
-        "tools/"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "actual translation unit and header elaboration",
-        "kernel equality for the five required definitions",
-        "negative changed-store and changed-branch source gates",
-        "C target, header expansion, widths, promotions and short-circuit assumptions recorded",
-        "missing review commit 09494ff recorded and reconstructed"
-      ],
-      "commit": "c: check the translation unit against its source semantics"
-    },
-    {
-      "id": "B1",
-      "title": "String and literal source bodies",
-      "outcome": "scan_string and literal have source-body theorems starting from actual arguments and memory and giving termination, the exact result and frame on the admitted domains.",
-      "dependsOn": ["A", "D"],
-      "consumes": ["CABI", "SRC"],
-      "ownedPaths": [
-        "Sealean/C/String.lean",
-        "Sealean/C/Literal.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "source-body theorem for scan_string",
-        "source-body theorem for literal",
-        "invalid, escape and end-of-input cases",
-        "remote gate on the final bytes"
-      ],
-      "commit": "c: prove the string and literal source bodies"
-    },
-    {
-      "id": "B2",
-      "title": "Digit scanner and grammar table",
-      "outcome": "The digit scanner and grammar table have source-body and modeled-call theorems on their admitted domains, including malformed and boundary cases.",
-      "dependsOn": ["A", "D"],
-      "consumes": ["CABI", "SRC"],
-      "ownedPaths": [
-        "Sealean/C/Digit.lean",
-        "Sealean/C/GrammarTable.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "digit-scanner source-body theorem",
-        "grammar-table source-body theorem",
-        "malformed and boundary cases",
-        "remote gate on the final bytes"
-      ],
-      "commit": "c: prove the digit scanner and grammar table"
-    },
-    {
-      "id": "C",
-      "title": "Lexical calls",
-      "outcome": "rfc_number is proved against its end-index contract and scan_token against its lexical contract; every accepted lexer-kernel use is connected to the checked C calls, including invalid strings, malformed numbers and end of input.",
-      "dependsOn": ["B1", "B2"],
-      "consumes": ["SRC"],
-      "ownedPaths": ["Sealean/C/Lex.lean"],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "rfc_number end-index theorem",
-        "scan_token lexical theorem",
-        "accepted lexer-kernel path connection",
-        "invalid strings, malformed numbers and end-of-input cases",
-        "remote gate on the final bytes"
-      ],
-      "commit": "c: prove the lexical calls"
-    },
-    {
-      "id": "E",
-      "title": "Public source entry",
-      "outcome": "Every reachable summary step is replaced by a source-semantics call and return; the public theorem starts from the actual C entry, arguments and initial heap and gives termination, defined behavior, frame, returned count, decoded tape and reference agreement for every admitted input, malformed included.",
-      "dependsOn": ["A", "C"],
-      "consumes": ["CABI", "SRC"],
-      "ownedPaths": [
-        "Sealean/Json/CBoundary.lean",
-        "Sealean/Json/CReference.lean",
-        "Sealean/Checks.lean",
-        "docs/c-json-parser.md",
-        "docs/json-correctness.md"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "source-level composition theorem at the public entry",
-        "universal returning, non-faulting and non-stuck execution clause",
-        "input and unrelated caller frame preservation",
-        "returned count and decoded tape agreement",
-        "invalid, capacity, depth and boundary-offset cases",
-        "remote clean gate on the final bytes"
-      ],
-      "commit": "c: compose the source-level total-correctness theorem"
-    },
-    {
-      "id": "F",
-      "title": "Final source-level report",
-      "outcome": "One reproducible record names the theorem and type, the exact C/header/target, limits, reference boundary, axioms, compiler/runtime trust, regressions and evidence.",
-      "dependsOn": ["E"],
-      "consumes": ["ENTRY"],
-      "ownedPaths": ["README.md", "docs/"],
+      "id": "S7",
+      "title": "Final source-semantics report",
+      "outcome": "One reproducible record states the exact source semantics, theorem/type, axioms, source and header, target model, limits, reference boundary and every remaining trusted assumption.",
+      "dependsOn": ["S5"],
+      "ownedPaths": ["README.md", "docs"],
       "profile": "Focused",
       "workflow": "build-first",
       "evidence": [
-        "theorem, type and axiom report",
-        "source and header revision, target data model and limits",
-        "reference boundary and compiler trust stated separately",
-        "success, invalid, capacity, depth and overlap regressions",
-        "reproducible evidence record and final gate"
+        "theorem, axioms and source identity",
+        "limits and reference boundary",
+        "trusted parser/runtime/compiler assumptions stated separately",
+        "reproduction commands and final gate"
       ],
-      "commit": "docs: report the source-level C JSON parser proof"
+      "commit": "docs: report the source-semantics closure"
     }
   ]
 }
