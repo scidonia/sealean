@@ -363,6 +363,28 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Json.oldStatusStore_regression
 #print axioms Json.decodePublicResult_null_run
 
+#print axioms Json.statusCode_lt_sixteen
+#print axioms Json.lexCode_div16
+#print axioms Json.jsonLexKernel_exec_source
+#print axioms Json.jsonMachineKernel_exec_source
+#print axioms Json.sourceJsonLex_totalCorrect
+#print axioms Json.sourceJsonMachine_totalCorrect
+#print axioms Json.sourceJsonParse_totalCorrect
+#print axioms Json.sourceSummarySteps
+#print axioms Json.sourceSummarySteps_holds
+#print axioms Json.jsonFrame_input_preserved
+#print axioms Json.jsonFrame_other_cells
+#print axioms Json.frame_length_le_cap
+#print axioms Json.json_parse_c_total_correct
+#print axioms Json.refStatus_null_two
+#print axioms Json.boundaryWitnessMem
+#print axioms Json.json_parse_c_invalid
+#print axioms Json.json_parse_c_capacity
+#print axioms Json.json_parse_c_depth
+#print axioms Json.json_parse_c_boundary_offset
+#print axioms Json.json_parse_c_null_decodes
+#print axioms Json.sourceReachableSteps
+
 #print axioms Sealean.C.SourceSemantics.source_json_parse_eq
 #print axioms Sealean.C.SourceSemantics.source_json_lex_eq
 #print axioms Sealean.C.SourceSemantics.source_json_machine_eq

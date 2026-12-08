@@ -1,10 +1,13 @@
 import Sealean.Json.CReference
+import Sealean.C.Lex
+import Sealean.C.GrammarTable
 
 set_option maxRecDepth 1000000
 
 namespace Sealean.Json
 
 open Sealean Sealean.Contracts Sealean.Examples
+open Sealean.C.SourceSemantics
 
 /-- The record words the entry left in the caller's tape, as `count` 64-bit
 loads. -/
@@ -1069,6 +1072,449 @@ theorem decodePublicResult_null_run :
     rw [hlex, publicCount_nullBytes]
     simpa using hrec0
   exact decodePublicResult_public (by decide) hwords hrec
+
+/-! ## Public source entry statements
+
+The entry contract at the reified shipped `json_parse`, its lex/machine summary
+steps, the frame corollaries, and the boundary witnesses. -/
+
+/-- The status code occupies the low nibble of the lexer's return word. -/
+theorem statusCode_lt_sixteen (s : Status) : Abi.statusCode s < 16 := by
+  cases s <;> decide
+
+/-- Division by the status radix recovers the committed count. -/
+theorem lexCode_div16 (st : Status) (count : Nat) : lexCode st count / 16 = count := by
+  unfold lexCode
+  rw [Nat.add_comm (count * 16) (Abi.statusCode st)]
+  rw [Nat.mul_comm count 16]
+  rw [Nat.add_mul_div_left _ _ (by decide : 0 < 16)]
+  rw [Nat.div_eq_of_lt (statusCode_lt_sixteen st), Nat.zero_add]
+
+/-- The reified `json_lex` body halts exactly where its kernel does. -/
+theorem jsonLexKernel_exec_source {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+    (hexec : jsonLexKernel.kernel.exec args m = .ok v m') :
+    HaltsTo (initState sourceJsonLex args m) (.ret v m') := by
+  have hk := hexec
+  dsimp only [jsonLexKernel] at hk
+  obtain ⟨-, hhalt, -⟩ := ofContract_exec_halts (f := jsonLexFunc) (c := jsonLexContract)
+    jsonLex_totalCorrect hk
+  simpa [source_json_lex_eq] using hhalt
+
+/-- The reified `json_machine` body halts exactly where its kernel does. -/
+theorem jsonMachineKernel_exec_source {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+    (hexec : jsonMachineKernel.kernel.exec args m = .ok v m') :
+    HaltsTo (initState sourceJsonMachine args m) (.ret v m') := by
+  have hk := hexec
+  dsimp only [jsonMachineKernel] at hk
+  obtain ⟨-, hhalt, -⟩ := ofContract_exec_halts (f := jsonMachineFunc)
+    (c := jsonMachineContract) jsonMachine_totalCorrect hk
+  simpa [source_json_machine_eq] using hhalt
+
+/-- The eight kernel/source executions a reachable parse can take: the two
+`json_parse` summary sites and the six inner helpers, each stated at exactly its
+proved execution statement. -/
+theorem sourceReachableSteps :
+    (∀ {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+        (hexec : jsonLexKernel.kernel.exec args m = .ok v m'),
+      HaltsTo (initState sourceJsonLex args m) (.ret v m')) ∧
+    (∀ {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+        (hexec : jsonMachineKernel.kernel.exec args m = .ok v m'),
+      HaltsTo (initState sourceJsonMachine args m) (.ret v m')) ∧
+    (∀ {bs : Json.Bytes} {b o i n : Nat} {m : Mem}
+        (hi : i ≤ n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+        (hbytes : (Assertion.bytes b o bs).holds m),
+      scanTokenKernel.kernel.exec [.ptr b o, .int (i : Int), .int (n : Int)] m =
+          .ok (.int (scanTokenWord bs i : Int)) m ∧
+        HaltsTo (initState Sealean.C.Lex.sourceScanToken
+            [.ptr b o, .int (i : Int), .int (n : Int)] m)
+          (.ret (.int (scanTokenWord bs i : Int)) m)) ∧
+    (∀ {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+        (hexec : stringKernel.kernel.exec args m = .ok v m'),
+      ∃ bs : List UInt8, scanPre bs args m ∧ scanPost bs args m v m' ∧
+        HaltsTo (initState Sealean.C.String.sourceScanString args m) (.ret v m')) ∧
+    (∀ {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+        (hexec : literalKernel.kernel.exec args m = .ok v m'),
+      literalPre args m ∧ literalPost args m v m' ∧
+        HaltsTo (initState Sealean.C.Literal.sourceLiteral args m) (.ret v m')) ∧
+    (∀ {bs : Json.Bytes} {b o i n : Nat} {m : Mem}
+        (hlen : bs.length = n) (hi : i < n) (hn30 : n < 2 ^ 30)
+        (hbytes : (Assertion.bytes b o bs).holds m)
+        (hhead : bs.get? i = some 0x2D ∨
+          ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57),
+      rfcNumberKernel.kernel.exec [.ptr b o, .int (i : Int), .int (n : Int)] m =
+          .ok (.int (rfcEnd bs i : Int)) m ∧
+        HaltsTo (initState Sealean.C.Lex.sourceRfcNumber
+            [.ptr b o, .int (i : Int), .int (n : Int)] m)
+          (.ret (.int (rfcEnd bs i : Int)) m)) ∧
+    (∀ {b o n i : Nat} {m : Mem}
+        (hin : i < n) (hn : n < 2 ^ 64)
+        (hbuf : ∀ k, k < n → ∃ c : UInt8, m.cell? b (o + k) = some (.byte c))
+        (hdig : isDigitNat (byteOf m b o i)),
+      numberKernel.kernel.exec [.ptr b o, .int (n : Int), .int (i : Int)] m =
+          .ok (.int (scanStop (byteOf m b o) n i : Int)) m ∧
+        HaltsTo (initState sourceScanNumber
+            [.ptr b o, .int (n : Int), .int (i : Int)] m)
+          (.ret (.int (scanStop (byteOf m b o) n i : Int)) m)) ∧
+    (∀ (st tag : Nat) (m : Mem) (hst : st < 10) (htag : tag < 11),
+      grammarStepVerified.kernel.exec [.int (st : Int), .int (tag : Int)] m =
+          .ok (.int (grammarStepWord st tag)) m ∧
+        HaltsTo (initState sourceGrammarStep
+            [.int (st : Int), .int (tag : Int)] m)
+          (.ret (.int (grammarStepWord st tag)) m)) :=
+  ⟨jsonLexKernel_exec_source, jsonMachineKernel_exec_source,
+    Sealean.C.Lex.scanTokenKernel_exec_source, Sealean.C.Lex.stringKernel_exec_source,
+    Sealean.C.Lex.literalKernel_exec_source, Sealean.C.Lex.rfcNumberKernel_exec_source,
+    Sealean.C.Lex.numberKernel_exec_source,
+    Sealean.C.GrammarTable.grammarStep_kernel_exec⟩
+
+/-- The reified `json_lex` body satisfies the model lexer contract. -/
+theorem sourceJsonLex_totalCorrect : SatisfiesTotal sourceJsonLex jsonLexContract := by
+  simpa [source_json_lex_eq] using jsonLex_totalCorrect
+
+/-- The reified `json_machine` body satisfies the model machine contract. -/
+theorem sourceJsonMachine_totalCorrect : SatisfiesTotal sourceJsonMachine jsonMachineContract := by
+  simpa [source_json_machine_eq] using jsonMachine_totalCorrect
+
+/-- The reified `json_parse` body satisfies the full entry contract. -/
+theorem sourceJsonParse_totalCorrect : SatisfiesTotal sourceJsonParse jsonFullContract := by
+  simpa [source_json_parse_eq] using jsonFull_totalCorrect
+
+/-- The two summary steps the entry takes, and the source calls that replace
+them. -/
+def sourceSummarySteps (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem) : Prop :=
+  ∃ (db tb : Block) (do' to' : Offset) (n : Nat) (v : Val) (m1 : Mem),
+    args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+      n = bs.length ∧
+      jsonLexKernel.kernel.exec args m = .ok v m1 ∧
+      v = .int (lexCode (refLexStatus bs cap) (refLexCount bs cap) : Int) ∧
+      lexCode (refLexStatus bs cap) (refLexCount bs cap) / 16 = refLexCount bs cap ∧
+      HaltsTo (initState sourceJsonLex args m) (.ret v m1) ∧
+      (refLexStatus bs cap = .ok →
+        jsonMachineKernel.kernel.exec
+            [.ptr tb to', .int (refLexCount bs cap : Int)] m1 =
+          .ok (.int (Abi.statusCode (machineStatus (refLex bs)) : Int)) m1 ∧
+        HaltsTo (initState sourceJsonMachine
+            [.ptr tb to', .int (refLexCount bs cap : Int)] m1)
+          (.ret (.int (Abi.statusCode (machineStatus (refLex bs)) : Int)) m1))
+
+/-- The admitted boundary takes both summary steps. -/
+theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
+    (hcall : sourceAdmittedCall cap bs args m) : sourceSummarySteps cap bs args m := by
+  obtain ⟨db, tb, do', to', n, hargs, hn, h2, hcap64, htape, hrecpre, hinp, hdis,
+    hbytes⟩ := hcall
+  obtain ⟨h30, -, -⟩ := hinp
+  have hdis' : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16 := by
+    rcases hdis with h | h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (Nat.le_trans h (Nat.le_add_right to' 16)))
+  obtain ⟨v, m1, hexec, hpost, -⟩ :=
+    jsonLexKernel_exec_full (db := db) (tb := tb) (do' := do') (to' := to')
+      (n := n) (cap := cap) (bs := bs) (m := m)
+      hn h30 hcap64 htape.1 hbytes hrecpre hdis' htape
+  obtain ⟨dbL, tbL, doL, toL, nL, capL, bsL, hargsL, hnL, hbytesL, hvL, hrecL,
+    -⟩ := hpost
+  cases hargsL
+  have hbsL : bsL = bs := (bytes_unique hn.symm hnL.symm hbytes hbytesL).symm
+  rw [hbsL] at hvL hrecL
+  have hvS : v = .int (lexCode (refLexStatus bs cap) (refLexCount bs cap) : Int) := hvL
+  have hexecArgs : jsonLexKernel.kernel.exec args m = .ok v m1 := by
+    rw [hargs]; exact hexec
+  refine ⟨db, tb, do', to', n, v, m1, hargs, hn, hexecArgs, hvS, lexCode_div16 _ _,
+    ?_, ?_⟩
+  · exact sourceReachableSteps.1 hexecArgs
+  · intro hst
+    have hcnt : refLexCount bs cap = (refLex bs).length := refLexCount_eq_length hst
+    have hcountLe : refLexCount bs cap ≤ cap - 2 := by
+      unfold refLexCount
+      calc Nat.min (refLex bs).length (fullRefMaxTokens cap)
+          ≤ fullRefMaxTokens cap := Nat.min_le_right _ _
+        _ = cap - 2 := by simp [fullRefMaxTokens, h2]
+    have hc : refLexCount bs cap + 2 < 2 ^ 64 := by omega
+    have hrecM : tapeRecords m1 tb (to' + 16) (refLex bs) := by
+      have h := hrecL
+      rw [hcnt, List.take_length] at h
+      exact h
+    obtain ⟨b, hexecM, hb⟩ :=
+      jsonMachineKernel_exec (tb := tb) (to' := to') (count := refLexCount bs cap)
+        (toks := refLex bs) (m := m1) hcnt hc htape.1 hrecM
+    have hexecM' : jsonMachineKernel.kernel.exec
+        [.ptr tb to', .int (refLexCount bs cap : Int)] m1 =
+        .ok (.int (Abi.statusCode (machineStatus (refLex bs)) : Int)) m1 := by
+      simpa [hb] using hexecM
+    exact ⟨hexecM', sourceReachableSteps.2.1 hexecM'⟩
+
+/-- The frame preserves the input bytes cell by cell. -/
+theorem jsonFrame_input_preserved {m m' : Mem} {db tb : Block} {do' to' : Offset}
+    {n cap len : Nat} (h : jsonFrame m m' tb to' len) (hlen : len ≤ 8 * cap)
+    (hd : fullDisjointInputTape db tb do' to' n cap) :
+    ∀ i, i < n → m'.cell? db (do' + i) = m.cell? db (do' + i) := by
+  intro i hi
+  obtain ⟨hblocks, hcells⟩ := h
+  by_cases hdb : db = tb
+  · subst hdb
+    apply hcells
+    intro hh
+    obtain ⟨h1, h2⟩ := hh
+    rcases hd with hdtb | hrest
+    · exact hdtb rfl
+    rcases hrest with h | h
+    · have hlt : do' + i < do' :=
+        Nat.lt_of_lt_of_le h2 (Nat.le_trans (Nat.add_le_add_left hlen to') h)
+      exact (Nat.lt_irrefl do') (Nat.lt_of_le_of_lt (Nat.le_add_right do' i) hlt)
+    · have hlt : do' + i < to' :=
+        Nat.lt_of_lt_of_le (Nat.add_lt_add_left hi do') h
+      exact (Nat.not_le_of_gt hlt) h1
+  · have hb := hblocks db hdb
+    simp [Mem.cell?, hb]
+
+/-- The frame leaves every other block's cells untouched. -/
+theorem jsonFrame_other_cells {m m' : Mem} {tb : Block} {to' len : Nat}
+    (h : jsonFrame m m' tb to' len) :
+    ∀ (b : Block) (o : Offset), b ≠ tb → m'.cell? b o = m.cell? b o := by
+  intro b o hb
+  simp [Mem.cell?, h.1 b hb]
+
+/-- The frame length fits inside the admitted tape region. -/
+theorem frame_length_le_cap (bs : Bytes) {cap : Nat} (h2 : 2 ≤ cap) :
+    16 + 8 * refLexCount bs cap ≤ 8 * cap := by
+  have hle : refLexCount bs cap ≤ cap - 2 := by
+    unfold refLexCount
+    calc Nat.min (refLex bs).length (fullRefMaxTokens cap)
+        ≤ fullRefMaxTokens cap := Nat.min_le_right _ _
+      _ = cap - 2 := by simp [fullRefMaxTokens, h2]
+  omega
+
+/-- **The public source-entry contract.** Termination, terminal uniqueness, fault
+freedom, the status word, the written-region frame with explicit input and
+unrelated-cell preservation, the public decode, the replaced summary steps, and
+the reference policy on success and on refusal. -/
+theorem json_parse_c_total_correct (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
+    (hcall : sourceAdmittedCall cap bs args m) :
+    sourceJsonParse.name = "json_parse" ∧
+      ∃ (db tb : Block) (do' to' : Offset) (n : Nat) (v : Val) (m' : Mem),
+        args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+          n = bs.length ∧
+          HaltsTo (initState sourceJsonParse args m) (.ret v m') ∧
+          (∀ v' m'', HaltsTo (initState sourceJsonParse args m) (.ret v' m'') →
+            v' = v ∧ m'' = m') ∧
+          (∀ fl, ¬ HaltsTo (initState sourceJsonParse args m) (.fault fl)) ∧
+          v = .int (Abi.statusCode (refStatus bs cap) : Int) ∧
+          jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap) ∧
+          (∀ i, i < bs.length → m'.cell? db (do' + i) = m.cell? db (do' + i)) ∧
+          (∀ (b : Block) (o : Offset), b ≠ tb → m'.cell? b o = m.cell? b o) ∧
+          decodePublicResult m' tb to' = some (cEntryObservation bs cap) ∧
+          sourceSummarySteps cap bs args m ∧
+          (refStatus bs cap = .ok →
+            (cEntryObservation bs cap).status = .ok ∧
+              (cEntryObservation bs cap).tokens = refLex bs ∧
+              ∃ w : JValue, walkValidDocument bs w ∧
+                withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs w) ∧
+          (refStatus bs cap ≠ .ok →
+            (cEntryObservation bs cap).status = refStatus bs cap ∧
+              (cEntryObservation bs cap).refusal = some ⟨0, 0, 0, 0⟩) := by
+  have h2 : 2 ≤ cap := sourceAdmittedCall_cap_two hcall
+  have hcallKeep := hcall
+  obtain ⟨db, tb, do', to', n, hargs, hn, -, -, -, -, -, hdis, hbytes⟩ :=
+    hcallKeep
+  have hpre : jsonFullPre args m := sourceAdmittedCall_jsonFullPre hcall
+  have hcall' : jsonParseCall cap bs args m :=
+    ⟨hpre, db, tb, do', to', n, hargs, hn, hbytes⟩
+  obtain ⟨hname, dbR, tbR, doR, toR, nR, v, m', hargsR, hnR, hhaltsF, hconsF, hffF,
+    hv, -, hok, hne⟩ := jsonParse_entry_correct_cReference cap bs args m hcall'
+  rw [hargs] at hargsR
+  cases hargsR
+  obtain ⟨v2, m2, hhalts2, hpost2⟩ := Examples.jsonFull_totalCorrect args m hpre
+  obtain ⟨db2, tb2, do2, to2, n2, cap2, bs2, hargs2, hbslen, h30, hbytes2, hv2, htwo,
+    hrec, hframe, -⟩ := hpost2
+  rw [hargs] at hargs2
+  cases hargs2
+  have hbs2 : bs2 = bs := bytes_unique hbslen hn.symm hbytes2 hbytes
+  subst bs2
+  cases HaltsTo_deterministic hhalts2 hhaltsF
+  have hname' : sourceJsonParse.name = "json_parse" := by
+    simpa [source_json_parse_eq] using hname
+  have hhalts : HaltsTo (initState sourceJsonParse args m) (.ret v m') := by
+    simpa [source_json_parse_eq] using hhaltsF
+  have hcons : ∀ v' m'', HaltsTo (initState sourceJsonParse args m) (.ret v' m'') →
+      v' = v ∧ m'' = m' := by
+    simpa [source_json_parse_eq] using hconsF
+  have hff : ∀ fl, ¬ HaltsTo (initState sourceJsonParse args m) (.fault fl) := by
+    simpa [source_json_parse_eq] using hffF
+  have hwords : publicWords m' tb to' bs cap := by
+    refine ⟨?_, ?_⟩
+    · simpa [publicWords, statusWord_publicHeader, statusWord_zeroPayload] using htwo.1
+    · simpa [publicWords, publicCount] using htwo.2
+  have hdec : decodePublicResult m' tb to' = some (cEntryObservation bs cap) := by
+    by_cases hst : refStatus bs cap = .ok
+    · have hcnt : publicCount bs cap = refLexCount bs cap := by
+        unfold publicCount Examples.tapeCountWord
+        rw [if_pos hst]
+      have hrecP : tapeRecords m' tb (to' + 16) ((refLex bs).take (publicCount bs cap)) := by
+        simpa [hcnt] using hrec
+      exact decodePublicResult_public h30 hwords hrecP
+    · have hcnt : publicCount bs cap = 0 := by
+        unfold publicCount Examples.tapeCountWord
+        rw [if_neg hst]
+      have hrecP : tapeRecords m' tb (to' + 16) ((refLex bs).take (publicCount bs cap)) := by
+        rw [hcnt]
+        intro k tk hk
+        simp [List.get?] at hk
+      exact decodePublicResult_public h30 hwords hrecP
+  have hin : ∀ i, i < bs.length → m'.cell? db (do' + i) = m.cell? db (do' + i) := by
+    intro i hi
+    exact jsonFrame_input_preserved hframe (frame_length_le_cap bs h2) hdis i (by omega)
+  have hother : ∀ (b : Block) (o : Offset), b ≠ tb → m'.cell? b o = m.cell? b o :=
+    jsonFrame_other_cells hframe
+  have hsteps : sourceSummarySteps cap bs args m :=
+    sourceSummarySteps_holds cap bs args m hcall
+  refine ⟨hname', db, tb, do', to', n, v, m', hargs, hn, hhalts, hcons, hff, hv, hframe,
+    hin, hother, hdec, hsteps, hok, hne⟩
+
+/-- At the admitted minimum capacity the `null` input is refused for capacity. -/
+theorem refStatus_null_two : refStatus nullBytes 2 = .outOfCapacity := by
+  decide
+
+/-- A heap whose single block holds the input at `[4, 4 + n)` and the tape at
+`[8, 24)`, so the input ends exactly at the tape start. -/
+def boundaryWitnessMem (bytes : Bytes) : Mem where
+  blocks := fun x =>
+    if x = 1 then
+      some { size := 24,
+             data := fun j =>
+               if h : 4 ≤ j ∧ j < 4 + bytes.length then
+                 .byte (bytes[j - 4]'(by omega))
+               else .byte 0,
+             writable := fun _ => true }
+    else none
+  next := 2
+
+/-- Malformed input `1 2` is admitted, terminates, and exposes the invalid status
+with the zero payload and no records. -/
+theorem json_parse_c_invalid :
+    ∃ m', HaltsTo (initState sourceJsonParse
+        [.ptr 1 0, .int (3 : Int), .ptr 2 0, .int (5 : Int)]
+        (fullWitnessMem [0x31, 0x20, 0x32] 5)) (.ret (.int 1) m') ∧
+      decodePublicResult m' 2 0 = some ⟨.invalid, some ⟨0, 0, 0, 0⟩, []⟩ := by
+  obtain ⟨-, db, tb, do', to', n, v, m', hargs, -, hhalts, -, -, hv, -, -, -, hdec,
+    -, -, -⟩ :=
+    json_parse_c_total_correct 5 [0x31, 0x20, 0x32]
+      [.ptr 1 0, .int (3 : Int), .ptr 2 0, .int (5 : Int)]
+      (fullWitnessMem [0x31, 0x20, 0x32] 5)
+      (fullWitnessSourceCall [0x31, 0x20, 0x32] 5 (by decide) (by decide) (by decide))
+  cases hargs
+  refine ⟨m', ?_, ?_⟩
+  · simpa [hv, refStatus_spaced_two, Abi.statusCode] using hhalts
+  · simpa [cEntryObservation, refStatus_spaced_two] using hdec
+
+/-- The capacity refusal at a zero record budget: three records against a budget
+of one. -/
+theorem json_parse_c_capacity :
+    ∃ m', HaltsTo (initState sourceJsonParse
+        [.ptr 1 0, .int (3 : Int), .ptr 2 0, .int (3 : Int)]
+        (fullWitnessMem [0x5B, 0x31, 0x5D] 3)) (.ret (.int 4) m') ∧
+      decodePublicResult m' 2 0 = some ⟨.outOfCapacity, some ⟨0, 0, 0, 0⟩, []⟩ := by
+  obtain ⟨-, db, tb, do', to', n, v, m', hargs, -, hhalts, -, -, hv, -, -, -, hdec,
+    -, -, -⟩ :=
+    json_parse_c_total_correct 3 [0x5B, 0x31, 0x5D]
+      [.ptr 1 0, .int (3 : Int), .ptr 2 0, .int (3 : Int)]
+      (fullWitnessMem [0x5B, 0x31, 0x5D] 3)
+      (fullWitnessSourceCall [0x5B, 0x31, 0x5D] 3 (by decide) (by decide) (by decide))
+  cases hargs
+  refine ⟨m', ?_, ?_⟩
+  · simpa [hv, refStatus_array_capacity, Abi.statusCode] using hhalts
+  · simpa [cEntryObservation, refStatus_array_capacity] using hdec
+
+/-- The nine-deep array is admitted and terminates with the depth-exceeded
+status. -/
+theorem json_parse_c_depth :
+    ∃ m', HaltsTo (initState sourceJsonParse
+        [.ptr 1 0, .int (19 : Int), .ptr 2 0, .int (21 : Int)]
+        (fullWitnessMem [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B,
+          0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21))
+        (.ret (.int 3) m') ∧
+      decodePublicResult m' 2 0 = some ⟨.depthExceeded, some ⟨0, 0, 0, 0⟩, []⟩ := by
+  obtain ⟨-, db, tb, do', to', n, v, m', hargs, -, hhalts, -, -, hv, -, -, -, hdec,
+    -, -, -⟩ :=
+    json_parse_c_total_correct 21
+      [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B,
+        0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D]
+      [.ptr 1 0, .int (19 : Int), .ptr 2 0, .int (21 : Int)]
+      (fullWitnessMem [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B,
+        0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21)
+      (fullWitnessSourceCall [0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B, 0x5B,
+        0x31, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D, 0x5D] 21
+        (by decide) (by decide) (by decide))
+  cases hargs
+  refine ⟨m', ?_, ?_⟩
+  · simpa [hv, refStatus_tooDeep, Abi.statusCode] using hhalts
+  · simpa [cEntryObservation, refStatus_tooDeep] using hdec
+
+/-- The same-block boundary case: the input ends exactly at the tape start, the
+tape offset is nonzero, and the capacity is the admitted minimum. -/
+theorem json_parse_c_boundary_offset :
+    ∃ m', HaltsTo (initState sourceJsonParse
+        [.ptr 1 4, .int (4 : Int), .ptr 1 8, .int (2 : Int)]
+        (boundaryWitnessMem nullBytes)) (.ret (.int 4) m') ∧
+      (Assertion.bytes 1 4 nullBytes).holds m' ∧
+      decodePublicResult m' 1 8 = some ⟨.outOfCapacity, some ⟨0, 0, 0, 0⟩, []⟩ := by
+  have hbytes : (Assertion.bytes 1 4 nullBytes).holds (boundaryWitnessMem nullBytes) := by
+    intro i hi
+    have hi4 : i < 4 := by simpa [nullBytes] using hi
+    have hlt : 4 + i < 24 := by omega
+    have hcond : 4 ≤ 4 + i ∧ 4 + i < 4 + (nullBytes : List UInt8).length := by
+      refine ⟨by omega, ?_⟩
+      rw [show (nullBytes : List UInt8).length = 4 from rfl]
+      omega
+    simp [Mem.cell?, boundaryWitnessMem, hlt, hcond]
+  have htape : jsonTapePre (boundaryWitnessMem nullBytes) 1 8 2 := by
+    refine ⟨by decide, ?_, ?_, ?_, ?_, ?_⟩
+    · decide
+    · decide
+    · decide
+    · decide
+    · intro h3; omega
+  have hrecpre : jsonTapeRecordsPre (boundaryWitnessMem nullBytes) 1 8 2 := by
+    intro w hw2 hwcap; omega
+  have hinp : jsonFullInputPre (boundaryWitnessMem nullBytes) 1 4 4 := by
+    refine ⟨by decide, ?_, ?_⟩
+    · decide
+    · intro k hk
+      exact ⟨_, jsonLexAux_mem_load_u8_byte (hbytes k hk)⟩
+  have hcall : sourceAdmittedCall 2 nullBytes
+      [.ptr 1 4, .int (4 : Int), .ptr 1 8, .int (2 : Int)]
+      (boundaryWitnessMem nullBytes) :=
+    ⟨1, 1, 4, 8, 4, rfl, rfl, by decide, by decide, htape, hrecpre, hinp,
+      Or.inr (Or.inr (by decide)), hbytes⟩
+  obtain ⟨-, db, tb, do', to', n, v, m', hargs, -, hhalts, -, -, hv, -, hin, -, hdec,
+    -, -, -⟩ :=
+    json_parse_c_total_correct 2 nullBytes
+      [.ptr 1 4, .int (4 : Int), .ptr 1 8, .int (2 : Int)]
+      (boundaryWitnessMem nullBytes) hcall
+  cases hargs
+  refine ⟨m', ?_, ?_, ?_⟩
+  · simpa [hv, refStatus_null_two, Abi.statusCode] using hhalts
+  · intro i hi
+    exact (hin i hi).trans (hbytes i hi)
+  · simpa [cEntryObservation, refStatus_null_two] using hdec
+
+/-- On the accepting `null` input the public decoder returns the entry
+observation. -/
+theorem json_parse_c_null_decodes :
+    ∃ m', HaltsTo (initState sourceJsonParse
+        [.ptr 1 0, .int (4 : Int), .ptr 2 0, .int (3 : Int)]
+        (fullWitnessMem nullBytes 3)) (.ret (.int 0) m') ∧
+      decodePublicResult m' 2 0 = some (cEntryObservation nullBytes 3) := by
+  obtain ⟨-, db, tb, do', to', n, v, m', hargs, -, hhalts, -, -, hv, -, -, -, hdec,
+    -, -, -⟩ :=
+    json_parse_c_total_correct 3 nullBytes
+      [.ptr 1 0, .int (4 : Int), .ptr 2 0, .int (3 : Int)]
+      (fullWitnessMem nullBytes 3)
+      (fullWitnessSourceCall nullBytes 3 (by decide) (by decide) (by decide))
+  cases hargs
+  refine ⟨m', ?_, ?_⟩
+  · simpa [hv, nullBytes, refStatus_null_four, Abi.statusCode] using hhalts
+  · simpa using hdec
 
 #print axioms heapRecordWords
 #print axioms decodeHeapWords

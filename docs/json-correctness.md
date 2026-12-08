@@ -104,11 +104,36 @@ record contents are all part of that claim.
   reference acceptance against walk acceptance and record agreement at the
   default limits. `nativeParserCorrect_of_sound` (`NativeEntry.lean:1578`) then
   takes `NativeRunRefines Limits.default` as its only premise.
+- `Sealean.Json.json_parse_c_total_correct` is the source-semantics entry
+  theorem, in `Sealean/Json/CBoundary.lean`. For every call admitted by
+  `sourceAdmittedCall` — the four-argument shape, `2 ≤ cap`, the 8-byte-aligned
+  tape, and full input/tape disjointness including both header words — the
+  reified shipped `json_parse` body `sourceJsonParse` starting from
+  `initState sourceJsonParse args m` terminates, every other halting return is
+  the same value and heap, no run faults, the returned word is the `refStatus`
+  status code, the run writes only the framed tape region of length
+  `16 + 8 * refLexCount bs cap` while leaving the input bytes and every other
+  block's cells unchanged, and the final heap decodes through
+  `decodePublicResult` to `cEntryObservation bs cap`. The `cReference` policy is
+  stated on the `ok` and on the refusal branch. Its reachable-step evidence is
+  `sourceReachableSteps`, the eight-link bundle of kernel-to-source facts
+  (`json_lex`, `json_machine`, `scan_token`, `scan_string`, `literal`,
+  `rfc_number`, `scan_number`, and `grammar_step` on its table domain
+  `st < 10 ∧ tag < 11`); `sourceSummarySteps` records the entry's own two steps.
+  The statement is about the C source semantics, not about a compiled binary.
 
 ## What is not proved
 
 - The benchmarked C program's own execution is not connected to that model at
-  this revision.
+  this revision. What the theorem at the call boundary covers is the C source
+  semantics: `Sealean.Json.json_parse_c_total_correct` starts from the reified
+  `json_parse` body, not from a compiled artifact. The front end is trusted to
+  elaborate the C text into that term: `Sealean/C/Frontend.lean` reads
+  `c/json_parser.c` and `c/json_parser.h`, and the kernel checks only the
+  equality of the emitted term with the proved model. Those are the assumptions
+  recorded in `Sealean/C/SourceSemantics.lean`; the digest and canonical-line
+  binding of `docs/c-json-parser.md` section 8 is the textual half of that
+  trust.
 - The call boundary is `Sealean/Json/CBoundary.lean`:
   `jsonParse_entry_correct_cReference` is the unconditional form at
   `cReference`, and `jsonParse_entry_correct` remains the general-premise form
