@@ -397,12 +397,18 @@ run_gate() {
         ;;
     esac
   done
+  for m in String Literal Digit GrammarTable Lex; do
+    if ! "$LAKE_BIN" env lean "./Sealean/C/$m.lean" >/dev/null 2>&1; then
+      echo "gate: re-elaborating Sealean/C/$m.lean failed" >&2
+      return 1
+    fi
+  done
   if [ "$ok" -ne 0 ]; then
     echo "source gate FAILED" >&2
     return 1
   fi
   echo "source gate OK (C revision $SOURCE_SHA256)"
-  echo "  re-elaborated ./Sealean/C/SourceSemantics.lean"
+  echo "  re-elaborated ./Sealean/C/SourceSemantics.lean and the source-body modules"
   echo "  ${#EXPECTED_THEOREMS[@]} axiom reports within {propext, Classical.choice, Quot.sound}"
   return 0
 }
