@@ -333,23 +333,24 @@ inductive SStep : SState → SOutcome → Prop where
       SStep ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ (.fault f)
   /-- A heap assignment converts the right-hand side to the element type and
   stores through the lvalue. -/
-  | assignHeap {env : Env} {m : Mem} {p : Program} {retTy : STy} {lv : SLValue}
+  | assignHeap {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {a : SExpr} {i : SExpr} {t : STy}
       {e : SExpr} {v : Val} {m' : Mem} {k : SCont} {o : SOutcome}
       (he : evalExpr env m e = .ok v)
-      (hs : storeLValue env m lv e.ty v = .ok m')
+      (hs : storeLValue env m (.index a i t) e.ty v = .ok m')
       (h : SResume env m' p retTy k o) :
-      SStep ⟨env, m, p, retTy, .assign lv e, k⟩ o
+      SStep ⟨env, m, p, retTy, .assign (.index a i t) e, k⟩ o
   /-- A heap assignment's expression faulted. -/
   | assignHeapEvalFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
-      {lv : SLValue} {e : SExpr} {f : Fault} {k : SCont}
+      {a : SExpr} {i : SExpr} {t : STy} {e : SExpr} {f : Fault} {k : SCont}
       (he : evalExpr env m e = .error f) :
-      SStep ⟨env, m, p, retTy, .assign lv e, k⟩ (.fault f)
+      SStep ⟨env, m, p, retTy, .assign (.index a i t) e, k⟩ (.fault f)
   /-- A heap assignment's conversion or store faulted. -/
   | assignHeapStoreFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
-      {lv : SLValue} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      {a : SExpr} {i : SExpr} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
       (he : evalExpr env m e = .ok v)
-      (hs : storeLValue env m lv e.ty v = .error f) :
-      SStep ⟨env, m, p, retTy, .assign lv e, k⟩ (.fault f)
+      (hs : storeLValue env m (.index a i t) e.ty v = .error f) :
+      SStep ⟨env, m, p, retTy, .assign (.index a i t) e, k⟩ (.fault f)
   /-- `if` with a true condition enters the then-branch. -/
   | iteTrue {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
       {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok true) :

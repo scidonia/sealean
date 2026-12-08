@@ -135,23 +135,40 @@ publishes the reproducible record.
     {
       "id": "S4",
       "title": "Compose the eight source helper transitions",
-      "outcome": "For each of the eight reachable sites a finite source run from the precondition is derived, with matching return and related memory, replacing the summary step; the caller resumes at the matching continuation.",
+      "outcome": "The generic call-site composition, source summary relation, the four deferred metatheorems/step-run infrastructure and witness-level finite helper runs are proved; the universal eight runs are the named residual SourceHelperRuns, discharged by S4b.",
       "dependsOn": ["S2", "S3"],
       "ownedPaths": ["Sealean/C/Source/Compose.lean"],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "source runs for all eight helper sites",
-        "matching returns, nested calls and caller resumption",
-        "termination and absence of undefined/stuck/divergent admitted runs"
+        "generic call-site composition consuming a body run",
+        "source summary relation and entry CReturns relation",
+        "witness-level finite runs for the eight targets and the three non-null site transitions",
+        "conditional sourceEntry_halts_of_helper_runs with the named SourceHelperRuns interface"
       ],
-      "commit": "c: compose the eight source helper transitions"
+      "commit": "c: compose the source helper transitions"
+    },
+    {
+      "id": "S4b",
+      "title": "Universal source helper runs",
+      "outcome": "SourceHelperRuns is proved universally for the eight reachable helper targets, discharging S4's conditional bridge: every admitted helper call has a finite defined source run returning to its caller with the related state.",
+      "dependsOn": ["S4"],
+      "ownedPaths": ["Sealean/C/Source/HelperRuns.lean"],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "universal finite source runs for the eight helper targets",
+        "return/resume, termination and absence of undefined/stuck/divergent runs",
+        "discharge of the SourceHelperRuns interface",
+        "remote build, axiom and source gates on the final bytes"
+      ],
+      "commit": "c: prove the universal source helper runs"
     },
     {
       "id": "S5",
       "title": "Transport the public ABI theorem",
       "outcome": "The concrete source entry satisfies shipped_json_parse_c_correct: universal terminated defined returns, frame, returned count and decoded tape, and cReference success/refusal agreement for every admitted call.",
-      "dependsOn": ["S4"],
+      "dependsOn": ["S4", "S4b"],
       "ownedPaths": [
         "Sealean/C/Source/Public.lean",
         "Sealean/Json/CBoundary.lean",
