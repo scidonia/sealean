@@ -539,8 +539,10 @@ The trusted items beyond the theorem are:
   emitted term construction are trusted. The kernel checks the emitted `Program`
   term, and the reader refuses rather than guessing: a missing include guard,
   `<stdint.h>` or `json_parser.h`, a header/definition disagreement, an
-  unadmitted construct, a macro use in a body, and a declaration inside a
-  nested block are elaboration errors. The annotations are checked, not
+  unadmitted construct, and a declaration inside a nested block are elaboration
+  errors. The header's `#define` names are recorded as strings
+  (`shippedMacros`) and never expanded, so a macro name in a body is read as an
+  ordinary identifier. The annotations are checked, not
   trusted: `checkProgram`'s verdict on the emitted term is a kernel fact
   (`ProgramTyping shippedProgram`), so an annotation the judgment rejects fails
   the module. The reader's own controls run at elaboration: a comment-only edit
@@ -627,9 +629,12 @@ The reader's preprocessing options are fixed, and it refuses anything else.
 header's `#ifndef`/`#define`/`#endif` guard is honoured and `#endif` is
 required; `#include <stdint.h>` is required and modelled as the LP64
 exact-width typedefs (`uint8_t` is `Ty.u8`, `uint64_t` is `Ty.u64`); comments
-are stripped; `#define` lines are recorded as text (`shippedMacros`) and a macro
-use inside an admitted body is an error; no other preprocessor directive is
-admitted; and no compiler flag or compiled artifact is involved. The entry
+are stripped; the header's `#define` names are recorded as strings in
+`shippedMacros`, and their bodies are not expanded or otherwise interpreted; a
+`#define` in the translation unit is rejected; no other preprocessor directive
+is admitted; macros are never expanded, so a macro name in a body would be an
+ordinary identifier and fail typing unless it named a local, and no shipped body
+uses one; and no compiler flag or compiled artifact is involved. The entry
 symbol is `json_parse`, and its prototype in the header must agree with the
 definition in the translation unit on the return type and the four parameter
 types.

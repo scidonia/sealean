@@ -17,9 +17,10 @@ annotations the reader chose must satisfy the judgment. The census
 (`shippedProgram_census`) is a set of `Bool` predicates over the emitted term
 that `decide` proves, so a load-bearing line changing shape fails the build.
 The reader itself refuses rather than guesses: an unadmitted construct, a
-missing include guard or `<stdint.h>`, a missing `json_parser.h` include, a
-header/definition disagreement, and a macro use in a body are elaboration
-errors.
+missing include guard or `<stdint.h>`, a missing `json_parser.h` include and a
+header/definition disagreement are elaboration errors. Header macros are
+recorded by name and never expanded, so a macro name in a body is read as an
+ordinary identifier.
 
 What remains trusted for production is tokenising, parsing and term
 construction; their binding to the pinned bytes is the digest-and-line pin in
