@@ -26,12 +26,16 @@ kernel-checked contracts: `StoreByte`, `Skip`, `Whitespace`, `Number`,
 ```bash
 lake build          # Lean 4.35.0 via lean-toolchain
 bash tests/checks/axioms.sh
+bash tools/check_parser_source.sh --gate
 ```
 
 `lake build` compiles the semantics, the executable checks in
 `Sealean/Checks.lean`, and the worked contracts. The axiom check re-elaborates
 `Sealean/Checks.lean` and requires every `#print axioms` report to name only
-`propext`, `Classical.choice` and `Quot.sound`.
+`propext`, `Classical.choice` and `Quot.sound`. The source gate pins the sha256
+of `c/json_parser.c` and `c/json_parser.h` and the canonical body lines, then
+re-elaborates `Sealean/C/SourceSemantics.lean` and the source-body modules, so
+the C bytes are read again rather than taken from a cached build.
 
 ## Layout
 
@@ -63,8 +67,17 @@ bash tests/checks/axioms.sh
 | `Sealean/Examples/String.lean` | quoted-string scanner with escapes and strict UTF-8 |
 | `Sealean/Examples/Grammar.lean` | structural grammar state machine and accept/refuse agreement |
 | `Sealean/Examples/FullGrammar.lean` | full value grammar proof module over the structural machine |
+| `Sealean/C/Frontend.lean` | the admitted-C parser, typing and lowering that elaborates the shipped translation unit |
+| `Sealean/C/SourceSemantics.lean` | the build-time elaboration of `c/json_parser.c` and `c/json_parser.h`, the five kernel-checked term equalities, and the assumption record |
+| `Sealean/C/String.lean` | source-body theorem for `scan_string` |
+| `Sealean/C/Literal.lean` | source-body theorem for `literal` |
+| `Sealean/C/Digit.lean` | source-body theorem for the digit scanner |
+| `Sealean/C/GrammarTable.lean` | source-body theorem for `grammar_step` on its table domain |
+| `Sealean/C/Lex.lean` | source-body theorems for `scan_token` and `rfc_number`, and the kernel-to-source links for `scan_token`, `rfc_number`, `scan_number`, `scan_string` and `literal` |
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
+| `tools/check_parser_source.sh` | source and header digests, canonical-line pins, and the re-elaborating source gate |
 | `docs/c-semantics.md` | the normative description of the model |
+| `docs/roadmap-c-semantics.md` | the C-semantics roadmap: landed work and open items |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
 | `docs/json-proof.md` | the final JSON producer proof report: theorem, axioms, artifact identity and trust boundary |
 | `docs/c-json-parser.md` | the final C JSON parser report: theorem, axioms, source identity and trust boundary |
@@ -74,7 +87,7 @@ bash tests/checks/axioms.sh
 | `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
 | `Sealean/Json/Abi.lean` | tape header, status, refusal and record decode with the 16 + 8*count extent |
 | `Sealean/Json/CReference.lean` | the entry observation and producer, the five-field reference premise, and the canonical reference that discharges it |
-| `Sealean/Json/CBoundary.lean` | `jsonParse_entry_correct_cReference`, the unconditional call-boundary theorem: termination, fault freedom, decoded tape and reference agreement |
+| `Sealean/Json/CBoundary.lean` | `json_parse_c_total_correct`, the source-level entry theorem, and `jsonParse_entry_correct_cReference`, the unconditional call-boundary theorem |
 | `Sealean/Json/Walk.lean` | model-side tape walk: canonical tokenizer, C2 observation, ABI record agreement, emission `Func` |
 | `Sealean/Json/Correct.lean` | conditional producer agreement over a named reference premise |
 | `Sealean/Json/Main.lean` | conditional `SpecCorrect` theorems for the model producer |
@@ -107,8 +120,8 @@ and returns the reference status, with the reference token list on `ok`. Its
 reference is the tokenizer in `Sealean/Json/Walk.lean` and the machine in
 `Sealean/Examples/Grammar.lean`, not Lean-LLVM's parser; its limits are an input
 bound `bs.length < 2 ^ 30`, the representability bound the record word's 30-bit
-token offsets impose, and an eight-level nesting stack, with a record budget of
-`cap - 2` from the caller's `cap`. `Sealean.Json.jsonParse_entry_correct_cReference`
+token offsets impose, an eight-level nesting stack, a caller capacity `2 ≤ cap`
+with `cap < 2 ^ 64`, and a record budget of `cap - 2` from the caller's `cap`. `Sealean.Json.jsonParse_entry_correct_cReference`
 in `Sealean/Json/CBoundary.lean` is the unconditional call-boundary theorem: it
 starts from that entry's actual arguments and initial heap, proves termination,
 terminal uniqueness and fault freedom, identifies the returned status word with
@@ -116,6 +129,30 @@ the reference status and the decoded final heap with the entry's observation,
 and states the reference's `ok`, `invalid`, capacity and depth policy under the
 shipped `json_parse` name, discharging the five-field `CReferencePremise` at the
 constructed canonical `cReference`.
+
+`Sealean.Json.json_parse_c_total_correct` is the source-level entry theorem. It
+starts from the reified shipped `json_parse` body `sourceJsonParse` and the
+admission `sourceAdmittedCall` — the four-argument shape, `2 ≤ cap` with
+`cap < 2 ^ 64`, an 8-byte-aligned tape whose whole region
+`[tape, tape + 8*cap)`, both header words included, is disjoint from the input —
+and gives termination, terminal uniqueness, fault freedom, the returned status
+word, the written-region frame with per-byte input and unrelated-cell
+preservation, the public decode `decodePublicResult` to `cEntryObservation bs
+cap`, and the `cReference` policy on the `ok` and refusal branches.
+`sourceSummarySteps` records the entry's two replaced summary steps (`json_lex`
+and, on `ok`, `json_machine`); `sourceReachableSteps` bundles all eight
+kernel-to-source links.
+
+The C text reaches that theorem through a checked front end:
+`Sealean/C/SourceSemantics.lean` elaborates the exact `c/json_parser.c` and
+`c/json_parser.h` bytes at build time and the kernel checks that each emitted
+definition is definitionally equal to its proved model, at the LP64 target —
+`int` 32 bits, `long` and pointers 64, bytes little-endian. The front end is
+trusted and no elaboration-preservation theorem is claimed, so this is a
+checked term equality, not a refinement proof; `tools/check_parser_source.sh`
+pins both digests and the canonical body lines. Stock compilation of the C
+remains a separate trust assumption.
+
 `Sealean.Json.jsonParse_entry_correct` remains the general-premise form taking
 `(P : CReferencePremise cap r)`; `docs/c-json-parser.md` states the theorem and
 its trust boundary. `ParserSlice.lean` and

@@ -281,6 +281,10 @@ this report claims no compiler, lowering or machine correspondence: Sealean
 models C semantics, it does not lower to LLVM, and the artifact record is an
 identity record rather than a refinement proof.
 
+For the shipped scalar `json_parse` entry the ABI contract is proved at the
+source-semantics boundary (`docs/c-json-parser.md`); the open rows above concern
+the benchmarked producer `tape_flat.c`, which that theorem does not cover.
+
 ## 6. Reproduction
 
 Build and axiom evidence:

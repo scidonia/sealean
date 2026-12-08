@@ -41,6 +41,13 @@ scope; item 7 records what a future scope decision would need to add.
   colon state machine is total correct and agrees with the structural relation.
 - **C2 — full value grammar.** `Examples/FullGrammar.lean`: the full value
   relation, measures, limit precedence and refusal offsets are proved over C1.
+- **S5 — checked C front end.** `Sealean/C/Frontend.lean` and
+  `Sealean/C/SourceSemantics.lean`: the shipped `c/json_parser.c` and
+  `c/json_parser.h` are elaborated at build time and the kernel checks the five
+  emitted definitions against their proved models;
+  `tools/check_parser_source.sh` pins both digests, the canonical body lines and
+  the source gate. The front end is trusted, so this is a term equality, not an
+  elaboration-preservation proof.
 
 ## Next
 
@@ -60,11 +67,11 @@ scope; item 7 records what a future scope decision would need to add.
   indexing over the computed element type, and the corresponding points-to
   assertions. The abstract memory already supports the byte ranges; the missing
   part is the layout term and its typing.
-- **S5 — C front end.** Parse and elaborate the admitted C surface into the
-  core term, carrying source spans, and attach adjacent Lean contract
-  declarations to the function they name. A fixture comparison against a C
-  compiler is admissible only for inputs whose modelled execution is defined,
-  and is a compatibility check of the admitted surface, not a compiler proof.
+- **S5 — general C front end.** Source spans, adjacent Lean contract attachment
+  for arbitrary admitted C, and a front end beyond the shipped translation
+  unit. A fixture comparison against a C compiler is admissible only for
+  inputs whose modelled execution is defined, and is a compatibility check of
+  the admitted surface, not a compiler proof.
 - **S6 — frame and access confinement.** A postcondition that states exactly
   the written footprint, plus a trace or effect projection proving no
   out-of-footprint read or write. The `agreesOutside` predicate is the starting
@@ -76,7 +83,10 @@ scope; item 7 records what a future scope decision would need to add.
 
 ## Known limits of the current state
 
-- Contracts are stated over core `Func` values, not C text (S5).
+- Contracts are stated over core `Func` values. The shipped JSON parser's C
+  text is connected to its `Func` value by a checked front end
+  (`Sealean/C/SourceSemantics.lean`) over the pinned bytes; that front end is
+  trusted and no general C elaboration is claimed (S5).
 - Calls are first order over `Func` terms, with no global environment and no
   recursion; struct fields and array elements are lvalues. There are no floats,
   `switch`/`goto`, or integer/pointer casts.

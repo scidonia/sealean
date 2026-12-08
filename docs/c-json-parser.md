@@ -4,10 +4,13 @@ This page is the final report for the shipped C JSON parser entry. It names the
 theorem that is proved, the axioms the proof may use, the data model and the
 entry limits, the source and artifact identity, the evidence behind each
 roadmap item, and the trust boundary. It is a status record: the theorem is a
-kernel-checked statement about a Lean model of the shipped `json_parse` entry as
-changed by work item C6 at revision `2618efd02217875a95428a7773fdb9137c148365`
-(base `b07fb5c064cf531adf17935e0705e8529d98f84c`), and it is not a statement
-about a compiled program.
+kernel-checked statement about a Lean model of the shipped `json_parse` entry —
+the call-boundary theorem at revision
+`2618efd02217875a95428a7773fdb9137c148365` (base
+`b07fb5c064cf531adf17935e0705e8529d98f84c`), and the source-level entry
+theorem at the source and header digests of section 8, where the reified body
+is the one the checked front end emits from those exact bytes. It is not a
+statement about a compiled program.
 
 **Verdict.** The model-side result is complete at the call boundary.
 `Sealean.Json.jsonParse_entry_correct_cReference` is the unconditional
@@ -293,8 +296,9 @@ observation agreement is `refStatus_refObservation_general`
 
 ## 3. The data model
 
-This is the Lean model's data model; no compiler, ABI layout or machine
-representation is claimed.
+This is the Lean model's data model; no compiled representation is claimed. The
+front end elaborates at an LP64 target, and that target is an assumption record
+rather than a machine claim.
 
 - A pointer is a `(block, offset)` pair (`Val.ptr`); a block is an abstract
   identity, not a physical address.
@@ -317,6 +321,12 @@ representation is claimed.
   `Abi.decodeTokens` (`Sealean/Json/Abi.lean:118`), and assembles the header's
   `observation`. The older `decodeHeapWords` remains only for revision-1 model
   theorems.
+- The front end's target model is LP64: `int` 32 bits, `long` 64, pointers 64,
+  `char` 8, with `uint8_t` modelled as `Ty.u8` (1 byte, alignment 1) and
+  `uint64_t` as `Ty.u64` (8 bytes, alignment 8); integers are little-endian
+  bytes. This is the elaboration's assumption record, checked as `TargetFacts`
+  by `target_facts` (`Sealean/C/SourceSemantics.lean`), not a claim about a
+  machine.
 
 ## 4. Entry limits
 
@@ -327,9 +337,10 @@ representation is claimed.
   eight-byte guard are gone from `c/json_parser.c` and `c/json_parser.h`.
 - Nesting depth: 8 (`JSON_MAX_DEPTH`, `c/json_parser.h:6`), enforced by the
   machine's nine-level stack bound.
-- Capacity minimum: `2 ≤ cap`, the two header words; `sourceAdmittedCall` and
-  `jsonFullPre` state it, and a smaller capacity is outside the admitted
-  contract even though the header stores are in bounds by `jsonTapePre`.
+- Capacity minimum and bound: `2 ≤ cap` with `cap < 2 ^ 64`, and the tape is
+  8-byte aligned. `sourceAdmittedCall` and `jsonFullPre` state both bounds, and
+  a smaller capacity is outside the admitted contract even though the header
+  stores are in bounds by `jsonTapePre`.
 - Record budget: `fullRefMaxTokens cap = if 2 ≤ cap then cap - 2 else 0`
   (`Sealean/Examples/ParserFull.lean:32`), because `cap` counts the two header
   words and the records.
@@ -444,10 +455,25 @@ The trusted items beyond the theorem are:
 
 - The Lean kernel and the pinned toolchain, Lean 4.35.0 (`lean-toolchain`).
 - The three axioms of section 5.
-- The digest-and-canonical-line binding from `c/json_parser.c` to the modelled
-  body text. This is a text binding, not a refinement proof: `jsonFullFunc` is a
-  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:271`) fixes
-  only its name.
+- The digest-and-canonical-line binding from `c/json_parser.c` and
+  `c/json_parser.h` to the modelled body. The digest and line pins are the
+  textual half; the checked half is the elaboration certificate, which makes
+  `sourceJsonParse` definitionally equal to `jsonFullFunc` at the pinned bytes.
+  This is a term equality, not a refinement proof: `jsonFullFunc` is a `Func`
+  term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:271`) fixes only
+  its name.
+- The C front end (`Sealean/C/Frontend.lean`): the lexer, header expansion,
+  parser, typing and lowering are trusted, and the kernel checks only that each
+  emitted definition is definitionally equal to its proved model. There is no
+  elaboration-preservation theorem; `--negative` and the digest pins exercise
+  that trust (`Sealean/C/SourceSemantics.lean`, assumptions 1-10).
+- The absence of a runtime library: the translation unit includes only
+  `json_parser.h` and calls no allocator, `memcpy`, locale or I/O function, so
+  none enters the statement.
+- Stock compilation of the C: no claim is made that a compiler compiles
+  `c/json_parser.c` to the behaviour of the model, and no compiled binary is
+  produced or related to the theorem. That correspondence is unproved and is
+  not an axiom of the proof.
 - The caller preconditions `jsonFullPre` states
   (`Sealean/Examples/ParserFull.lean:8458`): the argument shape, `2 ≤ cap`,
   `cap < 2^64`, the tape's writability and record permissions, the input's
@@ -472,8 +498,8 @@ the caller. The unconditional entry theorem
 
 ## 8. Source and artifact identity
 
-Source at work item A (ABI revision 2, 2026-12-07), on base
-`bf2bcfe8a691b4332a1907029f154aca06bc5aea`.
+Source at ABI revision 2, unchanged since work item A through revision
+`c0c0ce5` (2026-12-07).
 
 | File | sha256 |
 | --- | --- |
@@ -524,6 +550,19 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh --gate` (green on this tip) | delivered |
 | E | Public source entry: the reified shipped `json_parse` at `sourceAdmittedCall`, with termination, terminal uniqueness, fault freedom, the status word, the frame with input and unrelated-cell preservation, the `decodePublicResult` observation, the replaced summary steps and the `cReference` policy | `json_parse_c_total_correct`, `sourceSummarySteps`, `sourceSummarySteps_holds`, `sourceReachableSteps`, `json_parse_c_invalid`, `json_parse_c_capacity`, `json_parse_c_depth`, `json_parse_c_boundary_offset`, `json_parse_c_null_decodes` (`Sealean/Json/CBoundary.lean`); `bash tools/check_parser_source.sh --gate` (green on this tip); `bash tests/checks/axioms.sh` | proved at the source-semantics boundary; no compiled correspondence claimed |
 
+### Regressions
+
+| Case | Witness | Anchor |
+| --- | --- | --- |
+| success, count word | `json_parse_c_null_decodes`, `decodePublicResult_null_run` | `Sealean/Json/CBoundary.lean:1503`, `:1048` |
+| invalid input | `json_parse_c_invalid` | `Sealean/Json/CBoundary.lean:1394` |
+| out of capacity | `json_parse_c_capacity` | `Sealean/Json/CBoundary.lean:1412` |
+| depth exceeded | `json_parse_c_depth` | `Sealean/Json/CBoundary.lean:1430` |
+| boundary offset | `json_parse_c_boundary_offset` | `Sealean/Json/CBoundary.lean:1455` |
+| input/tape overlap | `oldDisjoint_admits_overlap`, `fullDisjoint_header_safe`, `sourceAdmittedCall_cap_two` | `Sealean/Json/CBoundary.lean:1001`, `:903`, `:897` |
+| revision-1 status store | `oldStatusStore_regression` | `Sealean/Json/CBoundary.lean:1039` |
+| word-1 count decode | `publicCount_eq_tokens_length`, `decodePublicResult_public` | `Sealean/Json/CBoundary.lean:325`, `:452` |
+
 ## 10. The carried macro mismatch
 
 `c/json_parser.h:7` defines `JSON_MAX_TOKENS ((uint64_t)8)`. The proved entry
@@ -543,6 +582,7 @@ Build and gate commands, from the repository root:
 lake build
 bash tests/checks/axioms.sh
 bash tools/check_parser_source.sh --gate
+bash tools/check_parser_source.sh --negative
 ```
 
 `lake build` elaborates both modules; `tests/checks/axioms.sh` re-elaborates
@@ -552,15 +592,20 @@ binding of section 8 and then re-elaborates `Sealean/C/SourceSemantics.lean` and
 the source-body modules (`String`, `Literal`, `Digit`, `GrammarTable`, `Lex`),
 so the C bytes are read again rather than taken from a cached elaboration.
 
-On the final bytes of this tip the three commands were observed green, run from
-the repository root: `lake build` exited 0 with `Build completed successfully
-(49 jobs).`; `bash tests/checks/axioms.sh` exited 0 over 372 axiom report lines,
-every reported axiom was in `{propext, Classical.choice, Quot.sound}`, and no
+The four commands were observed green at revision `c0c0ce5`, whose C, header
+and Lean sources this change does not modify, run from the repository root:
+`lake build` exited 0 with `Build completed successfully (49 jobs).`;
+`bash tests/checks/axioms.sh` exited 0 over 372 axiom report lines, every
+reported axiom set was within `{propext, Classical.choice, Quot.sound}`, and no
 report named `sorryAx`; `bash tools/check_parser_source.sh --gate` printed
 `source gate OK (C revision
 ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`, having
 re-elaborated `Sealean/C/SourceSemantics.lean` and the source-body modules with
-16 axiom reports within `{propext, Classical.choice, Quot.sound}`.
+16 axiom reports within `{propext, Classical.choice, Quot.sound}`; and
+`bash tools/check_parser_source.sh --negative` exited 0, printing
+`negative gate: control elaborated`,
+`negative gate: store mutation rejected (source gate: json_parse)` and
+`negative gate: branch mutation rejected (source gate: json_machine)`.
 
 ## 12. What is not claimed
 
@@ -571,8 +616,10 @@ re-elaborated `Sealean/C/SourceSemantics.lean` and the source-body modules with
   `decodeNativeOut`. `jsonParse_entry_correct_cReference` is unconditional only
   with respect to the constructed canonical `cReference`, not with respect to
   Lean-LLVM's parser, `decodeNativeOut`, or the compiled C binary.
-- No relation between the C text and the `Func` term stronger than the digest
-  and canonical-line check.
+- No refinement relation between the C text and the `Func` term: the front end
+  is trusted, and the kernel checks only that each emitted definition equals its
+  proved model. The digest and canonical-line pins are the textual half of that
+  trust.
 - No length policy beyond the `n < 2 ^ 30` representability bound, and no
   capacity or depth policy beyond the pinned limits of section 4.
 - No thread, aliasing, or undefined-behavior claim beyond the modelled memory
