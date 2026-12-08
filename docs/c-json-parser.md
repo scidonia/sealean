@@ -19,8 +19,20 @@ capacity and depth policy under the shipped `json_parse` name. It discharges
 the five-field `CReferencePremise` at the constructed canonical `cReference`, so
 it carries no reference premise of its own. `Sealean.Json.jsonParse_entry_correct`
 remains the general-premise form; the five fields are Lean-LLVM equalities only
-for a reference other than `cReference`. **No compiled binary, compiler,
-lowering or machine correspondence is claimed**; the boundary is section 12.
+for a reference other than `cReference`.
+
+`Sealean.Json.json_parse_c_total_correct` is the source-level entry theorem: it
+is stated over the reified shipped `json_parse` body and the source admission
+`sourceAdmittedCall`, and it gives termination, terminal uniqueness, fault
+freedom, the returned status word, the written-region frame with per-byte input
+and unrelated-cell preservation, the public decode, the replaced `json_lex` and
+`json_machine` summary steps, and the reference policy on its `ok` and refusal
+branches. It supersedes the interface type the earlier revision of this page
+announced; the declaration is stated in full in the ABI revision 2 section
+below.
+
+**No compiled binary, compiler, lowering or machine correspondence is
+claimed**; the boundary is section 12.
 
 ## ABI revision 2 and the final source-level type
 
@@ -58,39 +70,79 @@ The entry fixes the count-bearing ABI and the final source-level contract.
   zero second word the public decoder returns zero tokens on the accepting
   `null` input, while the entry observation has one.
 
-The final source-level type is an interface whose realizability is work item E
-and whose source semantics is work item D; it is recorded here rather than
-declared in Lean because `CExec`, `CReturn`, `shippedTranslationUnit`,
-`AllMaximalExecutionsReturn` and `InputAndCallerFramePreserved` do not exist at
-`bf2bcfe`:
+The source-level type is no longer an interface. The declaration exists in
+`Sealean/Json/CBoundary.lean` and is proved; its subject is the reified shipped
+`json_parse` body (`sourceJsonParse`) and its admission is `sourceAdmittedCall`.
+Copied from that file:
 
 ```lean
-theorem json_parse_c_total_correct
-    (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
+theorem json_parse_c_total_correct (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
     (hcall : sourceAdmittedCall cap bs args m) :
-    ∃ (db tb : Block) (do' to' : Offset) (final : CReturn),
-      args = [.ptr db do', .int (bs.length : Int), .ptr tb to', .int (cap : Int)] ∧
-        CExec shippedTranslationUnit "json_parse" args m final ∧
-        AllMaximalExecutionsReturn shippedTranslationUnit "json_parse" args m final ∧
-        InputAndCallerFramePreserved args m final.heap ∧
-        final.value = .int (Abi.statusCode (refStatus bs cap) : Int) ∧
-        decodePublicResult final.heap tb to' = some (cEntryObservation bs cap)
+    sourceJsonParse.name = "json_parse" ∧
+      ∃ (db tb : Block) (do' to' : Offset) (n : Nat) (v : Val) (m' : Mem),
+        args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+          n = bs.length ∧
+          HaltsTo (initState sourceJsonParse args m) (.ret v m') ∧
+          (∀ v' m'', HaltsTo (initState sourceJsonParse args m) (.ret v' m'') →
+            v' = v ∧ m'' = m') ∧
+          (∀ fl, ¬ HaltsTo (initState sourceJsonParse args m) (.fault fl)) ∧
+          v = .int (Abi.statusCode (refStatus bs cap) : Int) ∧
+          jsonFrame m m' tb to' (16 + 8 * refLexCount bs cap) ∧
+          (∀ i, i < bs.length → m'.cell? db (do' + i) = m.cell? db (do' + i)) ∧
+          (∀ (b : Block) (o : Offset), b ≠ tb → m'.cell? b o = m.cell? b o) ∧
+          decodePublicResult m' tb to' = some (cEntryObservation bs cap) ∧
+          sourceSummarySteps cap bs args m ∧
+          (refStatus bs cap = .ok →
+            (cEntryObservation bs cap).status = .ok ∧
+              (cEntryObservation bs cap).tokens = refLex bs ∧
+              ∃ w : JValue, walkValidDocument bs w ∧
+                withinLimits ⟨2 ^ 30 - 1, 8, fullRefMaxTokens cap⟩ bs w) ∧
+          (refStatus bs cap ≠ .ok →
+            (cEntryObservation bs cap).status = refStatus bs cap ∧
+              (cEntryObservation bs cap).refusal = some ⟨0, 0, 0, 0⟩)
 ```
 
-`DecodePublicResult` reads only observable outputs; `final.value` and
-`final.heap` are placeholder field names until D pins `CReturn`.
+The placeholder vocabulary of the earlier interface maps onto this flat
+statement as follows. `CExec` is the `HaltsTo (initState sourceJsonParse args m)
+(.ret v m')` conjunct. `AllMaximalExecutionsReturn` is the terminal-uniqueness
+conjunct together with the fault-freedom conjunct: every other halting return
+from the same initial state returns `v` and `m'`, and no run from it faults.
+`InputAndCallerFramePreserved` is the `jsonFrame` conjunct plus the per-byte
+input-preservation conjunct and the unrelated-cell conjunct.
+`final.value` is `v` and `final.heap` is `m'`; `DecodePublicResult` is
+`decodePublicResult`. No `CReturn`, `CExec`, `shippedTranslationUnit`,
+`AllMaximalExecutionsReturn` or `InputAndCallerFramePreserved` declaration
+exists.
 
-**Source-pin status.** `tools/check_parser_source.sh` is D-owned and remains
-stale: it pins the old source digest
-`8312010c67d0d3e34a49ea29346ab4b90b7e362ff111235df708b70dc5325ba9`, the old
-header digest `af3aeb50795f76b856b47731789382caadbcf545cfd5ec2e2f4968a696d55992`,
-and the old canonical line `"  tape[0] = s; tape[1] = 0;"`. The new digests and
-the exact replacement lines are in section 8. The Lean source pins in
-`Sealean/Examples/ParserFull.lean` were updated in the same change.
+`sourceSummarySteps` is the definition that records the entry's two replaced
+summary steps: the `json_lex` call and, when the lexer's status is `ok`, the
+`json_machine` call, each as a kernel execution together with the matching
+source-level `HaltsTo` fact. It is a conjunct of the theorem above, and
+`sourceSummarySteps_holds` concludes it at every admitted call.
+`sourceReachableSteps` is the composition of all eight reachable
+kernel-to-source links: the two summary sites plus `scan_token`,
+`scan_string`, `literal`, `rfc_number`, `scan_number`, and `grammar_step` on
+its table domain `st < 10 ∧ tag < 11`. The inner links are the source-body
+modules' theorems, `Sealean.C.Lex.scanTokenKernel_exec_source` and its
+neighbours in `Sealean/C/Lex.lean`, and
+`Sealean.C.GrammarTable.grammarStep_kernel_exec`; the two summary links are
+stated in `Sealean/Json/CBoundary.lean`. The bundle is the conjunction of those
+eight proved statements, so a weakened link fails to elaborate there. Nothing
+in it claims a compiled correspondence.
+
+**Source-pin status.** `tools/check_parser_source.sh` pins the source digest
+`ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` and the
+header digest `75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4`,
+and its `--gate` mode re-elaborates `Sealean/C/SourceSemantics.lean` and the
+source-body modules; on this tip it printed `source gate OK (C revision
+ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)` with 16
+axiom reports within `{propext, Classical.choice, Quot.sound}`. Section 8 has
+the digests and the store lines; section 11 has the commands. The Lean source
+pins in `Sealean/Examples/ParserFull.lean` were updated in the same change.
 
 ## 1. The theorem
 
-The declaration is `Sealean/Json/CBoundary.lean:593`, reproduced here unchanged:
+The declaration is `Sealean/Json/CBoundary.lean:596`, reproduced here unchanged:
 
 ```lean
 theorem jsonParse_entry_correct (cap : Nat) (r : Reference)
@@ -139,7 +191,7 @@ admits the call. The conclusion reads as follows.
   reference's `errorOf e`.
 
 The entry-only precursor `Sealean.Json.jsonParse_entry`
-(`Sealean/Json/CBoundary.lean:505`) carries the same run facts, the returned
+(`Sealean/Json/CBoundary.lean:508`) carries the same run facts, the returned
 status word and the decoded-heap equality, together with the written-region
 frame; it has no reference premise or reference match. This form adds the
 reference agreement through `P`. These two theorems keep the revision-1
@@ -197,8 +249,8 @@ In construction order, with module anchors:
   (`Sealean/Examples/ParserFull.lean:9814`), `Examples.jsonFull_faultFree`
   (`:10136`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
   `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8625`),
-  `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:286`) and
-  `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:130`).
+  `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:289`) and
+  `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:133`).
 - `jsonFull_totalCorrect` rests on the lexer and machine total-correctness
   theorems and on the reference policy `machineStatus`/`lexCode`/`refStatus`
   (`Sealean/Examples/ParserFull.lean:63`, `:78`, `:82`), `refLex` (`:49`) and
@@ -207,6 +259,12 @@ In construction order, with module anchors:
   structural machine `Examples.drive` (`Sealean/Examples/Grammar.lean:127`), the
   observation `Examples.observe` (`Sealean/Examples/FullGrammar.lean:317`),
   and the policy above.
+- `json_parse_c_total_correct` is the source-level entry:
+  `jsonParse_entry_correct_cReference` supplies the run facts and the reference
+  policy for it, `jsonFull_totalCorrect` the frame, the
+  `publicWords`/`decodePublicResult_public` block the count-word decode,
+  `sourceSummarySteps_holds` the two summary sites, and `sourceReachableSteps`
+  the transitive dependency on all eight kernel-to-source links.
 
 On the reference side, the canonical form is `cReference_specCorrect`
 (`Sealean/Json/CReference.lean:384`), obtained through `cReference_premise`
@@ -333,6 +391,17 @@ status-store regression `Json.oldStatusStore_regression`, the entry contract
 `Json.fullWitnessCall`, `Json.jsonParse_entry_policy_run`,
 `Json.jsonParse_entry_invalid`, `Json.jsonParse_entry_capacity`,
 `Json.jsonParse_entry_depth` and `Json.jsonParse_entry_longNumber`. The
+source-entry declarations are reported there too: `Json.statusCode_lt_sixteen`,
+`Json.lexCode_div16`, `Json.jsonLexKernel_exec_source`,
+`Json.jsonMachineKernel_exec_source`, `Json.sourceJsonLex_totalCorrect`,
+`Json.sourceJsonMachine_totalCorrect`, `Json.sourceJsonParse_totalCorrect`,
+`Json.sourceSummarySteps`, `Json.sourceSummarySteps_holds`,
+`Json.jsonFrame_input_preserved`, `Json.jsonFrame_other_cells`,
+`Json.frame_length_le_cap`, `Json.json_parse_c_total_correct`,
+`Json.sourceReachableSteps`, `Json.refStatus_null_two`,
+`Json.boundaryWitnessMem`, and the five witnesses `Json.json_parse_c_invalid`,
+`Json.json_parse_c_capacity`, `Json.json_parse_c_depth`,
+`Json.json_parse_c_boundary_offset` and `Json.json_parse_c_null_decodes`. The
 `ParserFull` report adds the policy facts `Examples.refLex_longNumber`,
 `Examples.refStatus_spaced_two`, `Examples.refStatus_array_capacity`,
 `Examples.refStatus_tooDeep` and `Examples.refStatus_longNumber`. The
@@ -377,7 +446,7 @@ The trusted items beyond the theorem are:
 - The three axioms of section 5.
 - The digest-and-canonical-line binding from `c/json_parser.c` to the modelled
   body text. This is a text binding, not a refinement proof: `jsonFullFunc` is a
-  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:268`) fixes
+  `Func` term, and `jsonFullFunc_name` (`Sealean/Json/CBoundary.lean:271`) fixes
   only its name.
 - The caller preconditions `jsonFullPre` states
   (`Sealean/Examples/ParserFull.lean:8458`): the argument shape, `2 ≤ cap`,
@@ -411,11 +480,10 @@ Source at work item A (ABI revision 2, 2026-12-07), on base
 | `c/json_parser.c` | `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` |
 | `c/json_parser.h` | `75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4` |
 
-`tools/check_parser_source.sh` still pins the revision-1 digests
-(`8312010c…`/`af3aeb50…`) and the line `"  tape[0] = s; tape[1] = 0;"`; D must
-re-pin both digests and replace that line with the two lines below. The entry
-lines are the declaration in the header and the definition in the source; the
-new store lines are:
+`tools/check_parser_source.sh` pins the two digests in the table above and the
+two entry store lines below, and its `--gate` mode re-elaborates the source
+bodies (section 11). The entry lines are the declaration in the header and the
+definition in the source; the store lines are:
 
 ```c
   tape[0] = s;
@@ -445,15 +513,16 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 
 | Item | Claim | Evidence | Status |
 | --- | --- | --- | --- |
-| A | Final theorem type and ABI revision 2: observable success count, full input/tape disjointness including both header words, decoder over the returned prefix | `jsonParse_source_entry`, `decodePublicResult_public`, `decodePublicResult_congr`, `decodePublicResult_none_of_missing_prefix`, `publicCount_eq_tokens_length`, `fullDisjoint_header_safe`, `oldDisjoint_admits_overlap`, `oldStatusStore_regression`, `fullWitnessSourceCall`, `decodePublicResult_null_run` (`Sealean/Json/CBoundary.lean`); `tapeCountWord`/`tapeWords` and the count-store model in `Sealean/Examples/ParserFull.lean`; `c/json_parser.c`, `c/json_parser.h`; `lake build`, `bash tests/checks/axioms.sh` | proved at the model level; the source-level type is recorded and realized by E on D |
+| A | Final theorem type and ABI revision 2: observable success count, full input/tape disjointness including both header words, decoder over the returned prefix | `jsonParse_source_entry`, `decodePublicResult_public`, `decodePublicResult_congr`, `decodePublicResult_none_of_missing_prefix`, `publicCount_eq_tokens_length`, `fullDisjoint_header_safe`, `oldDisjoint_admits_overlap`, `oldStatusStore_regression`, `fullWitnessSourceCall`, `decodePublicResult_null_run` (`Sealean/Json/CBoundary.lean`); `tapeCountWord`/`tapeWords` and the count-store model in `Sealean/Examples/ParserFull.lean`; `c/json_parser.c`, `c/json_parser.h`; `lake build`, `bash tests/checks/axioms.sh` | proved at the model level and at the source-semantics boundary by `json_parse_c_total_correct` |
 | S1 | The relational step is computable, the fuel runner is sound, and runs are deterministic | `Step_stepFun`, `Step_iff_stepFun`, `run_sound`, `run_deterministic`, `HaltsTo_deterministic` (`Sealean/Semantics/Run.lean`) | proved |
-| C1 | The shipped scalar entry's whitespace and null slice, bound to the C text | `jsonParse_totalCorrect`, `jsonParse_verified`, `jsonParse_faultFree`, `jsonParse_null_slice`, `jsonParse_invalid_return`, `jsonParse_limit_return` (`Sealean/Examples/ParserSlice.lean`); `bash tools/check_parser_source.sh` (expected red until D re-pins) | proved |
+| C1 | The shipped scalar entry's whitespace and null slice, bound to the C text | `jsonParse_totalCorrect`, `jsonParse_verified`, `jsonParse_faultFree`, `jsonParse_null_slice`, `jsonParse_invalid_return`, `jsonParse_limit_return` (`Sealean/Examples/ParserSlice.lean`); `bash tools/check_parser_source.sh --gate` (green on this tip) | proved |
 | C2 | The scalar-value arms: string, escape, UTF-8, number and literal | `scalar_null_then`, `scalar_string_then`, `scalar_number_then`, `scalar_literal_then`, `jsonScalars_totalCorrect`, `jsonScalars_verified` (`Sealean/Examples/ParserScalars.lean`) | proved |
 | C3 | The full parser: total correctness, fault freedom, reference status and tape, with witnesses | `jsonFull_totalCorrect`, `jsonFull_verified`, `jsonFull_faultFree`, `jsonFullWitness_null`, `jsonFullWitness_array`, `jsonFullWitness_trailing`, `jsonFullWitness_capacity` (`Sealean/Examples/ParserFull.lean`) | proved |
-| C6 | Arbitrary input length: no length alone returns `inputTooLong` inside `n < 2^30`, long numerals and deep documents are decided by depth 8 and the caller's capacity | `jsonFull_totalCorrect`, `refStatus_refObservation_general`, `refStatus_ne_depthExceeded_of_short`, `refStatus_depthExceeded_no_document`, `jsonFullWitness_array_nine`, `jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep` (`Sealean/Examples/ParserFull.lean`); `bash tools/check_parser_source.sh` (expected red until D re-pins) | proved |
+| C6 | Arbitrary input length: no length alone returns `inputTooLong` inside `n < 2^30`, long numerals and deep documents are decided by depth 8 and the caller's capacity | `jsonFull_totalCorrect`, `refStatus_refObservation_general`, `refStatus_ne_depthExceeded_of_short`, `refStatus_depthExceeded_no_document`, `jsonFullWitness_array_nine`, `jsonFullWitness_longNumber`, `jsonFullWitness_tooDeep` (`Sealean/Examples/ParserFull.lean`); `bash tools/check_parser_source.sh --gate` (green on this tip) | proved |
 | C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement (revision-1 ghost-count form; the revision-2 count form is `jsonParse_source_entry`) | `jsonParse_entry_correct`, `jsonParse_entry`, `jsonParse_entry_correct_cReference`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
 | C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes (revision-1 ghost-count form; revision 2 is `jsonParse_source_entry`) | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
-| C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh` (expected red until D re-pins) | delivered |
+| C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh --gate` (green on this tip) | delivered |
+| E | Public source entry: the reified shipped `json_parse` at `sourceAdmittedCall`, with termination, terminal uniqueness, fault freedom, the status word, the frame with input and unrelated-cell preservation, the `decodePublicResult` observation, the replaced summary steps and the `cReference` policy | `json_parse_c_total_correct`, `sourceSummarySteps`, `sourceSummarySteps_holds`, `sourceReachableSteps`, `json_parse_c_invalid`, `json_parse_c_capacity`, `json_parse_c_depth`, `json_parse_c_boundary_offset`, `json_parse_c_null_decodes` (`Sealean/Json/CBoundary.lean`); `bash tools/check_parser_source.sh --gate` (green on this tip); `bash tests/checks/axioms.sh` | proved at the source-semantics boundary; no compiled correspondence claimed |
 
 ## 10. The carried macro mismatch
 
@@ -473,21 +542,25 @@ Build and gate commands, from the repository root:
 ```bash
 lake build
 bash tests/checks/axioms.sh
+bash tools/check_parser_source.sh --gate
 ```
 
 `lake build` elaborates both modules; `tests/checks/axioms.sh` re-elaborates
-`Sealean/Checks.lean` and applies the axiom policy of section 5.
-`bash tools/check_parser_source.sh` is deliberately not listed as a green gate:
-it still pins the revision-1 digests and old line (section 8), so it exits
-nonzero on this tip until work item D re-pins it.
-`tools/check_parser_source.sh` applies the digest and canonical-line binding of
-section 8.
+`Sealean/Checks.lean` and applies the axiom policy of section 5;
+`tools/check_parser_source.sh --gate` applies the digest and canonical-line
+binding of section 8 and then re-elaborates `Sealean/C/SourceSemantics.lean` and
+the source-body modules (`String`, `Literal`, `Digit`, `GrammarTable`, `Lex`),
+so the C bytes are read again rather than taken from a cached elaboration.
 
-On the item A branch tip the build and axiom gate was recorded green:
-`lake build` completed 42 jobs, `bash tests/checks/axioms.sh` exited 0, every
-reported axiom was in `{propext, Classical.choice, Quot.sound}`, and no report
-named `sorryAx`. The conductor re-runs the same commands on the merged
-revision; the commands above are how to re-run them.
+On the final bytes of this tip the three commands were observed green, run from
+the repository root: `lake build` exited 0 with `Build completed successfully
+(49 jobs).`; `bash tests/checks/axioms.sh` exited 0 over 372 axiom report lines,
+every reported axiom was in `{propext, Classical.choice, Quot.sound}`, and no
+report named `sorryAx`; `bash tools/check_parser_source.sh --gate` printed
+`source gate OK (C revision
+ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`, having
+re-elaborated `Sealean/C/SourceSemantics.lean` and the source-body modules with
+16 axiom reports within `{propext, Classical.choice, Quot.sound}`.
 
 ## 12. What is not claimed
 
