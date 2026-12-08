@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 #define JSON_MAX_DEPTH ((uint64_t)8)
-#define JSON_MAX_TOKENS ((uint64_t)8)
 #define JSON_STATUS_OK ((uint64_t)0)
 #define JSON_STATUS_INVALID ((uint64_t)1)
 #define JSON_STATUS_INPUT_TOO_LONG ((uint64_t)2)
@@ -17,7 +16,9 @@
    including both header words. tape[0] is the status code; on success
    tape[1] is the committed record count, and on refusal tape[1] is the
    refusal offset (zero here). The caller decodes exactly tape[1] records
-   from tape + 2. */
+   from tape + 2. The input is n < 2^30 bytes and nesting is limited to
+   depth 8 (JSON_MAX_DEPTH). The caller owns the tape; the entry writes
+   only its two header words and at most cap - 2 record words. */
 uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap);
 
 #endif

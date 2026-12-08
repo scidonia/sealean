@@ -135,13 +135,14 @@ in it claims a compiled correspondence.
 
 **Source-pin status.** `tools/check_parser_source.sh` pins the source digest
 `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` and the
-header digest `75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4`,
+header digest `00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47`,
 and its `--gate` mode re-elaborates `Sealean/C/SourceSemantics.lean` and the
 source-body modules; on this tip it printed `source gate OK (C revision
 ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)` with 16
 axiom reports within `{propext, Classical.choice, Quot.sound}`. Section 8 has
 the digests and the store lines; section 11 has the commands. The Lean source
-pins in `Sealean/Examples/ParserFull.lean` were updated in the same change.
+pins live in `Sealean/Examples/ParserSlice.lean` (`parserHeaderPins`, shared by
+`ParserFull` and `ParserScalars`) and were updated in the same change.
 
 ## 1. The theorem
 
@@ -335,12 +336,16 @@ rather than a machine claim.
   offset must be below `2 ^ 30` for the ABI decode to be faithful, and the
   entry's precondition states that same bound. `JSON_MAX_INPUT` and its
   eight-byte guard are gone from `c/json_parser.c` and `c/json_parser.h`.
+  `JSON_MAX_TOKENS` is likewise removed; the header's ABI comment states the
+  input bound, the depth limit and the two-word tape minimum.
 - Nesting depth: 8 (`JSON_MAX_DEPTH`, `c/json_parser.h:6`), enforced by the
   machine's nine-level stack bound.
 - Capacity minimum and bound: `2 ≤ cap` with `cap < 2 ^ 64`, and the tape is
   8-byte aligned. `sourceAdmittedCall` and `jsonFullPre` state both bounds, and
   a smaller capacity is outside the admitted contract even though the header
-  stores are in bounds by `jsonTapePre`.
+  stores are in bounds by `jsonTapePre`. The header's ABI comment states that
+  `cap` counts 64-bit tape words with the two-header-word minimum and that the
+  caller owns the tape.
 - Record budget: `fullRefMaxTokens cap = if 2 ≤ cap then cap - 2 else 0`
   (`Sealean/Examples/ParserFull.lean:32`), because `cap` counts the two header
   words and the records.
@@ -499,12 +504,13 @@ the caller. The unconditional entry theorem
 ## 8. Source and artifact identity
 
 Source at ABI revision 2, unchanged since work item A through revision
-`c0c0ce5` (2026-12-07).
+`c0c0ce5` (2026-12-07); the header is the S6 revision that removes the
+token-count macro and documents the ABI facts.
 
 | File | sha256 |
 | --- | --- |
 | `c/json_parser.c` | `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` |
-| `c/json_parser.h` | `75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4` |
+| `c/json_parser.h` | `00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47` |
 
 `tools/check_parser_source.sh` pins the two digests in the table above and the
 two entry store lines below, and its `--gate` mode re-elaborates the source
@@ -519,16 +525,16 @@ definition in the source; the store lines are:
 `bash tools/check_parser_source.sh` pins both digests, checks that the entry
 declaration is present in the header, checks the header's contract lines, checks
 that the entry definition is present in the source, checks that every canonical
-body line is present as an exact whole line, checks the three *absences* the
-guard removal makes load-bearing — the `n > JSON_MAX_INPUT` line, the
-`JSON_MAX_INPUT` macro in both files, and `scan_number`'s
-`return i * (1 - over)`, so a reintroduced guard or overflow sentinel fails the
-check — and checks the three proof targets `machineStatus`, `refStatus` and
-`jsonFull_totalCorrect` by exact declaration line. It establishes a textual
-binding, not semantic equivalence: a source edit that invalidates the binding
-fails the check rather than changing the theorem. The C source is the work
-item A revision (ABI revision 2); the model also includes the C7 entry
-composition in
+body line is present as an exact whole line, checks the four *absences* the
+guard and macro removals make load-bearing — the `n > JSON_MAX_INPUT` line, the
+`JSON_MAX_INPUT` macro in both files, the `JSON_MAX_TOKENS` macro in both
+files, and `scan_number`'s `return i * (1 - over)`, so a reintroduced guard,
+macro or overflow sentinel fails the check — and checks the three proof targets
+`machineStatus`, `refStatus` and `jsonFull_totalCorrect` by exact declaration
+line. It establishes a textual binding, not semantic equivalence: a source edit
+that invalidates the binding fails the check rather than changing the theorem.
+The C source is the work item A revision (ABI revision 2) and the header is its
+S6 revision; the model also includes the C7 entry composition in
 `Sealean/Json/CBoundary.lean`, `Sealean/Examples/ParserFull.lean` and
 `Sealean/Checks.lean`. Its `lake build` and axiom report are reproduced by the
 commands in section 11.
@@ -563,16 +569,17 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | revision-1 status store | `oldStatusStore_regression` | `Sealean/Json/CBoundary.lean:1039` |
 | word-1 count decode | `publicCount_eq_tokens_length`, `decodePublicResult_public` | `Sealean/Json/CBoundary.lean:325`, `:452` |
 
-## 10. The carried macro mismatch
+## 10. The removed token macro
 
-`c/json_parser.h:7` defines `JSON_MAX_TOKENS ((uint64_t)8)`. The proved entry
-and the model use the caller's record budget `fullRefMaxTokens cap = cap - 2`,
-and the C unit never reads `JSON_MAX_TOKENS`. This is a stated defect: the macro
-is a fixed 8 that does not track the caller's `cap`, so it disagrees with the
-proved budget `cap - 2` — overstating it for `cap < 10` and understating it for
-`cap > 10`, agreeing only at `cap = 10`. The proof does not depend on the macro,
-and fixing it is outside this page's scope. `JSON_MAX_INPUT` is removed; the
-entry has no length macro.
+`c/json_parser.h` no longer defines `JSON_MAX_TOKENS`. The proved entry and the
+model use the caller's record budget `fullRefMaxTokens cap = cap - 2`, which is
+what the header's ABI comment states: `cap` counts the two header words and the
+records, and the entry writes at most `cap - 2` record words. The C unit never
+read the macro, whose fixed 8 disagreed with that budget at every capacity
+except 10 — overstating it for `cap < 10` and understating it for `cap > 10` —
+so the definition was dead and misleading. The source gate pins the new header
+digest and rejects a reintroduced `JSON_MAX_TOKENS` or `JSON_MAX_INPUT` in
+either file; `JSON_MAX_INPUT` remains absent, and the entry has no length macro.
 
 ## 11. Reproduction
 
@@ -592,8 +599,9 @@ binding of section 8 and then re-elaborates `Sealean/C/SourceSemantics.lean` and
 the source-body modules (`String`, `Literal`, `Digit`, `GrammarTable`, `Lex`),
 so the C bytes are read again rather than taken from a cached elaboration.
 
-The four commands were observed green at revision `c0c0ce5`, whose C, header
-and Lean sources this change does not modify, run from the repository root:
+The four commands were observed green at revision `c0c0ce5`, whose C source
+this change leaves unmodified, whose header it revises and whose Lean header
+pins it re-pins, run from the repository root:
 `lake build` exited 0 with `Build completed successfully (49 jobs).`;
 `bash tests/checks/axioms.sh` exited 0 over 372 axiom report lines, every
 reported axiom set was within `{propext, Classical.choice, Quot.sound}`, and no

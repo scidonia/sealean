@@ -46,8 +46,12 @@ record contents are all part of that claim.
 - At work item A the tape ABI revision 2 makes the success count observable:
   `c/json_parser.c` stores the status octet in word 0 and the committed record
   count in word 1 on success (zero on refusal), and requires the whole tape,
-  both header words included, to be disjoint from the input. The public Lean
-  path is `decodePublicResult`/`heapRecordWordsOpt` in
+  both header words included, to be disjoint from the input. The header's ABI
+  comment states the input bound `n < 2^30`, the depth limit 8
+  (`JSON_MAX_DEPTH`), that `cap` counts 64-bit tape words with the
+  two-header-word minimum, and caller ownership of the tape; the unused
+  `JSON_MAX_TOKENS` macro is removed, and `JSON_MAX_INPUT` remains absent. The
+  public Lean path is `decodePublicResult`/`heapRecordWordsOpt` in
   `Sealean/Json/CBoundary.lean`: it derives the count from word 1, reads
   exactly that many initialized record words, and refuses a missing word inside
   the count. `Sealean/Examples/ParserFull.lean`'s `jsonFullPost`, `tapeWords`
