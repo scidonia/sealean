@@ -236,7 +236,7 @@ artifact; it does not certify it.
 | Walk simulates the reference at the stage facts | `JsonTapeValueResumeUniversal.lean` `simFamily` |
 | Producer model sound at defaults | recorded `ProducerSound Limits.default` at `649ec5b`; not buildable in this checkout |
 | C walk implements the model | **open** |
-| C compliance with the ABI contract | **open** |
+| C compliance with the ABI contract | **open** for the benchmarked producer; proved at the source-semantics boundary for the shipped scalar `json_parse` (`docs/c-json-parser.md`) |
 
 The benchmark result is in `experiments/json-bench/README.md`; the complete
 specification and its instantiation are in `docs/json-spec.md`.

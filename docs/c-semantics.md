@@ -366,10 +366,15 @@ semantics it borrows is the same one a compiler would target.
 
 ## 9. Limits and trust
 
-- There is no C front end yet. A contract is stated over a core `Func` term
-  built in Lean, not over C text; the parser and elaborator that produce that
-  term, with source spans, are a separate item. Until they exist, the mapping
-  from a C file to the modelled function is by hand.
+- A contract is stated over a core `Func` term. For the shipped JSON parser
+  translation unit there is a checked front end: `Sealean/C/Frontend.lean`
+  parses the admitted subset of `c/json_parser.c` and `c/json_parser.h`, and
+  `Sealean/C/SourceSemantics.lean` elaborates the exact bytes at build time and
+  has the kernel check that each emitted definition equals its proved model.
+  The front end is trusted — the kernel checks the term equality, not that
+  elaboration preserves C meaning — and it covers that translation unit only.
+  A source-span-carrying front end for arbitrary C, with adjacent contract
+  attachment, is still open (section 10).
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
@@ -396,8 +401,14 @@ semantics it borrows is the same one a compiler would target.
    contracts (section 4); allocation is total, with no out-of-memory outcome.
 4. Compute a struct layout function and derive field offsets from it; field
    lvalues and element addressing are in place.
-5. Build the C front end: a parser and elaborator for the admitted surface,
-   carrying source spans and attaching adjacent Lean contracts to functions.
+5. Extend the C front end beyond the shipped translation unit: a parser and
+   elaborator for the admitted surface that carries source spans and attaches
+   adjacent Lean contracts to functions. The shipped JSON parser is already
+   elaborated: the five required definitions `json_parse`, `json_lex`,
+   `json_machine`, `grammar_step` and `scan_number` have their kernel-checked
+   term equalities, the remaining helper bodies have their own source-body
+   theorems, and section 9 states the boundary. The general front end and
+   contract attachment remain open.
 6. Add the frame/access-confinement rule: a postcondition that says exactly
    which footprint was written, and a trace or effect projection that proves no
    out-of-footprint access.
