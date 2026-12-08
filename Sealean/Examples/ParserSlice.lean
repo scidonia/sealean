@@ -2379,12 +2379,14 @@ def parserBodyLines : List String :=
 
 def parserHeaderPins : List String :=
   [ "#define JSON_MAX_DEPTH ((uint64_t)8)",
-    "#define JSON_MAX_TOKENS ((uint64_t)8)",
     "#define JSON_STATUS_OK ((uint64_t)0)",
     "#define JSON_STATUS_INVALID ((uint64_t)1)",
     "#define JSON_STATUS_INPUT_TOO_LONG ((uint64_t)2)",
     "#define JSON_STATUS_DEPTH_EXCEEDED ((uint64_t)3)",
     "#define JSON_STATUS_OUT_OF_CAPACITY ((uint64_t)4)",
+    "   from tape + 2. The input is n < 2^30 bytes and nesting is limited to",
+    "   depth 8 (JSON_MAX_DEPTH). The caller owns the tape; the entry writes",
+    "   only its two header words and at most cap - 2 record words. */",
     "uint64_t json_parse(const uint8_t *data, uint64_t n, uint64_t *tape, uint64_t cap);" ]
 
 def parserEntryDefinition : String :=

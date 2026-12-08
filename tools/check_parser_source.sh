@@ -5,8 +5,8 @@
 #
 # Default: sha256 pin of the shipped source and header, the entry declaration
 # and ABI revision line in the header, and every canonical body line as an
-# exact whole line; the removed flat store, length guard and overflow sentinel
-# must stay absent.
+# exact whole line; the removed flat store, length guard, input-length and
+# token-count macros, and overflow sentinel must stay absent.
 #
 # --gate: the default pins, then re-elaborate Sealean/C/SourceSemantics.lean so
 #         the C file is read again (a plain `lake build` does not track it),
@@ -28,7 +28,7 @@ USE_DIGEST=1
 MODE=check
 
 SOURCE_SHA256=ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37
-HEADER_SHA256=75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4
+HEADER_SHA256=00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47
 
 LAKE_BIN=${LAKE:-lake}
 
@@ -151,7 +151,6 @@ check_line "$HEADER" "$ABI_LINE" "ABI revision line"
 
 HEADER_PINS=(
   '#define JSON_MAX_DEPTH ((uint64_t)8)'
-  '#define JSON_MAX_TOKENS ((uint64_t)8)'
   '#define JSON_STATUS_OK ((uint64_t)0)'
   '#define JSON_STATUS_INVALID ((uint64_t)1)'
   '#define JSON_STATUS_INPUT_TOO_LONG ((uint64_t)2)'
@@ -159,6 +158,9 @@ HEADER_PINS=(
   '#define JSON_STATUS_OUT_OF_CAPACITY ((uint64_t)4)'
   "$ENTRY_DECL"
   "$ABI_LINE"
+  '   from tape + 2. The input is n < 2^30 bytes and nesting is limited to'
+  '   depth 8 (JSON_MAX_DEPTH). The caller owns the tape; the entry writes'
+  '   only its two header words and at most cap - 2 record words. */'
 )
 for line in "${HEADER_PINS[@]}"; do
   check_line "$HEADER" "$line" "header contract line"
@@ -313,12 +315,15 @@ for line in "${BODY_LINES[@]}"; do
 done
 
 # The ABI revision-1 flat store, its exact replacement line, the eight-byte
-# guard and macro, and the number overflow sentinel must not return.
+# guard, the input-length and token-count macros, and the number overflow
+# sentinel must not return.
 check_absent "$SOURCE" '  tape[0] = s; tape[1] = 0;' "flat header store"
 check_absent "$SOURCE" '  tape[1] = 0;' "unconditional count store"
 check_absent "$SOURCE" '  if (n > JSON_MAX_INPUT) { tape[0] = 2; tape[1] = 0; return 2; }' "input-length guard"
 check_absent "$SOURCE" '#define JSON_MAX_INPUT ((uint64_t)8)' "input-length macro"
 check_absent "$HEADER" '#define JSON_MAX_INPUT ((uint64_t)8)' "input-length macro"
+check_absent "$SOURCE" '#define JSON_MAX_TOKENS ((uint64_t)8)' "token-count macro"
+check_absent "$HEADER" '#define JSON_MAX_TOKENS ((uint64_t)8)' "token-count macro"
 check_absent "$SOURCE" '  return i * (1 - over);' "number overflow sentinel"
 
 # The proof targets are named by the packed status policy; a rename fails here.
