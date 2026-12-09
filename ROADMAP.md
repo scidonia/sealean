@@ -57,6 +57,27 @@ words are read-only, and a store cannot make them writable, so S4b carries the
           "basis": "boundary"
         }
       ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "The new gate command must appear in the agent instruction surface, so V3 owns AGENTS.md as well as the record",
+      "changes": [
+        {
+          "item": "V3",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "README.md",
+            "docs"
+          ],
+          "to": [
+            "README.md",
+            "docs",
+            "AGENTS.md"
+          ]
+        }
+      ]
     }
   ],
   "collector": "dag/c-semantics-closure",
@@ -315,7 +336,8 @@ words are read-only, and a store cannot make them writable, so S4b carries the
       ],
       "ownedPaths": [
         "README.md",
-        "docs"
+        "docs",
+        "AGENTS.md"
       ],
       "profile": "Focused",
       "workflow": "build-first",
