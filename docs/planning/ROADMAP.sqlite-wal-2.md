@@ -84,6 +84,37 @@ trust ledger.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 4,
+      "source": "#proposal",
+      "reason": "E's new array/struct types force the Fragment exhaustiveness arms, and its new SExpr/SLValue constructors force the census walkers in D's WAL module to traverse them; both are mechanical arms on shared surfaces",
+      "changes": [
+        {
+          "item": "E",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean"
+          ],
+          "basis": "boundary"
+        }
+      ]
     }
   ],
   "collector": "dag/sqlite-wal",
@@ -135,7 +166,9 @@ trust ledger.
         "Sealean/C/Source/Exec.lean",
         "Sealean/C/Source/Program.lean",
         "Sealean/Sqlite/Wal/Decoder.lean",
-        "docs/c-semantics.md"
+        "docs/c-semantics.md",
+        "Sealean/C/Source/Fragment.lean",
+        "Sealean/Sqlite/Wal/Program.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
