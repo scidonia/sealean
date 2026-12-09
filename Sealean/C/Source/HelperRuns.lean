@@ -3,15 +3,15 @@ The universal source helper runs of the shipped translation unit.
 
 `SourceHelperRuns` (S4, `Sealean/C/Source/Compose.lean`) states one universal
 body run per reachable helper.  This module is the S4b surface for discharging
-it.  The first conjunct of the interface asks, for every `jsonLexPre` call, for
-a source run of `json_lex` that additionally returns a heap satisfying
-`jsonTapePre` at the caller's tape.  `jsonLexPre` does not require the two
-header words to be writable (`jsonTapeRecordsPre` constrains only word indices
-`w ≥ 2`), and no source step ever changes byte write permission: a store
-rewrites cell contents and leaves `Alloc.writable` alone.  The first conjunct is
-therefore false for the shipped program, independently of the other seven, and
-the refutation below is a kernel-checked witness on a heap whose words 0 and 1
-are read-only while word 2 is writable, at capacity three.
+it.  The lexer conjunct reads its precondition from the source semantics and
+must also return a heap satisfying `jsonTapePre` at the caller's tape.  The
+plain `jsonLexPre` does not require the two header words to be writable
+(`jsonTapeRecordsPre` constrains only word indices `w ≥ 2`), and no source step
+ever changes byte write permission: a store rewrites cell contents and leaves
+`Alloc.writable` alone.  The conjunct was therefore false against `jsonLexPre`,
+which is why the interface now takes the strengthened `jsonLexPreTape`; the
+witness below is the kernel-checked reason, on a heap whose words 0 and 1 are
+read-only while word 2 is writable, at capacity three.
 
 The writability-invariance facts are reusable: `storeLValue`, one source step,
 and a whole source run all preserve every `Mem.writable` query.
@@ -262,23 +262,18 @@ theorem probeMem_jsonLexPre : jsonLexPre probeArgs probeMem := by
 theorem probeMem_not_writable : probeMem.writable 2 0 8 = false := by
   decide
 
-/-- `SourceHelperRuns` is false for the shipped program. -/
-theorem not_sourceHelperRuns_shipped : ¬ SourceHelperRuns shippedProgram := by
-  intro hsr
-  obtain ⟨f, v, m', db, tb, do', to', n, cap, hargs, hlookup, hpost, htape, hbody⟩ :=
-    hsr.1 probeArgs probeMem SCont.stop probeMem_jsonLexPre
-  simp only [probeArgs, List.cons.injEq, Val.ptr.injEq, Val.int.injEq] at hargs
-  obtain ⟨⟨-, -⟩, -, ⟨htb, hto⟩, hcap, -⟩ := hargs
-  have htb' : tb = 2 := htb.symm
-  have hto' : to' = 0 := hto.symm
-  have hcap' : cap = 3 := Int.ofNat.inj hcap.symm
-  subst htb' hto' hcap'
-  have hw : m'.writable 2 0 8 = true := htape.2.2.1
-  obtain ⟨rn, e, env', kw, hrun, hpass, he, hcast⟩ := hbody
-  have hw' : m'.writable 2 0 8 = probeMem.writable 2 0 8 :=
-    SRunN_writable hrun 2 0 8
-  rw [probeMem_not_writable] at hw'
-  rw [hw'] at hw
+/-- The probe heap is not prepared for the lexer's header words. -/
+theorem probeMem_not_jsonTapePre : ¬ jsonTapePre probeMem 2 0 3 := by
+  intro h
+  have hw : probeMem.writable 2 0 8 = true := h.2.2.1
+  rw [probeMem_not_writable] at hw
   cases hw
+
+/-- `jsonLexPre` alone admits a heap that is not prepared for the lexer, so the
+lexer conjunct's precondition must be the strengthened `jsonLexPreTape`. -/
+theorem jsonLexPre_not_jsonTapePre :
+    ∃ (args : List Val) (m : Mem),
+      jsonLexPre args m ∧ ¬ jsonTapePre m 2 0 3 :=
+  ⟨probeArgs, probeMem, probeMem_jsonLexPre, probeMem_not_jsonTapePre⟩
 
 end Sealean.C.Source

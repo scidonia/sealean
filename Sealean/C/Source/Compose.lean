@@ -17,7 +17,10 @@ independent semantics, mirroring the model's own summary relation, and
 This module defines that interface and derives the entry composition
 conditionally on it; the eight universal runs themselves are stated, not proved,
 here, and the unconditional entry-level result of this module is the
-witness-level `sourceEntry_witness` on the `null` input at capacity three.
+witness-level `sourceEntry_witness` on the `null` input at capacity three. The
+lexer conjunct takes `jsonLexPreTape`, the tape preparation `jsonLexPre` does
+not carry, since the returned heap must satisfy `jsonTapePre` and a store never
+changes write permission.
 -/
 
 import Sealean.C.Source.Theorem
@@ -1396,10 +1399,25 @@ def SourceSummarySteps (cap : Nat) (bs : Bytes) (args : List Val)
           [.ptr tb to', .int (refLexCount bs cap)] mLex k
           (.int (Json.Abi.statusCode (machineStatus (refLex bs)) : Int)) mLex)
 
+/-- The lexer call's source precondition: `jsonLexPre` together with the
+caller's tape prepared by `jsonTapePre`. `jsonLexPre` alone constrains only the
+record words from index 2 on, so it admits a heap whose header words 0 and 1
+are read-only; no source run can make them writable, because a store rewrites
+cell contents and never `Alloc.writable`. The universal lexer conjunct below
+therefore states this stronger precondition, and an admitted entry call
+supplies it directly from `Json.sourceAdmittedCall`. -/
+def jsonLexPreTape (args : List Val) (m : Mem) : Prop :=
+  jsonLexPre args m ∧
+    ∃ (db tb : Block) (do' to' : Offset) (n cap : Nat),
+      args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+        jsonTapePre m tb to' cap
+
 /-- The eight universal helper body runs, each from the model's own precondition
-to its postcondition. -/
+to its postcondition. The lexer call's precondition is `jsonLexPreTape`: the
+plain `jsonLexPre` does not prepare the tape header words the postcondition
+asks for. -/
 def SourceHelperRuns (p : Program) : Prop :=
-  (∀ (args : List Val) (m : Mem) (k : SCont), jsonLexPre args m →
+  (∀ (args : List Val) (m : Mem) (k : SCont), jsonLexPreTape args m →
     ∃ (f : SFunc) (v : Val) (m' : Mem) (db tb : Block) (do' to' : Offset)
       (n cap : Nat),
       args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
@@ -2009,8 +2027,10 @@ theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val)
   have hlexPre : jsonLexPre args m :=
     ⟨db, tb, do', to', n, cap, bs, hargs, hn, h30, hcap64, htape.1, hbytes, hrecpre,
       hdis'⟩
+  have hlexPreTape : jsonLexPreTape args m :=
+    ⟨hlexPre, db, tb, do', to', n, cap, hargs, htape⟩
   obtain ⟨fLex, vLex, mLex, dbL, tbL, doL, toL, nL, capL, hargsL, hlookup, hpost,
-    htapeL, hbody⟩ := hhelp.1 args m .stop hlexPre
+    htapeL, hbody⟩ := hhelp.1 args m .stop hlexPreTape
   obtain ⟨db', tb', do'', to'', n', cap', bs', hargsP, hnP, hbytesP, hvP, hrecP,
     hframeP⟩ : jsonLexPost args m vLex mLex := hpost
   have hL : (([.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] : List Val) =
