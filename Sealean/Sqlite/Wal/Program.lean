@@ -811,26 +811,22 @@ def walPairEnv : Env :=
   Env.update (Env.update (Env.update (fun _ => none) "s1" (.int 0)) "s2" (.int 0))
     "aData" (.ptr 1 0)
 
-def walPairInit : SState :=
-  { env := walPairEnv, mem := walPairMem, prog := walChecksumProg,
-    retTy := .void, stmt := walPairBody, k := .seq .skip .stop }
+def walK : SCont := .seq .skip .stop
 
-def walPairMidEnv : Env :=
-  Env.update (Env.update walPairEnv "tmp" (.int 0x03020100)) "aData" (.ptr 1 4)
+def walPairProg : Program := { funcs := [] }
 
-def walPairMid : SState :=
-  { env := walPairMidEnv, mem := walPairMem, prog := walChecksumProg,
-    retTy := .void, stmt := .seq walPairS3 (.seq walPairS4 (.seq walPairS5 (.seq walPairS6 .skip))),
-    k := .seq .skip .stop }
+def walPairRest5 : SStmt := .seq walPairS6 .skip
+def walPairRest4 : SStmt := .seq walPairS5 walPairRest5
+def walPairRest3 : SStmt := .seq walPairS4 walPairRest4
+def walPairRest2 : SStmt := .seq walPairS3 walPairRest3
+def walPairRest1 : SStmt := .seq walPairS2 walPairRest2
 
-def walPairEndEnv : Env :=
-  Env.update (Env.update (Env.update (Env.update (Env.update (Env.update walPairEnv
-    "tmp" (.int 0x03020100)) "aData" (.ptr 1 4)) "s1" (.int 0x03020100))
-    "tmp" (.int 0x07060504)) "aData" (.ptr 1 8)) "s2" (.int 0x0A080604)
-
-def walPairEnd : SState :=
-  { env := walPairEndEnv, mem := walPairMem, prog := walChecksumProg,
-    retTy := .void, stmt := .skip, k := .seq .skip .stop }
+def walPairEnv1 : Env := Env.update walPairEnv "tmp" (.int 0x03020100)
+def walPairEnv2 : Env := Env.update walPairEnv1 "aData" (.ptr 1 4)
+def walPairEnv3 : Env := Env.update walPairEnv2 "s1" (.int 0x03020100)
+def walPairEnv4 : Env := Env.update walPairEnv3 "tmp" (.int 0x07060504)
+def walPairEnv5 : Env := Env.update walPairEnv4 "aData" (.ptr 1 8)
+def walPairEnv6 : Env := Env.update walPairEnv5 "s2" (.int 0x0A080604)
 
 theorem walPair_load0 : walPairMem.load .u32 1 0 = .ok (.int 0x03020100) := by
   rfl
@@ -840,53 +836,95 @@ theorem walPair_load1 : walPairMem.load .u32 1 4 = .ok (.int 0x07060504) := by
 
 theorem walPair_prefix :
     walPairMem.load .u32 1 0 = .ok (.int 0x03020100) ∧
-      SRunN walPairInit 4 (.step walPairMid) ∧
-      walPairMid.env "tmp" = some (.int 0x03020100) ∧
-      walPairMid.env "aData" = some (.ptr 1 4) ∧
-      walPairMid.mem = walPairMem := by
+      SRunN ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩ 4
+        (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩) ∧
+      walPairEnv2 "tmp" = some (.int 0x03020100) ∧
+      walPairEnv2 "aData" = some (.ptr 1 4) ∧
+      walPairMem = walPairMem := by
   refine ⟨walPair_load0, ?_, rfl, rfl, rfl⟩
-  refine SRunN.step ?h1 (SRunN.step ?h2 (SRunN.step ?h3 (SRunN.step ?h4
-    (SRunN.zero walPairMid))))
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
+  have h1 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩
+      (.step ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+        .seq walPairRest1 walK⟩) := SStep.seqStep
+  have h2 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+        .seq walPairRest1 walK⟩
+      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩) :=
+    SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
       (by rfl) (by rfl) SResume.seq
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
+  have h3 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩
+      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+        .seq walPairRest2 walK⟩) := SStep.seqStep
+  have h4 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+        .seq walPairRest2 walK⟩
+      (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩) :=
+    SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
       (by rfl) (by rfl) SResume.seq
+  exact SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.step h4
+    (SRunN.zero ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩))))
 
 theorem walPair_final :
     walPairMem.load .u32 1 4 = .ok (.int 0x07060504) ∧
-      SRunN walPairInit 12 (.step walPairEnd) ∧
-      walPairEnd.stmt = .skip ∧
-      walPairEnd.k = .seq .skip .stop ∧
-      walPairEnd.env "tmp" = some (.int 0x07060504) ∧
-      walPairEnd.env "s1" = some (.int 0x03020100) ∧
-      walPairEnd.env "s2" = some (.int 0x0A080604) ∧
-      walPairEnd.env "aData" = some (.ptr 1 8) ∧
-      walPairEnd.mem = walPairMem := by
+      SRunN ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩ 12
+        (.step ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩) ∧
+      (⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩ : SState).stmt = .skip ∧
+      (⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩ : SState).k = walK ∧
+      walPairEnv6 "tmp" = some (.int 0x07060504) ∧
+      walPairEnv6 "s1" = some (.int 0x03020100) ∧
+      walPairEnv6 "s2" = some (.int 0x0A080604) ∧
+      walPairEnv6 "aData" = some (.ptr 1 8) ∧
+      walPairMem = walPairMem := by
   refine ⟨walPair_load1, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  refine SRunN.step ?h1 (SRunN.step ?h2 (SRunN.step ?h3 (SRunN.step ?h4
-    (SRunN.step ?h5 (SRunN.step ?h6 (SRunN.step ?h7 (SRunN.step ?h8
-    (SRunN.step ?h9 (SRunN.step ?h10 (SRunN.step ?h11 (SRunN.step ?h12
-    (SRunN.zero walPairEnd)))))))))))))
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
+  have h1 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩
+      (.step ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+        .seq walPairRest1 walK⟩) := SStep.seqStep
+  have h2 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+        .seq walPairRest1 walK⟩
+      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩) :=
+    SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
       (by rfl) (by rfl) SResume.seq
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
+  have h3 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩
+      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+        .seq walPairRest2 walK⟩) := SStep.seqStep
+  have h4 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+        .seq walPairRest2 walK⟩
+      (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩) :=
+    SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
       (by rfl) (by rfl) SResume.seq
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
+  have h5 : SStep ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩
+      (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairS3,
+        .seq walPairRest3 walK⟩) := SStep.seqStep
+  have h6 : SStep ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairS3,
+        .seq walPairRest3 walK⟩
+      (.step ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairRest3, walK⟩) :=
+    SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
       (by rfl) (by rfl) SResume.seq
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .int 0x07060504) (v' := .int 0x07060504)
+  have h7 : SStep ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairRest3, walK⟩
+      (.step ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairS4,
+        .seq walPairRest4 walK⟩) := SStep.seqStep
+  have h8 : SStep ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairS4,
+        .seq walPairRest4 walK⟩
+      (.step ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairRest4, walK⟩) :=
+    SStep.assignLocal (v := .int 0x07060504) (v' := .int 0x07060504)
       (by rfl) (by rfl) SResume.seq
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .ptr 1 8) (v' := .ptr 1 8)
+  have h9 : SStep ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairRest4, walK⟩
+      (.step ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairS5,
+        .seq walPairRest5 walK⟩) := SStep.seqStep
+  have h10 : SStep ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairS5,
+        .seq walPairRest5 walK⟩
+      (.step ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairRest5, walK⟩) :=
+    SStep.assignLocal (v := .ptr 1 8) (v' := .ptr 1 8)
       (by rfl) (by rfl) SResume.seq
-  · exact SStep.seqStep
-  · exact SStep.assignLocal (v := .int 0x0A080604) (v' := .int 0x0A080604)
+  have h11 : SStep ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairRest5, walK⟩
+      (.step ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairS6,
+        .seq .skip walK⟩) := SStep.seqStep
+  have h12 : SStep ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairS6,
+        .seq .skip walK⟩
+      (.step ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩) :=
+    SStep.assignLocal (v := .int 0x0A080604) (v' := .int 0x0A080604)
       (by rfl) (by rfl) SResume.seq
+  exact SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.step h4
+    (SRunN.step h5 (SRunN.step h6 (SRunN.step h7 (SRunN.step h8
+    (SRunN.step h9 (SRunN.step h10 (SRunN.step h11 (SRunN.step h12
+    (SRunN.zero ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩)))))))))))))
 
 /-! ## Shared facts used by the checksum program -/
 
