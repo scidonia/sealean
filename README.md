@@ -15,6 +15,13 @@ reference policy, and the written-region and input frame.
 `docs/c-json-parser.md` is the full record of the theorem, its limits and its
 trust boundary.
 
+The pinned SQLite WAL checksum body is the second translation unit bound to a
+kernel-checked Lean term: `Sealean/Sqlite/Wal/Program.lean` reads
+`c/sqlite/wal_pin.c` at elaboration time, and the kernel checks the emitted
+`walChecksumBytes` term's typing, a census of its loop, seed and output shapes,
+and a mutation control. `docs/c-semantics.md` section 9 states what that reader
+refuses and where its trust boundary lies.
+
 The semantic core is taken from the C target of verified compilation — CompCert's
 Clight and memory model, which is what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
 emits C in. Concretely:

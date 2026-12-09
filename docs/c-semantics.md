@@ -257,8 +257,8 @@ statement form nor `SStmt` gains a constructor:
   `assign lv (arith add lv.toExpr rhs t)` at the usual arithmetic conversion `t`
   of the lvalue's type and the right-hand side's type, so the result converts
   back to the lvalue's type on assignment. On a pointer variable `p` with a
-  literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`). Every other
-  compound operator is refused.
+  decimal literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`). Every
+  other compound operator is refused.
 - `*p++` is not a typed expression: `UExpr.postIncDeref p` is refused by
   `inferExpr`. The reader lowers `lv += *p++ + rest` to a load of `p[0]`, the
   pointer store `p = &p[1]`, and the `+=` at `lv`, in that order, so the load's
@@ -534,15 +534,20 @@ semantics it borrows is the same one a compiler would target.
   uninitialised `tmp` declaration, and annotates the body with `inferProgram`
   to emit `walChecksumProg`. The kernel checks that emitted
   term: `walChecksum_typed_check` typechecks it, `walChecksum_census` names the
-  swapped loop, the 64-byte unrolled loop, the ordinary pair, the pointer test
-  and both output stores in it, and `walChecksum_mutation_sensitive` requires a
-  one-line data-dependent mutation of the pinned bytes to produce a
-  structurally different program. The reader refuses an unrecognised
-  construct, a second definition, an unrecognised macro use, or a
-  post-increment outside the admitted lowering, and the elaboration refuses a
-  no-op mutation or an unchanged term. `tools/check_parser_source.sh` covers
-  the JSON front end only, so the WAL source binding is the focused
-  re-elaboration of `Sealean/Sqlite/Wal/Program.lean`; that reader is trusted.
+  swapped loop, the 64-byte unrolled loop, the ordinary pair, the pointer test,
+  the seed branch and both output stores in it, and
+  `walChecksum_mutation_sensitive` requires a one-line data-dependent mutation
+  of the pinned bytes to produce a structurally different program, and pins
+  the seed operand each body names (`s2` in the pinned body, `s1` in the
+  mutant). The reader refuses an unrecognised construct, a second definition,
+  an unrecognised macro use, or a post-increment outside the admitted
+  lowering, and the elaboration refuses a no-op mutation or an unchanged term.
+  `tools/check_parser_source.sh` covers the JSON front end only, so the WAL
+  source binding is the focused re-elaboration of
+  `Sealean/Sqlite/Wal/Program.lean`; that reader is trusted, and the pinned
+  bytes are read when that module is elaborated — a plain `lake build` does not
+  track the included file, so elaborating the module again is what re-checks
+  the emitted term.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
 - Nothing here claims that a C compiler compiles the modelled function to the
