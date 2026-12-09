@@ -1767,13 +1767,640 @@ theorem literal_run_universal :
 
 end LiteralUniversal
 
-/-- The universal `scan_number` run. -/
+section ScanNumberUniversal
+
+open Sealean (Ty)
+
+
+open Sealean (Val Mem Block Offset Env Fault Chunk Ty)
+open Sealean.Examples
+
+/-- `scan_number`'s parameter list in the shipped source program. -/
+def scan_number_params : List (String × STy) :=
+  [("data", .ptr .u8), ("n", .u64), ("i", .u64)]
+
+/-- The environment of a `scan_number` call at `(b, o, n, i)`. -/
+def scan_number_env (b : Block) (o : Offset) (n i : Nat) : Env :=
+  bindParams scan_number_params [.ptr b o, .int (n : Int), .int (i : Int)]
+
+/-- The byte read `data[i]`. -/
+def scan_number_index : SExpr :=
+  .index (.var "data" (.ptr .u8)) (.var "i" .u64) .u8
+
+/-- `i < n` at `uint64_t`. -/
+def scan_number_cmpLt : SExpr :=
+  .cmp .lt (.var "i" .u64) (.var "n" .u64)
+
+/-- `48 <= data[i]`. -/
+def scan_number_cmpLe48 : SExpr := .cmp .le (.num 48 .int) scan_number_index
+
+/-- `data[i] <= 57`. -/
+def scan_number_cmpLe57 : SExpr := .cmp .le scan_number_index (.num 57 .int)
+
+/-- `(i < n) && (48 <= data[i])`. -/
+def scan_number_inner : SExpr := .land scan_number_cmpLt scan_number_cmpLe48
+
+/-- The loop condition `i < n && 48 <= data[i] && data[i] <= 57`. -/
+def scan_number_cond : SExpr := .land scan_number_inner scan_number_cmpLe57
+
+/-- The right-hand side `i + 1` of the increment. -/
+def scan_number_incE : SExpr :=
+  .arith .add (.var "i" .u64) (.num 1 .int) .u64
+
+/-- `i = i + 1` at `uint64_t`. -/
+def scan_number_inc : SStmt :=
+  .assign (.var "i" .u64) scan_number_incE
+
+/-- `return i`. -/
+def scan_number_ret : SStmt := .ret (some (.var "i" .u64))
+
+/-- The shipped `scan_number` body. -/
+def scan_number_body : SStmt := .seq (.loop scan_number_cond scan_number_inc) scan_number_ret
+
+/-- The loop continuation after the call's `seq` is entered. -/
+def scan_number_K (k : SCont) : SCont := .seq scan_number_ret k
+
+/-! ## Environment projections -/
+
+theorem scan_number_env_data (b o n i : Nat) :
+    scan_number_env b o n i "data" = some (.ptr b o) := by
+  simp [scan_number_env, scan_number_params, bindParams]
+
+theorem scan_number_env_n (b o n i : Nat) :
+    scan_number_env b o n i "n" = some (.int (n : Int)) := by
+  simp [scan_number_env, scan_number_params, bindParams]
+
+theorem scan_number_env_i (b o n i : Nat) :
+    scan_number_env b o n i "i" = some (.int (i : Int)) := by
+  simp [scan_number_env, scan_number_params, bindParams]
+
+theorem scan_number_env_update (b o n i i' : Nat) :
+    (scan_number_env b o n i).update "i" (.int (i' : Int)) = scan_number_env b o n i' := by
+  funext x
+  by_cases hx : x = "i"
+  · subst hx
+    simp [scan_number_env, scan_number_params, bindParams, Env.update]
+  · by_cases hx2 : x = "n"
+    · subst hx2
+      simp [scan_number_env, scan_number_params, bindParams, Env.update, hx]
+    · by_cases hx3 : x = "data"
+      · subst hx3
+        simp [scan_number_env, scan_number_params, bindParams, Env.update, hx]
+      · simp [scan_number_env, scan_number_params, bindParams, Env.update, hx, hx2, hx3]
+
+/-! ## Scalar conversion facts -/
+
+theorem scan_number_interpret_u64_int (x : Int) (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) :
+    Ty.interpret .u64 x = x := by
+  show x % (2 : Int) ^ 64 = x
+  exact Int.emod_eq_of_lt h0 h1
+
+theorem scan_number_interpret_u8_int (x : Int) (h0 : 0 ≤ x) (h1 : x < 256) :
+    Ty.interpret .u8 x = x := by
+  have h2 : (2 : Int) ^ 8 = 256 := by decide
+  show x % (2 : Int) ^ 8 = x
+  rw [h2]
+  exact Int.emod_eq_of_lt h0 h1
+
+theorem scan_number_interpret_i32_int (x : Int) (h0 : 0 ≤ x) (h1 : x < 2 ^ 31) :
+    Ty.interpret .i32 x = x := by
+  have h2 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have h2' : (2 : Int) ^ (32 - 1) = 2147483648 := by decide
+  have hmod : x % (2 : Int) ^ 32 = x := Int.emod_eq_of_lt h0 (by omega)
+  show (let r := x % (2 : Int) ^ 32;
+        if r < (2 : Int) ^ (32 - 1) then r else r - (2 : Int) ^ 32) = x
+  dsimp only
+  rw [hmod, h2', h2]
+  exact ite_eq_left (by omega)
+
+theorem scan_number_interpret_u64 (x : Nat) (hx : x < 2 ^ 64) :
+    Ty.interpret .u64 (x : Int) = (x : Int) :=
+  scan_number_interpret_u64_int (x : Int) (by exact_mod_cast Nat.zero_le x)
+    (by exact_mod_cast hx)
+
+theorem scan_number_interpret_u8 (c : UInt8) :
+    Ty.interpret .u8 (c.toNat : Int) = (c.toNat : Int) := by
+  have h : c.toNat < 256 := by
+    have := c.toNat_lt
+    omega
+  exact scan_number_interpret_u8_int (c.toNat : Int) (by exact_mod_cast Nat.zero_le c.toNat)
+    (by exact_mod_cast h)
+
+theorem scan_number_interpret_i32 (x : Nat) (hx : x < 2 ^ 31) :
+    Ty.interpret .i32 (x : Int) = (x : Int) :=
+  scan_number_interpret_i32_int (x : Int) (by exact_mod_cast Nat.zero_le x)
+    (by exact_mod_cast hx)
+
+/-- The `u64`-to-`u64` cast of a canonical `u64` integer is the identity. -/
+theorem scan_number_cast_u64 (x : Nat) (hx : x < 2 ^ 64) :
+    castVal .u64 .u64 (.int (x : Int)) = .ok (.int (x : Int)) := by
+  have hb : Ty.bitWidth .u64 = 64 := by decide
+  have hi : Ty.isInteger .u64 = true := by decide
+  have hne : ¬ (Ty.u64 = Ty.bool) := by decide
+  have h1 : Ty.interpret .u64 (x : Int) = (x : Int) := scan_number_interpret_u64 x hx
+  have h0 : (0 : Int) ≤ (x : Int) := by exact_mod_cast Nat.zero_le x
+  have hx' : (x : Int) < (2 : Int) ^ 64 := by exact_mod_cast hx
+  have h2 : Val.normalize 64 (x : Int) = (x : Int) := by
+    show (x : Int) % (2 : Int) ^ 64 = (x : Int)
+    exact Int.emod_eq_of_lt h0 hx'
+  simp only [castVal, Val.cast, STy.target, hi, hb, h1, h2]
+  simp [hne]
+
+/-- The `u8`-to-`int` cast of a byte. -/
+theorem scan_number_cast_u8_int (c : UInt8) :
+    castVal .u8 .int (.int (c.toNat : Int)) = .ok (.int (c.toNat : Int)) := by
+  have hb : Ty.bitWidth .i32 = 32 := by decide
+  have hi : Ty.isInteger .i32 = true := by decide
+  have hne : ¬ (Ty.i32 = Ty.bool) := by decide
+  have h8 : Ty.interpret .u8 (c.toNat : Int) = (c.toNat : Int) := scan_number_interpret_u8 c
+  have h0 : (0 : Int) ≤ (c.toNat : Int) := by exact_mod_cast Nat.zero_le c.toNat
+  have hlt : (c.toNat : Int) < (2 : Int) ^ 32 := by
+    have h : c.toNat < 2 ^ 32 := by
+      have := c.toNat_lt
+      omega
+    exact_mod_cast h
+  have h32 : Val.normalize 32 (c.toNat : Int) = (c.toNat : Int) := by
+    show (c.toNat : Int) % (2 : Int) ^ 32 = (c.toNat : Int)
+    exact Int.emod_eq_of_lt h0 hlt
+  simp only [castVal, Val.cast, STy.target, hi, hb, h8, h32]
+  simp [hne]
+
+/-- The `int`-to-`int` cast of a small literal. -/
+theorem scan_number_cast_int_int (x : Nat) (hx : x < 2 ^ 31) :
+    castVal .int .int (.int (x : Int)) = .ok (.int (x : Int)) := by
+  have hb : Ty.bitWidth .i32 = 32 := by decide
+  have hi : Ty.isInteger .i32 = true := by decide
+  have hne : ¬ (Ty.i32 = Ty.bool) := by decide
+  have h1 : Ty.interpret .i32 (x : Int) = (x : Int) := scan_number_interpret_i32 x hx
+  have h0 : (0 : Int) ≤ (x : Int) := by exact_mod_cast Nat.zero_le x
+  have hx32 : (x : Int) < (2 : Int) ^ 32 := by
+    have hx31 : (x : Int) < (2 : Int) ^ 31 := by exact_mod_cast hx
+    omega
+  have h2 : Val.normalize 32 (x : Int) = (x : Int) := by
+    show (x : Int) % (2 : Int) ^ 32 = (x : Int)
+    exact Int.emod_eq_of_lt h0 hx32
+  simp only [castVal, Val.cast, STy.target, hi, hb, h1, h2]
+  simp [hne]
+
+/-- The `int`-to-`u64` cast of a small literal. -/
+theorem scan_number_cast_int_u64 (x : Nat) (hx : x < 2 ^ 31) :
+    castVal .int .u64 (.int (x : Int)) = .ok (.int (x : Int)) := by
+  have hb : Ty.bitWidth .u64 = 64 := by decide
+  have hi : Ty.isInteger .u64 = true := by decide
+  have hne : ¬ (Ty.u64 = Ty.bool) := by decide
+  have h1 : Ty.interpret .i32 (x : Int) = (x : Int) := scan_number_interpret_i32 x hx
+  have h0 : (0 : Int) ≤ (x : Int) := by exact_mod_cast Nat.zero_le x
+  have hlt : (x : Int) < (2 : Int) ^ 64 := by
+    have hx31 : (x : Int) < (2 : Int) ^ 31 := by exact_mod_cast hx
+    omega
+  have h2 : Val.normalize 64 (x : Int) = (x : Int) := by
+    show (x : Int) % (2 : Int) ^ 64 = (x : Int)
+    exact Int.emod_eq_of_lt h0 hlt
+  simp only [castVal, Val.cast, STy.target, hi, hb, h1, h2]
+  simp [hne]
+
+/-! ## Reading `data[i]` -/
+
+theorem scan_number_eval_index (env : Env) (m : Mem) (b : Block) (o : Offset) (i : Nat)
+    (c : UInt8)
+    (hdata : env "data" = some (.ptr b o)) (hi : env "i" = some (.int (i : Int)))
+    (hlt : i < 2 ^ 64)
+    (hcell : m.cell? b (o + i) = some (.byte c)) :
+    evalExpr env m scan_number_index = .ok (.int (c.toNat : Int)) := by
+  have hcell' : ∃ blk, m.blocks b = some blk ∧ o + i < blk.size ∧
+      blk.data (o + i) = .byte c := by
+    cases hblk : m.blocks b with
+    | none => simp [Mem.cell?, hblk] at hcell
+    | some blk =>
+        by_cases hlt' : o + i < blk.size
+        · exact ⟨blk, rfl, hlt', by simpa [Mem.cell?, hblk, hlt'] using hcell⟩
+        · simp [Mem.cell?, hblk, hlt'] at hcell
+  obtain ⟨blk, hblk, hsize, hdata'⟩ := hcell'
+  have hk : Ty.interpret .u64 (i : Int) = (i : Int) := scan_number_interpret_u64 i hlt
+  have hsz1 : (Ty.sizeOf Ty.u8 : Int) = 1 := rfl
+  have hmul : Ty.interpret .u64 (i : Int) * (Ty.sizeOf Ty.u8 : Int) = (i : Int) := by
+    rw [hk, hsz1]
+    simp
+  have hadd : m.ptrAdd (.ptr b o)
+      (Ty.interpret .u64 (i : Int) * (Ty.sizeOf Ty.u8 : Int)) = .ok (.ptr b (o + i)) := by
+    rw [hmul]
+    unfold Mem.ptrAdd
+    simp [hblk]
+    have h1 : ¬ ((o : Int) + (i : Int) < 0) := by omega
+    have h2 : (o : Int) + (i : Int) ≤ (blk.size : Int) := by
+      have hs : ((o + i : Nat) : Int) ≤ (blk.size : Int) := by
+        exact_mod_cast Nat.le_of_lt hsize
+      have hc : ((o + i : Nat) : Int) = (o : Int) + (i : Int) := by
+        push_cast
+        rfl
+      rw [hc] at hs
+      exact hs
+    have h3 : ((o : Int) + (i : Int)).toNat = o + i := by
+      have hnn : 0 ≤ (o : Int) + (i : Int) :=
+        Int.add_nonneg (Int.natCast_nonneg o) (Int.natCast_nonneg i)
+      have hthis := Int.toNat_of_nonneg hnn
+      have hc : ((o + i : Nat) : Int) = (o : Int) + (i : Int) := by
+        push_cast
+        rfl
+      rw [← hc] at hthis
+      exact Int.ofNat.inj hthis
+    have hle : o + i ≤ blk.size := Nat.le_of_lt hsize
+    simp only [h1, h2, h3, ite_false, ite_true]
+  have hnot : ¬ blk.size < o + i + 1 := Nat.not_lt.mpr (Nat.succ_le_of_lt hsize)
+  have hload : m.load .u8 b (o + i) = .ok (.int (c.toNat : Int)) := by
+    simp [Mem.load, hblk, hnot, Chunk.decode, Chunk.decodeBytes, interpret_u8_nat,
+      hdata', Nat.mod_one]
+  simp only [scan_number_index, evalExpr, SExpr.ty, STy.target]
+  rw [hdata, hi]
+  dsimp only
+  rw [hadd]
+  dsimp only
+  simp only [Chunk.ofTy?, hload]
+
+/-! ## The three comparisons -/
+
+theorem scan_number_eval_var_i (b o n i : Nat) (m : Mem) :
+    evalExpr (scan_number_env b o n i) m (.var "i" .u64) = .ok (.int (i : Int)) := by
+  rw [Fragment.frag_evalExpr_var]
+  simp [scan_number_env_i]
+
+theorem scan_number_eval_var_n (b o n i : Nat) (m : Mem) :
+    evalExpr (scan_number_env b o n i) m (.var "n" .u64) = .ok (.int (n : Int)) := by
+  rw [Fragment.frag_evalExpr_var]
+  simp [scan_number_env_n]
+
+theorem scan_number_eval_lt (b o n i : Nat) (m : Mem)
+    (hn : n < 2 ^ 64) (hi : i < 2 ^ 64) :
+    evalExpr (scan_number_env b o n i) m scan_number_cmpLt =
+      .ok (.int (if i < n then 1 else 0)) := by
+  have hconv : STy.usualConversion .u64 .u64 = some .u64 := by decide
+  have hci : castVal (SExpr.var "i" .u64).ty .u64 (.int (i : Int)) = .ok (.int (i : Int)) :=
+    scan_number_cast_u64 i hi
+  have hcn : castVal (SExpr.var "n" .u64).ty .u64 (.int (n : Int)) = .ok (.int (n : Int)) :=
+    scan_number_cast_u64 n hn
+  have hi' := scan_number_interpret_u64 i hi
+  have hn' := scan_number_interpret_u64 n hn
+  have hva := scan_number_eval_var_i b o n i m
+  have hvb := scan_number_eval_var_n b o n i m
+  simp only [scan_number_cmpLt]
+  rw [Fragment.frag_evalExpr_cmp (op := .lt) (a := .var "i" .u64) (b := .var "n" .u64)
+    (tc := .u64) (va := .int (i : Int)) (vb := .int (n : Int)) hconv hva hvb]
+  simp only [hci, hcn]
+  simp only [Val.compare, cmpOpToVal, STy.target, hi', hn']
+  by_cases h : i < n <;> simp [h]
+
+theorem scan_number_compare_le_i32 (x y : Int) (hx : Ty.interpret .i32 x = x)
+    (hy : Ty.interpret .i32 y = y) :
+    Val.compare .i32 .le (.int x) (.int y) = .ok (.int (if x ≤ y then 1 else 0)) := by
+  simp only [Val.compare, hx, hy]
+  by_cases h : x ≤ y <;> simp [h]
+
+theorem scan_number_eval_le48 (b o n i : Nat) (m : Mem) (hi : i < 2 ^ 64) (c : UInt8)
+    (hcell : m.cell? b (o + i) = some (.byte c)) :
+    evalExpr (scan_number_env b o n i) m scan_number_cmpLe48 =
+      .ok (.int (if 48 ≤ c.toNat then 1 else 0)) := by
+  have hidx := scan_number_eval_index (scan_number_env b o n i) m b o i c
+    (scan_number_env_data b o n i) (scan_number_env_i b o n i) hi hcell
+  have h8 := scan_number_interpret_u8 c
+  have hc0 : (0 : Int) ≤ (c.toNat : Int) := by exact_mod_cast Nat.zero_le c.toNat
+  have hc32 : (c.toNat : Int) < (2 : Int) ^ 32 := by
+    have h : c.toNat < 2 ^ 32 := by
+      have := c.toNat_lt
+      omega
+    exact_mod_cast h
+  have hcomp : Val.normalize 32 (Ty.interpret .u8 (c.toNat : Int)) = (c.toNat : Int) := by
+    rw [h8]
+    show (c.toNat : Int) % (2 : Int) ^ 32 = (c.toNat : Int)
+    exact Int.emod_eq_of_lt hc0 hc32
+  have h48i : Ty.interpret .i32 (48 : Int) = 48 := by decide
+  have h48n : Val.normalize 32 (Ty.interpret .i32 (48 : Int)) = 48 := by
+    rw [h48i]
+    show (48 : Int) % (2 : Int) ^ 32 = 48
+    exact Int.emod_eq_of_lt (by decide) (by decide)
+  have hconv : STy.usualConversion .int .u8 = some .int := by decide
+  have hc31 : c.toNat < 2 ^ 31 := by
+    have := c.toNat_lt
+    omega
+  have hc := scan_number_interpret_i32 c.toNat hc31
+  have hne : ¬ (Ty.i32 = Ty.bool) := by decide
+  simp only [scan_number_cmpLe48]
+  rw [Fragment.frag_evalExpr_cmp (op := .le) (a := .num 48 .int) (b := scan_number_index)
+    (tc := .int) (va := .int 48) (vb := .int (c.toNat : Int)) hconv rfl hidx]
+  simp only [SExpr.ty, scan_number_index, castVal, Val.cast, STy.target, Ty.isInteger,
+    Ty.bitWidth, hne, ite_true, ite_false]
+  simp only [cmpOpToVal, h48n, hcomp]
+  rw [scan_number_compare_le_i32 48 (c.toNat) h48i hc]
+  by_cases h : 48 ≤ c.toNat
+  · have hI : (48 : Int) ≤ (c.toNat : Int) := Int.ofNat_le.mpr h
+    simp [h, hI]
+  · have hI : ¬ (48 : Int) ≤ (c.toNat : Int) := fun hh => h (Int.ofNat_le.mp hh)
+    simp [h, hI]
+
+theorem scan_number_eval_le57 (b o n i : Nat) (m : Mem) (hi : i < 2 ^ 64) (c : UInt8)
+    (hcell : m.cell? b (o + i) = some (.byte c)) :
+    evalExpr (scan_number_env b o n i) m scan_number_cmpLe57 =
+      .ok (.int (if c.toNat ≤ 57 then 1 else 0)) := by
+  have hidx := scan_number_eval_index (scan_number_env b o n i) m b o i c
+    (scan_number_env_data b o n i) (scan_number_env_i b o n i) hi hcell
+  have h8 := scan_number_interpret_u8 c
+  have hc0 : (0 : Int) ≤ (c.toNat : Int) := by exact_mod_cast Nat.zero_le c.toNat
+  have hc32 : (c.toNat : Int) < (2 : Int) ^ 32 := by
+    have h : c.toNat < 2 ^ 32 := by
+      have := c.toNat_lt
+      omega
+    exact_mod_cast h
+  have hcomp : Val.normalize 32 (Ty.interpret .u8 (c.toNat : Int)) = (c.toNat : Int) := by
+    rw [h8]
+    show (c.toNat : Int) % (2 : Int) ^ 32 = (c.toNat : Int)
+    exact Int.emod_eq_of_lt hc0 hc32
+  have h57i : Ty.interpret .i32 (57 : Int) = 57 := by decide
+  have h57n : Val.normalize 32 (Ty.interpret .i32 (57 : Int)) = 57 := by
+    rw [h57i]
+    show (57 : Int) % (2 : Int) ^ 32 = 57
+    exact Int.emod_eq_of_lt (by decide) (by decide)
+  have hconv : STy.usualConversion .u8 .int = some .int := by decide
+  have hc31 : c.toNat < 2 ^ 31 := by
+    have := c.toNat_lt
+    omega
+  have hc := scan_number_interpret_i32 c.toNat hc31
+  have hne : ¬ (Ty.i32 = Ty.bool) := by decide
+  simp only [scan_number_cmpLe57]
+  rw [Fragment.frag_evalExpr_cmp (op := .le) (a := scan_number_index) (b := .num 57 .int)
+    (tc := .int) (va := .int (c.toNat : Int)) (vb := .int 57) hconv hidx rfl]
+  simp only [SExpr.ty, scan_number_index, castVal, Val.cast, STy.target, Ty.isInteger,
+    Ty.bitWidth, hne, ite_true, ite_false]
+  simp only [cmpOpToVal, hcomp, h57n]
+  rw [scan_number_compare_le_i32 (c.toNat) 57 hc h57i]
+  by_cases h : c.toNat ≤ 57
+  · have hI : (c.toNat : Int) ≤ 57 := Int.ofNat_le.mpr h
+    simp [h, hI]
+  · have hI : ¬ (c.toNat : Int) ≤ 57 := fun hh => h (Int.ofNat_le.mp hh)
+    simp [h, hI]
+
+/-! ## The increment expression -/
+
+theorem scan_number_eval_inc (b o n i : Nat) (m : Mem) (hi1 : i + 1 < 2 ^ 64) :
+    evalExpr (scan_number_env b o n i) m scan_number_incE =
+      .ok (.int ((i + 1 : Nat) : Int)) := by
+  have hi : i < 2 ^ 64 := by omega
+  have hci : castVal (SExpr.var "i" .u64).ty .u64 (.int (i : Int)) = .ok (.int (i : Int)) :=
+    scan_number_cast_u64 i hi
+  have hc1 : castVal (SExpr.num 1 .int).ty .u64 (.int 1) = .ok (.int 1) :=
+    scan_number_cast_int_u64 1 (by decide)
+  have h1 := scan_number_interpret_u64 i hi
+  have hone : Ty.interpret .u64 (1 : Int) = 1 := by decide
+  have hs : Ty.isSigned .u64 = false := by decide
+  have hb : Ty.bitWidth .u64 = 64 := by decide
+  have hva := scan_number_eval_var_i b o n i m
+  have hvb : evalExpr (scan_number_env b o n i) m (.num 1 .int) = .ok (.int 1) := rfl
+  simp only [scan_number_incE]
+  rw [Fragment.frag_evalExpr_arith (op := .add) (a := .var "i" .u64) (b := .num 1 .int)
+    (t := .u64) (va := .int (i : Int)) (vb := .int 1) hva hvb]
+  simp only [hci, hc1]
+  simp only [Val.arith, arithOpToVal, Val.ofSigned, STy.target, hs, hb, h1, hone, Val.normalize, Bool.false_eq_true, ite_false]
+  have hsum : ((i : Int) + 1) = ((i + 1 : Nat) : Int) := by push_cast; rfl
+  rw [hsum]
+  have hlt : ((i + 1 : Nat) : Int) < (2 : Int) ^ 64 := by exact_mod_cast hi1
+  rw [Int.emod_eq_of_lt (by exact_mod_cast Nat.zero_le (i + 1)) hlt]
+
+
+/-! ## The loop condition -/
+
+theorem scan_number_land_tt {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 1)) (hb : evalExpr env m b = .ok (.int 1)) :
+    evalExpr env m (.land a b) = .ok (.int 1) := by
+  simp [evalExpr, ha, hb, Val.truthy]
+
+theorem scan_number_land_zero {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 0)) :
+    evalExpr env m (.land a b) = .ok (.int 0) := by
+  simp [evalExpr, ha, Val.truthy]
+
+theorem scan_number_land_one_zero {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 1)) (hb : evalExpr env m b = .ok (.int 0)) :
+    evalExpr env m (.land a b) = .ok (.int 0) := by
+  simp [evalExpr, ha, hb, Val.truthy]
+
+theorem scan_number_eval_cond (b o n i : Nat) (m : Mem)
+    (hn : n < 2 ^ 64) (hi : i < 2 ^ 64)
+    (hbuf : ∀ k, k < n → ∃ c : UInt8, m.cell? b (o + k) = some (.byte c)) :
+    evalCond (scan_number_env b o n i) m scan_number_cond =
+      .ok (decide (i < n ∧ isDigitNat (byteOf m b o i))) := by
+  have hlt := scan_number_eval_lt b o n i m hn hi
+  by_cases hin : i < n
+  · obtain ⟨c, hc⟩ := hbuf i hin
+    have hbo : byteOf m b o i = c.toNat := by simp [byteOf, hc]
+    have h48 := scan_number_eval_le48 b o n i m hi c hc
+    have h57 := scan_number_eval_le57 b o n i m hi c hc
+    have hlt1 : evalExpr (scan_number_env b o n i) m scan_number_cmpLt = .ok (.int 1) := by
+      rw [hlt]; simp [hin]
+    by_cases hd48 : 48 ≤ c.toNat
+    · by_cases hd57 : c.toNat ≤ 57
+      · have h481 : evalExpr (scan_number_env b o n i) m scan_number_cmpLe48 = .ok (.int 1) := by
+          rw [h48]; simp [hd48]
+        have h571 : evalExpr (scan_number_env b o n i) m scan_number_cmpLe57 = .ok (.int 1) := by
+          rw [h57]; simp [hd57]
+        have hinner := scan_number_land_tt hlt1 h481
+        have hcond := scan_number_land_tt (a := scan_number_cmpLt.land scan_number_cmpLe48) (b := scan_number_cmpLe57) hinner h571
+        simp only [evalCond, scan_number_cond, scan_number_inner]
+        rw [hcond]
+        simp only [Val.truthy]
+        simp [hbo, isDigitNat, hin, hd48, hd57]
+      · have h481 : evalExpr (scan_number_env b o n i) m scan_number_cmpLe48 = .ok (.int 1) := by
+          rw [h48]; simp [hd48]
+        have h570 : evalExpr (scan_number_env b o n i) m scan_number_cmpLe57 = .ok (.int 0) := by
+          rw [h57]; simp [hd57]
+        have hinner := scan_number_land_tt hlt1 h481
+        have hcond := scan_number_land_one_zero (a := scan_number_cmpLt.land scan_number_cmpLe48) (b := scan_number_cmpLe57) hinner h570
+        simp only [evalCond, scan_number_cond, scan_number_inner]
+        rw [hcond]
+        simp only [Val.truthy]
+        simp [hbo, isDigitNat, hin, hd48, hd57]
+    · have h480 : evalExpr (scan_number_env b o n i) m scan_number_cmpLe48 = .ok (.int 0) := by
+        rw [h48]; simp [hd48]
+      have hinner := scan_number_land_one_zero hlt1 h480
+      have hcond := scan_number_land_zero (b := scan_number_cmpLe57) hinner
+      simp only [evalCond, scan_number_cond, scan_number_inner]
+      rw [hcond]
+      simp only [Val.truthy]
+      simp [hbo, isDigitNat, hin, hd48]
+  · have hlt0 : evalExpr (scan_number_env b o n i) m scan_number_cmpLt = .ok (.int 0) := by
+      rw [hlt]; simp [hin]
+    have hinner := scan_number_land_zero (b := scan_number_cmpLe48) hlt0
+    have hcond := scan_number_land_zero (b := scan_number_cmpLe57) hinner
+    simp only [evalCond, scan_number_cond, scan_number_inner]
+    rw [hcond]
+    simp only [Val.truthy]
+    simp [hin]
+
+theorem scan_number_cond_true (b o n i : Nat) (m : Mem)
+    (hn : n < 2 ^ 64) (hi : i < 2 ^ 64)
+    (hbuf : ∀ k, k < n → ∃ c : UInt8, m.cell? b (o + k) = some (.byte c))
+    (h : evalCond (scan_number_env b o n i) m scan_number_cond = .ok true) :
+    i < n ∧ isDigitNat (byteOf m b o i) := by
+  have hok := scan_number_eval_cond b o n i m hn hi hbuf
+  rw [hok] at h
+  have hp : decide (i < n ∧ isDigitNat (byteOf m b o i)) = true := by simpa using h
+  exact of_decide_eq_true hp
+
+theorem scan_number_cond_false (b o n i : Nat) (m : Mem)
+    (hn : n < 2 ^ 64) (hi : i < 2 ^ 64)
+    (hbuf : ∀ k, k < n → ∃ c : UInt8, m.cell? b (o + k) = some (.byte c))
+    (hle : i ≤ n)
+    (h : evalCond (scan_number_env b o n i) m scan_number_cond = .ok false) :
+    i = n ∨ ¬ isDigitNat (byteOf m b o i) := by
+  have hok := scan_number_eval_cond b o n i m hn hi hbuf
+  rw [hok] at h
+  have hp : decide (i < n ∧ isDigitNat (byteOf m b o i)) = false := by simpa using h
+  by_cases hin : i < n
+  · right
+    intro hd
+    have htrue : decide (i < n ∧ isDigitNat (byteOf m b o i)) = true := by simp [hin, hd]
+    rw [htrue] at hp
+    exact absurd hp (by decide)
+  · left
+    omega
+
+/-! ## The loop run -/
+
+theorem scan_number_body_run (b o n : Nat) (m : Mem) (k : SCont)
+    (hn : n < 2 ^ 64)
+    (hbuf : ∀ k', k' < n → ∃ c : UInt8, m.cell? b (o + k') = some (.byte c)) :
+    ∀ j, j < n → isDigitNat (byteOf m b o j) →
+      ∃ steps : Nat, SRunN
+        ⟨scan_number_env b o n j, m, shippedProgram, .u64, scan_number_inc,
+          .loop scan_number_cond scan_number_inc (scan_number_K k)⟩ steps
+        (.step ⟨scan_number_env b o n (scanStop (byteOf m b o) n j), m, shippedProgram,
+          .u64, scan_number_ret, k⟩) := by
+  have H : ∀ d : Nat, ∀ j : Nat, n - j = d → j < n →
+      isDigitNat (byteOf m b o j) → ∃ steps : Nat, SRunN
+        ⟨scan_number_env b o n j, m, shippedProgram, .u64, scan_number_inc,
+          .loop scan_number_cond scan_number_inc (scan_number_K k)⟩ steps
+        (.step ⟨scan_number_env b o n (scanStop (byteOf m b o) n j), m, shippedProgram,
+          .u64, scan_number_ret, k⟩) := by
+    intro d
+    induction d using Nat.strongRecOn with
+    | _ d ih =>
+        intro j hd hjn hdig
+        have hj64 : j < 2 ^ 64 := Nat.lt_trans hjn hn
+        have hcondj : evalCond (scan_number_env b o n j) m scan_number_cond = .ok true := by
+          rw [scan_number_eval_cond b o n j m hn hj64 hbuf]
+          simp [hjn, hdig]
+        have hinc := scan_number_eval_inc b o n j m (by omega)
+        have hcast := scan_number_cast_u64 (j + 1) (by omega)
+        by_cases hnext : j + 1 < n ∧ isDigitNat (byteOf m b o (j + 1))
+        · have hcond1 : evalCond ((scan_number_env b o n j).update "i"
+              (.int ((j + 1 : Nat) : Int))) m scan_number_cond = .ok true := by
+            rw [scan_number_env_update]
+            rw [scan_number_eval_cond b o n (j + 1) m hn (by omega) hbuf]
+            simp [hnext.1, hnext.2]
+          have hstop : scanStop (byteOf m b o) n j =
+              scanStop (byteOf m b o) n (j + 1) := by
+            rw [scanStop_def]
+            simp [hjn, hdig]
+          obtain ⟨steps', hrec⟩ := ih (n - (j + 1)) (by omega) (j + 1) rfl hnext.1 hnext.2
+          have hstep : SStep
+              ⟨scan_number_env b o n j, m, shippedProgram, .u64, scan_number_inc,
+                .loop scan_number_cond scan_number_inc (scan_number_K k)⟩
+              (.step ⟨(scan_number_env b o n j).update "i" (.int ((j + 1 : Nat) : Int)), m,
+                shippedProgram, .u64, scan_number_inc,
+                .loop scan_number_cond scan_number_inc (scan_number_K k)⟩) :=
+            SStep.assignLocal hinc hcast (SResume.loopTrue hcond1)
+          rw [scan_number_env_update] at hstep
+          rw [hstop]
+          exact ⟨_, SRunN.step hstep hrec⟩
+        · have hcond1 : evalCond ((scan_number_env b o n j).update "i"
+              (.int ((j + 1 : Nat) : Int))) m scan_number_cond = .ok false := by
+            rw [scan_number_env_update]
+            rw [scan_number_eval_cond b o n (j + 1) m hn (by omega) hbuf]
+            simp [hnext]
+          have hstop : scanStop (byteOf m b o) n j = j + 1 := by
+            refine scanStop_eq (byteOf m b o) ?_ ?_ (by omega) (by omega)
+            · by_cases h : j + 1 < n
+              · right
+                intro hd'
+                exact hnext ⟨h, hd'⟩
+              · left
+                omega
+            · intro kk h1 h2
+              have hkk : kk = j := by omega
+              subst hkk
+              exact hdig
+          have hstep : SStep
+              ⟨scan_number_env b o n j, m, shippedProgram, .u64, scan_number_inc,
+                .loop scan_number_cond scan_number_inc (scan_number_K k)⟩
+              (.step ⟨(scan_number_env b o n j).update "i" (.int ((j + 1 : Nat) : Int)), m,
+                shippedProgram, .u64, scan_number_ret, k⟩) :=
+            SStep.assignLocal hinc hcast (SResume.loopFalse hcond1 SResume.seq)
+          rw [scan_number_env_update] at hstep
+          rw [hstop]
+          exact ⟨_, SRunN.step hstep (SRunN.zero _)⟩
+  intro j hjn hdig
+  exact H (n - j) j rfl hjn hdig
+
+theorem scan_number_loop_run (b o n : Nat) (m : Mem) (k : SCont) (i : Nat)
+    (hn : n < 2 ^ 64) (hin : i < n)
+    (hbuf : ∀ k', k' < n → ∃ c : UInt8, m.cell? b (o + k') = some (.byte c))
+    (hdig : isDigitNat (byteOf m b o i)) :
+    ∃ steps : Nat, SRunN
+      ⟨scan_number_env b o n i, m, shippedProgram, .u64,
+        .loop scan_number_cond scan_number_inc, scan_number_K k⟩ steps
+      (.step ⟨scan_number_env b o n (scanStop (byteOf m b o) n i), m, shippedProgram,
+        .u64, scan_number_ret, k⟩) := by
+  have hcond : evalCond (scan_number_env b o n i) m scan_number_cond = .ok true := by
+    rw [scan_number_eval_cond b o n i m hn (Nat.lt_trans hin hn) hbuf]
+    simp [hin, hdig]
+  obtain ⟨steps, hrun⟩ := scan_number_body_run b o n m k hn hbuf i hin hdig
+  exact ⟨steps + 1, SRunN.step (SStep.loopEnter (SResume.loopTrue hcond)) hrun⟩
+
+/-! ## The universal statement -/
+
+set_option maxRecDepth 1000000 in
 theorem scan_number_run_universal :
     ∀ (args : List Val) (m : Mem) (k : SCont), numberPre args m →
       ∃ (f : SFunc) (v : Val) (m' : Mem),
         shippedProgram.lookup "scan_number" = some f ∧
           numberPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
-  sorry
+  intro args m k hpre
+  obtain ⟨b, o, n, i, rfl, hin, hn, hbuf, hdig⟩ := hpre
+  have hj64 : i < 2 ^ 64 := Nat.lt_trans hin hn
+  have hmax := scanStop_maximal (byteOf m b o) (Nat.le_of_lt hin)
+  have he_le : scanStop (byteOf m b o) n i ≤ n := hmax.2.1
+  have he_lt : scanStop (byteOf m b o) n i < 2 ^ 64 := Nat.lt_of_le_of_lt he_le hn
+  obtain ⟨fn, hfn⟩ : ∃ g, shippedProgram.lookup "scan_number" = some g := ⟨_, rfl⟩
+  have hparams : fn.params = scan_number_params := by
+    have h : (shippedProgram.lookup "scan_number").map (fun f => f.params) =
+        some scan_number_params := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hret : fn.ret = .u64 := by
+    have h : (shippedProgram.lookup "scan_number").map (fun f => f.ret) = some .u64 := by
+      decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hbody : fn.body = scan_number_body := by
+    have h : (shippedProgram.lookup "scan_number").map (fun f => f.body) =
+        some scan_number_body := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  obtain ⟨steps, hrun⟩ := scan_number_loop_run b o n m k i hn hin hbuf hdig
+  refine ⟨fn, .int (scanStop (byteOf m b o) n i : Int), m, hfn, ?_, ?_⟩
+  · exact ⟨b, o, n, i, rfl, rfl, rfl, hmax⟩
+  · have hseq : SRunN
+        ⟨bindParams fn.params [.ptr b o, .int (n : Int), .int (i : Int)], m,
+          shippedProgram, fn.ret, fn.body, k⟩ (steps + 1)
+        (.step ⟨scan_number_env b o n (scanStop (byteOf m b o) n i), m, shippedProgram,
+          fn.ret, .ret (some (.var "i" .u64)), k⟩) := by
+      rw [hparams, hret, hbody]
+      exact SRunN.step SStep.seqStep hrun
+    have he : evalExpr (scan_number_env b o n (scanStop (byteOf m b o) n i)) m
+        (.var "i" .u64) = .ok (.int (scanStop (byteOf m b o) n i : Int)) := by
+      rw [Fragment.frag_evalExpr_var]
+      simp [scan_number_env_i]
+    exact BodyRun_of_ret_u64 hret rfl hseq he he_lt
+
+
+end ScanNumberUniversal
 
 /-- The universal `scan_string` run. -/
 theorem scan_string_run_universal :
