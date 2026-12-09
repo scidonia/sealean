@@ -525,11 +525,11 @@ private theorem sRunN_ret_writable_private {s : SState} {n : Nat} {o : SOutcome}
   induction h with
   | zero => intro v m' he; cases he
   | ret hstep =>
-      intro v m' he
+      intro v m' he b o' len
       cases he
       rw [sStep_ret_mem_private hstep]
   | fault hstep => intro v m' he; cases he
-  | step hstep ht =>
+  | step hstep ht ih =>
       intro v m' he b o' len
       exact (ih he b o' len).trans (SStep_writable hstep b o' len)
 
@@ -542,11 +542,11 @@ private theorem sRunN_ret_inBounds_private {s : SState} {n : Nat} {o : SOutcome}
   induction h with
   | zero => intro v m' he; cases he
   | ret hstep =>
-      intro v m' he
+      intro v m' he b o' len
       cases he
       rw [sStep_ret_mem_private hstep]
   | fault hstep => intro v m' he; cases he
-  | step hstep ht =>
+  | step hstep ht ih =>
       intro v m' he b o' len
       exact (ih he b o' len).trans (SStep_inBounds hstep b o' len)
 
