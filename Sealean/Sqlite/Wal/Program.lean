@@ -653,12 +653,6 @@ walChecksumProgram (include_str "../../../c/sqlite/wal_pin.c")
 
 /-! ## The emitted body and the census -/
 
-/-- The emitted checksum body. -/
-abbrev walChecksumBody : SStmt := bodyOf walChecksumProg "walChecksumBytes"
-
-/-- The emitted body of the one-line mutant. -/
-abbrev walChecksumMutantBody : SStmt := bodyOf walChecksumMutantProg "walChecksumBytes"
-
 /-- The ordinary native pair, as the reader lowers it: the first load uses the
 old cursor, the cursor then advances, the accumulator updates, and the second
 load uses the new cursor before the second accumulator update. -/
@@ -771,19 +765,19 @@ theorem walChecksum_typed_check : checkProgram walChecksumProg = true := by deci
 ordinary native pair, the pointer comparison, both seed shapes and both output
 stores. -/
 theorem walChecksum_census :
-    hasSwapLoop walChecksumBody = true ∧
-      hasUnrolled64 walChecksumBody = true ∧
-      hasNativePair walChecksumBody = true ∧
-      hasPointerLtTest walChecksumBody = true ∧
-      hasSeedShape walChecksumBody = true ∧
-      hasOutputShape walChecksumBody = true := by
+    hasSwapLoop (bodyOf walChecksumProg "walChecksumBytes") = true ∧
+      hasUnrolled64 (bodyOf walChecksumProg "walChecksumBytes") = true ∧
+      hasNativePair (bodyOf walChecksumProg "walChecksumBytes") = true ∧
+      hasPointerLtTest (bodyOf walChecksumProg "walChecksumBytes") = true ∧
+      hasSeedShape (bodyOf walChecksumProg "walChecksumBytes") = true ∧
+      hasOutputShape (bodyOf walChecksumProg "walChecksumBytes") = true := by
   decide
 
 /-- Changing the swapped accumulator's seed operand changes the emitted term. -/
 theorem walChecksum_mutation_sensitive :
     decide (walChecksumProg = walChecksumMutantProg) = false ∧
-      swapSeedOperand walChecksumBody = some "s2" ∧
-      swapSeedOperand walChecksumMutantBody = some "s1" := by
+      swapSeedOperand (bodyOf walChecksumProg "walChecksumBytes") = some "s2" ∧
+      swapSeedOperand (bodyOf walChecksumMutantProg "walChecksumBytes") = some "s1" := by
   decide
 
 /-- The census scans discriminate: a term with none of the shapes is rejected. -/
