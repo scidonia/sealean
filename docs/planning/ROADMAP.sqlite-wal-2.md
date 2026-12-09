@@ -51,6 +51,39 @@ trust ledger.
           ]
         }
       ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "The source type/expression extension changes the reader-facing entry and JSON semantics pages; D's wiki stage must keep them current, so those two documentation surfaces are shared with D",
+      "changes": [
+        {
+          "item": "D",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "README.md",
+            "docs/c-json-parser.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/sqlite-wal",
@@ -73,7 +106,9 @@ trust ledger.
         "Sealean/C/Source/Program.lean",
         "Sealean/Sqlite/Wal/Program.lean",
         "docs/c-semantics.md",
-        "Sealean/C/Source/Fragment.lean"
+        "Sealean/C/Source/Fragment.lean",
+        "README.md",
+        "docs/c-json-parser.md"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
