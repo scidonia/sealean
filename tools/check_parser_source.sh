@@ -8,16 +8,19 @@
 # exact whole line; the removed flat store, length guard, input-length and
 # token-count macros, and overflow sentinel must stay absent.
 #
-# --gate: the default pins, then re-elaborate Sealean/C/SourceSemantics.lean so
-#         the C file is read again (a plain `lake build` does not track it),
-#         and require an axiom report for every theorem within
-#         {propext, Classical.choice, Quot.sound}, with no `sorryAx`.
+# --gate: the default pins, then re-elaborate Sealean/C/SourceSemantics.lean and
+#         Sealean/C/Source/Program.lean so the C file is read again (a plain
+#         `lake build` does not track it), require an axiom report for every
+#         theorem within {propext, Classical.choice, Quot.sound}, with no
+#         `sorryAx`, and re-elaborate the source-body modules.
 #
-# --negative: the default pins, then three fixtures in a temporary tree outside
+# --negative: the default pins, then four fixtures in a temporary tree outside
 #         the repository: the control must elaborate; replacing the entry's
 #         ternary header store with `tape[1] = 0;` must fail with
 #         "source gate: json_parse"; changing `if (w % 4 == 1)` to
-#         `if (w % 4 == 0)` must fail with "source gate: json_machine".
+#         `if (w % 4 == 0)` must fail with "source gate: json_machine"; a copy
+#         of the reader over the mutated source must fail with
+#         "sourceProgram: the reader no longer distinguishes a changed body line".
 #
 # exit 0 on success, 1 on a failing item, and 2 on usage.
 set -u
@@ -33,7 +36,7 @@ HEADER_SHA256=00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47
 LAKE_BIN=${LAKE:-lake}
 
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -402,6 +405,15 @@ run_gate() {
         ;;
     esac
   done
+  if ! "$LAKE_BIN" build Sealean.C.Source.Syntax Sealean.C.Source.Typing >/dev/null 2>&1; then
+    echo "gate: cannot build the reader's imports" >&2
+    return 1
+  fi
+  if ! log=$("$LAKE_BIN" env lean ./Sealean/C/Source/Program.lean 2>&1); then
+    printf '%s\n' "$log" >&2
+    echo "gate: re-elaborating ./Sealean/C/Source/Program.lean failed" >&2
+    return 1
+  fi
   for m in String Literal Digit GrammarTable Lex; do
     if ! "$LAKE_BIN" env lean "./Sealean/C/$m.lean" >/dev/null 2>&1; then
       echo "gate: re-elaborating Sealean/C/$m.lean failed" >&2
@@ -413,7 +425,7 @@ run_gate() {
     return 1
   fi
   echo "source gate OK (C revision $SOURCE_SHA256)"
-  echo "  re-elaborated ./Sealean/C/SourceSemantics.lean and the source-body modules"
+  echo "  re-elaborated ./Sealean/C/SourceSemantics.lean, ./Sealean/C/Source/Program.lean and the source-body modules"
   echo "  ${#EXPECTED_THEOREMS[@]} axiom reports within {propext, Classical.choice, Quot.sound}"
   return 0
 }
@@ -513,6 +525,36 @@ run_negative() {
     return 1
   fi
   echo "negative gate: branch mutation rejected (source gate: json_machine)"
+
+  # reader control: the reader must reject a changed body line itself, rather
+  # than emit a program from a cached elaboration
+  dir="$tmp/reader"
+  mkdir -p "$dir/Sealean/C/Source" "$dir/c"
+  cp "$HEADER" "$dir/c/json_parser.h"
+  sed 's|^  tape\[1\] = s == 0 ? r / 16 : 0;$|  tape[1] = 0;|' "$SOURCE" > "$dir/c/json_parser.c"
+  if grep -Fqx -- "$old_store" "$dir/c/json_parser.c"; then
+    echo "negative: reader mutation did not replace the store line" >&2
+    return 1
+  fi
+  if ! grep -Fqx -- "$new_store" "$dir/c/json_parser.c"; then
+    echo "negative: reader mutation did not write the new store line" >&2
+    return 1
+  fi
+  cp Sealean/C/Source/Program.lean "$dir/Sealean/C/Source/Program.lean"
+  if ! "$LAKE_BIN" build Sealean.C.Source.Syntax Sealean.C.Source.Typing >/dev/null 2>&1; then
+    echo "negative: cannot build the reader's imports" >&2
+    return 1
+  fi
+  if ( cd "$ROOT" && "$LAKE_BIN" env lean "$dir/Sealean/C/Source/Program.lean" > "$dir/log" 2>&1 ); then
+    echo "negative: reader mutation elaborated (expected the reader control to fail)" >&2
+    return 1
+  fi
+  if ! grep -Fq 'sourceProgram: the reader no longer distinguishes a changed body line' "$dir/log"; then
+    echo "negative: reader mutation failed without the reader control marker" >&2
+    cat "$dir/log" >&2
+    return 1
+  fi
+  echo "negative gate: reader control rejected the mutated body (sourceProgram: ...)"
   return 0
 }
 
