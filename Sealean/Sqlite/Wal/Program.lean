@@ -924,7 +924,7 @@ theorem walPair_final :
   exact SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.step h4
     (SRunN.step h5 (SRunN.step h6 (SRunN.step h7 (SRunN.step h8
     (SRunN.step h9 (SRunN.step h10 (SRunN.step h11 (SRunN.step h12
-    (SRunN.zero ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩)))))))))))))
+    (SRunN.zero ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩))))))))))))
 
 /-! ## Shared facts used by the checksum program -/
 
