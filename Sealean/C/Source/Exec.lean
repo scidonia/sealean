@@ -7,9 +7,14 @@ talks about.
 Expressions are evaluated by the total functions below, which read each node's
 declared type: arithmetic converts its operands to the operation's type with
 `Val.cast` and applies `Val.arith`, a comparison converts to the common operand
-type and applies `Val.compare`, a conditional expression evaluates one arm and
-converts it to the result type, indexing addresses `base + index * sizeof
-element`, and a load or store uses the element type's chunk. Statements are
+type and applies `Val.compare`, a pointer relational comparison compares the
+two offsets when both values are in one block and faults across blocks, a
+shift converts the left operand to the result type and the right only to its
+own promotion, a cast converts with `castVal`, a conditional expression
+evaluates one arm and converts it to the result type, indexing addresses
+`base + index * sizeof element`, address-of an indexed lvalue evaluates that
+same address without a load, an undefined value is `Val.undef`, and a load or
+store uses the element type's chunk. Statements are
 relational, so the semantics needs no termination proof and a derivation is
 data a proof can recurse on. Every function here is a structural recursion over
 the syntax, so the kernel can reduce the evaluator over a concrete program.
@@ -58,6 +63,14 @@ def arithOpToVal : SArithOp → Val.ArithOp
   | .mul => .mul
   | .div => .div
   | .mod => .mod
+  | .band => .band
+  | .bor => .bor
+  | .bxor => .bxor
+
+/-- The core shift operator of a source shift operator. -/
+def shiftOpToVal : SShiftOp → Val.ArithOp
+  | .shl => .shl
+  | .shr => .shr
 
 /-- The core comparison operator of a source operator. -/
 def cmpOpToVal : SCmpOp → Val.CmpOp
@@ -72,13 +85,35 @@ def cmpOpToVal : SCmpOp → Val.CmpOp
 integer conversion is `Val.cast` at the target type (modulo the target's width
 for an unsigned target, sign-interpreted for a signed one); two identical
 pointer types are the identity; an integer/pointer mixing is the cast the model
-rejects, and the conversion faults. -/
+rejects, and the conversion faults. An undefined value stays undefined: a
+declaration with no initializer binds `Val.undef`, and every later operation
+that needs a concrete value faults `undefinedValue` at that operation. -/
 def castVal (src dst : STy) (v : Val) : Except Fault Val :=
-  Val.cast src.target dst.target v
+  match v with
+  | .undef => .ok .undef
+  | _ => Val.cast src.target dst.target v
+
+/-- Relational comparison of two pointer values in the same block, by offset.
+Two live pointers are comparable only when they point into one array object;
+this model has no arrays at the source layer, so a different block faults
+`undefinedValue`. A non-pointer operand also faults. Equality and inequality
+keep `Val.compare`'s pointer comparison. -/
+def pointerOrder (op : SCmpOp) (a b : Val) : Except Fault Val :=
+  match op, a, b with
+  | .lt, .ptr ba oa, .ptr bb ob =>
+      if ba = bb then .ok (.int (if oa < ob then 1 else 0)) else .error .undefinedValue
+  | .le, .ptr ba oa, .ptr bb ob =>
+      if ba = bb then .ok (.int (if oa ≤ ob then 1 else 0)) else .error .undefinedValue
+  | .gt, .ptr ba oa, .ptr bb ob =>
+      if ba = bb then .ok (.int (if ob < oa then 1 else 0)) else .error .undefinedValue
+  | .ge, .ptr ba oa, .ptr bb ob =>
+      if ba = bb then .ok (.int (if ob ≤ oa then 1 else 0)) else .error .undefinedValue
+  | _, _, _ => .error .undefinedValue
 
 /-- Evaluate an expression at its annotated type. -/
 def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
   | .num n _ => .ok (.int (n : Int))
+  | .hexNum n _ => .ok (.int (n : Int))
   | .var x _ =>
       match env x with
       | some v => .ok v
@@ -136,6 +171,13 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
                   | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal op) va' vb'
                   | .error f, _ => .error f
                   | _, .error f => .error f
+  | .ptrCmp op a b =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok va =>
+          match evalExpr env m b with
+          | .error f => .error f
+          | .ok vb => pointerOrder op va vb
   | .land a b =>
       match evalExpr env m a with
       | .error f => .error f
@@ -178,6 +220,40 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
               match evalExpr env m b with
               | .error f => .error f
               | .ok vb => castVal b.ty t vb
+  | .shift op a b t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok va =>
+          match evalExpr env m b with
+          | .error f => .error f
+          | .ok vb =>
+              match castVal a.ty t va, castVal b.ty b.ty.promote vb with
+              | .ok va', .ok vb' => Val.arith t.target (shiftOpToVal op) va' vb'
+              | .error f, _ => .error f
+              | _, .error f => .error f
+  | .cast a t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok v => castVal a.ty t v
+  | .addrOfIndex a i t =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok av =>
+          match evalExpr env m i with
+          | .error f => .error f
+          | .ok iv =>
+              match t with
+              | .ptr τ =>
+                  match av, iv with
+                  | .ptr b o, .int k =>
+                      match m.ptrAdd (.ptr b o)
+                          (Ty.interpret i.ty.target k * (Ty.sizeOf τ.target : Int)) with
+                      | .ok (.ptr b' o') => .ok (.ptr b' o')
+                      | .ok _ => .error .undefinedValue
+                      | .error f => .error f
+                  | _, _ => .error .undefinedValue
+              | _ => .error .undefinedValue
+  | .undef _ => .ok .undef
 
 /-- Evaluate an lvalue to the address it names. A local is a register and has
 no address, so it faults `addressOfLocal`; an index is scaled pointer

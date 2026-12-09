@@ -105,6 +105,17 @@ undefined programs. A contract-oriented model can be stricter: the fault is
 where the obligation is, and a contract that needs a signed operation promises
 its range.
 
+The source layer (`Sealean/C/Source/Syntax.lean`) narrows this vocabulary to
+the C types a checked translation unit uses. Its `STy` has `void`, `u8`, `u32`,
+`u64`, `int`, `long` and one pointer level; `u32` targets `Ty.u32` with rank 32,
+unsigned and integral, so it promotes to itself and converts to `long` or `u64`
+in the usual arithmetic conversions. A decimal literal is typed by value as
+`int`, then `long` (`STy.numTy`); an unsuffixed hexadecimal literal follows C11
+6.4.4.1 and takes the first of `int`, `unsigned int` (`u32`), `long`,
+`unsigned long` (`u64`) that represents it (`STy.hexNumTy`). This is why
+`0xFF000000` is `u32`, so a hexadecimal literal does not widen the checksum's
+`&` and `<<` to 64 bits.
+
 ## 4. Memory
 
 Memory (`Core/Mem.lean`) is CompCert's block model without physical addresses.
@@ -176,6 +187,39 @@ right, as in Clight. `evalExpr env m e` returns `Except Fault Val`:
   call the value operations;
 - `&&` and `||` short-circuit and yield `0`/`1`;
 - `sizeof` and `alignof` yield the layout facts of the type.
+
+The source layer's `SExpr` is the annotated form its checker and evaluator
+consume (`Sealean/C/Source/Typing.lean`, `Exec.lean`). On top of the core
+expression forms it has:
+
+- `cast e t`, an explicit cast. Only integral-to-integral and
+  object-pointer-to-object-pointer conversions are admitted (`Castable`);
+  integer/pointer punning is rejected at typing and faults `invalidCast` at the
+  value layer. `castVal` passes `Val.undef` through unchanged, so a conversion
+  of an uninitialised value stays undefined rather than faulting at the
+  conversion.
+- `addrOfIndex a i t`, the address `&a[i]` at the pointer type `t = .ptr τ`. It
+  evaluates the pointer and the index and forms the scaled address
+  `a + i * sizeof τ` without a load.
+- `arith op a b t` includes `&`, `|` and `^` (`SArithOp.band`, `.bor`, `.bxor`),
+  which use the usual arithmetic conversions exactly as `+` does.
+- `shift op a b t` (`<<`, `>>`; `SShiftOp`) is a distinct node, not an
+  `SArithOp`: its result is the promoted left operand, and evaluation converts
+  the left operand to the result type and the right operand only to its own
+  promotion.
+- `ptrCmp op a b`, a relational comparison (`<`, `<=`, `>`, `>=`) of two
+  identical pointer types. Its typing rule requires a relational operator
+  (`SCmpOp.isRelational`); evaluation requires both values to be pointers in one
+  block and compares their offsets, and a different block faults
+  `undefinedValue`. Equality and inequality of pointers stay in `cmp` and use
+  `Val.compare`.
+- `undef t`, an undefined value at type `t`; an uninitialised declaration binds
+  it.
+
+The `cmp` node itself is unchanged: it converts both operands to the common
+operand type and applies `Val.compare`. Pointer ordering is therefore a
+separate node rather than a change to the comparison rule, and the established
+comparison facts continue to hold verbatim.
 
 ```mermaid
 flowchart TD
@@ -425,7 +469,7 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | `eq`/`ne` only; ordering faults |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one block by offset and faults across blocks |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |

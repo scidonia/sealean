@@ -10,13 +10,20 @@ Nothing here reads the front end or the elaborated model; the only shared
 vocabulary is the value, memory, type and fault layer (`Sealean.Val`,
 `Sealean.Mem`, `Sealean.Ty`, `Sealean.Fault`).
 
-The admitted subset is what the translation unit uses: `void`, `uint8_t`,
-`uint64_t`, `int`, `long` and one pointer level; decimal literals; variables;
-indexing; calls as statements; `+ - * / %`; `== != < <= > >=`; `&&`, `||`; the
-conditional expression; unary `!` and `-`; declarations with an initializer,
-assignment, `if`/`else if`/`else`, `while`, compound statements, and `return`
-with or without a value. A local is declared at the top level of a function
-body only, the shape the shipped translation unit has.
+The admitted subset is what the translation units use: `void`, `uint8_t`,
+`uint32_t`, `uint64_t`, `int`, `long` and one pointer level; decimal and
+hexadecimal literals, the hexadecimal form taking C's unsuffixed constant
+order (`int`, `unsigned int`, `long`, `unsigned long`); variables; indexing;
+casts between integral types or between object pointers; address-of an indexed
+lvalue; calls as statements; `+ - * / %`; `& | ^`; `<< >>`; `== != < <= > >=`,
+with relational ordering admitted on two identical pointer types; `&&`, `||`;
+the conditional expression; unary `!` and `-`; declarations with or without an
+initializer; assignment and the `+=` compound assignment; `if`/`else if`/`else`,
+`while`, `do`/`while`, compound statements, and `return` with or without a
+value. A local is declared at the top level of a function body only, the shape
+the shipped translation units have. A post-increment pointer dereference is an
+untyped reader form only: it is lowered to a load and a pointer store before
+typing, and never reaches the typed syntax.
 
 Bodies and compound statements are right-nested `seq` chains, with `skip` for
 the empty statement, which is the shape the core statement form (`Sealean.Stmt`)
@@ -40,6 +47,7 @@ namespace Sealean.C.Source
 inductive STy where
   | void
   | u8
+  | u32
   | u64
   | int
   | long
@@ -52,6 +60,7 @@ namespace STy
 def target : STy → Ty
   | .void => .void
   | .u8 => .u8
+  | .u32 => .u32
   | .u64 => .u64
   | .int => .i32
   | .long => .i64
@@ -63,6 +72,7 @@ integer ranks. -/
 def rank : STy → Nat
   | .void => 0
   | .u8 => 8
+  | .u32 => 32
   | .int => 32
   | .u64 => 64
   | .long => 64
@@ -75,7 +85,7 @@ def isSigned : STy → Bool
 
 /-- Integer type, signed or unsigned. -/
 def isIntegral : STy → Bool
-  | .u8 | .u64 | .int | .long => true
+  | .u8 | .u32 | .u64 | .int | .long => true
   | _ => false
 
 /-- Pointer type. -/
@@ -92,6 +102,17 @@ suffix takes the first of those two types that can represent it. -/
 def numTy (n : Nat) : Option STy :=
   if n < 2 ^ 31 then some .int
   else if n < 2 ^ 63 then some .long
+  else none
+
+/-- The type of an unsuffixed hexadecimal literal by value, C11 6.4.4.1: the
+first of `int`, `unsigned int`, `long`, `unsigned long` that can represent it.
+The distinct `unsigned int` step is why `0xFF000000` is `u32` rather than
+`long`; decimal literals keep `numTy`'s `int`/`long` order. -/
+def hexNumTy (n : Nat) : Option STy :=
+  if n < 2 ^ 31 then some .int
+  else if n < 2 ^ 32 then some .u32
+  else if n < 2 ^ 63 then some .long
+  else if n < 2 ^ 64 then some .u64
   else none
 
 /-- The integer promotion: a type of rank below `int` is promoted to `int`,
@@ -134,13 +155,25 @@ inductive SUnOp where
   | neg
 deriving Repr, DecidableEq, BEq, Inhabited
 
-/-- Arithmetic operators of the admitted subset. -/
+/-- Arithmetic operators of the admitted subset. `band`, `bor` and `bxor` are
+subject to the usual arithmetic conversions exactly as `add` is. -/
 inductive SArithOp where
   | add
   | sub
   | mul
   | div
   | mod
+  | band
+  | bor
+  | bxor
+deriving Repr, DecidableEq, BEq, Inhabited
+
+/-- Shift operators of the admitted subset. Shifts are a distinct node rather
+than `SArithOp` members: their result is the promoted left operand, not the
+usual arithmetic conversion of both operands. -/
+inductive SShiftOp where
+  | shl
+  | shr
 deriving Repr, DecidableEq, BEq, Inhabited
 
 /-- Comparison operators of the admitted subset. -/
@@ -153,19 +186,44 @@ inductive SCmpOp where
   | ge
 deriving Repr, DecidableEq, BEq, Inhabited
 
+namespace SCmpOp
+
+/-- Whether the operator is an ordering (`<`, `<=`, `>`, `>=`) rather than an
+equality test. Pointer operands are ordered only under an ordering operator. -/
+def isRelational : SCmpOp → Bool
+  | .lt | .le | .gt | .ge => true
+  | .eq | .ne => false
+
+end SCmpOp
+
 /-- A typed source expression. Every node carries the C type of its result; the
 typing judgment checks that annotation rather than recomputing the term, so an
 expression is a term the kernel can reduce. -/
 inductive SExpr where
   | num (n : Nat) (t : STy)
+  /-- An unsuffixed hexadecimal literal, typed by `STy.hexNumTy`. -/
+  | hexNum (n : Nat) (t : STy)
   | var (x : VarName) (t : STy)
   | index (a i : SExpr) (t : STy)
   | un (op : SUnOp) (a : SExpr) (t : STy)
   | arith (op : SArithOp) (a b : SExpr) (t : STy)
   | cmp (op : SCmpOp) (a b : SExpr)
+  /-- A relational comparison of two identical pointer types: its value is the
+  offset ordering inside one block. -/
+  | ptrCmp (op : SCmpOp) (a b : SExpr)
   | land (a b : SExpr)
   | lor (a b : SExpr)
   | cond (c a b : SExpr) (t : STy)
+  /-- A shift: `a << b` or `a >> b`. -/
+  | shift (op : SShiftOp) (a b : SExpr) (t : STy)
+  /-- An explicit cast. Integral-to-integral and object-pointer-to-object-
+  pointer conversions are admitted; integer/pointer mixing is not. -/
+  | cast (a : SExpr) (t : STy)
+  /-- The address of an indexed lvalue, `&a[i]`, at the pointer type `t`. -/
+  | addrOfIndex (a i : SExpr) (t : STy)
+  /-- An undefined value at type `t`, which an uninitialised declaration
+  binds. -/
+  | undef (t : STy)
 deriving Repr, DecidableEq
 
 namespace SExpr
@@ -173,14 +231,20 @@ namespace SExpr
 /-- The C type of an expression's result, read from its annotation. -/
 def ty : SExpr → STy
   | .num _ t => t
+  | .hexNum _ t => t
   | .var _ t => t
   | .index _ _ t => t
   | .un _ _ t => t
   | .arith _ _ _ t => t
   | .cmp _ _ _ => .int
+  | .ptrCmp _ _ _ => .int
   | .land _ _ => .int
   | .lor _ _ => .int
   | .cond _ _ _ t => t
+  | .shift _ _ _ t => t
+  | .cast _ t => t
+  | .addrOfIndex _ _ t => t
+  | .undef t => t
 
 end SExpr
 
@@ -197,6 +261,13 @@ namespace SLValue
 def ty : SLValue → STy
   | .var _ t => t
   | .index _ _ t => t
+
+/-- The expression that reads the object an lvalue names: a local's binding,
+or an indexed element's load. The compound-assignment lowering needs it to
+write `x = x + e`. -/
+def toExpr : SLValue → SExpr
+  | .var x t => .var x t
+  | .index a i t => .index a i t
 
 end SLValue
 
