@@ -49,8 +49,8 @@ At `1ceeb74`:
   declarations: `grep -c '^[0-9]*x theorem:'` → 115, and summing each group
   header's leading count → 237.
 
-The conductor's earlier measurement of 114 groups / 235 declarations differs
-from this one group and two declarations. The script's normalization choices
+An earlier measurement of 114 groups / 235 declarations differs from this one
+by one group and two declarations. The script's normalization choices
 that bear on the difference are that it keeps binder styles apart and keeps
 spellings of the same fact apart: `interpret_u8_of_range` with an explicit `x`
 (`SourceSemantics.lean:195`, `HelperRuns.lean:1841`) is a separate group from
@@ -69,15 +69,15 @@ because of binder style or spelling.
 
 | Family | Copies at `1ceeb74` | Disposition |
 | --- | --- | --- |
-| `nat_mod_2_64` | `Number.lean:252` (`number_mod_2_64`), `Skip.lean:57`, `String.lean:594` (`int_mod_2_64`), `While.lean:123` | All four owned. One copy in `Sealean/Proofs/Facts.lean:38`; the `Number.lean:503` use now names `nat_mod_2_64`; the other three local copies deleted and their uses resolve through `open Sealean.Proofs`. |
-| `Ty.interpret .u64` | Implicit: `HelperRuns.lean:6292`, `HelperRuns.lean:12366`, `ParserScalars.lean:672`. Explicit: `HelperRuns.lean:427`, `Literal.lean:128`. | Two owned copies (`ParserScalars.lean:672`, `Literal.lean:128`) merge into the explicit-`x` fact at `Sealean/Proofs/Facts.lean:50`; `ParserScalars.lean`'s implicit uses gained an explicit `_`. The three `HelperRuns` copies stay (outside this item). |
-| `mem_load_u8_byte` | Nat binders: `HelperRuns.lean:6321`, `Literal.lean:152` (`literal_load_byte`), `ParserScalars.lean:685`. Block/Offset binders: `ParserFull.lean:4679`, `ParserFull.lean:10290`, `ParserScalars.lean:7479` (`scalar_load_of_cell`). | Both owned shapes merge into `Sealean/Proofs/Facts.lean:69`; `Block`/`Offset` are `Nat` abbreviations, so the call sites unify. Literal's use became `mem_load_u8_byte hcell'`, and the four scalar-slice uses became `mem_load_u8_byte hcell`. The `HelperRuns`/`ParserFull` copies stay. |
+| `nat_mod_2_64` | `Number.lean:252` (`number_mod_2_64`), `Skip.lean:57`, `String.lean:594` (`int_mod_2_64`), `While.lean:123` | All four copies are in modules edited here. One shared copy in `Sealean/Proofs/Facts.lean:38`; the `Number.lean:503` use now names `nat_mod_2_64`; the other three local copies deleted and their uses resolve through `open Sealean.Proofs`. |
+| `Ty.interpret .u64` | Implicit: `HelperRuns.lean:6292`, `HelperRuns.lean:12366`, `ParserScalars.lean:672`. Explicit: `HelperRuns.lean:427`, `Literal.lean:128`. | The two copies in modules edited here (`ParserScalars.lean:672`, `Literal.lean:128`) merge into the explicit-`x` fact at `Sealean/Proofs/Facts.lean:50`; `ParserScalars.lean`'s implicit uses gained an explicit `_`. The three `HelperRuns` copies stay, outside the edited modules. |
+| `mem_load_u8_byte` | Nat binders: `HelperRuns.lean:6321`, `Literal.lean:152` (`literal_load_byte`), `ParserScalars.lean:685`. Block/Offset binders: `ParserFull.lean:4679`, `ParserFull.lean:10290`, `ParserScalars.lean:7479` (`scalar_load_of_cell`). | Both shapes present in the edited modules merge into `Sealean/Proofs/Facts.lean:69`; `Block`/`Offset` are `Nat` abbreviations, so the call sites unify. Literal's use became `mem_load_u8_byte hcell'`, and the four scalar-slice uses became `mem_load_u8_byte hcell`. The `HelperRuns`/`ParserFull` copies stay. |
 | `Steps_trans` | `Grammar.lean:3253`, `Number.lean:539`, `String.lean:873` (private) | Merged into `Sealean/Proofs/Facts.lean:32`; `Number`'s copy was unused. Every consumer already opens `Sealean.Proofs`. |
-| `jsonFrame_refl` | `ParserFull.lean:9413` (`jsonFrame_refl_mem`), `ParserScalars.lean:4908` (`scalar_jsonFrame_refl`), `ParserSlice.lean:783` (`jsonFrame_refl`) | Three differently named variants; only the `ParserScalars` copy is owned, and it is left in place for the frame follow-on. |
+| `jsonFrame_refl` | `ParserFull.lean:9413` (`jsonFrame_refl_mem`), `ParserScalars.lean:4908` (`scalar_jsonFrame_refl`), `ParserSlice.lean:783` (`jsonFrame_refl`) | Three differently named variants; only the `ParserScalars` copy is in an edited module, and it is left in place for the frame follow-on. |
 | `Resume_finish` | `Lex.lean:413` (`resume_finish`, a wrapper), `Run.lean:107` (`Resume_finish`) | The `Lex` wrapper moves to `Sealean/Proofs/Facts.lean:128`, declared inside `Sealean.C.Lex` so the fully qualified name cited by `Checks.lean:461` is unchanged. `Run.lean:107` stays. |
 | `eval_andThen_assoc` | `SourceSemantics.lean:163`, `C/String.lean:701` | Merged into `Sealean/Proofs/Facts.lean:95`, declared inside `Sealean.C.SourceSemantics` so `Checks.lean:395` keeps resolving; `C/String.lean:709` now cites the fully qualified name. |
-| `interpret_u8_of_range` | `SourceSemantics.lean:195`, `ParserScalars.lean:678` (spelled `interpret_u8_of`); explicit `HelperRuns.lean:1841` and implicit `HelperRuns.lean:6308` also match the statement | Both owned copies merge into `Sealean/Proofs/Facts.lean:45` with explicit `x`; the four `ParserScalars` uses were renamed and given an explicit `_`. The `HelperRuns` copies stay. |
-| `interpret_i32_of_range` | `SourceSemantics.lean:201`, `HelperRuns.lean:1848` | Only the owned copy moves, to `Sealean/Proofs/Facts.lean:57`. |
+| `interpret_u8_of_range` | `SourceSemantics.lean:195`, `ParserScalars.lean:678` (spelled `interpret_u8_of`); explicit `HelperRuns.lean:1841` and implicit `HelperRuns.lean:6308` also match the statement | Both edited copies merge into `Sealean/Proofs/Facts.lean:45` with explicit `x`; the four `ParserScalars` uses were renamed and given an explicit `_`. The `HelperRuns` copies stay. |
+| `interpret_i32_of_range` | `SourceSemantics.lean:201`, `HelperRuns.lean:1848` | Only the `SourceSemantics` copy moves, to `Sealean/Proofs/Facts.lean:57`. |
 
 ### After the change
 
@@ -109,9 +109,9 @@ with the shared fact: explicit-`x` `Ty.interpret .u64`, explicit-`x`
   `Examples/ParserScalars.lean`, `Examples/ParserSlice.lean`,
   `Json/CBoundary.lean`, `Semantics/Call.lean`.
 - **`jsonFrame_`.** `grep -ro 'jsonFrame_' Sealean --include='*.lean' | wc -l`
-  → 59 occurrences. The plan's `sort -u | wc -l` form prints `file:match`, so
-  its 19 counts distinct file/name pairs, not identifiers; the distinct
-  identifiers are 8: `grep -rho 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u`
+  → 59 occurrences. A `sort -u | wc -l` form of that command prints
+  `file:match`, so the count of 19 is distinct file/name pairs, not distinct
+  identifiers; the distinct identifiers are 8: `grep -rho 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u`
   → `jsonFrame_header_extend`, `jsonFrame_input_preserved`, `jsonFrame_mono`,
   `jsonFrame_other_cells`, `jsonFrame_refl`, `jsonFrame_refl_mem`,
   `jsonFrame_shift`, `jsonFrame_store`. Per file the 59 occurrences are
@@ -161,7 +161,7 @@ contract is stated through it.
 `Steps_trans`, `nat_mod_2_64`, `interpret_u8_of_range`, `interpret_u64_of`,
 `interpret_i32_of_range`, `mem_load_u8_byte`,
 `Sealean.C.SourceSemantics.eval_andThen_assoc` and
-`Sealean.C.Lex.resume_finish`, with their call sites in the owned modules
+`Sealean.C.Lex.resume_finish`, with their call sites in the edited modules
 migrated and their local copies deleted.
 
 **Frame and in-bounds follow-on (A2).** The frame family is the largest
@@ -183,7 +183,7 @@ for that repetition and is not part of this change.
 ## Documentation anchor drift
 
 `docs/json-proof.md` and `docs/c-json-parser.md` cite lines in the modules this
-change edited. Those pages are outside this change's ownership and were not
+change edited. Those pages are outside the files edited here and were not
 edited; the citations now point at the wrong lines, and the corrected target
 lines on the final tree are recorded here. The citing document line is given
 first, then the cited file with its old and new line.
