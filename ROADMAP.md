@@ -121,6 +121,40 @@ occurrences (59 `jsonFrame_`), 220 `inBounds` occurrences over 214 lines, 448
           "basis": "boundary"
         }
       ]
+    },
+    {
+      "revision": 5,
+      "source": "#proposal",
+      "reason": "The remaining duplicated facts in the large JSON modules belong in the shared Facts module, so A2 owns it as well",
+      "changes": [
+        {
+          "item": "A2",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/C/Source/HelperRuns.lean",
+            "Sealean/Examples/ParserFull.lean",
+            "Sealean/Examples/ParserSlice.lean",
+            "Sealean/Examples/ParserScalars.lean",
+            "Sealean/Json/CBoundary.lean",
+            "Sealean/Examples/Grammar.lean"
+          ],
+          "to": [
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/C/Source/HelperRuns.lean",
+            "Sealean/Examples/ParserFull.lean",
+            "Sealean/Examples/ParserSlice.lean",
+            "Sealean/Examples/ParserScalars.lean",
+            "Sealean/Json/CBoundary.lean",
+            "Sealean/Examples/Grammar.lean",
+            "Sealean/Proofs/Facts.lean"
+          ],
+          "basis": "boundary"
+        }
+      ]
     }
   ],
   "collector": "dag/c-semantics-closure",
@@ -437,7 +471,8 @@ occurrences (59 `jsonFrame_`), 220 `inBounds` occurrences over 214 lines, 448
         "Sealean/Examples/ParserSlice.lean",
         "Sealean/Examples/ParserScalars.lean",
         "Sealean/Json/CBoundary.lean",
-        "Sealean/Examples/Grammar.lean"
+        "Sealean/Examples/Grammar.lean",
+        "Sealean/Proofs/Facts.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
