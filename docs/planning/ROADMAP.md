@@ -4,7 +4,7 @@ The source-level result at `78a9385` proves `json_parse_c_total_correct` over th
 elaborated, summary-backed semantics. This roadmap closes the remaining semantics
 gap: execute the shipped C translation unit in an independently specified C
 semantics and transport the public ABI theorem. The handoff is
-`docs/sealean-c-semantics-closure-handoff-78a9385.md`.
+`docs/planning/sealean-c-semantics-closure-handoff-78a9385.md`.
 
 Retained contract: ABI revision 2, input `< 2^30` bytes, nesting depth 8,
 caller-owned tape with capacity at least two words and disjoint input/tape,

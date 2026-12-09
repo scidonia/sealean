@@ -9,7 +9,7 @@ to the core statement form, and emits one definitional equality per function
 against the proved model. The kernel checks the equality; this module is the
 part that is not checked.
 
-The front end is an independent reconstruction. `docs/sealean-c-source-correctness-handoff-09494ff.md`
+The front end is an independent reconstruction. `docs/planning/sealean-c-source-correctness-handoff-09494ff.md`
 names a review commit `09494ff` that is not present in this repository or any
 local object database; no bytes are taken from it, and no bridge, placeholder
 or axiom stands in for it. What the front end guarantees is exactly what the

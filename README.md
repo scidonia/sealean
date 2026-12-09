@@ -92,7 +92,7 @@ from a cached build.
 | `Sealean/Checks.lean` | executable semantic checks and the axiom report |
 | `tools/check_parser_source.sh` | source and header digests, canonical-line pins, and the re-elaborating source gate |
 | `docs/c-semantics.md` | the normative description of the model |
-| `docs/roadmap-c-semantics.md` | the C-semantics roadmap: landed work and open items |
+| `docs/planning/roadmap-c-semantics.md` | the C-semantics roadmap: landed work and open items |
 | `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
 | `docs/json-proof.md` | the final JSON producer proof report: theorem, axioms, artifact identity and trust boundary |
 | `docs/c-json-parser.md` | the final C JSON parser report: theorem, axioms, source identity and trust boundary |
@@ -189,5 +189,5 @@ its trust boundary. `ParserSlice.lean` and
 over `Func` terms, with no global environment and no recursion;
 struct fields and array elements are lvalues over the caller's memory. There
 are no floats, no `switch`/`goto`, and no integer/pointer casts. Nothing here
-claims correspondence to a C compiler or to machine code. `ROADMAP.md` records
+claims correspondence to a C compiler or to machine code. `docs/planning/ROADMAP.md` records
 these as explicit items rather than silent gaps.

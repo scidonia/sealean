@@ -120,7 +120,7 @@ the term equality. The assumptions the lowering makes are:
 
 ## Provenance
 
-The reconstruction is independent. `docs/sealean-c-source-correctness-handoff-09494ff.md`
+The reconstruction is independent. `docs/planning/sealean-c-source-correctness-handoff-09494ff.md`
 names commit `09494ff` on `review/c-source-proof` as carrying the front end and
 the source checks; that commit is absent from this repository and from every
 local object database. No bytes are taken from it and nothing here depends on

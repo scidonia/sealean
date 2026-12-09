@@ -36,4 +36,4 @@ to make it pass. A change to the semantics updates the prose in
 This repository models C semantics and the contract language over it. It does
 not generate code, lower to LLVM, or claim correspondence to a C compiler or a
 machine. A change that adds a compiler/lowering claim does not belong here
-without an explicit scope decision recorded in `ROADMAP.md`.
+without an explicit scope decision recorded in `docs/planning/ROADMAP.md`.
