@@ -1480,7 +1480,7 @@ theorem json_parse_c_boundary_offset :
     refine ⟨by decide, ?_, ?_⟩
     · decide
     · intro k hk
-      exact ⟨_, jsonLexAux_mem_load_u8_byte (hbytes k hk)⟩
+      exact ⟨_, Sealean.Proofs.mem_load_u8_byte (hbytes k hk)⟩
   have hcall : sourceAdmittedCall 2 nullBytes
       [.ptr 1 4, .int (4 : Int), .ptr 1 8, .int (2 : Int)]
       (boundaryWitnessMem nullBytes) :=

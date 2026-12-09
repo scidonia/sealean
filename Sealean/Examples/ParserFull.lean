@@ -4676,24 +4676,6 @@ theorem jsonLexAux_lexEnv_update_i_add (db tb : Block) (do' to' : Offset) (i n c
 
 /-! Byte and whitespace bridges -/
 
-theorem jsonLexAux_mem_load_u8_byte {m : Mem} {b : Block} {o : Offset} {c : UInt8}
-    (h : m.cell? b o = some (.byte c)) :
-    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
-  have hlt256 : (c.toNat : Int) < 256 := Int.ofNat_lt.mpr c.toNat_lt
-  have hmod : (c.toNat : Int) % 256 = (c.toNat : Int) :=
-    Int.emod_eq_of_lt (Int.natCast_nonneg _) hlt256
-  unfold Mem.cell? at h
-  cases hb : m.blocks b with
-  | none => simp [hb] at h
-  | some blk =>
-    by_cases hosz : o < blk.size
-    · have hdata : blk.data o = .byte c := by simpa [hb, hosz] using h
-      have hnot : ¬ blk.size < o + 1 := Nat.not_lt.mpr (Nat.succ_le_of_lt hosz)
-      simp [Mem.load, hb, hnot, Nat.mod_one, hdata, Chunk.size, Chunk.signed, Chunk.decode,
-        Chunk.decodeBytes, Chunk.interpret, Val.normalize]
-      exact hmod
-    · simp [hb, hosz] at h
-
 theorem jsonLexAux_cell_bounds {m : Mem} {b : Block} {o : Offset} {c : UInt8}
     (h : m.cell? b o = some (.byte c)) :
     ∃ blk : Alloc, m.blocks b = some blk ∧ o < blk.size := by
@@ -4866,7 +4848,7 @@ theorem jsonLexAux_refLexAux_some (bs : Json.Bytes) (fuel i : Nat) (tk : Json.To
 theorem jsonLexAux_load_at {bs : Json.Bytes} {db : Block} {do' : Offset} {m : Mem}
     (hbytes : (Assertion.bytes db do' bs).holds m) {k : Nat} (hk : k < bs.length) :
     ∃ c : UInt8, bs.get? k = some c ∧ m.load .u8 db (do' + k) = .ok (.int (c.toNat : Int)) := by
-  refine ⟨bs.get ⟨k, hk⟩, ?_, jsonLexAux_mem_load_u8_byte (hbytes k hk)⟩
+  refine ⟨bs.get ⟨k, hk⟩, ?_, mem_load_u8_byte (hbytes k hk)⟩
   exact List.getElem?_eq_getElem hk
 
 /-! The whitespace loop as deterministic steps -/
@@ -4893,7 +4875,7 @@ theorem jsonLexAux_load_of_get? {bs : Json.Bytes} {db : Block} {do' : Offset} {m
       rw [hg] at hget
       exact Option.some.inj hget
     rwa [h2] at h1
-  exact jsonLexAux_mem_load_u8_byte hcell
+  exact mem_load_u8_byte hcell
 
 theorem jsonLexAux_ws_body_steps
     (db tb : Block) (do' to' : Offset) (n cap k r : Nat) (m : Mem) (bs : Json.Bytes)
@@ -10174,25 +10156,6 @@ def fullWitnessMem (bytes : Json.Bytes) (cap : Nat) : Mem where
     else none
   next := 3
 
-/-- A witness call is admitted. -/
-private theorem fullWitness_load_u8 {m : Mem} {b : Block} {o : Offset} {c : UInt8}
-    (h : m.cell? b o = some (.byte c)) :
-    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
-  have hlt256 : (c.toNat : Int) < 256 := Int.ofNat_lt.mpr c.toNat_lt
-  have hmod : (c.toNat : Int) % 256 = (c.toNat : Int) :=
-    Int.emod_eq_of_lt (Int.natCast_nonneg _) hlt256
-  unfold Mem.cell? at h
-  cases hb : m.blocks b with
-  | none => simp [hb] at h
-  | some blk =>
-    by_cases hosz : o < blk.size
-    · have hdata : blk.data o = .byte c := by simpa [hb, hosz] using h
-      have hnot : ¬ blk.size < o + 1 := Nat.not_lt.mpr (Nat.succ_le_of_lt hosz)
-      simp [Mem.load, hb, hnot, Nat.mod_one, hdata, Chunk.size, Chunk.signed, Chunk.decode,
-        Chunk.decodeBytes, Chunk.interpret, Val.normalize]
-      exact hmod
-    · simp [hb, hosz] at h
-
 theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
     (h30 : bytes.length < 2 ^ 30) (h2 : 2 ≤ cap) (hcap : cap < 2 ^ 64) :
     jsonFullPre [.ptr 1 0, .int (bytes.length : Int), .ptr 2 0, .int (cap : Int)]
@@ -10243,7 +10206,7 @@ theorem fullWitnessPre (bytes : Json.Bytes) (cap : Nat)
       have hcell : (fullWitnessMem bytes cap).cell? 1 (0 + k) =
           some (.byte (bytes[0 + k]'(by omega))) := by
         simp [Mem.cell?, hblk1, hk]
-      exact ⟨_, fullWitness_load_u8 hcell⟩
+      exact ⟨_, mem_load_u8_byte hcell⟩
   · exact Or.inl (by decide)
 
 /-- Two byte lists with the same length that both read back from the witness

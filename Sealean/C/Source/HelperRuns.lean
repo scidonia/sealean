@@ -358,12 +358,6 @@ def literal_inRange : SExpr := .cmp .lt (.var "i" .u64) (.var "n" .u64)
 
 /-! ## Scalar `Val` facts -/
 
-theorem literal_interpret_u64 (x : Int) (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
-    Ty.interpret .u64 x = x := by
-  show Val.normalize 64 x = x
-  unfold Val.normalize
-  rw [Int.emod_eq_of_lt h0 h]
-
 theorem literal_add_u64 (i k : Nat) (h : i + k < 2 ^ 64) :
     Val.arith .u64 .add (.int (i : Int)) (.int (k : Int)) =
       .ok (.int ((i + k : Nat) : Int)) := by
@@ -439,7 +433,7 @@ theorem literal_evalAt (E : Env) (m : Mem) (b o i k : Nat) {blk : Alloc} {c : UI
       (Ty.interpret .u64 ((i + k : Nat) : Int) * (Ty.sizeOf .u8 : Int)) = _
     have h' : Ty.interpret .u64 ((i + k : Nat) : Int) * (Ty.sizeOf .u8 : Int) =
         ((i + k : Nat) : Int) := by
-      rw [literal_interpret_u64 _ h0I haddI]
+      rw [Sealean.Proofs.interpret_u64_of _ h0I haddI]
       show ((i + k : Nat) : Int) * ((Ty.sizeOf .u8 : Nat) : Int) = ((i + k : Nat) : Int)
       rw [show Ty.sizeOf .u8 = 1 from rfl]
       simp
@@ -447,7 +441,7 @@ theorem literal_evalAt (E : Env) (m : Mem) (b o i k : Nat) {blk : Alloc} {c : UI
     exact literal_ptrAdd hblk (by omega)
   rw [hptr]
   simp only [Chunk.ofTy?]
-  exact jsonLexAux_mem_load_u8_byte hcell'
+  exact Sealean.Proofs.mem_load_u8_byte hcell'
 
 /-! ## Cast helpers -/
 
@@ -561,7 +555,7 @@ theorem literal_eval_byte0_eq (E : Env) (m : Mem) (b o i d : Nat) {blk : Alloc}
           (STy.u8.target.sizeOf : Int)) = .ok (.ptr b (o + i)) := by
       show m.ptrAdd (.ptr b o) (Ty.interpret .u64 (i : Int) * (Ty.sizeOf .u8 : Int)) = _
       have h' : Ty.interpret .u64 (i : Int) * (Ty.sizeOf .u8 : Int) = (i : Int) := by
-        rw [literal_interpret_u64 _ (Int.natCast_nonneg _) (by exact_mod_cast hi)]
+        rw [Sealean.Proofs.interpret_u64_of _ (Int.natCast_nonneg _) (by exact_mod_cast hi)]
         show (i : Int) * ((Ty.sizeOf .u8 : Nat) : Int) = (i : Int)
         rw [show Ty.sizeOf .u8 = 1 from rfl]
         simp
@@ -569,7 +563,7 @@ theorem literal_eval_byte0_eq (E : Env) (m : Mem) (b o i d : Nat) {blk : Alloc}
       exact literal_ptrAdd hblk (by omega)
     rw [hptr]
     simp only [Chunk.ofTy?]
-    exact jsonLexAux_mem_load_u8_byte hcell
+    exact Sealean.Proofs.mem_load_u8_byte hcell
   have hb : evalExpr E m (.num d .int) = .ok (.int (d : Int)) := rfl
   rw [show literal_byteIs0 d =
       .cmp .eq (.index (.var "p" (.ptr .u8)) (.var "i" .u64) .u8) (.num d .int) from rfl]
@@ -1767,32 +1761,9 @@ theorem scan_number_env_update (b o n i i' : Nat) :
 
 /-! ## Scalar conversion facts -/
 
-theorem scan_number_interpret_u64_int (x : Int) (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) :
-    Ty.interpret .u64 x = x := by
-  show x % (2 : Int) ^ 64 = x
-  exact Int.emod_eq_of_lt h0 h1
-
-theorem scan_number_interpret_u8_int (x : Int) (h0 : 0 ≤ x) (h1 : x < 256) :
-    Ty.interpret .u8 x = x := by
-  have h2 : (2 : Int) ^ 8 = 256 := by decide
-  show x % (2 : Int) ^ 8 = x
-  rw [h2]
-  exact Int.emod_eq_of_lt h0 h1
-
-theorem scan_number_interpret_i32_int (x : Int) (h0 : 0 ≤ x) (h1 : x < 2 ^ 31) :
-    Ty.interpret .i32 x = x := by
-  have h2 : (2 : Int) ^ 32 = 4294967296 := by decide
-  have h2' : (2 : Int) ^ (32 - 1) = 2147483648 := by decide
-  have hmod : x % (2 : Int) ^ 32 = x := Int.emod_eq_of_lt h0 (by omega)
-  show (let r := x % (2 : Int) ^ 32;
-        if r < (2 : Int) ^ (32 - 1) then r else r - (2 : Int) ^ 32) = x
-  dsimp only
-  rw [hmod, h2', h2]
-  exact ite_eq_left (by omega)
-
 theorem scan_number_interpret_u64 (x : Nat) (hx : x < 2 ^ 64) :
     Ty.interpret .u64 (x : Int) = (x : Int) :=
-  scan_number_interpret_u64_int (x : Int) (by exact_mod_cast Nat.zero_le x)
+  Sealean.Proofs.interpret_u64_of (x : Int) (by exact_mod_cast Nat.zero_le x)
     (by exact_mod_cast hx)
 
 theorem scan_number_interpret_u8 (c : UInt8) :
@@ -1800,12 +1771,12 @@ theorem scan_number_interpret_u8 (c : UInt8) :
   have h : c.toNat < 256 := by
     have := c.toNat_lt
     omega
-  exact scan_number_interpret_u8_int (c.toNat : Int) (by exact_mod_cast Nat.zero_le c.toNat)
+  exact Sealean.Proofs.interpret_u8_of (c.toNat : Int) (by exact_mod_cast Nat.zero_le c.toNat)
     (by exact_mod_cast h)
 
 theorem scan_number_interpret_i32 (x : Nat) (hx : x < 2 ^ 31) :
     Ty.interpret .i32 (x : Int) = (x : Int) :=
-  scan_number_interpret_i32_int (x : Int) (by exact_mod_cast Nat.zero_le x)
+  Sealean.Proofs.interpret_i32_of_range (x : Int) (by exact_mod_cast Nat.zero_le x)
     (by exact_mod_cast hx)
 
 /-- The `u64`-to-`u64` cast of a canonical `u64` integer is the identity. -/
@@ -2525,7 +2496,7 @@ theorem scan_string_eval_byte_i0 (env : Env) (m : Mem) (b : Block) (o i : Nat)
     have hle : o + i ≤ blk.size := by omega
     simp [Mem.ptrAdd, hneg, hblk, htoNat, hle]
   rw [hptr]
-  exact jsonLexAux_mem_load_u8_byte hcell
+  exact Sealean.Proofs.mem_load_u8_byte hcell
 
 /-- A byte load at `p[i + k]`. -/
 theorem scan_string_eval_byte_add (env : Env) (m : Mem) (b : Block) (o i k : Nat)
@@ -2553,7 +2524,7 @@ theorem scan_string_eval_byte_add (env : Env) (m : Mem) (b : Block) (o i k : Nat
     have hleNat : o + (i + k) ≤ blk.size := by omega
     simp [Mem.ptrAdd, scan_string_natCast_add, hneg, hblk, htoNat, hleI, hleNat]
   rw [hptr]
-  exact jsonLexAux_mem_load_u8_byte hcell
+  exact Sealean.Proofs.mem_load_u8_byte hcell
 
 theorem scan_string_eval_add_var (env : Env) (m : Mem) (x : VarName) (i k : Nat)
     (hx : env x = some (.int (i : Int)))
@@ -6223,54 +6194,6 @@ theorem rfc_normalize_of {w : Nat} {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ w) :
   unfold Val.normalize
   exact Int.emod_eq_of_lt h0 h
 
-theorem rfc_interpret_u64_of {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
-    Ty.interpret .u64 x = x :=
-  rfc_normalize_of h0 h
-
-theorem rfc_interpret_i32_of {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
-    Ty.interpret .i32 x = x := by
-  have hp31 : (2 : Int) ^ 31 = 2147483648 := by decide
-  have hp32 : (2 : Int) ^ 32 = 4294967296 := by decide
-  have h' : x < 2147483648 := by rw [← hp31]; exact h
-  show Val.signedValue 32 x = x
-  unfold Val.signedValue Val.normalize
-  rw [hp32]
-  rw [show x % 4294967296 = x from Int.emod_eq_of_lt h0 (by omega)]
-  rw [show (2 : Int) ^ (32 - 1) = 2147483648 from by decide]
-  rw [if_pos h']
-
-theorem rfc_interpret_u8_of {x : Int} (h0 : 0 ≤ x) (h : x < 256) :
-    Ty.interpret .u8 x = x := by
-  show Val.normalize 8 x = x
-  exact rfc_normalize_of h0 (by omega)
-
-theorem rfc_decode_u8_byte (c : UInt8) :
-    Chunk.decode .u8 [.byte c] = .int (c.toNat : Int) := by
-  have h : Val.normalize 8 (c.toNat : Int) = (c.toNat : Int) := by
-    unfold Val.normalize
-    have h' : (2 : Int) ^ 8 = 256 := by decide
-    rw [h', Int.emod_eq_of_lt (Int.natCast_nonneg _) (by exact_mod_cast c.toNat_lt)]
-  simp [Chunk.decode, Chunk.decodeBytes, Chunk.interpret, Ty.isSigned, h]
-
-theorem rfc_mem_load_u8_byte {m : Mem} {b o : Nat} {c : UInt8}
-    (h : m.cell? b o = some (.byte c)) :
-    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
-  unfold Mem.cell? at h
-  cases hb : m.blocks b with
-  | none =>
-      simp only [hb] at h
-      simp at h
-  | some blk =>
-      simp only [hb] at h
-      by_cases hlt : o < blk.size
-      · rw [if_pos hlt] at h
-        have hdat : blk.data o = .byte c := Option.some.inj h
-        have h1 : ¬ o + 1 > blk.size := Nat.not_lt.mpr (Nat.succ_le_of_lt hlt)
-        have h2 : ¬ o % 1 ≠ 0 := by rw [Nat.mod_one]; simp
-        simp [Mem.load, hb, h1, h2, Chunk.size, Chunk.align, hdat, rfc_decode_u8_byte]
-      · rw [if_neg hlt] at h
-        simp at h
-
 theorem rfc_eval_var {E : Env} {m : Mem} {x : VarName} {ty : STy} {v : Val}
     (h : E x = some v) : evalExpr E m (.var x ty) = .ok v := by
   simp [evalExpr, h]
@@ -6281,26 +6204,26 @@ theorem rfc_eval_num {E : Env} {m : Mem} (n : Nat) (t : STy) :
 theorem rfc_cast_u64_u64 {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
     castVal .u64 .u64 (.int x) = .ok (.int x) := by
   show Val.cast .u64 .u64 (.int x) = .ok (.int x)
-  simp [Val.cast, Ty.isInteger, Ty.bitWidth, rfc_interpret_u64_of h0 h,
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, Sealean.Proofs.interpret_u64_of x h0 h,
     rfc_normalize_of h0 h]
 
 theorem rfc_cast_u8_int {x : Int} (h0 : 0 ≤ x) (h : x < 256) :
     castVal .u8 .int (.int x) = .ok (.int x) := by
   show Val.cast .u8 .i32 (.int x) = .ok (.int x)
   simp [Val.cast, Ty.isInteger, Ty.bitWidth, Ty.isSigned,
-    rfc_interpret_u8_of h0 h, rfc_interpret_i32_of h0 (by omega),
+    Sealean.Proofs.interpret_u8_of x h0 h, Sealean.Proofs.interpret_i32_of_range x h0 (by omega),
     rfc_normalize_of h0 (by omega : x < 2 ^ 32)]
 
 theorem rfc_cast_int_int {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
     castVal .int .int (.int x) = .ok (.int x) := by
   show Val.cast .i32 .i32 (.int x) = .ok (.int x)
-  simp [Val.cast, Ty.isInteger, Ty.bitWidth, rfc_interpret_i32_of h0 h,
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, Sealean.Proofs.interpret_i32_of_range x h0 h,
     rfc_normalize_of h0 (by omega : x < 2 ^ 32)]
 
 theorem rfc_cast_int_u64 {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
     castVal .int .u64 (.int x) = .ok (.int x) := by
   show Val.cast .i32 .u64 (.int x) = .ok (.int x)
-  simp [Val.cast, Ty.isInteger, Ty.bitWidth, rfc_interpret_i32_of h0 h,
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, Sealean.Proofs.interpret_i32_of_range x h0 h,
     rfc_normalize_of h0 (by omega : x < 2 ^ 64)]
 
 theorem rfc_cast_int_u64_zero :
@@ -6313,8 +6236,8 @@ theorem rfc_val_arith_u64_add (a b : Nat)
       .ok (.int ((a + b : Nat) : Int)) := by
   unfold Val.arith Val.ofSigned
   simp only [Ty.bitWidth, Ty.isSigned, arithOpToVal]
-  rw [rfc_interpret_u64_of (Int.natCast_nonneg a) (by omega : (a : Int) < 2 ^ 64)]
-  rw [rfc_interpret_u64_of (Int.natCast_nonneg b) (by omega : (b : Int) < 2 ^ 64)]
+  rw [Sealean.Proofs.interpret_u64_of (a : Int) (Int.natCast_nonneg a) (by omega : (a : Int) < 2 ^ 64)]
+  rw [Sealean.Proofs.interpret_u64_of (b : Int) (Int.natCast_nonneg b) (by omega : (b : Int) < 2 ^ 64)]
   rw [rfc_normalize_of (by omega : (0 : Int) ≤ (a : Int) + (b : Int)) hab]
   push_cast
   rfl
@@ -6346,7 +6269,7 @@ theorem rfc_eval_byteAt {E : Env} {m : Mem} {b o : Nat} {idx : SExpr} {k : Nat}
         · simp [Mem.cell?, hblk, hlt'] at hcell
   obtain ⟨blk, hblk, hsize, hdat⟩ := hcell'
   have hv : Ty.interpret .u64 (k : Int) = (k : Int) :=
-    rfc_interpret_u64_of (Int.natCast_nonneg k) (by exact_mod_cast hk64)
+    Sealean.Proofs.interpret_u64_of (k : Int) (Int.natCast_nonneg k) (by exact_mod_cast hk64)
   have h1 : ¬ ((o : Int) + (k : Int) < 0) := by omega
   have h2 : (o : Int) + (k : Int) ≤ (blk.size : Int) := by
     have hs : ((o + k : Nat) : Int) ≤ (blk.size : Int) := by
@@ -6371,7 +6294,7 @@ theorem rfc_eval_byteAt {E : Env} {m : Mem} {b o : Nat} {idx : SExpr} {k : Nat}
     simp only [hblk, h1, h3, if_false, if_true]
     rw [if_pos (Nat.le_of_lt hsize)]
   have hload : m.load .u8 b (o + k) = .ok (.int (c.toNat : Int)) :=
-    rfc_mem_load_u8_byte (m := m) (b := b) (o := o + k) (c := c) hcell
+    Sealean.Proofs.mem_load_u8_byte (m := m) (b := b) (o := o + k) (c := c) hcell
   simp only [rfcByteAt, evalExpr, hidxty, STy.target, Ty.sizeOf]
   simp only [hdata, hidx]
   rw [show m.ptrAdd (.ptr b o) (Ty.interpret .u64 (k : Int) * (((1 : Nat) : Int))) =
@@ -6395,14 +6318,14 @@ theorem rfc_val_compare_le_i32 (x y : Int)
     (hx0 : 0 ≤ x) (hx : x < 2 ^ 31) (hy0 : 0 ≤ y) (hy : y < 2 ^ 31) :
     Val.compare .i32 .le (.int x) (.int y) = .ok (.int (if x ≤ y then 1 else 0)) := by
   simp only [Val.compare, cmpOpToVal]
-  rw [rfc_interpret_i32_of hx0 hx, rfc_interpret_i32_of hy0 hy]
+  rw [Sealean.Proofs.interpret_i32_of_range x hx0 hx, Sealean.Proofs.interpret_i32_of_range y hy0 hy]
   by_cases h : x ≤ y <;> simp [h]
 
 theorem rfc_val_compare_lt_u64 (x y : Int)
     (hx0 : 0 ≤ x) (hx : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy : y < 2 ^ 64) :
     Val.compare .u64 .lt (.int x) (.int y) = .ok (.int (if x < y then 1 else 0)) := by
   simp only [Val.compare, cmpOpToVal]
-  rw [rfc_interpret_u64_of hx0 hx, rfc_interpret_u64_of hy0 hy]
+  rw [Sealean.Proofs.interpret_u64_of x hx0 hx, Sealean.Proofs.interpret_u64_of y hy0 hy]
   by_cases h : x < y <;> simp [h]
 
 
@@ -6582,7 +6505,7 @@ theorem rfc_val_compare_gt_u64 (x y : Int)
     (hx0 : 0 ≤ x) (hx : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy : y < 2 ^ 64) :
     Val.compare .u64 .gt (.int x) (.int y) = .ok (.int (if x > y then 1 else 0)) := by
   simp only [Val.compare, cmpOpToVal]
-  rw [rfc_interpret_u64_of hx0 hx, rfc_interpret_u64_of hy0 hy]
+  rw [Sealean.Proofs.interpret_u64_of x hx0 hx, Sealean.Proofs.interpret_u64_of y hy0 hy]
   by_cases h : x > y <;> simp [h]
 
 theorem rfc_evalCond_int {E : Env} {m : Mem} {e : SExpr} {z : Int}
@@ -9038,7 +8961,7 @@ theorem scan_token_eval_index_u8 {env : Env} {m : Mem} {b : Block} {o : Offset} 
   simp only [STy.target]
   rw [hpad]
   simp only [Chunk.ofTy?]
-  exact jsonLexAux_mem_load_u8_byte hc
+  exact Sealean.Proofs.mem_load_u8_byte hc
 
 theorem scan_token_eval_byte {env : Env} {m : Mem} {b : Block} {o : Offset} {i : Nat} {c : UInt8}
     (hp : env "p" = some (.ptr b o)) (hiE : env "i" = some (.int (i : Int)))
@@ -12236,12 +12159,6 @@ theorem json_lexEnv_update_zero_r (db tb : Block) (do' to' : Offset) (n cap : Na
   by_cases h1 : y = "r"
   · subst h1; simp [json_lexEnv, Env.update]
   simp [json_lexEnv, Env.update, h1]
-
-/-- A canonical `u64` word is its own interpretation. -/
-theorem json_lex_interpret_u64_int {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
-    Ty.interpret .u64 x = x := by
-  simp only [Ty.interpret, Ty.isSigned, Ty.bitWidth, Val.normalize, Bool.false_eq_true, if_false]
-  exact Int.emod_eq_of_lt h0 (by simpa using h)
 
 /-- Casting a `u64` to `u64` reduces to the word modulo `2^64`. -/
 theorem json_lex_cast_u64_u64 (x : Int) :
