@@ -159,7 +159,7 @@ theorem SResumeRet_mem_step {env : Env} {m : Mem} {p : Program} {rt : STy}
     exact h
   exact (sResumeRetFun_mem env m p rt k v).1 s' hfun
 
-/-- A heap whose first two tape words are read-only -/
+/-! ## A heap whose first two tape words are read-only -/
 
 /-- The tape allocation: 24 bytes, writable only from byte 16 (word 2) on. -/
 def probeBlk : Alloc where
