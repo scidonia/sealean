@@ -101,28 +101,98 @@ with the shared fact: explicit-`x` `Ty.interpret .u64`, explicit-`x`
 
 ## Pattern clusters
 
+Paths are relative to `Sealean/`; anchors are on the final tree.
+
 - **`Frame`.** `grep -ro 'Frame' Sealean --include='*.lean' | wc -l` → 168
-  occurrences; `grep -rl 'Frame' Sealean --include='*.lean' | wc -l` → 12 files:
-  `C/Source/CallPath.lean`, `C/Source/Compose.lean`, `C/Source/HelperRuns.lean`,
-  `C/Source/Public.lean`, `C/Source/Theorem.lean`, `Checks.lean`,
-  `Contracts/Assertion.lean`, `Examples/ParserFull.lean`,
-  `Examples/ParserScalars.lean`, `Examples/ParserSlice.lean`,
-  `Json/CBoundary.lean`, `Semantics/Call.lean`.
+  occurrences across 12 files. Per file, with the file's first occurrence (counts
+  sum to 168):
+
+  | File | Occurrences | First occurrence |
+  | --- | --- | --- |
+  | `Examples/ParserScalars.lean` | 56 | `Examples/ParserScalars.lean:3455` |
+  | `Examples/ParserSlice.lean` | 41 | `Examples/ParserSlice.lean:107` |
+  | `Examples/ParserFull.lean` | 29 | `Examples/ParserFull.lean:4537` |
+  | `C/Source/Compose.lean` | 14 | `C/Source/Compose.lean:1094` |
+  | `C/Source/CallPath.lean` | 9 | `C/Source/CallPath.lean:597` |
+  | `Json/CBoundary.lean` | 8 | `Json/CBoundary.lean:518` |
+  | `C/Source/Theorem.lean` | 3 | `C/Source/Theorem.lean:67` |
+  | `Checks.lean` | 2 | `Checks.lean:376` |
+  | `C/Source/Public.lean` | 2 | `C/Source/Public.lean:79` |
+  | `C/Source/HelperRuns.lean` | 2 | `C/Source/HelperRuns.lean:14023` |
+  | `Semantics/Call.lean` | 1 | `Semantics/Call.lean:141` |
+  | `Contracts/Assertion.lean` | 1 | `Contracts/Assertion.lean:149` |
+
 - **`jsonFrame_`.** `grep -ro 'jsonFrame_' Sealean --include='*.lean' | wc -l`
-  → 59 occurrences. A `sort -u | wc -l` form of that command prints
-  `file:match`, so the count of 19 is distinct file/name pairs, not distinct
-  identifiers; the distinct identifiers are 8: `grep -rho 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u`
-  → `jsonFrame_header_extend`, `jsonFrame_input_preserved`, `jsonFrame_mono`,
-  `jsonFrame_other_cells`, `jsonFrame_refl`, `jsonFrame_refl_mem`,
-  `jsonFrame_shift`, `jsonFrame_store`. Per file the 59 occurrences are
-  `ParserSlice.lean` 18, `ParserScalars.lean` 17, `ParserFull.lean` 7,
-  `Compose.lean` 6, `CallPath.lean` 4, `CBoundary.lean` 4, `Checks.lean` 2,
-  `Public.lean` 1.
+  → 59 occurrences. A `sort -u | wc -l` form of that command prints `file:match`,
+  so the count of 19 is distinct file/name pairs, not distinct identifiers; the
+  distinct identifiers are 8: `jsonFrame_header_extend`,
+  `jsonFrame_input_preserved`, `jsonFrame_mono`, `jsonFrame_other_cells`,
+  `jsonFrame_refl`, `jsonFrame_refl_mem`, `jsonFrame_shift`, `jsonFrame_store`.
+  The predicate and its lemmas are declared at:
+
+  | Name | Declaration |
+  | --- | --- |
+  | `jsonFrame` | `Examples/ParserSlice.lean:107` (`def`) |
+  | `jsonFrame_header_extend` | `C/Source/Compose.lean:1094` |
+  | `jsonFrame_input_preserved` | `Json/CBoundary.lean:1248` |
+  | `jsonFrame_mono` | `Examples/ParserFull.lean:9430` |
+  | `jsonFrame_other_cells` | `Json/CBoundary.lean:1272` |
+  | `jsonFrame_refl` | `Examples/ParserSlice.lean:783` (`private`) |
+  | `jsonFrame_refl_mem` | `Examples/ParserFull.lean:9413` |
+  | `jsonFrame_shift` | `Examples/ParserFull.lean:9419` |
+  | `jsonFrame_store` | `Examples/ParserSlice.lean:787` |
+
+  Per file, with the first `jsonFrame_` occurrence (counts sum to 59):
+
+  | File | Occurrences | First occurrence |
+  | --- | --- | --- |
+  | `Examples/ParserSlice.lean` | 18 | `Examples/ParserSlice.lean:783` |
+  | `Examples/ParserScalars.lean` | 17 | `Examples/ParserScalars.lean:4880` |
+  | `Examples/ParserFull.lean` | 7 | `Examples/ParserFull.lean:9413` |
+  | `C/Source/Compose.lean` | 6 | `C/Source/Compose.lean:1094` |
+  | `Json/CBoundary.lean` | 4 | `Json/CBoundary.lean:1248` |
+  | `C/Source/CallPath.lean` | 4 | `C/Source/CallPath.lean:805` |
+  | `Checks.lean` | 2 | `Checks.lean:376` |
+  | `C/Source/Public.lean` | 1 | `C/Source/Public.lean:98` |
+
 - **`inBounds`.** `grep -ro 'inBounds' Sealean --include='*.lean' | wc -l` → 220
   occurrences; `grep -r 'inBounds' Sealean --include='*.lean' | wc -l` → 214
-  lines.
+  lines. Per file, with the first occurrence (counts sum to 220):
+
+  | File | Occurrences | First occurrence |
+  | --- | --- | --- |
+  | `Examples/ParserScalars.lean` | 58 | `Examples/ParserScalars.lean:806` |
+  | `Examples/ParserSlice.lean` | 43 | `Examples/ParserSlice.lean:122` |
+  | `C/Source/HelperRuns.lean` | 42 | `C/Source/HelperRuns.lean:53` |
+  | `Examples/ParserFull.lean` | 32 | `Examples/ParserFull.lean:1055` |
+  | `C/Source/Compose.lean` | 17 | `C/Source/Compose.lean:879` |
+  | `Examples/Whitespace.lean` | 9 | `Examples/Whitespace.lean:71` |
+  | `Examples/Grammar.lean` | 7 | `Examples/Grammar.lean:4787` |
+  | `Examples/Literal.lean` | 5 | `Examples/Literal.lean:106` |
+  | `Examples/StoreByte.lean` | 3 | `Examples/StoreByte.lean:29` |
+  | `Examples/Emit.lean` | 3 | `Examples/Emit.lean:296` |
+  | `Core/Mem.lean` | 1 | `Core/Mem.lean:221` |
+
 - **`HaltsTo.step`.** `grep -ro 'HaltsTo\.step' Sealean --include='*.lean' | wc -l`
   → 448 occurrences; the line count `grep -r 'HaltsTo\.step' ... | wc -l` → 244.
+  Per file, with the first occurrence (counts sum to 448):
+
+  | File | Occurrences | First occurrence |
+  | --- | --- | --- |
+  | `Examples/ParserScalars.lean` | 249 | `Examples/ParserScalars.lean:2503` |
+  | `Examples/ParserFull.lean` | 77 | `Examples/ParserFull.lean:1404` |
+  | `Examples/ParserSlice.lean` | 47 | `Examples/ParserSlice.lean:1177` |
+  | `C/Literal.lean` | 31 | `C/Literal.lean:410` |
+  | `C/String.lean` | 17 | `C/String.lean:140` |
+  | `Examples/String.lean` | 10 | `Examples/String.lean:849` |
+  | `Examples/Grammar.lean` | 5 | `Examples/Grammar.lean:2994` |
+  | `Proofs/While.lean` | 3 | `Proofs/While.lean:24` |
+  | `Json/Walk.lean` | 3 | `Json/Walk.lean:3037` |
+  | `Examples/StoreByte.lean` | 2 | `Examples/StoreByte.lean:81` |
+  | `Examples/Emit.lean` | 2 | `Examples/Emit.lean:378` |
+  | `Semantics/Run.lean` | 1 | `Semantics/Run.lean:463` |
+  | `Examples/Whitespace.lean` | 1 | `Examples/Whitespace.lean:539` |
+
 - **`Nat.strongRecOn`.** `grep -rn 'Nat\.strongRecOn' Sealean --include='*.lean'`
   → 15 sites: `C/Source/Compose.lean:569,620,662`,
   `C/Source/HelperRuns.lean:2265,4561,4877,14403`, `C/String.lean:1277`,
