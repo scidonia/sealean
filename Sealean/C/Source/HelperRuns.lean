@@ -331,13 +331,92 @@ theorem SRunN_loop_by_measure {p : Program} {rt : STy} {c : SExpr} {body : SStmt
         exact ⟨n + n', o', sRunN_append hrun hrun'⟩
       · exact ⟨n, o, hrun⟩
 
+/-- Fuel for the `grammar_step` table: the number of source steps from the
+body entry to the `return r` state, for each `(st, tag)` pair in the table's
+domain. -/
+private def grammar_step_fuel (st tag : Nat) : Nat :=
+  match st with
+  | 0 => match tag with
+         | 0 => 7
+         | 2 => 8
+         | _ => if 6 ≤ tag ∧ tag ≤ 10 then 6 else 8
+  | 1 => 13
+  | 2 => match tag with
+         | 0 => 8 | 1 => 10 | 2 => 9
+         | _ => if 6 ≤ tag ∧ tag ≤ 10 then 7 else 10
+  | 3 => match tag with
+         | 0 => 9 | 2 => 10
+         | _ => if 6 ≤ tag ∧ tag ≤ 10 then 8 else 10
+  | 4 => match tag with | 4 => 9 | 1 => 10 | _ => 10
+  | 5 => match tag with | 10 => 10 | 3 => 11 | _ => 11
+  | 6 => match tag with | 10 => 11 | _ => 11
+  | 7 => match tag with | 5 => 12 | _ => 12
+  | 8 => match tag with
+         | 0 => 14 | 2 => 15
+         | _ => if 6 ≤ tag ∧ tag ≤ 10 then 13 else 15
+  | 9 => match tag with | 4 => 14 | 3 => 15 | _ => 15
+  | _ => 0
+
+private theorem grammar_step_fuel_le (st tag : Nat) (hst : st < 10)
+    (_htag : tag < 11) :
+    st = 0 ∨ st = 1 ∨ st = 2 ∨ st = 3 ∨ st = 4 ∨
+      st = 5 ∨ st = 6 ∨ st = 7 ∨ st = 8 ∨ st = 9 := by omega
+
+private theorem grammar_step_tag_le (tag : Nat) (htag : tag < 11) :
+    tag = 0 ∨ tag = 1 ∨ tag = 2 ∨ tag = 3 ∨ tag = 4 ∨ tag = 5 ∨
+      tag = 6 ∨ tag = 7 ∨ tag = 8 ∨ tag = 9 ∨ tag = 10 := by omega
+
+/-- One table entry: the source run to the `return r` state, the returned
+word, the canonical `u64` cast, and the word's bound. -/
+private theorem grammar_step_run (st tag : Nat) (hst : st < 10) (htag : tag < 11)
+    (m : Mem) (k : SCont) :
+    ∃ (env' : Env),
+      SRunN ⟨bindParams [("st", .u64), ("tag", .u64)] [.int (st : Int), .int (tag : Int)],
+          m, shippedProgram, .u64, bodyOf shippedProgram "grammar_step", k⟩
+        (grammar_step_fuel st tag)
+        (.step ⟨env', m, shippedProgram, .u64, .ret (some (.var "r" .u64)), k⟩) ∧
+      evalExpr env' m (.var "r" .u64) = .ok (.int (grammarStepWord st tag)) ∧
+      ((grammarStepWord st tag).toNat : Int) = grammarStepWord st tag ∧
+      (grammarStepWord st tag).toNat < 2 ^ 64 := by
+  have hst' := grammar_step_fuel_le st tag hst htag
+  rcases hst' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    have htag' := grammar_step_tag_le tag htag
+  all_goals
+    rcases htag' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals
+    refine ⟨_, (SRunN_iff_sRunFun _ _ _).2 (by rfl), by rfl, by decide, by decide⟩
+
 /-- The universal `grammar_step` run. -/
 theorem grammar_step_run_universal :
     ∀ (args : List Val) (m : Mem) (k : SCont), grammarStepPre args m →
       ∃ (f : SFunc) (v : Val) (m' : Mem),
         shippedProgram.lookup "grammar_step" = some f ∧
           grammarStepPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
-  sorry
+  intro args m k hpre
+  obtain ⟨st, tag, rfl, hst, htag⟩ := hpre
+  obtain ⟨fn, hfn⟩ : ∃ g, shippedProgram.lookup "grammar_step" = some g := ⟨_, rfl⟩
+  have hparams : fn.params = [("st", .u64), ("tag", .u64)] := by
+    have h : (shippedProgram.lookup "grammar_step").map (fun f => f.params) =
+        some [("st", .u64), ("tag", .u64)] := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hret : fn.ret = .u64 := by
+    have h : (shippedProgram.lookup "grammar_step").map (fun f => f.ret) = some .u64 := by
+      decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hbody : fn.body = bodyOf shippedProgram "grammar_step" := by
+    simp [bodyOf, hfn]
+  obtain ⟨env', hrun, heval, hcast, hlt⟩ := grammar_step_run st tag hst htag m k
+  refine ⟨fn, .int ((grammarStepWord st tag).toNat : Int), m, hfn,
+    ⟨st, tag, rfl, rfl, ?_⟩, ?_⟩
+  · rw [hcast]
+  · refine BodyRun_of_ret_u64 (e := .var "r" .u64) (x := (grammarStepWord st tag).toNat)
+      (n := grammar_step_fuel st tag) (env' := env') hret rfl ?_ ?_ hlt
+    · rw [hparams, hret, hbody]
+      exact hrun
+    · rw [hcast]
+      exact heval
 
 /-- The universal `literal` run. -/
 theorem literal_run_universal :
