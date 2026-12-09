@@ -1,4 +1,6 @@
-# Sealean
+<p align="center"><img src="assets/sealean-repo-banner.svg" alt="SeaLean" width="100%"></p>
+
+# SeaLean
 
 A Lean model of a C subset's semantics, and the contract language stated over
 it. There is no compiler, no lowering and no target correspondence here: the

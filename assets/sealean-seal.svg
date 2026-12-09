@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">SeaLean seal</title>
+  <desc id="desc">The SeaLean seal: a teal seal with a mint verification check on a deep navy tile.</desc>
+  <rect x="4" y="4" width="120" height="120" rx="33" fill="#142F40" stroke="#254A58" stroke-width="1"/>
+  <path fill="#66E3C5" d="M37 69
+    C43 65 52 63 59 59
+    C68 54 68 43 75 36
+    C82 28 93 29 99 35
+    C102 38 102 42 106 44
+    L110 46
+    C113 48 112 52 109 54
+    C105 57 99 58 93 57
+    C90 64 85 71 77 76
+    C76 82 71 89 63 93
+    C61 94 59 92 60 90
+    L63 82
+    C54 84 44 83 36 79
+    C33 86 26 90 19 90
+    C21 85 24 79 29 75
+    C23 72 19 67 17 61
+    C24 61 32 64 37 69Z"/>
+  <circle cx="92" cy="42" r="2.7" fill="#102936"/>
+  <path d="m81 92 8 8 17-17" fill="none" stroke="#8CF0B0" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
