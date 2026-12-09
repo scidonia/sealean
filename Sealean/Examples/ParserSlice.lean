@@ -2,6 +2,7 @@ import Sealean.Examples.Whitespace
 import Sealean.Examples.Emit
 import Sealean.Json.Abi
 import Sealean.Contracts.Contract
+import Sealean.Contracts.Frame
 import Sealean.Proofs.While
 
 namespace Sealean.Examples
