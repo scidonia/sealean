@@ -20,10 +20,14 @@ equality
 Each equality is a ground term equality closed by the kernel's definitional
 equality (`Eq.refl`); the `#print axioms` reports at the end are the evidence.
 A changed C branch or store changes the emitted term and the equality fails:
-`tools/check_parser_source.sh --gate` re-elaborates this module (a plain
-`lake build` does not track the C file), and
-`tools/check_parser_source.sh --negative` mutates a store and a branch in a
-temporary tree and requires the named equality to fail.
+`tools/check_parser_source.sh --gate` re-elaborates this module and
+`./Sealean/C/Source/Program.lean`, the two `include_str` reads of the pinned
+bytes, plus the source-body modules (a plain `lake build` does not track the C
+file), and
+`tools/check_parser_source.sh --negative` runs four fixtures: a control must
+elaborate, a store mutation and a branch mutation must each fail the named
+equality, and a copy of the reader over the mutated store must fail with the
+`sourceProgram:` marker.
 
 ## Assumption record
 

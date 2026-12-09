@@ -280,8 +280,9 @@ not the typing claim; the soundness lemma is what makes it one.
 **Source-pin status.** `tools/check_parser_source.sh` pins the source digest
 `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37` and the
 header digest `00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47`,
-and its `--gate` mode re-elaborates `Sealean/C/SourceSemantics.lean` and the
-source-body modules; on this tip it printed `source gate OK (C revision
+and its `--gate` mode re-elaborates `Sealean/C/SourceSemantics.lean`,
+`Sealean/C/Source/Program.lean` and the source-body modules; on this tip it
+printed `source gate OK (C revision
 ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)` with 16
 axiom reports within `{propext, Classical.choice, Quot.sound}`. Section 8 has
 the digests and the store lines; section 11 has the commands. The Lean source
@@ -782,9 +783,10 @@ token-count macro and documents the ABI facts.
 | `c/json_parser.h` | `00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47` |
 
 `tools/check_parser_source.sh` pins the two digests in the table above and the
-two entry store lines below, and its `--gate` mode re-elaborates the source
-bodies (section 11). The entry lines are the declaration in the header and the
-definition in the source; the store lines are:
+two entry store lines below, and its `--gate` mode re-elaborates
+`Sealean/C/SourceSemantics.lean`, `Sealean/C/Source/Program.lean` and the
+source-body modules (section 11). The entry lines are the declaration in the
+header and the definition in the source; the store lines are:
 
 ```c
   tape[0] = s;
@@ -860,6 +862,8 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes (revision-1 ghost-count form; revision 2 is `jsonParse_source_entry`) | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
 | C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh --gate` (green on this tip) | delivered |
 | E | Public source entry: the independent source program at `sourceAdmittedCall`, with termination, terminal uniqueness, fault freedom, the status word, the frame with input and unrelated-cell preservation, the `decodePublicResult` observation, the committed prefix and the `cReference` policy; the reified-model-body theorem is the companion | `shipped_json_parse_c_correct`, `shipped_json_parse_c_public_decode`, `shipped_json_parse_c_reference_agreement`, `shipped_json_parse_c_witness` (`Sealean/C/Source/Public.lean`), over `ShippedJsonParseCCorrect` (`Sealean/C/Source/Theorem.lean`) and `sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`); `json_parse_c_total_correct` (the reified-model-body companion), `sourceSummarySteps`, `sourceSummarySteps_holds`, `sourceReachableSteps`, `json_parse_c_invalid`, `json_parse_c_capacity`, `json_parse_c_depth`, `json_parse_c_boundary_offset`, `json_parse_c_null_decodes` (`Sealean/Json/CBoundary.lean`); `bash tools/check_parser_source.sh --gate` (green on this tip); `bash tests/checks/axioms.sh` | proved at the source-semantics boundary; no compiled correspondence claimed |
+| V1 | The source gate re-elaborates the independent reader so a cached `Program.olean` cannot stand in for the pinned bytes | `bash tools/check_parser_source.sh --gate` (re-elaborates `Sealean/C/Source/Program.lean`) and the `--negative` reader control | delivered |
+| V2 | The ten-case native harness is tracked with a failing mutation control | `tests/checks/abi.sh`, `tests/abi/abi_smoke.c`, `bash tests/checks/abi.sh` and `bash tests/checks/abi.sh --negative` (green on this tip) | delivered |
 
 ### Regressions
 
@@ -895,15 +899,24 @@ lake build
 bash tests/checks/axioms.sh
 bash tools/check_parser_source.sh --gate
 bash tools/check_parser_source.sh --negative
+bash tests/checks/abi.sh
+bash tests/checks/abi.sh --negative
 ```
 
 `lake build` elaborates the semantics, the checks and the source modules;
 `tests/checks/axioms.sh` re-elaborates
 `Sealean/Checks.lean` and applies the axiom policy of section 5;
 `tools/check_parser_source.sh --gate` applies the digest and canonical-line
-binding of section 8 and then re-elaborates `Sealean/C/SourceSemantics.lean` and
-the source-body modules (`String`, `Literal`, `Digit`, `GrammarTable`, `Lex`),
-so the C bytes are read again rather than taken from a cached elaboration.
+binding of section 8 and then re-elaborates `Sealean/C/SourceSemantics.lean`,
+`Sealean/C/Source/Program.lean` and the source-body modules (`String`,
+`Literal`, `Digit`, `GrammarTable`, `Lex`), so the C bytes are read again rather
+than taken from a cached elaboration.
+
+`tests/checks/abi.sh` sets `CC` (default `cc`), compiles
+`tests/abi/abi_smoke.c` against `c/json_parser.c` into a throwaway binary and
+runs ten cases; with `--negative` it cuts the count store to `tape[1] = 0;` in a
+temporary copy and requires
+`abi: negative control rejected the count-store mutation`.
 
 The four commands were observed green at this revision, run from the
 repository root under the pinned toolchain `leanprover/lean4:v4.35.0`
@@ -913,17 +926,22 @@ repository root under the pinned toolchain `leanprover/lean4:v4.35.0`
 `{propext, Classical.choice, Quot.sound}`, and no report named `sorryAx`;
 `bash tools/check_parser_source.sh --gate` printed `source gate OK (C revision
 ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`, having
-re-elaborated `Sealean/C/SourceSemantics.lean` and the source-body modules and
-requiring the script's expected 16 axiom reports within
+re-elaborated `Sealean/C/SourceSemantics.lean`,
+`./Sealean/C/Source/Program.lean` and the source-body modules and requiring the
+script's expected 16 axiom reports within
 `{propext, Classical.choice, Quot.sound}`; and
 `bash tools/check_parser_source.sh --negative` exited 0, printing
 `negative gate: control elaborated`,
-`negative gate: store mutation rejected (source gate: json_parse)` and
-`negative gate: branch mutation rejected (source gate: json_machine)`.
+`negative gate: store mutation rejected (source gate: json_parse)`,
+`negative gate: branch mutation rejected (source gate: json_machine)` and
+`negative gate: reader control rejected the mutated body (sourceProgram: ...)`.
 
 ## 12. What is not claimed
 
-- No compiled binary or machine code.
+- No compiled binary or machine code. The ABI harness compiles a throwaway
+  test binary at test time; nothing compiled is tracked or committed, and the
+  harness makes no claim about a compiler, a lowering, a machine, or the Lean
+  model.
 - No compiler, lowering, or target correspondence; the repository models C
   semantics and does not lower to LLVM (`AGENTS.md`).
 - No Lean-LLVM parser, `Reference` instance, or equality with

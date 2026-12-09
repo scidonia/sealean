@@ -24,9 +24,13 @@ ordinary identifier.
 
 What remains trusted for production is tokenising, parsing and term
 construction; their binding to the pinned bytes is the digest-and-line pin in
-`tools/check_parser_source.sh` plus the elaboration-time `include_str` read
-(this module re-reads the C file when `lake env lean` elaborates it; a plain
-`lake build` does not track it).
+`tools/check_parser_source.sh` plus the elaboration-time `include_str` read.
+`tools/check_parser_source.sh --gate` re-elaborates this module together with
+`SourceSemantics.lean` and the source-body modules, so a cached `Program.olean`
+cannot stand in for the pinned bytes; the C file itself is still not tracked by
+`lake build`. `tools/check_parser_source.sh --negative` copies this module over
+a mutated store line and requires
+`sourceProgram: the reader no longer distinguishes a changed body line`.
 -/
 
 import Lean

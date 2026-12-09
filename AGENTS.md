@@ -11,6 +11,11 @@ nix dev shell; `lake build` is the whole build.
   `Sealean/Checks.lean`, runs the `#guard` facts, and requires every
   `#print axioms` report to name only the allowed set. `LAKE=/path/to/lake` may
   be set when the pinned `lake` is not on `PATH`.
+- ABI harness: `bash tests/checks/abi.sh`. It compiles the pinned parser with a
+  stock C compiler and runs the ten smoke cases from `tests/abi/abi_smoke.c`;
+  `CC` selects the compiler and defaults to `cc`, and the harness needs a C
+  compiler on `PATH`. `--negative` rebuilds a temporary copy whose count store
+  is `tape[1] = 0;` and requires the harness to reject it.
 
 ## Allowed axioms
 

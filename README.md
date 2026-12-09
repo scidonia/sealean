@@ -43,8 +43,9 @@ bash tools/check_parser_source.sh --gate
 `Sealean/Checks.lean` and requires every `#print axioms` report to name only
 `propext`, `Classical.choice` and `Quot.sound`. The source gate pins the sha256
 of `c/json_parser.c` and `c/json_parser.h` and the canonical body lines, then
-re-elaborates `Sealean/C/SourceSemantics.lean` and the source-body modules, so
-the C bytes are read again rather than taken from a cached build.
+re-elaborates `Sealean/C/SourceSemantics.lean`, `Sealean/C/Source/Program.lean`
+and the source-body modules, so the C bytes are read again rather than taken
+from a cached build.
 
 ## Layout
 
