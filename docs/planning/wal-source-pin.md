@@ -54,8 +54,8 @@ generated	build	sqlite_cfg.h	a90ba202980a0d0e712f04502458a89957165c1c078ab08ad54
 ```
 
 The closure is not taken on trust from that list. The preprocessor dependency
-query over `src/wal.c` with the recorded flags (`cc -MM`, with the source and
-build directories on the search path so `"sqlite3.h"`, `"sqlite_cfg.h"`,
+query over `src/wal.c` with the recorded defines and only the source and build
+include paths (`cc -MM`, so `"sqlite3.h"`, `"sqlite_cfg.h"`,
 `"parse.h"` and `"opcodes.h"` resolve to the build directory) names every
 project-local file the translation unit reads. Every path it names must appear
 as a `pinned` or `generated` row; the contract asserts the containment. The
@@ -106,7 +106,9 @@ the branch it selects:
 | `SQLITE_ENABLE_PERCENTILE` | `1` | Recorded compile define; outside the projected spans. |
 | `SQLITE_HAVE_ZLIB` | `1` | Recorded compile define; outside the projected spans. |
 | `BUILD_sqlite` | `1` | Promotes symbols in the shared-library build; outside the projected spans. |
-| `SQLITE_OMIT_WAL`, `SQLITE_DEBUG`, `SQLITE_USE_SEH` | undefined | `struct Wal`'s SEH, debug and exclusion fields are preprocessed out. |
+| `_HAVE_SQLITE_CONFIG_H` | defined | `sqliteInt.h:213-214` includes `sqlite_cfg.h`, which supplies `HAVE_UINT32_T`, `HAVE_UINT16_T`, `HAVE_INT16_T` and `HAVE_UINT8_T`. |
+| `SQLITE_DEBUG`, `SQLITE_USE_SEH` | undefined | The debug and SEH fields of `struct Wal` are preprocessed out. |
+| `SQLITE_OMIT_WAL` | undefined | The whole WAL implementation remains compiled in: in the pinned `src/wal.c`, `#ifndef SQLITE_OMIT_WAL` encloses it from line 250 to its `#endif` at line 4829. This define selects no `struct Wal` field. |
 | `SQLITE_ENABLE_SNAPSHOT`, `SQLITE_ENABLE_SETLK_TIMEOUT` | undefined | The snapshot and lock-timeout fields of `struct Wal` are preprocessed out. |
 | `SQLITE_INT64_TYPE`, `_MSC_VER`, `__BORLANDC__` | undefined | The `#else` branch of `sqlite.h.in:303-305` is selected: `sqlite_int64` is `long long int`, `sqlite_uint64` is `unsigned long long int`. |
 | `SQLITE_DISABLE_INTRINSIC` | undefined | The `GCC_VERSION` definition is taken at `sqliteInt.h:111-115`. |
@@ -302,8 +304,10 @@ fails even when both map and projection were regenerated consistently.
 ## 5. Reproducing the pin
 
 The commands below are ordered so that each named input exists before it is
-used. `curl`, `tar`, a C compiler, `sha256sum`, `cmp`, `mktemp`, `awk` and
-`sed` are the only tools required. Run from the repository root.
+used. Beyond `bash`, `make` and a C compiler, the pin and its contract use
+`curl`, `tar`, `sha256sum`, `cmp`, `mktemp`, `mkdir`, `awk`, `sed`, `grep`,
+`dd`, `cp`, `head` and `tail`; all are POSIX or coreutils tools. Run from the
+repository root.
 
 ```sh
 # 1. Fetch the pinned release tarball and verify its digest.
@@ -347,8 +351,8 @@ bash c/sqlite/pin_contract.sh --source "$SQLITE_SRC" --build "$SQLITE_BUILD"
 
 Expected results: `--check` ends with `32 passed, 0 failed, 0 skipped` and
 exits 0; the strict compile exits 0 with empty stderr; the probe prints the 48
-rows of section 2 and exits 0; the contract prints eight `PASS` lines, ends
-with `8 passed, 0 failed`, and exits 0.
+rows of section 2 and exits 0; the contract prints nine `PASS` lines, ends
+with `9 passed, 0 failed`, and exits 0.
 
 `make wal.o util.o` builds the generated headers `sqlite3.h`, `sqlite_cfg.h`,
 `parse.h` and `opcodes.h` as prerequisites. `make -n -B wal.o` forces the
