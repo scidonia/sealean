@@ -523,7 +523,24 @@ semantics it borrows is the same one a compiler would target.
   casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
   declarations, `do`/`while`, `+=` and the reader's `*p++` lowering) extend the
   checked subset; a translation unit that uses them is read by its own trusted
-  reader, and the kernel still checks only the emitted term.
+  reader, and the kernel still checks only the emitted term. The WAL checksum
+  unit is the first such translation unit: `Sealean/Sqlite/Wal/Program.lean`
+  reads the pinned `c/sqlite/wal_pin.c` at elaboration time, strips comments,
+  tokenizes, locates the unique `static void walChecksumBytes` definition,
+  expands the pinned `BYTESWAP32` macro by token substitution of its pure
+  argument, lowers the `do`/`while` loop, `+=`, the hoisted `*aData++`
+  temporary and the uninitialised `tmp` declaration, and annotates the body
+  with `inferProgram` to emit `walChecksumProg`. The kernel checks that emitted
+  term: `walChecksum_typed_check` typechecks it, `walChecksum_census` names the
+  swapped loop, the 64-byte unrolled loop, the ordinary pair, the pointer test
+  and both output stores in it, and `walChecksum_mutation_sensitive` requires a
+  one-line data-dependent mutation of the pinned bytes to produce a
+  structurally different program. The reader refuses an unrecognised
+  construct, a second definition, an unrecognised macro use, or a
+  post-increment outside the admitted lowering, and the elaboration refuses a
+  no-op mutation or an unchanged term. `tools/check_parser_source.sh` covers
+  the JSON front end only, so the WAL source binding is the focused
+  re-elaboration of `Sealean/Sqlite/Wal/Program.lean`; that reader is trusted.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
 - Nothing here claims that a C compiler compiles the modelled function to the
@@ -565,8 +582,10 @@ semantics it borrows is the same one a compiler would target.
    elaborated: the five required definitions `json_parse`, `json_lex`,
    `json_machine`, `grammar_step` and `scan_number` have their kernel-checked
    term equalities, the remaining helper bodies have their own source-body
-   theorems, and section 9 states the boundary. The general front end and
-   contract attachment remain open.
+   theorems, and section 9 states the boundary. The WAL checksum unit has a
+   module-specific reader that emits its body and a mutation control; a reader
+   for that unit that carries source spans and attaches adjacent contracts is
+   not yet built. The general front end and contract attachment remain open.
 6. Extend the frame rule to access confinement. The preservation half is
    delivered (`store_frame`, section 7); what remains is a postcondition that
    states exactly which footprint was written and a trace or effect projection
