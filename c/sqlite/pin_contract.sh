@@ -5,7 +5,7 @@
 #
 # Usage: bash c/sqlite/pin_contract.sh --source DIR --build DIR [--cc CC]
 #
-# Eight independent assertions P1-P8, one PASS/FAIL line each, a final
+# Nine independent assertions P1-P9, one PASS/FAIL line each, a final
 # "N passed, M failed" line, and exit 0 iff every assertion passed. Exit 2
 # is reserved for the harness's own usage or setup errors. Every temporary
 # copy lives under mktemp -d and is removed on exit; nothing is written
@@ -25,8 +25,8 @@ usage: bash c/sqlite/pin_contract.sh --source DIR --build DIR [--cc CC]
   --cc CC        C compiler (default: cc)
 
 Prints one PASS <id> <detail> or FAIL <id> <detail> line for each of the
-eight assertions P1-P8 and a final "N passed, M failed" line. Exits 0 iff
-all eight passed, 1 when an assertion failed, and 2 only for its own usage
+nine assertions P1-P9 and a final "N passed, M failed" line. Exits 0 iff
+all nine passed, 1 when an assertion failed, and 2 only for its own usage
 or setup errors.
 EOF
 }
@@ -690,6 +690,33 @@ check_p8() {
   pass P8 "determinism: repeated and locale/zone-varied projections are identical"
 }
 
+# P9: the manifest regenerates byte-identically from the declared inputs.
+check_p9() {
+  if [ ! -f "$PIN_SCRIPT" ]; then
+    fail P9 "manifest: tools/wal_source_pin.sh is absent"
+    return
+  fi
+
+  local rc
+  bash "$PIN_SCRIPT" --manifest --source "$SOURCE" --build "$BUILD" \
+    >"$TMP_W/p9.manifest" 2>"$TMP_W/p9.err"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail P9 "manifest: wal_source_pin.sh --manifest exited $rc"
+    return
+  fi
+  if [ ! -e "$PINS" ]; then
+    fail P9 "manifest: c/sqlite/pins.tsv is absent"
+    return
+  fi
+  if ! cmp -s "$TMP_W/p9.manifest" "$PINS"; then
+    fail P9 "manifest: --manifest output is not byte-identical to c/sqlite/pins.tsv"
+    return
+  fi
+
+  pass P9 "manifest: byte-identical to c/sqlite/pins.tsv"
+}
+
 check_p1
 check_p2
 check_p3
@@ -698,6 +725,7 @@ check_p5
 check_p6
 check_p7
 check_p8
+check_p9
 
 printf '%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [ "$FAILED" -eq 0 ]; then
