@@ -4,8 +4,11 @@
 > `dag/c-source-correctness` at `78a9385`. Its closure plan was executed on
 > `dag/c-semantics-closure` (S4b `0b49b50`, S5 `110d90a`, record `e17b3a2`).
 > Its step-5 residuals are closed by V1 (the gate re-elaborates the reader,
-> `643556d`) and V2 (the tracked ABI harness, `e6217f0`). The header digest in
-> its verification record,
+> `643556d`) and V2 (the tracked ABI harness, `e6217f0`). The negative gate
+> mutates the entry's store and a reachable callee branch (`if (w % 4 == 1)`
+> inside `json_machine`), and adds a reader control; the ABI `--negative`
+> mutates the count store. No distinct helper-body fixture beyond that branch
+> was added. The header digest in its verification record,
 > `75c947ff982260f11553338e5bcb222336d09ea14b33edccacee4425820b81f4`,
 > predates S6's `JSON_MAX_TOKENS` removal; the current header is
 > `00fe41c0dc9c2c8d81d8777331f78c1979a25428e980994643492b29ea9cdf47` and the
