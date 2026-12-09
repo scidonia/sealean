@@ -21,6 +21,10 @@ the prepared-tape precondition: `jsonLexPre` alone admits a tape whose header
 words are read-only, and a store cannot make them writable, so S4b carries the
 `Compose.lean` correction.
 
+The per-item `commit` fields in the block below are planned squash subjects.
+This run delivered each item's own reviewed commits on a branch, so the history
+carries those subjects rather than the planned ones.
+
 | Item | Outcome |
 | --- | --- |
 | S6 | Remove the unused `JSON_MAX_TOKENS` macro, re-pin the source gate, and keep the C ABI/regressions green. |
