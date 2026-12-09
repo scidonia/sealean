@@ -49,85 +49,119 @@ re-elaborates `Sealean/C/SourceSemantics.lean`, `Sealean/C/Source/Program.lean`
 and the source-body modules, so the C bytes are read again rather than taken
 from a cached build.
 
-## Layout
+## Contract examples
 
-| Path | Contents |
-| --- | --- |
-| `Sealean/Core/Basic.lean` | blocks, offsets, the fault vocabulary |
-| `Sealean/Core/Ty.lean` | C types and layout facts |
-| `Sealean/Core/Val.lean` | values, arithmetic, comparisons, conversions, environments |
-| `Sealean/Core/Mem.lean` | memory cells, chunks, encoding/decoding, load/store/alloc/free |
-| `Sealean/Core/Expr.lean` | typed expressions and lvalues |
-| `Sealean/Core/Stmt.lean` | statements and functions |
-| `Sealean/Semantics/Eval.lean` | expression and lvalue evaluation |
-| `Sealean/Semantics/Step.lean` | small-step statement semantics and outcomes |
-| `Sealean/Semantics/Extern.lean` | verified external kernel fixtures and the extern step contract |
-| `Sealean/Semantics/Alloc.lean` | allocation and release kernels with freshness, extent and release |
-| `Sealean/Contracts/Footprint.lean` | finite byte footprints and separation |
-| `Sealean/Contracts/Assertion.lean` | byte-range, points-to, initialization and permission assertions |
-| `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |
-| `Sealean/Contracts/Frame.lean` | memory agreement outside a region, preservation lemmas, writability and in-bounds invariance |
-| `Sealean/Contracts/Extern.lean` | kernel contract view and a two-call composed contract |
-| `Sealean/Proofs/Facts.lean` | shared numeric, interpretation, load, run-composition and resume facts |
-| `Sealean/Proofs/Hoare.lean` | statement total-correctness triples, the store frame rule and the total-correctness bridge |
-| `Sealean/Proofs/While.lean` | the loop rule and its triple form |
-| `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
-| `Sealean/Examples/Skip.lean` | total-correctness fixture for `skip` |
-| `Sealean/Examples/Whitespace.lean` | whitespace scanner with a loop invariant |
-| `Sealean/Examples/Number.lean` | unsigned-decimal scanner with the maximal digit run and the value bound on its returned scalar |
-| `Sealean/Examples/Literal.lean` | exact `null`/`true`/`false` scanner |
-| `Sealean/Examples/Emit.lean` | packed 64-bit record store and decoder |
-| `Sealean/Examples/ParserSlice.lean` | source-bound whitespace + null slice of the shipped scalar parser |
-| `Sealean/Examples/ParserScalars.lean` | source-bound scalar-value slice: strings, escapes, UTF-8, numbers, literals |
-| `Sealean/Examples/ParserFull.lean` | full scalar parser over the shipped `json_parse` entry: total correctness, fault freedom, reference status and tape |
-| `Sealean/Examples/String.lean` | quoted-string scanner with escapes and strict UTF-8 |
-| `Sealean/Examples/Grammar.lean` | structural grammar state machine and accept/refuse agreement |
-| `Sealean/Examples/FullGrammar.lean` | full value grammar proof module over the structural machine |
-| `Sealean/C/Frontend.lean` | the admitted-C parser, typing and lowering that elaborates the shipped translation unit |
-| `Sealean/C/SourceSemantics.lean` | the build-time elaboration of `c/json_parser.c` and `c/json_parser.h`, the five kernel-checked term equalities, and the assumption record |
-| `Sealean/C/Source/` | independent source syntax, typing, execution, reader, composition, helper runs and the public theorem |
-| `Sealean/C/String.lean` | source-body theorem for `scan_string` |
-| `Sealean/C/Literal.lean` | source-body theorem for `literal` |
-| `Sealean/C/Digit.lean` | source-body theorem for the digit scanner |
-| `Sealean/C/GrammarTable.lean` | source-body theorem for `grammar_step` on its table domain |
-| `Sealean/C/Lex.lean` | source-body theorems for `scan_token` and `rfc_number`, and the kernel-to-source links for `scan_token`, `rfc_number`, `scan_number`, `scan_string` and `literal` |
-| `Sealean/Checks.lean` | executable semantic checks and the axiom report |
-| `tools/check_parser_source.sh` | source and header digests, canonical-line pins, and the re-elaborating source gate |
-| `docs/c-semantics.md` | the normative description of the model |
-| `docs/planning/roadmap-c-semantics.md` | the C-semantics roadmap: landed work and open items |
-| `docs/json-correctness.md` | the JSON producer proof target, what is proved, and the open C-implementation premise |
-| `docs/json-proof.md` | the final JSON producer proof report: theorem, axioms, artifact identity and trust boundary |
-| `docs/c-json-parser.md` | the final C JSON parser report: theorem, axioms, source identity and trust boundary |
-| `docs/json-spec.md` | the complete JSON correctness specification and its instantiation |
-| `experiments/json-bench/` | the flat C producer against simdjson and yyjson, with raw results |
-| `Sealean/Json/Contract.lean` | the reference/producer interface and its composition theorem |
-| `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
-| `Sealean/Json/Abi.lean` | tape header, status, refusal and record decode with the 16 + 8*count extent |
-| `Sealean/Json/CReference.lean` | the entry observation and producer, the five-field reference premise, and the canonical reference that discharges it |
-| `Sealean/Json/CBoundary.lean` | `json_parse_c_total_correct`, the reified-model-body theorem, and `jsonParse_entry_correct_cReference`, the unconditional call-boundary theorem |
-| `Sealean/Json/Walk.lean` | model-side tape walk: canonical tokenizer, C2 observation, ABI record agreement, emission `Func` |
-| `Sealean/Json/Correct.lean` | conditional producer agreement over a named reference premise |
-| `Sealean/Json/Main.lean` | conditional `SpecCorrect` theorems for the model producer |
-| `Sealean/Json/Artifact.lean` | benchmark limits and artifact-identity record |
+A contract is a `Contract` — a precondition and a postcondition over the
+argument list, the initial heap, the returned value and the final heap — and the
+claim is `SatisfiesTotal` (or `Verified`, which adds fault freedom). The worked,
+kernel-checked instances live in `Sealean/Examples/`.
 
-## Example
+### Straight line: `store_byte`
 
 ```lean
+def storeByteFunc : Func where
+  name := "store_byte"
+  params := [{ name := "p", ty := .ptr .u8 }]
+  ret := .void
+  body :=
+    .seq (.assign (.deref (.var "p" (.ptr .u8)) .u8) (.const (.int 42) .u8))
+      (.ret none)
+
+/-- `p` points at a live, writable, in-bounds byte. -/
+def storeBytePre (args : List Val) (m : Mem) : Prop :=
+  ∃ b o, args = [.ptr b o] ∧ m.inBounds b o 1 = true ∧ m.writable b o 1 = true
+
+/-- The byte reads back as 42; every other block and every cell of the written
+block outside the stored byte is unchanged. -/
+def storeBytePost (args : List Val) (m : Mem) (v : Val) (m' : Mem) : Prop :=
+  ∃ b o, args = [.ptr b o] ∧ v = .undef ∧
+    m'.load .u8 b o = .ok (.int 42) ∧
+    (∀ b' j, b' ≠ b → m'.cell? b' j = m.cell? b' j) ∧
+    (∀ j, ¬ (o ≤ j ∧ j < o + 1) → m'.cell? b j = m.cell? b j)
+
 def storeByteContract : Contract where
   pre := storeBytePre
   post := storeBytePost
 
-theorem storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract := …
+theorem storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract := by
+  refine satisfiesTotal_of_triple ?_
+  …
 ```
 
-The precondition names a live, writable byte; the postcondition says the byte
-loads back as `42`, every other block is unchanged, and the written block's
-other cells are unchanged. The proof goes through the statement triples in
-`Sealean/Proofs/Hoare.lean`: `satisfiesTotal_of_triple` turns a triple at
-`.stop` into the total-correctness claim, `seq_rule` and `assignHeap_rule`
-discharge the statements, `retNone_rule` the `return;`, and `store_frame`
-frames the store; its load fact is `Mem.stored_load` and the store is
-`Mem.store_eq_stored`.
+The proof goes through the statement triples in `Sealean/Proofs/Hoare.lean`:
+`satisfiesTotal_of_triple` turns a triple at `.stop` into the total-correctness
+claim, `seq_rule` and `assignHeap_rule` discharge the statements,
+`retNone_rule` the `return;`, and `store_frame` frames the store; its load fact
+is `Mem.stored_load` and the store is `Mem.store_eq_stored`.
+
+### Loop: `skip_whitespace`
+
+```lean
+/-- `i ≤ n`, the buffer is in bounds and every byte in `[i, n)` is readable. -/
+def wsPre (args : List Val) (m : Mem) : Prop :=
+  ∃ blk b o i n,
+    args = [.ptr b o, .int (i : Int), .int (n : Int)] ∧
+    m.blocks b = some blk ∧ i ≤ n ∧ n < 2 ^ 64 ∧
+    m.inBounds b o n = true ∧ wsReadable m b o n
+
+/-- Return the first non-whitespace index in `[i, n]`; memory is unchanged. -/
+def wsPost (args : List Val) (m : Mem) (v : Val) (m' : Mem) : Prop :=
+  ∃ b o i n r,
+    args = [.ptr b o, .int (i : Int), .int (n : Int)] ∧ v = .int (r : Int) ∧
+    i ≤ r ∧ r ≤ n ∧ wsPrefix m b o i r ∧ (r = n ∨ wsNonWs m b o r) ∧ m' = m
+
+def wsContract : Contract where
+  pre := wsPre
+  post := wsPost
+
+/-- The loop invariant: the cursor is between `i₀` and `n`, the memory is
+unchanged, and the bytes before the cursor are whitespace. -/
+def wsInv (b : Block) (o : Offset) (i₀ n : Nat) (m₀ : Mem) : Env → Mem → Prop :=
+  fun env m => ∃ i, i₀ ≤ i ∧ i ≤ n ∧ m = m₀ ∧ env = wsEnv b o i n ∧
+    wsPrefix m₀ b o i₀ i
+
+def wsVar (env : Env) (m : Mem) : Nat := …   -- n - i
+
+theorem skipWs_totalCorrect : SatisfiesTotal skipWsFunc wsContract := by
+  -- ws_total runs while_rule with I := wsInv, V := wsVar, P := wsOutcomePost
+  …
+```
+
+`Sealean/Proofs/While.lean` supplies the rule: `while_rule` takes an invariant,
+a strictly decreasing `Nat` variant, and the pass, exit and fault premises;
+`while_triple` is the same rule in the statement-triple format.
+
+### Statement triples and the frame rule
+
+```lean
+/-- A statement-level total-correctness triple: from every `P`-state, running
+`st` in continuation `k` reaches an outcome satisfying `Q`. -/
+def Triple (P : Env → Mem → Prop) (st : Stmt) (k : Cont) (Q : Outcome → Prop) : Prop :=
+  ∀ env m, P env m → ∃ o, Q o ∧ HaltsTo ⟨env, m, st, k⟩ o
+
+/-- The frame rule: a stable assertion, the written cell and their disjointness
+hold after the store, together with the footprint agreement. -/
+theorem store_frame {P : Assertion} {m m' : Mem} {c : Chunk} {b : Block}
+    {o : Offset} {v : Val} (hstable : Stable P b o (Chunk.size c))
+    (hs : m.store c b o v = .ok m')
+    (hd : P.fp.Disjoint (Footprint.range b o (Chunk.size c)))
+    (hP : P.holds m) (hload : m'.load c b o = .ok v) :
+    (Assertion.star P (Assertion.pointsTo b o c v)).holds m' ∧
+      agreesOutside m m' (Footprint.range b o (Chunk.size c)) := …
+
+/-- A triple at the empty continuation is the contract's total correctness. -/
+theorem satisfiesTotal_of_triple {f : Func} {c : Contract}
+    (h : ∀ args m, c.pre args m →
+      Triple (fun env m' => env = bindArgs f.params args ∧ m' = m)
+        f.body .stop (Returns (c.post args m))) :
+    SatisfiesTotal f c := …
+```
+
+The frame rule needs `Stable P`: the assertion must survive the write. Only
+`pure` is currently discharged, and that gap is recorded in `docs/c-semantics.md`
+rather than hidden by weakening `star`. `Assertion.star` and
+`Assertion.pointsTo` are consumed by this rule; the loop rule's triple form is
+used by `loop_total` in `Sealean/Proofs/While.lean`.
 
 ## Limits
 
