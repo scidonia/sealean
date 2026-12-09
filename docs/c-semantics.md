@@ -327,14 +327,94 @@ def storeBytePost (args) (m) (v) (m') : Prop :=
     (∀ j, ¬ (o ≤ j ∧ j < o + 1) → m'.cell? b j = m.cell? b j)
 ```
 
-`storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract`
-constructs the run `seq → assign → skip → ret` from `Step`, using
-`Mem.store_eq_stored`, `Mem.stored_load`, and the two frame lemmas. Its axiom
-report is `[propext, Classical.choice, Quot.sound]`.
+`storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract` is
+proved through the statement triple. `satisfiesTotal_of_triple` closes the
+total-correctness statement from a triple at the empty continuation; the store
+is framed by `store_frame`, whose load fact is `Mem.stored_load` and whose two
+unchanged-region conjuncts come from the store's footprint agreement; the
+assignment and `return;` are discharged by `assignHeap_rule` and
+`retNone_rule`. Its axiom report is `[propext, Classical.choice, Quot.sound]`.
 
-A generic while rule is available: an invariant that holds at the loop head, a
-strictly decreasing variant, and a soundness proof against `Step`, so a loop
-contract can be discharged by rule.
+The loop rule is `while_triple`: an invariant that holds at the loop head, a
+strictly decreasing natural-number variant, and three premises on the
+condition, with the conclusion closed over the loop head as a triple.
+`while_rule` remains the one-state form the existing loop proofs use, and
+`loop_total` is the worked adoption of `while_triple`.
+
+### Statement triples and the loop rule
+
+The statement rules are stated over a continuation-indexed total-correctness
+triple (`Sealean/Proofs/Hoare.lean`):
+
+```lean
+def Triple (P : Env → Mem → Prop) (st : Stmt) (k : Cont) (Q : Outcome → Prop) : Prop :=
+  ∀ env m, P env m → ∃ o, Q o ∧ HaltsTo ⟨env, m, st, k⟩ o
+
+def Returns (R : Val → Mem → Prop) : Outcome → Prop
+  | .ret v m => R v m
+  | .step _ => False
+  | .fault _ => False
+```
+
+The continuation is part of the state the triple is indexed by because that is
+the shape `Step` already has: `Step.seq` rewrites `⟨env, m, .seq a b, k⟩` to
+`⟨env, m, a, .seq b k⟩`, so the sequence rule is the step constructor's own
+shape and needs no intermediate state assertion. A run's final outcome is only a
+return or a fault, and `Returns` states the return-only postcondition once.
+`HaltFrom`, the outcome-level resumption relation that turns a continuation's
+result back into a run, is declared in `Sealean/Proofs/Hoare.lean` too.
+
+The rules, each sound against `Step` and proved in `Sealean/Proofs/Hoare.lean`,
+are `skip_rule` (the continuation's resumption satisfies the postcondition),
+`seq_rule` (the first statement under the second's continuation),
+`assignLocal_rule` (the evaluated value's resumption or the evaluation fault),
+`assignHeap_rule` (the stored heap's resumption or either fault arm) and
+`retNone_rule` (`return;` unwound to the continuation).
+`satisfiesTotal_of_triple` is the bridge from a triple at the empty
+continuation, with the parameters bound and the initial heap fixed, to
+`SatisfiesTotal`.
+
+The store frame rule turns the region agreement a store produces into the
+footprint-indexed frame a postcondition uses. `store_agreesOutside` reads the
+region agreement off `Contracts.Frame.mem_store`, whose relation is indexed by a
+block and a region rather than by a footprint; `mem_store_cells_outside`
+converts it to `Contracts.agreesOutside` at
+`Footprint.range b o (Chunk.size c)`, with `Contracts.Frame.cell_other` covering
+another block and the region conjunct covering the written block, the equalities
+used in the symmetric direction because the region relation records the new heap
+in terms of the old.
+
+Preservation is a premise, not a theorem. `Assertion.holds` is opaque and its
+footprint does not determine it, so `Stable P b o len` states that `P` is
+insensitive to writes in the region, and `store_preserves` composes it with
+`store_agreesOutside`. The frame rule `store_frame` concludes
+`(Assertion.star P (Assertion.pointsTo b o c v)).holds m'` together with the
+footprint agreement
+`Contracts.agreesOutside m m' (Footprint.range b o (Chunk.size c))`. Its
+`hd : P.fp.Disjoint (Footprint.range b o (Chunk.size c))` is exactly the
+`star`'s disjointness component, and the caller's load fact
+`hload : m'.load c b o = .ok v` is packaged beside the preserved assertion
+rather than derived.
+
+The recorded gap: the region relation fixes neither the written block's write
+permission (cell agreement never observes permissions) nor whether it is dead or
+live with extent at most the region's end, so a `Stable` instance for the
+written block's `allocated`, `writable` or `pointsTo` is not derivable from it.
+A `Mem.store` preserves both liveness and permission, so a consumer needing such
+an instance takes the store-specific route. `star` is not weakened for this. The
+worked contract needs only the pure instance: `stable_pure` and `pure_disjoint`
+discharge the two premises for `Assertion.pure True`.
+
+The loop rule `while_triple` (`Sealean/Proofs/While.lean`) states the same
+invariant, strictly decreasing natural-number variant and three condition
+premises as `while_rule`, with the conclusion closed over the loop head as a
+`Triple`, so a loop composes with the straight-line rules. `while_rule` remains
+the one-state form the existing loop proofs use, and it carries the induction:
+`while_triple` is its universally quantified conclusion. `loop_total`
+(`Sealean/Proofs/While.lean`) is proved by `while_triple`, and
+`storeByte_totalCorrect` (`Sealean/Examples/StoreByte.lean`) is proved through
+`satisfiesTotal_of_triple`, `seq_rule`, `assignHeap_rule`, `retNone_rule` and
+`store_frame`.
 
 ## 8. Deliberate differences from CompCert and C
 
@@ -381,9 +461,12 @@ semantics it borrows is the same one a compiler would target.
 - Determinism is proved (`Step_iff_stepFun`, `HaltsTo_deterministic`,
   `run_deterministic`); `FaultFree` remains a separate contract component, and
   `satisfiesTotal_verified` composes the two into `Verified`.
-- There is no global environment, no recursion, no struct layout function, and
-  no separation-logic frame rule beyond the assertion footprints and
-  `agreesOutside`.
+- There is no global environment, no recursion and no struct layout function.
+  The store frame rule exists: `store_frame` (`Sealean/Proofs/Hoare.lean`)
+  concludes a separating conjunction over `Assertion.star` and
+  `Footprint.Disjoint`, with the explicit `Stable` preservation premise because
+  `Assertion.holds` is opaque and its footprint does not determine it; the gap
+  that premise records is stated in section 7.
 - The model deliberately rejects forms rather than approximating them. An
   admitted program that uses a rejected form is a modelling gap to add with a
   test and an update to this document, not something to widen silently.
@@ -393,8 +476,10 @@ semantics it borrows is the same one a compiler would target.
 1. Determinism and existence of a step are proved (`Step_iff_stepFun`,
    `HaltsTo_deterministic`, `run_deterministic`); `satisfiesTotal_verified`
    composes `SatisfiesTotal` and `FaultFree` into `Verified`.
-2. Prove the remaining statement rules: assignment, sequence and conditional,
-   sound against `Step`; the generic `while` rule is available.
+2. Assignment, sequence, store and return rules are stated and sound against
+   `Step` (`Sealean/Proofs/Hoare.lean`), and the loop rule is stated over the
+   triple (`while_triple`, `Sealean/Proofs/While.lean`). The `ite`, call,
+   extern, block, `break` and `continue` rules remain open.
 3. Add a global environment and recursion, and compose contracts across calls;
    the call rule and its frame continuation are in place.
    Allocation and release are extern kernels with freshness, extent and release
@@ -409,9 +494,10 @@ semantics it borrows is the same one a compiler would target.
    term equalities, the remaining helper bodies have their own source-body
    theorems, and section 9 states the boundary. The general front end and
    contract attachment remain open.
-6. Add the frame/access-confinement rule: a postcondition that says exactly
-   which footprint was written, and a trace or effect projection that proves no
-   out-of-footprint access.
+6. Extend the frame rule to access confinement. The preservation half is
+   delivered (`store_frame`, section 7); what remains is a postcondition that
+   states exactly which footprint was written and a trace or effect projection
+   for out-of-footprint access.
 7. If a compiler claim is ever wanted, add a translation-validation bridge to
    CompCert's Clight rather than a new code generator. That is a separate
    scope decision, not an extension of this document.
