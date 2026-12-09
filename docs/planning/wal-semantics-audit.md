@@ -174,7 +174,8 @@ discussed in §5.
 **Extension.** Add an uninitialised declaration form (either `init : Option
 SExpr` on `SStmt.decl` or a new `declUninit`) with its typing and execution
 rules; execution binds the local to `Val.undef`, so a read before a write
-faults `undefinedValue` rather than silently reading an old value. Desugar
+yields an undefined value and an operation that needs a concrete value faults
+`undefinedValue` rather than silently reading an old value. Desugar
 multiple declarators to one declaration per name in the reader. Desugar the
 chained assignment to its value-preserving sequence (`s2 = 0; s1 = s2;`), which
 is exact for register locals. Rule locations: `Syntax.lean:213`;
@@ -375,7 +376,7 @@ wrapping through `Val.ofSigned` (`Core/Val.lean:100`–`:129`), and the existing
 Once `STy.u32` exists, ordinary add is present.
 
 The swapped loop needs the `BYTESWAP32` macro expansion
-(`wal.c:865`–`:869`, used at `:911`–`:912`):
+(`wal.c:874`–`:877`, used at `:911`–`:912`):
 
 ```c
 (((x)&0x000000FF)<<24) + (((x)&0x0000FF00)<<8)
@@ -559,7 +560,7 @@ needs. `Consumer` names the roadmap item that lands the extension (D or E).
 | # | Construct, exact form | Anchor | State | Class | Consumer | Rule to add |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `u32` locals, pointers, fields | `wal.c:895`, `:1040` | absent from `STy` | typed desugaring | D | `STy.u32` (`Syntax.lean:40`), rank/sign (`:63`, `:72`), `target` (`:52`) |
-| 2 | hex literals, C constant types | `wal.c:865`–`:869` | decimal only | parser rule | D | tokenizer (`Program.lean:83`), `numTy` (`Syntax.lean:92`) |
+| 2 | hex literals, C constant types | `wal.c:874`–`:877` | decimal only | parser rule | D | tokenizer (`Program.lean:83`), `numTy` (`Syntax.lean:92`) |
 | 3 | `unsigned`/typedef spellings, `volatile` | headers, projection | partial (`const` only) | parser rule | D | `parseCType` (`Program.lean:370`) |
 | 4 | `u32 s1, s2;` multiple, uninitialised | `wal.c:895` | rejected | parser rule | D | `parseDecl` (`Program.lean:575`), `SStmt.decl` (`Syntax.lean:213`), `StmtTyping.decl` (`Typing.lean:215`), `SStep.declOk` (`Exec.lean:300`) |
 | 5 | `int nativeCksum;`, `u32 pgno;` | `wal.c:1039`, `:1041` | rejected | parser rule | D | same as #4 |
@@ -581,7 +582,7 @@ needs. `Consumer` names the roadmap item that lands the extension (D or E).
 | 21 | `sqlite3Get4byte(...)` in `||` | `wal.c:1072`–`:1073` | statement calls only | typed desugaring | E | hoist with short-circuit; helper binding |
 | 22 | `sqlite3Get4byte(...)` RHS of store | `wal.c:1083` | statement calls only | supported | E | call with destination (`Syntax.lean:218`) |
 | 23 | `pgno = sqlite3Get4byte(...)` | `wal.c:1053` | present shape | supported | E | callee must be in the program |
-| 24 | `band`, `shl`, `shr` for `BYTESWAP32` | `wal.c:865`–`:869` | absent | typed desugaring | D | `SArithOp` (`Syntax.lean:138`), shift typing (`Typing.lean:162`), `arithOpToVal` (`Exec.lean:55`) |
+| 24 | `band`, `shl`, `shr` for `BYTESWAP32` | `wal.c:874`–`:877` | absent | typed desugaring | D | `SArithOp` (`Syntax.lean:138`), shift typing (`Typing.lean:162`), `arithOpToVal` (`Exec.lean:55`) |
 | 25 | `(u32 *)`, `(u8 *)` pointer casts | `wal.c:896`–`:897` | absent | parser rule | D | cast expression (`Syntax.lean:159`), `castVal` (`Exec.lean:76`) |
 | 26 | pointer `<`, `>`; one-past | `wal.c:914`, `:933`, `:938` | equality only | memory rule | D | comparison rule (`Val.lean:153`, `Exec.lean:125`); same-block offsets |
 | 27 | `aData++` pointer increment | §3.4 | absent | typed desugaring | D | `aData = &aData[1]`; §5 |
@@ -657,8 +658,9 @@ a profile fact: the page data and frame buffers must be suitably aligned for
 `WalIndexHdr` fixes the offsets used by field access: `Wal.hdr` at 72
 (8-aligned), `WalIndexHdr.aFrameCksum` at 96 (4-aligned), `aSalt` at 104
 (4-aligned), and the `u8`/`u16` fields at their natural offsets. Those facts
-belong to the pinned layout record; the model checks each access rather than
-trusting the offset.
+belong to the layout evidence the source-pin work records; the offsets are
+restated here so this audit does not depend on a path that is not yet in the
+tree. The model checks each access rather than trusting the offset.
 
 ### 4.4 Aliasing and effective type
 
@@ -845,7 +847,7 @@ missing language rule.
    expands `assert(x)` to `(void)0`. The selected `sqlite3Get4byte` branch is
    the GCC little-endian branch (`memcpy` + `__builtin_bswap32`).
 2. **Layout and alignment.** The `Wal`/`WalIndexHdr` sizes, field offsets and
-   alignments from the pinned layout record (`Wal` size 144 align 8, `hdr` at
+   alignments recorded with the source pin (`Wal` size 144 align 8, `hdr` at
    72; `WalIndexHdr` size 48 align 4, `aFrameCksum` at 24 within the header,
    `aSalt` at 32, `bigEndCksum` at 13, `szPage` at 14); the 4-byte alignment
    of the buffers passed as `a`, `aFrame`, `aIn`, `aOut`; the 24-byte frame
