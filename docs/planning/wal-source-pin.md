@@ -306,8 +306,8 @@ fails even when both map and projection were regenerated consistently.
 The commands below are ordered so that each named input exists before it is
 used. Beyond `bash`, `make` and a C compiler, the pin and its contract use
 `curl`, `tar`, `sha256sum`, `cmp`, `mktemp`, `mkdir`, `awk`, `sed`, `grep`,
-`dd`, `cp`, `head` and `tail`; all are POSIX or coreutils tools. Run from the
-repository root.
+`dd`, `cp`, `head` and `tail`; only `curl` is not a POSIX or coreutils tool,
+and only the fetch step needs it. Run from the repository root.
 
 ```sh
 # 1. Fetch the pinned release tarball and verify its digest.
