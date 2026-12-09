@@ -66,6 +66,9 @@ from a cached build.
 | `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |
 | `Sealean/Contracts/Frame.lean` | memory agreement outside a region, preservation lemmas, writability and in-bounds invariance |
 | `Sealean/Contracts/Extern.lean` | kernel contract view and a two-call composed contract |
+| `Sealean/Proofs/Facts.lean` | shared numeric, interpretation, load, run-composition and resume facts |
+| `Sealean/Proofs/Hoare.lean` | statement total-correctness triples, the store frame rule and the total-correctness bridge |
+| `Sealean/Proofs/While.lean` | the loop rule and its triple form |
 | `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
 | `Sealean/Examples/Skip.lean` | total-correctness fixture for `skip` |
 | `Sealean/Examples/Whitespace.lean` | whitespace scanner with a loop invariant |
@@ -117,8 +120,12 @@ theorem storeByte_totalCorrect : SatisfiesTotal storeByteFunc storeByteContract 
 
 The precondition names a live, writable byte; the postcondition says the byte
 loads back as `42`, every other block is unchanged, and the written block's
-other cells are unchanged. The proof constructs the finite run from `Step` and
-uses the kernel-checked load-after-store and frame lemmas in `Core/Mem.lean`.
+other cells are unchanged. The proof goes through the statement triples in
+`Sealean/Proofs/Hoare.lean`: `satisfiesTotal_of_triple` turns a triple at
+`.stop` into the total-correctness claim, `seq_rule` and `assignHeap_rule`
+discharge the statements, `retNone_rule` the `return;`, and `store_frame`
+frames the store; its load fact is `Mem.stored_load` and the store is
+`Mem.store_eq_stored`.
 
 ## Limits
 

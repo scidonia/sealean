@@ -92,6 +92,9 @@ Two measurement points, same commands and script:
 - A2 final tree (`2189787`): 58 files; 78,167 lines; prefixes 4,418, without
   3,457; the parser accepts 4,398; duplicate groups 282 / 1,310 (all kinds),
   103 / 206 theorem-kind.
+- A3 final tree (`22791d0`): 59 files; 78,415 lines; prefixes 4,434, without
+  3,473; the parser accepts 4,414; duplicate groups 282 / 1,310 (all kinds),
+  103 / 206 theorem-kind.
 
 A2 retired seven groups: the three `jsonFrame` refl variants, the explicit and
 implicit `Ty.interpret .u64`, `interpret_u8_of_range` and
@@ -103,7 +106,7 @@ shapes. The only surviving fact copies are `Facts.lean:45,50,57,69`;
 
 Paths are relative to `Sealean/`; anchors are on the final tree.
 
-- **`Frame`.** 168 occurrences across 13 files. Per file, with the file's first occurrence:
+- **`Frame`.** 175 occurrences across 14 files. Per file, with the file's first occurrence:
 
   | File | Occurrences | First occurrence |
   | --- | --- | --- |
@@ -113,6 +116,7 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   | `C/Source/Compose.lean` | 14 | `C/Source/Compose.lean:1084` |
   | `C/Source/CallPath.lean` | 9 | `C/Source/CallPath.lean:597` |
   | `Json/CBoundary.lean` | 9 | `Json/CBoundary.lean:518` |
+  | `Proofs/Hoare.lean` | 6 | `Proofs/Hoare.lean:15` |
   | `Contracts/Frame.lean` | 4 | `Contracts/Frame.lean:21` |
   | `C/Source/HelperRuns.lean` | 4 | `C/Source/HelperRuns.lean:13815` |
   | `C/Source/Theorem.lean` | 3 | `C/Source/Theorem.lean:67` |
@@ -143,12 +147,12 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   with the first occurrence (counts sum to 226): `ParserScalars` 58 at `806`;
   `ParserSlice` 43 at `123`; `HelperRuns` 29 at `1254`; `ParserFull` 28 at
   `1055`; `Contracts/Frame` 25 at `10`; `Compose` 15 at `969`; `Whitespace` 9
-  at `71`; `Grammar` 7 at `4787`; `Literal` 5 at `106`; `StoreByte` 3 at `29`;
+  at `71`; `Grammar` 7 at `4787`; `Literal` 5 at `106`; `StoreByte` 3 at `34`;
   `Emit` 3 at `296`; `Core/Mem` 1 at `221`.
 
 - **`HaltsTo.step`.** `grep -ro 'HaltsTo\.step' Sealean --include='*.lean' | wc -l`
-  → 448 occurrences; the line count `grep -r 'HaltsTo\.step' ... | wc -l` → 244.
-  Per file, with the first occurrence (counts sum to 448):
+  → 447 occurrences; the line count `grep -r 'HaltsTo\.step' ... | wc -l` → 244.
+  Per file, with the first occurrence (counts sum to 447):
 
   | File | Occurrences | First occurrence |
   | --- | --- | --- |
@@ -159,9 +163,8 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   | `C/String.lean` | 17 | `C/String.lean:140` |
   | `Examples/String.lean` | 10 | `Examples/String.lean:849` |
   | `Examples/Grammar.lean` | 5 | `Examples/Grammar.lean:2994` |
-  | `Proofs/While.lean` | 3 | `Proofs/While.lean:24` |
+  | `Proofs/While.lean` | 2 | `Proofs/While.lean:26` |
   | `Json/Walk.lean` | 3 | `Json/Walk.lean:3037` |
-  | `Examples/StoreByte.lean` | 2 | `Examples/StoreByte.lean:81` |
   | `Examples/Emit.lean` | 2 | `Examples/Emit.lean:378` |
   | `Semantics/Run.lean` | 1 | `Semantics/Run.lean:463` |
   | `Examples/Whitespace.lean` | 1 | `Examples/Whitespace.lean:539` |
@@ -171,32 +174,34 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   `C/Source/HelperRuns.lean:2265,4561,4877,14403`, `C/String.lean:1247`,
   `Examples/Grammar.lean:1596`, `Examples/Number.lean:193`,
   `Examples/ParserFull.lean:6381`, `Examples/ParserScalars.lean:582`,
-  `Examples/Skip.lean:164`, `Json/Walk.lean:522`, `Proofs/While.lean:60`.
+  `Examples/Skip.lean:164`, `Json/Walk.lean:522`, `Proofs/While.lean:48`.
 - **`while_rule`.** `grep -rno 'while_rule' Sealean --include='*.lean' | wc -l`
-  → 12 occurrences: one definition (`While.lean:41`), one header docstring
-  (`While.lean:6`), one comment (`ParserFull.lean:7742`), and nine call sites:
-  `C/Digit.lean:36`, `Examples/Grammar.lean:4920`, `Examples/Number.lean:696`,
-  `Examples/ParserFull.lean:8326`, `Examples/ParserSlice.lean:1750`,
-  `Examples/String.lean:2358`, `Examples/Whitespace.lean:520`,
-  `Json/Walk.lean:3076`, `Proofs/While.lean:277`.
+  → 14 occurrences: definition `While.lean:29`, header docstring `While.lean:7`,
+  `while_triple` docstring `While.lean:70,72`, comment `ParserFull.lean:7709`,
+  and nine call sites: `C/Digit.lean:36`, `Examples/Grammar.lean:4920`,
+  `Examples/Number.lean:696`, `Examples/ParserFull.lean:8293`,
+  `Examples/ParserSlice.lean:1739`, `Examples/String.lean:2358`,
+  `Examples/Whitespace.lean:520`, `Json/Walk.lean:3076`, `Proofs/While.lean:83`.
 
-## The separation layer is unused
+## The separation layer is consumed by the proof layer
 
-- **`star`.** `grep -rnw 'star' Sealean --include='*.lean'` → 12 lines and 14
+- **`star`.** `grep -rnw 'star' Sealean --include='*.lean'` → 14 lines and 16
   word occurrences. Ten are the operator and its lemmas in
-  `Contracts/Assertion.lean`: the declaration at 64, `star_fp` at 84,
+  `Contracts/Assertion.lean` (the declaration at 64, `star_fp` at 84,
   `mem_star_fp` at 87, `star_fp_closed` at 92, `star_holds_iff` at 96,
-  `extent_star` at 128, and `star_comm` at 132–133 (two occurrences on each
-  line). The other four are local parser variables, not assertions:
-  `C/Frontend.lean:398–399` and `C/Source/Program.lean:391–392`.
-- **`pointsTo`.** `grep -rnw 'pointsTo' Sealean --include='*.lean'` → 4
-  occurrences, all in `Contracts/Assertion.lean`: the declaration at 54,
-  `pointsTo_fp` at 80, `pointsto_mem_iff` at 109 and `extent_pointsTo` at 122.
+  `extent_star` at 128, and `star_comm` at 132–133); four are local parser
+  variables (`C/Frontend.lean:398–399`, `C/Source/Program.lean:391–392`); and
+  two are the frame rule's use in `Proofs/Hoare.lean` (the module docstring at
+  16 and `store_frame`'s conclusion at 186).
+- **`pointsTo`.** `grep -rnw 'pointsTo' Sealean --include='*.lean'` → 6
+  occurrences: four in `Contracts/Assertion.lean` (declaration 54,
+  `pointsTo_fp` 80, `pointsto_mem_iff` 109, `extent_pointsTo` 122) and two in
+  `Proofs/Hoare.lean` (docstring 16, `store_frame` 186).
 
-No module outside `Contracts/Assertion.lean` consumes `pointsTo` or `star`, so
-the separation logic is declared and exercised only by its own lemmas; no
-contract is stated through it.
-
+`Sealean/Proofs/Hoare.lean` consumes both in the store frame rule:
+`store_frame` concludes `(Assertion.star P (Assertion.pointsTo b o c v)).holds m'`,
+and `storeByte_totalCorrect` derives its postcondition from that frame, so a
+contract is stated through the separation layer.
 ## Extraction inventory
 
 **Moved now.** The nine declarations of `Sealean/Proofs/Facts.lean`: `Steps`,
@@ -217,10 +222,13 @@ kept families are `jsonFrame`, `jsonFrame_mono`, `jsonFrame_store`,
 `jsonFrame_input_preserved`, `jsonLex_writable_frame`, `jsonFull_tail_frame`,
 `jsonFull_post_of_frame` and `jsonScalars_frame_of_post`.
 
-**Triples and loop follow-on (A3).** `while_rule` is a single statement applied
-at nine sites, and the decreasing-variant pattern around it overlaps the 15
-`Nat.strongRecOn` sites listed above; a triple/loop layer is the natural home
-for that repetition and is not part of this change.
+**Triples and loop extraction (A3, done).** `Sealean/Proofs/Hoare.lean` defines
+the continuation-indexed total-correctness `Triple` over `HaltsTo` with skip,
+sequence, local and heap assignment, return and the store frame rule;
+`satisfiesTotal_of_triple` turns a triple at `.stop` into `SatisfiesTotal`.
+`While.lean` adds `while_triple` (derived from `while_rule`) and `loop_total`
+adopts it; `StoreByte` is re-proved through the triple and the frame rule. The
+nine external `while_rule` call sites are unchanged.
 
 ## Documentation anchor drift
 
@@ -233,7 +241,7 @@ first, then the cited file with its old and new line.
 | Citing line | Cited location | At `1ceeb74` | Final tree |
 | --- | --- | --- | --- |
 | `docs/json-proof.md:115` | `Examples.skip_totalCorrect` | `Skip.lean:231` | `Skip.lean:227` |
-| `docs/json-proof.md:117` | `while_rule` | `While.lean:45` | `While.lean:41` |
+| `docs/json-proof.md:117` | `while_rule` | `While.lean:45` | `While.lean:29` |
 | `docs/json-proof.md:123` | `Examples.literal_totalCorrect` | `Literal.lean:1017` | `Literal.lean:990` |
 | `docs/json-proof.md:124` | `Examples.scanString_totalCorrect` | `String.lean:2361` | `String.lean:2350` |
 | `docs/c-json-parser.md:399` | `Examples.bytes_unique` | `ParserScalars.lean:3670` | `ParserScalars.lean:3642` |

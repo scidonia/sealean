@@ -93,6 +93,9 @@ scope; item 7 records what a future scope decision would need to add.
 - `Step` determinism is proved (S1): `Step_iff_stepFun` and
   `HaltsTo_deterministic`; `FaultFree` remains a separate conjunct and
   `satisfiesTotal_verified` composes it.
-- The generic loop rule (S2) is available, so loop contracts can be proved by
-  rule; the remaining statement rules are open.
+- The statement rules for `skip`, sequence, assignment, store and return are
+  stated and sound against `Step` (`Sealean/Proofs/Hoare.lean`), and the loop
+  rule is stated over the triple (`while_triple`, `Sealean/Proofs/While.lean`);
+  the `ite`, extern, block, `break` and `continue` rules and a statement rule
+  for calls remain open.
 - No correspondence to a C compiler or machine code (S7).

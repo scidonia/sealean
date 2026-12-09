@@ -114,7 +114,7 @@ report artifact itself.
 | --- | --- | --- | --- |
 | W0 | Relational step is computable; the fuel runner is sound; `skip` is total correct | `Step_stepFun`, `run_sound` (`Sealean/Semantics/Run.lean`), `Examples.skip_totalCorrect` (`Sealean/Examples/Skip.lean:227`) | proved |
 | S0 | Reference/producer interface and its composition | `specCorrect_of_agrees`, `correct_of_agrees`, `complete_of_agrees`; `toyReference_correct` (`Sealean/Json/Contract.lean`); field map in `docs/json-spec.md` section 5 | proved |
-| W1 | Generic while rule from an invariant and a decreasing variant | `while_rule` (`Sealean/Proofs/While.lean:41`), applied by the whitespace, number, string, grammar and walk loops | proved |
+| W1 | Generic while rule from an invariant and a decreasing variant | `while_rule` (`Sealean/Proofs/While.lean:29`), applied by the whitespace, number, string, grammar and walk loops | proved |
 | M1 | Calls, returns, struct fields and array elements in the semantics | call/return step rules; `Step_stepFun` covers call states; `call_fixture`, `fieldLv` and `indexLv` fixtures (`Sealean/Semantics/Call.lean`) | proved |
 | M3 | Allocation and release as extern call contracts | `allocKernel_satisfies`, `freeKernel_satisfies`, `allocPost_fresh`, `allocPost_extent`, `freePost_release`, `allocFree_run` (`Sealean/Semantics/Alloc.lean`) | proved |
 | M4 | Extern kernel calls governed by named pre/post contracts | `extern_step_contract` (`Sealean/Semantics/Extern.lean:84`), `stage1Compose_totalCorrect` (`Sealean/Contracts/Extern.lean:56`) | proved |
