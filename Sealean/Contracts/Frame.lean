@@ -369,3 +369,203 @@ private theorem sResumeRet_step_mem_private {env : Env} {m : Mem} {p : Program}
       | frameNone hk => exact sResume_step_mem_private k hk he
 
 end Sealean.C.Source
+
+namespace Sealean.C.Source
+
+/-- Storing through an lvalue never changes a byte's write permission. -/
+theorem storeLValue_writable {env : Env} {m : Mem} {lv : SLValue} {src : STy}
+    {v : Val} {m' : Mem} (h : storeLValue env m lv src v = .ok m') :
+    ∀ (b : Block) (o len : Nat),
+      m'.writable b o len = m.writable b o len := by
+  intro b o len
+  unfold storeLValue at h
+  cases hc : castVal src lv.ty v with
+  | error f => rw [hc] at h; cases h
+  | ok v' =>
+      rw [hc] at h
+      cases ha : evalAddr env m lv with
+      | error f => rw [ha] at h; cases h
+      | ok p =>
+          obtain ⟨bb, oo⟩ := p
+          rw [ha] at h
+          cases hk : Chunk.ofTy? lv.ty.target with
+          | none => rw [hk] at h; cases h
+          | some c =>
+              rw [hk] at h
+              exact Mem.store_writable_of_ok h b o len
+
+/-- Storing through a heap lvalue preserves every range's in-bounds predicate. -/
+theorem storeLValue_inBounds {env : Env} {m : Mem} {lv : SLValue} {src : STy}
+    {v : Val} {m' : Mem} (h : storeLValue env m lv src v = .ok m') :
+    ∀ (b : Block) (o len : Nat),
+      m'.inBounds b o len = m.inBounds b o len := by
+  intro b o len
+  unfold storeLValue at h
+  cases hc : castVal src lv.ty v with
+  | error f => rw [hc] at h; cases h
+  | ok v' =>
+      rw [hc] at h
+      cases ha : evalAddr env m lv with
+      | error f => rw [ha] at h; cases h
+      | ok p =>
+          obtain ⟨bb, oo⟩ := p
+          rw [ha] at h
+          cases hk : Chunk.ofTy? lv.ty.target with
+          | none => rw [hk] at h; cases h
+          | some c =>
+              rw [hk] at h
+              exact Mem.store_inBounds_of_ok h b o len
+
+/-- One continuing source step preserves write permission. -/
+theorem SStep_writable {s s' : SState} (h : SStep s (.step s')) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.writable b o len = s.mem.writable b o len := by
+  intro b o len
+  cases h with
+  | skipStep hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | seqStep => rfl
+  | declOk he hc hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | assignLocal he hc hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | assignHeap he hs hres =>
+      have h1 : s'.mem = _ := sResume_step_mem_private _ hres rfl
+      rw [h1]
+      exact storeLValue_writable hs b o len
+  | iteTrue hc => rfl
+  | iteFalse hc => rfl
+  | loopEnter hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | retNone hrt hres =>
+      exact (sResumeRet_step_mem_private _ _ hres rfl) ▸ rfl
+  | retSome he hc hres =>
+      exact (sResumeRet_step_mem_private _ _ hres rfl) ▸ rfl
+  | call hfn hargs => rfl
+
+/-- One continuing source step preserves every range's in-bounds predicate. -/
+theorem SStep_inBounds {s s' : SState} (h : SStep s (.step s')) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
+  intro b o len
+  cases h with
+  | skipStep hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | seqStep => rfl
+  | declOk he hc hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | assignLocal he hc hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | assignHeap he hs hres =>
+      have h1 : s'.mem = _ := sResume_step_mem_private _ hres rfl
+      rw [h1]
+      exact storeLValue_inBounds hs b o len
+  | iteTrue hc => rfl
+  | iteFalse hc => rfl
+  | loopEnter hres =>
+      exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | retNone hrt hres =>
+      exact (sResumeRet_step_mem_private _ _ hres rfl) ▸ rfl
+  | retSome he hc hres =>
+      exact (sResumeRet_step_mem_private _ _ hres rfl) ▸ rfl
+  | call hfn hargs => rfl
+
+/-- A finite source run to a state preserves write permission. -/
+theorem SRunN_writable {n : Nat} {s s' : SState}
+    (h : SRunN s n (.step s')) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.writable b o len = s.mem.writable b o len := by
+  revert s s'
+  induction n with
+  | zero =>
+      intro s s' h b o len
+      cases h
+      rfl
+  | succ k ih =>
+      intro s s' h b o len
+      cases h with
+      | step hstep ht =>
+          exact (ih ht b o len).trans (SStep_writable hstep b o len)
+
+/-- A finite source run to a state preserves every range's in-bounds predicate. -/
+theorem SRunN_inBounds {n : Nat} {s s' : SState}
+    (h : SRunN s n (.step s')) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
+  revert s s'
+  induction n with
+  | zero =>
+      intro s s' h b o len
+      cases h
+      rfl
+  | succ k ih =>
+      intro s s' h b o len
+      cases h with
+      | step hstep ht =>
+          exact (ih ht b o len).trans (SStep_inBounds hstep b o len)
+
+/-- A return step reports the heap it started from. -/
+private theorem sStep_ret_mem_private {s : SState} {v : Val} {m' : Mem}
+    (h : SStep s (.ret v m')) : m' = s.mem := by
+  cases h with
+  | skipStep hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | declOk he hc hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | assignLocal he hc hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | assignHeap he hs hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | loopEnter hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | retNone hrt hres => exact sResumeRet_ret_mem_private _ _ hres rfl
+  | retSome he hc hres => exact sResumeRet_ret_mem_private _ _ hres rfl
+
+/-- A finite source run to a return preserves write permission. -/
+private theorem sRunN_ret_writable_private {s : SState} {n : Nat} {o : SOutcome}
+    (h : SRunN s n o) :
+    ∀ {v : Val} {m' : Mem}, o = .ret v m' →
+      ∀ (b : Block) (o' len : Nat),
+        m'.writable b o' len = s.mem.writable b o' len := by
+  induction h with
+  | zero => intro v m' he; cases he
+  | ret hstep =>
+      intro v m' he
+      cases he
+      rw [sStep_ret_mem_private hstep]
+  | fault hstep => intro v m' he; cases he
+  | step hstep ht =>
+      intro v m' he b o' len
+      exact (ih he b o' len).trans (SStep_writable hstep b o' len)
+
+/-- A finite source run to a return preserves every range's in-bounds predicate. -/
+private theorem sRunN_ret_inBounds_private {s : SState} {n : Nat} {o : SOutcome}
+    (h : SRunN s n o) :
+    ∀ {v : Val} {m' : Mem}, o = .ret v m' →
+      ∀ (b : Block) (o' len : Nat),
+        m'.inBounds b o' len = s.mem.inBounds b o' len := by
+  induction h with
+  | zero => intro v m' he; cases he
+  | ret hstep =>
+      intro v m' he
+      cases he
+      rw [sStep_ret_mem_private hstep]
+  | fault hstep => intro v m' he; cases he
+  | step hstep ht =>
+      intro v m' he b o' len
+      exact (ih he b o' len).trans (SStep_inBounds hstep b o' len)
+
+/-- A source halt at a return preserves write permission. -/
+theorem SHaltsTo_writable {s : SState} {v : Val} {m' : Mem}
+    (h : SHaltsTo s (.ret v m')) :
+    ∀ (b : Block) (o len : Nat),
+      m'.writable b o len = s.mem.writable b o len := by
+  intro b o len
+  cases h with
+  | ret hrun => exact sRunN_ret_writable_private hrun rfl b o len
+
+/-- A source halt at a return preserves every range's in-bounds predicate. -/
+theorem SHaltsTo_inBounds {s : SState} {v : Val} {m' : Mem}
+    (h : SHaltsTo s (.ret v m')) :
+    ∀ (b : Block) (o len : Nat),
+      m'.inBounds b o len = s.mem.inBounds b o len := by
+  intro b o len
+  cases h with
+  | ret hrun => exact sRunN_ret_inBounds_private hrun rfl b o len
+
+end Sealean.C.Source

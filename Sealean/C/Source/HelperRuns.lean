@@ -28,29 +28,7 @@ open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
 open Sealean.Json
 open Sealean.Examples
 
-/-! ## Stores and runs preserve write permission -/
-
-/-- Storing through an lvalue never changes a byte's write permission. -/
-theorem storeLValue_writable {env : Env} {m : Mem} {lv : SLValue} {src : STy}
-    {v : Val} {m' : Mem} (h : storeLValue env m lv src v = .ok m') :
-    ∀ (b : Block) (o len : Nat),
-      m'.writable b o len = m.writable b o len := by
-  intro b o len
-  unfold storeLValue at h
-  cases hc : castVal src lv.ty v with
-  | error f => rw [hc] at h; cases h
-  | ok v' =>
-      rw [hc] at h
-      cases ha : evalAddr env m lv with
-      | error f => rw [ha] at h; cases h
-      | ok p =>
-          obtain ⟨bb, oo⟩ := p
-          rw [ha] at h
-          cases hk : Chunk.ofTy? lv.ty.target with
-          | none => rw [hk] at h; cases h
-          | some c =>
-              rw [hk] at h
-              exact (store_inBounds_writable h).2 b o len
+/-! ## A resumption reports the heap it started from -/
 
 /-- Resuming a continuation never changes the heap it reports. -/
 theorem sResumeFun_mem (env : Env) (m : Mem) (p : Program) (rt : STy) (k : SCont) :
@@ -181,51 +159,7 @@ theorem SResumeRet_mem_step {env : Env} {m : Mem} {p : Program} {rt : STy}
     exact h
   exact (sResumeRetFun_mem env m p rt k v).1 s' hfun
 
-/-- One continuing source step preserves write permission. -/
-theorem SStep_writable {s s' : SState} (h : SStep s (.step s')) :
-    ∀ (b : Block) (o len : Nat),
-      s'.mem.writable b o len = s.mem.writable b o len := by
-  intro b o len
-  cases h with
-  | skipStep hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | seqStep => rfl
-  | declOk he hc hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | assignLocal he hc hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | assignHeap he hs hres =>
-      have h1 : s'.mem = _ := SResume_mem_step hres rfl
-      rw [h1]
-      exact storeLValue_writable hs b o len
-  | iteTrue hc => rfl
-  | iteFalse hc => rfl
-  | loopEnter hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | retNone hrt hres =>
-      exact (SResumeRet_mem_step hres rfl) ▸ rfl
-  | retSome he hc hres =>
-      exact (SResumeRet_mem_step hres rfl) ▸ rfl
-  | call hfn hargs => rfl
-
-/-- A finite source run to a state preserves write permission. -/
-theorem SRunN_writable {n : Nat} {s s' : SState}
-    (h : SRunN s n (.step s')) :
-    ∀ (b : Block) (o len : Nat),
-      s'.mem.writable b o len = s.mem.writable b o len := by
-  revert s s'
-  induction n with
-  | zero =>
-      intro s s' h b o len
-      cases h
-      rfl
-  | succ k ih =>
-      intro s s' h b o len
-      cases h with
-      | step hstep ht =>
-          exact (ih ht b o len).trans (SStep_writable hstep b o len)
-
-/-! ## A heap whose first two tape words are read-only -/
+/-- A heap whose first two tape words are read-only -/
 
 /-- The tape allocation: 24 bytes, writable only from byte 16 (word 2) on. -/
 def probeBlk : Alloc where
@@ -12174,65 +12108,6 @@ theorem json_lexEnv_update_r (db tb : Block) (do' to' : Offset) (i n cap k r r' 
     simp [json_lexEnv, Env.update]
   · simp [json_lexEnv, Env.update, hy]
 
-/-! ## Store and run invariance for bounds -/
-
-/-- Storing through a heap lvalue preserves every range's in-bounds predicate. -/
-theorem json_lex_storeLValue_inBounds {env : Env} {m : Mem} {lv : SLValue} {src : STy}
-    {v : Val} {m' : Mem} (h : storeLValue env m lv src v = .ok m') :
-    ∀ (b : Block) (o len : Nat), m'.inBounds b o len = m.inBounds b o len := by
-  unfold storeLValue at h
-  split at h
-  · simp at h
-  · split at h
-    · simp at h
-    · split at h
-      · simp at h
-      · exact (store_inBounds_writable h).1
-
-/-- One continuing source step preserves every range's in-bounds predicate. -/
-theorem json_lex_SStep_inBounds {s s' : SState} (h : SStep s (.step s')) :
-    ∀ (b : Block) (o len : Nat),
-      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
-  intro b o len
-  cases h with
-  | skipStep hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | seqStep => rfl
-  | declOk he hc hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | assignLocal he hc hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | assignHeap he hs hres =>
-      have h1 : s'.mem = _ := SResume_mem_step hres rfl
-      rw [h1]
-      exact json_lex_storeLValue_inBounds hs b o len
-  | iteTrue hc => rfl
-  | iteFalse hc => rfl
-  | loopEnter hres =>
-      exact (SResume_mem_step hres rfl) ▸ rfl
-  | retNone hrt hres =>
-      exact (SResumeRet_mem_step hres rfl) ▸ rfl
-  | retSome he hc hres =>
-      exact (SResumeRet_mem_step hres rfl) ▸ rfl
-  | call hfn hargs => rfl
-
-/-- A finite source run to a state preserves every range's in-bounds predicate. -/
-theorem json_lex_SRunN_inBounds {n : Nat} {s s' : SState}
-    (h : SRunN s n (.step s')) :
-    ∀ (b : Block) (o len : Nat),
-      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
-  revert s s'
-  induction n with
-  | zero =>
-      intro s s' h b o len
-      cases h
-      rfl
-  | succ k ih =>
-      intro s s' h b o len
-      cases h with
-      | step hstep ht =>
-          exact (ih ht b o len).trans (json_lex_SStep_inBounds hstep b o len)
-
 /-! The emitted body -/
 
 def json_lexLoad : SExpr := .index (.var "data" (.ptr .u8)) (.var "i" .u64) .u8
@@ -14819,14 +14694,14 @@ theorem json_lex_run_universal :
   have htape' : jsonTapePre m' tb to' cap := by
     obtain ⟨halign, hin0, hwr0, hin1, hwr1, hin2⟩ := hTape2
     refine ⟨halign, ?_, ?_, ?_, ?_, ?_⟩
-    · rw [json_lex_SRunN_inBounds hrun tb to' 8]; exact hin0
+    · rw [SRunN_inBounds hrun tb to' 8]; exact hin0
     · rw [SRunN_writable hrun tb to' 8]; exact hwr0
-    · rw [json_lex_SRunN_inBounds hrun tb (to' + 8) 8]; exact hin1
+    · rw [SRunN_inBounds hrun tb (to' + 8) 8]; exact hin1
     · rw [SRunN_writable hrun tb (to' + 8) 8]; exact hwr1
     · intro h3
       obtain ⟨hb2, hw2⟩ := hin2 h3
       refine ⟨?_, ?_⟩
-      · rw [json_lex_SRunN_inBounds hrun tb (to' + 16) 8]; exact hb2
+      · rw [SRunN_inBounds hrun tb (to' + 16) 8]; exact hb2
       · rw [SRunN_writable hrun tb (to' + 16) 8]; exact hw2
   exact ⟨f, v, m', db, tb, do', to', n, cap, hargs, hfn, hpost', htape',
     ⟨nn, e, env', kw, hrun', hpass, he, hcast'⟩⟩

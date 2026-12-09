@@ -875,16 +875,6 @@ theorem bodyRun_halts {p : Program} {f : SFunc} {args : List Val} {m : Mem}
 
 /-! ## Arithmetic, store, reference-status and load facts -/
 
-/-- A store preserves the bounds and writability predicates of every block. -/
-theorem store_inBounds_writable {m m' : Mem} {c : Chunk} {b : Block}
-    {o : Offset} {v : Val} (h : m.store c b o v = .ok m') :
-    (∀ (b' : Block) (o' len : Nat),
-        m'.inBounds b' o' len = m.inBounds b' o' len) ∧
-    (∀ (b' : Block) (o' len : Nat),
-        m'.writable b' o' len = m.writable b' o' len) := by
-  exact ⟨fun b' o' len => Mem.store_inBounds_of_ok h b' o' len,
-    fun b' o' len => Mem.store_writable_of_ok h b' o' len⟩
-
 /-- The status half of the packed lexer word. -/
 theorem evalExpr_lexCode_mod16 {env : Env} {m : Mem} {st : Json.Status}
     {count : Nat}
@@ -2588,15 +2578,15 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
       M.store .u64 tb o (.int x) = .ok M' → jsonTapePre M tb to' cap →
       jsonTapePre M' tb to' cap := by
     intro M M' o x hst hpre
-    obtain ⟨hi, hw⟩ := store_inBounds_writable hst
     obtain ⟨hal, h1, h2, h3, h4, h5⟩ := hpre
     refine ⟨hal, ?_, ?_, ?_, ?_, ?_⟩
-    · rw [hi]; exact h1
-    · rw [hw]; exact h2
-    · rw [hi]; exact h3
-    · rw [hw]; exact h4
+    · rw [Mem.store_inBounds_of_ok hst]; exact h1
+    · rw [Mem.store_writable_of_ok hst]; exact h2
+    · rw [Mem.store_inBounds_of_ok hst]; exact h3
+    · rw [Mem.store_writable_of_ok hst]; exact h4
     · intro h3c
-      exact ⟨by rw [hi]; exact (h5 h3c).1, by rw [hw]; exact (h5 h3c).2⟩
+      exact ⟨by rw [Mem.store_inBounds_of_ok hst]; exact (h5 h3c).1,
+        by rw [Mem.store_writable_of_ok hst]; exact (h5 h3c).2⟩
   -- the assembled result
   have hAssemble : ∀ (w0 : Int) (m0 m1 : Mem),
       (Json.Abi.statusCode (refStatus bs cap) : Int) = w0 →
@@ -2864,7 +2854,8 @@ theorem sourceEntry_witness :
 #print axioms sStep_call_body_run_some
 #print axioms sStep_call_body_run_none
 #print axioms bodyRun_halts
-#print axioms store_inBounds_writable
+#print axioms Mem.store_inBounds_of_ok
+#print axioms Mem.store_writable_of_ok
 #print axioms evalExpr_lexCode_mod16
 #print axioms evalExpr_lexCode_div16
 #print axioms storeLValue_tape0
