@@ -12,7 +12,10 @@ Nothing here reads the C AST: the recurrence, the field order and the two
 magic-selected checksum orders are the format's, and the decoder's guards are
 recorded as such.
 
-The checksum's header contribution is the first eight bytes of the 24-byte WAL
+The WAL header is 32 bytes: its first 24 bytes carry the six metadata fields
+this model decodes and are the extent the header's own checksum covers; the
+stored pair at bytes 24..31 belongs to that checksum and is not read here. A
+frame's checksum contribution is the first eight bytes of the 24-byte frame
 header, followed by the page. A checksum match means agreement with this
 recurrence and carries no authenticity guarantee.
 -/
@@ -83,6 +86,8 @@ groups. The fold below is total and also accepts the empty input; this
 predicate records the caller's premise without narrowing the specification. -/
 def HelperLength (n : Nat) : Prop := 8 ≤ n ∧ n ≤ 65536 ∧ n % 8 = 0
 
+/-- The `Decidable` instance the length guards elaborate against. The name is
+private; instance resolution still selects it for importers. -/
 private instance (n : Nat) : Decidable (HelperLength n) :=
   inferInstanceAs (Decidable (8 ≤ n ∧ n ≤ 65536 ∧ n % 8 = 0))
 
@@ -104,7 +109,9 @@ def extend (order : ByteOrder) (seed : Checksum) : Bytes → Checksum
 
 /-! ## The WAL header and the frame header -/
 
-/-- The 24-byte WAL header's fields, all big-endian. -/
+/-- The six metadata fields the 32-byte WAL header carries, all big-endian:
+bytes 0..23. The stored checksum pair at bytes 24..31 is the header's own
+checksum and is not decoded here. -/
 structure WalHeader where
   magic : Nat
   version : Nat
@@ -114,8 +121,9 @@ structure WalHeader where
   salt2 : Nat
 deriving BEq, DecidableEq, Repr
 
-/-- Decode the 24-byte WAL header: magic, file format version, database page
-size, checkpoint sequence, and the two salts. -/
+/-- Decode the WAL header's first six fields: magic, file format version,
+database page size, checkpoint sequence, and the two salts. Bytes 24..31 are
+not read. -/
 def decodeWalHeader (bs : Bytes) : WalHeader :=
   { magic := beWordAt bs 0
     version := beWordAt bs 4
@@ -146,8 +154,9 @@ def decodeFrameHeader (bs : Bytes) : FrameHeader :=
 
 /-! ## Acceptance and its exit observation -/
 
-/-- A frame offered for acceptance: the 24-byte WAL header it follows, its own
-24-byte header, and its page body. -/
+/-- A frame offered for acceptance: the WAL header it follows (this predicate
+reads its first 24 bytes only), its own 24-byte frame header, and its page
+body. -/
 structure Frame where
   wal : Bytes
   hdr : Bytes
@@ -161,11 +170,13 @@ def walSaltBytes (f : Frame) : Bytes := (f.wal.drop 16).take 8
 def frameSaltBytes (f : Frame) : Bytes := (f.hdr.drop 8).take 8
 
 /-- The candidate checksum: the format's recurrence over the first eight bytes
-of the WAL header followed by the page. The eight-byte header contribution is
-the executed extent; the implementation's nearby comment mentioning sixteen is
-not. -/
+of the frame header — the page number and the database size — followed by the
+page, seeded with the running pair. The WAL header contributes only that seed;
+its own first 24 bytes are folded there, not per frame. The eight-byte
+frame-header contribution is the executed extent; the implementation's nearby
+comment mentioning sixteen is not. -/
 def candidate (order : ByteOrder) (previous : Checksum) (f : Frame) : Checksum :=
-  extend order previous (f.wal.take 8 ++ f.page)
+  extend order previous (f.hdr.take 8 ++ f.page)
 
 /-- The format's guards: the eight salt bytes agree and the page number is
 nonzero. -/
@@ -361,8 +372,10 @@ def cycling (n : Nat) : Bytes :=
 /-- `n` copies of a byte value. -/
 def filled (n b : Nat) : Bytes := List.replicate n (UInt8.ofNat b)
 
-/-- A 24-byte WAL header, every field big-endian. -/
-def walHeader (magic version pageSize checkpointSeq salt1 salt2 : Nat) : Bytes :=
+/-- The first 24 bytes of the 32-byte WAL header, every field big-endian: the
+extent the header's own checksum covers and the six fields `decodeWalHeader`
+reads. A complete file header appends its stored checksum pair at bytes 24..31. -/
+def walHeaderPrefix (magic version pageSize checkpointSeq salt1 salt2 : Nat) : Bytes :=
   beBytes magic ++ beBytes version ++ beBytes pageSize ++ beBytes checkpointSeq
     ++ beBytes salt1 ++ beBytes salt2
 
@@ -391,20 +404,28 @@ def frameHeader (pageNo dbSize salt1 salt2 : Nat) (cksum : Checksum) : Bytes :=
 
 /-! ## Acceptance and rejection witnesses -/
 
-/-- A little-endian WAL header: page size 512, salts `11223344` / `55667788`. -/
-def witnessWal : Bytes := walHeader 0x377f0682 3007000 512 0 0x11223344 0x55667788
+/-- The first 24 bytes of a little-endian WAL header: page size 512, salts
+`11223344` / `55667788`. -/
+def witnessWal : Bytes := walHeaderPrefix 0x377f0682 3007000 512 0 0x11223344 0x55667788
 
-/-- A big-endian WAL header with the same page size and salts. -/
-def witnessWalBig : Bytes := walHeader 0x377f0683 3007000 512 0 0x11223344 0x55667788
+/-- The first 24 bytes of a big-endian WAL header with the same page size and
+salts. -/
+def witnessWalBig : Bytes := walHeaderPrefix 0x377f0683 3007000 512 0 0x11223344 0x55667788
 
 /-- A 512-byte page of `5a`. -/
 def witnessPage : Bytes := filled 512 0x5a
 
-/-- The candidate of `witnessWal`'s first eight bytes followed by `witnessPage`. -/
-def witnessChecksum : Checksum := ⟨0x511bc2a8, 0xe863123d⟩
+/-- The candidate of a frame header's first eight bytes (page number 1,
+database size 0) followed by `witnessPage`, in the little-endian order. -/
+def witnessChecksum : Checksum := ⟨0xf4d26d1a, 0xf492b85c⟩
 
-/-- The candidate of `witnessWalBig`'s first eight bytes followed by `witnessPage`. -/
-def witnessChecksumBig : Checksum := ⟨0x70e97738, 0x5339e001⟩
+/-- The same candidate in the big-endian order. -/
+def witnessChecksumBig : Checksum := ⟨0x5d7e37fc, 0x471dae03⟩
+
+/-- The candidate of the all-zero frame-header prefix (page number 0, database
+size 0) followed by `witnessPage`; the page-number guard refuses this frame, and
+this pins the pair the refusal reports. -/
+def witnessChecksumPageZero : Checksum := ⟨0x12d26d1a, 0x4d92b85c⟩
 
 /-- A frame that must be accepted: matching salts, page number 1, page size 512,
 the stored pair equal to the candidate, and a zero database size (a non-commit
@@ -426,7 +447,7 @@ def witnessFramePageZero : Frame :=
 
 /-- The same frame under a WAL header whose page size is zero. -/
 def witnessFrameNoPageSize : Frame :=
-  ⟨walHeader 0x377f0682 3007000 0 0 0x11223344 0x55667788,
+  ⟨walHeaderPrefix 0x377f0682 3007000 0 0 0x11223344 0x55667788,
     frameHeader 1 0 0x11223344 0x55667788 witnessChecksum, witnessPage⟩
 
 /-- The same frame with its first stored checksum word different. -/
@@ -443,7 +464,7 @@ def witnessFrameBadB : Frame :=
 
 /-- The same frame under a magic that selects no checksum order. -/
 def witnessFrameBadMagic : Frame :=
-  ⟨walHeader 0x377f0684 3007000 512 0 0x11223344 0x55667788,
+  ⟨walHeaderPrefix 0x377f0684 3007000 512 0 0x11223344 0x55667788,
     frameHeader 1 0 0x11223344 0x55667788 witnessChecksum, witnessPage⟩
 
 #guard accepts ⟨0, 0⟩ witnessFrame
@@ -461,8 +482,9 @@ def witnessFrameBadMagic : Frame :=
 #guard accepts ⟨0, 0⟩ witnessFrameBadMagic == false
 #guard (observe ⟨0, 0⟩ witnessFrameBadSalt).accepted == false
 #guard (observe ⟨0, 0⟩ witnessFrameBadSalt).pageNo == none
+#guard (observe ⟨0, 0⟩ witnessFrameBadSalt).dbSize == none
 #guard (observe ⟨0, 0⟩ witnessFrameBadSalt).checksum == some witnessChecksum
-#guard (observe ⟨0, 0⟩ witnessFramePageZero).checksum == some witnessChecksum
+#guard (observe ⟨0, 0⟩ witnessFramePageZero).checksum == some witnessChecksumPageZero
 #guard (observe ⟨0, 0⟩ witnessFrameNoPageSize).checksum == some witnessChecksum
 #guard (observe ⟨0, 0⟩ witnessFrameBadA).checksum == some witnessChecksum
 #guard (observe ⟨0, 0⟩ witnessFrameBadB).checksum == some witnessChecksum
