@@ -8834,6 +8834,1286 @@ theorem rfc_number_run_universal :
 
 end RfcNumberUniversal
 
+/-! ## The emitted `scan_token` body and its step layer -/
+open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
+open Sealean.Json
+open Sealean.Json.Walk
+open Sealean.Examples
+
+/-! ## The emitted body -/
+
+/-- The parameter list of `scan_token`. -/
+def scan_token_params : List (String × STy) :=
+  [("p", .ptr .u8), ("i", .u64), ("n", .u64)]
+
+/-- The parameter environment of a `scan_token` call. -/
+def scan_token_env (b o i n : Nat) : Env :=
+  bindParams scan_token_params [.ptr b o, .int (i : Int), .int (n : Int)]
+
+/-- The cursor expression `p[i]`. -/
+def scan_token_p : SExpr := .var "p" (.ptr .u8)
+def scan_token_i : SExpr := .var "i" .u64
+def scan_token_n : SExpr := .var "n" .u64
+def scan_token_r : SExpr := .var "r" .u64
+def scan_token_byte : SExpr := .index scan_token_p scan_token_i .u8
+def scan_token_rByte : SExpr := .index scan_token_p scan_token_r .u8
+def scan_token_inB : SExpr := .cmp .lt scan_token_i scan_token_n
+def scan_token_byteEq (k : Nat) : SExpr := .cmp .eq scan_token_byte (.num k .int)
+def scan_token_byteNe (k : Nat) : SExpr := .cmp .ne scan_token_byte (.num k .int)
+def scan_token_cnd (k : Nat) : SExpr := .land scan_token_inB (scan_token_byteEq k)
+def scan_token_plus1 : SExpr := .arith .add scan_token_i (.num 1 .int) .u64
+def scan_token_mul16 (e : SExpr) : SExpr := .arith .mul e (.num 16 .int) .u64
+def scan_token_bracket : SExpr := scan_token_mul16 scan_token_plus1
+def scan_token_tag (k : Nat) : SExpr := .arith .add scan_token_bracket (.num k .int) .u64
+def scan_token_r16 : SExpr := scan_token_mul16 scan_token_r
+def scan_token_rAdd (k : Nat) : SExpr := .arith .add scan_token_r16 (.num k .int) .u64
+def scan_token_rEq (k : Nat) : SExpr := .cmp .eq scan_token_rByte (.num k .int)
+def scan_token_rEqN : SExpr := .cmp .eq scan_token_r scan_token_n
+
+/-- The eleven bytes that are not scalar bytes. -/
+def scan_token_ns : List Nat := scanTokenAux_nonScalar
+
+/-- `r == n || p[r]` is one of the eleven non-scalar bytes. -/
+def scan_token_rNonScalar : SExpr :=
+  scan_token_ns.foldl (fun acc k => SExpr.lor acc (scan_token_rEq k)) scan_token_rEqN
+
+/-- The literal branch's cursor test: `p[i]` is `n`, `t` or `f`. -/
+def scan_token_litHead : SExpr :=
+  SExpr.lor (SExpr.lor (scan_token_byteEq 110) (scan_token_byteEq 116)) (scan_token_byteEq 102)
+
+/-- The literal branch's entry test. -/
+def scan_token_cndLit : SExpr := .land scan_token_inB scan_token_litHead
+
+/-- The literal branch's acceptance test. -/
+def scan_token_litCond : SExpr :=
+  .land (.cmp .ne scan_token_r (.num 0 .int)) scan_token_rNonScalar
+
+/-- `(p[i] != 'n') * (1 + (p[i] == 'f'))`. -/
+def scan_token_litDelta : SExpr :=
+  .arith .mul (scan_token_byteNe 110)
+    (.arith .add (.num 1 .int) (scan_token_byteEq 102) .int) .int
+
+/-- The literal branch's value: `r * 16 + 6 + (p[i] != 'n') * (1 + (p[i] == 'f'))`. -/
+def scan_token_litVal : SExpr :=
+  .arith .add (scan_token_rAdd 6) scan_token_litDelta .u64
+
+/-- The number branch's acceptance test: a sign or digit at the cursor. -/
+def scan_token_numCond : SExpr :=
+  .land scan_token_inB
+    (SExpr.lor (scan_token_byteEq 45)
+      (SExpr.land (.cmp .le (.num 48 .int) scan_token_byte)
+        (.cmp .le scan_token_byte (.num 57 .int))))
+
+/-- The argument list of the three helper calls. -/
+def scan_token_callArgs : List SExpr := [scan_token_p, scan_token_i, scan_token_n]
+
+/-- The `if (r != 0) r = r * 16 + 9;` tail of the number branch. -/
+def scan_token_numTail : SStmt :=
+  .ite (.cmp .ne scan_token_r (.num 0 .int))
+    (.assign (.var "r" .u64) (scan_token_rAdd 9)) .skip
+
+/-- The `if (r != 0) r = r * 16 + 10;` tail of the string branch. -/
+def scan_token_strTail : SStmt :=
+  .ite (.cmp .ne scan_token_r (.num 0 .int))
+    (.assign (.var "r" .u64) (scan_token_rAdd 10)) .skip
+
+/-- The literal branch's tail. -/
+def scan_token_litTail : SStmt :=
+  .ite scan_token_litCond
+    (.assign (.var "r" .u64) scan_token_litVal)
+    (.assign (.var "r" .u64) (.num 0 .int))
+
+def scan_token_i9 : SStmt :=
+  .ite scan_token_numCond
+    (.seq (.call "rfc_number" scan_token_callArgs (some ("r", .u64))) scan_token_numTail)
+    .skip
+
+def scan_token_i8 : SStmt :=
+  .ite scan_token_cndLit
+    (.seq (.call "literal" scan_token_callArgs (some ("r", .u64))) scan_token_litTail)
+    scan_token_i9
+
+def scan_token_i7 : SStmt :=
+  .ite (scan_token_cnd 34)
+    (.seq (.call "scan_string" scan_token_callArgs (some ("r", .u64))) scan_token_strTail)
+    scan_token_i8
+
+def scan_token_i6 : SStmt := .ite (scan_token_cnd 58) (.assign (.var "r" .u64) (scan_token_tag 5)) scan_token_i7
+def scan_token_i5 : SStmt := .ite (scan_token_cnd 44) (.assign (.var "r" .u64) (scan_token_tag 4)) scan_token_i6
+def scan_token_i4 : SStmt := .ite (scan_token_cnd 125) (.assign (.var "r" .u64) (scan_token_tag 3)) scan_token_i5
+def scan_token_i3 : SStmt := .ite (scan_token_cnd 123) (.assign (.var "r" .u64) (scan_token_tag 2)) scan_token_i4
+def scan_token_i2 : SStmt := .ite (scan_token_cnd 93) (.assign (.var "r" .u64) (scan_token_tag 1)) scan_token_i3
+def scan_token_i1 : SStmt := .ite (scan_token_cnd 91) (.assign (.var "r" .u64) scan_token_bracket) scan_token_i2
+
+/-- The six punctuation tests followed by the three delegating branches. -/
+def scan_token_big : SStmt := scan_token_i1
+
+/-- The recogniser's body. -/
+def scan_token_body : SStmt :=
+  .seq (.decl "r" .u64 (.num 0 .int))
+    (.seq scan_token_big (.ret (some scan_token_r)))
+
+def scan_token_else : SStmt → SStmt
+  | .ite _ _ e => e
+  | _ => .skip
+def scan_token_then : SStmt → SStmt
+  | .ite _ t _ => t
+  | _ => .skip
+def scan_token_cond : SStmt → SExpr
+  | .ite c _ _ => c
+  | _ => .num 0 .int
+def scan_token_fst : SStmt → SStmt
+  | .seq a _ => a
+  | _ => .skip
+def scan_token_snd : SStmt → SStmt
+  | .seq _ b => b
+  | _ => .skip
+
+theorem scan_token_body_eq : bodyOf shippedProgram "scan_token" = scan_token_body := by
+  decide
+
+/-! ## Environment facts -/
+
+theorem scan_token_env_p (b o i n : Nat) : scan_token_env b o i n "p" = some (.ptr b o) := rfl
+theorem scan_token_env_i (b o i n : Nat) : scan_token_env b o i n "i" = some (.int (i : Int)) := rfl
+theorem scan_token_env_n (b o i n : Nat) : scan_token_env b o i n "n" = some (.int (n : Int)) := rfl
+
+theorem scan_token_env_upd_p (b o i n j : Nat) :
+    (Env.update (scan_token_env b o i n) "r" (.int (j : Int))) "p" = some (.ptr b o) := rfl
+theorem scan_token_env_upd_i (b o i n j : Nat) :
+    (Env.update (scan_token_env b o i n) "r" (.int (j : Int))) "i" = some (.int (i : Int)) := rfl
+theorem scan_token_env_upd_n (b o i n j : Nat) :
+    (Env.update (scan_token_env b o i n) "r" (.int (j : Int))) "n" = some (.int (n : Int)) := rfl
+theorem scan_token_env_upd_r (b o i n j : Nat) :
+    (Env.update (scan_token_env b o i n) "r" (.int (j : Int))) "r" = some (.int (j : Int)) := by
+  simp [Env.update]
+
+/-! ## Conversions -/
+
+theorem scan_token_cast_to_u64 (src : STy) (x : Int) :
+    castVal src .u64 (.int x) =
+      .ok (.int (Val.normalize 64 (Ty.interpret src.target x))) := by
+  simp only [castVal, Val.cast]
+  rw [if_neg (by decide : ¬ (STy.u64.target = Ty.bool)),
+    if_pos (by decide : STy.u64.target.isInteger = true)]
+  rfl
+
+theorem scan_token_cast_to_int (src : STy) (x : Int) :
+    castVal src .int (.int x) =
+      .ok (.int (Val.normalize 32 (Ty.interpret src.target x))) := by
+  simp only [castVal, Val.cast]
+  rw [if_neg (by decide : ¬ (STy.int.target = Ty.bool)),
+    if_pos (by decide : STy.int.target.isInteger = true)]
+  rfl
+
+theorem scan_token_signedValue32 (x : Int) (h0 : 0 ≤ x) (hx : x < 2 ^ 31) :
+    Val.signedValue 32 x = x := by
+  have hmod : x % (2 : Int) ^ 32 = x :=
+    Int.emod_eq_of_lt h0 (by rw [show (2:Int)^32 = 4294967296 by decide]; omega)
+  simp only [Val.signedValue]
+  rw [show (2 : Int) ^ (32 - 1) = 2147483648 by decide]
+  simp only [Val.normalize, hmod, if_pos (by omega : x < 2147483648)]
+
+theorem scan_token_cast_u64_u64 (x : Int) (h0 : 0 ≤ x) (hx : x < 2 ^ 64) :
+    castVal .u64 .u64 (.int x) = .ok (.int x) := by
+  rw [scan_token_cast_to_u64 .u64 x]
+  simp only [STy.target]
+  have hA : Val.normalize 64 (Ty.interpret Ty.u64 x) = x := by
+    show x % ((2 : Int) ^ 64) % ((2 : Int) ^ 64) = x
+    rw [Int.emod_eq_of_lt h0 hx, Int.emod_eq_of_lt h0 hx]
+  rw [hA]
+
+theorem scan_token_cast_int_u64 (x : Int) (h0 : 0 ≤ x) (hx : x < 2 ^ 31) :
+    castVal .int .u64 (.int x) = .ok (.int x) := by
+  rw [scan_token_cast_to_u64 .int x]
+  simp only [STy.target]
+  have hs : Ty.interpret Ty.i32 x = x := by
+    rw [show Ty.interpret Ty.i32 x = Val.signedValue 32 x from rfl]
+    exact scan_token_signedValue32 x h0 hx
+  have hA : Val.normalize 64 (Ty.interpret Ty.i32 x) = x := by
+    rw [hs]
+    show x % ((2 : Int) ^ 64) = x
+    exact Int.emod_eq_of_lt h0 (by
+      rw [show ((2 : Int) ^ 64) = 18446744073709551616 by decide]
+      omega)
+  rw [hA]
+
+theorem scan_token_cast_int_int (x : Int) (h0 : 0 ≤ x) (hx : x < 2 ^ 31) :
+    castVal .int .int (.int x) = .ok (.int x) := by
+  rw [scan_token_cast_to_int .int x]
+  simp only [STy.target]
+  have hs : Ty.interpret Ty.i32 x = x := by
+    rw [show Ty.interpret Ty.i32 x = Val.signedValue 32 x from rfl]
+    exact scan_token_signedValue32 x h0 hx
+  have hA : Val.normalize 32 (Ty.interpret Ty.i32 x) = x := by
+    rw [hs]
+    show x % ((2 : Int) ^ 32) = x
+    exact Int.emod_eq_of_lt h0 (by
+      rw [show ((2 : Int) ^ 32) = 4294967296 by decide]
+      omega)
+  rw [hA]
+
+theorem scan_token_cast_u8_int (x : Int) (h0 : 0 ≤ x) (hx : x < 256) :
+    castVal .u8 .int (.int x) = .ok (.int x) := by
+  rw [scan_token_cast_to_int .u8 x]
+  simp only [STy.target]
+  have hs : Ty.interpret Ty.u8 x = x := by
+    rw [show Ty.interpret Ty.u8 x = Val.normalize 8 x from rfl]
+    show x % ((2 : Int) ^ 8) = x
+    exact Int.emod_eq_of_lt h0 (by
+      rw [show ((2 : Int) ^ 8) = 256 by decide]
+      omega)
+  have hA : Val.normalize 32 (Ty.interpret Ty.u8 x) = x := by
+    rw [hs]
+    show x % ((2 : Int) ^ 32) = x
+    exact Int.emod_eq_of_lt h0 (by
+      rw [show ((2 : Int) ^ 32) = 4294967296 by decide]
+      omega)
+  rw [hA]
+
+/-! ## Expression evaluation -/
+
+theorem scan_token_eval_num (env : Env) (m : Mem) (n : Nat) (t : STy) :
+    evalExpr env m (.num n t) = .ok (.int (n : Int)) := rfl
+
+theorem scan_token_eval_var {env : Env} {m : Mem} {x : String} {t : STy} {v : Val}
+    (h : env x = some v) : evalExpr env m (.var x t) = .ok v := by
+  simp [evalExpr, h]
+
+theorem scan_token_eval_inB {env : Env} {m : Mem} {i n : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hnE : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalExpr env m scan_token_inB = .ok (.int (if i < n then 1 else 0)) := by
+  have him : (i : Int) % 18446744073709551616 = (i : Int) :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hi64)
+  have hnm : (n : Int) % 18446744073709551616 = (n : Int) :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hn64)
+  simp only [scan_token_inB, scan_token_i, scan_token_n]
+  rw [show evalExpr env m (.cmp .lt (.var "i" .u64) (.var "n" .u64)) =
+      (match evalExpr env m (.var "i" .u64) with
+        | .error f => .error f
+        | .ok va => match evalExpr env m (.var "n" .u64) with
+          | .error f => .error f
+          | .ok vb => match castVal .u64 .u64 va, castVal .u64 .u64 vb with
+            | .ok va', .ok vb' => Val.compare .u64 .lt va' vb'
+            | .error f, _ => .error f
+            | _, .error f => .error f) from rfl]
+  rw [scan_token_eval_var hiE, scan_token_eval_var hnE]
+  dsimp only
+  rw [scan_token_cast_u64_u64 (i : Int) (Int.natCast_nonneg _) (by omega),
+    scan_token_cast_u64_u64 (n : Int) (Int.natCast_nonneg _) (by omega)]
+  dsimp only
+  by_cases h : i < n
+  · have h' : ((i : Int) < (n : Int)) := by omega
+    simp [Val.compare, Ty.interpret, Ty.isSigned, Ty.bitWidth, Val.normalize, him, hnm, h, h']
+  · have h' : ¬ ((i : Int) < (n : Int)) := by omega
+    simp [Val.compare, Ty.interpret, Ty.isSigned, Ty.bitWidth, Val.normalize, him, hnm, h, h']
+
+theorem scan_token_eval_index_u8 {env : Env} {m : Mem} {b : Block} {o : Offset} {ix : SExpr}
+    {j : Nat} {c : UInt8}
+    (hp : env "p" = some (.ptr b o)) (hix : evalExpr env m ix = .ok (.int (j : Int)))
+    (hix_ty : ix.ty = .u64) (hj64 : j < 2 ^ 64)
+    (hblk : ∃ blk : Alloc, m.blocks b = some blk ∧ o + j < blk.size)
+    (hc : m.cell? b (o + j) = some (.byte c)) :
+    evalExpr env m (.index scan_token_p ix .u8) = .ok (.int (c.toNat : Int)) := by
+  obtain ⟨blk, hblk', hlt⟩ := hblk
+  have hjm : (j : Int) % 18446744073709551616 = (j : Int) :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hj64)
+  have hpz : Ty.interpret Ty.u64 (j : Int) * ((Ty.sizeOf Ty.u8 : Nat) : Int) = (j : Int) := by
+    simp [Ty.interpret, Ty.isSigned, Ty.bitWidth, Ty.sizeOf, Val.normalize, hjm]
+  have hpad : m.ptrAdd (.ptr b o) (Ty.interpret Ty.u64 (j : Int) * ((Ty.sizeOf Ty.u8 : Nat) : Int))
+      = .ok (.ptr b (o + j)) := by
+    rw [hpz]
+    simp only [Mem.ptrAdd]
+    have ho : ¬ ((o : Int) + (j : Int) < 0) := by
+      rw [← Int.natCast_add]
+      exact Int.not_lt.mpr (Int.natCast_nonneg _)
+    rw [if_neg ho]
+    simp only [hblk']
+    have hle : ((o : Int) + (j : Int)).toNat = o + j := by
+      rw [← Int.natCast_add]
+      exact Int.toNat_natCast (o + j)
+    rw [hle]
+    rw [if_pos (Nat.le_of_lt hlt)]
+  rw [Fragment.frag_evalExpr_index (a := scan_token_p) (i := ix) (t := .u8) (k := (j : Int))
+    (ha := scan_token_eval_var hp) (hi := hix)]
+  rw [hix_ty]
+  simp only [STy.target]
+  rw [hpad]
+  simp only [Chunk.ofTy?]
+  exact jsonLexAux_mem_load_u8_byte hc
+
+theorem scan_token_eval_byte {env : Env} {m : Mem} {b : Block} {o : Offset} {i : Nat} {c : UInt8}
+    (hp : env "p" = some (.ptr b o)) (hiE : env "i" = some (.int (i : Int)))
+    (hi64 : i < 2 ^ 64)
+    (hblk : ∃ blk : Alloc, m.blocks b = some blk ∧ o + i < blk.size)
+    (hc : m.cell? b (o + i) = some (.byte c)) :
+    evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int)) := by
+  unfold scan_token_byte scan_token_i
+  exact scan_token_eval_index_u8 (ix := .var "i" .u64) hp (scan_token_eval_var hiE) rfl hi64 hblk hc
+
+theorem scan_token_eval_rByte {env : Env} {m : Mem} {b : Block} {o : Offset} {j : Nat} {c : UInt8}
+    (hp : env "p" = some (.ptr b o)) (hrE : env "r" = some (.int (j : Int)))
+    (hj64 : j < 2 ^ 64)
+    (hblk : ∃ blk : Alloc, m.blocks b = some blk ∧ o + j < blk.size)
+    (hc : m.cell? b (o + j) = some (.byte c)) :
+    evalExpr env m scan_token_rByte = .ok (.int (c.toNat : Int)) := by
+  unfold scan_token_rByte scan_token_r
+  exact scan_token_eval_index_u8 (ix := .var "r" .u64) hp (scan_token_eval_var hrE) rfl hj64 hblk hc
+
+theorem scan_token_eval_byteEq {env : Env} {m : Mem} {c : UInt8} {k : Nat}
+    (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int))) (hk : k < 2 ^ 31) :
+    evalExpr env m (scan_token_byteEq k) = .ok (.int (if c.toNat = k then 1 else 0)) := by
+  have hc0 : 0 ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hc256 : (c.toNat : Int) < 256 := by
+    have := c.toNat_lt; omega
+  have hk0 : 0 ≤ (k : Int) := Int.natCast_nonneg _
+  have hk31 : (k : Int) < 2147483648 := by omega
+  have hconv : STy.usualConversion .u8 .int = some .int := by decide
+  rw [show scan_token_byteEq k = .cmp .eq scan_token_byte (.num k .int) from rfl]
+  rw [Fragment.frag_evalExpr_cmp (a := scan_token_byte) (b := .num k .int) (tc := .int) hconv hb
+    (scan_token_eval_num env m k .int)]
+  simp only [scan_token_byte, scan_token_p, scan_token_i, SExpr.ty]
+  rw [scan_token_cast_u8_int (c.toNat : Int) hc0 hc256,
+    scan_token_cast_int_int (k : Int) hk0 hk31]
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : c.toNat = k
+  · have h' : ((c.toNat : Int) = (k : Int)) := Int.ofNat_inj.mpr h
+    simp [h, h']
+  · have h' : ¬ ((c.toNat : Int) = (k : Int)) := fun hh => h (Int.ofNat_inj.mp hh)
+    simp [h, h']
+
+theorem scan_token_eval_byteNe {env : Env} {m : Mem} {c : UInt8} {k : Nat}
+    (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int))) (hk : k < 2 ^ 31) :
+    evalExpr env m (scan_token_byteNe k) = .ok (.int (if c.toNat = k then 0 else 1)) := by
+  have hc0 : 0 ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hc256 : (c.toNat : Int) < 256 := by
+    have := c.toNat_lt; omega
+  have hk0 : 0 ≤ (k : Int) := Int.natCast_nonneg _
+  have hk31 : (k : Int) < 2147483648 := by omega
+  have hconv : STy.usualConversion .u8 .int = some .int := by decide
+  rw [show scan_token_byteNe k = .cmp .ne scan_token_byte (.num k .int) from rfl]
+  rw [Fragment.frag_evalExpr_cmp (a := scan_token_byte) (b := .num k .int) (tc := .int) hconv hb
+    (scan_token_eval_num env m k .int)]
+  simp only [scan_token_byte, scan_token_p, scan_token_i, SExpr.ty]
+  rw [scan_token_cast_u8_int (c.toNat : Int) hc0 hc256,
+    scan_token_cast_int_int (k : Int) hk0 hk31]
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : c.toNat = k
+  · have h' : ((c.toNat : Int) = (k : Int)) := Int.ofNat_inj.mpr h
+    simp [h, h']
+  · have h' : ¬ ((c.toNat : Int) = (k : Int)) := fun hh => h (Int.ofNat_inj.mp hh)
+    simp [h, h']
+
+theorem scan_token_eval_rEq {env : Env} {m : Mem} {c : UInt8} {k : Nat}
+    (hb : evalExpr env m scan_token_rByte = .ok (.int (c.toNat : Int))) (hk : k < 2 ^ 31) :
+    evalExpr env m (scan_token_rEq k) = .ok (.int (if c.toNat = k then 1 else 0)) := by
+  have hc0 : 0 ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hc256 : (c.toNat : Int) < 256 := by
+    have := c.toNat_lt; omega
+  have hk0 : 0 ≤ (k : Int) := Int.natCast_nonneg _
+  have hk31 : (k : Int) < 2147483648 := by omega
+  have hconv : STy.usualConversion .u8 .int = some .int := by decide
+  rw [show scan_token_rEq k = .cmp .eq scan_token_rByte (.num k .int) from rfl]
+  rw [Fragment.frag_evalExpr_cmp (a := scan_token_rByte) (b := .num k .int) (tc := .int) hconv hb
+    (scan_token_eval_num env m k .int)]
+  simp only [scan_token_rByte, scan_token_r, scan_token_p, scan_token_i, SExpr.ty]
+  rw [scan_token_cast_u8_int (c.toNat : Int) hc0 hc256,
+    scan_token_cast_int_int (k : Int) hk0 hk31]
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : c.toNat = k
+  · have h' : ((c.toNat : Int) = (k : Int)) := Int.ofNat_inj.mpr h
+    simp [h, h']
+  · have h' : ¬ ((c.toNat : Int) = (k : Int)) := fun hh => h (Int.ofNat_inj.mp hh)
+    simp [h, h']
+
+/-! ## Boolean operators -/
+
+theorem scan_token_land_one_one {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 1)) (hb : evalExpr env m b = .ok (.int 1)) :
+    evalExpr env m (.land a b) = .ok (.int 1) := by
+  simp [evalExpr, ha, hb, Val.truthy]
+
+theorem scan_token_land_one_zero {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 1)) (hb : evalExpr env m b = .ok (.int 0)) :
+    evalExpr env m (.land a b) = .ok (.int 0) := by
+  simp [evalExpr, ha, hb, Val.truthy]
+
+theorem scan_token_land_zero {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 0)) :
+    evalExpr env m (.land a b) = .ok (.int 0) := by
+  simp [evalExpr, ha, Val.truthy]
+
+theorem scan_token_lor_one {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 1)) :
+    evalExpr env m (.lor a b) = .ok (.int 1) := by
+  simp [evalExpr, ha, Val.truthy]
+
+theorem scan_token_lor_zero_zero {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 0)) (hb : evalExpr env m b = .ok (.int 0)) :
+    evalExpr env m (.lor a b) = .ok (.int 0) := by
+  simp [evalExpr, ha, hb, Val.truthy]
+
+theorem scan_token_lor_zero_one {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalExpr env m a = .ok (.int 0)) (hb : evalExpr env m b = .ok (.int 1)) :
+    evalExpr env m (.lor a b) = .ok (.int 1) := by
+  simp [evalExpr, ha, hb, Val.truthy]
+
+theorem scan_token_lor_bool {env : Env} {m : Mem} {a b : SExpr} {p q : Bool}
+    (ha : evalExpr env m a = .ok (.int (if p then 1 else 0)))
+    (hb : evalExpr env m b = .ok (.int (if q then 1 else 0))) :
+    evalExpr env m (.lor a b) = .ok (.int (if (p || q) then 1 else 0)) := by
+  rw [show evalExpr env m (.lor a b) =
+      (match evalExpr env m a with
+        | .error f => .error f
+        | .ok va => match Val.truthy va with
+          | .error f => .error f
+          | .ok true => .ok (.int 1)
+          | .ok false => match evalExpr env m b with
+            | .error f => .error f
+            | .ok vb => match Val.truthy vb with
+              | .error f => .error f
+              | .ok r => .ok (.int (if r then 1 else 0))) from rfl]
+  rw [ha, hb]
+  cases p <;> cases q <;> simp [Val.truthy]
+
+theorem scan_token_evalCond_true {env : Env} {m : Mem} {e : SExpr}
+    (h : evalExpr env m e = .ok (.int 1)) : evalCond env m e = .ok true := by
+  simp [evalCond, h, Val.truthy]
+
+theorem scan_token_evalCond_false {env : Env} {m : Mem} {e : SExpr}
+    (h : evalExpr env m e = .ok (.int 0)) : evalCond env m e = .ok false := by
+  simp [evalCond, h, Val.truthy]
+
+theorem scan_token_eval_orList {env : Env} {m : Mem} {start : SExpr} {p : Bool}
+    (hs : evalExpr env m start = .ok (.int (if p then 1 else 0)))
+    {c : UInt8} (hb : evalExpr env m scan_token_rByte = .ok (.int (c.toNat : Int))) :
+    ∀ (l : List Nat), (∀ k, k ∈ l → k < 2 ^ 31) →
+      evalExpr env m (l.foldl (fun acc k => SExpr.lor acc (scan_token_rEq k)) start) =
+        .ok (.int (if (p || l.any (fun k => decide (c.toNat = k))) then 1 else 0)) := by
+  intro l
+  induction l generalizing start p with
+  | nil =>
+      intro _
+      simpa using hs
+  | cons k ks ih =>
+      intro hl
+      have hk : k < 2 ^ 31 := hl k (by simp)
+      have hks : ∀ j, j ∈ ks → j < 2 ^ 31 := fun j hj => hl j (by simp [hj])
+      simp only [List.foldl_cons]
+      have heqk := scan_token_eval_rEq (env := env) (m := m) hb (k := k) hk
+      have heqk' : evalExpr env m (scan_token_rEq k) =
+          .ok (.int (if decide (c.toNat = k) then 1 else 0)) := by
+        rw [heqk]
+        by_cases h : c.toNat = k <;> simp [h]
+      have hstep : evalExpr env m (SExpr.lor start (scan_token_rEq k)) =
+          .ok (.int (if (p || decide (c.toNat = k)) then 1 else 0)) := by
+        have h := scan_token_lor_bool (p := p) (q := decide (c.toNat = k)) hs heqk'
+        simpa using h
+      rw [ih hstep hks]
+      simp only [List.any_cons, Bool.or_assoc]
+      rfl
+
+
+/-! ## Condition evaluation -/
+
+theorem scan_token_eval_cnd_true {env : Env} {m : Mem} {i n : Nat} {c : UInt8} {k : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hnE : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) (hin : i < n)
+    (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int)))
+    (hck : c.toNat = k) (hk : k < 2 ^ 31) :
+    evalCond env m (scan_token_cnd k) = .ok true := by
+  have hinB := scan_token_eval_inB (m := m) hiE hnE hi64 hn64
+  rw [if_pos hin] at hinB
+  have hbe := scan_token_eval_byteEq (m := m) hb hk
+  rw [if_pos hck] at hbe
+  have hl := scan_token_land_one_one (a := scan_token_inB) (b := scan_token_byteEq k) hinB hbe
+  exact scan_token_evalCond_true hl
+
+theorem scan_token_eval_cnd_false {env : Env} {m : Mem} {i n : Nat} {c : UInt8} {k : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hnE : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int)))
+    (hck : c.toNat ≠ k) (hk : k < 2 ^ 31) :
+    evalCond env m (scan_token_cnd k) = .ok false := by
+  have hinB := scan_token_eval_inB (m := m) hiE hnE hi64 hn64
+  have hbe := scan_token_eval_byteEq (m := m) hb hk
+  rw [if_neg hck] at hbe
+  by_cases hin : i < n
+  · rw [if_pos hin] at hinB
+    have hl := scan_token_land_one_zero (a := scan_token_inB) (b := scan_token_byteEq k) hinB hbe
+    exact scan_token_evalCond_false hl
+  · rw [if_neg hin] at hinB
+    have hl := scan_token_land_zero (a := scan_token_inB) (b := scan_token_byteEq k) hinB
+    exact scan_token_evalCond_false hl
+
+theorem scan_token_cmp_le_pure (k c : Nat) (hk : k < 2 ^ 31) (hc : c < 256) :
+    Val.compare .i32 .le (.int (k : Int)) (.int (c : Int)) =
+      .ok (.int (if k ≤ c then 1 else 0)) := by
+  have h := scan_number_compare_le_i32 (k : Int) (c : Int)
+    (scan_string_i32 k hk) (scan_string_i32 c (by omega))
+  rw [h]
+  by_cases hle : k ≤ c
+  · have hle' : ((k : Int) ≤ (c : Int)) := by omega
+    rw [if_pos hle, if_pos hle']
+  · have hle' : ¬ ((k : Int) ≤ (c : Int)) := by omega
+    rw [if_neg hle, if_neg hle']
+
+theorem scan_token_eval_le_int {env : Env} {m : Mem} {c : UInt8} {k : Nat}
+    (hk : k < 2 ^ 31) (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int))) :
+    evalExpr env m (.cmp .le (.num k .int) scan_token_byte) =
+      .ok (.int (if k ≤ c.toNat then 1 else 0)) := by
+  have hc0 : 0 ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hc256 : (c.toNat : Int) < 256 := by have := c.toNat_lt; omega
+  have hk0 : 0 ≤ (k : Int) := Int.natCast_nonneg _
+  have hk31 : (k : Int) < 2147483648 := by omega
+  have hconv : STy.usualConversion .int .u8 = some .int := by decide
+  rw [Fragment.frag_evalExpr_cmp (a := .num k .int) (b := scan_token_byte) (tc := .int) hconv
+    (scan_token_eval_num env m k .int) hb]
+  simp only [scan_token_byte, scan_token_p, scan_token_i, SExpr.ty]
+  have hcast1 : castVal .int .int (.int (k : Int)) = .ok (.int (k : Int)) :=
+    scan_token_cast_int_int (k : Int) hk0 hk31
+  have hcast2 : castVal .u8 .int (.int (c.toNat : Int)) = .ok (.int (c.toNat : Int)) :=
+    scan_token_cast_u8_int (c.toNat : Int) hc0 hc256
+  rw [hcast1, hcast2]
+  dsimp only
+  exact scan_token_cmp_le_pure k c.toNat hk (by omega)
+
+theorem scan_token_cmp_le_byte_pure (c k : Nat) (hk : k < 2 ^ 31) (hc : c < 256) :
+    Val.compare .i32 .le (.int (c : Int)) (.int (k : Int)) =
+      .ok (.int (if c ≤ k then 1 else 0)) := by
+  have h := scan_number_compare_le_i32 (c : Int) (k : Int)
+    (scan_string_i32 c (by omega)) (scan_string_i32 k hk)
+  rw [h]
+  by_cases hle : c ≤ k
+  · have hle' : ((c : Int) ≤ (k : Int)) := by omega
+    rw [if_pos hle, if_pos hle']
+  · have hle' : ¬ ((c : Int) ≤ (k : Int)) := by omega
+    rw [if_neg hle, if_neg hle']
+
+theorem scan_token_eval_le_byte {env : Env} {m : Mem} {c : UInt8} {k : Nat}
+    (hk : k < 2 ^ 31) (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int))) :
+    evalExpr env m (.cmp .le scan_token_byte (.num k .int)) =
+      .ok (.int (if c.toNat ≤ k then 1 else 0)) := by
+  have hc0 : 0 ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hc256 : (c.toNat : Int) < 256 := by have := c.toNat_lt; omega
+  have hk0 : 0 ≤ (k : Int) := Int.natCast_nonneg _
+  have hk31 : (k : Int) < 2147483648 := by omega
+  have hconv : STy.usualConversion .u8 .int = some .int := by decide
+  rw [Fragment.frag_evalExpr_cmp (a := scan_token_byte) (b := .num k .int) (tc := .int) hconv hb
+    (scan_token_eval_num env m k .int)]
+  simp only [scan_token_byte, scan_token_p, scan_token_i, SExpr.ty]
+  have hcast1 : castVal .u8 .int (.int (c.toNat : Int)) = .ok (.int (c.toNat : Int)) :=
+    scan_token_cast_u8_int (c.toNat : Int) hc0 hc256
+  have hcast2 : castVal .int .int (.int (k : Int)) = .ok (.int (k : Int)) :=
+    scan_token_cast_int_int (k : Int) hk0 hk31
+  rw [hcast1, hcast2]
+  dsimp only
+  exact scan_token_cmp_le_byte_pure c.toNat k hk (by omega)
+
+theorem scan_token_eval_ne_zero {env : Env} {m : Mem} {e : Nat}
+    (hrE : env "r" = some (.int (e : Int))) (he64 : e < 2 ^ 64) :
+    evalExpr env m (.cmp .ne scan_token_r (.num 0 .int)) =
+      .ok (.int (if e = 0 then 0 else 1)) := by
+  have he0 : 0 ≤ (e : Int) := Int.natCast_nonneg _
+  have hconv : STy.usualConversion .u64 .int = some .u64 := by decide
+  rw [Fragment.frag_evalExpr_cmp (a := scan_token_r) (b := .num 0 .int) (tc := .u64) hconv
+    (scan_token_eval_var hrE) (scan_token_eval_num env m 0 .int)]
+  simp only [scan_token_r, SExpr.ty]
+  have hcast0 : castVal .int .u64 (.int ((0 : Nat) : Int)) = .ok (.int (0 : Int)) := by
+    simpa using scan_token_cast_int_u64 (0 : Int) (by decide) (by decide)
+  rw [scan_token_cast_u64_u64 (e : Int) he0 (by omega), hcast0]
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : e = 0
+  · have h' : ((e : Int) = (0 : Int)) := by rw [h]; rfl
+    simp [h, h']
+  · have h' : ¬ ((e : Int) = (0 : Int)) := fun hh => h (by omega)
+    simp [h, h']
+
+theorem scan_token_eval_rEqN {env : Env} {m : Mem} {e n : Nat}
+    (hrE : env "r" = some (.int (e : Int))) (hnE : env "n" = some (.int (n : Int)))
+    (he64 : e < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalExpr env m scan_token_rEqN = .ok (.int (if e = n then 1 else 0)) := by
+  have he0 : 0 ≤ (e : Int) := Int.natCast_nonneg _
+  have hn0 : 0 ≤ (n : Int) := Int.natCast_nonneg _
+  have hconv : STy.usualConversion .u64 .u64 = some .u64 := by decide
+  rw [show scan_token_rEqN = .cmp .eq scan_token_r scan_token_n from rfl]
+  rw [Fragment.frag_evalExpr_cmp (a := scan_token_r) (b := scan_token_n) (tc := .u64) hconv
+    (scan_token_eval_var hrE) (scan_token_eval_var hnE)]
+  simp only [scan_token_r, scan_token_n, SExpr.ty]
+  rw [scan_token_cast_u64_u64 (e : Int) he0 (by omega), scan_token_cast_u64_u64 (n : Int) hn0 (by omega)]
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : e = n
+  · have h' : ((e : Int) = (n : Int)) := Int.ofNat_inj.mpr h
+    simp [h, h']
+  · have h' : ¬ ((e : Int) = (n : Int)) := fun hh => h (Int.ofNat_inj.mp hh)
+    simp [h, h']
+
+/-! ## Step runners -/
+
+def scan_token_retStmt : SStmt := .ret (some scan_token_r)
+
+theorem scan_token_iteFalse_run {env : Env} {m : Mem} {k : SCont} {c : SExpr}
+    {t e : SStmt} (h : evalCond env m c = .ok false) :
+    SRunN ⟨env, m, shippedProgram, .u64, .ite c t e, k⟩ 1
+      (.step ⟨env, m, shippedProgram, .u64, e, k⟩) :=
+  SRunN.step (SStep.iteFalse h) (SRunN.zero _)
+
+theorem scan_token_iteTrue_run {env : Env} {m : Mem} {k : SCont} {c : SExpr}
+    {t e : SStmt} (h : evalCond env m c = .ok true) :
+    SRunN ⟨env, m, shippedProgram, .u64, .ite c t e, k⟩ 1
+      (.step ⟨env, m, shippedProgram, .u64, t, k⟩) :=
+  SRunN.step (SStep.iteTrue h) (SRunN.zero _)
+
+theorem scan_token_assign_ret {env : Env} {m : Mem} {k : SCont} {x : String} {t : STy}
+    {e : SExpr} {v v' : Val}
+    (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .ok v') :
+    SRunN ⟨env, m, shippedProgram, .u64, .assign (.var x t) e,
+        .seq scan_token_retStmt k⟩ 1
+      (.step ⟨Env.update env x v', m, shippedProgram, .u64, scan_token_retStmt, k⟩) :=
+  SRunN.step (SStep.assignLocal he hc SResume.seq) (SRunN.zero _)
+
+theorem scan_token_skip_ret {env : Env} {m : Mem} {k : SCont} :
+    SRunN ⟨env, m, shippedProgram, .u64, .skip, .seq scan_token_retStmt k⟩ 1
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_retStmt, k⟩) :=
+  SRunN.step (SStep.skipStep SResume.seq) (SRunN.zero _)
+
+theorem scan_token_append {s s' : SState} {n : Nat} (h : SRunN s n (.step s'))
+    {n' : Nat} {o : SOutcome} (h' : SRunN s' n' o) : SRunN s (n + n') o :=
+  sRunN_append h h'
+
+/-! ## The if-chain prefix -/
+
+theorem scan_token_skip1 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 91) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i2, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip2 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 93) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i2, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i3, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip3 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 123) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i3, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i4, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip4 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 125) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i4, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i5, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip5 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 44) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i5, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i6, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip6 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 58) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i6, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i7, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip7 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m (scan_token_cnd 34) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i7, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i8, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+theorem scan_token_skip8 {env : Env} {m : Mem} {K : SCont}
+    (h : evalCond env m scan_token_cndLit = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i8, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i9, K⟩) :=
+  ⟨1, scan_token_iteFalse_run h⟩
+
+/-! ## Arithmetic at the source types -/
+
+theorem scan_token_eval_add_u64 {env : Env} {m : Mem} {a b : SExpr} {wa wb w : Int}
+    (ha : evalExpr env m a = .ok (.int wa)) (hb : evalExpr env m b = .ok (.int wb))
+    (hca : castVal a.ty .u64 (.int wa) = .ok (.int wa))
+    (hcb : castVal b.ty .u64 (.int wb) = .ok (.int wb))
+    (h : Val.arith .u64 .add (.int wa) (.int wb) = .ok (.int w)) :
+    evalExpr env m (.arith .add a b .u64) = .ok (.int w) := by
+  rw [Fragment.frag_evalExpr_arith ha hb]
+  simp only [hca, hcb]
+  exact h
+
+theorem scan_token_eval_mul_u64 {env : Env} {m : Mem} {a b : SExpr} {wa wb w : Int}
+    (ha : evalExpr env m a = .ok (.int wa)) (hb : evalExpr env m b = .ok (.int wb))
+    (hca : castVal a.ty .u64 (.int wa) = .ok (.int wa))
+    (hcb : castVal b.ty .u64 (.int wb) = .ok (.int wb))
+    (h : Val.arith .u64 .mul (.int wa) (.int wb) = .ok (.int w)) :
+    evalExpr env m (.arith .mul a b .u64) = .ok (.int w) := by
+  rw [Fragment.frag_evalExpr_arith ha hb]
+  simp only [hca, hcb]
+  exact h
+
+theorem scan_token_eval_add_i32 {env : Env} {m : Mem} {a b : SExpr} {wa wb w : Int}
+    (ha : evalExpr env m a = .ok (.int wa)) (hb : evalExpr env m b = .ok (.int wb))
+    (hca : castVal a.ty .int (.int wa) = .ok (.int wa))
+    (hcb : castVal b.ty .int (.int wb) = .ok (.int wb))
+    (h : Val.arith .i32 .add (.int wa) (.int wb) = .ok (.int w)) :
+    evalExpr env m (.arith .add a b .int) = .ok (.int w) := by
+  rw [Fragment.frag_evalExpr_arith ha hb]
+  simp only [hca, hcb]
+  exact h
+
+theorem scan_token_eval_mul_i32 {env : Env} {m : Mem} {a b : SExpr} {wa wb w : Int}
+    (ha : evalExpr env m a = .ok (.int wa)) (hb : evalExpr env m b = .ok (.int wb))
+    (hca : castVal a.ty .int (.int wa) = .ok (.int wa))
+    (hcb : castVal b.ty .int (.int wb) = .ok (.int wb))
+    (h : Val.arith .i32 .mul (.int wa) (.int wb) = .ok (.int w)) :
+    evalExpr env m (.arith .mul a b .int) = .ok (.int w) := by
+  rw [Fragment.frag_evalExpr_arith ha hb]
+  simp only [hca, hcb]
+  exact h
+/-! ## Bounds from the byte assertion -/
+
+theorem scan_token_cell_block_at {m : Mem} {b : Block} {o : Offset} {i : Nat} {bs : Bytes}
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hi : i < bs.length) :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ o + i < blk.size := by
+  have hc := hbytes i hi
+  obtain ⟨blk, hb, hs⟩ := jsonLexAux_cell_bounds hc
+  exact ⟨blk, hb, hs⟩
+
+theorem scan_token_bytes_block_bound {m : Mem} {b : Block} {o : Offset} {bs : Bytes}
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hpos : 0 < bs.length) :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ o + bs.length ≤ blk.size := by
+  obtain ⟨blk, hb, hs⟩ := scan_token_cell_block_at hbytes (i := bs.length - 1) (by omega)
+  have hlen : bs.length = (bs.length - 1) + 1 := (Nat.sub_add_cancel hpos).symm
+  refine ⟨blk, hb, ?_⟩
+  rw [hlen, ← Nat.add_assoc]
+  exact Nat.succ_le_of_lt hs
+
+theorem scan_token_bytes_inBounds {m : Mem} {b : Block} {o : Offset} {bs : Bytes}
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hpos : 0 < bs.length) :
+    m.inBounds b o bs.length = true := by
+  obtain ⟨blk, hb, hs⟩ := scan_token_bytes_block_bound hbytes hpos
+  simp only [Mem.inBounds, hb]
+  exact decide_eq_true hs
+
+/-! ## Arithmetic expressions -/
+
+theorem scan_token_eval_plus1 {env : Env} {m : Mem} {i : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hi : i + 1 < 2 ^ 64) :
+    evalExpr env m scan_token_plus1 = .ok (.int ((i + 1 : Nat) : Int)) := by
+  have h0 : (0 : Int) ≤ (i : Int) := Int.natCast_nonneg _
+  have h1 : 0 ≤ (1 : Int) := by decide
+  have h2 : (i : Int) < 2 ^ 64 := by omega
+  rw [show scan_token_plus1 = .arith .add scan_token_i (.num 1 .int) .u64 from rfl]
+  exact scan_token_eval_add_u64 (a := scan_token_i) (b := .num 1 .int) (wa := (i : Int)) (wb := 1)
+    (scan_token_eval_var hiE) (scan_token_eval_num env m 1 .int)
+    (scan_token_cast_u64_u64 (i : Int) h0 h2)
+    (scan_token_cast_int_u64 1 (by decide) (by decide))
+    (by
+      have := scanTokenAux_val_add_nat i 1 (by omega) (by decide) (by omega)
+      rw [show ((i + 1 : Nat) : Int) = ((i : Int) + 1) by omega]
+      exact this)
+
+theorem scan_token_eval_bracket {env : Env} {m : Mem} {i : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hi : i + 1 < 2 ^ 64)
+    (hm : (i + 1) * 16 < 2 ^ 64) :
+    evalExpr env m scan_token_bracket = .ok (.int ((i + 1) * 16 : Nat)) := by
+  have hp := scan_token_eval_plus1 (m := m) hiE hi
+  have h0 : (0 : Int) ≤ ((i + 1 : Nat) : Int) := Int.natCast_nonneg _
+  have h2 : ((i + 1 : Nat) : Int) < 2 ^ 64 := by omega
+  rw [show scan_token_bracket = .arith .mul scan_token_plus1 (.num 16 .int) .u64 from rfl]
+  exact scan_token_eval_mul_u64 (a := scan_token_plus1) (b := .num 16 .int)
+    (wa := ((i + 1 : Nat) : Int)) (wb := 16) hp (scan_token_eval_num env m 16 .int)
+    (scan_token_cast_u64_u64 ((i + 1 : Nat) : Int) h0 h2)
+    (scan_token_cast_int_u64 16 (by decide) (by decide))
+    (scanTokenAux_val_mul_nat (i + 1) 16 (by omega) (by decide) hm)
+
+theorem scan_token_eval_tag {env : Env} {m : Mem} {i : Nat} {t : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hi : i + 1 < 2 ^ 64)
+    (hm : (i + 1) * 16 < 2 ^ 64) (ht : (i + 1) * 16 + t < 2 ^ 64) (ht31 : t < 2 ^ 31) :
+    evalExpr env m (scan_token_tag t) = .ok (.int ((i + 1) * 16 + t : Nat)) := by
+  have hb := scan_token_eval_bracket (m := m) hiE hi hm
+  have h0 : (0 : Int) ≤ ((i + 1) * 16 : Nat) := Int.natCast_nonneg _
+  have h2 : (((i + 1) * 16 : Nat) : Int) < 2 ^ 64 := by omega
+  rw [show scan_token_tag t = .arith .add scan_token_bracket (.num t .int) .u64 from rfl]
+  exact scan_token_eval_add_u64 (a := scan_token_bracket) (b := .num t .int)
+    (wa := (((i + 1) * 16 : Nat) : Int)) (wb := (t : Int)) hb
+    (scan_token_eval_num env m t .int)
+    (scan_token_cast_u64_u64 (((i + 1) * 16 : Nat) : Int) h0 h2)
+    (scan_token_cast_int_u64 (t : Int) (Int.natCast_nonneg _) (by omega))
+    (scanTokenAux_val_add_nat ((i + 1) * 16) t (by omega) (by omega) ht)
+
+theorem scan_token_eval_r16 {env : Env} {m : Mem} {e : Nat}
+    (hrE : env "r" = some (.int (e : Int))) (he : e * 16 < 2 ^ 64) :
+    evalExpr env m scan_token_r16 = .ok (.int (e * 16 : Nat)) := by
+  have h0 : (0 : Int) ≤ (e : Int) := Int.natCast_nonneg _
+  have h2 : (e : Int) < 2 ^ 64 := by omega
+  rw [show scan_token_r16 = .arith .mul scan_token_r (.num 16 .int) .u64 from rfl]
+  exact scan_token_eval_mul_u64 (a := scan_token_r) (b := .num 16 .int) (wa := (e : Int)) (wb := 16)
+    (scan_token_eval_var hrE) (scan_token_eval_num env m 16 .int)
+    (scan_token_cast_u64_u64 (e : Int) h0 h2)
+    (scan_token_cast_int_u64 16 (by decide) (by decide))
+    (scanTokenAux_val_mul_nat e 16 (by omega) (by decide) he)
+
+theorem scan_token_eval_rAdd {env : Env} {m : Mem} {e : Nat} {t : Nat}
+    (hrE : env "r" = some (.int (e : Int))) (he : e * 16 < 2 ^ 64)
+    (ht : e * 16 + t < 2 ^ 64) (ht31 : t < 2 ^ 31) :
+    evalExpr env m (scan_token_rAdd t) = .ok (.int (e * 16 + t : Nat)) := by
+  have hb := scan_token_eval_r16 (m := m) hrE he
+  have h0 : (0 : Int) ≤ ((e * 16 : Nat) : Int) := Int.natCast_nonneg _
+  have h2 : (((e * 16 : Nat) : Int)) < 2 ^ 64 := by omega
+  rw [show scan_token_rAdd t = .arith .add scan_token_r16 (.num t .int) .u64 from rfl]
+  exact scan_token_eval_add_u64 (a := scan_token_r16) (b := .num t .int)
+    (wa := (((e * 16 : Nat) : Int))) (wb := (t : Int)) hb
+    (scan_token_eval_num env m t .int)
+    (scan_token_cast_u64_u64 (((e * 16 : Nat) : Int)) h0 h2)
+    (scan_token_cast_int_u64 (t : Int) (Int.natCast_nonneg _) (by omega))
+    (scanTokenAux_val_add_nat (e * 16) t (by omega) (by omega) ht)
+
+/-! ## Words -/
+
+theorem scan_token_word_openBracket {bs : Bytes} {i : Nat}
+    (h : tokenAt bs i = some ⟨.openBracket, i, i + 1⟩) :
+    scanTokenWord bs i = (i + 1) * 16 := by
+  rw [jsonLexAux_scanTokenWord_some h]
+  simp [kindTag]
+
+theorem scan_token_word_closeBracket {bs : Bytes} {i : Nat}
+    (h : tokenAt bs i = some ⟨.closeBracket, i, i + 1⟩) :
+    scanTokenWord bs i = (i + 1) * 16 + 1 := by
+  rw [jsonLexAux_scanTokenWord_some h]
+  simp [kindTag]
+
+theorem scan_token_word_openBrace {bs : Bytes} {i : Nat}
+    (h : tokenAt bs i = some ⟨.openBrace, i, i + 1⟩) :
+    scanTokenWord bs i = (i + 1) * 16 + 2 := by
+  rw [jsonLexAux_scanTokenWord_some h]
+  simp [kindTag]
+
+theorem scan_token_word_closeBrace {bs : Bytes} {i : Nat}
+    (h : tokenAt bs i = some ⟨.closeBrace, i, i + 1⟩) :
+    scanTokenWord bs i = (i + 1) * 16 + 3 := by
+  rw [jsonLexAux_scanTokenWord_some h]
+  simp [kindTag]
+
+theorem scan_token_word_comma {bs : Bytes} {i : Nat}
+    (h : tokenAt bs i = some ⟨.comma, i, i + 1⟩) :
+    scanTokenWord bs i = (i + 1) * 16 + 4 := by
+  rw [jsonLexAux_scanTokenWord_some h]
+  simp [kindTag]
+
+theorem scan_token_word_colon {bs : Bytes} {i : Nat}
+    (h : tokenAt bs i = some ⟨.colon, i, i + 1⟩) :
+    scanTokenWord bs i = (i + 1) * 16 + 5 := by
+  rw [jsonLexAux_scanTokenWord_some h]
+  simp [kindTag]
+
+/-! ## Assignment arm -/
+
+theorem scan_token_arm_assign {env : Env} {m : Mem} {k : SCont} {c e : SExpr} {e' : SStmt}
+    {w : Nat}
+    (hcond : evalCond env m c = .ok true)
+    (he : evalExpr env m e = .ok (.int (w : Int)))
+    (hc : castVal e.ty .u64 (.int (w : Int)) = .ok (.int (w : Int))) :
+    SRunN ⟨env, m, shippedProgram, .u64, .ite c (.assign (.var "r" .u64) e) e',
+        .seq scan_token_retStmt k⟩ 2
+      (.step ⟨Env.update env "r" (.int (w : Int)), m, shippedProgram, .u64,
+        scan_token_retStmt, k⟩) := by
+  refine SRunN.step (SStep.iteTrue hcond) ?_
+  exact scan_token_assign_ret he hc
+
+/-! ## Cumulative skip lemmas -/
+
+theorem scan_token_skip_to2 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i2, K⟩) := scan_token_skip1 h1
+
+theorem scan_token_skip_to3 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i3, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to2 (K := K) h1
+  obtain ⟨n2, hr2⟩ := scan_token_skip2 (K := K) h2
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+theorem scan_token_skip_to4 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false)
+    (h3 : evalCond env m (scan_token_cnd 123) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i4, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to3 (K := K) h1 h2
+  obtain ⟨n2, hr2⟩ := scan_token_skip3 (K := K) h3
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+theorem scan_token_skip_to5 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false)
+    (h3 : evalCond env m (scan_token_cnd 123) = .ok false)
+    (h4 : evalCond env m (scan_token_cnd 125) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i5, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to4 (K := K) h1 h2 h3
+  obtain ⟨n2, hr2⟩ := scan_token_skip4 (K := K) h4
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+theorem scan_token_skip_to6 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false)
+    (h3 : evalCond env m (scan_token_cnd 123) = .ok false)
+    (h4 : evalCond env m (scan_token_cnd 125) = .ok false)
+    (h5 : evalCond env m (scan_token_cnd 44) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i6, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to5 (K := K) h1 h2 h3 h4
+  obtain ⟨n2, hr2⟩ := scan_token_skip5 (K := K) h5
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+theorem scan_token_skip_to7 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false)
+    (h3 : evalCond env m (scan_token_cnd 123) = .ok false)
+    (h4 : evalCond env m (scan_token_cnd 125) = .ok false)
+    (h5 : evalCond env m (scan_token_cnd 44) = .ok false)
+    (h6 : evalCond env m (scan_token_cnd 58) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i7, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to6 (K := K) h1 h2 h3 h4 h5
+  obtain ⟨n2, hr2⟩ := scan_token_skip6 (K := K) h6
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+theorem scan_token_skip_to8 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false)
+    (h3 : evalCond env m (scan_token_cnd 123) = .ok false)
+    (h4 : evalCond env m (scan_token_cnd 125) = .ok false)
+    (h5 : evalCond env m (scan_token_cnd 44) = .ok false)
+    (h6 : evalCond env m (scan_token_cnd 58) = .ok false)
+    (h7 : evalCond env m (scan_token_cnd 34) = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i8, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to7 (K := K) h1 h2 h3 h4 h5 h6
+  obtain ⟨n2, hr2⟩ := scan_token_skip7 (K := K) h7
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+theorem scan_token_skip_to9 {env : Env} {m : Mem} {K : SCont}
+    (h1 : evalCond env m (scan_token_cnd 91) = .ok false)
+    (h2 : evalCond env m (scan_token_cnd 93) = .ok false)
+    (h3 : evalCond env m (scan_token_cnd 123) = .ok false)
+    (h4 : evalCond env m (scan_token_cnd 125) = .ok false)
+    (h5 : evalCond env m (scan_token_cnd 44) = .ok false)
+    (h6 : evalCond env m (scan_token_cnd 58) = .ok false)
+    (h7 : evalCond env m (scan_token_cnd 34) = .ok false)
+    (h8 : evalCond env m scan_token_cndLit = .ok false) :
+    ∃ n, SRunN ⟨env, m, shippedProgram, .u64, scan_token_i1, K⟩ n
+      (.step ⟨env, m, shippedProgram, .u64, scan_token_i9, K⟩) := by
+  obtain ⟨n1, hr1⟩ := scan_token_skip_to8 (K := K) h1 h2 h3 h4 h5 h6 h7
+  obtain ⟨n2, hr2⟩ := scan_token_skip8 (K := K) h8
+  exact ⟨n1 + n2, sRunN_append hr1 hr2⟩
+
+/-! ## The post-declaration environment -/
+
+def scan_token_envU (b o i n : Nat) : Env := Env.update (scan_token_env b o i n) "r" (.int 0)
+
+theorem scan_token_envU_p (b o i n : Nat) : scan_token_envU b o i n "p" = some (.ptr b o) :=
+  scan_token_env_upd_p b o i n 0
+theorem scan_token_envU_i (b o i n : Nat) : scan_token_envU b o i n "i" = some (.int (i : Int)) :=
+  scan_token_env_upd_i b o i n 0
+theorem scan_token_envU_n (b o i n : Nat) : scan_token_envU b o i n "n" = some (.int (n : Int)) :=
+  scan_token_env_upd_n b o i n 0
+theorem scan_token_envU_r (b o i n : Nat) : scan_token_envU b o i n "r" = some (.int 0) :=
+  scan_token_env_upd_r b o i n 0
+
+theorem scan_token_envU_upd_r (b o i n j : Nat) :
+    ((scan_token_envU b o i n).update "r" (.int (j : Int))) "r" = some (.int (j : Int)) := by
+  simp [Env.update]
+
+theorem scan_token_bounds {i n : Nat} (hi : i < n) (h8 : n < 2 ^ 30) :
+    i + 1 < 2 ^ 64 ∧ (i + 1) * 16 < 2 ^ 64 ∧ n < 2 ^ 64 ∧ n + 6 < 2 ^ 64 ∧
+      i < 2 ^ 64 := by
+  have h1 : i + 1 < 2 ^ 30 := by omega
+  have h2 : (i + 1) * 16 < 2 ^ 34 := by
+    have h := Nat.mul_lt_mul_of_pos_right h1 (by decide : 0 < 16)
+    have he : (2 : Nat) ^ 30 * 16 = 2 ^ 34 := by decide
+    omega
+  have h3 : n < 2 ^ 31 := by omega
+  refine ⟨by omega, by omega, by omega, by omega, by omega⟩
+
+theorem scan_token_condF {env : Env} {m : Mem} {i n : Nat} {c : UInt8} {k : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hnE : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int))) (hck : c.toNat ≠ k)
+    (hk : k < 2 ^ 31) :
+    evalCond env m (scan_token_cnd k) = .ok false :=
+  scan_token_eval_cnd_false hiE hnE hi64 hn64 hb hck hk
+
+theorem scan_token_condT {env : Env} {m : Mem} {i n : Nat} {c : UInt8} {k : Nat}
+    (hiE : env "i" = some (.int (i : Int))) (hnE : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) (hin : i < n)
+    (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int))) (hck : c.toNat = k)
+    (hk : k < 2 ^ 31) :
+    evalCond env m (scan_token_cnd k) = .ok true :=
+  scan_token_eval_cnd_true hiE hnE hi64 hn64 hin hb hck hk
+
+/-! ## The number branch's `tokenAt` -/
+
+theorem scan_token_tokenAt_number {bs : Bytes} {i : Nat} {c : UInt8}
+    (hget : bs.get? i = some c)
+    (hbound : c.toNat = 45 ∨ (48 ≤ c.toNat ∧ c.toNat ≤ 57)) :
+    tokenAt bs i =
+      (if RfcNumber (runOf bs i) then some ⟨.number, i, scalarEnd bs i⟩ else none) := by
+  have hne : ∀ k : UInt8, k.toNat ≠ 45 → (k.toNat < 48 ∨ 57 < k.toNat) → c ≠ k := by
+    intro k hk45 hkout heq
+    have hb' := hbound
+    rw [heq] at hb'
+    rcases hb' with h | ⟨h1, h2⟩
+    · exact hk45 h
+    · rcases hkout with h3 | h3 <;> omega
+  have hspec : c ≠ 0x5B ∧ c ≠ 0x5D ∧ c ≠ 0x7B ∧ c ≠ 0x7D ∧ c ≠ 0x2C ∧
+      c ≠ 0x3A ∧ c ≠ 0x22 ∧ c ≠ 0x74 ∧ c ≠ 0x66 ∧ c ≠ 0x6E :=
+    ⟨hne 0x5B (by decide) (by decide), hne 0x5D (by decide) (by decide),
+     hne 0x7B (by decide) (by decide), hne 0x7D (by decide) (by decide),
+     hne 0x2C (by decide) (by decide), hne 0x3A (by decide) (by decide),
+     hne 0x22 (by decide) (by decide), hne 0x74 (by decide) (by decide),
+     hne 0x66 (by decide) (by decide), hne 0x6E (by decide) (by decide)⟩
+  have hnum : (c == 0x2D || isDigitByte c) = true := by
+    rcases hbound with h | ⟨h1, h2⟩
+    · have hbeq : (c == 0x2D) = true := by
+        rw [beq_iff_eq, ← UInt8.toNat_inj, h]
+        decide
+      simp [hbeq]
+    · have hbeq : isDigitByte c = true := by
+        unfold isDigitByte
+        rw [decide_eq_true_eq]
+        exact ⟨h1, h2⟩
+      simp [hbeq]
+  have hb1 : (c == 0x5B) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.1 (beq_iff_eq.mp hh))
+  have hb2 : (c == 0x5D) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.1 (beq_iff_eq.mp hh))
+  have hb3 : (c == 0x7B) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.1 (beq_iff_eq.mp hh))
+  have hb4 : (c == 0x7D) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb5 : (c == 0x2C) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb6 : (c == 0x3A) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb7 : isQuoteB c = false := by
+    show (c == 0x22) = false
+    exact Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb8 : (c == 0x74) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb9 : (c == 0x66) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb10 : (c == 0x6E) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.2.2.2 (beq_iff_eq.mp hh))
+  simp [tokenAt, hget, hb1, hb2, hb3, hb4, hb5, hb6, hb7, hb8, hb9, hb10, hnum]
+
+/-! ## The punctuation arms -/
+
+theorem scan_token_arm_91 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hget : bs.get? i = some 0x5B) :
+    ∃ (nr : Nat) (env' : Env),
+      SRunN ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1, .seq scan_token_retStmt k⟩ nr
+        (.step ⟨env', m, shippedProgram, .u64, scan_token_retStmt, k⟩) ∧
+      evalExpr env' m scan_token_r = .ok (.int (scanTokenWord bs i : Int)) := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hn64 : n < 2 ^ 64 := by omega
+  obtain ⟨hi1, hm16, -, -, -⟩ := scan_token_bounds hi h8
+  have hp := scan_token_envU_p b o i n
+  have hiE := scan_token_envU_i b o i n
+  have hnE := scan_token_envU_n b o i n
+  have hcell : m.cell? b (o + i) = some (.byte 0x5B) := by
+    have := scanTokenAux_bytes_get? hbytes (by omega) hget
+    simpa using this
+  have hbE := scan_token_eval_byte (m := m) hp hiE hi64
+    (scan_token_cell_block_at hbytes (i := i) (by omega)) hcell
+  have hcond := scan_token_condT hiE hnE hi64 hn64 hi hbE (by decide : (0x5B : UInt8).toNat = 91) (by decide)
+  have hval := scan_token_eval_bracket (m := m) hiE hi1 hm16
+  have hcast : castVal scan_token_bracket.ty .u64 (.int (((i + 1) * 16 : Nat) : Int)) =
+      .ok (.int (((i + 1) * 16 : Nat) : Int)) :=
+    scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by omega)
+  refine ⟨2, Env.update (scan_token_envU b o i n) "r" (.int (((i + 1) * 16 : Nat) : Int)), ?_, ?_⟩
+  · exact scan_token_arm_assign hcond hval hcast
+  · simp only [scan_token_r, evalExpr, scan_token_envU_upd_r]
+    rw [scan_token_word_openBracket (scanTokenAux_tokenAt_openBracket hget rfl)]
+
+theorem scan_token_arm_93 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hget : bs.get? i = some 0x5D) :
+    ∃ (nr : Nat) (env' : Env),
+      SRunN ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1, .seq scan_token_retStmt k⟩ nr
+        (.step ⟨env', m, shippedProgram, .u64, scan_token_retStmt, k⟩) ∧
+      evalExpr env' m scan_token_r = .ok (.int (scanTokenWord bs i : Int)) := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hn64 : n < 2 ^ 64 := by omega
+  obtain ⟨hi1, hm16, -, -, -⟩ := scan_token_bounds hi h8
+  have hp := scan_token_envU_p b o i n
+  have hiE := scan_token_envU_i b o i n
+  have hnE := scan_token_envU_n b o i n
+  have hcell : m.cell? b (o + i) = some (.byte 0x5D) := by
+    have := scanTokenAux_bytes_get? hbytes (by omega) hget
+    simpa using this
+  have hbE := scan_token_eval_byte (m := m) hp hiE hi64
+    (scan_token_cell_block_at hbytes (i := i) (by omega)) hcell
+  have hf1 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x5D : UInt8).toNat ≠ 91) (by decide)
+  obtain ⟨ns, hs⟩ := scan_token_skip_to2 (K := .seq scan_token_retStmt k) hf1
+  have hcond := scan_token_condT hiE hnE hi64 hn64 hi hbE (by decide : (0x5D : UInt8).toNat = 93) (by decide)
+  have hval := scan_token_eval_tag (m := m) (t := 1) hiE hi1 hm16 (by omega) (by decide)
+  have hcast : castVal (scan_token_tag 1).ty .u64 (.int (((i + 1) * 16 + 1 : Nat) : Int)) =
+      .ok (.int (((i + 1) * 16 + 1 : Nat) : Int)) :=
+    scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by omega)
+  have harm := scan_token_arm_assign (k := k) (e' := scan_token_i3) hcond hval hcast
+  refine ⟨ns + 2, Env.update (scan_token_envU b o i n) "r" (.int (((i + 1) * 16 + 1 : Nat) : Int)),
+    ?_, ?_⟩
+  · exact sRunN_append hs harm
+  · simp only [scan_token_r, evalExpr, scan_token_envU_upd_r]
+    rw [scan_token_word_closeBracket (scanTokenAux_tokenAt_closeBracket hget rfl)]
+
+theorem scan_token_arm_123 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hget : bs.get? i = some 0x7B) :
+    ∃ (nr : Nat) (env' : Env),
+      SRunN ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1, .seq scan_token_retStmt k⟩ nr
+        (.step ⟨env', m, shippedProgram, .u64, scan_token_retStmt, k⟩) ∧
+      evalExpr env' m scan_token_r = .ok (.int (scanTokenWord bs i : Int)) := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hn64 : n < 2 ^ 64 := by omega
+  obtain ⟨hi1, hm16, -, -, -⟩ := scan_token_bounds hi h8
+  have hp := scan_token_envU_p b o i n
+  have hiE := scan_token_envU_i b o i n
+  have hnE := scan_token_envU_n b o i n
+  have hcell : m.cell? b (o + i) = some (.byte 0x7B) := by
+    have := scanTokenAux_bytes_get? hbytes (by omega) hget
+    simpa using this
+  have hbE := scan_token_eval_byte (m := m) hp hiE hi64
+    (scan_token_cell_block_at hbytes (i := i) (by omega)) hcell
+  have hf1 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x7B : UInt8).toNat ≠ 91) (by decide)
+  have hf2 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x7B : UInt8).toNat ≠ 93) (by decide)
+  obtain ⟨ns, hs⟩ := scan_token_skip_to3 (K := .seq scan_token_retStmt k) hf1 hf2
+  have hcond := scan_token_condT hiE hnE hi64 hn64 hi hbE (by decide : (0x7B : UInt8).toNat = 123) (by decide)
+  have hval := scan_token_eval_tag (m := m) (t := 2) hiE hi1 hm16 (by omega) (by decide)
+  have hcast : castVal (scan_token_tag 2).ty .u64 (.int (((i + 1) * 16 + 2 : Nat) : Int)) =
+      .ok (.int (((i + 1) * 16 + 2 : Nat) : Int)) :=
+    scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by omega)
+  have harm := scan_token_arm_assign (k := k) (e' := scan_token_i4) hcond hval hcast
+  refine ⟨ns + 2, Env.update (scan_token_envU b o i n) "r" (.int (((i + 1) * 16 + 2 : Nat) : Int)),
+    ?_, ?_⟩
+  · exact sRunN_append hs harm
+  · simp only [scan_token_r, evalExpr, scan_token_envU_upd_r]
+    rw [scan_token_word_openBrace (scanTokenAux_tokenAt_openBrace hget rfl)]
+
+theorem scan_token_arm_125 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hget : bs.get? i = some 0x7D) :
+    ∃ (nr : Nat) (env' : Env),
+      SRunN ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1, .seq scan_token_retStmt k⟩ nr
+        (.step ⟨env', m, shippedProgram, .u64, scan_token_retStmt, k⟩) ∧
+      evalExpr env' m scan_token_r = .ok (.int (scanTokenWord bs i : Int)) := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hn64 : n < 2 ^ 64 := by omega
+  obtain ⟨hi1, hm16, -, -, -⟩ := scan_token_bounds hi h8
+  have hp := scan_token_envU_p b o i n
+  have hiE := scan_token_envU_i b o i n
+  have hnE := scan_token_envU_n b o i n
+  have hcell : m.cell? b (o + i) = some (.byte 0x7D) := by
+    have := scanTokenAux_bytes_get? hbytes (by omega) hget
+    simpa using this
+  have hbE := scan_token_eval_byte (m := m) hp hiE hi64
+    (scan_token_cell_block_at hbytes (i := i) (by omega)) hcell
+  have hf1 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x7D : UInt8).toNat ≠ 91) (by decide)
+  have hf2 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x7D : UInt8).toNat ≠ 93) (by decide)
+  have hf3 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x7D : UInt8).toNat ≠ 123) (by decide)
+  obtain ⟨ns, hs⟩ := scan_token_skip_to4 (K := .seq scan_token_retStmt k) hf1 hf2 hf3
+  have hcond := scan_token_condT hiE hnE hi64 hn64 hi hbE (by decide : (0x7D : UInt8).toNat = 125) (by decide)
+  have hval := scan_token_eval_tag (m := m) (t := 3) hiE hi1 hm16 (by omega) (by decide)
+  have hcast : castVal (scan_token_tag 3).ty .u64 (.int (((i + 1) * 16 + 3 : Nat) : Int)) =
+      .ok (.int (((i + 1) * 16 + 3 : Nat) : Int)) :=
+    scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by omega)
+  have harm := scan_token_arm_assign (k := k) (e' := scan_token_i5) hcond hval hcast
+  refine ⟨ns + 2, Env.update (scan_token_envU b o i n) "r" (.int (((i + 1) * 16 + 3 : Nat) : Int)),
+    ?_, ?_⟩
+  · exact sRunN_append hs harm
+  · simp only [scan_token_r, evalExpr, scan_token_envU_upd_r]
+    rw [scan_token_word_closeBrace (scanTokenAux_tokenAt_closeBrace hget rfl)]
+
+theorem scan_token_arm_44 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hget : bs.get? i = some 0x2C) :
+    ∃ (nr : Nat) (env' : Env),
+      SRunN ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1, .seq scan_token_retStmt k⟩ nr
+        (.step ⟨env', m, shippedProgram, .u64, scan_token_retStmt, k⟩) ∧
+      evalExpr env' m scan_token_r = .ok (.int (scanTokenWord bs i : Int)) := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hn64 : n < 2 ^ 64 := by omega
+  obtain ⟨hi1, hm16, -, -, -⟩ := scan_token_bounds hi h8
+  have hp := scan_token_envU_p b o i n
+  have hiE := scan_token_envU_i b o i n
+  have hnE := scan_token_envU_n b o i n
+  have hcell : m.cell? b (o + i) = some (.byte 0x2C) := by
+    have := scanTokenAux_bytes_get? hbytes (by omega) hget
+    simpa using this
+  have hbE := scan_token_eval_byte (m := m) hp hiE hi64
+    (scan_token_cell_block_at hbytes (i := i) (by omega)) hcell
+  have hf1 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x2C : UInt8).toNat ≠ 91) (by decide)
+  have hf2 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x2C : UInt8).toNat ≠ 93) (by decide)
+  have hf3 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x2C : UInt8).toNat ≠ 123) (by decide)
+  have hf4 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x2C : UInt8).toNat ≠ 125) (by decide)
+  obtain ⟨ns, hs⟩ := scan_token_skip_to5 (K := .seq scan_token_retStmt k) hf1 hf2 hf3 hf4
+  have hcond := scan_token_condT hiE hnE hi64 hn64 hi hbE (by decide : (0x2C : UInt8).toNat = 44) (by decide)
+  have hval := scan_token_eval_tag (m := m) (t := 4) hiE hi1 hm16 (by omega) (by decide)
+  have hcast : castVal (scan_token_tag 4).ty .u64 (.int (((i + 1) * 16 + 4 : Nat) : Int)) =
+      .ok (.int (((i + 1) * 16 + 4 : Nat) : Int)) :=
+    scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by omega)
+  have harm := scan_token_arm_assign (k := k) (e' := scan_token_i6) hcond hval hcast
+  refine ⟨ns + 2, Env.update (scan_token_envU b o i n) "r" (.int (((i + 1) * 16 + 4 : Nat) : Int)),
+    ?_, ?_⟩
+  · exact sRunN_append hs harm
+  · simp only [scan_token_r, evalExpr, scan_token_envU_upd_r]
+    rw [scan_token_word_comma (scanTokenAux_tokenAt_comma hget rfl)]
+
+theorem scan_token_arm_58 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
+    (hi : i < n) (hlen : n = bs.length) (h8 : n < 2 ^ 30)
+    (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m) (hget : bs.get? i = some 0x3A) :
+    ∃ (nr : Nat) (env' : Env),
+      SRunN ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1, .seq scan_token_retStmt k⟩ nr
+        (.step ⟨env', m, shippedProgram, .u64, scan_token_retStmt, k⟩) ∧
+      evalExpr env' m scan_token_r = .ok (.int (scanTokenWord bs i : Int)) := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hn64 : n < 2 ^ 64 := by omega
+  obtain ⟨hi1, hm16, -, -, -⟩ := scan_token_bounds hi h8
+  have hp := scan_token_envU_p b o i n
+  have hiE := scan_token_envU_i b o i n
+  have hnE := scan_token_envU_n b o i n
+  have hcell : m.cell? b (o + i) = some (.byte 0x3A) := by
+    have := scanTokenAux_bytes_get? hbytes (by omega) hget
+    simpa using this
+  have hbE := scan_token_eval_byte (m := m) hp hiE hi64
+    (scan_token_cell_block_at hbytes (i := i) (by omega)) hcell
+  have hf1 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x3A : UInt8).toNat ≠ 91) (by decide)
+  have hf2 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x3A : UInt8).toNat ≠ 93) (by decide)
+  have hf3 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x3A : UInt8).toNat ≠ 123) (by decide)
+  have hf4 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x3A : UInt8).toNat ≠ 125) (by decide)
+  have hf5 := scan_token_condF hiE hnE hi64 hn64 hbE (by decide : (0x3A : UInt8).toNat ≠ 44) (by decide)
+  obtain ⟨ns, hs⟩ := scan_token_skip_to6 (K := .seq scan_token_retStmt k) hf1 hf2 hf3 hf4 hf5
+  have hcond := scan_token_condT hiE hnE hi64 hn64 hi hbE (by decide : (0x3A : UInt8).toNat = 58) (by decide)
+  have hval := scan_token_eval_tag (m := m) (t := 5) hiE hi1 hm16 (by omega) (by decide)
+  have hcast : castVal (scan_token_tag 5).ty .u64 (.int (((i + 1) * 16 + 5 : Nat) : Int)) =
+      .ok (.int (((i + 1) * 16 + 5 : Nat) : Int)) :=
+    scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by omega)
+  have harm := scan_token_arm_assign (k := k) (e' := scan_token_i7) hcond hval hcast
+  refine ⟨ns + 2, Env.update (scan_token_envU b o i n) "r" (.int (((i + 1) * 16 + 5 : Nat) : Int)),
+    ?_, ?_⟩
+  · exact sRunN_append hs harm
+  · simp only [scan_token_r, evalExpr, scan_token_envU_upd_r]
+    rw [scan_token_word_colon (scanTokenAux_tokenAt_colon hget rfl)]
+
 /-- The universal `scan_token` run. -/
 theorem scan_token_run_universal :
     ∀ (args : List Val) (m : Mem) (k : SCont), scanTokenPre args m →
