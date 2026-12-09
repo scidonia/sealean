@@ -145,8 +145,9 @@ tree.
 are `u32 *`. The decoder reads `pWal->hdr.bigEndCksum` (`u8`),
 `pWal->hdr.aFrameCksum` and `pWal->hdr.aSalt` (`u32[2]` each), and
 `pWal->szPage` (`u32`); it reads no `u16` or `int` field. (`WalIndexHdr.szPage`
-is a `u16`, but these bodies do not read it.) `STy` ends at `long`, so neither
-the locals nor the accessed field types can be written. Layout evidence:
+is a `u16`, but these bodies do not read it.) `STy` has no `u32` and no struct
+or array type, so the `u32` locals, the pointer-element fields and the field
+lvalues cannot be written; `u8` and `int` themselves are present. Layout evidence:
 `Wal.hdr` at offset 72 and `Wal.szPage` at 56; within `Wal.hdr`,
 `aFrameCksum` is at 96 in `Wal` coordinates (24 within the header) and `aSalt`
 at 104 (32 within the header).
@@ -412,7 +413,7 @@ wrongly unify the operands. Add a `shift` typing rule (left integral, right
 integral, result `left.promote`) and an execution arm that passes the shift
 count without converting it to the result type; `Val.arith` already faults
 `invalidShift` when the count is at least the width (`y.toNat ≥ w`,
-`Core/Val.lean:118`); a negative count is coerced by `Int.toNat` to zero and is
+`Core/Val.lean:119`); a negative count is coerced by `Int.toNat` to zero and is
 not separately rejected. Bitwise
 `& | ^` can use the ordinary conversion, since C applies the usual arithmetic
 conversions there. Rule locations: `Syntax.lean:132`, `:138`, `:107`;
