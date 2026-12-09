@@ -918,23 +918,26 @@ runs ten cases; with `--negative` it cuts the count store to `tape[1] = 0;` in a
 temporary copy and requires
 `abi: negative control rejected the count-store mutation`.
 
-The four commands were observed green at this revision, run from the
+The six commands were observed green at this revision, run from the
 repository root under the pinned toolchain `leanprover/lean4:v4.35.0`
-(`lean-toolchain`) against the source and header digests of section 8:
-`lake build` exited 0 with `Build completed successfully (59 jobs).`;
-`bash tests/checks/axioms.sh` exited 0, every reported axiom set was within
-`{propext, Classical.choice, Quot.sound}`, and no report named `sorryAx`;
+(`lean-toolchain`) against the source and header digests of section 8; the two
+ABI commands ran as `CC=gcc` under `nix shell nixpkgs#gcc`. `lake build` exited
+0 with `Build completed successfully (59 jobs).`; `bash tests/checks/axioms.sh`
+exited 0, every reported axiom set was within `{propext, Classical.choice,
+Quot.sound}`, and no report named `sorryAx`;
 `bash tools/check_parser_source.sh --gate` printed `source gate OK (C revision
 ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`, having
 re-elaborated `Sealean/C/SourceSemantics.lean`,
 `./Sealean/C/Source/Program.lean` and the source-body modules and requiring the
-script's expected 16 axiom reports within
-`{propext, Classical.choice, Quot.sound}`; and
-`bash tools/check_parser_source.sh --negative` exited 0, printing
-`negative gate: control elaborated`,
-`negative gate: store mutation rejected (source gate: json_parse)`,
-`negative gate: branch mutation rejected (source gate: json_machine)` and
-`negative gate: reader control rejected the mutated body (sourceProgram: ...)`.
+script's expected 16 axiom reports within `{propext, Classical.choice,
+Quot.sound}`; `bash tools/check_parser_source.sh --negative` exited 0, printing
+`negative gate: control elaborated`, `negative gate: store mutation rejected
+(source gate: json_parse)`, `negative gate: branch mutation rejected (source
+gate: json_machine)` and `negative gate: reader control rejected the mutated
+body (sourceProgram: ...)`; `bash tests/checks/abi.sh` exited 0, printing the
+ten `abi: PASS` cases and `abi: ten cases passed`; and `bash
+tests/checks/abi.sh --negative` exited 0, printing the same ten cases and
+`abi: negative control rejected the count-store mutation`.
 
 ## 12. What is not claimed
 
