@@ -276,4 +276,105 @@ theorem jsonLexPre_not_jsonTapePre :
       jsonLexPre args m ∧ ¬ jsonTapePre m 2 0 3 :=
   ⟨probeArgs, probeMem, probeMem_jsonLexPre, probeMem_not_jsonTapePre⟩
 
+/-! ## Universal helper body runs -/
+
+/-- The `u64`-to-`u64` cast of a canonical `u64` integer is the identity. -/
+private theorem cast_u64_u64_int (x : Nat) (hx : x < 2 ^ 64) :
+    Val.cast .u64 .u64 (.int (x : Int)) = .ok (.int (x : Int)) := by
+  have hx' : (x : Int) < (2 : Int) ^ 64 := by exact_mod_cast hx
+  have hpow : (2 : Int) ^ 64 = 18446744073709551616 := by decide
+  rw [hpow] at hx'
+  simp [Val.cast, Ty.isInteger, Ty.interpret, Ty.isSigned, Ty.bitWidth, Val.normalize]
+  exact Int.emod_eq_of_lt (Int.natCast_nonneg x) hx'
+
+/-- Package a source run to a `u64` return statement as a `BodyRun` with the
+caller's own continuation, when the returned value is the evaluator's `u64`
+result. -/
+theorem BodyRun_of_ret_u64 {p : Program} {f : SFunc} {args : List Val} {m : Mem}
+    {k : SCont} {n : Nat} {e : SExpr} {env' : Env} {m' : Mem} {x : Nat}
+    (hret : f.ret = .u64) (hty : e.ty = .u64)
+    (hrun : SRunN ⟨bindParams f.params args, m, p, f.ret, f.body, k⟩ n
+      (.step ⟨env', m', p, f.ret, .ret (some e), k⟩))
+    (he : evalExpr env' m' e = .ok (.int (x : Int))) (hx : x < 2 ^ 64) :
+    BodyRun p f args m k (.int (x : Int)) m' := by
+  refine ⟨n, e, env', k, hrun, ?_, he, ?_⟩
+  · intro env m p rt v o h
+    exact h
+  · rw [hret, hty]
+    exact cast_u64_u64_int x hx
+
+/-- The universal `grammar_step` run. -/
+theorem grammar_step_run_universal :
+    ∀ (args : List Val) (m : Mem) (k : SCont), grammarStepPre args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "grammar_step" = some f ∧
+          grammarStepPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `literal` run. -/
+theorem literal_run_universal :
+    ∀ (args : List Val) (m : Mem) (k : SCont), literalPre args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "literal" = some f ∧
+          literalPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `scan_number` run. -/
+theorem scan_number_run_universal :
+    ∀ (args : List Val) (m : Mem) (k : SCont), numberPre args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "scan_number" = some f ∧
+          numberPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `scan_string` run. -/
+theorem scan_string_run_universal :
+    ∀ (bs : List UInt8) (args : List Val) (m : Mem) (k : SCont),
+      scanPre bs args m →
+        ∃ (f : SFunc) (v : Val) (m' : Mem),
+          shippedProgram.lookup "scan_string" = some f ∧
+            scanPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `rfc_number` run. -/
+theorem rfc_number_run_universal :
+    ∀ (bs : List UInt8) (args : List Val) (m : Mem) (k : SCont),
+      rfcNumberPre bs args m →
+        ∃ (f : SFunc) (v : Val) (m' : Mem),
+          shippedProgram.lookup "rfc_number" = some f ∧
+            rfcNumberPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `scan_token` run. -/
+theorem scan_token_run_universal :
+    ∀ (args : List Val) (m : Mem) (k : SCont), scanTokenPre args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "scan_token" = some f ∧
+          scanTokenPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `json_lex` run: the postcondition, the prepared tape at the
+caller's record window, and the caller's continuation. -/
+theorem json_lex_run_universal :
+    ∀ (args : List Val) (m : Mem) (k : SCont), jsonLexPreTape args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem) (db tb : Block) (do' to' : Offset)
+        (n cap : Nat),
+        args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
+          shippedProgram.lookup "json_lex" = some f ∧
+          jsonLexPost args m v m' ∧ jsonTapePre m' tb to' cap ∧
+          BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- The universal `json_machine` run. -/
+theorem json_machine_run_universal :
+    ∀ (args : List Val) (m : Mem) (k : SCont), jsonMachinePre args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "json_machine" = some f ∧
+          jsonMachinePost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  sorry
+
+/-- `SourceHelperRuns` holds of the shipped program. -/
+theorem sourceHelperRuns_shipped : SourceHelperRuns shippedProgram := by
+  sorry
+
 end Sealean.C.Source
