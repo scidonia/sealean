@@ -2415,14 +2415,4094 @@ theorem scan_string_run_universal :
             scanPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
   sorry
 
-/-- The universal `rfc_number` run. -/
+section RfcNumberUniversal
+
+open Sealean.Json.Walk
+open Sealean.Contracts
+
+private theorem rfc_get?_cons_zero' (a : UInt8) (l : List UInt8) : (a :: l).get? 0 = some a := by
+  simp [List.get?]
+
+private theorem rfc_get?_cons_succ' (a : UInt8) (l : List UInt8) (n : Nat) :
+    (a :: l).get? (n + 1) = l.get? n := by
+  simp [List.get?]
+
+attribute [local simp] rfc_get?_cons_zero' rfc_get?_cons_succ'
+
+private theorem rfc_isDigitByte_true_iff (c : UInt8) :
+    isDigitByte c = true ↔ isDigitNat c.toNat := by
+  simp [isDigitByte, isDigitNat]
+
+private theorem rfc_isScalarByte_true_nat (c : UInt8) :
+    isScalarByte c = true ↔
+      (c ≠ 0x22 ∧ c ≠ 0x2C ∧ c ≠ 0x3A ∧ c ≠ 0x5B ∧ c ≠ 0x5D ∧
+        c ≠ 0x7B ∧ c ≠ 0x7D ∧ c ≠ 0x20 ∧ c ≠ 0x09 ∧ c ≠ 0x0A ∧ c ≠ 0x0D) := by
+  simp [isScalarByte, Sealean.Json.Stage1.isSpace, Sealean.Json.Stage1.isDelim,
+    Sealean.Json.Stage1.isQuote, Bool.not_eq_true, Bool.or_eq_false_iff,
+    Bool.eq_false_iff, beq_iff_eq, and_assoc]
+
+/-! ## `digitRun` -/
+
+private theorem rfc_digitRun_cons_pos {c : UInt8} {cs : List UInt8}
+    (h : isDigitByte c = true) :
+    digitRun (c :: cs) = (c :: (digitRun cs).1, (digitRun cs).2) := by
+  simp [digitRun, h]
+
+private theorem rfc_digitRun_cons_neg {c : UInt8} {cs : List UInt8}
+    (h : isDigitByte c = false) : digitRun (c :: cs) = ([], c :: cs) := by
+  simp [digitRun, h]
+
+private theorem rfc_digitRun_length (l : List UInt8) :
+    l.length = (digitRun l).1.length + (digitRun l).2.length := by
+  have h := (digitRun_spec l).1
+  rw [show l.length = ((digitRun l).1 ++ (digitRun l).2).length from congrArg List.length h]
+  rw [List.length_append]
+
+private theorem rfc_digitRun_len_le (l : List UInt8) :
+    (digitRun l).1.length ≤ l.length := by
+  have h2 := rfc_digitRun_length l
+  omega
+
+private theorem rfc_digitRun_append_head {u t : List UInt8}
+    (ht : ∀ c, t.get? 0 = some c → isDigitByte c = false) :
+    digitRun (u ++ t) = ((digitRun u).1, (digitRun u).2 ++ t) := by
+  induction u with
+  | nil =>
+      cases t with
+      | nil => rfl
+      | cons c cs =>
+          have hc : isDigitByte c = false := ht c rfl
+          rw [List.nil_append, rfc_digitRun_cons_neg hc]
+          rfl
+  | cons a as ih =>
+      by_cases ha : isDigitByte a = true
+      · rw [List.cons_append, rfc_digitRun_cons_pos ha, rfc_digitRun_cons_pos ha, ih]
+      · have ha' : isDigitByte a = false := by simpa using ha
+        rw [List.cons_append, rfc_digitRun_cons_neg ha', rfc_digitRun_cons_neg ha']
+        rfl
+
+/-! ## `takeWhile` and `runOf` -/
+
+private theorem rfc_take_length_takeWhile (l : List UInt8) (p : UInt8 → Bool) :
+    l.take (l.takeWhile p).length = l.takeWhile p := by
+  induction l with
+  | nil => rfl
+  | cons a as ih =>
+      by_cases h : p a = true
+      · rw [List.takeWhile_cons_of_pos h]
+        rw [List.length_cons, List.take_succ_cons, ih]
+      · rw [List.takeWhile_cons_of_neg h]
+        rfl
+
+private theorem rfc_takeWhile_stop {p : UInt8 → Bool} {l : List UInt8} {k : Nat} {c : UInt8}
+    (hk : k = (l.takeWhile p).length) (h : l.get? k = some c) : p c = false := by
+  have hsplit : l = l.takeWhile p ++ l.dropWhile p :=
+    (List.takeWhile_append_dropWhile).symm
+  rw [hsplit] at h
+  simp only [List.get?] at h
+  rw [List.getElem?_append_right (by omega)] at h
+  have hzero : k - (l.takeWhile p).length = 0 := by omega
+  rw [hzero] at h
+  have hhead : (l.dropWhile p).head? = some c := by
+    rw [List.head?_eq_getElem?]
+    simpa [List.get?] using h
+  have hstop := List.head?_dropWhile_not p l
+  rw [hhead] at hstop
+  exact hstop
+
+private theorem rfc_runOf_eq_takeWhile (bs : List UInt8) (i : Nat) :
+    runOf bs i = (bs.drop i).takeWhile isScalarByte := by
+  unfold runOf scalarEnd
+  rw [Nat.add_sub_cancel_left]
+  exact rfc_take_length_takeWhile _ _
+
+private theorem rfc_takeWhile_scalar (bs : List UInt8) (i : Nat) :
+    ∀ c ∈ runOf bs i, isScalarByte c = true := by
+  intro c hc
+  rw [rfc_runOf_eq_takeWhile] at hc
+  exact mem_takeWhile hc
+
+private theorem rfc_drop_runOf_tail (bs : List UInt8) (i : Nat) :
+    bs.drop i = runOf bs i ++ bs.drop (scalarEnd bs i) := by
+  rw [← List.take_append_drop (scalarEnd bs i - i) (bs.drop i), runOf]
+  congr 1
+  rw [List.drop_drop]
+  congr 1
+  have hle : i ≤ scalarEnd bs i := by unfold scalarEnd; omega
+  omega
+
+private theorem rfc_tail_nonscalar_head (bs : List UInt8) (i : Nat) :
+    ∀ c, (bs.drop (scalarEnd bs i)).get? 0 = some c → isScalarByte c = false := by
+  intro c h
+  have hlt : scalarEnd bs i < bs.length := by
+    by_cases hle : bs.length ≤ scalarEnd bs i
+    · rw [List.drop_eq_nil_of_le hle] at h
+      exact absurd h (by intro hh; cases hh)
+    · omega
+  have hd : (bs.drop i).drop (scalarEnd bs i - i) = bs.drop (scalarEnd bs i) := by
+    rw [List.drop_drop]
+    congr 1
+    have hle : i ≤ scalarEnd bs i := by unfold scalarEnd; omega
+    omega
+  have htake : (bs.drop i).get? (scalarEnd bs i - i) = some c := by
+    have h' : ((bs.drop i).drop (scalarEnd bs i - i)).get? 0 = some c := by
+      rw [hd]; exact h
+    simp only [List.get?] at h' ⊢
+    rw [List.getElem?_drop] at h'
+    simpa using h'
+  have hlen : scalarEnd bs i - i = ((bs.drop i).takeWhile isScalarByte).length := by
+    unfold scalarEnd
+    omega
+  exact rfc_takeWhile_stop (p := isScalarByte) (l := bs.drop i) (k := scalarEnd bs i - i)
+    (c := c) hlen htake
+
+/-! ## `scanStop` -/
+
+private theorem rfc_scanStop_digitRun {bs : List UInt8} {b o : Nat} {m : Mem}
+    (hbytes : (Assertion.bytes b o bs).holds m) :
+    ∀ s, s ≤ bs.length →
+      scanStop (byteOf m b o) bs.length s = s + (digitRun (bs.drop s)).1.length := by
+  have H : ∀ d, ∀ s, bs.length - s = d → s ≤ bs.length →
+      scanStop (byteOf m b o) bs.length s = s + (digitRun (bs.drop s)).1.length := by
+    intro d
+    induction d using Nat.strongRecOn with
+    | _ d ih =>
+        intro s hd hs
+        rw [scanStop_def]
+        by_cases hcond : s < bs.length ∧ isDigitNat (byteOf m b o s)
+        · rw [dif_pos hcond]
+          have hcell := hbytes s hcond.1
+          have hbo : byteOf m b o s = (bs[s]).toNat := by simp [byteOf, hcell]
+          have hdig : isDigitByte (bs[s]) = true := by
+            rw [rfc_isDigitByte_true_iff, ← hbo]
+            exact hcond.2
+          rw [List.drop_eq_getElem_cons hcond.1, rfc_digitRun_cons_pos hdig]
+          rw [List.length_cons]
+          have hrec := ih (bs.length - (s + 1)) (by omega) (s + 1) rfl (by omega)
+          rw [hrec]
+          omega
+        · rw [dif_neg hcond]
+          have hzero : (digitRun (bs.drop s)).1.length = 0 := by
+            by_cases hlt : s < bs.length
+            · have hcell := hbytes s hlt
+              have hbo : byteOf m b o s = (bs[s]).toNat := by simp [byteOf, hcell]
+              have hdig : isDigitByte (bs[s]) = false := by
+                by_cases h' : isDigitByte (bs[s]) = true
+                · exfalso
+                  exact hcond ⟨hlt, by rw [hbo]; exact (rfc_isDigitByte_true_iff _).mp h'⟩
+                · simpa using h' 
+              rw [List.drop_eq_getElem_cons hlt, rfc_digitRun_cons_neg hdig]
+              rfl
+            · have hnil : bs.drop s = [] := List.drop_eq_nil_of_le (by omega)
+              rw [hnil]
+              rfl
+          rw [hzero]
+          omega
+  intro s hs
+  exact H (bs.length - s) s rfl hs
+
+
+/-! ## The transcription's environment and body decomposition -/
+
+private def rfc_cNumDigit (l : List UInt8) (k : Nat) : Bool :=
+  match l.get? k with
+  | some c => isDigitByte c
+  | none => false
+
+private def rfc_cNumRunEnd (l : List UInt8) (k : Nat) : Nat :=
+  k + (digitRun (l.drop k)).1.length
+
+private def rfc_cNumGuard (l : List UInt8) (k : Nat) : Option Nat :=
+  match l.get? k with
+  | some c => if isScalarByte c then none else some k
+  | none => some k
+
+private def rfc_cNumExpQ (l : List UInt8) : Nat :=
+  if l.get? 1 = some 0x2B ∨ l.get? 1 = some 0x2D then 2 else 1
+
+private def rfc_cNumExp (l : List UInt8) : Option Nat :=
+  if l.get? 0 = some 0x65 ∨ l.get? 0 = some 0x45 then
+    (if rfc_cNumDigit l (rfc_cNumExpQ l) then
+      let e3 := rfc_cNumRunEnd l (rfc_cNumExpQ l)
+      if e3 = 0 then none else rfc_cNumGuard l e3
+    else none)
+  else rfc_cNumGuard l 0
+
+private def rfc_cNumTail (l : List UInt8) : Option Nat :=
+  if l.get? 0 = some 0x2E then
+    (if rfc_cNumDigit l 1 then
+      let e2 := rfc_cNumRunEnd l 1
+      if e2 = 0 then none
+      else match rfc_cNumExp (l.drop e2) with
+        | some k => some (e2 + k)
+        | none => none
+    else none)
+  else rfc_cNumExp l
+
+private def rfc_cNumEnd (l : List UInt8) : Option Nat :=
+  let s := if l.get? 0 = some 0x2D then 1 else 0
+  if rfc_cNumDigit l s then
+    let e1 := rfc_cNumRunEnd l s
+    if l.get? s = some 0x30 ∧ s + 1 < e1 then none
+    else if e1 = 0 then none
+    else match rfc_cNumTail (l.drop e1) with
+      | some k => some (e1 + k)
+      | none => none
+  else none
+
+/-- The value the transcription returns for the buffer tail `l` and cursor `i`. -/
+private def rfc_cNumVal (l : List UInt8) (i : Nat) : Nat :=
+  match rfc_cNumEnd l with
+  | some k => i + k
+  | none => 0
+
+private def rfc_RfcExpTail (r : List UInt8) : Bool :=
+  match expPart? r with
+  | some r3 => r3.isEmpty
+  | none => false
+
+private def rfc_RfcNumberTail (r : List UInt8) : Bool :=
+  match fracPart? r with
+  | some r2 => rfc_RfcExpTail r2
+  | none => false
+
+/-! ### List facts -/
+
+private theorem rfc_not_some_of_nonscalar {t : List UInt8} {v : UInt8}
+    (ht : ∀ c, t.get? 0 = some c → isScalarByte c = false) (hv : isScalarByte v = true) :
+    t.get? 0 ≠ some v := by
+  intro h
+  have hc := ht v h
+  rw [hv] at hc
+  exact Bool.noConfusion hc
+
+private theorem rfc_not_digit_of_nonscalar {c : UInt8} (h : isScalarByte c = false) :
+    isDigitByte c = false := by
+  cases hb : isDigitByte c with
+  | false => rfl
+  | true =>
+      have hs : isScalarByte c = true := isScalarByte_of_digit hb
+      rw [h] at hs
+      exact Bool.noConfusion hs
+
+private theorem rfc_digitrun_rest_scalar {l : List UInt8}
+    (hl : ∀ c ∈ l, isScalarByte c = true) :
+    ∀ c ∈ (digitRun l).2, isScalarByte c = true := by
+  intro c hc
+  have hdec := (digitRun_spec l).1
+  exact hl c (by rw [hdec]; exact List.mem_append_right _ hc)
+
+private theorem rfc_digitrun_rest_scalar_cons {a : UInt8} {ds : List UInt8}
+    (hr : ∀ y ∈ a :: ds, isScalarByte y = true) :
+    ∀ y ∈ (digitRun ds).2, isScalarByte y = true := by
+  intro y hy
+  apply hr
+  rw [(digitRun_spec ds).1]
+  exact List.mem_cons_of_mem a (List.mem_append_right (digitRun ds).1 hy)
+
+private theorem rfc_cNumDigit_at {x : List UInt8} {k : Nat} {c : UInt8}
+    (h : x.get? k = some c) : rfc_cNumDigit x k = isDigitByte c := by
+  simp [rfc_cNumDigit, h]
+
+private theorem rfc_cNumDigit_t0_false {x : List UInt8} {k : Nat} {t : List UInt8}
+    (hx : x.get? k = t.get? 0) (ht : ∀ c, t.get? 0 = some c → isScalarByte c = false) :
+    rfc_cNumDigit x k = false := by
+  cases h : t.get? 0 with
+  | none => simpa [rfc_cNumDigit, hx, h]
+  | some c => simpa [rfc_cNumDigit, hx, h] using rfc_not_digit_of_nonscalar (ht c h)
+
+private theorem rfc_cNumGuard_none {l : List UInt8} {k : Nat} {c : UInt8}
+    (h : l.get? k = some c) (hc : isScalarByte c = true) : rfc_cNumGuard l k = none := by
+  simp [rfc_cNumGuard, h, hc]
+
+private theorem rfc_cNumGuard_some {l : List UInt8} {k : Nat} (h : l.get? k = none) :
+    rfc_cNumGuard l k = some k := by
+  simp [rfc_cNumGuard, h]
+
+private theorem rfc_cNumGuard_some' {l : List UInt8} {k : Nat} {c : UInt8}
+    (h : l.get? k = some c) (hc : isScalarByte c = false) : rfc_cNumGuard l k = some k := by
+  simp [rfc_cNumGuard, h, hc]
+
+/-! ### Parser-shape helper lemmas -/
+
+private theorem rfc_RfcExpTail_expPart {r r3 : List UInt8} (h : expPart? r = some r3) :
+    rfc_RfcExpTail r = r3.isEmpty := by
+  unfold rfc_RfcExpTail
+  rw [h]
+
+private theorem rfc_RfcExpTail_none {r : List UInt8} (h : expPart? r = none) :
+    rfc_RfcExpTail r = false := by
+  unfold rfc_RfcExpTail
+  rw [h]
+
+private theorem rfc_RfcNumberTail_fracPart {r r2 : List UInt8} (h : fracPart? r = some r2) :
+    rfc_RfcNumberTail r = rfc_RfcExpTail r2 := by
+  unfold rfc_RfcNumberTail
+  rw [h]
+
+private theorem rfc_RfcNumberTail_none {r : List UInt8} (h : fracPart? r = none) :
+    rfc_RfcNumberTail r = false := by
+  unfold rfc_RfcNumberTail
+  rw [h]
+
+private theorem rfc_expPart?_e_cons {c : UInt8} {u : List UInt8}
+    (hc : (c == 0x65 || c == 0x45) = true) :
+    expPart? (c :: u) =
+      (let r := digitRun (dropExpSign u)
+       if r.1.isEmpty then none else some r.2) := by
+  rw [expPart?.eq_1, if_pos hc]
+
+private theorem rfc_expPart?_not_e {c : UInt8} {u : List UInt8}
+    (hc : (c == 0x65 || c == 0x45) = false) :
+    expPart? (c :: u) = some (c :: u) := by
+  rw [expPart?.eq_1, if_neg (by simpa using hc)]
+
+/-! ### The exponent stage -/
+
+private theorem rfc_cNumRunEnd_zero (y : List UInt8) :
+    rfc_cNumRunEnd y 0 = (digitRun y).1.length := by
+  unfold rfc_cNumRunEnd
+  simp
+
+private theorem rfc_cNumRunEnd_one (a : UInt8) (y : List UInt8) :
+    rfc_cNumRunEnd (a :: y) 1 = 1 + (digitRun y).1.length := by
+  unfold rfc_cNumRunEnd
+  simp
+
+private theorem rfc_cNumRunEnd_two (a b : UInt8) (y : List UInt8) :
+    rfc_cNumRunEnd (a :: b :: y) 2 = 2 + (digitRun y).1.length := by
+  unfold rfc_cNumRunEnd
+  simp
+
+private theorem rfc_get?_eq_drop_zero {x : List UInt8} {e : Nat} :
+    x.get? e = (x.drop e).get? 0 := by
+  simp only [List.get?]
+  rw [List.getElem?_drop]
+  simp
+
+private theorem rfc_drop_digitRun (u t : List UInt8) :
+    (u ++ t).drop (digitRun u).1.length = (digitRun u).2 ++ t := by
+  have h : u = (digitRun u).1 ++ (digitRun u).2 := (digitRun_spec u).1
+  have hp : digitRun ((digitRun u).1 ++ (digitRun u).2) = digitRun u := by rw [← h]
+  rw [h, hp, List.append_assoc, List.drop_append_of_le_length (by omega),
+    List.drop_length, List.nil_append]
+
+private theorem rfc_drop_cons_digitRun (a : UInt8) (u t : List UInt8) :
+    (a :: (u ++ t)).drop (1 + (digitRun u).1.length) = (digitRun u).2 ++ t := by
+  rw [show 1 + (digitRun u).1.length = (digitRun u).1.length + 1 by omega]
+  rw [List.drop_succ_cons]
+  exact rfc_drop_digitRun u t
+
+private theorem rfc_drop_cons2_digitRun (a b : UInt8) (u t : List UInt8) :
+    (a :: b :: (u ++ t)).drop (2 + (digitRun u).1.length) = (digitRun u).2 ++ t := by
+  rw [show 2 + (digitRun u).1.length = (1 + (digitRun u).1.length) + 1 by omega]
+  rw [List.drop_succ_cons]
+  exact rfc_drop_cons_digitRun b u t
+
+private theorem rfc_cNumExp_spec {r t : List UInt8}
+    (hr : ∀ c ∈ r, isScalarByte c = true)
+    (ht : ∀ c, t.get? 0 = some c → isScalarByte c = false) :
+    rfc_cNumExp (r ++ t) = if rfc_RfcExpTail r then some r.length else none := by
+  rcases r with _ | ⟨c, cs⟩
+  · have hne : ¬ ((([] : List UInt8) ++ t).get? 0 = some 0x65 ∨
+        (([] : List UInt8) ++ t).get? 0 = some 0x45) := by
+      rintro (h | h)
+      · exact rfc_not_some_of_nonscalar ht isScalarByte_e h
+      · exact rfc_not_some_of_nonscalar ht isScalarByte_E h
+    rw [rfc_cNumExp, if_neg hne]
+    have hR : rfc_RfcExpTail ([] : List UInt8) = true := by
+      rw [rfc_RfcExpTail_expPart (r := []) (r3 := []) rfl]
+      rfl
+    rw [hR]
+    change rfc_cNumGuard t 0 = some 0
+    cases h0 : t.get? 0 with
+    | none => exact rfc_cNumGuard_some h0
+    | some d => exact rfc_cNumGuard_some' h0 (ht d h0)
+  · have hx0 : (c :: cs ++ t).get? 0 = some c := rfl
+    by_cases hc : c = 0x65 ∨ c = 0x45
+    · have hbeq : (c == 0x65 || c == 0x45) = true := by
+        rcases hc with h | h <;> subst h <;> rfl
+      have hcond : ((c :: cs ++ t).get? 0 = some 0x65 ∨
+          (c :: cs ++ t).get? 0 = some 0x45) := by
+        rw [hx0]
+        simpa using hc
+      rw [rfc_cNumExp, if_pos hcond]
+      have hpart0 := rfc_expPart?_e_cons (c := c) (u := cs) hbeq
+      cases cs with
+      | nil =>
+          have hx1 : (c :: ([] : List UInt8) ++ t).get? 1 = t.get? 0 := by
+            show ((c :: ([] : List UInt8)) ++ t).get? 1 = t.get? 0
+            simp
+          have hnosign : ¬ ((c :: ([] : List UInt8) ++ t).get? 1 = some 0x2B ∨
+              (c :: ([] : List UInt8) ++ t).get? 1 = some 0x2D) := by
+            rw [hx1]
+            rintro (h | h)
+            · exact rfc_not_some_of_nonscalar ht isScalarByte_plus h
+            · exact rfc_not_some_of_nonscalar ht isScalarByte_minus h
+          have hq : rfc_cNumExpQ (c :: ([] : List UInt8) ++ t) = 1 := by
+            rw [rfc_cNumExpQ, if_neg hnosign]
+          have hdig : rfc_cNumDigit (c :: ([] : List UInt8) ++ t) 1 = false :=
+            rfc_cNumDigit_t0_false hx1 ht
+          have hdn : ¬ (rfc_cNumDigit (c :: ([] : List UInt8) ++ t) 1 = true) := by
+            rw [hdig]; decide
+          have hpart : expPart? (c :: ([] : List UInt8)) = none := by
+            rw [hpart0]
+            simp [dropExpSign, digitRun]
+          have hR := rfc_RfcExpTail_none hpart
+          rw [hq, if_neg hdn, hR]
+          rfl
+      | cons d ds =>
+          have hx1 : (c :: d :: ds ++ t).get? 1 = (d :: ds ++ t).get? 0 := rfl
+          by_cases hsign : d = 0x2B ∨ d = 0x2D
+          · have hx1' : (c :: d :: ds ++ t).get? 1 = some d := rfl
+            have hcond2 : ((c :: d :: ds ++ t).get? 1 = some 0x2B ∨
+                (c :: d :: ds ++ t).get? 1 = some 0x2D) := by
+              rw [hx1']
+              rcases hsign with h | h
+              · left; rw [h]
+              · right; rw [h]
+            have hq : rfc_cNumExpQ (c :: d :: ds ++ t) = 2 := by
+              rw [rfc_cNumExpQ, if_pos hcond2]
+            have hdrop : dropExpSign (d :: ds) = ds := by
+              rcases hsign with h | h <;> subst h <;> rfl
+            cases ds with
+            | nil =>
+                have hx2 : (c :: d :: ([] : List UInt8) ++ t).get? 2 = t.get? 0 := by
+                  show ((c :: d :: ([] : List UInt8)) ++ t).get? 2 = t.get? 0
+                  simp
+                have hdig : rfc_cNumDigit (c :: d :: ([] : List UInt8) ++ t) 2 = false :=
+                  rfc_cNumDigit_t0_false hx2 ht
+                have hdn : ¬ (rfc_cNumDigit (c :: d :: ([] : List UInt8) ++ t) 2 = true) := by
+                  rw [hdig]; decide
+                have hpart : expPart? (c :: d :: ([] : List UInt8)) = none := by
+                  rw [hpart0, hdrop]
+                  simp [digitRun]
+                have hR := rfc_RfcExpTail_none hpart
+                rw [hq, if_neg hdn, hR]
+                rfl
+            | cons d2 ds2 =>
+                have hx2 : (c :: d :: d2 :: ds2 ++ t).get? 2 =
+                    (d2 :: ds2 ++ t).get? 0 := rfl
+                by_cases hd2 : isDigitByte d2 = true
+                · have hdig : rfc_cNumDigit (c :: d :: d2 :: ds2 ++ t) 2 = true := by
+                    rw [rfc_cNumDigit_at hx2]
+                    exact hd2
+                  have he3 : rfc_cNumRunEnd (c :: d :: d2 :: ds2 ++ t) 2 =
+                      2 + (digitRun (d2 :: ds2)).1.length := by
+                    rw [show c :: d :: d2 :: ds2 ++ t = c :: d :: ((d2 :: ds2) ++ t) by rfl]
+                    rw [rfc_cNumRunEnd_two, rfc_digitRun_append_head (fun c h => rfc_not_digit_of_nonscalar (ht c h))]
+                    try simp
+                  have hpos : 2 + (digitRun (d2 :: ds2)).1.length ≠ 0 := by omega
+                  have hpart : expPart? (c :: d :: d2 :: ds2) = some (digitRun (d2 :: ds2)).2 := by
+                    rw [hpart0, hdrop, rfc_digitRun_cons_pos hd2]
+                    simp
+                  have hR := rfc_RfcExpTail_expPart hpart
+                  rw [hq, if_pos hdig]
+                  try dsimp only
+                  rw [he3, if_neg hpos]
+                  have hget : (c :: d :: d2 :: ds2 ++ t).get? (2 + (digitRun (d2 :: ds2)).1.length) =
+                      ((digitRun (d2 :: ds2)).2 ++ t).get? 0 := by
+                    rw [rfc_get?_eq_drop_zero]
+                    rw [show c :: d :: d2 :: ds2 ++ t = c :: d :: ((d2 :: ds2) ++ t) by rfl]
+                    rw [rfc_drop_cons2_digitRun c d (d2 :: ds2) t]
+                  have hrlen : (c :: d :: d2 :: ds2).length =
+                      2 + (digitRun (d2 :: ds2)).1.length + (digitRun (d2 :: ds2)).2.length := by
+                    have hsplit := rfc_digitRun_length (d2 :: ds2)
+                    show (d2 :: ds2).length + 1 + 1 = 2 + (digitRun (d2 :: ds2)).1.length + (digitRun (d2 :: ds2)).2.length
+                    omega
+                  rw [hR]
+                  by_cases hemp : (digitRun (d2 :: ds2)).2 = []
+                  · have hget' : (c :: d :: d2 :: ds2 ++ t).get? (2 + (digitRun (d2 :: ds2)).1.length) =
+                        t.get? 0 := by
+                      rw [hget, hemp]; rfl
+                    have hguard : rfc_cNumGuard (c :: d :: d2 :: ds2 ++ t)
+                        (2 + (digitRun (d2 :: ds2)).1.length) =
+                        some (2 + (digitRun (d2 :: ds2)).1.length) := by
+                      cases h0 : t.get? 0 with
+                      | none => exact rfc_cNumGuard_some (by rw [hget']; exact h0)
+                      | some e' =>
+                          exact rfc_cNumGuard_some' (by rw [hget']; exact h0)
+                            (ht e' h0)
+                    rw [hguard, hemp]
+                    simp [hrlen, hemp]
+                  · have hmem : ∃ c3 cs3, (digitRun (d2 :: ds2)).2 = c3 :: cs3 := by
+                      cases h : (digitRun (d2 :: ds2)).2 with
+                      | nil => exact absurd h hemp
+                      | cons c3 cs3 => exact ⟨c3, cs3, rfl⟩
+                    obtain ⟨c3, cs3, hr3⟩ := hmem
+                    have hget' : (c :: d :: d2 :: ds2 ++ t).get? (2 + (digitRun (d2 :: ds2)).1.length) =
+                        some c3 := by
+                      rw [hget, hr3]; rfl
+                    have hc3 : isScalarByte c3 = true := by
+                      have hmem2 : c3 ∈ (d2 :: ds2) := by
+                        rw [(digitRun_spec (d2 :: ds2)).1, hr3]
+                        exact List.mem_append_right _ (List.mem_cons_self ..)
+                      exact hr c3
+                        (List.mem_cons_of_mem c (List.mem_cons_of_mem d hmem2))
+                    have hguard : rfc_cNumGuard (c :: d :: d2 :: ds2 ++ t)
+                        (2 + (digitRun (d2 :: ds2)).1.length) = none :=
+                      rfc_cNumGuard_none hget' hc3
+                    have hempf : ((digitRun (d2 :: ds2)).2).isEmpty = false := by
+                      cases h : (digitRun (d2 :: ds2)).2 with
+                      | nil => exact absurd h hemp
+                      | cons _ _ => rfl
+                    rw [hguard, hempf]
+                    rfl
+                · have hd2' : isDigitByte d2 = false := by simpa using hd2
+                  have hdig : rfc_cNumDigit (c :: d :: d2 :: ds2 ++ t) 2 = false := by
+                    rw [rfc_cNumDigit_at hx2]
+                    exact hd2'
+                  have hdn : ¬ (rfc_cNumDigit (c :: d :: d2 :: ds2 ++ t) 2 = true) := by
+                    rw [hdig]; decide
+                  have hpart : expPart? (c :: d :: d2 :: ds2) = none := by
+                    rw [hpart0, hdrop, rfc_digitRun_cons_neg hd2']
+                    simp
+                  have hR := rfc_RfcExpTail_none hpart
+                  rw [hq, if_neg hdn, hR]
+                  rfl
+          · have hnosign : ¬ ((c :: d :: ds ++ t).get? 1 = some 0x2B ∨
+                (c :: d :: ds ++ t).get? 1 = some 0x2D) := by
+              rw [hx1]
+              rintro (h | h)
+              · exact hsign (Or.inl (by simpa using h))
+              · exact hsign (Or.inr (by simpa using h))
+            have hq : rfc_cNumExpQ (c :: d :: ds ++ t) = 1 := by
+              rw [rfc_cNumExpQ, if_neg hnosign]
+            have hdrop : dropExpSign (d :: ds) = d :: ds := by
+              have hp : d ≠ 0x2B := fun h => hsign (Or.inl h)
+              have hm : d ≠ 0x2D := fun h => hsign (Or.inr h)
+              simp [dropExpSign, hp, hm]
+            by_cases hd : isDigitByte d = true
+            · have hdig : rfc_cNumDigit (c :: d :: ds ++ t) 1 = true := by
+                rw [rfc_cNumDigit_at hx1]
+                exact hd
+              have he3 : rfc_cNumRunEnd (c :: d :: ds ++ t) 1 =
+                  1 + (digitRun (d :: ds)).1.length := by
+                rw [show c :: d :: ds ++ t = c :: ((d :: ds) ++ t) by rfl]
+                rw [rfc_cNumRunEnd_one, rfc_digitRun_append_head (fun c h => rfc_not_digit_of_nonscalar (ht c h))]
+                try simp
+              have hpos : 1 + (digitRun (d :: ds)).1.length ≠ 0 := by omega
+              have hpart : expPart? (c :: d :: ds) = some (digitRun (d :: ds)).2 := by
+                rw [hpart0, hdrop, rfc_digitRun_cons_pos hd]
+                simp
+              have hR := rfc_RfcExpTail_expPart hpart
+              rw [hq, if_pos hdig]
+              try dsimp only
+              rw [he3, if_neg hpos]
+              have hget : (c :: d :: ds ++ t).get? (1 + (digitRun (d :: ds)).1.length) =
+                  ((digitRun (d :: ds)).2 ++ t).get? 0 := by
+                rw [rfc_get?_eq_drop_zero]
+                rw [show c :: d :: ds ++ t = c :: ((d :: ds) ++ t) by rfl]
+                rw [rfc_drop_cons_digitRun c (d :: ds) t]
+              have hrlen : (c :: d :: ds).length =
+                  1 + (digitRun (d :: ds)).1.length + (digitRun (d :: ds)).2.length := by
+                have hsplit := rfc_digitRun_length (d :: ds)
+                show (d :: ds).length + 1 = 1 + (digitRun (d :: ds)).1.length + (digitRun (d :: ds)).2.length
+                omega
+              rw [hR]
+              by_cases hemp : (digitRun (d :: ds)).2 = []
+              · have hget' : (c :: d :: ds ++ t).get? (1 + (digitRun (d :: ds)).1.length) =
+                    t.get? 0 := by
+                  rw [hget, hemp]; rfl
+                have hguard : rfc_cNumGuard (c :: d :: ds ++ t)
+                    (1 + (digitRun (d :: ds)).1.length) =
+                    some (1 + (digitRun (d :: ds)).1.length) := by
+                  cases h0 : t.get? 0 with
+                  | none => exact rfc_cNumGuard_some (by rw [hget']; exact h0)
+                  | some e' =>
+                      exact rfc_cNumGuard_some' (by rw [hget']; exact h0)
+                        (ht e' h0)
+                rw [hguard, hemp]
+                simp [hrlen, hemp]
+              · have hmem : ∃ c3 cs3, (digitRun (d :: ds)).2 = c3 :: cs3 := by
+                  cases h : (digitRun (d :: ds)).2 with
+                  | nil => exact absurd h hemp
+                  | cons c3 cs3 => exact ⟨c3, cs3, rfl⟩
+                obtain ⟨c3, cs3, hr3⟩ := hmem
+                have hget' : (c :: d :: ds ++ t).get? (1 + (digitRun (d :: ds)).1.length) =
+                    some c3 := by
+                  rw [hget, hr3]; rfl
+                have hc3 : isScalarByte c3 = true := by
+                  have hmem2 : c3 ∈ (d :: ds) := by
+                    rw [(digitRun_spec (d :: ds)).1, hr3]
+                    exact List.mem_append_right _ (List.mem_cons_self ..)
+                  exact hr c3 (List.mem_cons_of_mem c hmem2)
+                have hguard : rfc_cNumGuard (c :: d :: ds ++ t)
+                    (1 + (digitRun (d :: ds)).1.length) = none :=
+                  rfc_cNumGuard_none hget' hc3
+                have hempf : ((digitRun (d :: ds)).2).isEmpty = false := by
+                  cases h : (digitRun (d :: ds)).2 with
+                  | nil => exact absurd h hemp
+                  | cons _ _ => rfl
+                rw [hguard, hempf]
+                rfl
+            · have hd' : isDigitByte d = false := by simpa using hd
+              have hdig : rfc_cNumDigit (c :: d :: ds ++ t) 1 = false := by
+                rw [rfc_cNumDigit_at hx1]
+                exact hd'
+              have hdn : ¬ (rfc_cNumDigit (c :: d :: ds ++ t) 1 = true) := by
+                rw [hdig]; decide
+              have hpart : expPart? (c :: d :: ds) = none := by
+                rw [hpart0, hdrop, rfc_digitRun_cons_neg hd']
+                simp
+              have hR := rfc_RfcExpTail_none hpart
+              rw [hq, if_neg hdn, hR]
+              rfl
+    · have hbeq : (c == 0x65 || c == 0x45) = false := by
+        rw [Bool.or_eq_false_iff, Bool.eq_false_iff, Bool.eq_false_iff]
+        exact ⟨fun h => hc (Or.inl (beq_iff_eq.mp h)),
+          fun h => hc (Or.inr (beq_iff_eq.mp h))⟩
+      have hcond : ¬ ((c :: cs ++ t).get? 0 = some 0x65 ∨
+          (c :: cs ++ t).get? 0 = some 0x45) := by
+        rw [hx0]
+        simpa using hc
+      rw [rfc_cNumExp, if_neg hcond]
+      have hcscalar : isScalarByte c = true := hr c (by simp)
+      have hx0' : (c :: cs ++ t).get? 0 = some c := hx0
+      have hguard : rfc_cNumGuard (c :: cs ++ t) 0 = none := rfc_cNumGuard_none hx0' hcscalar
+      have hpart : expPart? (c :: cs) = some (c :: cs) := rfc_expPart?_not_e hbeq
+      have hR := rfc_RfcExpTail_expPart hpart
+      rw [hguard, hR]
+      simp
+
+/-! ### The fraction stage -/
+
+private theorem rfc_fracPart?_dot_cons {u : List UInt8} :
+    fracPart? (0x2E :: u) =
+      (let r := digitRun u
+       if r.1.isEmpty then none else some r.2) := by
+  rw [fracPart?.eq_1]
+
+private theorem rfc_fracPart?_not_dot {c : UInt8} {u : List UInt8} (hc : c ≠ 0x2E) :
+    fracPart? (c :: u) = some (c :: u) := by
+  rw [fracPart?.eq_2 (c :: u) (by
+    intro cs heq
+    exact hc (by injection heq))]
+
+private theorem rfc_cNumTail_spec {r t : List UInt8}
+    (hr : ∀ c ∈ r, isScalarByte c = true)
+    (ht : ∀ c, t.get? 0 = some c → isScalarByte c = false) :
+    rfc_cNumTail (r ++ t) = if rfc_RfcNumberTail r then some r.length else none := by
+  rcases r with _ | ⟨c, cs⟩
+  · have hne : ¬ (([] : List UInt8) ++ t).get? 0 = some 0x2E :=
+      rfc_not_some_of_nonscalar ht isScalarByte_dot
+    rw [rfc_cNumTail, if_neg hne]
+    have hpart : fracPart? ([] : List UInt8) = some [] := rfl
+    have hR := rfc_RfcNumberTail_fracPart hpart
+    rw [hR]
+    have hE : rfc_RfcExpTail ([] : List UInt8) = true := by
+      rw [rfc_RfcExpTail_expPart (r := []) (r3 := []) rfl]
+      rfl
+    have hE2 := rfc_cNumExp_spec (r := ([] : List UInt8)) (t := t) (by simp) ht
+    rw [hE2, hE]
+    try simp
+  · have hx0 : (c :: cs ++ t).get? 0 = some c := rfl
+    by_cases hdot : c = 0x2E
+    · subst hdot
+      have hcond : ((0x2E :: cs ++ t).get? 0 = some 0x2E) := rfl
+      rw [rfc_cNumTail, if_pos hcond]
+      cases cs with
+      | nil =>
+          have hx1 : (0x2E :: ([] : List UInt8) ++ t).get? 1 = t.get? 0 := by
+            show ((0x2E :: ([] : List UInt8)) ++ t).get? 1 = t.get? 0
+            simp
+          have hdig : rfc_cNumDigit (0x2E :: ([] : List UInt8) ++ t) 1 = false :=
+            rfc_cNumDigit_t0_false hx1 ht
+          have hdn : ¬ (rfc_cNumDigit (0x2E :: ([] : List UInt8) ++ t) 1 = true) := by
+            rw [hdig]; decide
+          have hpart : fracPart? (0x2E :: ([] : List UInt8)) = none := by
+            rw [rfc_fracPart?_dot_cons]
+            simp [digitRun]
+          have hR := rfc_RfcNumberTail_none hpart
+          rw [if_neg hdn, hR]
+          rfl
+      | cons d ds =>
+          by_cases hd : isDigitByte d = true
+          · have hdig : rfc_cNumDigit (0x2E :: d :: ds ++ t) 1 = true := by
+              rw [rfc_cNumDigit_at (x := (0x2E :: d :: ds ++ t)) (k := 1) rfl]
+              exact hd
+            have he2 : rfc_cNumRunEnd (0x2E :: d :: ds ++ t) 1 =
+                1 + (digitRun (d :: ds)).1.length := by
+              rw [show 0x2E :: d :: ds ++ t = 0x2E :: ((d :: ds) ++ t) by rfl]
+              rw [rfc_cNumRunEnd_one,
+                rfc_digitRun_append_head (fun c h => rfc_not_digit_of_nonscalar (ht c h))]
+              try simp
+            have hpos : 1 + (digitRun (d :: ds)).1.length ≠ 0 := by omega
+            have hpart : fracPart? (0x2E :: d :: ds) = some (digitRun (d :: ds)).2 := by
+              rw [rfc_fracPart?_dot_cons, rfc_digitRun_cons_pos hd]
+              simp
+            have hR := rfc_RfcNumberTail_fracPart hpart
+            rw [if_pos hdig]
+            try dsimp only
+            rw [he2, if_neg hpos]
+            have hdrop : (0x2E :: d :: ds ++ t).drop
+                (1 + (digitRun (d :: ds)).1.length) = (digitRun (d :: ds)).2 ++ t := by
+              rw [show 0x2E :: d :: ds ++ t = 0x2E :: ((d :: ds) ++ t) by rfl]
+              exact rfc_drop_cons_digitRun 0x2E (d :: ds) t
+            rw [hdrop]
+            rw [rfc_cNumExp_spec (r := (digitRun (d :: ds)).2) (t := t)
+              (rfc_digitrun_rest_scalar_cons (a := 0x2E) hr) ht]
+            rw [hR]
+            have hrlen : (0x2E :: d :: ds).length =
+                1 + (digitRun (d :: ds)).1.length + (digitRun (d :: ds)).2.length := by
+              have h2 := rfc_digitRun_length (d :: ds)
+              show (d :: ds).length + 1 = 1 + (digitRun (d :: ds)).1.length + (digitRun (d :: ds)).2.length
+              omega
+            by_cases hE : rfc_RfcExpTail (digitRun (d :: ds)).2
+            · rw [if_pos hE, if_pos hE]
+              try simp [hrlen]
+            · rw [if_neg hE, if_neg hE]
+              try rfl
+          · have hd' : isDigitByte d = false := by simpa using hd
+            have hdig : rfc_cNumDigit (0x2E :: d :: ds ++ t) 1 = false := by
+              rw [rfc_cNumDigit_at (x := (0x2E :: d :: ds ++ t)) (k := 1) rfl]
+              exact hd'
+            have hdn : ¬ (rfc_cNumDigit (0x2E :: d :: ds ++ t) 1 = true) := by
+              rw [hdig]; decide
+            have hpart : fracPart? (0x2E :: d :: ds) = none := by
+              rw [rfc_fracPart?_dot_cons, rfc_digitRun_cons_neg hd']
+              simp
+            have hR := rfc_RfcNumberTail_none hpart
+            rw [if_neg hdn, hR]
+            rfl
+    · have hcond : ¬ ((c :: cs ++ t).get? 0 = some 0x2E) := by
+        rw [hx0]; simp [hdot]
+      rw [rfc_cNumTail, if_neg hcond]
+      have hpart : fracPart? (c :: cs) = some (c :: cs) := rfc_fracPart?_not_dot hdot
+      have hR := rfc_RfcNumberTail_fracPart hpart
+      rw [hR, rfc_cNumExp_spec (r := c :: cs) (t := t) hr ht]
+
+/-! ### The integer stage -/
+
+private theorem rfc_intPart?_head_digit {d : UInt8} {ds : List UInt8}
+    (hd : isDigitByte d = true) :
+    intPart? (d :: ds) =
+      (if (digitRun ds).1.length = 0 ∨ d ≠ 0x30 then
+        some (digitRun (d :: ds)).2 else none) := by
+  rw [intPart?.eq_1, rfc_digitRun_cons_pos hd]
+  simp only [List.isEmpty_cons, Bool.false_eq_true, if_false, List.length_cons,
+    List.head?_cons]
+  by_cases h1 : (digitRun ds).1.length = 0 <;> by_cases h2 : d = 0x30 <;> simp [h1, h2]
+
+private theorem rfc_intPart?_head_nondigit {d : UInt8} {ds : List UInt8}
+    (hd : isDigitByte d = false) : intPart? (d :: ds) = none := by
+  rw [intPart?.eq_1, rfc_digitRun_cons_neg hd]
+  simp
+
+private theorem rfc_intPart?_head_digit_none {d : UInt8} {ds : List UInt8}
+    (hd : isDigitByte d = true) (h : d = 0x30 ∧ 0 < (digitRun ds).1.length) :
+    intPart? (d :: ds) = none := by
+  rw [rfc_intPart?_head_digit hd]
+  have hlen : (digitRun ds).1.length ≠ 0 := by omega
+  simp [h.1, hlen]
+
+private theorem rfc_intPart?_head_digit_some {d : UInt8} {ds : List UInt8}
+    (hd : isDigitByte d = true)
+    (h : ¬ (d = 0x30 ∧ 0 < (digitRun ds).1.length)) :
+    intPart? (d :: ds) = some (digitRun (d :: ds)).2 := by
+  rw [rfc_intPart?_head_digit hd]
+  have hc : (digitRun ds).1.length = 0 ∨ d ≠ 0x30 := by
+    by_cases h1 : d = 0x30
+    · have hnot : ¬ 0 < (digitRun ds).1.length := fun hp => h ⟨h1, hp⟩
+      omega
+    · exact Or.inr h1
+  rw [if_pos hc]
+
+private theorem rfc_intPart?_nil : intPart? ([] : List UInt8) = none := by
+  rw [intPart?.eq_1]
+  simp [digitRun]
+
+private theorem rfc_RfcNumber_eq_tail {l r1 : List UInt8}
+    (h : intPart? (dropSign l) = some r1) : RfcNumber l = rfc_RfcNumberTail r1 := by
+  unfold RfcNumber rfc_RfcNumberTail rfc_RfcExpTail
+  rw [h]
+  simp only [Option.bind]
+  cases hf : fracPart? r1 with
+  | none => simp [hf]
+  | some r2 =>
+      cases he : expPart? r2 with
+      | none => simp [hf, he]
+      | some r3 => simp [hf, he]
+
+private theorem rfc_RfcNumber_eq_false {l : List UInt8}
+    (h : intPart? (dropSign l) = none) : RfcNumber l = false := by
+  unfold RfcNumber
+  rw [h]
+  simp
+
+private theorem rfc_dropSign_minus (cs : List UInt8) : dropSign (0x2D :: cs) = cs := rfl
+
+private theorem rfc_dropSign_other {c : UInt8} {cs : List UInt8} (h : c ≠ 0x2D) :
+    dropSign (c :: cs) = c :: cs := by
+  rw [dropSign]
+  simp [h]
+
+private theorem rfc_cNumEnd_spec {r t : List UInt8}
+    (hr : ∀ c ∈ r, isScalarByte c = true)
+    (ht : ∀ c, t.get? 0 = some c → isScalarByte c = false) :
+    rfc_cNumEnd (r ++ t) = if RfcNumber r then some r.length else none := by
+  rcases r with _ | ⟨c, cs⟩
+  · have hne : ¬ (([] : List UInt8) ++ t).get? 0 = some 0x2D :=
+      rfc_not_some_of_nonscalar ht isScalarByte_minus
+    rw [rfc_cNumEnd, if_neg hne]
+    dsimp only
+    have hdig : rfc_cNumDigit ([] ++ t) 0 = false := rfc_cNumDigit_t0_false (by simp) ht
+    have hdn : ¬ (rfc_cNumDigit ([] ++ t) 0 = true) := by rw [hdig]; decide
+    rw [if_neg hdn]
+    have hpart : intPart? (dropSign ([] : List UInt8)) = none := rfc_intPart?_nil
+    have hR := rfc_RfcNumber_eq_false hpart
+    rw [hR]
+    rfl
+  · have hx0 : (c :: cs ++ t).get? 0 = some c := rfl
+    by_cases hminus : c = 0x2D
+    · subst hminus
+      have hcond : ((0x2D :: cs ++ t).get? 0 = some 0x2D) := rfl
+      rw [rfc_cNumEnd, if_pos hcond]
+      dsimp only
+      have hsign : dropSign (0x2D :: cs) = cs := rfc_dropSign_minus cs
+      cases cs with
+      | nil =>
+          have hx1 : (0x2D :: ([] : List UInt8) ++ t).get? 1 = t.get? 0 := by
+            show ((0x2D :: ([] : List UInt8)) ++ t).get? 1 = t.get? 0
+            simp
+          have hdig : rfc_cNumDigit (0x2D :: ([] : List UInt8) ++ t) 1 = false :=
+            rfc_cNumDigit_t0_false hx1 ht
+          have hdn : ¬ (rfc_cNumDigit (0x2D :: ([] : List UInt8) ++ t) 1 = true) := by
+            rw [hdig]; decide
+          rw [if_neg hdn]
+          have hpart : intPart? (dropSign (0x2D :: ([] : List UInt8))) = none := by
+            rw [hsign]
+            exact rfc_intPart?_nil
+          have hR := rfc_RfcNumber_eq_false hpart
+          rw [hR]
+          rfl
+      | cons d ds =>
+          have hx1 : (0x2D :: d :: ds ++ t).get? 1 = some d := rfl
+          have hdgb : rfc_cNumDigit (0x2D :: d :: ds ++ t) 1 = isDigitByte d := rfc_cNumDigit_at hx1
+          by_cases hd : isDigitByte d = true
+          · have hdig : rfc_cNumDigit (0x2D :: d :: ds ++ t) 1 = true := by rw [hdgb, hd]
+            have he1 : rfc_cNumRunEnd (0x2D :: d :: ds ++ t) 1 =
+                1 + (digitRun (d :: ds)).1.length := by
+              rw [show 0x2D :: d :: ds ++ t = 0x2D :: ((d :: ds) ++ t) by rfl]
+              rw [rfc_cNumRunEnd_one,
+                rfc_digitRun_append_head (fun c h => rfc_not_digit_of_nonscalar (ht c h))]
+              try simp
+            have hpart := rfc_intPart?_head_digit (d := d) (ds := ds) hd
+            rw [if_pos hdig]
+            try dsimp only
+            have hlead : ((0x2D :: d :: ds ++ t).get? 1 = some 0x30 ∧
+                1 + 1 < rfc_cNumRunEnd (0x2D :: d :: ds ++ t) 1) ↔
+                (d = 0x30 ∧ 0 < (digitRun ds).1.length) := by
+              rw [hx1, he1, rfc_digitRun_cons_pos hd]
+              simp only [List.length_cons]
+              constructor
+              · rintro ⟨h1, h2⟩
+                exact ⟨by simpa using h1, by omega⟩
+              · rintro ⟨h1, h2⟩
+                exact ⟨by simp [h1], by omega⟩
+            by_cases hld : d = 0x30 ∧ 0 < (digitRun ds).1.length
+            · rw [if_pos (hlead.mpr hld)]
+              have hint : intPart? (d :: ds) = none := rfc_intPart?_head_digit_none hd hld
+              have hR := rfc_RfcNumber_eq_false (by rw [hsign]; exact hint)
+              rw [hR]
+              rfl
+            · rw [if_neg (by intro h; exact hld (hlead.mp h)), he1]
+              have he1pos : 1 + (digitRun (d :: ds)).1.length ≠ 0 := by omega
+              rw [if_neg he1pos]
+              have hint : intPart? (d :: ds) = some (digitRun (d :: ds)).2 :=
+                rfc_intPart?_head_digit_some hd hld
+              have hR := rfc_RfcNumber_eq_tail (l := 0x2D :: d :: ds)
+                (r1 := (digitRun (d :: ds)).2) (by rw [hsign]; exact hint)
+              have hdrop : (0x2D :: d :: ds ++ t).drop
+                  (1 + (digitRun (d :: ds)).1.length) = (digitRun (d :: ds)).2 ++ t := by
+                rw [show 0x2D :: d :: ds ++ t = 0x2D :: ((d :: ds) ++ t) by rfl]
+                exact rfc_drop_cons_digitRun 0x2D (d :: ds) t
+              rw [hdrop]
+              rw [rfc_cNumTail_spec (r := (digitRun (d :: ds)).2) (t := t)
+                (rfc_digitrun_rest_scalar_cons (a := 0x2D) hr) ht]
+              rw [hR]
+              have hrlen : (0x2D :: d :: ds).length =
+                  1 + (digitRun (d :: ds)).1.length + (digitRun (d :: ds)).2.length := by
+                have h2 := rfc_digitRun_length (d :: ds)
+                show (d :: ds).length + 1 = 1 + (digitRun (d :: ds)).1.length + (digitRun (d :: ds)).2.length
+                omega
+              by_cases hT : rfc_RfcNumberTail (digitRun (d :: ds)).2
+              · rw [if_pos hT, if_pos hT]
+                try simp [hrlen]
+              · rw [if_neg hT, if_neg hT]
+                try rfl
+          · have hd' : isDigitByte d = false := by simpa using hd
+            have hdig : rfc_cNumDigit (0x2D :: d :: ds ++ t) 1 = false := by rw [hdgb, hd']
+            have hdn : ¬ (rfc_cNumDigit (0x2D :: d :: ds ++ t) 1 = true) := by
+              rw [hdig]; decide
+            rw [if_neg hdn]
+            have hpart : intPart? (d :: ds) = none := rfc_intPart?_head_nondigit hd'
+            have hR := rfc_RfcNumber_eq_false (by rw [hsign]; exact hpart)
+            rw [hR]
+            rfl
+    · have hcond : ¬ ((c :: cs ++ t).get? 0 = some 0x2D) := by
+        rw [hx0]; simp [hminus]
+      rw [rfc_cNumEnd, if_neg hcond]
+      dsimp only
+      have hsign : dropSign (c :: cs) = c :: cs := rfc_dropSign_other hminus
+      have hdgb : rfc_cNumDigit (c :: cs ++ t) 0 = isDigitByte c := rfc_cNumDigit_at rfl
+      by_cases hd : isDigitByte c = true
+      · have hdig : rfc_cNumDigit (c :: cs ++ t) 0 = true := by rw [hdgb, hd]
+        have hpart := rfc_intPart?_head_digit (d := c) (ds := cs) hd
+        rw [if_pos hdig]
+        try dsimp only
+        cases cs with
+        | nil =>
+            have hdlen : (digitRun (c :: ([] : List UInt8))).1.length = 1 := by
+              rw [rfc_digitRun_cons_pos hd]
+              rfl
+            have he1 : rfc_cNumRunEnd (c :: ([] : List UInt8) ++ t) 0 = 1 := by
+              rw [rfc_cNumRunEnd_zero]
+              rw [show c :: ([] : List UInt8) ++ t = (c :: ([] : List UInt8)) ++ t by rfl]
+              rw [rfc_digitRun_append_head (fun c h => rfc_not_digit_of_nonscalar (ht c h)), hdlen]
+            have hlead : ((c :: ([] : List UInt8) ++ t).get? 0 = some 0x30 ∧
+                0 + 1 < rfc_cNumRunEnd (c :: ([] : List UInt8) ++ t) 0) ↔
+                (c = 0x30 ∧ 0 < (digitRun ([] : List UInt8)).1.length) := by
+              rw [he1]
+              simp [digitRun]
+            by_cases hld : c = 0x30 ∧ 0 < (digitRun ([] : List UInt8)).1.length
+            · rw [if_pos (hlead.mpr hld)]
+              have hint : intPart? (c :: ([] : List UInt8)) = none :=
+                rfc_intPart?_head_digit_none hd hld
+              have hR := rfc_RfcNumber_eq_false (by rw [hsign]; exact hint)
+              rw [hR]
+              rfl
+            · rw [if_neg (by intro h; exact hld (hlead.mp h)), he1]
+              have he1pos : (1 : Nat) ≠ 0 := by decide
+              rw [if_neg he1pos]
+              have hint : intPart? (c :: ([] : List UInt8)) =
+                  some (digitRun (c :: ([] : List UInt8))).2 :=
+                rfc_intPart?_head_digit_some hd hld
+              have hR := rfc_RfcNumber_eq_tail (l := c :: ([] : List UInt8))
+                (r1 := (digitRun (c :: ([] : List UInt8))).2)
+                (by rw [hsign]; exact hint)
+              have hdrop : (c :: ([] : List UInt8) ++ t).drop 1 =
+                  (digitRun (c :: ([] : List UInt8))).2 ++ t := by
+                rw [show (1 : Nat) = (digitRun (c :: ([] : List UInt8))).1.length
+                  from hdlen.symm]
+                rw [show c :: ([] : List UInt8) ++ t = (c :: ([] : List UInt8)) ++ t by rfl]
+                exact rfc_drop_digitRun (c :: ([] : List UInt8)) t
+              rw [hdrop]
+              rw [rfc_cNumTail_spec (r := (digitRun (c :: ([] : List UInt8))).2) (t := t)
+                (rfc_digitrun_rest_scalar hr) ht]
+              rw [hR]
+              have hrlen : (c :: ([] : List UInt8)).length =
+                  (digitRun (c :: ([] : List UInt8))).1.length +
+                    (digitRun (c :: ([] : List UInt8))).2.length :=
+                rfc_digitRun_length (c :: ([] : List UInt8))
+              by_cases hT : rfc_RfcNumberTail (digitRun (c :: ([] : List UInt8))).2
+              · rw [if_pos hT, if_pos hT]
+                simp [hrlen, hdlen]
+              · rw [if_neg hT, if_neg hT]
+        | cons d ds =>
+            have he1 : rfc_cNumRunEnd (c :: d :: ds ++ t) 0 =
+                1 + (digitRun (d :: ds)).1.length := by
+              rw [rfc_cNumRunEnd_zero]
+              rw [show c :: d :: ds ++ t = (c :: d :: ds) ++ t by rfl]
+              rw [rfc_digitRun_append_head (fun c h => rfc_not_digit_of_nonscalar (ht c h)),
+                rfc_digitRun_cons_pos hd]
+              simp <;> omega
+            have hlead : ((c :: d :: ds ++ t).get? 0 = some 0x30 ∧
+                0 + 1 < rfc_cNumRunEnd (c :: d :: ds ++ t) 0) ↔
+                (c = 0x30 ∧ 0 < (digitRun (d :: ds)).1.length) := by
+              rw [he1]
+              constructor
+              · rintro ⟨h1, h2⟩
+                exact ⟨by simpa using h1, by omega⟩
+              · rintro ⟨h1, h2⟩
+                exact ⟨by simp [h1], by omega⟩
+            by_cases hld : c = 0x30 ∧ 0 < (digitRun (d :: ds)).1.length
+            · rw [if_pos (hlead.mpr hld)]
+              have hint : intPart? (c :: d :: ds) = none :=
+                rfc_intPart?_head_digit_none hd hld
+              have hR := rfc_RfcNumber_eq_false (by rw [hsign]; exact hint)
+              rw [hR]
+              rfl
+            · rw [if_neg (by intro h; exact hld (hlead.mp h)), he1]
+              have he1pos : 1 + (digitRun (d :: ds)).1.length ≠ 0 := by omega
+              rw [if_neg he1pos]
+              have hint : intPart? (c :: d :: ds) = some (digitRun (c :: d :: ds)).2 :=
+                rfc_intPart?_head_digit_some hd hld
+              have hR := rfc_RfcNumber_eq_tail (l := c :: d :: ds)
+                (r1 := (digitRun (c :: d :: ds)).2) (by rw [hsign]; exact hint)
+              have hdrop : (c :: d :: ds ++ t).drop (1 + (digitRun (d :: ds)).1.length) =
+                  (digitRun (c :: d :: ds)).2 ++ t := by
+                rw [show 1 + (digitRun (d :: ds)).1.length = (digitRun (c :: d :: ds)).1.length from by
+                  rw [rfc_digitRun_cons_pos hd]; simp <;> omega]
+                exact rfc_drop_digitRun (c :: d :: ds) t
+              rw [hdrop]
+              rw [rfc_cNumTail_spec (r := (digitRun (c :: d :: ds)).2) (t := t)
+                (rfc_digitrun_rest_scalar hr) ht]
+              rw [hR]
+              have hrlen : (c :: d :: ds).length =
+                  (digitRun (c :: d :: ds)).1.length + (digitRun (c :: d :: ds)).2.length :=
+                rfc_digitRun_length (c :: d :: ds)
+              have hcons : (digitRun (c :: d :: ds)).1.length =
+                  1 + (digitRun (d :: ds)).1.length := by
+                rw [rfc_digitRun_cons_pos hd] <;> simp <;> omega
+              by_cases hT : rfc_RfcNumberTail (digitRun (c :: d :: ds)).2
+              · rw [if_pos hT, if_pos hT]
+                rw [hrlen, hcons]
+              · rw [if_neg hT, if_neg hT]
+                try rfl
+      · have hd' : isDigitByte c = false := by simpa using hd
+        have hdig : rfc_cNumDigit (c :: cs ++ t) 0 = false := by rw [hdgb, hd']
+        have hdn : ¬ (rfc_cNumDigit (c :: cs ++ t) 0 = true) := by rw [hdig]; decide
+        rw [if_neg hdn]
+        have hpart : intPart? (c :: cs) = none := rfc_intPart?_head_nondigit hd'
+        have hR := rfc_RfcNumber_eq_false (by rw [hsign]; exact hpart)
+        rw [hR]
+        rfl
+
+/-! ### The recognizer's value -/
+
+private theorem rfc_rfcEnd_of_start {bs : List UInt8} {i : Nat}
+    (hstart : bs.get? i = some 0x2D ∨ ∃ d : UInt8, bs.get? i = some d ∧
+      48 ≤ d.toNat ∧ d.toNat ≤ 57) :
+    rfcEnd bs i = if RfcNumber (runOf bs i) then scalarEnd bs i else 0 := by
+  obtain ⟨b, hb⟩ : ∃ b, bs.get? i = some b := by
+    rcases hstart with h | ⟨d, hd, _, _⟩
+    · exact ⟨0x2D, h⟩
+    · exact ⟨d, hd⟩
+  have hbound : b.toNat = 45 ∨ (48 ≤ b.toNat ∧ b.toNat ≤ 57) := by
+    rcases hstart with h | ⟨d, hd, h1, h2⟩
+    · rw [hb] at h
+      injection h with h
+      subst h
+      left
+      decide
+    · rw [hb] at hd
+      injection hd with hd
+      subst hd
+      right
+      exact ⟨h1, h2⟩
+  have hne : ∀ k : UInt8, k.toNat ≠ 45 → (k.toNat < 48 ∨ 57 < k.toNat) → b ≠ k := by
+    intro k hk45 hkout heq
+    have hb' := hbound
+    rw [heq] at hb'
+    rcases hb' with h | ⟨h1, h2⟩
+    · exact hk45 h
+    · rcases hkout with h3 | h3 <;> omega
+  have hspec : b ≠ 0x5B ∧ b ≠ 0x5D ∧ b ≠ 0x7B ∧ b ≠ 0x7D ∧ b ≠ 0x2C ∧
+      b ≠ 0x3A ∧ b ≠ 0x22 ∧ b ≠ 0x74 ∧ b ≠ 0x66 ∧ b ≠ 0x6E :=
+    ⟨hne 0x5B (by decide) (by decide), hne 0x5D (by decide) (by decide),
+     hne 0x7B (by decide) (by decide), hne 0x7D (by decide) (by decide),
+     hne 0x2C (by decide) (by decide), hne 0x3A (by decide) (by decide),
+     hne 0x22 (by decide) (by decide), hne 0x74 (by decide) (by decide),
+     hne 0x66 (by decide) (by decide), hne 0x6E (by decide) (by decide)⟩
+  have hnum : (b == 0x2D || isDigitByte b) = true := by
+    rcases hbound with h | ⟨h1, h2⟩
+    · have hbeq : (b == 0x2D) = true := by
+        rw [beq_iff_eq, ← UInt8.toNat_inj, h]
+        decide
+      simp [hbeq]
+    · have hbeq : isDigitByte b = true := (rfc_isDigitByte_true_iff b).mpr ⟨h1, h2⟩
+      simp [hbeq]
+  have hb1 : (b == 0x5B) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.1 (beq_iff_eq.mp hh))
+  have hb2 : (b == 0x5D) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.1 (beq_iff_eq.mp hh))
+  have hb3 : (b == 0x7B) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.1 (beq_iff_eq.mp hh))
+  have hb4 : (b == 0x7D) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb5 : (b == 0x2C) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb6 : (b == 0x3A) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb7 : isQuoteB b = false := by
+    show (b == 0x22) = false
+    exact Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb8 : (b == 0x74) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb9 : (b == 0x66) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.2.2.1 (beq_iff_eq.mp hh))
+  have hb10 : (b == 0x6E) = false :=
+    Bool.eq_false_iff.mpr (fun hh => hspec.2.2.2.2.2.2.2.2.2 (beq_iff_eq.mp hh))
+  have htok : tokenAt bs i =
+      (if RfcNumber (runOf bs i) then some ⟨.number, i, scalarEnd bs i⟩ else none) := by
+    simp [tokenAt, hb, hb1, hb2, hb3, hb4, hb5, hb6, hb7, hb8, hb9, hb10, hnum]
+  unfold rfcEnd
+  rw [htok]
+  by_cases hR : RfcNumber (runOf bs i) <;> simp [hR]
+
+private theorem rfc_cNumVal_eq_rfcEnd {bs : List UInt8} {i : Nat}
+    (hstart : bs.get? i = some 0x2D ∨ ∃ d : UInt8, bs.get? i = some d ∧
+      48 ≤ d.toNat ∧ d.toNat ≤ 57) :
+    rfc_cNumVal (bs.drop i) i = rfcEnd bs i := by
+  have hbs : bs.drop i = runOf bs i ++ bs.drop (scalarEnd bs i) := rfc_drop_runOf_tail bs i
+  have hr : ∀ c ∈ runOf bs i, isScalarByte c = true := rfc_takeWhile_scalar bs i
+  have ht : ∀ c, (bs.drop (scalarEnd bs i)).get? 0 = some c → isScalarByte c = false := rfc_tail_nonscalar_head bs i
+  have hspec := rfc_cNumEnd_spec (r := runOf bs i) (t := bs.drop (scalarEnd bs i)) hr ht
+  have hR := rfc_rfcEnd_of_start hstart
+  unfold rfc_cNumVal
+  rw [hbs, hspec, hR]
+  by_cases h : RfcNumber (runOf bs i)
+  · simp [h]
+    have hlen : (runOf bs i).length = scalarEnd bs i - i := runOf_length bs i
+    have hle : i ≤ scalarEnd bs i := by unfold scalarEnd; omega
+    omega
+  · simp [h]
+
+
+
+/-! ### Stepping helpers for the transcription -/
+
+private def absOpt (i : Nat) : Option Nat → Nat
+  | some k => i + k
+  | none => 0
+
+private theorem rfc_lt_of_get?_eq_some {l : List UInt8} {k : Nat} {c : UInt8}
+    (h : l.get? k = some c) : k < l.length := by
+  simp only [List.get?] at h
+  exact (List.getElem?_eq_some_iff.mp h).1
+
+private theorem rfc_get?_nil_iff_none {l : List UInt8} {k : Nat} :
+    l.get? k = none ↔ l.length ≤ k := by
+  simp only [List.get?]
+  exact List.getElem?_eq_none_iff
+
+private theorem rfc_get?_drop (bs : List UInt8) (i k : Nat) :
+    (bs.drop i).get? k = bs.get? (i + k) := by
+  simp only [List.get?]
+  rw [List.getElem?_drop]
+
+private theorem rfc_get?_eq_some_getElem {bs : List UInt8} {s : Nat} {h : s < bs.length} {c : UInt8} :
+    bs.get? s = some c ↔ bs.get ⟨s, h⟩ = c := by
+  rw [List.get?]
+  constructor
+  · intro hc
+    exact (List.getElem?_eq_some_iff.mp hc).2
+  · intro hc
+    exact List.getElem?_eq_some_iff.mpr ⟨h, hc⟩
+
+private theorem rfc_cNumDigit_eq_true_iff (l : List UInt8) (k : Nat) :
+    rfc_cNumDigit l k = true ↔ ∃ c, l.get? k = some c ∧ isDigitByte c = true := by
+  unfold rfc_cNumDigit
+  cases h : l.get? k with
+  | none => simp
+  | some c => simp
+
+private theorem rfc_cNumDigit_drop (bs : List UInt8) (i k : Nat) :
+    rfc_cNumDigit (bs.drop i) k = rfc_cNumDigit bs (i + k) := by
+  simp only [rfc_cNumDigit, rfc_get?_drop]
+
+private def rfc_absOpt (i : Nat) : Option Nat → Nat
+  | some k => i + k
+  | none => 0
+
+private theorem rfc_absOpt_map_add (e e3 : Nat) (x : Option Nat) :
+    rfc_absOpt (e + e3) x = rfc_absOpt e (x.map (fun k => e3 + k)) := by
+  cases x with
+  | none => rfl
+  | some k => simp [rfc_absOpt]; omega
+
+private theorem rfc_absOpt_guard_shift (l : List UInt8) (e e3 : Nat) :
+    rfc_absOpt (e + e3) (rfc_cNumGuard (l.drop e3) 0) = rfc_absOpt e (rfc_cNumGuard l e3) := by
+  have h0 : (l.drop e3).get? 0 = l.get? e3 := (rfc_get?_eq_drop_zero (x := l) (e := e3)).symm
+  cases hb : l.get? e3 with
+  | none =>
+      have hg : (l.drop e3).get? 0 = none := by rw [h0]; exact hb
+      rw [rfc_cNumGuard_some hg, rfc_cNumGuard_some hb]
+      simp [rfc_absOpt]
+  | some c =>
+      have hg : (l.drop e3).get? 0 = some c := by rw [h0]; exact hb
+      by_cases hc : isScalarByte c = true
+      · rw [rfc_cNumGuard_none hg hc, rfc_cNumGuard_none hb hc]
+        simp [rfc_absOpt]
+      · have hcf : isScalarByte c = false := by simpa using hc
+        rw [rfc_cNumGuard_some' hg hcf, rfc_cNumGuard_some' hb hcf]
+        simp [rfc_absOpt]
+
+private def rfc_cNumS (l : List UInt8) : Nat := if l.get? 0 = some 0x2D then 1 else 0
+
+private theorem rfc_cNumRunEnd_ne_zero {u : List UInt8} {q : Nat}
+    (hd : rfc_cNumDigit u q = true) : rfc_cNumRunEnd u q ≠ 0 := by
+  obtain ⟨c, hget, hdig⟩ := (rfc_cNumDigit_eq_true_iff u q).mp hd
+  have hlt := rfc_lt_of_get?_eq_some hget
+  have hdrop : u.drop q = c :: u.drop (q + 1) := by
+    have h := List.drop_eq_getElem_cons (l := u) hlt
+    rw [h]
+    congr 1
+    exact (rfc_get?_eq_some_getElem (h := hlt)).mp hget
+  unfold rfc_cNumRunEnd
+  rw [hdrop, rfc_digitRun_cons_pos hdig, List.length_cons]
+  omega
+
+private theorem rfc_cNumEnd_unfold (l : List UInt8) :
+    rfc_cNumEnd l =
+      (if rfc_cNumDigit l (rfc_cNumS l) then
+        (if l.get? (rfc_cNumS l) = some 0x30 ∧ rfc_cNumS l + 1 < rfc_cNumRunEnd l (rfc_cNumS l) then none
+         else if rfc_cNumRunEnd l (rfc_cNumS l) = 0 then none
+         else match rfc_cNumTail (l.drop (rfc_cNumRunEnd l (rfc_cNumS l))) with
+           | some k => some (rfc_cNumRunEnd l (rfc_cNumS l) + k)
+           | none => none)
+       else none) := rfl
+
+private theorem rfc_absOpt_cNumExp_skip {u : List UInt8} {e : Nat}
+    (h : ¬ (u.get? 0 = some 0x65 ∨ u.get? 0 = some 0x45)) :
+    rfc_absOpt e (rfc_cNumExp u) = rfc_absOpt e (rfc_cNumGuard u 0) := by
+  unfold rfc_cNumExp
+  rw [if_neg h]
+
+private theorem rfc_absOpt_cNumExp_nodigit {u : List UInt8} {e : Nat}
+    (h : u.get? 0 = some 0x65 ∨ u.get? 0 = some 0x45)
+    (hd : rfc_cNumDigit u (rfc_cNumExpQ u) = false) :
+    rfc_absOpt e (rfc_cNumExp u) = 0 := by
+  unfold rfc_cNumExp
+  rw [if_pos h, hd]
+  rfl
+
+private theorem rfc_absOpt_cNumExp_go {u : List UInt8} {e : Nat}
+    (h : u.get? 0 = some 0x65 ∨ u.get? 0 = some 0x45)
+    (hd : rfc_cNumDigit u (rfc_cNumExpQ u) = true)
+    (hpos : rfc_cNumRunEnd u (rfc_cNumExpQ u) ≠ 0) :
+    rfc_absOpt (e + rfc_cNumRunEnd u (rfc_cNumExpQ u))
+        (rfc_cNumGuard (u.drop (rfc_cNumRunEnd u (rfc_cNumExpQ u))) 0)
+      = rfc_absOpt e (rfc_cNumExp u) := by
+  rw [rfc_absOpt_guard_shift]
+  unfold rfc_cNumExp
+  rw [if_pos h, if_pos hd]
+  dsimp only
+  rw [if_neg hpos]
+
+private theorem rfc_absOpt_cNumTail_nodot {u : List UInt8} {e : Nat}
+    (h : ¬ (u.get? 0 = some 0x2E)) :
+    rfc_absOpt e (rfc_cNumTail u) = rfc_absOpt e (rfc_cNumExp u) := by
+  unfold rfc_cNumTail
+  rw [if_neg h]
+
+private theorem rfc_absOpt_cNumTail_nodigit {u : List UInt8} {e : Nat}
+    (h : u.get? 0 = some 0x2E) (hd : rfc_cNumDigit u 1 = false) :
+    rfc_absOpt e (rfc_cNumTail u) = 0 := by
+  unfold rfc_cNumTail
+  rw [if_pos h, hd]
+  rfl
+
+private theorem rfc_absOpt_cNumTail_dot {u : List UInt8} {e : Nat}
+    (h : u.get? 0 = some 0x2E) (hd : rfc_cNumDigit u 1 = true)
+    (hpos : rfc_cNumRunEnd u 1 ≠ 0) :
+    rfc_absOpt (e + rfc_cNumRunEnd u 1) (rfc_cNumExp (u.drop (rfc_cNumRunEnd u 1)))
+      = rfc_absOpt e (rfc_cNumTail u) := by
+  rw [rfc_absOpt_map_add]
+  unfold rfc_cNumTail
+  rw [if_pos h, if_pos hd]
+  dsimp only
+  rw [if_neg hpos]
+  cases rfc_cNumExp (u.drop (rfc_cNumRunEnd u 1)) <;> rfl
+
+private theorem rfc_absOpt_cNumEnd_nodigit {l : List UInt8} {e : Nat}
+    (hd : rfc_cNumDigit l (rfc_cNumS l) = false) : rfc_absOpt e (rfc_cNumEnd l) = 0 := by
+  rw [rfc_cNumEnd_unfold]
+  have h : ¬ (rfc_cNumDigit l (rfc_cNumS l) = true) := by rw [hd]; decide
+  rw [if_neg h]
+  rfl
+
+private theorem rfc_absOpt_cNumEnd_lead {l : List UInt8} {e : Nat}
+    (hd : rfc_cNumDigit l (rfc_cNumS l) = true)
+    (hlead : l.get? (rfc_cNumS l) = some 0x30 ∧ rfc_cNumS l + 1 < rfc_cNumRunEnd l (rfc_cNumS l)) :
+    rfc_absOpt e (rfc_cNumEnd l) = 0 := by
+  rw [rfc_cNumEnd_unfold]
+  rw [if_pos hd]
+  rw [if_pos hlead]
+  rfl
+
+private theorem rfc_absOpt_cNumEnd_digit {l : List UInt8} {e : Nat}
+    (hd : rfc_cNumDigit l (rfc_cNumS l) = true)
+    (hlead : ¬ (l.get? (rfc_cNumS l) = some 0x30 ∧ rfc_cNumS l + 1 < rfc_cNumRunEnd l (rfc_cNumS l)))
+    (hpos : rfc_cNumRunEnd l (rfc_cNumS l) ≠ 0) :
+    rfc_absOpt (e + rfc_cNumRunEnd l (rfc_cNumS l)) (rfc_cNumTail (l.drop (rfc_cNumRunEnd l (rfc_cNumS l))))
+      = rfc_absOpt e (rfc_cNumEnd l) := by
+  rw [rfc_absOpt_map_add]
+  rw [rfc_cNumEnd_unfold]
+  rw [if_pos hd]
+  rw [if_neg hlead]
+  rw [if_neg hpos]
+  cases rfc_cNumTail (l.drop (rfc_cNumRunEnd l (rfc_cNumS l))) <;> rfl
+
+/-! ### Body-statement abbreviations for the composed trace -/
+
+/-! ## The source transcription's environment and body -/
+
+/-- The parameter environment of `rfc_number`. -/
+def rfcInitEnv (b o i n : Nat) : Env :=
+  fun x =>
+    if x = "data" then some (.ptr b o)
+    else if x = "i" then some (.int (i : Int))
+    else if x = "n" then some (.int (n : Int))
+    else none
+
+/-- The environment after the three declarations, with the three locals. -/
+def rfcEnvAt (b o i n s d e : Nat) : Env :=
+  fun x =>
+    if x = "s" then some (.int (s : Int))
+    else if x = "d" then some (.int (d : Int))
+    else if x = "e" then some (.int (e : Int))
+    else rfcInitEnv b o i n x
+
+theorem rfcInitEnv_data (b o i n : Nat) :
+    rfcInitEnv b o i n "data" = some (.ptr b o) := by
+  simp [rfcInitEnv]
+
+theorem rfcInitEnv_i (b o i n : Nat) :
+    rfcInitEnv b o i n "i" = some (.int (i : Int)) := by
+  simp [rfcInitEnv]
+
+theorem rfcInitEnv_n (b o i n : Nat) :
+    rfcInitEnv b o i n "n" = some (.int (n : Int)) := by
+  simp [rfcInitEnv]
+
+theorem rfcEnvAt_s (b o i n s d e : Nat) :
+    rfcEnvAt b o i n s d e "s" = some (.int (s : Int)) := by
+  simp [rfcEnvAt]
+
+theorem rfcEnvAt_d (b o i n s d e : Nat) :
+    rfcEnvAt b o i n s d e "d" = some (.int (d : Int)) := by
+  simp [rfcEnvAt]
+
+theorem rfcEnvAt_e (b o i n s d e : Nat) :
+    rfcEnvAt b o i n s d e "e" = some (.int (e : Int)) := by
+  simp [rfcEnvAt]
+
+theorem rfcEnvAt_data (b o i n s d e : Nat) :
+    rfcEnvAt b o i n s d e "data" = some (.ptr b o) := by
+  simp [rfcEnvAt, rfcInitEnv]
+
+theorem rfcEnvAt_i (b o i n s d e : Nat) :
+    rfcEnvAt b o i n s d e "i" = some (.int (i : Int)) := by
+  simp [rfcEnvAt, rfcInitEnv]
+
+theorem rfcEnvAt_n (b o i n s d e : Nat) :
+    rfcEnvAt b o i n s d e "n" = some (.int (n : Int)) := by
+  simp [rfcEnvAt, rfcInitEnv]
+
+theorem rfcEnvAt_update_s (b o i n s d e s' : Nat) :
+    (rfcEnvAt b o i n s d e).update "s" (.int (s' : Int)) =
+      rfcEnvAt b o i n s' d e := by
+  funext x
+  simp only [Env.update]
+  by_cases h : x = "s"
+  · simp [h, rfcEnvAt]
+  · simp [h, rfcEnvAt]
+
+theorem rfcEnvAt_update_d (b o i n s d e d' : Nat) :
+    (rfcEnvAt b o i n s d e).update "d" (.int (d' : Int)) =
+      rfcEnvAt b o i n s d' e := by
+  funext x
+  simp only [Env.update]
+  by_cases h : x = "d"
+  · simp [h, rfcEnvAt]
+  · by_cases hs : x = "s"
+    · simp [h, hs, rfcEnvAt]
+    · simp [h, hs, rfcEnvAt]
+
+theorem rfcEnvAt_update_e (b o i n s d e e' : Nat) :
+    (rfcEnvAt b o i n s d e).update "e" (.int (e' : Int)) =
+      rfcEnvAt b o i n s d e' := by
+  funext x
+  simp only [Env.update]
+  by_cases h : x = "e"
+  · simp [h, rfcEnvAt]
+  · by_cases hs : x = "s"
+    · simp [h, hs, rfcEnvAt]
+    · by_cases hd : x = "d"
+      · simp [h, hs, hd, rfcEnvAt]
+      · simp [h, hs, hd, rfcEnvAt]
+
+/-- The three declarations reach the local environment. -/
+theorem rfcInitEnv_updates (b o i n : Nat) :
+    (((rfcInitEnv b o i n).update "s" (.int (i : Int))).update "d"
+        (.int 0)).update "e" (.int 0) =
+      rfcEnvAt b o i n i 0 0 := by
+  funext x
+  simp only [Env.update]
+  by_cases he : x = "e"
+  · simp [he, rfcEnvAt]
+  · by_cases hs : x = "s"
+    · simp [he, hs, rfcEnvAt]
+    · by_cases hd : x = "d"
+      · simp [he, hs, hd, rfcEnvAt]
+      · simp [he, hs, hd, rfcEnvAt, rfcInitEnv]
+
+/-- `data[idx]` read as an unsigned byte. -/
+def rfcByteAt (idx : SExpr) : SExpr :=
+  .index (.var "data" (.ptr .u8)) idx .u8
+
+/-- `idx < n`. -/
+def rfcInBounds (idx : SExpr) : SExpr :=
+  .cmp .lt idx (.var "n" .u64)
+
+/-- `data[idx] == c`. -/
+def rfcByteIs (idx : SExpr) (c : Nat) : SExpr :=
+  .cmp .eq (rfcByteAt idx) (.num c .int)
+
+/-- `idx < n && 48 <= data[idx] && data[idx] <= 57`. -/
+def rfcDigitAt (idx : SExpr) : SExpr :=
+  ((rfcInBounds idx).land
+      (.cmp .le (.num 48 .int) (rfcByteAt idx))).land
+    (.cmp .le (rfcByteAt idx) (.num 57 .int))
+
+/-- The negated digit test the body branches on. -/
+def rfcNotDigitAt (idx : SExpr) : SExpr :=
+  .un .not (rfcDigitAt idx) .int
+
+/-- `return 0`. -/
+def rfcRetZero : SStmt := .ret (some (.num 0 .int))
+
+/-- `d = scan_number(data, n, idx)`. -/
+def rfcScanAt (idx : SExpr) : SStmt :=
+  .call "scan_number" [.var "data" (.ptr .u8), .var "n" .u64, idx]
+    (some ("d", .u64))
+
+/-- The trailing boundary test: `e < n` and `data[e]` in the eleven excluded
+bytes. -/
+def rfcBoundaryAt (idx : SExpr) : SExpr :=
+  ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat).foldl
+    (fun acc c => acc.land (.cmp .ne (rfcByteAt idx) (.num c .int)))
+    (rfcInBounds idx)
+
+/-- `e = e + 1`. -/
+def rfcIncE : SStmt :=
+  .assign (.var "e" .u64) (.arith .add (.var "e" .u64) (.num 1 .int) .u64)
+
+/-- The sign test `s < n && data[s] == 45`. -/
+def rfcMinusCond : SExpr :=
+  (rfcInBounds (.var "s" .u64)).land (rfcByteIs (.var "s" .u64) 45)
+
+/-- `if (s < n && data[s] == 45) s = s + 1;`. -/
+def rfcMinusIf : SStmt :=
+  .ite rfcMinusCond
+    (.assign (.var "s" .u64)
+      (.arith .add (.var "s" .u64) (.num 1 .int) .u64)) .skip
+
+/-- `if (!(s < n && digit at s)) return 0;`. -/
+def rfcDigitIf : SStmt :=
+  .ite (rfcNotDigitAt (.var "s" .u64)) rfcRetZero .skip
+
+/-- `if (d == 0) return 0;`. -/
+def rfcDZeroIf : SStmt :=
+  .ite (.cmp .eq (.var "d" .u64) (.num 0 .int)) rfcRetZero .skip
+
+/-- `if (data[s] == 48 && d > s + 1) return 0;`. -/
+def rfcLeadIf : SStmt :=
+  .ite ((rfcByteIs (.var "s" .u64) 48).land
+      (.cmp .gt (.var "d" .u64)
+        (.arith .add (.var "s" .u64) (.num 1 .int) .u64)))
+    rfcRetZero .skip
+
+/-- `e = d;`. -/
+def rfcAssignED : SStmt := .assign (.var "e" .u64) (.var "d" .u64)
+
+/-- The fraction branch. -/
+def rfcFracCond : SExpr :=
+  (rfcInBounds (.var "e" .u64)).land (rfcByteIs (.var "e" .u64) 46)
+
+def rfcFracBranch : SStmt :=
+  .ite rfcFracCond
+    (.seq (.ite (rfcNotDigitAt
+          (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip)
+      (.seq (rfcScanAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64))
+        (.seq (.ite (.cmp .eq (.var "d" .u64) (.num 0 .int)) rfcRetZero .skip)
+          rfcAssignED)))
+    .skip
+
+/-- The exponent head test `e < n && (data[e] == 101 || data[e] == 69)`. -/
+def rfcExpCond : SExpr :=
+  (rfcInBounds (.var "e" .u64)).land
+    ((rfcByteIs (.var "e" .u64) 101).lor (rfcByteIs (.var "e" .u64) 69))
+
+/-- The exponent sign test `e < n && (data[e] == 43 || data[e] == 45)`. -/
+def rfcSignCond : SExpr :=
+  (rfcInBounds (.var "e" .u64)).land
+    ((rfcByteIs (.var "e" .u64) 43).lor (rfcByteIs (.var "e" .u64) 45))
+
+def rfcExpDigitRest : SStmt :=
+  .seq (.ite (rfcNotDigitAt (.var "e" .u64)) rfcRetZero .skip)
+    (.seq (rfcScanAt (.var "e" .u64))
+      (.seq (.ite (.cmp .eq (.var "d" .u64) (.num 0 .int)) rfcRetZero .skip)
+        rfcAssignED))
+
+def rfcExpBranch : SStmt :=
+  .ite rfcExpCond
+    (.seq rfcIncE
+      (.seq (.ite rfcSignCond rfcIncE .skip) rfcExpDigitRest))
+    .skip
+
+def rfcGuard : SStmt :=
+  .ite (rfcBoundaryAt (.var "e" .u64)) rfcRetZero .skip
+
+/-- The whole body as the reader emits it. -/
+def rfcBody : SStmt :=
+  .seq (.decl "s" .u64 (.var "i" .u64))
+    (.seq (.decl "d" .u64 (.num 0 .int))
+      (.seq (.decl "e" .u64 (.num 0 .int))
+        (.seq rfcMinusIf
+          (.seq rfcDigitIf
+            (.seq (rfcScanAt (.var "s" .u64))
+              (.seq rfcDZeroIf
+                (.seq rfcLeadIf
+                  (.seq rfcAssignED
+                    (.seq rfcFracBranch
+                      (.seq rfcExpBranch
+                        (.seq rfcGuard
+                          (.ret (some (.var "e" .u64))))))))))))))
+
+theorem rfc_body_eq :
+    bodyOf shippedProgram "rfc_number" = rfcBody := by
+  simp only [bodyOf]
+  decide
+
+theorem rfc_params :
+    (shippedProgram.lookup "rfc_number").map (fun f => f.params) =
+      some [("data", .ptr .u8), ("i", .u64), ("n", .u64)] := by
+  decide
+
+theorem rfc_ret :
+    (shippedProgram.lookup "rfc_number").map (fun f => f.ret) = some .u64 := by
+  decide
+
+theorem rfc_bind (b o i n : Nat) :
+    bindParams [("data", .ptr .u8), ("i", .u64), ("n", .u64)]
+        [.ptr b o, .int (i : Int), .int (n : Int)] =
+      rfcInitEnv b o i n := by
+  funext x
+  simp [bindParams, rfcInitEnv]
+
+/-! ## Source evaluation of the transcription's expressions -/
+
+theorem rfc_normalize_of {w : Nat} {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ w) :
+    Val.normalize w x = x := by
+  unfold Val.normalize
+  exact Int.emod_eq_of_lt h0 h
+
+theorem rfc_interpret_u64_of {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
+    Ty.interpret .u64 x = x :=
+  rfc_normalize_of h0 h
+
+theorem rfc_interpret_i32_of {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
+    Ty.interpret .i32 x = x := by
+  have hp31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have hp32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have h' : x < 2147483648 := by rw [← hp31]; exact h
+  show Val.signedValue 32 x = x
+  unfold Val.signedValue Val.normalize
+  rw [hp32]
+  rw [show x % 4294967296 = x from Int.emod_eq_of_lt h0 (by omega)]
+  rw [show (2 : Int) ^ (32 - 1) = 2147483648 from by decide]
+  rw [if_pos h']
+
+theorem rfc_interpret_u8_of {x : Int} (h0 : 0 ≤ x) (h : x < 256) :
+    Ty.interpret .u8 x = x := by
+  show Val.normalize 8 x = x
+  exact rfc_normalize_of h0 (by omega)
+
+theorem rfc_decode_u8_byte (c : UInt8) :
+    Chunk.decode .u8 [.byte c] = .int (c.toNat : Int) := by
+  have h : Val.normalize 8 (c.toNat : Int) = (c.toNat : Int) := by
+    unfold Val.normalize
+    have h' : (2 : Int) ^ 8 = 256 := by decide
+    rw [h', Int.emod_eq_of_lt (Int.natCast_nonneg _) (by exact_mod_cast c.toNat_lt)]
+  simp [Chunk.decode, Chunk.decodeBytes, Chunk.interpret, Ty.isSigned, h]
+
+theorem rfc_mem_load_u8_byte {m : Mem} {b o : Nat} {c : UInt8}
+    (h : m.cell? b o = some (.byte c)) :
+    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
+  unfold Mem.cell? at h
+  cases hb : m.blocks b with
+  | none =>
+      simp only [hb] at h
+      simp at h
+  | some blk =>
+      simp only [hb] at h
+      by_cases hlt : o < blk.size
+      · rw [if_pos hlt] at h
+        have hdat : blk.data o = .byte c := Option.some.inj h
+        have h1 : ¬ o + 1 > blk.size := Nat.not_lt.mpr (Nat.succ_le_of_lt hlt)
+        have h2 : ¬ o % 1 ≠ 0 := by rw [Nat.mod_one]; simp
+        simp [Mem.load, hb, h1, h2, Chunk.size, Chunk.align, hdat, rfc_decode_u8_byte]
+      · rw [if_neg hlt] at h
+        simp at h
+
+theorem rfc_eval_var {E : Env} {m : Mem} {x : VarName} {ty : STy} {v : Val}
+    (h : E x = some v) : evalExpr E m (.var x ty) = .ok v := by
+  simp [evalExpr, h]
+
+theorem rfc_eval_num {E : Env} {m : Mem} (n : Nat) (t : STy) :
+    evalExpr E m (.num n t) = .ok (.int (n : Int)) := rfl
+
+theorem rfc_cast_u64_u64 {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
+    castVal .u64 .u64 (.int x) = .ok (.int x) := by
+  show Val.cast .u64 .u64 (.int x) = .ok (.int x)
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, rfc_interpret_u64_of h0 h,
+    rfc_normalize_of h0 h]
+
+theorem rfc_cast_u8_int {x : Int} (h0 : 0 ≤ x) (h : x < 256) :
+    castVal .u8 .int (.int x) = .ok (.int x) := by
+  show Val.cast .u8 .i32 (.int x) = .ok (.int x)
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, Ty.isSigned,
+    rfc_interpret_u8_of h0 h, rfc_interpret_i32_of h0 (by omega),
+    rfc_normalize_of h0 (by omega : x < 2 ^ 32)]
+
+theorem rfc_cast_int_int {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
+    castVal .int .int (.int x) = .ok (.int x) := by
+  show Val.cast .i32 .i32 (.int x) = .ok (.int x)
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, rfc_interpret_i32_of h0 h,
+    rfc_normalize_of h0 (by omega : x < 2 ^ 32)]
+
+theorem rfc_cast_int_u64 {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
+    castVal .int .u64 (.int x) = .ok (.int x) := by
+  show Val.cast .i32 .u64 (.int x) = .ok (.int x)
+  simp [Val.cast, Ty.isInteger, Ty.bitWidth, rfc_interpret_i32_of h0 h,
+    rfc_normalize_of h0 (by omega : x < 2 ^ 64)]
+
+theorem rfc_cast_int_u64_zero :
+    castVal .int .u64 (.int 0) = .ok (.int 0) := by
+  exact rfc_cast_int_u64 (by decide) (by decide)
+
+theorem rfc_val_arith_u64_add (a b : Nat)
+    (hab : (a : Int) + (b : Int) < 2 ^ 64) :
+    Val.arith .u64 .add (.int (a : Int)) (.int (b : Int)) =
+      .ok (.int ((a + b : Nat) : Int)) := by
+  unfold Val.arith Val.ofSigned
+  simp only [Ty.bitWidth, Ty.isSigned, arithOpToVal]
+  rw [rfc_interpret_u64_of (Int.natCast_nonneg a) (by omega : (a : Int) < 2 ^ 64)]
+  rw [rfc_interpret_u64_of (Int.natCast_nonneg b) (by omega : (b : Int) < 2 ^ 64)]
+  rw [rfc_normalize_of (by omega : (0 : Int) ≤ (a : Int) + (b : Int)) hab]
+  push_cast
+  rfl
+
+theorem rfc_eval_arith_add1 {E : Env} {m : Mem} {x : VarName} {k : Nat}
+    (hx : E x = some (.int (k : Int))) (hk : k + 1 < 2 ^ 64) :
+    evalExpr E m (.arith .add (.var x .u64) (.num 1 .int) .u64) =
+      .ok (.int ((k + 1 : Nat) : Int)) := by
+  simp only [evalExpr, hx, SExpr.ty, STy.target]
+  rw [rfc_cast_u64_u64 (Int.natCast_nonneg k) (by exact_mod_cast (by omega : k < 2 ^ 64))]
+  rw [rfc_cast_int_u64 (by decide) (by decide)]
+  exact rfc_val_arith_u64_add k 1 (by omega)
+
+theorem rfc_eval_byteAt {E : Env} {m : Mem} {b o : Nat} {idx : SExpr} {k : Nat}
+    {c : UInt8}
+    (hdata : E "data" = some (.ptr b o))
+    (hidxty : idx.ty = .u64)
+    (hidx : evalExpr E m idx = .ok (.int (k : Int)))
+    (hk64 : k < 2 ^ 64)
+    (hcell : m.cell? b (o + k) = some (.byte c)) :
+    evalExpr E m (rfcByteAt idx) = .ok (.int (c.toNat : Int)) := by
+  have hcell' : ∃ blk, m.blocks b = some blk ∧ o + k < blk.size ∧
+      blk.data (o + k) = .byte c := by
+    cases hblk : m.blocks b with
+    | none => simp [Mem.cell?, hblk] at hcell
+    | some blk =>
+        by_cases hlt' : o + k < blk.size
+        · exact ⟨blk, rfl, hlt', by simpa [Mem.cell?, hblk, hlt'] using hcell⟩
+        · simp [Mem.cell?, hblk, hlt'] at hcell
+  obtain ⟨blk, hblk, hsize, hdat⟩ := hcell'
+  have hv : Ty.interpret .u64 (k : Int) = (k : Int) :=
+    rfc_interpret_u64_of (Int.natCast_nonneg k) (by exact_mod_cast hk64)
+  have h1 : ¬ ((o : Int) + (k : Int) < 0) := by omega
+  have h2 : (o : Int) + (k : Int) ≤ (blk.size : Int) := by
+    have hs : ((o + k : Nat) : Int) ≤ (blk.size : Int) := by
+      exact_mod_cast Nat.le_of_lt hsize
+    have hc : ((o + k : Nat) : Int) = (o : Int) + (k : Int) := by push_cast; rfl
+    rw [hc] at hs
+    exact hs
+  have h3 : ((o : Int) + (k : Int)).toNat = o + k := by
+    have hnn : 0 ≤ (o : Int) + (k : Int) :=
+      Int.add_nonneg (Int.natCast_nonneg o) (Int.natCast_nonneg k)
+    have hthis := Int.toNat_of_nonneg hnn
+    have hc : ((o + k : Nat) : Int) = (o : Int) + (k : Int) := by push_cast; rfl
+    rw [← hc] at hthis
+    exact Int.ofNat.inj hthis
+  have hlt : ((o : Int) + (k : Int)).toNat ≤ blk.size := by rw [h3]; exact Nat.le_of_lt hsize
+  have hadd : m.ptrAdd (.ptr b o) (Ty.interpret .u64 (k : Int) * (((1 : Nat) : Int)))
+      = .ok (.ptr b (o + k)) := by
+    rw [hv]
+    rw [show (((1 : Nat) : Int)) = (1 : Int) from rfl]
+    rw [Int.mul_one]
+    unfold Mem.ptrAdd
+    simp only [hblk, h1, h3, if_false, if_true]
+    rw [if_pos (Nat.le_of_lt hsize)]
+  have hload : m.load .u8 b (o + k) = .ok (.int (c.toNat : Int)) :=
+    rfc_mem_load_u8_byte (m := m) (b := b) (o := o + k) (c := c) hcell
+  simp only [rfcByteAt, evalExpr, hidxty, STy.target, Ty.sizeOf]
+  simp only [hdata, hidx]
+  rw [show m.ptrAdd (.ptr b o) (Ty.interpret .u64 (k : Int) * (((1 : Nat) : Int))) =
+      .ok (.ptr b (o + k)) from hadd]
+  simp only [Chunk.ofTy?]
+  exact hload
+
+/-! ## Condition evaluation -/
+
+theorem rfc_val_compare_eq (x y : Int) :
+    Val.compare .i32 .eq (.int x) (.int y) = .ok (.int (if x = y then 1 else 0)) := by
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : x = y <;> simp [h]
+
+theorem rfc_val_compare_ne (x y : Int) :
+    Val.compare .i32 .ne (.int x) (.int y) = .ok (.int (if x = y then 0 else 1)) := by
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : x = y <;> simp [h]
+
+theorem rfc_val_compare_le_i32 (x y : Int)
+    (hx0 : 0 ≤ x) (hx : x < 2 ^ 31) (hy0 : 0 ≤ y) (hy : y < 2 ^ 31) :
+    Val.compare .i32 .le (.int x) (.int y) = .ok (.int (if x ≤ y then 1 else 0)) := by
+  simp only [Val.compare, cmpOpToVal]
+  rw [rfc_interpret_i32_of hx0 hx, rfc_interpret_i32_of hy0 hy]
+  by_cases h : x ≤ y <;> simp [h]
+
+theorem rfc_val_compare_lt_u64 (x y : Int)
+    (hx0 : 0 ≤ x) (hx : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy : y < 2 ^ 64) :
+    Val.compare .u64 .lt (.int x) (.int y) = .ok (.int (if x < y then 1 else 0)) := by
+  simp only [Val.compare, cmpOpToVal]
+  rw [rfc_interpret_u64_of hx0 hx, rfc_interpret_u64_of hy0 hy]
+  by_cases h : x < y <;> simp [h]
+
+
+theorem rfc_eval_land {E : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr E m a = .ok (.int x)) (hb : evalExpr E m b = .ok (.int y)) :
+    evalExpr E m (.land a b) = .ok (.int (if x ≠ 0 ∧ y ≠ 0 then 1 else 0)) := by
+  simp only [evalExpr, ha, hb, Val.truthy]
+  by_cases hx : x = 0 <;> by_cases hy : y = 0 <;> simp [hx, hy]
+
+theorem rfc_eval_lor {E : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr E m a = .ok (.int x)) (hb : evalExpr E m b = .ok (.int y)) :
+    evalExpr E m (.lor a b) = .ok (.int (if x ≠ 0 ∨ y ≠ 0 then 1 else 0)) := by
+  simp only [evalExpr, ha, hb, Val.truthy]
+  by_cases hx : x = 0 <;> by_cases hy : y = 0 <;> simp [hx, hy]
+
+theorem rfc_eval_not {E : Env} {m : Mem} {a : SExpr} {x : Int}
+    (ha : evalExpr E m a = .ok (.int x)) :
+    evalExpr E m (.un .not a .int) = .ok (.int (if x = 0 then 1 else 0)) := by
+  simp only [evalExpr, ha, Val.unary, Val.truthy]
+  by_cases hx : x = 0 <;> simp [hx]
+
+theorem rfc_eval_byteIs {E : Env} {m : Mem} {idx : SExpr} {c : UInt8}
+    (hbyte : evalExpr E m (rfcByteAt idx) = .ok (.int (c.toNat : Int)))
+    (d : Nat) (hd : d < 2 ^ 31) :
+    evalExpr E m (rfcByteIs idx d) =
+      .ok (.int (if c.toNat = d then 1 else 0)) := by
+  have hc0 : (0 : Int) ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hd0 : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg _
+  have hd' : (d : Int) < 2 ^ 31 := by exact_mod_cast hd
+  have hnum : evalExpr E m (.num d .int) = .ok (.int (d : Int)) := rfl
+  unfold rfcByteIs
+  rw [Fragment.frag_evalExpr_cmp (tc := .int) (op := SCmpOp.eq) (by rfl) hbyte hnum]
+  simp only [SExpr.ty, rfcByteAt, STy.target]
+  rw [rfc_cast_u8_int hc0 (by have := c.toNat_lt; omega)]
+  rw [rfc_cast_int_int hd0 hd']
+  change Val.compare .i32 .eq (.int (c.toNat : Int)) (.int (d : Int)) =
+    .ok (.int (if c.toNat = d then 1 else 0))
+  rw [rfc_val_compare_eq (c.toNat : Int) (d : Int)]
+  by_cases h : c.toNat = d
+  · have hh : (c.toNat : Int) = (d : Int) := by exact_mod_cast h
+    simp [h, hh]
+  · have hh : (c.toNat : Int) ≠ (d : Int) := by
+      intro hh; exact h (by exact_mod_cast hh)
+    simp [h, hh]
+
+theorem rfc_eval_byteNe {E : Env} {m : Mem} {idx : SExpr} {c : UInt8}
+    (hbyte : evalExpr E m (rfcByteAt idx) = .ok (.int (c.toNat : Int)))
+    (d : Nat) (hd : d < 2 ^ 31) :
+    evalExpr E m (.cmp .ne (rfcByteAt idx) (.num d .int)) =
+      .ok (.int (if c.toNat = d then 0 else 1)) := by
+  have hc0 : (0 : Int) ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hd0 : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg _
+  have hd' : (d : Int) < 2 ^ 31 := by exact_mod_cast hd
+  have hnum : evalExpr E m (.num d .int) = .ok (.int (d : Int)) := rfl
+  rw [Fragment.frag_evalExpr_cmp (tc := .int) (op := SCmpOp.ne) (by rfl) hbyte hnum]
+  simp only [SExpr.ty, rfcByteAt, STy.target]
+  rw [rfc_cast_u8_int hc0 (by have := c.toNat_lt; omega)]
+  rw [rfc_cast_int_int hd0 hd']
+  change Val.compare .i32 .ne (.int (c.toNat : Int)) (.int (d : Int)) =
+    .ok (.int (if c.toNat = d then 0 else 1))
+  rw [rfc_val_compare_ne (c.toNat : Int) (d : Int)]
+  by_cases h : c.toNat = d
+  · have hh : (c.toNat : Int) = (d : Int) := by exact_mod_cast h
+    simp [h, hh]
+  · have hh : (c.toNat : Int) ≠ (d : Int) := by
+      intro hh; exact h (by exact_mod_cast hh)
+    simp [h, hh]
+
+theorem rfc_eval_le_const {E : Env} {m : Mem} {idx : SExpr} {c : UInt8} {d : Nat}
+    (hbyte : evalExpr E m (rfcByteAt idx) = .ok (.int (c.toNat : Int)))
+    (hd : d < 256) :
+    evalExpr E m (.cmp .le (.num d .int) (rfcByteAt idx)) =
+      .ok (.int (if d ≤ c.toNat then 1 else 0)) := by
+  have hc0 : (0 : Int) ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hd0 : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg _
+  have hd' : (d : Int) < 2 ^ 31 := by omega
+  have hnum : evalExpr E m (.num d .int) = .ok (.int (d : Int)) := rfl
+  rw [Fragment.frag_evalExpr_cmp (tc := .int) (op := SCmpOp.le) (by rfl) hnum hbyte]
+  simp only [SExpr.ty, rfcByteAt, STy.target]
+  rw [rfc_cast_u8_int hc0 (by have := c.toNat_lt; omega)]
+  rw [rfc_cast_int_int hd0 hd']
+  change Val.compare .i32 .le (.int (d : Int)) (.int (c.toNat : Int)) =
+    .ok (.int (if d ≤ c.toNat then 1 else 0))
+  rw [rfc_val_compare_le_i32 (d : Int) (c.toNat : Int) hd0 hd' hc0 (by have := c.toNat_lt; omega)]
+  by_cases h : d ≤ c.toNat
+  · have hh : (d : Int) ≤ (c.toNat : Int) := by exact_mod_cast h
+    simp [h, hh]
+  · have hh : ¬ ((d : Int) ≤ (c.toNat : Int)) := by omega
+    simp [h, hh]
+
+theorem rfc_eval_le_const57 {E : Env} {m : Mem} {idx : SExpr} {c : UInt8} {d : Nat}
+    (hbyte : evalExpr E m (rfcByteAt idx) = .ok (.int (c.toNat : Int)))
+    (hd : d < 256) :
+    evalExpr E m (.cmp .le (rfcByteAt idx) (.num d .int)) =
+      .ok (.int (if c.toNat ≤ d then 1 else 0)) := by
+  have hc0 : (0 : Int) ≤ (c.toNat : Int) := Int.natCast_nonneg _
+  have hd0 : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg _
+  have hd' : (d : Int) < 2 ^ 31 := by omega
+  have hnum : evalExpr E m (.num d .int) = .ok (.int (d : Int)) := rfl
+  rw [Fragment.frag_evalExpr_cmp (tc := .int) (op := SCmpOp.le) (by rfl) hbyte hnum]
+  simp only [SExpr.ty, rfcByteAt, STy.target]
+  rw [rfc_cast_u8_int hc0 (by have := c.toNat_lt; omega)]
+  rw [rfc_cast_int_int hd0 hd']
+  change Val.compare .i32 .le (.int (c.toNat : Int)) (.int (d : Int)) =
+    .ok (.int (if c.toNat ≤ d then 1 else 0))
+  rw [rfc_val_compare_le_i32 (c.toNat : Int) (d : Int) hc0 (by have := c.toNat_lt; omega) hd0 hd']
+  by_cases h : c.toNat ≤ d
+  · have hh : (c.toNat : Int) ≤ (d : Int) := by exact_mod_cast h
+    simp [h, hh]
+  · have hh : ¬ ((c.toNat : Int) ≤ (d : Int)) := by omega
+    simp [h, hh]
+
+theorem rfc_eval_inBounds {E : Env} {m : Mem} {idx : SExpr} {k n : Nat}
+    (hidxty : idx.ty = .u64)
+    (hidx : evalExpr E m idx = .ok (.int (k : Int)))
+    (hn : E "n" = some (.int (n : Int)))
+    (hk64 : k < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalExpr E m (rfcInBounds idx) = .ok (.int (if k < n then 1 else 0)) := by
+  have hk0 : (0 : Int) ≤ (k : Int) := Int.natCast_nonneg _
+  have hn0 : (0 : Int) ≤ (n : Int) := Int.natCast_nonneg _
+  have hk' : (k : Int) < 2 ^ 64 := by exact_mod_cast hk64
+  have hn' : (n : Int) < 2 ^ 64 := by exact_mod_cast hn64
+  have hnv : evalExpr E m (.var "n" .u64) = .ok (.int (n : Int)) := rfc_eval_var hn
+  unfold rfcInBounds
+  rw [Fragment.frag_evalExpr_cmp (tc := .u64) (op := SCmpOp.lt)
+    (by rw [hidxty]; rfl) hidx hnv]
+  rw [hidxty]
+  simp only [SExpr.ty]
+  rw [rfc_cast_u64_u64 hk0 hk']
+  rw [rfc_cast_u64_u64 hn0 hn']
+  change Val.compare .u64 .lt (.int (k : Int)) (.int (n : Int)) =
+    .ok (.int (if k < n then 1 else 0))
+  rw [rfc_val_compare_lt_u64 (k : Int) (n : Int) hk0 hk' hn0 hn']
+  by_cases h : k < n
+  · have hh : (k : Int) < (n : Int) := by exact_mod_cast h
+    simp [h, hh]
+  · have hh : ¬ ((k : Int) < (n : Int)) := by omega
+    simp [h, hh]
+
+theorem rfc_ite_int_and (P Q : Prop) [Decidable P] [Decidable Q] :
+    (if (if P then (1 : Int) else 0) ≠ 0 ∧ (if Q then (1 : Int) else 0) ≠ 0
+        then (1 : Int) else 0) = (if P ∧ Q then (1 : Int) else 0) := by
+  by_cases hP : P <;> by_cases hQ : Q <;> simp [hP, hQ]
+
+theorem rfc_eval_digitAt {E : Env} {m : Mem} {idx : SExpr} {c : UInt8}
+    {k n : Nat}
+    (hidxty : idx.ty = .u64)
+    (hidx : evalExpr E m idx = .ok (.int (k : Int)))
+    (hn : E "n" = some (.int (n : Int)))
+    (hk64 : k < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (hcell : m.cell? b (o + k) = some (.byte c))
+    (hdata : E "data" = some (.ptr b o)) :
+    evalExpr E m (rfcDigitAt idx) =
+      .ok (.int (if k < n ∧ isDigitNat c.toNat then 1 else 0)) := by
+  have hb := rfc_eval_inBounds hidxty hidx hn hk64 hn64
+  have hbyte := rfc_eval_byteAt hdata hidxty hidx hk64 hcell
+  have h1 := rfc_eval_le_const hbyte (d := 48) (by decide)
+  have h2 := rfc_eval_le_const57 hbyte (d := 57) (by decide)
+  simp only [rfcDigitAt]
+  have h12 := rfc_eval_land hb h1
+  have h12' : evalExpr E m ((rfcInBounds idx).land
+      (.cmp .le (.num 48 .int) (rfcByteAt idx))) =
+      .ok (.int (if k < n ∧ 48 ≤ c.toNat then 1 else 0)) := by
+    rw [h12, rfc_ite_int_and]
+  have h123 := rfc_eval_land (a := ((rfcInBounds idx).land
+      (.cmp .le (.num 48 .int) (rfcByteAt idx)))) (b :=
+      (.cmp .le (rfcByteAt idx) (.num 57 .int)))
+      (x := if k < n ∧ 48 ≤ c.toNat then 1 else 0)
+      (y := if c.toNat ≤ 57 then 1 else 0) h12' h2
+  rw [h123, rfc_ite_int_and]
+  by_cases hkn : k < n <;> by_cases h48 : 48 ≤ c.toNat <;> by_cases h57 : c.toNat ≤ 57 <;>
+    simp [hkn, h48, h57, isDigitNat]
+
+/-! ## Branch-condition evaluations -/
+
+theorem rfc_val_compare_gt_u64 (x y : Int)
+    (hx0 : 0 ≤ x) (hx : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy : y < 2 ^ 64) :
+    Val.compare .u64 .gt (.int x) (.int y) = .ok (.int (if x > y then 1 else 0)) := by
+  simp only [Val.compare, cmpOpToVal]
+  rw [rfc_interpret_u64_of hx0 hx, rfc_interpret_u64_of hy0 hy]
+  by_cases h : x > y <;> simp [h]
+
+theorem rfc_evalCond_int {E : Env} {m : Mem} {e : SExpr} {z : Int}
+    (h : evalExpr E m e = .ok (.int z)) : evalCond E m e = .ok (z ≠ 0) := by
+  simp only [evalCond, h, Val.truthy]
+
+theorem rfc_evalCond_land_true {E : Env} {m : Mem} {a b : SExpr}
+    {Pa Pb : Prop} [Decidable Pa] [Decidable Pb]
+    (ha : evalExpr E m a = .ok (.int (if Pa then 1 else 0))) (hPa : Pa)
+    (hb : evalExpr E m b = .ok (.int (if Pb then 1 else 0))) :
+    evalCond E m (.land a b) = .ok (decide Pb) := by
+  have ht : Val.truthy (.int (if Pa then 1 else 0)) = .ok true := by
+    simp [Val.truthy, hPa]
+  rw [evalCond, Fragment.frag_evalExpr_land_true ha ht, hb]
+  simp only [Val.truthy]
+  by_cases hPb : Pb <;> simp [hPb]
+
+theorem rfc_evalCond_land_false {E : Env} {m : Mem} {a b : SExpr}
+    {Pa : Prop} [Decidable Pa] (ha : evalExpr E m a = .ok (.int (if Pa then 1 else 0)))
+    (hPa : ¬ Pa) : evalCond E m (.land a b) = .ok false := by
+  have ht : Val.truthy (.int (if Pa then 1 else 0)) = .ok false := by
+    simp [Val.truthy, hPa]
+  rw [evalCond, Fragment.frag_evalExpr_land_false ha ht]
+  rfl
+
+theorem rfc_evalCond_not {E : Env} {m : Mem} {a : SExpr} {P : Prop}
+    [Decidable P] (ha : evalExpr E m a = .ok (.int (if P then 1 else 0))) :
+    evalCond E m (.un .not a .int) = .ok (decide (¬ P)) := by
+  simp only [evalCond, evalExpr, ha, Val.unary, Val.truthy]
+  by_cases hP : P <;> simp [hP]
+
+theorem rfc_evalByteIs_bs {bs : List UInt8} {b o n : Nat} {m : Mem} {E : Env}
+    {idx : SExpr} {k : Nat} {d : Nat}
+    (hdata : E "data" = some (.ptr b o)) (hidxty : idx.ty = .u64)
+    (hidx : evalExpr E m idx = .ok (.int (k : Int))) (hk64 : k < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hkn : k < n) (hlen : bs.length = n)
+    (hd : d < 256) :
+    evalExpr E m (rfcByteIs idx d) =
+      .ok (.int (if bs.get? k = some (UInt8.ofNat d) then 1 else 0)) := by
+  have hcell : m.cell? b (o + k) = some (.byte (bs.get ⟨k, by omega⟩)) :=
+    hbytes k (by omega)
+  have hbyte := rfc_eval_byteAt hdata hidxty hidx hk64 hcell
+  rw [rfc_eval_byteIs hbyte d (by omega)]
+  have hget : bs.get? k = some (bs.get ⟨k, by omega⟩) :=
+    List.getElem?_eq_getElem (by omega)
+  rw [hget]
+  by_cases h : (bs.get ⟨k, by omega⟩).toNat = d
+  · have hU : (bs.get ⟨k, by omega⟩) = UInt8.ofNat d := by
+      rw [← UInt8.toNat_inj]
+      exact h.trans (UInt8.toNat_ofNat_of_lt hd).symm
+    simp only [Option.some.injEq]
+    rw [if_pos h, if_pos hU]
+  · have hU : ¬ (bs.get ⟨k, by omega⟩) = UInt8.ofNat d := by
+      intro hh; apply h; rw [hh]; exact UInt8.toNat_ofNat_of_lt hd
+    simp only [Option.some.injEq]
+    rw [if_neg h, if_neg hU]
+
+theorem rfc_evalCond_minus {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m rfcMinusCond =
+      .ok (decide (s < n ∧ bs.get? s = some 0x2D)) := by
+  have hs64 : s < 2 ^ 64 := by omega
+  unfold rfcMinusCond
+  by_cases hsn : s < n
+  · have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "s" .u64) (k := s) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_s b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) hs64 hn64
+    have hbi := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+      (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "s" .u64)
+      (k := s) (d := 45) (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_s b o i n s d e)) hs64 hbytes hsn hlen (by decide)
+    rw [rfc_evalCond_land_true hb hsn hbi]
+    have h45 : UInt8.ofNat 45 = (0x2D : UInt8) := by decide
+    rw [h45]
+    simp [hsn]
+  · have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "s" .u64) (k := s) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_s b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) hs64 hn64
+    rw [rfc_evalCond_land_false hb hsn]
+    simp [hsn]
+
+theorem rfc_evalCond_digit_s {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m (rfcNotDigitAt (.var "s" .u64)) =
+      .ok (decide (¬ (s < n ∧ isDigitNat (byteOf m b o s)))) := by
+  have hs64 : s < 2 ^ 64 := by omega
+  unfold rfcNotDigitAt
+  by_cases hsn : s < n
+  · have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "s" .u64) (k := s) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_s b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) hs64 hn64
+    have hcell : m.cell? b (o + s) = some (.byte (bs.get ⟨s, by omega⟩)) :=
+      hbytes s (by omega)
+    have hbyte := rfc_eval_byteAt (E := rfcEnvAt b o i n s d e)
+      (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_s b o i n s d e)) hs64 hcell
+    have h1 := rfc_eval_le_const hbyte (d := 48) (by decide)
+    have h2 := rfc_eval_le_const57 hbyte (d := 57) (by decide)
+    have hbo : byteOf m b o s = (bs.get ⟨s, by omega⟩).toNat := by
+      simp [byteOf, hcell]
+    have h12 := rfc_eval_land hb h1
+    have h12' : evalExpr (rfcEnvAt b o i n s d e) m
+        ((rfcInBounds (.var "s" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "s" .u64)))) =
+        .ok (.int (if s < n ∧ 48 ≤ (bs.get ⟨s, by omega⟩).toNat then 1 else 0)) := by
+      rw [h12, rfc_ite_int_and]
+    have h123 := rfc_eval_land (a := ((rfcInBounds (.var "s" .u64)).land
+        (.cmp .le (.num 48 .int) (rfcByteAt (.var "s" .u64)))))
+        (b := (.cmp .le (rfcByteAt (.var "s" .u64)) (.num 57 .int)))
+        (x := if s < n ∧ 48 ≤ (bs.get ⟨s, by omega⟩).toNat then 1 else 0)
+        (y := if (bs.get ⟨s, by omega⟩).toNat ≤ 57 then 1 else 0) h12' h2
+    have hpos3 : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "s" .u64)) =
+        .ok (.int (if (s < n ∧ 48 ≤ (bs.get ⟨s, by omega⟩).toNat) ∧
+          (bs.get ⟨s, by omega⟩).toNat ≤ 57 then 1 else 0)) := by
+      rw [show rfcDigitAt (.var "s" .u64) =
+        ((rfcInBounds (.var "s" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "s" .u64)))).land
+          (.cmp .le (rfcByteAt (.var "s" .u64)) (.num 57 .int)) from rfl]
+      rw [h123, rfc_ite_int_and]
+    have hpos : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "s" .u64)) =
+        .ok (.int (if s < n ∧ isDigitNat (byteOf m b o s) then 1 else 0)) := by
+      have hiff : ((s < n ∧ 48 ≤ (bs.get ⟨s, by omega⟩).toNat) ∧
+          (bs.get ⟨s, by omega⟩).toNat ≤ 57) ↔
+          (s < n ∧ isDigitNat (byteOf m b o s)) := by
+        constructor
+        · rintro ⟨⟨h1, h2⟩, h3⟩
+          exact ⟨h1, by rw [hbo]; exact ⟨h2, h3⟩⟩
+        · rintro ⟨h1, h2⟩
+          rw [hbo] at h2
+          exact ⟨⟨h1, h2.1⟩, h2.2⟩
+      rw [hpos3]
+      by_cases hL : (s < n ∧ 48 ≤ (bs.get ⟨s, by omega⟩).toNat) ∧
+          (bs.get ⟨s, by omega⟩).toNat ≤ 57
+      · have hR : s < n ∧ isDigitNat (byteOf m b o s) := hiff.mp hL
+        rw [if_pos hL, if_pos hR]
+      · have hR : ¬ (s < n ∧ isDigitNat (byteOf m b o s)) := fun h => hL (hiff.mpr h)
+        rw [if_neg hL, if_neg hR]
+    rw [rfc_evalCond_not (P := s < n ∧ isDigitNat (byteOf m b o s)) hpos]
+  · have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "s" .u64) (k := s) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_s b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) hs64 hn64
+    have h1 : evalExpr (rfcEnvAt b o i n s d e) m
+        ((rfcInBounds (.var "s" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "s" .u64)))) = .ok (.int 0) := by
+      have ht : Val.truthy (.int (if s < n then 1 else 0)) = .ok false := by
+        simp [Val.truthy, hsn]
+      rw [Fragment.frag_evalExpr_land_false hb ht]
+    have hfalse : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "s" .u64)) = .ok (.int 0) := by
+      rw [show rfcDigitAt (.var "s" .u64) =
+        ((rfcInBounds (.var "s" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "s" .u64)))).land
+          (.cmp .le (rfcByteAt (.var "s" .u64)) (.num 57 .int)) from rfl]
+      have ht : Val.truthy (.int (0 : Int)) = .ok false := rfl
+      rw [Fragment.frag_evalExpr_land_false h1 ht]
+    have hpos : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "s" .u64)) =
+        .ok (.int (if s < n ∧ isDigitNat (byteOf m b o s) then 1 else 0)) := by
+      rw [hfalse]
+      simp [hsn]
+    rw [rfc_evalCond_not (P := s < n ∧ isDigitNat (byteOf m b o s)) hpos]
+
+/-! ## Remaining branch conditions -/
+
+theorem rfc_val_compare_eq_u64 (x y : Int) :
+    Val.compare .u64 .eq (.int x) (.int y) = .ok (.int (if x = y then 1 else 0)) := by
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : x = y <;> simp [h]
+
+theorem rfc_ite_int_and_neg (P Q : Prop) [Decidable P] [Decidable Q] :
+    (if (if P then (1 : Int) else 0) ≠ 0 ∧ (if Q then (0 : Int) else 1) ≠ 0
+        then (1 : Int) else 0) = (if P ∧ ¬ Q then (1 : Int) else 0) := by
+  by_cases hP : P <;> by_cases hQ : Q <;> simp [hP, hQ]
+
+theorem rfc_boundary_iff (c : UInt8) :
+    (∀ d ∈ ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat), c.toNat ≠ d) ↔
+      isScalarByte c = true := by
+  rw [rfc_isScalarByte_true_nat]
+  constructor
+  · intro h
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro hc; exact h 34 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 44 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 58 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 91 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 93 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 123 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 125 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 32 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 9 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 10 (by decide) (by rw [hc]; decide)
+    · intro hc; exact h 13 (by decide) (by rw [hc]; decide)
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ d hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · intro hc; exact h1 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h2 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h3 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h4 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h5 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h6 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h7 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h8 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h9 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h10 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+    · intro hc; exact h11 (UInt8.toNat_inj.mp (by exact_mod_cast hc))
+
+theorem rfc_eval_neChain (l : List Nat) {E : Env} {m : Mem} {idx : SExpr}
+    {c : UInt8} {acc : SExpr} {P : Prop} [Decidable P]
+    (hacc : evalExpr E m acc = .ok (.int (if P then 1 else 0)))
+    (hne : ∀ d ∈ l, evalExpr E m (.cmp .ne (rfcByteAt idx) (.num d .int)) =
+      .ok (.int (if c.toNat = d then 0 else 1))) :
+    evalExpr E m (l.foldl (fun acc d =>
+        acc.land (.cmp .ne (rfcByteAt idx) (.num d .int))) acc) =
+      .ok (.int (if P ∧ ∀ d ∈ l, c.toNat ≠ d then 1 else 0)) := by
+  induction l generalizing acc P with
+  | nil =>
+      simp only [List.foldl]
+      by_cases hP : P
+      · have hT : (∀ d ∈ ([] : List Nat), c.toNat ≠ d) := by simp
+        rw [hacc, if_pos hP, if_pos (show P ∧ (∀ d ∈ ([] : List Nat), c.toNat ≠ d) from ⟨hP, hT⟩)]
+      · rw [hacc, if_neg hP, if_neg (show ¬ (P ∧ (∀ d ∈ ([] : List Nat), c.toNat ≠ d)) from fun h => hP h.1)]
+  | cons a as ih =>
+      have hne_a := hne a (by simp)
+      have hland := rfc_eval_land hacc hne_a
+      have hland' : evalExpr E m (acc.land (.cmp .ne (rfcByteAt idx) (.num a .int))) =
+          .ok (.int (if P ∧ c.toNat ≠ a then 1 else 0)) := by
+        rw [hland]
+        by_cases h1 : P <;> by_cases h2 : c.toNat = a <;> simp [h1, h2]
+      have hne' : ∀ d ∈ as, evalExpr E m (.cmp .ne (rfcByteAt idx) (.num d .int)) =
+          .ok (.int (if c.toNat = d then 0 else 1)) := by
+        intro d hd; exact hne d (List.mem_cons_of_mem a hd)
+      have hih := ih (acc := acc.land (.cmp .ne (rfcByteAt idx) (.num a .int)))
+        (P := P ∧ c.toNat ≠ a) hland' hne'
+      change evalExpr E m (List.foldl (fun acc d =>
+        acc.land (.cmp .ne (rfcByteAt idx) (.num d .int)))
+        (acc.land (.cmp .ne (rfcByteAt idx) (.num a .int))) as) =
+        .ok (.int (if P ∧ ∀ d ∈ a :: as, c.toNat ≠ d then 1 else 0))
+      rw [hih]
+      by_cases hP : P <;> by_cases ha : c.toNat = a <;> simp [hP, ha, List.mem_cons]
+
+theorem rfc_evalCond_dzero {b o i n s d e : Nat} {m : Mem}
+    (hd64 : d < 2 ^ 64) :
+    evalCond (rfcEnvAt b o i n s d e) m
+        (.cmp .eq (.var "d" .u64) (.num 0 .int)) = .ok (decide (d = 0)) := by
+  have hd0 : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg _
+  have hdv : evalExpr (rfcEnvAt b o i n s d e) m (.var "d" .u64) = .ok (.int (d : Int)) :=
+    rfc_eval_var (rfcEnvAt_d b o i n s d e)
+  have hn0 : evalExpr (rfcEnvAt b o i n s d e) m (.num 0 .int) = .ok (.int 0) := rfl
+  have hcmp := Fragment.frag_evalExpr_cmp (tc := .u64) (op := SCmpOp.eq)
+    (by rfl) hdv hn0
+  have heval : evalExpr (rfcEnvAt b o i n s d e) m
+      (.cmp .eq (.var "d" .u64) (.num 0 .int)) =
+      .ok (.int (if (d : Int) = 0 then 1 else 0)) := by
+    rw [hcmp]
+    simp only [SExpr.ty, STy.target]
+    rw [rfc_cast_u64_u64 hd0 (by exact_mod_cast hd64)]
+    rw [rfc_cast_int_u64 (by decide) (by decide)]
+    change Val.compare .u64 .eq (.int (d : Int)) (.int 0) =
+      .ok (.int (if (d : Int) = 0 then 1 else 0))
+    rw [rfc_val_compare_eq_u64 (d : Int) 0]
+  rw [rfc_evalCond_int heval]
+  by_cases h : d = 0
+  · have hh : (d : Int) = (0 : Int) := by exact_mod_cast h
+    simp [h, hh]
+  · have hh : (d : Int) ≠ (0 : Int) := by
+      intro hh; exact h (by exact_mod_cast hh)
+    simp [h, hh]
+
+/-! ## The remaining conditions -/
+
+theorem rfc_ite_int_or (P Q : Prop) [Decidable P] [Decidable Q] :
+    (if (if P then (1 : Int) else 0) ≠ 0 ∨ (if Q then (1 : Int) else 0) ≠ 0
+        then (1 : Int) else 0) = (if P ∨ Q then (1 : Int) else 0) := by
+  by_cases hP : P <;> by_cases hQ : Q <;> simp [hP, hQ]
+
+theorem rfc_evalCond_lead {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hsn : s < n)
+    (hs1 : s + 1 < 2 ^ 64) (hd64 : d < 2 ^ 64) :
+    evalCond (rfcEnvAt b o i n s d e) m
+        ((rfcByteIs (.var "s" .u64) 48).land
+          (.cmp .gt (.var "d" .u64)
+            (.arith .add (.var "s" .u64) (.num 1 .int) .u64))) =
+      .ok (decide (bs.get? s = some 0x30 ∧ s + 1 < d)) := by
+  have hs64 : s < 2 ^ 64 := by omega
+  have hbi := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+    (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "s" .u64)
+    (k := s) (d := 48) (rfcEnvAt_data b o i n s d e) rfl
+    (rfc_eval_var (rfcEnvAt_s b o i n s d e)) hs64 hbytes hsn hlen (by decide)
+  have hd0 : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg _
+  have hd' : (d : Int) < 2 ^ 64 := by exact_mod_cast hd64
+  have hinc : evalExpr (rfcEnvAt b o i n s d e) m
+      (.arith .add (.var "s" .u64) (.num 1 .int) .u64) =
+      .ok (.int ((s + 1 : Nat) : Int)) :=
+    rfc_eval_arith_add1 (rfcEnvAt_s b o i n s d e) hs1
+  have hs10 : (0 : Int) ≤ ((s + 1 : Nat) : Int) := Int.natCast_nonneg _
+  have hs1' : ((s + 1 : Nat) : Int) < 2 ^ 64 := by exact_mod_cast hs1
+  have hdv : evalExpr (rfcEnvAt b o i n s d e) m (.var "d" .u64) = .ok (.int (d : Int)) :=
+    rfc_eval_var (rfcEnvAt_d b o i n s d e)
+  have hgt := Fragment.frag_evalExpr_cmp (tc := .u64) (op := SCmpOp.gt)
+    (by rfl) hdv hinc
+  have hgtv : evalExpr (rfcEnvAt b o i n s d e) m
+      (.cmp .gt (.var "d" .u64) (.arith .add (.var "s" .u64) (.num 1 .int) .u64)) =
+      .ok (.int (if (d : Int) > ((s + 1 : Nat) : Int) then 1 else 0)) := by
+    rw [hgt]
+    simp only [SExpr.ty, STy.target]
+    rw [rfc_cast_u64_u64 hd0 hd']
+    rw [rfc_cast_u64_u64 hs10 hs1']
+    change Val.compare .u64 .gt (.int (d : Int)) (.int ((s + 1 : Nat) : Int)) =
+      .ok (.int (if (d : Int) > ((s + 1 : Nat) : Int) then 1 else 0))
+    rw [rfc_val_compare_gt_u64 (d : Int) ((s + 1 : Nat) : Int) hd0 hd' hs10 hs1']
+  by_cases hP : bs.get? s = some 0x30
+  · rw [rfc_evalCond_land_true hbi hP hgtv]
+    have hh : (d : Int) > ((s + 1 : Nat) : Int) ↔ s + 1 < d := by
+      constructor <;> intro h <;> omega
+    have hdec : decide ((d : Int) > ((s + 1 : Nat) : Int)) = decide (s + 1 < d) := by
+      by_cases h : (d : Int) > ((s + 1 : Nat) : Int)
+      · have h2 : s + 1 < d := hh.mp h
+        have h2i : (s : Int) + 1 < (d : Int) := by exact_mod_cast h2
+        simp [h, h2, h2i]
+      · have h2 : ¬ s + 1 < d := fun hh2 => h (hh.mpr hh2)
+        have h2le : (d : Int) ≤ (s : Int) + 1 := by
+          have : ¬ ((d : Int) > ((s + 1 : Nat) : Int)) := h
+          push_cast at this
+          omega
+        simp [h, h2, h2le]
+    rw [hdec]
+    by_cases hq : s + 1 < d <;> simp [hP, hq]
+  · rw [rfc_evalCond_land_false hbi hP]
+    simp [hP]
+
+theorem rfc_evalCond_frac {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m rfcFracCond =
+      .ok (decide (e < n ∧ bs.get? e = some 0x2E)) := by
+  have he64 : e < 2 ^ 64 := by omega
+  unfold rfcFracCond
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) he64 hn64
+  by_cases hen : e < n
+  · have hbi := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+      (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "e" .u64)
+      (k := e) (d := 46) (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hbytes hen hlen (by decide)
+    rw [rfc_evalCond_land_true hb hen hbi]
+    have h46 : UInt8.ofNat 46 = (0x2E : UInt8) := by decide
+    rw [h46]
+    simp [hen]
+  · rw [rfc_evalCond_land_false hb hen]
+    simp [hen]
+
+theorem rfc_evalCond_exp {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m rfcExpCond =
+      .ok (decide (e < n ∧ (bs.get? e = some 0x65 ∨ bs.get? e = some 0x45))) := by
+  have he64 : e < 2 ^ 64 := by omega
+  unfold rfcExpCond
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) he64 hn64
+  by_cases hen : e < n
+  · have h1 := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+      (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "e" .u64)
+      (k := e) (d := 101) (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hbytes hen hlen (by decide)
+    have h2 := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+      (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "e" .u64)
+      (k := e) (d := 69) (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hbytes hen hlen (by decide)
+    have hlor := rfc_eval_lor h1 h2
+    have hlor' : evalExpr (rfcEnvAt b o i n s d e) m
+        ((rfcByteIs (.var "e" .u64) 101).lor (rfcByteIs (.var "e" .u64) 69)) =
+        .ok (.int (if bs.get? e = some (UInt8.ofNat 101) ∨
+          bs.get? e = some (UInt8.ofNat 69) then 1 else 0)) := by
+      rw [hlor]
+      by_cases hq1 : bs.get? e = some (UInt8.ofNat 101) <;>
+        by_cases hq2 : bs.get? e = some (UInt8.ofNat 69) <;> simp [hq1, hq2]
+    rw [rfc_evalCond_land_true hb hen hlor']
+    have h101 : UInt8.ofNat 101 = (0x65 : UInt8) := by decide
+    have h69 : UInt8.ofNat 69 = (0x45 : UInt8) := by decide
+    rw [h101, h69]
+    simp [hen]
+  · rw [rfc_evalCond_land_false hb hen]
+    simp [hen]
+
+/-! ## Sign, digit-at-e and boundary -/
+
+theorem rfc_evalCond_sign {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m rfcSignCond =
+      .ok (decide (e < n ∧ (bs.get? e = some 0x2B ∨ bs.get? e = some 0x2D))) := by
+  have he64 : e < 2 ^ 64 := by omega
+  unfold rfcSignCond
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) he64 hn64
+  by_cases hen : e < n
+  · have h1 := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+      (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "e" .u64)
+      (k := e) (d := 43) (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hbytes hen hlen (by decide)
+    have h2 := rfc_evalByteIs_bs (bs := bs) (b := b) (o := o) (n := n)
+      (m := m) (E := rfcEnvAt b o i n s d e) (idx := .var "e" .u64)
+      (k := e) (d := 45) (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hbytes hen hlen (by decide)
+    have hlor := rfc_eval_lor h1 h2
+    have hlor' : evalExpr (rfcEnvAt b o i n s d e) m
+        ((rfcByteIs (.var "e" .u64) 43).lor (rfcByteIs (.var "e" .u64) 45)) =
+        .ok (.int (if bs.get? e = some (UInt8.ofNat 43) ∨
+          bs.get? e = some (UInt8.ofNat 45) then 1 else 0)) := by
+      rw [hlor]
+      by_cases hq1 : bs.get? e = some (UInt8.ofNat 43) <;>
+        by_cases hq2 : bs.get? e = some (UInt8.ofNat 45) <;> simp [hq1, hq2]
+    rw [rfc_evalCond_land_true hb hen hlor']
+    have h43 : UInt8.ofNat 43 = (0x2B : UInt8) := by decide
+    have h45 : UInt8.ofNat 45 = (0x2D : UInt8) := by decide
+    rw [h43, h45]
+    simp [hen]
+  · rw [rfc_evalCond_land_false hb hen]
+    simp [hen]
+
+theorem rfc_evalCond_digit_e {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m (rfcNotDigitAt (.var "e" .u64)) =
+      .ok (decide (¬ (e < n ∧ isDigitNat (byteOf m b o e)))) := by
+  have he64 : e < 2 ^ 64 := by omega
+  unfold rfcNotDigitAt
+  by_cases hen : e < n
+  · have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) he64 hn64
+    have hcell : m.cell? b (o + e) = some (.byte (bs.get ⟨e, by omega⟩)) :=
+      hbytes e (by omega)
+    have hbyte := rfc_eval_byteAt (E := rfcEnvAt b o i n s d e)
+      (rfcEnvAt_data b o i n s d e) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hcell
+    have h1 := rfc_eval_le_const hbyte (d := 48) (by decide)
+    have h2 := rfc_eval_le_const57 hbyte (d := 57) (by decide)
+    have hbo : byteOf m b o e = (bs.get ⟨e, by omega⟩).toNat := by
+      simp [byteOf, hcell]
+    have h12 := rfc_eval_land hb h1
+    have h12' : evalExpr (rfcEnvAt b o i n s d e) m
+        ((rfcInBounds (.var "e" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "e" .u64)))) =
+        .ok (.int (if e < n ∧ 48 ≤ (bs.get ⟨e, by omega⟩).toNat then 1 else 0)) := by
+      rw [h12, rfc_ite_int_and]
+    have h123 := rfc_eval_land (a := ((rfcInBounds (.var "e" .u64)).land
+        (.cmp .le (.num 48 .int) (rfcByteAt (.var "e" .u64)))))
+        (b := (.cmp .le (rfcByteAt (.var "e" .u64)) (.num 57 .int)))
+        (x := if e < n ∧ 48 ≤ (bs.get ⟨e, by omega⟩).toNat then 1 else 0)
+        (y := if (bs.get ⟨e, by omega⟩).toNat ≤ 57 then 1 else 0) h12' h2
+    have hpos3 : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "e" .u64)) =
+        .ok (.int (if (e < n ∧ 48 ≤ (bs.get ⟨e, by omega⟩).toNat) ∧
+          (bs.get ⟨e, by omega⟩).toNat ≤ 57 then 1 else 0)) := by
+      rw [show rfcDigitAt (.var "e" .u64) =
+        ((rfcInBounds (.var "e" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "e" .u64)))).land
+          (.cmp .le (rfcByteAt (.var "e" .u64)) (.num 57 .int)) from rfl]
+      rw [h123, rfc_ite_int_and]
+    have hpos : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "e" .u64)) =
+        .ok (.int (if e < n ∧ isDigitNat (byteOf m b o e) then 1 else 0)) := by
+      have hiff : ((e < n ∧ 48 ≤ (bs.get ⟨e, by omega⟩).toNat) ∧
+          (bs.get ⟨e, by omega⟩).toNat ≤ 57) ↔
+          (e < n ∧ isDigitNat (byteOf m b o e)) := by
+        constructor
+        · rintro ⟨⟨h1, h2⟩, h3⟩
+          exact ⟨h1, by rw [hbo]; exact ⟨h2, h3⟩⟩
+        · rintro ⟨h1, h2⟩
+          rw [hbo] at h2
+          exact ⟨⟨h1, h2.1⟩, h2.2⟩
+      rw [hpos3]
+      by_cases hL : (e < n ∧ 48 ≤ (bs.get ⟨e, by omega⟩).toNat) ∧
+          (bs.get ⟨e, by omega⟩).toNat ≤ 57
+      · have hR : e < n ∧ isDigitNat (byteOf m b o e) := hiff.mp hL
+        rw [if_pos hL, if_pos hR]
+      · have hR : ¬ (e < n ∧ isDigitNat (byteOf m b o e)) := fun h => hL (hiff.mpr h)
+        rw [if_neg hL, if_neg hR]
+    rw [rfc_evalCond_not (P := e < n ∧ isDigitNat (byteOf m b o e)) hpos]
+  · have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+      (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+      (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+      (rfcEnvAt_n b o i n s d e) he64 hn64
+    have h1 : evalExpr (rfcEnvAt b o i n s d e) m
+        ((rfcInBounds (.var "e" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "e" .u64)))) = .ok (.int 0) := by
+      have ht : Val.truthy (.int (if e < n then 1 else 0)) = .ok false := by
+        simp [Val.truthy, hen]
+      rw [Fragment.frag_evalExpr_land_false hb ht]
+    have hfalse : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "e" .u64)) = .ok (.int 0) := by
+      rw [show rfcDigitAt (.var "e" .u64) =
+        ((rfcInBounds (.var "e" .u64)).land
+          (.cmp .le (.num 48 .int) (rfcByteAt (.var "e" .u64)))).land
+          (.cmp .le (rfcByteAt (.var "e" .u64)) (.num 57 .int)) from rfl]
+      have ht : Val.truthy (.int (0 : Int)) = .ok false := rfl
+      rw [Fragment.frag_evalExpr_land_false h1 ht]
+    have hpos : evalExpr (rfcEnvAt b o i n s d e) m
+        (rfcDigitAt (.var "e" .u64)) =
+        .ok (.int (if e < n ∧ isDigitNat (byteOf m b o e) then 1 else 0)) := by
+      rw [hfalse]
+      simp [hen]
+    rw [rfc_evalCond_not (P := e < n ∧ isDigitNat (byteOf m b o e)) hpos]
+
+theorem rfc_evalBoundary {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {cc : UInt8}
+    (hb : evalExpr (rfcEnvAt b o i n s d e) m
+      (rfcInBounds (.var "e" .u64)) = .ok (.int (if e < n then 1 else 0)))
+    (hbyte : evalExpr (rfcEnvAt b o i n s d e) m
+      (rfcByteAt (.var "e" .u64)) = .ok (.int (cc.toNat : Int))) :
+    evalExpr (rfcEnvAt b o i n s d e) m (rfcBoundaryAt (.var "e" .u64)) =
+      .ok (.int (if e < n ∧ isScalarByte cc = true then 1 else 0)) := by
+  unfold rfcBoundaryAt
+  have hne : ∀ d ∈ ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat),
+      evalExpr (rfcEnvAt b o i n s d e) m
+        (.cmp .ne (rfcByteAt (.var "e" .u64)) (.num d .int)) =
+        .ok (.int (if cc.toNat = d then 0 else 1)) := by
+    intro d hd
+    have hdlt : d < 2 ^ 31 := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    exact rfc_eval_byteNe hbyte d hdlt
+  have hchain := rfc_eval_neChain (l := ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat))
+    (idx := .var "e" .u64) (c := cc) (P := e < n) hb hne
+  rw [hchain]
+  by_cases hc : isScalarByte cc = true
+  · have hT : (∀ d ∈ ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat),
+        cc.toNat ≠ d) := (rfc_boundary_iff cc).mpr hc
+    by_cases hen : e < n
+    · rw [if_pos (show e < n ∧ (∀ d ∈ ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat),
+          cc.toNat ≠ d) from ⟨hen, hT⟩),
+          if_pos (show e < n ∧ isScalarByte cc = true from ⟨hen, hc⟩)]
+    · rw [if_neg (fun h => hen h.1), if_neg (fun h => hen h.1)]
+  · have hc' : isScalarByte cc = false := by
+      cases h : isScalarByte cc <;> simp_all
+    have hT : ¬ (∀ d ∈ ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat),
+        cc.toNat ≠ d) := by
+      intro h; exact hc ((rfc_boundary_iff cc).mp h)
+    rw [if_neg (fun hh => hT hh.2),
+      if_neg (fun hh : e < n ∧ isScalarByte cc = true => hc hh.2)]
+
+/-! ## Source steps and packaged intermediate runs -/
+
+inductive rfc_Steps : SState → SState → Prop where
+  | refl (s : SState) : rfc_Steps s s
+  | step {s t u : SState} (h : SStep s (.step t)) (h' : rfc_Steps t u) : rfc_Steps s u
+
+namespace rfc_Steps
+
+theorem sound {s t : SState} (h : rfc_Steps s t) : ∃ n, SRunN s n (.step t) := by
+  induction h with
+  | refl s => exact ⟨0, SRunN.zero s⟩
+  | step h hs ih => obtain ⟨n, hn⟩ := ih; exact ⟨n + 1, SRunN.step h hn⟩
+
+theorem trans {s t u : SState} (h : rfc_Steps s t) (h' : rfc_Steps t u) : rfc_Steps s u := by
+  induction h with
+  | refl s => exact h'
+  | step h hs ih => exact .step h (ih h')
+
+end rfc_Steps
+
+theorem rfc_Steps_one {s t : SState} (h : SStep s (.step t)) : rfc_Steps s t :=
+  .step h (.refl t)
+
+/-- A packaged run of a body statement to a return site with a continuation
+that passes to `k`. -/
+def rfc_Ends (p : Program) (retTy : STy) (env : Env) (m : Mem) (k0 k : SCont)
+    (stmt : SStmt) (v : Val) (m' : Mem) : Prop :=
+  ∃ (n : Nat) (e : SExpr) (env' : Env) (kw : SCont),
+    SRunN ⟨env, m, p, retTy, stmt, k⟩ n
+      (.step ⟨env', m', p, retTy, .ret (some e), kw⟩) ∧
+    RetPass kw k0 ∧ evalExpr env' m' e = .ok v ∧ castVal e.ty retTy v = .ok v
+
+theorem rfc_Ends_steps {p : Program} {retTy : STy} {env : Env} {m : Mem}
+    {k0 k : SCont} {stmt : SStmt} {env2 : Env} {m2 : Mem} {k2 : SCont} {stmt2 : SStmt}
+    {v : Val} {m' : Mem}
+    (h : rfc_Steps ⟨env, m, p, retTy, stmt, k⟩ ⟨env2, m2, p, retTy, stmt2, k2⟩)
+    (hE : rfc_Ends p retTy env2 m2 k0 k2 stmt2 v m') :
+    rfc_Ends p retTy env m k0 k stmt v m' := by
+  obtain ⟨n, ht⟩ := h.sound
+  obtain ⟨n', e, env', kw, hrun, hpass, he, hcast⟩ := hE
+  exact ⟨n + n', e, env', kw, sRunN_append ht hrun, hpass, he, hcast⟩
+
+theorem rfc_Step_seq {env : Env} {m : Mem} {p : Program} {retTy : STy}
+    {a b : SStmt} {k : SCont} :
+    SStep ⟨env, m, p, retTy, .seq a b, k⟩ (.step ⟨env, m, p, retTy, a, .seq b k⟩) :=
+  SStep.seqStep
+
+theorem rfc_Step_skip {env : Env} {m : Mem} {p : Program} {retTy : STy}
+    {b : SStmt} {k : SCont} :
+    SStep ⟨env, m, p, retTy, .skip, .seq b k⟩ (.step ⟨env, m, p, retTy, b, k⟩) :=
+  SStep.skipStep SResume.seq
+
+theorem rfc_Step_iteT {env : Env} {m : Mem} {p : Program} {retTy : STy}
+    {c : SExpr} {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok true) :
+    SStep ⟨env, m, p, retTy, .ite c t e, k⟩ (.step ⟨env, m, p, retTy, t, k⟩) :=
+  SStep.iteTrue h
+
+theorem rfc_Step_iteF {env : Env} {m : Mem} {p : Program} {retTy : STy}
+    {c : SExpr} {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok false) :
+    SStep ⟨env, m, p, retTy, .ite c t e, k⟩ (.step ⟨env, m, p, retTy, e, k⟩) :=
+  SStep.iteFalse h
+
+theorem rfc_Step_assign {env : Env} {m : Mem} {p : Program} {retTy : STy}
+    {x : VarName} {t : STy} {e : SExpr} {v v' : Val} {b : SStmt} {k : SCont}
+    (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .ok v') :
+    SStep ⟨env, m, p, retTy, .assign (.var x t) e, .seq b k⟩
+      (.step ⟨Env.update env x v', m, p, retTy, b, k⟩) :=
+  SStep.assignLocal he hc SResume.seq
+
+theorem rfc_Ends_ret0_u64 {env : Env} {m : Mem} {k0 kw : SCont}
+    (hpass : RetPass kw k0) :
+    rfc_Ends shippedProgram .u64 env m k0 kw (.ret (some (.num 0 .int))) (.int 0) m :=
+  ⟨0, .num 0 .int, env, kw,
+    SRunN.zero ⟨env, m, shippedProgram, .u64, .ret (some (.num 0 .int)), kw⟩,
+    hpass, rfl, rfl⟩
+
+/-! ## Body decomposition, call site, and segment runs -/
+
+def rfcRetE : SStmt := .ret (some (.var "e" .u64))
+
+def rfcB11 : SStmt := rfcRetE
+def rfcB10 : SStmt := .seq rfcGuard rfcB11
+def rfcB9 : SStmt := .seq rfcExpBranch rfcB10
+def rfcB8 : SStmt := .seq rfcFracBranch rfcB9
+def rfcB7 : SStmt := .seq rfcAssignED rfcB8
+def rfcB6 : SStmt := .seq rfcLeadIf rfcB7
+def rfcB5 : SStmt := .seq rfcDZeroIf rfcB6
+def rfcB4 : SStmt := .seq (rfcScanAt (.var "s" .u64)) rfcB5
+def rfcB3 : SStmt := .seq rfcDigitIf rfcB4
+def rfcB2 : SStmt := .seq rfcMinusIf rfcB3
+def rfcB1 : SStmt := .seq (.decl "e" .u64 (.num 0 .int)) rfcB2
+def rfcB0 : SStmt := .seq (.decl "d" .u64 (.num 0 .int)) rfcB1
+def rfcStart : SStmt := .seq (.decl "s" .u64 (.var "i" .u64)) rfcB0
+
+theorem rfcBody_start : rfcBody = rfcStart := rfl
+
+theorem rfc_init_steps {b o i n : Nat} {m : Mem} {k : SCont} (hi64 : i < 2 ^ 64) :
+    rfc_Steps ⟨rfcInitEnv b o i n, m, shippedProgram, .u64, rfcStart, k⟩
+      ⟨rfcEnvAt b o i n i 0 0, m, shippedProgram, .u64, rfcB2, k⟩ := by
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+  refine rfc_Steps.trans (rfc_Steps_one (SStep.declOk (v := .int (i : Int))
+    (v' := .int (i : Int)) (rfc_eval_var (rfcInitEnv_i b o i n))
+    (rfc_cast_u64_u64 (Int.natCast_nonneg i) (by exact_mod_cast hi64)) SResume.seq)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+  refine rfc_Steps.trans (rfc_Steps_one (SStep.declOk (v := .int 0) (v' := .int 0)
+    rfl (rfc_cast_int_u64 (by decide) (by decide)) SResume.seq)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+  refine rfc_Steps.trans (rfc_Steps_one (SStep.declOk (v := .int 0) (v' := .int 0)
+    rfl (rfc_cast_int_u64 (by decide) (by decide)) SResume.seq)) ?_
+  rw [rfcInitEnv_updates]
+  exact .refl _
+
+theorem rfc_scan_params {f : SFunc} (hfn : shippedProgram.lookup "scan_number" = some f) :
+    f.params = [("data", .ptr .u8), ("n", .u64), ("i", .u64)] := by
+  have h : (shippedProgram.lookup "scan_number").map (fun g => g.params) =
+      some [("data", .ptr .u8), ("n", .u64), ("i", .u64)] := by decide
+  rw [hfn] at h
+  exact Option.some.inj h
+
+theorem rfc_scan_ret {f : SFunc} (hfn : shippedProgram.lookup "scan_number" = some f) :
+    f.ret = .u64 := by
+  have h : (shippedProgram.lookup "scan_number").map (fun g => g.ret) = some .u64 := by decide
+  rw [hfn] at h
+  exact Option.some.inj h
+
+theorem rfc_evalArgs_scan {E : Env} {m : Mem} {idx : SExpr} {s' b o n : Nat}
+    (hdata : E "data" = some (.ptr b o)) (hn : E "n" = some (.int (n : Int)))
+    (hidx : evalExpr E m idx = .ok (.int (s' : Int))) (hidxty : idx.ty = .u64)
+    (hn64 : n < 2 ^ 64) (hs' : s' < 2 ^ 64) :
+    evalArgs E m [.var "data" (.ptr .u8), .var "n" .u64, idx] [.ptr .u8, .u64, .u64] =
+      .ok [.ptr b o, .int (n : Int), .int (s' : Int)] := by
+  have hnv : evalExpr E m (.var "n" .u64) = .ok (.int (n : Int)) := rfc_eval_var hn
+  have hdv : evalExpr E m (.var "data" (.ptr .u8)) = .ok (.ptr b o) := rfc_eval_var hdata
+  have hdty : (SExpr.var "data" (.ptr .u8)).ty = .ptr .u8 := rfl
+  have hnty : (SExpr.var "n" .u64).ty = .u64 := rfl
+  simp [evalArgs, hdv, hnv, hidx, hdty, hnty, hidxty, STy.target,
+    show castVal (.ptr .u8) (.ptr .u8) (.ptr b o) = .ok (.ptr b o) from rfl,
+    rfc_cast_u64_u64 (Int.natCast_nonneg n) (by exact_mod_cast hn64),
+    rfc_cast_u64_u64 (Int.natCast_nonneg s') (by exact_mod_cast hs')]
+
+theorem rfc_scan_site {E : Env} {m : Mem} {k : SCont} {rest : SStmt}
+    {idx : SExpr} {s' b o n r : Nat} {f : SFunc}
+    (hfn : shippedProgram.lookup "scan_number" = some f)
+    (hargs : evalArgs E m [.var "data" (.ptr .u8), .var "n" .u64, idx]
+      (f.params.map (·.2)) = .ok [.ptr b o, .int (n : Int), .int (s' : Int)])
+    (hbody : BodyRun shippedProgram f [.ptr b o, .int (n : Int), .int (s' : Int)] m
+      (.frame E (some ("d", .u64)) .u64 (.seq rest k)) (.int (r : Int)) m)
+    (hr : r < 2 ^ 64) :
+    ∃ n', SRunN ⟨E, m, shippedProgram, .u64,
+        .call "scan_number" [.var "data" (.ptr .u8), .var "n" .u64, idx]
+          (some ("d", .u64)), .seq rest k⟩ n'
+      (.step ⟨Env.update E "d" (.int (r : Int)), m, shippedProgram, .u64, rest, k⟩) := by
+  obtain ⟨n, e, env', kw, hrun, hpass, he, hcast⟩ := hbody
+  have hret := rfc_scan_ret hfn
+  have hcast' : castVal e.ty f.ret (.int (r : Int)) = .ok (.int (r : Int)) := hcast
+  have hcast'' : castVal f.ret .u64 (.int (r : Int)) = .ok (.int (r : Int)) := by
+    rw [hret]
+    exact rfc_cast_u64_u64 (Int.natCast_nonneg r) (by exact_mod_cast hr)
+  exact sStep_call_body_run_some hfn hargs hrun hpass he hcast' hcast''
+
+/-! ## Boundary conditions and the run segments -/
+
+theorem rfc_eval_chain_zero (l : List Nat) {E : Env} {m : Mem} {idx : SExpr}
+    {acc : SExpr}
+    (hacc : evalExpr E m acc = .ok (.int 0)) :
+    evalExpr E m (l.foldl (fun acc d =>
+        acc.land (.cmp .ne (rfcByteAt idx) (.num d .int))) acc) = .ok (.int 0) := by
+  induction l generalizing acc with
+  | nil => exact hacc
+  | cons a as ih =>
+      have hne := ih (acc := acc.land (.cmp .ne (rfcByteAt idx) (.num a .int)))
+        (by
+          have ht : Val.truthy (.int (0 : Int)) = .ok false := rfl
+          rw [Fragment.frag_evalExpr_land_false hacc ht])
+      change evalExpr E m (List.foldl (fun acc d =>
+        acc.land (.cmp .ne (rfcByteAt idx) (.num d .int)))
+        (acc.land (.cmp .ne (rfcByteAt idx) (.num a .int))) as) = .ok (.int 0)
+      exact hne
+
+theorem rfc_evalCond_boundary_none {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    (hn64 : n < 2 ^ 64) (hge : n ≤ e) (hle : e ≤ n) :
+    evalCond (rfcEnvAt b o i n s d e) m (rfcBoundaryAt (.var "e" .u64)) =
+      .ok false := by
+  have he64 : e < 2 ^ 64 := by omega
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+    (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+    (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+    (rfcEnvAt_n b o i n s d e) he64 hn64
+  have hb0 : evalExpr (rfcEnvAt b o i n s d e) m
+      (rfcInBounds (.var "e" .u64)) = .ok (.int 0) := by
+    rw [hb]; simp [hge]
+  unfold rfcBoundaryAt
+  have hzero : evalExpr (rfcEnvAt b o i n s d e) m
+      (List.foldl (fun acc d => acc.land
+        (.cmp .ne (rfcByteAt (.var "e" .u64)) (.num d .int)))
+        (rfcInBounds (.var "e" .u64))
+        ([34, 44, 58, 91, 93, 123, 125, 32, 9, 10, 13] : List Nat)) = .ok (.int 0) :=
+    rfc_eval_chain_zero _ hb0
+  rw [rfc_evalCond_int hzero]
+  rfl
+
+theorem rfc_evalCond_boundary_some {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    {c : UInt8} (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hen : e < n)
+    (hget : bs.get? e = some c) :
+    evalCond (rfcEnvAt b o i n s d e) m (rfcBoundaryAt (.var "e" .u64)) =
+      .ok (decide (isScalarByte c = true)) := by
+  have he64 : e < 2 ^ 64 := by omega
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+    (m := m) (idx := .var "e" .u64) (k := e) (n := n) rfl
+    (rfc_eval_var (rfcEnvAt_e b o i n s d e))
+    (rfcEnvAt_n b o i n s d e) he64 hn64
+  have hcell : m.cell? b (o + e) = some (.byte c) := by
+    have hget' : bs[e]? = some c := by simpa only [List.get?] using hget
+    obtain ⟨hlt, hgc⟩ := List.getElem?_eq_some_iff.mp hget'
+    have h := hbytes e (by omega)
+    simpa [hgc] using h
+  have hbyte := rfc_eval_byteAt (E := rfcEnvAt b o i n s d e)
+    (rfcEnvAt_data b o i n s d e) rfl
+    (rfc_eval_var (rfcEnvAt_e b o i n s d e)) he64 hcell
+  have hbd := rfc_evalBoundary (bs := bs) (s := s) (d := d) hb hbyte
+  have hval : evalExpr (rfcEnvAt b o i n s d e) m
+      (rfcBoundaryAt (.var "e" .u64)) =
+      .ok (.int (if isScalarByte c = true then 1 else 0)) := by
+    rw [hbd]
+    simp [hen]
+  rw [rfc_evalCond_int hval]
+
+  by_cases hc : isScalarByte c = true <;> simp [hc]
+
+theorem rfc_minus_steps {bs : List UInt8} {b o i n : Nat} {m : Mem} {k : SCont}
+    (hlen : bs.length = n) (hi : i < n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) :
+    rfc_Steps ⟨rfcEnvAt b o i n i 0 0, m, shippedProgram, .u64,
+        rfcMinusIf, .seq rfcB3 k⟩
+      ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m,
+        shippedProgram, .u64, rfcB3, k⟩ := by
+  have hi64 : i < 2 ^ 64 := by omega
+  have hle : i ≤ n := by omega
+  have hcond := rfc_evalCond_minus (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := i) (d := 0) (e := 0) (m := m) hlen hn64 hbytes hle
+  have h0 : bs.get? i = (bs.drop i).get? 0 := rfc_get?_eq_drop_zero (x := bs) (e := i)
+  by_cases hm : bs.get? i = some 0x2D
+  · have hT : evalCond (rfcEnvAt b o i n i 0 0) m rfcMinusCond = .ok true := by
+      rw [hcond]
+      simp [hi, hm]
+    have hm' : (bs.drop i).get? 0 = some 0x2D := by rw [← h0]; exact hm
+    have hs : rfc_cNumS (bs.drop i) = 1 := by
+      unfold rfc_cNumS
+      rw [if_pos hm']
+    rw [hs]
+    have hi1 : i + 1 < 2 ^ 64 := by omega
+    refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteT hT)) ?_
+    refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_assign
+      (rfc_eval_arith_add1 (rfcEnvAt_s b o i n i 0 0) hi1)
+      (rfc_cast_u64_u64 (Int.natCast_nonneg (i + 1))
+        (by exact_mod_cast hi1)))) ?_
+    rw [rfcEnvAt_update_s]
+    exact .refl _
+  · have hF : evalCond (rfcEnvAt b o i n i 0 0) m rfcMinusCond = .ok false := by
+      rw [hcond]
+      simp [hi, hm]
+    have hm' : ¬ ((bs.drop i).get? 0 = some 0x2D) := by rw [← h0]; exact hm
+    have hs : rfc_cNumS (bs.drop i) = 0 := by
+      unfold rfc_cNumS
+      rw [if_neg hm']
+    rw [hs, Nat.add_zero]
+    refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+    refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+    exact .refl _
+
+theorem rfc_digit_continue {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n)
+    (hdig : s < n ∧ isDigitNat (byteOf m b o s)) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcDigitIf, .seq rfcB4 k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB4, k0⟩ := by
+  have hcond := rfc_evalCond_digit_s (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes hs
+  have hF : evalCond (rfcEnvAt b o i n s d e) m
+      (rfcNotDigitAt (.var "s" .u64)) = .ok false := by
+    rw [hcond]; simp [hdig]
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+  exact .refl _
+
+theorem rfc_digit_refuse {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n)
+    (hnot : ¬ (s < n ∧ isDigitNat (byteOf m b o s))) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+      (.seq rfcB4 k0) rfcDigitIf (.int 0) m := by
+  have hcond := rfc_evalCond_digit_s (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes hs
+  have hT : evalCond (rfcEnvAt b o i n s d e) m
+      (rfcNotDigitAt (.var "s" .u64)) = .ok true := by
+    rw [hcond]; simp [hnot]
+  have hs1 : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+      rfcDigitIf, .seq rfcB4 k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        .ret (some (.num 0 .int)), .seq rfcB4 k0⟩ :=
+    rfc_Steps_one (rfc_Step_iteT hT)
+  exact rfc_Ends_steps hs1 (rfc_Ends_ret0_u64 (k0 := k0)
+    (fun {env m p rt v o} h => SResumeRet.seq h))
+
+theorem rfc_dzero_continue {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hd64 : d < 2 ^ 64) (hd : d ≠ 0) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcDZeroIf, .seq rfcB6 k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB6, k0⟩ := by
+  have hcond := rfc_evalCond_dzero (b := b) (o := o) (i := i) (n := n)
+    (s := s) (d := d) (e := e) (m := m) hd64
+  have hF : evalCond (rfcEnvAt b o i n s d e) m
+      (.cmp .eq (.var "d" .u64) (.num 0 .int)) = .ok false := by
+    rw [hcond]; simp [hd]
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+  exact .refl _
+
+theorem rfc_lead_refuse {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hsn : s < n)
+    (hs1 : s + 1 < 2 ^ 64) (hd64 : d < 2 ^ 64)
+    (hlead : bs.get? s = some 0x30 ∧ s + 1 < d) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+      (.seq rfcB7 k0) rfcLeadIf (.int 0) m := by
+  have hcond := rfc_evalCond_lead (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes hsn hs1 hd64
+  have hT : evalCond (rfcEnvAt b o i n s d e) m
+      ((rfcByteIs (.var "s" .u64) 48).land
+        (.cmp .gt (.var "d" .u64)
+          (.arith .add (.var "s" .u64) (.num 1 .int) .u64))) = .ok true := by
+    rw [hcond]; simp [hlead]
+  have hs1' : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+      rfcLeadIf, .seq rfcB7 k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        .ret (some (.num 0 .int)), .seq rfcB7 k0⟩ :=
+    rfc_Steps_one (rfc_Step_iteT hT)
+  exact rfc_Ends_steps hs1' (rfc_Ends_ret0_u64 (k0 := k0)
+    (fun {env m p rt v o} h => SResumeRet.seq h))
+
+theorem rfc_lead_continue {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hsn : s < n)
+    (hs1 : s + 1 < 2 ^ 64) (hd64 : d < 2 ^ 64)
+    (hlead : ¬ (bs.get? s = some 0x30 ∧ s + 1 < d)) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcLeadIf, .seq rfcB7 k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB7, k0⟩ := by
+  have hcond := rfc_evalCond_lead (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes hsn hs1 hd64
+  have hF : evalCond (rfcEnvAt b o i n s d e) m
+      ((rfcByteIs (.var "s" .u64) 48).land
+        (.cmp .gt (.var "d" .u64)
+          (.arith .add (.var "s" .u64) (.num 1 .int) .u64))) = .ok false := by
+    rw [hcond]; simp [hlead]
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+  exact .refl _
+
+theorem rfc_assignED_steps {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hd64 : d < 2 ^ 64) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcAssignED, .seq rfcB8 k0⟩
+      ⟨rfcEnvAt b o i n s d d, m, shippedProgram, .u64, rfcB8, k0⟩ := by
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_assign
+    (rfc_eval_var (rfcEnvAt_d b o i n s d e))
+    (rfc_cast_u64_u64 (Int.natCast_nonneg d) (by exact_mod_cast hd64)))) ?_
+  rw [rfcEnvAt_update_e]
+  exact .refl _
+
+theorem rfc_Ends_retE_u64 {env : Env} {m : Mem} {k : SCont} {e : Nat}
+    (henv : env "e" = some (.int (e : Int))) (he64 : e < 2 ^ 64) :
+    rfc_Ends shippedProgram .u64 env m k k (.ret (some (.var "e" .u64))) (.int (e : Int)) m :=
+  ⟨0, .var "e" .u64, env, k, SRunN.zero _, fun h => h,
+    rfc_eval_var henv,
+    rfc_cast_u64_u64 (Int.natCast_nonneg e) (by exact_mod_cast he64)⟩
+
+theorem rfc_guard_ends {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+      (.seq rfcB11 k0) rfcGuard
+      (.int (rfc_absOpt e (rfc_cNumGuard (bs.drop e) 0) : Int)) m := by
+  cases hget : bs.get? e with
+  | none =>
+      have hdrop : (bs.drop e).get? 0 = none := by
+        rw [← rfc_get?_eq_drop_zero (x := bs) (e := e)]; exact hget
+      have hge : n ≤ e := by
+        have h := hget
+        simp only [List.get?] at h
+        have := List.getElem?_eq_none_iff.mp h
+        omega
+      have hcond := rfc_evalCond_boundary_none (bs := bs) (b := b) (o := o)
+        (i := i) (n := n) (s := s) (d := d) (e := e) (m := m) hn64 hge he
+      have hF : evalCond (rfcEnvAt b o i n s d e) m
+          (rfcBoundaryAt (.var "e" .u64)) = .ok false := hcond
+      have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcGuard, .seq rfcB11 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB11, k0⟩ := by
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+        exact .refl _
+      have he64 : e < 2 ^ 64 := by omega
+      have hval : rfc_absOpt e (rfc_cNumGuard (bs.drop e) 0) = e := by
+        simp [rfc_absOpt, rfc_cNumGuard, hdrop]
+      have := rfc_Ends_steps hsteps (rfc_Ends_retE_u64
+        (rfcEnvAt_e b o i n s d e) he64)
+      simpa [hval] using this
+  | some c =>
+      have hdrop : (bs.drop e).get? 0 = some c := by
+        rw [← rfc_get?_eq_drop_zero (x := bs) (e := e)]; exact hget
+      have hen : e < n := by
+        have h := hget
+        simp only [List.get?] at h
+        have hlt := (List.getElem?_eq_some_iff.mp h).1
+        omega
+      have he64 : e < 2 ^ 64 := by omega
+      have hcond := rfc_evalCond_boundary_some (bs := bs) (b := b) (o := o)
+        (i := i) (n := n) (s := s) (d := d) (e := e) (m := m) (c := c)
+        hlen hn64 hbytes hen hget
+      by_cases hc : isScalarByte c = true
+      · have hT : evalCond (rfcEnvAt b o i n s d e) m
+            (rfcBoundaryAt (.var "e" .u64)) = .ok true := by
+          rw [hcond]; simp [hc]
+        have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            rfcGuard, .seq rfcB11 k0⟩
+            ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+              .ret (some (.num 0 .int)), .seq rfcB11 k0⟩ :=
+          rfc_Steps_one (rfc_Step_iteT hT)
+        have hval : rfc_absOpt e (rfc_cNumGuard (bs.drop e) 0) = 0 := by
+          simp [rfc_absOpt, rfc_cNumGuard, hdrop, hc]
+        have := rfc_Ends_steps hsteps (rfc_Ends_ret0_u64 (k0 := k0)
+          (fun {env m p rt v o} h => SResumeRet.seq h))
+        simpa [hval] using this
+      · have hc' : isScalarByte c = false := by
+          cases h : isScalarByte c <;> simp_all
+        have hF : evalCond (rfcEnvAt b o i n s d e) m
+            (rfcBoundaryAt (.var "e" .u64)) = .ok false := by
+          rw [hcond]; simp [hc']
+        have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            rfcGuard, .seq rfcB11 k0⟩
+            ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB11, k0⟩ := by
+          refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+          refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+          exact .refl _
+        have hval : rfc_absOpt e (rfc_cNumGuard (bs.drop e) 0) = e := by
+          simp [rfc_absOpt, rfc_cNumGuard, hdrop, hc']
+        have := rfc_Ends_steps hsteps (rfc_Ends_retE_u64
+          (rfcEnvAt_e b o i n s d e) he64)
+        simpa [hval] using this
+
+theorem rfc_B10_ends {bs : List UInt8} {b o i n s d e' : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e' ≤ n) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e') m k0 k0
+      rfcB10 (.int (rfc_absOpt e' (rfc_cNumGuard (bs.drop e') 0) : Int)) m :=
+  rfc_Ends_steps (rfc_Steps_one rfc_Step_seq)
+    (rfc_guard_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+      (s := s) (d := d) (e := e') (m := m) (k0 := k0) hlen hn64 hbytes he)
+
+theorem rfc_scan_run {E : Env} {m : Mem} {k0 : SCont} {rest : SStmt}
+    {b o n s' : Nat} {idx : SExpr}
+    (hdata : E "data" = some (.ptr b o)) (hn : E "n" = some (.int (n : Int)))
+    (hidx : evalExpr E m idx = .ok (.int (s' : Int))) (hidxty : idx.ty = .u64)
+    (hn64 : n < 2 ^ 64) (hs' : s' < 2 ^ 64)
+    (hpre : numberPre [.ptr b o, .int (n : Int), .int (s' : Int)] m) :
+    ∃ n', SRunN ⟨E, m, shippedProgram, .u64,
+        .call "scan_number" [.var "data" (.ptr .u8), .var "n" .u64, idx]
+          (some ("d", .u64)), .seq rest k0⟩ n'
+      (.step ⟨Env.update E "d" (.int (numberResult (byteOf m b o) n s' : Int)),
+        m, shippedProgram, .u64, rest, k0⟩) := by
+  obtain ⟨f, v, m', hfn, hpost, hbody⟩ :=
+    scan_number_run_universal [.ptr b o, .int (n : Int), .int (s' : Int)] m
+      (.frame E (some ("d", .u64)) .u64 (.seq rest k0)) hpre
+  obtain ⟨b', o', n', i', hargs, hm', hv, hmax⟩ := hpost
+  simp only [List.cons.injEq, and_true] at hargs
+  obtain ⟨h1, h2, h3⟩ := hargs
+  injection h1 with hb ho
+  injection h2 with hnn
+  injection h3 with hi
+  have hnn' : n = n' := Int.ofNat.inj hnn
+  have hi' : s' = i' := Int.ofNat.inj hi
+  subst hb; subst ho; subst hnn'; subst hi'
+  have hr : numberResult (byteOf m b o) n s' < 2 ^ 64 := by
+    show scanStop (byteOf m b o) n s' < 2 ^ 64
+    have hle : scanStop (byteOf m b o) n s' ≤ n := hmax.2.1
+    omega
+  have hbody' : BodyRun shippedProgram f [.ptr b o, .int (n : Int), .int (s' : Int)] m
+      (.frame E (some ("d", .u64)) .u64 (.seq rest k0))
+      (.int (numberResult (byteOf m b o) n s' : Int)) m := by
+    rw [hm', hv] at hbody
+    exact hbody
+  have hparams := rfc_scan_params hfn
+  have hargs' : evalArgs E m [.var "data" (.ptr .u8), .var "n" .u64, idx]
+      (f.params.map (·.2)) = .ok [.ptr b o, .int (n : Int), .int (s' : Int)] := by
+    rw [hparams]; exact rfc_evalArgs_scan hdata hn hidx hidxty hn64 hs'
+  obtain ⟨n', hrun⟩ := rfc_scan_site (f := f) hfn hargs' hbody' hr
+  exact ⟨n', hrun⟩
+
+theorem rfc_digit_continue_g {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    {k0 : SCont} {next : SStmt}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n)
+    (hdig : s < n ∧ isDigitNat (byteOf m b o s)) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcDigitIf, .seq next k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, next, k0⟩ := by
+  have hcond := rfc_evalCond_digit_s (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes hs
+  have hF : evalCond (rfcEnvAt b o i n s d e) m
+      (rfcNotDigitAt (.var "s" .u64)) = .ok false := by
+    rw [hcond]; simp [hdig]
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+  exact .refl _
+
+theorem rfc_digit_refuse_g {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
+    {k0 : SCont} {next : SStmt}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hs : s ≤ n)
+    (hnot : ¬ (s < n ∧ isDigitNat (byteOf m b o s))) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+      (.seq next k0) rfcDigitIf (.int 0) m := by
+  have hcond := rfc_evalCond_digit_s (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes hs
+  have hT : evalCond (rfcEnvAt b o i n s d e) m
+      (rfcNotDigitAt (.var "s" .u64)) = .ok true := by
+    rw [hcond]; simp [hnot]
+  exact rfc_Ends_steps (rfc_Steps_one (rfc_Step_iteT hT))
+    (rfc_Ends_ret0_u64 (k0 := k0) (fun {env m p rt v o} h => SResumeRet.seq h))
+
+theorem rfc_dzero_continue_g {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    {next : SStmt} (hd64 : d < 2 ^ 64) (hd : d ≠ 0) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcDZeroIf, .seq next k0⟩
+      ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, next, k0⟩ := by
+  have hcond := rfc_evalCond_dzero (b := b) (o := o) (i := i) (n := n)
+    (s := s) (d := d) (e := e) (m := m) hd64
+  have hF : evalCond (rfcEnvAt b o i n s d e) m
+      (.cmp .eq (.var "d" .u64) (.num 0 .int)) = .ok false := by
+    rw [hcond]; simp [hd]
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+  refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+  exact .refl _
+
+theorem rfc_assignED_g {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    {next : SStmt} (hd64 : d < 2 ^ 64) :
+    rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcAssignED, .seq next k0⟩
+      ⟨rfcEnvAt b o i n s d d, m, shippedProgram, .u64, next, k0⟩ := by
+  refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_assign
+    (rfc_eval_var (rfcEnvAt_d b o i n s d e))
+    (rfc_cast_u64_u64 (Int.natCast_nonneg d) (by exact_mod_cast hd64)))) ?_
+  rw [rfcEnvAt_update_e]
+  exact .refl _
+
+theorem rfc_evalCond_notDigitAt_gen {bs : List UInt8} {b o i n s d e : Nat}
+    {m : Mem} {idx : SExpr} {k : Nat}
+    (hdata : rfcEnvAt b o i n s d e "data" = some (.ptr b o))
+    (hidxty : idx.ty = .u64)
+    (hidx : evalExpr (rfcEnvAt b o i n s d e) m idx = .ok (.int (k : Int)))
+    (hn : rfcEnvAt b o i n s d e "n" = some (.int (n : Int)))
+    (hk64 : k < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hkn : k < n)
+    (hsz : k < bs.length) :
+    evalCond (rfcEnvAt b o i n s d e) m (rfcNotDigitAt idx) =
+      .ok (decide (¬ (k < n ∧ isDigitNat (byteOf m b o k)))) := by
+  have hcell : m.cell? b (o + k) = some (.byte (bs.get ⟨k, hsz⟩)) := hbytes k hsz
+  have hbyte := rfc_eval_byteAt (E := rfcEnvAt b o i n s d e)
+    hdata hidxty hidx hk64 hcell
+  have h1 := rfc_eval_le_const hbyte (d := 48) (by decide)
+  have h2 := rfc_eval_le_const57 hbyte (d := 57) (by decide)
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+    (m := m) (idx := idx) (k := k) (n := n) hidxty hidx hn hk64 hn64
+  have hbo : byteOf m b o k = (bs.get ⟨k, hsz⟩).toNat := by simp [byteOf, hcell]
+  have h12 := rfc_eval_land hb h1
+  have h12' : evalExpr (rfcEnvAt b o i n s d e) m
+      ((rfcInBounds idx).land (.cmp .le (.num 48 .int) (rfcByteAt idx))) =
+      .ok (.int (if k < n ∧ 48 ≤ (bs.get ⟨k, hsz⟩).toNat then 1 else 0)) := by
+    rw [h12, rfc_ite_int_and]
+  have h123 := rfc_eval_land (a := ((rfcInBounds idx).land
+      (.cmp .le (.num 48 .int) (rfcByteAt idx))))
+      (b := (.cmp .le (rfcByteAt idx) (.num 57 .int)))
+      (x := if k < n ∧ 48 ≤ (bs.get ⟨k, hsz⟩).toNat then 1 else 0)
+      (y := if (bs.get ⟨k, hsz⟩).toNat ≤ 57 then 1 else 0) h12' h2
+  have hpos3 : evalExpr (rfcEnvAt b o i n s d e) m (rfcDigitAt idx) =
+      .ok (.int (if (k < n ∧ 48 ≤ (bs.get ⟨k, hsz⟩).toNat) ∧
+        (bs.get ⟨k, hsz⟩).toNat ≤ 57 then 1 else 0)) := by
+    rw [show rfcDigitAt idx =
+      ((rfcInBounds idx).land (.cmp .le (.num 48 .int) (rfcByteAt idx))).land
+        (.cmp .le (rfcByteAt idx) (.num 57 .int)) from rfl]
+    rw [h123, rfc_ite_int_and]
+  have hpos : evalExpr (rfcEnvAt b o i n s d e) m (rfcDigitAt idx) =
+      .ok (.int (if k < n ∧ isDigitNat (byteOf m b o k) then 1 else 0)) := by
+    have hiff : ((k < n ∧ 48 ≤ (bs.get ⟨k, hsz⟩).toNat) ∧
+        (bs.get ⟨k, hsz⟩).toNat ≤ 57) ↔ (k < n ∧ isDigitNat (byteOf m b o k)) := by
+      constructor
+      · rintro ⟨⟨h1, h2⟩, h3⟩
+        exact ⟨h1, by rw [hbo]; exact ⟨h2, h3⟩⟩
+      · rintro ⟨h1, h2⟩
+        rw [hbo] at h2
+        exact ⟨⟨h1, h2.1⟩, h2.2⟩
+    rw [hpos3]
+    by_cases hL : (k < n ∧ 48 ≤ (bs.get ⟨k, hsz⟩).toNat) ∧
+        (bs.get ⟨k, hsz⟩).toNat ≤ 57
+    · have hR : k < n ∧ isDigitNat (byteOf m b o k) := hiff.mp hL
+      rw [if_pos hL, if_pos hR]
+    · have hR : ¬ (k < n ∧ isDigitNat (byteOf m b o k)) := fun h => hL (hiff.mpr h)
+      rw [if_neg hL, if_neg hR]
+  unfold rfcNotDigitAt
+  rw [rfc_evalCond_not (P := k < n ∧ isDigitNat (byteOf m b o k)) hpos]
+
+theorem rfc_evalCond_notDigitAt_gen_ge {bs : List UInt8} {b o i n s d e : Nat}
+    {m : Mem} {idx : SExpr} {k : Nat}
+    (hdata : rfcEnvAt b o i n s d e "data" = some (.ptr b o))
+    (hidxty : idx.ty = .u64)
+    (hidx : evalExpr (rfcEnvAt b o i n s d e) m idx = .ok (.int (k : Int)))
+    (hn : rfcEnvAt b o i n s d e "n" = some (.int (n : Int)))
+    (hk64 : k < 2 ^ 64) (hn64 : n < 2 ^ 64) (hge : ¬ k < n) :
+    evalCond (rfcEnvAt b o i n s d e) m (rfcNotDigitAt idx) = .ok true := by
+  have hb := rfc_eval_inBounds (E := rfcEnvAt b o i n s d e)
+    (m := m) (idx := idx) (k := k) (n := n) hidxty hidx hn hk64 hn64
+  have hb0 : evalExpr (rfcEnvAt b o i n s d e) m (rfcInBounds idx) = .ok (.int 0) := by
+    rw [hb]; simp [hge]
+  have h1 : evalExpr (rfcEnvAt b o i n s d e) m
+      ((rfcInBounds idx).land (.cmp .le (.num 48 .int) (rfcByteAt idx))) = .ok (.int 0) := by
+    have ht : Val.truthy (.int (if k < n then 1 else 0)) = .ok false := by
+      simp [Val.truthy, hge]
+    rw [Fragment.frag_evalExpr_land_false hb ht]
+  have hpos : evalExpr (rfcEnvAt b o i n s d e) m (rfcDigitAt idx) = .ok (.int 0) := by
+    rw [show rfcDigitAt idx =
+      ((rfcInBounds idx).land (.cmp .le (.num 48 .int) (rfcByteAt idx))).land
+        (.cmp .le (rfcByteAt idx) (.num 57 .int)) from rfl]
+    have ht : Val.truthy (.int (0 : Int)) = .ok false := rfl
+    rw [Fragment.frag_evalExpr_land_false h1 ht]
+  have hpos' : evalExpr (rfcEnvAt b o i n s d e) m (rfcDigitAt idx) =
+      .ok (.int (if k < n ∧ isDigitNat (byteOf m b o k) then 1 else 0)) := by
+    rw [hpos]; simp [hge]
+  unfold rfcNotDigitAt
+  rw [rfc_evalCond_not (P := k < n ∧ isDigitNat (byteOf m b o k)) hpos']
+  simp [hge]
+
+theorem rfc_Ends_run {p : Program} {rt : STy} {env : Env} {m : Mem}
+    {k k0 : SCont} {stmt : SStmt} {n : Nat} {env2 : Env} {m2 : Mem} {k2 : SCont}
+    {stmt2 : SStmt} {v : Val} {m' : Mem}
+    (h : SRunN ⟨env, m, p, rt, stmt, k⟩ n (.step ⟨env2, m2, p, rt, stmt2, k2⟩))
+    (hE : rfc_Ends p rt env2 m2 k0 k2 stmt2 v m') :
+    rfc_Ends p rt env m k0 k stmt v m' := by
+  obtain ⟨n', e, env', kw, hrun, hpass, he, hcast⟩ := hE
+  exact ⟨n + n', e, env', kw, sRunN_append h hrun, hpass, he, hcast⟩
+
+def rfcExpRest : SStmt :=
+  .seq (rfcScanAt (.var "e" .u64))
+    (.seq (.ite (.cmp .eq (.var "d" .u64) (.num 0 .int)) rfcRetZero .skip)
+      rfcAssignED)
+
+def rfcExpAfterScan : SStmt :=
+  .seq (.ite (.cmp .eq (.var "d" .u64) (.num 0 .int)) rfcRetZero .skip)
+    rfcAssignED
+
+theorem rfcExpDigitRest_shape :
+    rfcExpDigitRest =
+      .seq (.ite (rfcNotDigitAt (.var "e" .u64)) rfcRetZero .skip) rfcExpRest := rfl
+
+theorem rfcExpRest_shape :
+    rfcExpRest = .seq (rfcScanAt (.var "e" .u64)) rfcExpAfterScan := rfl
+
+theorem rfcExpAfterScan_shape :
+    rfcExpAfterScan =
+      .seq (.ite (.cmp .eq (.var "d" .u64) (.num 0 .int)) rfcRetZero .skip)
+        rfcAssignED := rfl
+
+theorem rfc_numberPre_of {bs : List UInt8} {b o n k : Nat} {m : Mem}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (hkn : k < n)
+    (hdig : isDigitNat (byteOf m b o k)) :
+    numberPre [.ptr b o, .int (n : Int), .int (k : Int)] m := by
+  refine ⟨b, o, n, k, rfl, hkn, hn64, ?_, hdig⟩
+  intro j hj
+  exact ⟨_, hbytes j (by omega)⟩
+
+theorem rfc_byteOf_of {bs : List UInt8} {b o k : Nat} {m : Mem} {c : UInt8}
+    (hbytes : (Assertion.bytes b o bs).holds m) (hk : k < bs.length)
+    (hget : bs.get? k = some c) :
+    byteOf m b o k = c.toNat := by
+  have hcell := hbytes k hk
+  have hgc : bs.get ⟨k, hk⟩ = c := by
+    have h := hget
+    simp only [List.get?] at h
+    exact (List.getElem?_eq_some_iff.mp h).2
+  rw [byteOf, hcell, hgc]
+
+theorem rfc_exp_digit_ends {bs : List UInt8} {b o i n s d e0 q : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m)
+    (hgo : (bs.drop e0).get? 0 = some 0x65 ∨ (bs.drop e0).get? 0 = some 0x45)
+    (hq : rfc_cNumExpQ (bs.drop e0) = q) (heq : e0 + q ≤ n) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d (e0 + q)) m k0
+      (.seq rfcB10 k0) rfcExpDigitRest
+      (.int (rfc_absOpt e0 (rfc_cNumExp (bs.drop e0)) : Int)) m := by
+  by_cases hd : rfc_cNumDigit (bs.drop e0) q = true
+  · have hdbs : rfc_cNumDigit bs (e0 + q) = true := by
+      rw [← rfc_cNumDigit_drop]; exact hd
+    obtain ⟨c, hgetq, hdigq⟩ := (rfc_cNumDigit_eq_true_iff (bs.drop e0) q).mp hd
+    have hgetq' : bs.get? (e0 + q) = some c := by
+      have h := hgetq
+      simp only [List.get?] at h ⊢
+      rwa [List.getElem?_drop] at h
+    have hqlen : q < (bs.drop e0).length := by
+      have h := hgetq
+      simp only [List.get?] at h
+      exact (List.getElem?_eq_some_iff.mp h).1
+    have hklt : e0 + q < n := by
+      rw [List.length_drop, hlen] at hqlen
+      omega
+    have hbo : byteOf m b o (e0 + q) = c.toNat :=
+      rfc_byteOf_of hbytes (by omega) hgetq'
+    have hdig : isDigitNat (byteOf m b o (e0 + q)) := by
+      rw [hbo]; exact (rfc_isDigitByte_true_iff c).mp hdigq
+    have hpre := rfc_numberPre_of (bs := bs) (b := b) (o := o) (n := n)
+      (k := e0 + q) (m := m) hlen hn64 hbytes hklt hdig
+    have hdata := rfcEnvAt_data b o i n s d (e0 + q)
+    have hn := rfcEnvAt_n b o i n s d (e0 + q)
+    have hidx : evalExpr (rfcEnvAt b o i n s d (e0 + q)) m (.var "e" .u64)
+        = .ok (.int ((e0 + q : Nat) : Int)) :=
+      rfc_eval_var (m := m) (ty := .u64) (rfcEnvAt_e b o i n s d (e0 + q))
+    have hidxty : (SExpr.var "e" .u64).ty = .u64 := rfl
+    have hk64 : e0 + q < 2 ^ 64 := by omega
+    obtain ⟨n1, hrun1⟩ := rfc_scan_run (E := rfcEnvAt b o i n s d (e0 + q))
+      (m := m) (k0 := .seq rfcB10 k0) (rest := rfcExpAfterScan)
+      (b := b) (o := o) (n := n) (s' := e0 + q) (idx := .var "e" .u64)
+      hdata hn hidx hidxty hn64 hk64 hpre
+    have hres := rfc_scanStop_digitRun (bs := bs) (b := b) (o := o) (m := m)
+      hbytes (e0 + q) (by omega)
+    have hresn : (numberResult (byteOf m b o) n (e0 + q)) = (e0 + q) + (digitRun (bs.drop (e0 + q))).1.length := by
+      show scanStop (byteOf m b o) n (e0 + q) = _
+      rw [← hlen]
+      exact hres
+    have hd'le : numberResult (byteOf m b o) n (e0 + q) ≤ n := by
+      rw [hresn]
+      have := rfc_digitRun_len_le (bs.drop (e0 + q))
+      rw [List.length_drop, hlen] at this
+      omega
+    have hD : (numberResult (byteOf m b o) n (e0 + q)) = e0 + rfc_cNumRunEnd (bs.drop e0) q := by
+      rw [hresn]
+      unfold rfc_cNumRunEnd
+      rw [show (digitRun ((bs.drop e0).drop q)).1.length
+          = (digitRun (bs.drop (e0 + q))).1.length from by rw [List.drop_drop]]
+      omega
+    have hne : rfc_cNumRunEnd (bs.drop e0) q ≠ 0 :=
+      rfc_cNumRunEnd_ne_zero hd
+    have hdropd : bs.drop (numberResult (byteOf m b o) n (e0 + q)) = (bs.drop e0).drop (rfc_cNumRunEnd (bs.drop e0) q) := by
+      rw [hD, List.drop_drop]
+    have hval : rfc_absOpt (numberResult (byteOf m b o) n (e0 + q)) (rfc_cNumGuard (bs.drop (numberResult (byteOf m b o) n (e0 + q))) 0)
+        = rfc_absOpt e0 (rfc_cNumExp (bs.drop e0)) := by
+      have hgo' := rfc_absOpt_cNumExp_go (u := bs.drop e0) (e := e0) hgo (by rw [hq]; exact hd) (by rw [hq]; exact hne)
+      rw [hq] at hgo'
+      rw [hdropd, hD]
+      exact hgo'
+    have hstepsA : rfc_Steps ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+        rfcExpDigitRest, .seq rfcB10 k0⟩
+        ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+          .ite (rfcNotDigitAt (.var "e" .u64)) rfcRetZero .skip,
+          .seq rfcExpRest (.seq rfcB10 k0)⟩ := by
+      rw [rfcExpDigitRest_shape]
+      exact rfc_Steps_one rfc_Step_seq
+    have hstepsB : rfc_Steps ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+        .ite (rfcNotDigitAt (.var "e" .u64)) rfcRetZero .skip,
+          .seq rfcExpRest (.seq rfcB10 k0)⟩
+        ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+          rfcExpRest, .seq rfcB10 k0⟩ := by
+      have hcond := rfc_evalCond_digit_e (bs := bs) (b := b) (o := o) (i := i)
+        (n := n) (s := s) (d := d) (e := e0 + q) (m := m) hlen hn64 hbytes heq
+      have hF : evalCond (rfcEnvAt b o i n s d (e0 + q)) m
+          (rfcNotDigitAt (.var "e" .u64)) = .ok false := by
+        rw [hcond]; simp [hklt, hdig]
+      refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+      refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+      exact .refl _
+    have hstepsC : rfc_Steps ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+        rfcExpRest, .seq rfcB10 k0⟩
+        ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+          rfcScanAt (.var "e" .u64),
+          .seq rfcExpAfterScan (.seq rfcB10 k0)⟩ := by
+      rw [rfcExpRest_shape]
+      exact rfc_Steps_one rfc_Step_seq
+    have hstepsE : rfc_Steps ⟨Env.update (rfcEnvAt b o i n s d (e0 + q)) "d"
+          (.int ((numberResult (byteOf m b o) n (e0 + q)) : Int)), m, shippedProgram, .u64, rfcExpAfterScan, .seq rfcB10 k0⟩
+        ⟨rfcEnvAt b o i n s (numberResult (byteOf m b o) n (e0 + q)) (numberResult (byteOf m b o) n (e0 + q)), m,
+          shippedProgram, .u64, rfcB10, k0⟩ := by
+      have hE0 : rfc_Steps ⟨Env.update (rfcEnvAt b o i n s d (e0 + q)) "d"
+          (.int ((numberResult (byteOf m b o) n (e0 + q)) : Int)), m, shippedProgram, .u64,
+          rfcExpAfterScan, .seq rfcB10 k0⟩
+          ⟨rfcEnvAt b o i n s (numberResult (byteOf m b o) n (e0 + q)) (e0 + q), m,
+            shippedProgram, .u64, rfcExpAfterScan, .seq rfcB10 k0⟩ := by
+        rw [rfcEnvAt_update_d (b := b) (o := o) (i := i) (n := n)
+          (s := s) (d := d) (e := e0 + q) (d' := numberResult (byteOf m b o) n (e0 + q))]
+        exact .refl _
+      refine rfc_Steps.trans hE0 ?_
+      refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+      refine rfc_Steps.trans (rfc_dzero_continue_g (b := b) (o := o) (i := i)
+        (n := n) (s := s) (d := (numberResult (byteOf m b o) n (e0 + q))) (e := e0 + q) (m := m)
+        (k0 := .seq rfcB10 k0) (next := rfcAssignED)
+        (by omega) ?_) ?_
+      · intro hz
+        apply hne
+        omega
+      · exact rfc_assignED_g (b := b) (o := o) (i := i) (n := n) (s := s)
+          (d := (numberResult (byteOf m b o) n (e0 + q))) (e := e0 + q) (m := m)
+          (k0 := k0) (next := rfcB10) (by have := hd'le; omega)
+    have hpreSteps : rfc_Steps ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+        rfcExpDigitRest, .seq rfcB10 k0⟩
+        ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+          rfcScanAt (.var "e" .u64), .seq rfcExpAfterScan (.seq rfcB10 k0)⟩ :=
+      rfc_Steps.trans hstepsA (rfc_Steps.trans hstepsB hstepsC)
+    have hB10 := rfc_B10_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+      (s := s) (d := (numberResult (byteOf m b o) n (e0 + q)))
+      (e' := (numberResult (byteOf m b o) n (e0 + q))) (m := m) (k0 := k0)
+      hlen hn64 hbytes (by have := hd'le; omega)
+    have hEscan : rfc_Ends shippedProgram .u64
+        (rfcEnvAt b o i n s d (e0 + q)) m k0 (.seq rfcExpAfterScan (.seq rfcB10 k0))
+        (rfcScanAt (.var "e" .u64))
+        (.int (rfc_absOpt (numberResult (byteOf m b o) n (e0 + q))
+          (rfc_cNumGuard (bs.drop (numberResult (byteOf m b o) n (e0 + q))) 0) : Int)) m :=
+      rfc_Ends_run hrun1 (rfc_Ends_steps hstepsE hB10)
+    have hE := rfc_Ends_steps hpreSteps hEscan
+    simpa [hval] using hE
+  · have hdfalse : rfc_cNumDigit (bs.drop e0) q = false := Bool.eq_false_iff.mpr hd
+    have hnot : ¬ (e0 + q < n ∧ isDigitNat (byteOf m b o (e0 + q))) := by
+      rintro ⟨hklt, hdig⟩
+      have hcell := hbytes (e0 + q) (by omega)
+      have hgc : bs.get? (e0 + q) = some (bs.get ⟨e0 + q, by omega⟩) :=
+        List.getElem?_eq_getElem (by omega)
+      have hbo : byteOf m b o (e0 + q) = (bs.get ⟨e0 + q, by omega⟩).toNat := by
+        rw [byteOf, hcell]
+      have hdigb : isDigitByte (bs.get ⟨e0 + q, by omega⟩) = true := by
+        rw [rfc_isDigitByte_true_iff]
+        rwa [hbo] at hdig
+      have hcd : rfc_cNumDigit bs (e0 + q) = true := by
+        simp only [rfc_cNumDigit, hgc, hdigb]
+      have := rfc_cNumDigit_drop bs e0 q
+      rw [← this] at hcd
+      rw [hdfalse] at hcd
+      exact Bool.noConfusion hcd
+    have hT : evalCond (rfcEnvAt b o i n s d (e0 + q)) m
+        (rfcNotDigitAt (.var "e" .u64)) = .ok true := by
+      have hcond := rfc_evalCond_digit_e (bs := bs) (b := b) (o := o) (i := i)
+        (n := n) (s := s) (d := d) (e := e0 + q) (m := m) hlen hn64 hbytes heq
+      rw [hcond]; simp [hnot]
+    have hsteps1 : rfc_Steps ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+        rfcExpDigitRest, .seq rfcB10 k0⟩
+        ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+          .ite (rfcNotDigitAt (.var "e" .u64)) rfcRetZero .skip,
+          .seq rfcExpRest (.seq rfcB10 k0)⟩ := by
+      rw [rfcExpDigitRest_shape]
+      exact rfc_Steps_one rfc_Step_seq
+    have hsteps2 : rfc_Steps ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+        .ite (rfcNotDigitAt (.var "e" .u64)) rfcRetZero .skip,
+          .seq rfcExpRest (.seq rfcB10 k0)⟩
+        ⟨rfcEnvAt b o i n s d (e0 + q), m, shippedProgram, .u64,
+          rfcRetZero, .seq rfcExpRest (.seq rfcB10 k0)⟩ :=
+      rfc_Steps_one (rfc_Step_iteT hT)
+    have hpass : RetPass (.seq rfcExpRest (.seq rfcB10 k0)) k0 :=
+      fun {env m p rt v o} h => SResumeRet.seq (SResumeRet.seq h)
+    have hret : rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d (e0 + q)) m k0
+        (.seq rfcExpRest (.seq rfcB10 k0))
+        (.ret (some (.num 0 .int))) (.int 0) m :=
+      rfc_Ends_ret0_u64 (k0 := k0) hpass
+    have hE := rfc_Ends_steps hsteps1 (rfc_Ends_steps hsteps2 hret)
+    have hz : rfc_absOpt e0 (rfc_cNumExp (bs.drop e0)) = 0 :=
+      rfc_absOpt_cNumExp_nodigit (u := bs.drop e0) (e := e0) hgo
+        (by rw [hq]; exact hdfalse)
+    simpa [hz] using hE
+
+theorem rfc_exp_ends {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+      (.seq rfcB10 k0) rfcExpBranch
+      (.int (rfc_absOpt e (rfc_cNumExp (bs.drop e)) : Int)) m := by
+  have he64 : e < 2 ^ 64 := by omega
+  have hcond := rfc_evalCond_exp (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes he
+  by_cases hgo : e < n ∧ (bs.get? e = some 0x65 ∨ bs.get? e = some 0x45)
+  · have hhead : evalCond (rfcEnvAt b o i n s d e) m rfcExpCond = .ok true := by
+      rw [hcond]; simp [hgo]
+    have hgo_u : (bs.drop e).get? 0 = some 0x65 ∨ (bs.drop e).get? 0 = some 0x45 := by
+      have h0 : (bs.drop e).get? 0 = bs.get? e :=
+        (rfc_get?_eq_drop_zero (x := bs) (e := e)).symm
+      rcases hgo.2 with h | h
+      · left; rw [h0]; exact h
+      · right; rw [h0]; exact h
+    by_cases hs : e + 1 < n ∧ (bs.get? (e + 1) = some 0x2B ∨ bs.get? (e + 1) = some 0x2D)
+    · have hq : rfc_cNumExpQ (bs.drop e) = 2 := by
+        unfold rfc_cNumExpQ
+        rw [show (bs.drop e).get? 1 = bs.get? (e + 1) from by
+          simp only [List.get?]
+          rw [List.getElem?_drop]]
+        rw [if_pos hs.2]
+      have hsign : evalCond (rfcEnvAt b o i n s d (e + 1)) m rfcSignCond = .ok true := by
+        have hc := rfc_evalCond_sign (bs := bs) (b := b) (o := o) (i := i)
+          (n := n) (s := s) (d := d) (e := e + 1) (m := m) hlen hn64 hbytes (by omega)
+        rw [hc]; simp [hs]
+      have he1 : e + 1 < 2 ^ 64 := by omega
+      have he2 : (e + 1) + 1 < 2 ^ 64 := by omega
+      have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcExpBranch, .seq rfcB10 k0⟩
+          ⟨rfcEnvAt b o i n s d (e + 2), m, shippedProgram, .u64,
+            rfcExpDigitRest, .seq rfcB10 k0⟩ := by
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteT hhead)) ?_
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_assign
+          (rfc_eval_arith_add1 (rfcEnvAt_e b o i n s d e) he1)
+          (rfc_cast_u64_u64 (Int.natCast_nonneg (e + 1))
+            (by exact_mod_cast he1)))) ?_
+        rw [rfcEnvAt_update_e]
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteT hsign)) ?_
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_assign
+          (rfc_eval_arith_add1 (rfcEnvAt_e b o i n s d (e + 1)) he2)
+          (rfc_cast_u64_u64 (Int.natCast_nonneg ((e + 1) + 1))
+            (by exact_mod_cast he2)))) ?_
+        rw [rfcEnvAt_update_e]
+        exact .refl _
+      have hEdigit := rfc_exp_digit_ends (bs := bs) (b := b) (o := o) (i := i)
+        (n := n) (s := s) (d := d) (e0 := e) (q := 2) (m := m) (k0 := k0)
+        hlen hn64 hbytes hgo_u hq (by omega)
+      have hE := rfc_Ends_steps hsteps hEdigit
+      simpa [show e + 2 = e + 2 from rfl] using hE
+    · have hq : rfc_cNumExpQ (bs.drop e) = 1 := by
+        unfold rfc_cNumExpQ
+        rw [show (bs.drop e).get? 1 = bs.get? (e + 1) from by
+          simp only [List.get?]
+          rw [List.getElem?_drop]]
+        rw [if_neg]
+        intro hA
+        apply hs
+        refine ⟨?_, hA⟩
+        rcases hA with h | h <;>
+          (have := h; simp only [List.get?] at this;
+           have hlt := (List.getElem?_eq_some_iff.mp this).1; omega)
+      have hsign : evalCond (rfcEnvAt b o i n s d (e + 1)) m rfcSignCond = .ok false := by
+        have hc := rfc_evalCond_sign (bs := bs) (b := b) (o := o) (i := i)
+          (n := n) (s := s) (d := d) (e := e + 1) (m := m) hlen hn64 hbytes (by omega)
+        rw [hc]
+        have hdec : decide (e + 1 < n ∧ (bs.get? (e + 1) = some 0x2B ∨
+            bs.get? (e + 1) = some 0x2D)) = false := by
+          by_cases h : e + 1 < n ∧ (bs.get? (e + 1) = some 0x2B ∨
+            bs.get? (e + 1) = some 0x2D)
+          · exact absurd h hs
+          · simp [h]
+        rw [hdec]
+      have he1 : e + 1 < 2 ^ 64 := by omega
+      have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcExpBranch, .seq rfcB10 k0⟩
+          ⟨rfcEnvAt b o i n s d (e + 1), m, shippedProgram, .u64,
+            rfcExpDigitRest, .seq rfcB10 k0⟩ := by
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteT hhead)) ?_
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_assign
+          (rfc_eval_arith_add1 (rfcEnvAt_e b o i n s d e) he1)
+          (rfc_cast_u64_u64 (Int.natCast_nonneg (e + 1))
+            (by exact_mod_cast he1)))) ?_
+        rw [rfcEnvAt_update_e]
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hsign)) ?_
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+        exact .refl _
+      have hEdigit := rfc_exp_digit_ends (bs := bs) (b := b) (o := o) (i := i)
+        (n := n) (s := s) (d := d) (e0 := e) (q := 1) (m := m) (k0 := k0)
+        hlen hn64 hbytes hgo_u hq (by omega)
+      exact rfc_Ends_steps hsteps hEdigit
+  · have hskip : evalCond (rfcEnvAt b o i n s d e) m rfcExpCond = .ok false := by
+      rw [hcond]; simp [hgo]
+    have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcExpBranch, .seq rfcB10 k0⟩
+        ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB10, k0⟩ := by
+      refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hskip)) ?_
+      refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+      exact .refl _
+    have hB10 := rfc_B10_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+      (s := s) (d := d) (e' := e) (m := m) (k0 := k0) hlen hn64 hbytes he
+    have hskip_u : ¬ ((bs.drop e).get? 0 = some 0x65 ∨ (bs.drop e).get? 0 = some 0x45) := by
+      rintro (h | h)
+      · have hb : bs.get? e = some 0x65 := by
+          rw [rfc_get?_eq_drop_zero (x := bs) (e := e)]; exact h
+        have hlt : e < n := by
+          have hh := hb; simp only [List.get?] at hh
+          have := (List.getElem?_eq_some_iff.mp hh).1
+          omega
+        exact hgo ⟨hlt, Or.inl hb⟩
+      · have hb : bs.get? e = some 0x45 := by
+          rw [rfc_get?_eq_drop_zero (x := bs) (e := e)]; exact h
+        have hlt : e < n := by
+          have hh := hb; simp only [List.get?] at hh
+          have := (List.getElem?_eq_some_iff.mp hh).1
+          omega
+        exact hgo ⟨hlt, Or.inr hb⟩
+    have hs := rfc_absOpt_cNumExp_skip (u := bs.drop e) (e := e) hskip_u
+    have hE := rfc_Ends_steps hsteps hB10
+    simpa [hs] using hE
+
+def rfcFracRest : SStmt :=
+  .seq (rfcScanAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64))
+    rfcExpAfterScan
+
+theorem rfcFracBranch_shape :
+    rfcFracBranch =
+      .ite rfcFracCond
+        (.seq (.ite (rfcNotDigitAt
+            (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip)
+          rfcFracRest)
+        .skip := rfl
+
+theorem rfcFracRest_shape :
+    rfcFracRest =
+      .seq (rfcScanAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64))
+        rfcExpAfterScan := rfl
+
+theorem rfc_eval_arith_add1' {E : Env} {m : Mem} {e k : Nat}
+    (he : E "e" = some (.int (k : Int))) (hk : k + 1 < 2 ^ 64) :
+    evalExpr E m (.arith .add (.var "e" .u64) (.num 1 .int) .u64) =
+      .ok (.int ((k + 1 : Nat) : Int)) :=
+  rfc_eval_arith_add1 (x := "e") he hk
+
+theorem rfc_frac_ends {bs : List UInt8} {b o i n s d e : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hn64 : n < 2 ^ 64)
+    (hbytes : (Assertion.bytes b o bs).holds m) (he : e ≤ n) (he1_64 : e + 1 < 2 ^ 64) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+      (.seq rfcB9 k0) rfcFracBranch
+      (.int (rfc_absOpt e (rfc_cNumTail (bs.drop e)) : Int)) m := by
+  have he64 : e < 2 ^ 64 := by omega
+  have hcond := rfc_evalCond_frac (bs := bs) (b := b) (o := o) (i := i)
+    (n := n) (s := s) (d := d) (e := e) (m := m) hlen hn64 hbytes he
+  by_cases hdot : e < n ∧ bs.get? e = some 0x2E
+  · have hdot_u : (bs.drop e).get? 0 = some 0x2E := by
+      have h0 : (bs.drop e).get? 0 = bs.get? e :=
+        (rfc_get?_eq_drop_zero (x := bs) (e := e)).symm
+      rw [h0]; exact hdot.2
+    have hfracT : evalCond (rfcEnvAt b o i n s d e) m rfcFracCond = .ok true := by
+      rw [hcond]; simp [hdot]
+    have he1 : e + 1 < 2 ^ 64 := by omega
+    by_cases hd : rfc_cNumDigit (bs.drop e) 1 = true
+    · obtain ⟨c, hgetq, hdigq⟩ := (rfc_cNumDigit_eq_true_iff (bs.drop e) 1).mp hd
+      have hgetq' : bs.get? (e + 1) = some c := by
+        have h := hgetq
+        simp only [List.get?] at h ⊢
+        rwa [List.getElem?_drop] at h
+      have hqlen : 1 < (bs.drop e).length := by
+        have h := hgetq; simp only [List.get?] at h
+        exact (List.getElem?_eq_some_iff.mp h).1
+      have hklt : e + 1 < n := by
+        rw [List.length_drop, hlen] at hqlen; omega
+      have hbo : byteOf m b o (e + 1) = c.toNat := rfc_byteOf_of hbytes (by omega) hgetq'
+      have hdig : isDigitNat (byteOf m b o (e + 1)) := by
+        rw [hbo]; exact (rfc_isDigitByte_true_iff c).mp hdigq
+      have hidx : evalExpr (rfcEnvAt b o i n s d e) m
+          (.arith .add (.var "e" .u64) (.num 1 .int) .u64) =
+          .ok (.int ((e + 1 : Nat) : Int)) :=
+        rfc_eval_arith_add1' (E := rfcEnvAt b o i n s d e) (m := m)
+          (e := e) (k := e) (rfcEnvAt_e b o i n s d e) he1
+      have hcondD := rfc_evalCond_notDigitAt_gen (bs := bs) (b := b) (o := o)
+        (i := i) (n := n) (s := s) (d := d) (e := e) (m := m)
+        (idx := .arith .add (.var "e" .u64) (.num 1 .int) .u64) (k := e + 1)
+        (rfcEnvAt_data b o i n s d e) rfl hidx
+        (rfcEnvAt_n b o i n s d e) (by omega) hn64 hbytes hklt (by omega)
+      have hF : evalCond (rfcEnvAt b o i n s d e) m
+          (rfcNotDigitAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64))
+          = .ok false := by
+        rw [hcondD]; simp [hklt, hdig]
+      have hpre := rfc_numberPre_of (bs := bs) (b := b) (o := o) (n := n)
+        (k := e + 1) (m := m) hlen hn64 hbytes hklt hdig
+      have hdata := rfcEnvAt_data b o i n s d e
+      have hn := rfcEnvAt_n b o i n s d e
+      have hidxty : SExpr.ty (.arith .add (.var "e" .u64) (.num 1 .int) .u64) = .u64 := rfl
+      obtain ⟨n1, hrun1⟩ := rfc_scan_run (E := rfcEnvAt b o i n s d e)
+        (m := m) (k0 := .seq rfcB9 k0) (rest := rfcExpAfterScan)
+        (b := b) (o := o) (n := n) (s' := e + 1)
+        (idx := .arith .add (.var "e" .u64) (.num 1 .int) .u64)
+        hdata hn hidx hidxty hn64 he1 hpre
+      have hres := rfc_scanStop_digitRun (bs := bs) (b := b) (o := o) (m := m)
+        hbytes (e + 1) (by omega)
+      have hresn : numberResult (byteOf m b o) n (e + 1)
+          = (e + 1) + (digitRun (bs.drop (e + 1))).1.length := by
+        show scanStop (byteOf m b o) n (e + 1) = _
+        rw [← hlen]; exact hres
+      have hd'le : numberResult (byteOf m b o) n (e + 1) ≤ n := by
+        rw [hresn]
+        have := rfc_digitRun_len_le (bs.drop (e + 1))
+        rw [List.length_drop, hlen] at this
+        omega
+      have hD : numberResult (byteOf m b o) n (e + 1)
+          = e + rfc_cNumRunEnd (bs.drop e) 1 := by
+        rw [hresn]
+        unfold rfc_cNumRunEnd
+        rw [show (digitRun ((bs.drop e).drop 1)).1.length
+            = (digitRun (bs.drop (e + 1))).1.length from by rw [List.drop_drop]]
+        omega
+      have hdropd : bs.drop (numberResult (byteOf m b o) n (e + 1))
+          = (bs.drop e).drop (rfc_cNumRunEnd (bs.drop e) 1) := by
+        rw [hD, List.drop_drop]
+      have hne : rfc_cNumRunEnd (bs.drop e) 1 ≠ 0 := rfc_cNumRunEnd_ne_zero hd
+      have hexp : rfc_absOpt (numberResult (byteOf m b o) n (e + 1))
+            (rfc_cNumExp (bs.drop (numberResult (byteOf m b o) n (e + 1))))
+          = rfc_absOpt e (rfc_cNumTail (bs.drop e)) := by
+        rw [hdropd, hD]
+        exact rfc_absOpt_cNumTail_dot (u := bs.drop e) (e := e) hdot_u hd hne
+      have hstepsA : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcFracBranch, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            .seq (.ite (rfcNotDigitAt
+              (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip)
+              rfcFracRest, .seq rfcB9 k0⟩ := by
+        rw [rfcFracBranch_shape]
+        exact rfc_Steps_one (rfc_Step_iteT hfracT)
+      have hstepsB : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          .seq (.ite (rfcNotDigitAt
+            (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip)
+            rfcFracRest, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            .ite (rfcNotDigitAt
+              (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip,
+            .seq rfcFracRest (.seq rfcB9 k0)⟩ :=
+        rfc_Steps_one rfc_Step_seq
+      have hstepsC : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          .ite (rfcNotDigitAt
+            (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip,
+            .seq rfcFracRest (.seq rfcB9 k0)⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            rfcFracRest, .seq rfcB9 k0⟩ := by
+        refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hF)) ?_
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+        exact .refl _
+      have hstepsD : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcFracRest, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            rfcScanAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64),
+            .seq rfcExpAfterScan (.seq rfcB9 k0)⟩ := by
+        rw [rfcFracRest_shape]
+        exact rfc_Steps_one rfc_Step_seq
+      have hstepsE : rfc_Steps ⟨Env.update (rfcEnvAt b o i n s d e) "d"
+            (.int ((numberResult (byteOf m b o) n (e + 1)) : Int)), m, shippedProgram, .u64,
+            rfcExpAfterScan, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s (numberResult (byteOf m b o) n (e + 1))
+              (numberResult (byteOf m b o) n (e + 1)), m, shippedProgram, .u64,
+            rfcB9, k0⟩ := by
+        have hE0 : rfc_Steps ⟨Env.update (rfcEnvAt b o i n s d e) "d"
+            (.int ((numberResult (byteOf m b o) n (e + 1)) : Int)), m, shippedProgram, .u64,
+            rfcExpAfterScan, .seq rfcB9 k0⟩
+            ⟨rfcEnvAt b o i n s (numberResult (byteOf m b o) n (e + 1)) e, m,
+              shippedProgram, .u64, rfcExpAfterScan, .seq rfcB9 k0⟩ := by
+          rw [rfcEnvAt_update_d (b := b) (o := o) (i := i) (n := n)
+            (s := s) (d := d) (e := e) (d' := numberResult (byteOf m b o) n (e + 1))]
+          exact .refl _
+        refine rfc_Steps.trans hE0 ?_
+        refine rfc_Steps.trans (rfc_Steps_one rfc_Step_seq) ?_
+        refine rfc_Steps.trans (rfc_dzero_continue_g (b := b) (o := o) (i := i)
+          (n := n) (s := s) (d := (numberResult (byteOf m b o) n (e + 1))) (e := e) (m := m)
+          (k0 := .seq rfcB9 k0) (next := rfcAssignED)
+          (by have := hd'le; omega) ?_) ?_
+        · intro hz; apply hne; omega
+        · exact rfc_assignED_g (b := b) (o := o) (i := i) (n := n) (s := s)
+            (d := (numberResult (byteOf m b o) n (e + 1))) (e := e) (m := m)
+            (k0 := k0) (next := rfcB9) (by have := hd'le; omega)
+      have hpreSteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcFracBranch, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            rfcScanAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64),
+            .seq rfcExpAfterScan (.seq rfcB9 k0)⟩ :=
+        rfc_Steps.trans hstepsA (rfc_Steps.trans hstepsB (rfc_Steps.trans hstepsC hstepsD))
+      have hstepsExp : rfc_Steps ⟨rfcEnvAt b o i n s (numberResult (byteOf m b o) n (e + 1))
+            (numberResult (byteOf m b o) n (e + 1)), m, shippedProgram, .u64, rfcB9, k0⟩
+          ⟨rfcEnvAt b o i n s (numberResult (byteOf m b o) n (e + 1))
+              (numberResult (byteOf m b o) n (e + 1)), m, shippedProgram, .u64,
+            rfcExpBranch, .seq rfcB10 k0⟩ := rfc_Steps_one rfc_Step_seq
+      have hEscan : rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+          (.seq rfcExpAfterScan (.seq rfcB9 k0))
+          (rfcScanAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64))
+          (.int (rfc_absOpt (numberResult (byteOf m b o) n (e + 1))
+            (rfc_cNumExp (bs.drop (numberResult (byteOf m b o) n (e + 1)))) : Int)) m :=
+        rfc_Ends_run hrun1 (rfc_Ends_steps hstepsE (rfc_Ends_steps hstepsExp
+          (rfc_exp_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+            (s := s) (d := numberResult (byteOf m b o) n (e + 1))
+            (e := numberResult (byteOf m b o) n (e + 1)) (m := m) (k0 := k0)
+            hlen hn64 hbytes (by have := hd'le; omega))))
+      have hE := rfc_Ends_steps hpreSteps hEscan
+      simpa [hexp] using hE
+    · -- no digit after the dot
+      have hdfalse : rfc_cNumDigit (bs.drop e) 1 = false := Bool.eq_false_iff.mpr hd
+      have hnot : ¬ (e + 1 < n ∧ isDigitNat (byteOf m b o (e + 1))) := by
+        rintro ⟨hklt, hdig⟩
+        have hcell := hbytes (e + 1) (by omega)
+        have hgc : bs.get? (e + 1) = some (bs.get ⟨e + 1, by omega⟩) :=
+          List.getElem?_eq_getElem (by omega)
+        have hbo : byteOf m b o (e + 1) = (bs.get ⟨e + 1, by omega⟩).toNat := by
+          rw [byteOf, hcell]
+        have hdigb : isDigitByte (bs.get ⟨e + 1, by omega⟩) = true := by
+          rw [rfc_isDigitByte_true_iff]; rwa [hbo] at hdig
+        have hcd : rfc_cNumDigit bs (e + 1) = true := by
+          simp only [rfc_cNumDigit, hgc, hdigb]
+        have := rfc_cNumDigit_drop bs e 1
+        rw [← this] at hcd
+        rw [hdfalse] at hcd
+        exact Bool.noConfusion hcd
+      have hidx : evalExpr (rfcEnvAt b o i n s d e) m
+          (.arith .add (.var "e" .u64) (.num 1 .int) .u64) =
+          .ok (.int ((e + 1 : Nat) : Int)) :=
+        rfc_eval_arith_add1' (E := rfcEnvAt b o i n s d e) (m := m)
+          (e := e) (k := e) (rfcEnvAt_e b o i n s d e) he1_64
+      have hT : evalCond (rfcEnvAt b o i n s d e) m
+          (rfcNotDigitAt (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) = .ok true := by
+        by_cases hklt : e + 1 < n
+        · have hcondD := rfc_evalCond_notDigitAt_gen (bs := bs) (b := b) (o := o)
+            (i := i) (n := n) (s := s) (d := d) (e := e) (m := m)
+            (idx := .arith .add (.var "e" .u64) (.num 1 .int) .u64) (k := e + 1)
+            (rfcEnvAt_data b o i n s d e) rfl hidx
+            (rfcEnvAt_n b o i n s d e) (by omega) hn64 hbytes hklt (by omega)
+          rw [hcondD]; simp [hnot]
+        · have hcondG := rfc_evalCond_notDigitAt_gen_ge (bs := bs) (b := b) (o := o)
+            (i := i) (n := n) (s := s) (d := d) (e := e) (m := m)
+            (idx := .arith .add (.var "e" .u64) (.num 1 .int) .u64) (k := e + 1)
+            (rfcEnvAt_data b o i n s d e) rfl hidx
+            (rfcEnvAt_n b o i n s d e) (by omega) hn64 hklt
+          exact hcondG
+      have hsteps1 : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcFracBranch, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            .seq (.ite (rfcNotDigitAt
+              (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip)
+              rfcFracRest, .seq rfcB9 k0⟩ := by
+        rw [rfcFracBranch_shape]
+        exact rfc_Steps_one (rfc_Step_iteT hfracT)
+      have hsteps2 : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          .seq (.ite (rfcNotDigitAt
+            (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip)
+            rfcFracRest, .seq rfcB9 k0⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            .ite (rfcNotDigitAt
+              (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip,
+            .seq rfcFracRest (.seq rfcB9 k0)⟩ :=
+        rfc_Steps_one rfc_Step_seq
+      have hsteps3 : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          .ite (rfcNotDigitAt
+            (.arith .add (.var "e" .u64) (.num 1 .int) .u64)) rfcRetZero .skip,
+            .seq rfcFracRest (.seq rfcB9 k0)⟩
+          ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+            rfcRetZero, .seq rfcFracRest (.seq rfcB9 k0)⟩ :=
+        rfc_Steps_one (rfc_Step_iteT hT)
+      have hpass : RetPass (.seq rfcFracRest (.seq rfcB9 k0)) k0 :=
+        fun {env m p rt v o} h => SResumeRet.seq (SResumeRet.seq h)
+      have hret : rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n s d e) m k0
+          (.seq rfcFracRest (.seq rfcB9 k0))
+          (.ret (some (.num 0 .int))) (.int 0) m :=
+        rfc_Ends_ret0_u64 (k0 := k0) hpass
+      have hE := rfc_Ends_steps hsteps1 (rfc_Ends_steps hsteps2 (rfc_Ends_steps hsteps3 hret))
+      have hz : rfc_absOpt e (rfc_cNumTail (bs.drop e)) = 0 :=
+        rfc_absOpt_cNumTail_nodigit (u := bs.drop e) (e := e) hdot_u hdfalse
+      simpa [hz] using hE
+  · -- no dot
+    have hnodot : ¬ ((bs.drop e).get? 0 = some 0x2E) := by
+      intro h
+      have hb : bs.get? e = some 0x2E := by
+        rw [rfc_get?_eq_drop_zero (x := bs) (e := e)]; exact h
+      have hlt : e < n := by
+        have hh := hb; simp only [List.get?] at hh
+        have := (List.getElem?_eq_some_iff.mp hh).1; omega
+      exact hdot ⟨hlt, hb⟩
+    have hskip : evalCond (rfcEnvAt b o i n s d e) m rfcFracCond = .ok false := by
+      rw [hcond]; simp [hdot]
+    have hsteps : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcFracBranch, .seq rfcB9 k0⟩
+        ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64, rfcB9, k0⟩ := by
+      rw [rfcFracBranch_shape]
+      refine rfc_Steps.trans (rfc_Steps_one (rfc_Step_iteF hskip)) ?_
+      refine rfc_Steps.trans (rfc_Steps_one rfc_Step_skip) ?_
+      exact .refl _
+    have hstepsExp : rfc_Steps ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+        rfcB9, k0⟩
+        ⟨rfcEnvAt b o i n s d e, m, shippedProgram, .u64,
+          rfcExpBranch, .seq rfcB10 k0⟩ := rfc_Steps_one rfc_Step_seq
+    have hE := rfc_Ends_steps hsteps (rfc_Ends_steps hstepsExp
+      (rfc_exp_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+        (s := s) (d := d) (e := e) (m := m) (k0 := k0) hlen hn64 hbytes he))
+    have hval : rfc_absOpt e (rfc_cNumTail (bs.drop e))
+        = rfc_absOpt e (rfc_cNumExp (bs.drop e)) :=
+      rfc_absOpt_cNumTail_nodot (u := bs.drop e) (e := e) hnodot
+    simpa [hval] using hE
+
+theorem rfc_int_ends {bs : List UInt8} {b o i n : Nat} {m : Mem} {k0 : SCont}
+    (hlen : bs.length = n) (hi : i < n) (hn30 : n < 2 ^ 30)
+    (hbytes : (Assertion.bytes b o bs).holds m)
+    (hstart : bs.get? i = some 0x2D ∨
+      ∃ d : UInt8, bs.get? i = some d ∧ 48 ≤ d.toNat ∧ d.toNat ≤ 57) :
+    rfc_Ends shippedProgram .u64 (rfcEnvAt b o i n i 0 0) m k0 k0 rfcB2
+      (.int (rfc_absOpt i (rfc_cNumEnd (bs.drop i)) : Int)) m := by
+  have hn64 : n < 2 ^ 64 := by omega
+  have hi64 : i < 2 ^ 64 := by omega
+  have hs0le : rfc_cNumS (bs.drop i) ≤ 1 := by
+    unfold rfc_cNumS; split <;> omega
+  have hs : i + rfc_cNumS (bs.drop i) ≤ n := by omega
+  have hs64 : i + rfc_cNumS (bs.drop i) < 2 ^ 64 := by omega
+  have hstepsMinus : rfc_Steps ⟨rfcEnvAt b o i n i 0 0, m, shippedProgram, .u64,
+      rfcB2, k0⟩
+      ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m,
+        shippedProgram, .u64, rfcB3, k0⟩ :=
+    rfc_Steps.trans (rfc_Steps_one rfc_Step_seq)
+      (rfc_minus_steps (bs := bs) (b := b) (o := o) (i := i) (n := n)
+        (m := m) (k := k0) hlen hi hn64 hbytes)
+  have hstepsDigit : rfc_Steps ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m,
+      shippedProgram, .u64, rfcB3, k0⟩
+      ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m,
+        shippedProgram, .u64, rfcDigitIf, .seq rfcB4 k0⟩ :=
+    rfc_Steps_one rfc_Step_seq
+  by_cases hd : rfc_cNumDigit (bs.drop i) (rfc_cNumS (bs.drop i)) = true
+  · -- a digit at the sign-adjusted cursor
+    obtain ⟨c, hgetq, hdigq⟩ :=
+      (rfc_cNumDigit_eq_true_iff (bs.drop i) (rfc_cNumS (bs.drop i))).mp hd
+    have hgetq' : bs.get? (i + rfc_cNumS (bs.drop i)) = some c := by
+      have h := hgetq
+      simp only [List.get?] at h ⊢
+      rwa [List.getElem?_drop] at h
+    have hqlen : rfc_cNumS (bs.drop i) < (bs.drop i).length := by
+      have h := hgetq; simp only [List.get?] at h
+      exact (List.getElem?_eq_some_iff.mp h).1
+    have hklt : i + rfc_cNumS (bs.drop i) < n := by
+      rw [List.length_drop, hlen] at hqlen; omega
+    have hbo : byteOf m b o (i + rfc_cNumS (bs.drop i)) = c.toNat :=
+      rfc_byteOf_of hbytes (by omega) hgetq'
+    have hdig : isDigitNat (byteOf m b o (i + rfc_cNumS (bs.drop i))) := by
+      rw [hbo]; exact (rfc_isDigitByte_true_iff c).mp hdigq
+    have hstepsDigitCont : rfc_Steps ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m,
+        shippedProgram, .u64, rfcDigitIf, .seq rfcB4 k0⟩
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m,
+          shippedProgram, .u64, rfcB4, k0⟩ :=
+      rfc_digit_continue_g (bs := bs) (b := b) (o := o) (i := i) (n := n)
+        (s := i + rfc_cNumS (bs.drop i)) (d := 0) (e := 0) (m := m)
+        (k0 := k0) (next := rfcB4) hlen hn64 hbytes hs ⟨hklt, hdig⟩
+    have hpre := rfc_numberPre_of (bs := bs) (b := b) (o := o) (n := n)
+      (k := i + rfc_cNumS (bs.drop i)) (m := m) hlen hn64 hbytes hklt hdig
+    have hidx : evalExpr (rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0) m
+        (.var "s" .u64) = .ok (.int ((i + rfc_cNumS (bs.drop i) : Nat) : Int)) :=
+      rfc_eval_var (m := m) (ty := .u64)
+        (rfcEnvAt_s b o i n (i + rfc_cNumS (bs.drop i)) 0 0)
+    obtain ⟨n1, hrun1⟩ := rfc_scan_run
+      (E := rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0)
+      (m := m) (k0 := k0) (rest := rfcB5)
+      (b := b) (o := o) (n := n) (s' := i + rfc_cNumS (bs.drop i))
+      (idx := .var "s" .u64)
+      (rfcEnvAt_data b o i n (i + rfc_cNumS (bs.drop i)) 0 0)
+      (rfcEnvAt_n b o i n (i + rfc_cNumS (bs.drop i)) 0 0)
+      hidx rfl hn64 hs64 hpre
+    have hstepsScan : rfc_Steps
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m, shippedProgram, .u64,
+          rfcB4, k0⟩
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0, m, shippedProgram, .u64,
+          rfcScanAt (.var "s" .u64), .seq rfcB5 k0⟩ :=
+      rfc_Steps_one rfc_Step_seq
+    have hres := rfc_scanStop_digitRun (bs := bs) (b := b) (o := o) (m := m)
+      hbytes (i + rfc_cNumS (bs.drop i)) (by omega)
+    have hresn : numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))
+        = (i + rfc_cNumS (bs.drop i))
+          + (digitRun (bs.drop (i + rfc_cNumS (bs.drop i)))).1.length := by
+      show scanStop (byteOf m b o) n (i + rfc_cNumS (bs.drop i)) = _
+      rw [← hlen]; exact hres
+    have hd'le : numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)) ≤ n := by
+      rw [hresn]
+      have := rfc_digitRun_len_le (bs.drop (i + rfc_cNumS (bs.drop i)))
+      rw [List.length_drop, hlen] at this
+      omega
+    have hD : numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))
+        = i + rfc_cNumRunEnd (bs.drop i) (rfc_cNumS (bs.drop i)) := by
+      rw [hresn]
+      unfold rfc_cNumRunEnd
+      rw [show (digitRun ((bs.drop i).drop (rfc_cNumS (bs.drop i)))).1.length
+          = (digitRun (bs.drop (i + rfc_cNumS (bs.drop i)))).1.length from by
+        rw [List.drop_drop]]
+      omega
+    have hdropd : bs.drop (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+        = (bs.drop i).drop (rfc_cNumRunEnd (bs.drop i) (rfc_cNumS (bs.drop i))) := by
+      rw [hD, List.drop_drop]
+    have hne : rfc_cNumRunEnd (bs.drop i) (rfc_cNumS (bs.drop i)) ≠ 0 :=
+      rfc_cNumRunEnd_ne_zero hd
+    have hstepsAfterScan : rfc_Steps
+        ⟨Env.update (rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0) "d"
+          (.int ((numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) : Int)),
+          m, shippedProgram, .u64, rfcB5, k0⟩
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+            (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+          shippedProgram, .u64, rfcDZeroIf, .seq rfcB6 k0⟩ := by
+      rw [rfcEnvAt_update_d (b := b) (o := o) (i := i) (n := n)
+        (s := i + rfc_cNumS (bs.drop i)) (d := 0) (e := 0)
+        (d' := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))]
+      exact rfc_Steps_one rfc_Step_seq
+    have hstepsDZero : rfc_Steps
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+            (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+          shippedProgram, .u64, rfcDZeroIf, .seq rfcB6 k0⟩
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+            (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+          shippedProgram, .u64, rfcB6, k0⟩ := by
+      refine rfc_Steps.trans (rfc_dzero_continue_g (b := b) (o := o) (i := i)
+        (n := n) (s := i + rfc_cNumS (bs.drop i))
+        (d := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+        (e := 0) (m := m) (k0 := k0) (next := rfcB6)
+        (by have := hd'le; omega) ?_) ?_
+      · intro hz; apply hne; omega
+      · exact .refl _
+    have hstepsLead : rfc_Steps
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+            (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+          shippedProgram, .u64, rfcB6, k0⟩
+        ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+            (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+          shippedProgram, .u64, rfcLeadIf, .seq rfcB7 k0⟩ :=
+      rfc_Steps_one rfc_Step_seq
+    by_cases hleadcond : bs.get? (i + rfc_cNumS (bs.drop i)) = some 0x30 ∧
+        i + rfc_cNumS (bs.drop i) + 1 <
+          numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))
+    · -- leading zero: refuse
+      have hlead_lead : (bs.drop i).get? (rfc_cNumS (bs.drop i)) = some 0x30 ∧
+          rfc_cNumS (bs.drop i) + 1 <
+            rfc_cNumRunEnd (bs.drop i) (rfc_cNumS (bs.drop i)) := by
+        have hbeq : bs.get? (i + rfc_cNumS (bs.drop i)) = some 0x30 := hleadcond.1
+        have hb0 : (bs.drop i).get? (rfc_cNumS (bs.drop i))
+            = bs.get? (i + rfc_cNumS (bs.drop i)) := by
+          rw [rfc_get?_eq_drop_zero (x := bs) (e := i + rfc_cNumS (bs.drop i))]
+          rw [show bs.drop (i + rfc_cNumS (bs.drop i))
+              = (bs.drop i).drop (rfc_cNumS (bs.drop i)) from by rw [List.drop_drop]]
+          exact rfc_get?_eq_drop_zero (x := bs.drop i)
+            (e := rfc_cNumS (bs.drop i))
+        refine ⟨by rw [hb0]; exact hbeq, ?_⟩
+        have := hleadcond.2
+        rw [hD] at this
+        omega
+      have hz : rfc_absOpt i (rfc_cNumEnd (bs.drop i)) = 0 :=
+        rfc_absOpt_cNumEnd_lead (l := bs.drop i) (e := i) hd hlead_lead
+      have hElead := rfc_lead_refuse (bs := bs) (b := b) (o := o) (i := i) (n := n)
+        (s := i + rfc_cNumS (bs.drop i))
+        (d := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+        (e := 0) (m := m) (k0 := k0) hlen hn64 hbytes hklt (by omega)
+        (by have := hd'le; omega) hleadcond
+      have hEscan : rfc_Ends shippedProgram .u64
+          (rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0) m k0
+          (.seq rfcB5 k0) (rfcScanAt (.var "s" .u64)) (.int 0) m :=
+        rfc_Ends_run hrun1
+          (rfc_Ends_steps hstepsAfterScan
+            (rfc_Ends_steps hstepsDZero
+              (rfc_Ends_steps hstepsLead
+                (by simpa [hz] using hElead))))
+      have hAll := rfc_Ends_steps (rfc_Steps.trans hstepsMinus
+        (rfc_Steps.trans hstepsDigit hstepsDigitCont))
+        (rfc_Ends_steps hstepsScan hEscan)
+      simpa [hz] using hAll
+    · -- continue with the fraction/exponent/guard tail
+      have hstepsLeadCont : rfc_Steps
+          ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+            shippedProgram, .u64, rfcLeadIf, .seq rfcB7 k0⟩
+          ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+            shippedProgram, .u64, rfcB7, k0⟩ :=
+        rfc_lead_continue (bs := bs) (b := b) (o := o) (i := i) (n := n)
+          (s := i + rfc_cNumS (bs.drop i))
+          (d := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+          (e := 0) (m := m) (k0 := k0) hlen hn64 hbytes hklt (by omega)
+          (by have := hd'le; omega) hleadcond
+      have hstepsAssign : rfc_Steps
+          ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))) 0, m,
+            shippedProgram, .u64, rfcB7, k0⟩
+          ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))), m,
+            shippedProgram, .u64, rfcB8, k0⟩ :=
+        rfc_Steps.trans (rfc_Steps_one rfc_Step_seq)
+          (rfc_assignED_g (b := b) (o := o) (i := i) (n := n)
+            (s := i + rfc_cNumS (bs.drop i))
+            (d := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+            (e := 0) (m := m) (k0 := k0) (next := rfcB8)
+            (by have := hd'le; omega))
+      have hstepsFrac : rfc_Steps
+          ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))), m,
+            shippedProgram, .u64, rfcB8, k0⟩
+          ⟨rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i))), m,
+            shippedProgram, .u64, rfcFracBranch, .seq rfcB9 k0⟩ :=
+        rfc_Steps_one rfc_Step_seq
+      have hlead' : ¬ ((bs.drop i).get? (rfc_cNumS (bs.drop i)) = some 0x30 ∧
+          rfc_cNumS (bs.drop i) + 1 <
+            rfc_cNumRunEnd (bs.drop i) (rfc_cNumS (bs.drop i))) := by
+        rintro ⟨h30, hlt⟩
+        apply hleadcond
+        have hbeq : bs.get? (i + rfc_cNumS (bs.drop i)) = some 0x30 := by
+          rw [rfc_get?_eq_drop_zero (x := bs) (e := i + rfc_cNumS (bs.drop i))]
+          rw [show bs.drop (i + rfc_cNumS (bs.drop i))
+              = (bs.drop i).drop (rfc_cNumS (bs.drop i)) from by rw [List.drop_drop]]
+          rw [← rfc_get?_eq_drop_zero (x := bs.drop i) (e := rfc_cNumS (bs.drop i))]
+          exact h30
+        refine ⟨hbeq, ?_⟩
+        rw [hD]; omega
+      have hval : rfc_absOpt
+            (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+            (rfc_cNumTail (bs.drop
+              (numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))))
+          = rfc_absOpt i (rfc_cNumEnd (bs.drop i)) := by
+        rw [hdropd, hD]
+        exact rfc_absOpt_cNumEnd_digit (l := bs.drop i) (e := i)
+          hd hlead' hne
+      have hEfrac := rfc_frac_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+        (s := i + rfc_cNumS (bs.drop i))
+        (d := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+        (e := numberResult (byteOf m b o) n (i + rfc_cNumS (bs.drop i)))
+        (m := m) (k0 := k0) hlen hn64 hbytes (by have := hd'le; omega) (by omega)
+      have hEscan : rfc_Ends shippedProgram .u64
+          (rfcEnvAt b o i n (i + rfc_cNumS (bs.drop i)) 0 0) m k0
+          (.seq rfcB5 k0) (rfcScanAt (.var "s" .u64))
+          (.int (rfc_absOpt i (rfc_cNumEnd (bs.drop i)) : Int)) m := by
+        refine rfc_Ends_run hrun1 ?_
+        refine rfc_Ends_steps hstepsAfterScan ?_
+        refine rfc_Ends_steps (rfc_Steps.trans hstepsDZero hstepsLead) ?_
+        refine rfc_Ends_steps hstepsLeadCont ?_
+        refine rfc_Ends_steps hstepsAssign ?_
+        refine rfc_Ends_steps hstepsFrac ?_
+        simpa [hval] using hEfrac
+      have hAll := rfc_Ends_steps (rfc_Steps.trans hstepsMinus
+        (rfc_Steps.trans hstepsDigit hstepsDigitCont))
+        (rfc_Ends_steps hstepsScan hEscan)
+      simpa using hAll
+  · -- no digit: refuse
+    have hdfalse : rfc_cNumDigit (bs.drop i) (rfc_cNumS (bs.drop i)) = false :=
+      Bool.eq_false_iff.mpr hd
+    have hnot : ¬ (i + rfc_cNumS (bs.drop i) < n ∧
+        isDigitNat (byteOf m b o (i + rfc_cNumS (bs.drop i)))) := by
+      rintro ⟨hklt, hdig⟩
+      have hcell := hbytes (i + rfc_cNumS (bs.drop i)) (by omega)
+      have hgc : bs.get? (i + rfc_cNumS (bs.drop i)) =
+          some (bs.get ⟨i + rfc_cNumS (bs.drop i), by omega⟩) :=
+        List.getElem?_eq_getElem (by omega)
+      have hbo : byteOf m b o (i + rfc_cNumS (bs.drop i)) =
+          (bs.get ⟨i + rfc_cNumS (bs.drop i), by omega⟩).toNat := by
+        rw [byteOf, hcell]
+      have hdigb : isDigitByte (bs.get ⟨i + rfc_cNumS (bs.drop i), by omega⟩) = true := by
+        rw [rfc_isDigitByte_true_iff]; rwa [hbo] at hdig
+      have hcd : rfc_cNumDigit bs (i + rfc_cNumS (bs.drop i)) = true := by
+        simp only [rfc_cNumDigit, hgc, hdigb]
+      have := rfc_cNumDigit_drop bs i (rfc_cNumS (bs.drop i))
+      rw [← this] at hcd
+      rw [hdfalse] at hcd
+      exact Bool.noConfusion hcd
+    have hE := rfc_digit_refuse_g (bs := bs) (b := b) (o := o) (i := i) (n := n)
+      (s := i + rfc_cNumS (bs.drop i)) (d := 0) (e := 0) (m := m)
+      (k0 := k0) (next := rfcB4) hlen hn64 hbytes hs hnot
+    have hAll := rfc_Ends_steps (rfc_Steps.trans hstepsMinus hstepsDigit) hE
+    have hz : rfc_absOpt i (rfc_cNumEnd (bs.drop i)) = 0 :=
+      rfc_absOpt_cNumEnd_nodigit (l := bs.drop i) (e := i) hdfalse
+    simpa [hz] using hAll
+
 theorem rfc_number_run_universal :
-    ∀ (bs : List UInt8) (args : List Val) (m : Mem) (k : SCont),
-      rfcNumberPre bs args m →
-        ∃ (f : SFunc) (v : Val) (m' : Mem),
-          shippedProgram.lookup "rfc_number" = some f ∧
-            rfcNumberPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
-  sorry
+    ∀ (bs : List UInt8) (args : List Val) (m : Mem) (k : SCont), rfcNumberPre bs args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "rfc_number" = some f ∧
+          rfcNumberPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  intro bs args m k hpre
+  obtain ⟨b, o, i, n, hargs, hlen, hi, hn30, hbytes, hstart⟩ := hpre
+  have hn64 : n < 2 ^ 64 := by omega
+  have hi64 : i < 2 ^ 64 := by omega
+  obtain ⟨f, hfn⟩ : ∃ g, shippedProgram.lookup "rfc_number" = some g := ⟨_, rfl⟩
+  have hparams : f.params = [("data", .ptr .u8), ("i", .u64), ("n", .u64)] := by
+    have h : (shippedProgram.lookup "rfc_number").map (fun g => g.params) =
+        some [("data", .ptr .u8), ("i", .u64), ("n", .u64)] := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hret : f.ret = .u64 := by
+    have h : (shippedProgram.lookup "rfc_number").map (fun g => g.ret) = some .u64 := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hbodyOf : f.body = bodyOf shippedProgram "rfc_number" := by simp [bodyOf, hfn]
+  have hbody : f.body = rfcStart := by
+    rw [hbodyOf, rfc_body_eq, rfcBody_start]
+  have hval : rfc_absOpt i (rfc_cNumEnd (bs.drop i)) = rfcEnd bs i := by
+    simpa [rfc_cNumVal, rfc_absOpt] using rfc_cNumVal_eq_rfcEnd (bs := bs) (i := i) hstart
+  have hE := rfc_int_ends (bs := bs) (b := b) (o := o) (i := i) (n := n)
+    (m := m) (k0 := k) hlen hi hn30 hbytes hstart
+  rw [hval] at hE
+  have hinit : rfc_Steps ⟨bindParams f.params args, m, shippedProgram, .u64, f.body, k⟩
+      ⟨rfcEnvAt b o i n i 0 0, m, shippedProgram, .u64, rfcB2, k⟩ := by
+    rw [hparams, hbody, hargs]
+    simpa [rfc_bind] using rfc_init_steps (b := b) (o := o) (i := i) (n := n)
+      (m := m) (k := k) hi64
+  obtain ⟨n', e, env', kw, hrun, hpass, he, hcast⟩ := rfc_Ends_steps hinit hE
+  refine ⟨f, .int (rfcEnd bs i), m, hfn, ?_, ?_⟩
+  · exact ⟨b, o, i, n, hargs, hlen, rfl, rfl⟩
+  · refine ⟨n', e, env', kw, ?_, hpass, he, ?_⟩
+    · simpa [hret] using hrun
+    · simpa [hret] using hcast
+
+
+
+end RfcNumberUniversal
 
 /-- The universal `scan_token` run. -/
 theorem scan_token_run_universal :
