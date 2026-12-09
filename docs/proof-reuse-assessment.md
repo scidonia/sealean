@@ -72,7 +72,7 @@ because of binder style or spelling.
 
 | Family | Copies at `1ceeb74` | Disposition |
 | --- | --- | --- |
-| `nat_mod_2_64` | `Number.lean:252` (`number_mod_2_64`), `Skip.lean:57`, `String.lean:594` (`int_mod_2_64`), `While.lean:123` | All four copies are in modules edited here. One shared copy in `Sealean/Proofs/Facts.lean:38`; the `Number` use of `number_mod_2_64` (`Number.lean:503` `@1ceeb74`, `:498` on the final tree) now names `nat_mod_2_64`; the other three local copies deleted and their uses resolve through `open Sealean.Proofs`. |
+| `nat_mod_2_64` | `Number.lean:252` (`number_mod_2_64`), `Skip.lean:57`, `String.lean:594` (`int_mod_2_64`), `While.lean:123` | All four copies are in modules edited here. One shared copy in `Sealean/Proofs/Facts.lean:38`; the `Number` use of `number_mod_2_64` (`Number.lean:503` `@1ceeb74`, `:498` on the final tree) now names `nat_mod_2_64`; the other three local copies deleted and their uses resolve inside `Sealean.Proofs` — `Skip`, `String` and `Number` open it, and `While` declares that namespace. |
 | `Ty.interpret .u64` | Implicit: `HelperRuns.lean:6292`, `HelperRuns.lean:12366`, `ParserScalars.lean:672`. Explicit: `HelperRuns.lean:427`, `Literal.lean:128`. | The two copies in modules edited here (`ParserScalars.lean:672`, `Literal.lean:128`) merge into the explicit-`x` fact at `Sealean/Proofs/Facts.lean:50`; `ParserScalars.lean`'s implicit uses gained an explicit `_`. The three `HelperRuns` copies stay, outside the edited modules. |
 | `mem_load_u8_byte` | Nat binders: `HelperRuns.lean:6321`, `Literal.lean:152` (`literal_load_byte`), `ParserScalars.lean:685`. Block/Offset binders: `ParserFull.lean:4679`, `ParserFull.lean:10290`, `ParserScalars.lean:7479` (`scalar_load_of_cell`). | Both shapes present in the edited modules merge into `Sealean/Proofs/Facts.lean:69`; `Block`/`Offset` are `Nat` abbreviations, so the call sites unify. Literal's use became `mem_load_u8_byte hcell'`, and the four scalar-slice uses became `mem_load_u8_byte hcell`. The `HelperRuns`/`ParserFull` copies stay. |
 | `Steps_trans` | `Grammar.lean:3253`, `Number.lean:539`, `String.lean:873` (private) | Merged into `Sealean/Proofs/Facts.lean:32`; `Number`'s copy was unused. Every consumer already opens `Sealean.Proofs`. |
@@ -244,8 +244,9 @@ migrated and their local copies deleted.
 **Frame and in-bounds follow-on (A2).** The frame family is the largest
 remaining repeat: `jsonFrame_*` accounts for 59 occurrences over 8 identifiers
 and 8 files, including the `jsonFrame_refl` trio at `ParserFull.lean:9413`,
-`ParserScalars.lean:4880` and `ParserSlice.lean:783`, and the `HelperRuns`
-copies at `HelperRuns.lean:6292,6308,6321,427,1841,1848,1864,2438` and
+`ParserScalars.lean:4880` and `ParserSlice.lean:783`. The copies of the
+interpretation and byte-load facts that remain outside the edited modules sit
+at `HelperRuns.lean:6292,6308,6321,427,1841,1848,1864,2438` and
 `ParserFull.lean:4679,10290`. The `inBounds` predicates (220 occurrences over
 214 lines) and the `HaltsTo.step` transport (448 occurrences over 244 lines)
 belong to the same layer. The large JSON modules `HelperRuns`,
