@@ -396,7 +396,7 @@ In construction order, with module anchors:
   matched and the premise supplies the `.ok` and `.error` branches.
 - `jsonParse_entry` is `Examples.jsonFull_totalCorrect`
   (`Sealean/Examples/ParserFull.lean:9814`), `Examples.jsonFull_faultFree`
-  (`:10136`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3670`),
+  (`:10136`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3642`),
   `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8625`),
   `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:289`) and
   `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:133`).
@@ -405,7 +405,7 @@ In construction order, with module anchors:
   (`Sealean/Examples/ParserFull.lean:63`, `:78`, `:82`), `refLex` (`:49`) and
   `fullRefMaxTokens` (`:32`).
 - The reference side is `Walk.tokenize` (`Sealean/Json/Walk.lean:581`), the
-  structural machine `Examples.drive` (`Sealean/Examples/Grammar.lean:127`), the
+  structural machine `Examples.drive` (`Sealean/Examples/Grammar.lean:128`), the
   observation `Examples.observe` (`Sealean/Examples/FullGrammar.lean:317`),
   and the policy above.
 - `json_parse_c_total_correct` is the reified-model-body theorem:

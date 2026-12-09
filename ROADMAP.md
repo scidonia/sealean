@@ -29,10 +29,12 @@ After the closure, the proof surface is factored. A1 records the repeated proof
 idioms and centralises the exact duplicate facts; A2 extracts the memory-frame
 and writability/in-bounds invariance layer; A3 adds statement-level triples and
 a measure-indexed loop rule and adopts them in the worked contracts. The
-assessment counts — 114 duplicate declaration-signature groups (235
-declarations), 177 `Frame` occurrences, 214 `inBounds` occurrences, 244
-`HaltsTo.step` chaining sites, and `star` used only inside its own module — are
-recorded in `docs/proof-reuse-assessment.md` by A1.
+verified assessment in `docs/proof-reuse-assessment.md` measures 57 files /
+77,980 lines, 110 theorem-kind duplicate groups (221 declarations), 168 `Frame`
+occurrences (59 `jsonFrame_`), 220 `inBounds` occurrences over 214 lines, 448
+`HaltsTo.step` occurrences over 244 lines, 15 `strongRecOn` sites, 12
+`while_rule` occurrences, and `star`/`pointsTo` used only inside
+`Contracts/Assertion.lean`.
 
 | Item | Outcome |
 | --- | --- |

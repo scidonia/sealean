@@ -112,16 +112,16 @@ report artifact itself.
 
 | Item | Claim | Evidence | Status |
 | --- | --- | --- | --- |
-| W0 | Relational step is computable; the fuel runner is sound; `skip` is total correct | `Step_stepFun`, `run_sound` (`Sealean/Semantics/Run.lean`), `Examples.skip_totalCorrect` (`Sealean/Examples/Skip.lean:231`) | proved |
+| W0 | Relational step is computable; the fuel runner is sound; `skip` is total correct | `Step_stepFun`, `run_sound` (`Sealean/Semantics/Run.lean`), `Examples.skip_totalCorrect` (`Sealean/Examples/Skip.lean:227`) | proved |
 | S0 | Reference/producer interface and its composition | `specCorrect_of_agrees`, `correct_of_agrees`, `complete_of_agrees`; `toyReference_correct` (`Sealean/Json/Contract.lean`); field map in `docs/json-spec.md` section 5 | proved |
-| W1 | Generic while rule from an invariant and a decreasing variant | `while_rule` (`Sealean/Proofs/While.lean:45`), applied by the whitespace, number, string, grammar and walk loops | proved |
+| W1 | Generic while rule from an invariant and a decreasing variant | `while_rule` (`Sealean/Proofs/While.lean:41`), applied by the whitespace, number, string, grammar and walk loops | proved |
 | M1 | Calls, returns, struct fields and array elements in the semantics | call/return step rules; `Step_stepFun` covers call states; `call_fixture`, `fieldLv` and `indexLv` fixtures (`Sealean/Semantics/Call.lean`) | proved |
 | M3 | Allocation and release as extern call contracts | `allocKernel_satisfies`, `freeKernel_satisfies`, `allocPost_fresh`, `allocPost_extent`, `freePost_release`, `allocFree_run` (`Sealean/Semantics/Alloc.lean`) | proved |
 | M4 | Extern kernel calls governed by named pre/post contracts | `extern_step_contract` (`Sealean/Semantics/Extern.lean:84`), `stage1Compose_totalCorrect` (`Sealean/Contracts/Extern.lean:56`) | proved |
 | B1 | Whitespace scanner total correct at its contract | `Examples.skipWs_totalCorrect` (`Sealean/Examples/Whitespace.lean:528`) | proved |
 | B2 | Number scanner: maximal digit run and value bound | `Examples.number_totalCorrect`, `number_value_bound`, `number_maximal` (`Sealean/Examples/Number.lean`) | proved |
-| B3 | Literal scanner for `null`, `true`, `false` | `Examples.literal_totalCorrect` (`Sealean/Examples/Literal.lean:1017`) | proved |
-| B4 | String scanner: raw, escape and UTF-8 arms, refusals | `Examples.scanString_totalCorrect` (`Sealean/Examples/String.lean:2361`) | proved |
+| B3 | Literal scanner for `null`, `true`, `false` | `Examples.literal_totalCorrect` (`Sealean/Examples/Literal.lean:990`) | proved |
+| B4 | String scanner: raw, escape and UTF-8 arms, refusals | `Examples.scanString_totalCorrect` (`Sealean/Examples/String.lean:2350`) | proved |
 | B5 | Packed record store and its decode | `Examples.emitRecord_totalCorrect` (`Sealean/Examples/Emit.lean:317`), `Json.Abi.decodeRecord_encodeRecord_token` (`Sealean/Json/Abi.lean:274`) | proved |
 | C1 | Structural grammar accepts exactly the structural relation | `Examples.grammar_totalCorrect`, `grammar_agreement`, `drive_accept_iff` (`Sealean/Examples/Grammar.lean`) | proved |
 | C2 | Full value grammar: relation agreement, limits, refusal offsets | `Examples.observe_correct_complete`, `observe_ok_iff`, `observe_invalid_no_value` (`Sealean/Examples/FullGrammar.lean`) | proved |
