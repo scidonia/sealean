@@ -2406,14 +2406,2344 @@ theorem scan_number_run_universal :
 
 end ScanNumberUniversal
 
-/-- The universal `scan_string` run. -/
+section ScanStringUniversal
+
+open Sealean.Contracts
+
+
+def scan_stringBI0 : SExpr :=
+  .index (.var "p" (.ptr .u8)) (.var "i" .u64) .u8
+
+def scan_stringBI (k : Nat) : SExpr :=
+  .index (.var "p" (.ptr .u8)) (.arith .add (.var "i" .u64) (.num k .int) .u64) .u8
+
+/-! ## Pure integer and conversion facts -/
+
+theorem scan_string_emod (w a : Nat) (h : a < 2 ^ w) :
+    (a : Int) % (2 : Int) ^ w = (a : Int) := by
+  have h' : (a : Int) < ((2 ^ w : Nat) : Int) := Int.ofNat_lt.mpr h
+  exact Int.emod_eq_of_lt (Int.natCast_nonneg a) h'
+
+theorem scan_string_norm (w : Nat) (a : Nat) (h : a < 2 ^ w) :
+    Val.normalize w (a : Int) = (a : Int) := scan_string_emod w a h
+
+theorem scan_string_signedValue_of (w : Nat) (x : Int) (hx : Val.normalize w x = x)
+    (hb : x < (2 : Int) ^ (w - 1)) :
+    Val.signedValue w x = x := by
+  unfold Val.signedValue
+  dsimp only
+  rw [hx]
+  by_cases hc : x < (2 : Int) ^ (w - 1)
+  · rw [if_pos hc]
+  · exact absurd hb hc
+
+theorem scan_string_i32 (q : Nat) (hq : q < 2 ^ 31) :
+    Ty.interpret .i32 (q : Int) = (q : Int) := by
+  have h32 : q < 2 ^ 32 := by omega
+  have hnorm : Val.normalize 32 (q : Int) = (q : Int) := scan_string_norm 32 q h32
+  have hb : (q : Int) < (2 : Int) ^ (32 - 1) := by
+    have h2 : (q : Int) < ((2 ^ 31 : Nat) : Int) := Int.ofNat_lt.mpr hq
+    have h3 : ((2 ^ 31 : Nat) : Int) = (2 : Int) ^ (32 - 1) := by
+      rw [show (32 - 1) = 31 from rfl]; exact Int.natCast_pow 2 31
+    rwa [h3] at h2
+  unfold Ty.interpret
+  simp only [Ty.isSigned, Ty.bitWidth, reduceIte]
+  exact scan_string_signedValue_of 32 (q : Int) hnorm hb
+
+theorem scan_string_u64 (a : Nat) (h : a < 2 ^ 64) :
+    Ty.interpret .u64 (a : Int) = (a : Int) := by
+  unfold Ty.interpret
+  simp only [Ty.isSigned, Ty.bitWidth]
+  exact scan_string_norm 64 a h
+
+theorem scan_string_u8 (c : UInt8) :
+    Ty.interpret .u8 (c.toNat : Int) = (c.toNat : Int) := by
+  have h8 : c.toNat < 2 ^ 8 := by have := c.toNat_lt; omega
+  unfold Ty.interpret
+  simp only [Ty.isSigned, Ty.bitWidth]
+  exact scan_string_norm 8 c.toNat h8
+
+theorem scan_string_natCast_add (i k : Nat) : ((i + k : Nat) : Int) = (i : Int) + (k : Int) := by
+  push_cast; rfl
+
+/-! ## Abstract-value conversions and comparisons -/
+
+theorem scan_string_cast_u8_i32_of (x : Int) (hu : Ty.interpret .u8 x = x)
+    (hn : Val.normalize 32 x = x) :
+    Val.cast .u8 .i32 (.int x) = .ok (.int x) := by
+  have hform : Val.cast .u8 .i32 (.int x)
+      = .ok (.int (Val.normalize 32 (Ty.interpret .u8 x))) := by
+    unfold Val.cast
+    simp only [Ty.isInteger, reduceIte]
+    rw [if_neg (by decide : ¬ (Ty.i32 = Ty.bool))]
+    rfl
+  rw [hform, hu, hn]
+
+theorem scan_string_cast_i32_i32_of (x : Int) (hu : Ty.interpret .i32 x = x)
+    (hn : Val.normalize 32 x = x) :
+    Val.cast .i32 .i32 (.int x) = .ok (.int x) := by
+  have hform : Val.cast .i32 .i32 (.int x)
+      = .ok (.int (Val.normalize 32 (Ty.interpret .i32 x))) := by
+    unfold Val.cast
+    simp only [Ty.isInteger, reduceIte]
+    rw [if_neg (by decide : ¬ (Ty.i32 = Ty.bool))]
+    rfl
+  rw [hform, hu, hn]
+
+theorem scan_string_cast_u64_u64_of (x : Int) (hu : Ty.interpret .u64 x = x)
+    (hn : Val.normalize 64 x = x) :
+    Val.cast .u64 .u64 (.int x) = .ok (.int x) := by
+  have hform : Val.cast .u64 .u64 (.int x)
+      = .ok (.int (Val.normalize 64 (Ty.interpret .u64 x))) := by
+    unfold Val.cast
+    simp only [Ty.isInteger, reduceIte]
+    rw [if_neg (by decide : ¬ (Ty.u64 = Ty.bool))]
+    rfl
+  rw [hform, hu, hn]
+
+theorem scan_string_cast_i32_u64_of (x : Int) (hu : Ty.interpret .i32 x = x)
+    (hn : Val.normalize 64 x = x) :
+    Val.cast .i32 .u64 (.int x) = .ok (.int x) := by
+  have hform : Val.cast .i32 .u64 (.int x)
+      = .ok (.int (Val.normalize 64 (Ty.interpret .i32 x))) := by
+    unfold Val.cast
+    simp only [Ty.isInteger, reduceIte]
+    rw [if_neg (by decide : ¬ (Ty.u64 = Ty.bool))]
+    rfl
+  rw [hform, hu, hn]
+
+theorem scan_string_compare_eq (x y : Int) :
+    Val.compare .i32 .eq (.int x) (.int y) =
+      .ok (.int (if decide (x = y) then 1 else 0)) := by
+  simp [Val.compare]
+
+theorem scan_string_compare_ne (x y : Int) :
+    Val.compare .i32 .ne (.int x) (.int y) =
+      .ok (.int (if decide (x ≠ y) then 1 else 0)) := by
+  simp [Val.compare]
+
+theorem scan_string_compare_lt (x y : Int) (hx : Ty.interpret .i32 x = x)
+    (hy : Ty.interpret .i32 y = y) :
+    Val.compare .i32 .lt (.int x) (.int y) =
+      .ok (.int (if decide (x < y) then 1 else 0)) := by
+  simp [Val.compare, hx, hy]
+
+theorem scan_string_compare_le (x y : Int) (hx : Ty.interpret .i32 x = x)
+    (hy : Ty.interpret .i32 y = y) :
+    Val.compare .i32 .le (.int x) (.int y) =
+      .ok (.int (if decide (x ≤ y) then 1 else 0)) := by
+  simp [Val.compare, hx, hy]
+
+theorem scan_string_compare_u64_lt (x y : Int) (hx : Ty.interpret .u64 x = x)
+    (hy : Ty.interpret .u64 y = y) :
+    Val.compare .u64 .lt (.int x) (.int y) =
+      .ok (.int (if decide (x < y) then 1 else 0)) := by
+  simp [Val.compare, hx, hy]
+
+theorem scan_string_compare_u64_eq (x y : Int) :
+    Val.compare .u64 .eq (.int x) (.int y) =
+      .ok (.int (if decide (x = y) then 1 else 0)) := by
+  simp [Val.compare]
+
+theorem scan_string_ofSigned_u64 (y : Int) :
+    Val.ofSigned .u64 y = .ok (.int (Val.normalize 64 y)) := by
+  unfold Val.ofSigned
+  simp [Ty.isSigned, Ty.bitWidth]
+
+theorem scan_string_arith_add_u64 (x y : Int) (hx : Ty.interpret .u64 x = x)
+    (hy : Ty.interpret .u64 y = y) (hs : Val.normalize 64 (x + y) = x + y) :
+    Val.arith .u64 .add (.int x) (.int y) = .ok (.int (x + y)) := by
+  unfold Val.arith
+  dsimp only
+  rw [hx, hy, scan_string_ofSigned_u64, hs]
+
+/-! ## Evaluating the emitted scalar expressions -/
+
+theorem scan_string_cond_of_eval {env : Env} {m : Mem} {e : SExpr} {b : Bool}
+    (h : evalExpr env m e = .ok (.int (if b then 1 else 0))) :
+    evalCond env m e = .ok b := by
+  unfold evalCond
+  rw [h]
+  cases b <;> rfl
+
+theorem scan_string_eval_add (env : Env) (m : Mem) (i k : Nat)
+    (hi : env "i" = some (.int (i : Int)))
+    (hi64 : i < 2 ^ 64) (hk31 : k < 2 ^ 31) (hik : i + k < 2 ^ 64) :
+    evalExpr env m (.arith .add (.var "i" .u64) (.num k .int) .u64) =
+      .ok (.int ((i + k : Nat) : Int)) := by
+  have ha : evalExpr env m (.var "i" .u64) = .ok (.int (i : Int)) := by
+    simp [evalExpr, hi]
+  have hb : evalExpr env m (.num k .int) = .ok (.int (k : Int)) := rfl
+  have hc1 : Val.cast .u64 .u64 (.int (i : Int)) = .ok (.int (i : Int)) :=
+    scan_string_cast_u64_u64_of (i : Int) (scan_string_u64 i hi64) (scan_string_norm 64 i hi64)
+  have hk64 : k < 2 ^ 64 := by omega
+  have hc2 : Val.cast .i32 .u64 (.int (k : Int)) = .ok (.int (k : Int)) :=
+    scan_string_cast_i32_u64_of (k : Int) (scan_string_i32 k hk31) (scan_string_norm 64 k hk64)
+  have har : Val.arith .u64 .add (.int (i : Int)) (.int (k : Int)) =
+      .ok (.int ((i : Int) + (k : Int))) :=
+    scan_string_arith_add_u64 (i : Int) (k : Int) (scan_string_u64 i hi64) (scan_string_u64 k hk64)
+      (scan_string_norm 64 (i + k) hik)
+  rw [Fragment.frag_evalExpr_arith ha hb]
+  simp only [castVal, SExpr.ty, STy.target, arithOpToVal]
+  rw [hc1, hc2]
+  dsimp only
+  rw [har, scan_string_natCast_add]
+
+/-- A byte load at `p[i]`. -/
+theorem scan_string_eval_byte_i0 (env : Env) (m : Mem) (b : Block) (o i : Nat)
+    (c : UInt8) (blk : Alloc)
+    (hp : env "p" = some (.ptr b o))
+    (hi : env "i" = some (.int (i : Int))) (hi64 : i < 2 ^ 64)
+    (hblk : m.blocks b = some blk) (hin : o + i < blk.size)
+    (hcell : m.cell? b (o + i) = some (.byte c)) :
+    evalExpr env m (.index (.var "p" (.ptr .u8)) (.var "i" .u64) .u8) =
+      .ok (.int (c.toNat : Int)) := by
+  have hbase : evalExpr env m (.var "p" (.ptr .u8)) = .ok (.ptr b o) := by
+    simp [evalExpr, hp]
+  have hidx : evalExpr env m (.var "i" .u64) = .ok (.int (i : Int)) := by
+    simp [evalExpr, hi]
+  rw [Fragment.frag_evalExpr_index hbase hidx]
+  simp only [SExpr.ty, STy.target]
+  rw [scan_string_u64 i hi64, show Ty.sizeOf .u8 = 1 from rfl]
+  simp only [Int.natCast_one, Int.mul_one]
+  have hptr : m.ptrAdd (.ptr b o) (i : Int) = .ok (.ptr b (o + i)) := by
+    have hneg : ¬ ((o : Int) + (i : Int) < 0) := by omega
+    have htoNat : ((o : Int) + (i : Int)).toNat = o + i := by omega
+    have hle : o + i ≤ blk.size := by omega
+    simp [Mem.ptrAdd, hneg, hblk, htoNat, hle]
+  rw [hptr]
+  exact jsonLexAux_mem_load_u8_byte hcell
+
+/-- A byte load at `p[i + k]`. -/
+theorem scan_string_eval_byte_add (env : Env) (m : Mem) (b : Block) (o i k : Nat)
+    (c : UInt8) (blk : Alloc)
+    (hp : env "p" = some (.ptr b o))
+    (hi : env "i" = some (.int (i : Int))) (hi64 : i < 2 ^ 64)
+    (hk31 : k < 2 ^ 31) (hik : i + k < 2 ^ 64)
+    (hblk : m.blocks b = some blk) (hin : o + (i + k) < blk.size)
+    (hcell : m.cell? b (o + (i + k)) = some (.byte c)) :
+    evalExpr env m (.index (.var "p" (.ptr .u8))
+        (.arith .add (.var "i" .u64) (.num k .int) .u64) .u8) =
+      .ok (.int (c.toNat : Int)) := by
+  have hbase : evalExpr env m (.var "p" (.ptr .u8)) = .ok (.ptr b o) := by
+    simp [evalExpr, hp]
+  have hidx : evalExpr env m (.arith .add (.var "i" .u64) (.num k .int) .u64) =
+      .ok (.int ((i + k : Nat) : Int)) := scan_string_eval_add env m i k hi hi64 hk31 hik
+  rw [Fragment.frag_evalExpr_index hbase hidx]
+  simp only [SExpr.ty, STy.target]
+  rw [scan_string_u64 (i + k) hik, show Ty.sizeOf .u8 = 1 from rfl]
+  simp only [Int.natCast_one, Int.mul_one]
+  have hptr : m.ptrAdd (.ptr b o) ((i + k : Nat) : Int) = .ok (.ptr b (o + (i + k))) := by
+    have hneg : ¬ ((o : Int) + ((i : Int) + (k : Int)) < 0) := by omega
+    have htoNat : ((o : Int) + ((i : Int) + (k : Int))).toNat = o + (i + k) := by omega
+    have hleI : ((o : Int) + ((i : Int) + (k : Int))) ≤ (blk.size : Int) := by omega
+    have hleNat : o + (i + k) ≤ blk.size := by omega
+    simp [Mem.ptrAdd, scan_string_natCast_add, hneg, hblk, htoNat, hleI, hleNat]
+  rw [hptr]
+  exact jsonLexAux_mem_load_u8_byte hcell
+
+theorem scan_string_eval_add_var (env : Env) (m : Mem) (x : VarName) (i k : Nat)
+    (hx : env x = some (.int (i : Int)))
+    (hi64 : i < 2 ^ 64) (hk31 : k < 2 ^ 31) (hik : i + k < 2 ^ 64) :
+    evalExpr env m (.arith .add (.var x .u64) (.num k .int) .u64) =
+      .ok (.int ((i + k : Nat) : Int)) := by
+  have ha : evalExpr env m (.var x .u64) = .ok (.int (i : Int)) := by
+    simp [evalExpr, hx]
+  have hb : evalExpr env m (.num k .int) = .ok (.int (k : Int)) := rfl
+  have hk64 : k < 2 ^ 64 := by omega
+  have hc1 : Val.cast .u64 .u64 (.int (i : Int)) = .ok (.int (i : Int)) :=
+    scan_string_cast_u64_u64_of (i : Int) (scan_string_u64 i hi64) (scan_string_norm 64 i hi64)
+  have hc2 : Val.cast .i32 .u64 (.int (k : Int)) = .ok (.int (k : Int)) :=
+    scan_string_cast_i32_u64_of (k : Int) (scan_string_i32 k hk31) (scan_string_norm 64 k hk64)
+  have har : Val.arith .u64 .add (.int (i : Int)) (.int (k : Int)) =
+      .ok (.int ((i : Int) + (k : Int))) :=
+    scan_string_arith_add_u64 (i : Int) (k : Int) (scan_string_u64 i hi64) (scan_string_u64 k hk64)
+      (scan_string_norm 64 (i + k) hik)
+  rw [Fragment.frag_evalExpr_arith ha hb]
+  simp only [castVal, SExpr.ty, STy.target, arithOpToVal]
+  rw [hc1, hc2]
+  dsimp only
+  rw [har, scan_string_natCast_add]
+
+/-! ## Comparison conditions -/
+
+theorem scan_string_cmp_u8_eq (env : Env) (m : Mem) (a : SExpr) (c : UInt8) (q : Nat)
+    (ha : evalExpr env m a = .ok (.int (c.toNat : Int))) (hty : a.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalExpr env m (.cmp .eq a (.num q .int)) =
+      .ok (.int (if decide (c.toNat = q) then 1 else 0)) := by
+  have hb : evalExpr env m (.num q .int) = .ok (.int (q : Int)) := rfl
+  have huc : STy.usualConversion a.ty (SExpr.num q .int).ty = some .int := by
+    rw [hty]; rfl
+  have hca : (castVal a.ty .int (.int (c.toNat : Int))) = .ok (.int (c.toNat : Int)) := by
+    rw [hty]
+    exact scan_string_cast_u8_i32_of _ (scan_string_u8 c) (scan_string_norm 32 c.toNat (by have := c.toNat_lt; omega))
+  have hcb : (castVal (SExpr.num q .int).ty .int (.int (q : Int))) = .ok (.int (q : Int)) :=
+    scan_string_cast_i32_i32_of _ (scan_string_i32 q hq) (scan_string_norm 32 q (by omega))
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_eq]
+  simp [Int.ofNat_inj]
+
+theorem scan_string_cmp_u8_ne (env : Env) (m : Mem) (a : SExpr) (c : UInt8) (q : Nat)
+    (ha : evalExpr env m a = .ok (.int (c.toNat : Int))) (hty : a.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalExpr env m (.cmp .ne a (.num q .int)) =
+      .ok (.int (if decide (c.toNat ≠ q) then 1 else 0)) := by
+  have hb : evalExpr env m (.num q .int) = .ok (.int (q : Int)) := rfl
+  have huc : STy.usualConversion a.ty (SExpr.num q .int).ty = some .int := by
+    rw [hty]; rfl
+  have hca : (castVal a.ty .int (.int (c.toNat : Int))) = .ok (.int (c.toNat : Int)) := by
+    rw [hty]
+    exact scan_string_cast_u8_i32_of _ (scan_string_u8 c) (scan_string_norm 32 c.toNat (by have := c.toNat_lt; omega))
+  have hcb : (castVal (SExpr.num q .int).ty .int (.int (q : Int))) = .ok (.int (q : Int)) :=
+    scan_string_cast_i32_i32_of _ (scan_string_i32 q hq) (scan_string_norm 32 q (by omega))
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_ne]
+  simp [Int.ofNat_inj]
+
+theorem scan_string_cmp_u8_lt (env : Env) (m : Mem) (a : SExpr) (c : UInt8) (q : Nat)
+    (ha : evalExpr env m a = .ok (.int (c.toNat : Int))) (hty : a.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalExpr env m (.cmp .lt a (.num q .int)) =
+      .ok (.int (if decide (c.toNat < q) then 1 else 0)) := by
+  have hb : evalExpr env m (.num q .int) = .ok (.int (q : Int)) := rfl
+  have huc : STy.usualConversion a.ty (SExpr.num q .int).ty = some .int := by
+    rw [hty]; rfl
+  have hca : (castVal a.ty .int (.int (c.toNat : Int))) = .ok (.int (c.toNat : Int)) := by
+    rw [hty]
+    exact scan_string_cast_u8_i32_of _ (scan_string_u8 c) (scan_string_norm 32 c.toNat (by have := c.toNat_lt; omega))
+  have hcb : (castVal (SExpr.num q .int).ty .int (.int (q : Int))) = .ok (.int (q : Int)) :=
+    scan_string_cast_i32_i32_of _ (scan_string_i32 q hq) (scan_string_norm 32 q (by omega))
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_lt _ _ (scan_string_i32 c.toNat (by have := c.toNat_lt; omega)) (scan_string_i32 q hq)]
+  simp [Int.ofNat_lt]
+
+theorem scan_string_cmp_u8_le (env : Env) (m : Mem) (a : SExpr) (c : UInt8) (q : Nat)
+    (ha : evalExpr env m a = .ok (.int (c.toNat : Int))) (hty : a.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalExpr env m (.cmp .le a (.num q .int)) =
+      .ok (.int (if decide (c.toNat ≤ q) then 1 else 0)) := by
+  have hb : evalExpr env m (.num q .int) = .ok (.int (q : Int)) := rfl
+  have huc : STy.usualConversion a.ty (SExpr.num q .int).ty = some .int := by
+    rw [hty]; rfl
+  have hca : (castVal a.ty .int (.int (c.toNat : Int))) = .ok (.int (c.toNat : Int)) := by
+    rw [hty]
+    exact scan_string_cast_u8_i32_of _ (scan_string_u8 c) (scan_string_norm 32 c.toNat (by have := c.toNat_lt; omega))
+  have hcb : (castVal (SExpr.num q .int).ty .int (.int (q : Int))) = .ok (.int (q : Int)) :=
+    scan_string_cast_i32_i32_of _ (scan_string_i32 q hq) (scan_string_norm 32 q (by omega))
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_le _ _ (scan_string_i32 c.toNat (by have := c.toNat_lt; omega)) (scan_string_i32 q hq)]
+  simp [Int.ofNat_le]
+
+theorem scan_string_cmp_le_u8_const (env : Env) (m : Mem) (a : SExpr) (c : UInt8) (q : Nat)
+    (ha : evalExpr env m a = .ok (.int (c.toNat : Int))) (hty : a.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalExpr env m (.cmp .le (.num q .int) a) =
+      .ok (.int (if decide (q ≤ c.toNat) then 1 else 0)) := by
+  have hb : evalExpr env m (.num q .int) = .ok (.int (q : Int)) := rfl
+  have huc : STy.usualConversion (SExpr.num q .int).ty a.ty = some .int := by
+    rw [hty]; rfl
+  have hca : (castVal (SExpr.num q .int).ty .int (.int (q : Int))) = .ok (.int (q : Int)) :=
+    scan_string_cast_i32_i32_of _ (scan_string_i32 q hq) (scan_string_norm 32 q (by omega))
+  have hcb : (castVal a.ty .int (.int (c.toNat : Int))) = .ok (.int (c.toNat : Int)) := by
+    rw [hty]
+    exact scan_string_cast_u8_i32_of _ (scan_string_u8 c) (scan_string_norm 32 c.toNat (by have := c.toNat_lt; omega))
+  rw [Fragment.frag_evalExpr_cmp huc hb ha, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_le _ _ (scan_string_i32 q hq) (scan_string_i32 c.toNat (by have := c.toNat_lt; omega))]
+  simp [Int.ofNat_le]
+
+theorem scan_string_cmp_lt_u64_var (env : Env) (m : Mem) (i n : Nat)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalExpr env m (.cmp .lt (.var "i" .u64) (.var "n" .u64)) =
+      .ok (.int (if decide (i < n) then 1 else 0)) := by
+  have ha : evalExpr env m (.var "i" .u64) = .ok (.int (i : Int)) := by simp [evalExpr, hi]
+  have hb : evalExpr env m (.var "n" .u64) = .ok (.int (n : Int)) := by simp [evalExpr, hn]
+  have huc : STy.usualConversion (SExpr.var "i" .u64).ty (SExpr.var "n" .u64).ty = some .u64 := rfl
+  have hca : (castVal (SExpr.var "i" .u64).ty .u64 (.int (i : Int))) = .ok (.int (i : Int)) :=
+    scan_string_cast_u64_u64_of _ (scan_string_u64 i hi64) (scan_string_norm 64 i hi64)
+  have hcb : (castVal (SExpr.var "n" .u64).ty .u64 (.int (n : Int))) = .ok (.int (n : Int)) :=
+    scan_string_cast_u64_u64_of _ (scan_string_u64 n hn64) (scan_string_norm 64 n hn64)
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_u64_lt _ _ (scan_string_u64 i hi64) (scan_string_u64 n hn64)]
+  simp [Int.ofNat_lt]
+
+theorem scan_string_cmp_bad_zero (env : Env) (m : Mem) (bd : Nat)
+    (hbad : env "bad" = some (.int (bd : Int))) (hbd : bd < 2 ^ 64) :
+    evalExpr env m (.cmp .eq (.var "bad" .u64) (.num 0 .int)) =
+      .ok (.int (if decide (bd = 0) then 1 else 0)) := by
+  have ha : evalExpr env m (.var "bad" .u64) = .ok (.int (bd : Int)) := by simp [evalExpr, hbad]
+  have hb : evalExpr env m (.num 0 .int) = .ok (.int (0 : Int)) := rfl
+  have huc : STy.usualConversion (SExpr.var "bad" .u64).ty (SExpr.num 0 .int).ty = some .u64 := rfl
+  have hca : (castVal (SExpr.var "bad" .u64).ty .u64 (.int (bd : Int))) = .ok (.int (bd : Int)) :=
+    scan_string_cast_u64_u64_of _ (scan_string_u64 bd hbd) (scan_string_norm 64 bd hbd)
+  have hcb : (castVal (SExpr.num 0 .int).ty .u64 (.int (0 : Int))) = .ok (.int (0 : Int)) :=
+    scan_string_cast_i32_u64_of _ (scan_string_i32 0 (by decide)) (scan_string_norm 64 0 (by decide))
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_u64_eq]
+  simp
+
+@[simp] theorem scan_string_truthy_one : Val.truthy (.int 1) = .ok true := rfl
+@[simp] theorem scan_string_truthy_zero : Val.truthy (.int 0) = .ok false := rfl
+
+/-! Condition combinators -/
+
+theorem scan_string_cond_and {env : Env} {m : Mem} {a b : SExpr} {x y : Bool}
+    (ha : evalCond env m a = .ok x) (hb : evalCond env m b = .ok y) :
+    evalCond env m (.land a b) = .ok (x && y) := by
+  obtain ⟨va, hva, htva⟩ : ∃ va, evalExpr env m a = .ok va ∧ Val.truthy va = .ok x := by
+    unfold evalCond at ha
+    cases h : evalExpr env m a with
+    | error f => simp [h] at ha
+    | ok va => exact ⟨va, rfl, by simpa [h] using ha⟩
+  obtain ⟨vb, hvb, htvb⟩ : ∃ vb, evalExpr env m b = .ok vb ∧ Val.truthy vb = .ok y := by
+    unfold evalCond at hb
+    cases h : evalExpr env m b with
+    | error f => simp [h] at hb
+    | ok vb => exact ⟨vb, rfl, by simpa [h] using hb⟩
+  cases x <;> cases y <;>
+    simp [evalCond, evalExpr, hva, htva, hvb, htvb] <;> rfl
+
+theorem scan_string_cond_or {env : Env} {m : Mem} {a b : SExpr} {x y : Bool}
+    (ha : evalCond env m a = .ok x) (hb : evalCond env m b = .ok y) :
+    evalCond env m (.lor a b) = .ok (x || y) := by
+  obtain ⟨va, hva, htva⟩ : ∃ va, evalExpr env m a = .ok va ∧ Val.truthy va = .ok x := by
+    unfold evalCond at ha
+    cases h : evalExpr env m a with
+    | error f => simp [h] at ha
+    | ok va => exact ⟨va, rfl, by simpa [h] using ha⟩
+  obtain ⟨vb, hvb, htvb⟩ : ∃ vb, evalExpr env m b = .ok vb ∧ Val.truthy vb = .ok y := by
+    unfold evalCond at hb
+    cases h : evalExpr env m b with
+    | error f => simp [h] at hb
+    | ok vb => exact ⟨vb, rfl, by simpa [h] using hb⟩
+  cases x <;> cases y <;>
+    simp [evalCond, evalExpr, hva, htva, hvb, htvb] <;> rfl
+
+
+
+/-! ## The emitted loop body and its conditions -/
+
+def scan_stringEq (e : SExpr) (q : Nat) : SExpr := .cmp .eq e (.num q .int)
+def scan_stringNe (e : SExpr) (q : Nat) : SExpr := .cmp .ne e (.num q .int)
+def scan_stringLtq (e : SExpr) (q : Nat) : SExpr := .cmp .lt e (.num q .int)
+def scan_stringLe (e : SExpr) (q : Nat) : SExpr := .cmp .le e (.num q .int)
+def scan_stringLeK (q : Nat) (e : SExpr) : SExpr := .cmp .le (.num q .int) e
+
+def scan_stringHex (e : SExpr) : SExpr :=
+  .lor (.lor (.land (scan_stringLeK 48 e) (scan_stringLe e 57))
+              (.land (scan_stringLeK 65 e) (scan_stringLe e 70)))
+        (.land (scan_stringLeK 97 e) (scan_stringLe e 102))
+
+def scan_stringCBound (q : Nat) : SExpr :=
+  .cmp .lt (.arith .add (.var "i" .u64) (.num q .int) .u64) (.var "n" .u64)
+
+def scan_stringCQuote : SExpr := scan_stringEq scan_stringBI0 34
+def scan_stringCBack : SExpr := scan_stringEq scan_stringBI0 92
+def scan_stringCU : SExpr := scan_stringEq (scan_stringBI 1) 117
+def scan_stringCSimple : SExpr :=
+  .lor (.lor (.lor (.lor (.lor (.lor (.lor (scan_stringEq (scan_stringBI 1) 34) (scan_stringEq (scan_stringBI 1) 92))
+    (scan_stringEq (scan_stringBI 1) 47)) (scan_stringEq (scan_stringBI 1) 98)) (scan_stringEq (scan_stringBI 1) 102))
+    (scan_stringEq (scan_stringBI 1) 110)) (scan_stringEq (scan_stringBI 1) 114)) (scan_stringEq (scan_stringBI 1) 116)
+def scan_stringCUnicode : SExpr :=
+  .land (.land (.land (.land (scan_stringCBound 5) (scan_stringHex (scan_stringBI 2))) (scan_stringHex (scan_stringBI 3)))
+    (scan_stringHex (scan_stringBI 4))) (scan_stringHex (scan_stringBI 5))
+def scan_stringCControl : SExpr := scan_stringLtq scan_stringBI0 32
+def scan_stringCAscii : SExpr := scan_stringLtq scan_stringBI0 128
+def scan_stringC2Bound : SExpr := scan_stringCBound 1
+def scan_stringCLow : SExpr := scan_stringLtq scan_stringBI0 194
+def scan_stringC224 : SExpr := scan_stringLtq scan_stringBI0 224
+def scan_stringCUtf8_2 : SExpr :=
+  .land (.land (scan_stringCBound 1) (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191)
+def scan_stringC3Bound : SExpr := scan_stringCBound 2
+def scan_stringC240 : SExpr := scan_stringLtq scan_stringBI0 240
+def scan_stringCUtf8_3 : SExpr :=
+  .land (.land (.land (.land (.land (.land (scan_stringCBound 2) (scan_stringLeK 128 (scan_stringBI 1)))
+    (scan_stringLe (scan_stringBI 1) 191)) (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+    (.lor (scan_stringNe scan_stringBI0 224) (scan_stringLeK 160 (scan_stringBI 1))))
+    (.lor (scan_stringNe scan_stringBI0 237) (scan_stringLe (scan_stringBI 1) 159))
+def scan_stringC245 : SExpr := scan_stringLtq scan_stringBI0 245
+def scan_stringCUtf8_4 : SExpr :=
+  .land (.land (.land (.land (.land (.land (.land (.land (scan_stringCBound 3)
+    (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191)) (scan_stringLeK 128 (scan_stringBI 2)))
+    (scan_stringLe (scan_stringBI 2) 191)) (scan_stringLeK 128 (scan_stringBI 3))) (scan_stringLe (scan_stringBI 3) 191))
+    (.lor (scan_stringNe scan_stringBI0 240) (scan_stringLeK 144 (scan_stringBI 1))))
+    (.lor (scan_stringNe scan_stringBI0 244) (scan_stringLe (scan_stringBI 1) 143))
+def scan_stringCBad2 : SExpr := scan_stringEq (.var "bad" .u64) 2
+
+def scan_stringIncI (q : Nat) : SStmt :=
+  .assign (.var "i" .u64) (.arith .add (.var "i" .u64) (.num q .int) .u64)
+
+def scan_stringSetBad : SStmt :=
+  .seq (.assign (.var "bad" .u64) (.num 1 .int)) (.assign (.var "i" .u64) (.num 0 .int))
+
+def scan_stringSetAccept : SStmt :=
+  .seq (.assign (.var "bad" .u64) (.num 2 .int)) (scan_stringIncI 1)
+
+def scan_stringBodyLoop : SStmt :=
+  .ite scan_stringCQuote scan_stringSetAccept
+    (.ite scan_stringCBack
+      (.ite (scan_stringCBound 1)
+        (.ite scan_stringCSimple (scan_stringIncI 2)
+          (.ite scan_stringCU
+            (.ite scan_stringCUnicode (scan_stringIncI 6) scan_stringSetBad) scan_stringSetBad)) scan_stringSetBad)
+      (.ite scan_stringCControl scan_stringSetBad
+        (.ite scan_stringCAscii (scan_stringIncI 1)
+          (.ite scan_stringCLow scan_stringSetBad
+            (.ite scan_stringC224
+              (.ite scan_stringCUtf8_2 (scan_stringIncI 2) scan_stringSetBad)
+              (.ite scan_stringC240
+                (.ite scan_stringCUtf8_3 (scan_stringIncI 3) scan_stringSetBad)
+                (.ite scan_stringC245
+                  (.ite scan_stringCUtf8_4 (scan_stringIncI 4) scan_stringSetBad) scan_stringSetBad)))))))
+
+def scan_stringCond : SExpr :=
+  .land (.cmp .lt (.var "i" .u64) (.var "n" .u64))
+        (.cmp .eq (.var "bad" .u64) (.num 0 .int))
+
+def scan_stringRest : SStmt :=
+  .seq (.ite scan_stringCBad2 (.ret (some (.var "i" .u64))) .skip) (.ret (some (.num 0 .int)))
+
+/-- The loop invariant: index `start + 1 + j` into the string, `bad = 0`, and the
+consumed prefix agrees with `scanAhead`. -/
+def scan_stringInv (bs : List UInt8) (b o start n : Nat) (m0 : Mem) (j : Nat)
+    (env : Env) (m : Mem) : Prop :=
+  m = m0 ∧ bs.length = n ∧ start < n ∧ n < 2 ^ 64 ∧ n + 6 < 2 ^ 64 ∧
+  (∃ blk, m.blocks b = some blk ∧ o + n ≤ blk.size) ∧
+  (Assertion.bytes b o bs).holds m ∧
+  env "p" = some (.ptr b o) ∧
+  env "start" = some (.int (start : Int)) ∧
+  env "n" = some (.int (n : Int)) ∧
+  env "i" = some (.int ((start + 1 + j : Nat) : Int)) ∧
+  env "bad" = some (.int 0) ∧
+  j ≤ (bs.drop (start + 1)).length ∧
+  scanAhead (bs.drop (start + 1)) =
+    (scanAhead ((bs.drop (start + 1)).drop j)).map (fun k => j + k)
+
+def scan_stringBody : SStmt :=
+  .seq (.decl "i" .u64 (.arith .add (.var "start" .u64) (.num 1 .int) .u64))
+    (.seq (.decl "bad" .u64 (.num 0 .int)) (.seq (.loop scan_stringCond scan_stringBodyLoop) scan_stringRest))
+
+theorem scan_string_body_eq : bodyOf shippedProgram "scan_string" = scan_stringBody := by
+  rfl
+
+theorem scan_string_scanAhead_nil : scanAhead [] = none := rfl
+
+/-! ## Reading the head byte and its successors -/
+
+theorem scan_string_read_head (env : Env) (m : Mem) (bs : List UInt8) (b o n i : Nat)
+    (c : UInt8) (blk : Alloc)
+    (hp : env "p" = some (.ptr b o)) (hi : env "i" = some (.int (i : Int)))
+    (hi64 : i < 2 ^ 64)
+    (hblk : m.blocks b = some blk) (hsized : o + n ≤ blk.size) (hlen : bs.length = n)
+    (hbytes : (Assertion.bytes b o bs).holds m)
+    (hin : i < n) (hget : bs.get? i = some c) :
+    evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)) := by
+  have hcell : m.cell? b (o + i) = some (.byte c) := by
+    have h1 := hbytes i (by omega)
+    have h2 : bs.get ⟨i, by omega⟩ = c := by
+      have hg : bs.get? i = some (bs.get ⟨i, by omega⟩) := List.getElem?_eq_getElem (by omega)
+      rw [hg] at hget; exact Option.some.inj hget
+    rwa [h2] at h1
+  exact scan_string_eval_byte_i0 env m b o i c blk hp hi hi64 hblk (by omega) hcell
+
+theorem scan_string_read_off (env : Env) (m : Mem) (bs : List UInt8) (b o n i k : Nat)
+    (c : UInt8) (blk : Alloc)
+    (hp : env "p" = some (.ptr b o)) (hi : env "i" = some (.int (i : Int)))
+    (hi64 : i < 2 ^ 64) (hk31 : k < 2 ^ 31) (hik : i + k < 2 ^ 64)
+    (hblk : m.blocks b = some blk) (hsized : o + n ≤ blk.size) (hlen : bs.length = n)
+    (hbytes : (Assertion.bytes b o bs).holds m)
+    (hin : i + k < n) (hget : bs.get? (i + k) = some c) :
+    evalExpr env m (scan_stringBI k) = .ok (.int (c.toNat : Int)) := by
+  have hcell : m.cell? b (o + (i + k)) = some (.byte c) := by
+    have h1 := hbytes (i + k) (by omega)
+    have h2 : bs.get ⟨i + k, by omega⟩ = c := by
+      have hg : bs.get? (i + k) = some (bs.get ⟨i + k, by omega⟩) := List.getElem?_eq_getElem (by omega)
+      rw [hg] at hget; exact Option.some.inj hget
+    rwa [h2] at h1
+  exact scan_string_eval_byte_add env m b o i k c blk hp hi hi64 hk31 hik hblk (by omega) hcell
+
+/-! ## Condition evaluation for the emitted expressions -/
+
+theorem scan_string_cond_u8_eq (env : Env) (m : Mem) (e : SExpr) (c : UInt8) (q : Nat)
+    (h : evalExpr env m e = .ok (.int (c.toNat : Int))) (hty : e.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalCond env m (scan_stringEq e q) = .ok (decide (c.toNat = q)) :=
+  scan_string_cond_of_eval (scan_string_cmp_u8_eq env m e c q h hty hq)
+
+theorem scan_string_cond_u8_ne (env : Env) (m : Mem) (e : SExpr) (c : UInt8) (q : Nat)
+    (h : evalExpr env m e = .ok (.int (c.toNat : Int))) (hty : e.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalCond env m (scan_stringNe e q) = .ok (decide (c.toNat ≠ q)) :=
+  scan_string_cond_of_eval (scan_string_cmp_u8_ne env m e c q h hty hq)
+
+theorem scan_string_cond_u8_lt (env : Env) (m : Mem) (e : SExpr) (c : UInt8) (q : Nat)
+    (h : evalExpr env m e = .ok (.int (c.toNat : Int))) (hty : e.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalCond env m (scan_stringLtq e q) = .ok (decide (c.toNat < q)) :=
+  scan_string_cond_of_eval (scan_string_cmp_u8_lt env m e c q h hty hq)
+
+theorem scan_string_cond_u8_le (env : Env) (m : Mem) (e : SExpr) (c : UInt8) (q : Nat)
+    (h : evalExpr env m e = .ok (.int (c.toNat : Int))) (hty : e.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalCond env m (scan_stringLe e q) = .ok (decide (c.toNat ≤ q)) :=
+  scan_string_cond_of_eval (scan_string_cmp_u8_le env m e c q h hty hq)
+
+theorem scan_string_cond_u8_leK (env : Env) (m : Mem) (e : SExpr) (c : UInt8) (q : Nat)
+    (h : evalExpr env m e = .ok (.int (c.toNat : Int))) (hty : e.ty = .u8)
+    (hq : q < 2 ^ 31) :
+    evalCond env m (scan_stringLeK q e) = .ok (decide (q ≤ c.toNat)) :=
+  scan_string_cond_of_eval (scan_string_cmp_le_u8_const env m e c q h hty hq)
+
+theorem scan_string_cmp_u64_eq_const (env : Env) (m : Mem) (a : SExpr) (j q : Nat)
+    (ha : evalExpr env m a = .ok (.int (j : Int))) (hty : a.ty = .u64)
+    (hj64 : j < 2 ^ 64) (hq : q < 2 ^ 31) :
+    evalExpr env m (.cmp .eq a (.num q .int)) =
+      .ok (.int (if decide (j = q) then 1 else 0)) := by
+  have hb : evalExpr env m (.num q .int) = .ok (.int (q : Int)) := rfl
+  have huc : STy.usualConversion a.ty (SExpr.num q .int).ty = some .u64 := by
+    rw [hty]; rfl
+  have hca : (castVal a.ty .u64 (.int (j : Int))) = .ok (.int (j : Int)) := by
+    rw [hty]; exact scan_string_cast_u64_u64_of _ (scan_string_u64 j hj64) (scan_string_norm 64 j hj64)
+  have hcb : (castVal (SExpr.num q .int).ty .u64 (.int (q : Int))) = .ok (.int (q : Int)) :=
+    scan_string_cast_i32_u64_of _ (scan_string_i32 q hq) (scan_string_norm 64 q (by omega))
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_u64_eq]
+  simp [Int.ofNat_inj]
+
+theorem scan_string_cmp_u64_lt_expr (env : Env) (m : Mem) (a b : SExpr) (j k : Nat)
+    (ha : evalExpr env m a = .ok (.int (j : Int))) (htya : a.ty = .u64)
+    (hb : evalExpr env m b = .ok (.int (k : Int))) (htyb : b.ty = .u64)
+    (hj64 : j < 2 ^ 64) (hk64 : k < 2 ^ 64) :
+    evalExpr env m (.cmp .lt a b) =
+      .ok (.int (if decide (j < k) then 1 else 0)) := by
+  have huc : STy.usualConversion a.ty b.ty = some .u64 := by
+    rw [htya, htyb]; rfl
+  have hca : (castVal a.ty .u64 (.int (j : Int))) = .ok (.int (j : Int)) := by
+    rw [htya]; exact scan_string_cast_u64_u64_of _ (scan_string_u64 j hj64) (scan_string_norm 64 j hj64)
+  have hcb : (castVal b.ty .u64 (.int (k : Int))) = .ok (.int (k : Int)) := by
+    rw [htyb]; exact scan_string_cast_u64_u64_of _ (scan_string_u64 k hk64) (scan_string_norm 64 k hk64)
+  rw [Fragment.frag_evalExpr_cmp huc ha hb, hca, hcb]
+  simp only [cmpOpToVal, STy.target]
+  rw [scan_string_compare_u64_lt _ _ (scan_string_u64 j hj64) (scan_string_u64 k hk64)]
+  simp [Int.ofNat_lt]
+
+theorem scan_string_cond_bound (env : Env) (m : Mem) (i n q : Nat)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hq31 : q < 2 ^ 31) (hik : i + q < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalCond env m (scan_stringCBound q) = .ok (decide (i + q < n)) := by
+  have h1 : evalExpr env m (.arith .add (.var "i" .u64) (.num q .int) .u64) =
+      .ok (.int ((i + q : Nat) : Int)) := scan_string_eval_add env m i q hi hi64 hq31 hik
+  have h2 : evalExpr env m (.var "n" .u64) = .ok (.int (n : Int)) := by simp [evalExpr, hn]
+  exact scan_string_cond_of_eval (scan_string_cmp_u64_lt_expr env m _ _ (i + q) n h1 rfl h2 rfl
+    (by omega) hn64)
+
+theorem scan_string_cond_u64_eq (env : Env) (m : Mem) (a : SExpr) (j q : Nat)
+    (ha : evalExpr env m a = .ok (.int (j : Int))) (hty : a.ty = .u64)
+    (hj64 : j < 2 ^ 64) (hq : q < 2 ^ 31) :
+    evalCond env m (.cmp .eq a (.num q .int)) = .ok (decide (j = q)) :=
+  scan_string_cond_of_eval (scan_string_cmp_u64_eq_const env m a j q ha hty hj64 hq)
+
+theorem scan_string_cond_bad_zero (env : Env) (m : Mem) (bd : Nat)
+    (hbad : env "bad" = some (.int (bd : Int))) (hbd : bd < 2 ^ 64) :
+    evalCond env m (.cmp .eq (.var "bad" .u64) (.num 0 .int)) = .ok (decide (bd = 0)) :=
+  scan_string_cond_of_eval (scan_string_cmp_bad_zero env m bd hbad hbd)
+
+theorem scan_string_cond_loop (env : Env) (m : Mem) (i n bd : Nat)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hbad : env "bad" = some (.int (bd : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) (hbd : bd < 2 ^ 64) :
+    evalCond env m scan_stringCond = .ok (decide (i < n) && decide (bd = 0)) := by
+  have h1 : evalCond env m (.cmp .lt (.var "i" .u64) (.var "n" .u64)) = .ok (decide (i < n)) := by
+    have a : evalExpr env m (.var "i" .u64) = .ok (.int (i : Int)) := by simp [evalExpr, hi]
+    have b : evalExpr env m (.var "n" .u64) = .ok (.int (n : Int)) := by simp [evalExpr, hn]
+    exact scan_string_cond_of_eval (scan_string_cmp_u64_lt_expr env m _ _ i n a rfl b rfl hi64 hn64)
+  have h2 : evalCond env m (.cmp .eq (.var "bad" .u64) (.num 0 .int)) = .ok (decide (bd = 0)) :=
+    scan_string_cond_bad_zero env m bd hbad hbd
+  exact scan_string_cond_and h1 h2
+
+theorem scan_string_cond_bad2 (env : Env) (m : Mem) (bd : Nat)
+    (hbad : env "bad" = some (.int (bd : Int))) (hbd : bd < 2 ^ 64) :
+    evalCond env m scan_stringCBad2 = .ok (decide (bd = 2)) := by
+  have ha : evalExpr env m (.var "bad" .u64) = .ok (.int (bd : Int)) := by simp [evalExpr, hbad]
+  exact scan_string_cond_of_eval (scan_string_cmp_u64_eq_const env m (.var "bad" .u64) bd 2 ha rfl hbd (by decide))
+
+/-! ## The loop body step -/
+
+/-- A successful step re-establishes the invariant after consuming `j' > j` bytes. -/
+def scan_stringCont (bs : List UInt8) (b o start n : Nat) (m : Mem) (k : SCont)
+    (j : Nat) (env : Env) : Prop :=
+  ∃ (nn : Nat) (j' : Nat) (env' : Env),
+    SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+      (.step ⟨env', m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) ∧
+    j < j' ∧ scan_stringInv bs b o start n m j' env' m ∧
+    j' < (bs.drop (start + 1)).length
+
+/-- The body accepts: the loop exits with `bad = 2` and the tail returns `i`. -/
+def scan_stringAccept (bs : List UInt8) (start : Nat) (m : Mem) (k : SCont)
+    (j : Nat) (env : Env) : Prop :=
+  ∃ (nn : Nat) (env' : Env),
+    SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+      (.step ⟨env', m, shippedProgram, .u64, .ret (some (.var "i" .u64)),
+        .seq (.ret (some (.num 0 .int))) k⟩) ∧
+    env' "i" = some (.int ((start + 1 + (j + 1) : Nat) : Int)) ∧
+    scanAhead (bs.drop (start + 1)) = some (j + 1)
+
+/-- The body refuses: the loop exits with `bad = 1` and the tail returns zero. -/
+def scan_stringRefuse (bs : List UInt8) (start : Nat) (m : Mem) (k : SCont)
+    (env : Env) : Prop :=
+  ∃ (nn : Nat) (env' : Env),
+    SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+      (.step ⟨env', m, shippedProgram, .u64, .ret (some (.num 0 .int)), k⟩) ∧
+    scanAhead (bs.drop (start + 1)) = none
+
+/-! ## Step helpers for the arm endings -/
+
+theorem scan_string_tail_accept (m : Mem) (k : SCont) (env : Env)
+    (hbad : env "bad" = some (.int 2)) :
+    SRunN ⟨env, m, shippedProgram, .u64, scan_stringRest, k⟩ 2
+      (.step ⟨env, m, shippedProgram, .u64, .ret (some (.var "i" .u64)),
+        .seq (.ret (some (.num 0 .int))) k⟩) := by
+  have hc : evalCond env m scan_stringCBad2 = .ok true := by
+    have h := scan_string_cond_bad2 env m 2 hbad (by decide)
+    simpa using h
+  exact SRunN.step (SStep.seqStep)
+    (SRunN.step (SStep.iteTrue hc) (SRunN.zero _))
+
+theorem scan_string_tail_refuse (m : Mem) (k : SCont) (env : Env)
+    (hbad : env "bad" = some (.int 1)) :
+    SRunN ⟨env, m, shippedProgram, .u64, scan_stringRest, k⟩ 3
+      (.step ⟨env, m, shippedProgram, .u64, .ret (some (.num 0 .int)), k⟩) := by
+  have hc : evalCond env m scan_stringCBad2 = .ok false := by
+    have h := scan_string_cond_bad2 env m 1 hbad (by decide)
+    simpa using h
+  exact SRunN.step (SStep.seqStep)
+    (SRunN.step (SStep.iteFalse hc)
+      (SRunN.step (SStep.skipStep SResume.seq) (SRunN.zero _)))
+
+/-- Running `bad = 1; i = 0` then leaving the loop and returning zero. -/
+theorem scan_string_setBad_run (bs : List UInt8) (start n : Nat) (m : Mem) (k : SCont)
+    (env : Env) (hn : env "n" = some (.int (n : Int))) (hn64 : n < 2 ^ 64) :
+    ∃ (nn : Nat) (env' : Env),
+      SRunN ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+        (.step ⟨env', m, shippedProgram, .u64, .ret (some (.num 0 .int)), k⟩) := by
+  let env2 : Env := Env.update (Env.update env "bad" (.int 1)) "i" (.int 0)
+  have hbad1 : env2 "bad" = some (.int 1) := by simp [env2, Env.update]
+  have hi0 : env2 "i" = some (.int 0) := by simp [env2, Env.update]
+  have hn' : env2 "n" = some (.int (n : Int)) := by simp [env2, Env.update, hn]
+  have hcond2 : evalCond env2 m scan_stringCond = .ok false := by
+    have h := scan_string_cond_loop env2 m 0 n 1 hi0 hn' hbad1 (by decide) hn64 (by decide)
+    simpa using h
+  have hb2 : evalCond env2 m scan_stringCBad2 = .ok false := by
+    have h := scan_string_cond_bad2 env2 m 1 hbad1 (by decide)
+    simpa using h
+  refine ⟨6, env2, ?_⟩
+  exact SRunN.step (SStep.seqStep)
+    (SRunN.step (SStep.assignLocal (v := .int 1) (v' := .int 1) rfl
+        (scan_string_cast_i32_u64_of 1 (scan_string_i32 1 (by decide)) (scan_string_norm 64 1 (by decide)))
+        SResume.seq)
+      (SRunN.step (SStep.assignLocal (v := .int 0) (v' := .int 0) rfl
+          (scan_string_cast_i32_u64_of 0 (scan_string_i32 0 (by decide)) (scan_string_norm 64 0 (by decide)))
+          (SResume.loopFalse hcond2 SResume.seq))
+        (SRunN.step (SStep.seqStep)
+          (SRunN.step (SStep.iteFalse hb2)
+            (SRunN.step (SStep.skipStep SResume.seq) (SRunN.zero _))))))
+
+/-! ## Decomposing left-nested conjunctions -/
+
+theorem scan_string_and3_true {a b c : Bool} (h : ((a && b) && c) = true) :
+    a = true ∧ b = true ∧ c = true := by
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1.1, h.1.2, by simpa using h.2⟩
+
+theorem scan_string_and5_true {a b c d e : Bool} (h : (((((a && b) && c) && d) && e)) = true) :
+    a = true ∧ b = true ∧ c = true ∧ d = true ∧ e = true := by
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+theorem scan_string_and7_true {a b c d e f g : Bool}
+    (h : (((((((a && b) && c) && d) && e) && f) && g)) = true) :
+    a = true ∧ b = true ∧ c = true ∧ d = true ∧ e = true ∧ f = true ∧ g = true := by
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+theorem scan_string_and9_true {a b c d e f g h i : Bool}
+    (hconj : (((((((((a && b) && c) && d) && e) && f) && g) && h) && i)) = true) :
+    a = true ∧ b = true ∧ c = true ∧ d = true ∧ e = true ∧ f = true ∧
+      g = true ∧ h = true ∧ i = true := by
+  simp only [Bool.and_eq_true] at hconj
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨ha, hb⟩, hc⟩, hd⟩, he⟩, hf⟩, hg⟩, hh⟩, hi⟩ := hconj
+  exact ⟨ha, hb, hc, hd, he, hf, hg, hh, hi⟩
+
+/-- Re-establish the invariant after advancing by `q`. -/
+theorem scan_string_inv_inc (bs : List UInt8) (b o start n : Nat) (m0 : Mem)
+    (j q : Nat) (env : Env) (m : Mem)
+    (hI : scan_stringInv bs b o start n m0 j env m)
+    (hjqle : j + q ≤ (bs.drop (start + 1)).length)
+    (hmap : scanAhead (bs.drop (start + 1)) =
+      (scanAhead ((bs.drop (start + 1)).drop (j + q))).map (fun k => (j + q) + k)) :
+    scan_stringInv bs b o start n m0 (j + q)
+      (Env.update env "i" (.int ((start + 1 + (j + q) : Nat) : Int))) m := by
+  obtain ⟨hm, hlen, hstart, hn64, hn66, hblk, hbytes, hp, hstarte, hne, hie, hbade,
+    hle, _⟩ := hI
+  refine ⟨hm, hlen, hstart, hn64, hn66, hblk, hbytes, ?_, ?_, ?_, ?_, ?_, hjqle, hmap⟩
+  · simp [Env.update, hp]
+  · simp [Env.update, hstarte]
+  · simp [Env.update, hne]
+  · simp [Env.update]
+  · simp [Env.update, hbade]
+
+/-- The assignment `i = i + q` re-enters the loop body when `i + q < n`. -/
+theorem scan_string_inc_cont (bs : List UInt8) (b o start n : Nat) (m0 : Mem) (k : SCont)
+    (j q : Nat) (env : Env) (m : Mem)
+    (hI : scan_stringInv bs b o start n m0 j env m)
+    (hq31 : q < 2 ^ 31) (hk : start + 1 + (j + q) < 2 ^ 64)
+    (hik : start + 1 + (j + q) < n)
+    (hjqle : j + q ≤ (bs.drop (start + 1)).length)
+    (hmap : scanAhead (bs.drop (start + 1)) =
+      (scanAhead ((bs.drop (start + 1)).drop (j + q))).map (fun k => (j + q) + k)) :
+    ∃ env' : Env,
+      SStep ⟨env, m, shippedProgram, .u64, scan_stringIncI q,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩
+        (.step ⟨env', m, shippedProgram, .u64, scan_stringBodyLoop,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) ∧
+      scan_stringInv bs b o start n m0 (j + q) env' m := by
+  obtain ⟨hm, hlen, hstart, hn64, hn66, hblk, hbytes, hp, hstarte, hne, hie, hbade,
+    hle, hmap0⟩ := hI
+  have hi64 : start + 1 + j < 2 ^ 64 := by omega
+  have hev : evalExpr env m (.arith .add (.var "i" .u64) (.num q .int) .u64) =
+      .ok (.int (((start + 1 + j) + q : Nat) : Int)) :=
+    scan_string_eval_add env m (start + 1 + j) q hie hi64 hq31 (by omega)
+  have hev' : evalExpr env m (.arith .add (.var "i" .u64) (.num q .int) .u64) =
+      .ok (.int ((start + 1 + (j + q) : Nat) : Int)) := by
+    simpa [show ((start + 1 + j) + q : Nat) = (start + 1 + (j + q) : Nat) from by omega] using hev
+  have hcast : Val.cast .u64 .u64 (.int ((start + 1 + (j + q) : Nat) : Int)) =
+      .ok (.int ((start + 1 + (j + q) : Nat) : Int)) :=
+    scan_string_cast_u64_u64_of _ (scan_string_u64 (start + 1 + (j + q)) (by omega))
+      (scan_string_norm 64 (start + 1 + (j + q)) (by omega))
+  let env' : Env := Env.update env "i" (.int ((start + 1 + (j + q) : Nat) : Int))
+  have hbad' : env' "bad" = some (.int 0) := by simp [env', Env.update, hbade]
+  have hi' : env' "i" = some (.int ((start + 1 + (j + q) : Nat) : Int)) := by
+    simp [env', Env.update]
+  have hn' : env' "n" = some (.int (n : Int)) := by simp [env', Env.update, hne]
+  have hcond : evalCond env' m scan_stringCond = .ok true := by
+    have h := scan_string_cond_loop env' m (start + 1 + (j + q)) n 0 hi' hn' hbad'
+      (by omega) hn64 (by decide)
+    simpa [hik] using h
+  refine ⟨env', SStep.assignLocal (v := .int ((start + 1 + (j + q) : Nat) : Int))
+    (v' := .int ((start + 1 + (j + q) : Nat) : Int)) hev' hcast
+    (SResume.loopTrue hcond), ?_⟩
+  exact scan_string_inv_inc bs b o start n m0 j q env m ⟨hm, hlen, hstart, hn64, hn66, hblk,
+    hbytes, hp, hstarte, hne, hie, hbade, hle, hmap0⟩ hjqle hmap
+
+/-- The assignment `i = i + q` leaves the loop when `i + q = n`, and the tail
+returns zero. -/
+theorem scan_string_inc_exit (bs : List UInt8) (b o start n : Nat) (m0 : Mem) (k : SCont)
+    (j q : Nat) (env : Env) (m : Mem)
+    (hI : scan_stringInv bs b o start n m0 j env m)
+    (hq31 : q < 2 ^ 31) (heq : start + 1 + (j + q) = n) :
+    ∃ (nn : Nat) (env' : Env),
+      SRunN ⟨env, m, shippedProgram, .u64, scan_stringIncI q,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+        (.step ⟨env', m, shippedProgram, .u64, .ret (some (.num 0 .int)), k⟩) := by
+  obtain ⟨hm, hlen, hstart, hn64, hn66, hblk, hbytes, hp, hstarte, hne, hie, hbade,
+    hle, hmap0⟩ := hI
+  have hi64 : start + 1 + j < 2 ^ 64 := by omega
+  have hev : evalExpr env m (.arith .add (.var "i" .u64) (.num q .int) .u64) =
+      .ok (.int (((start + 1 + j) + q : Nat) : Int)) :=
+    scan_string_eval_add env m (start + 1 + j) q hie hi64 hq31 (by omega)
+  have hev' : evalExpr env m (.arith .add (.var "i" .u64) (.num q .int) .u64) =
+      .ok (.int ((start + 1 + (j + q) : Nat) : Int)) := by
+    simpa [show ((start + 1 + j) + q : Nat) = (start + 1 + (j + q) : Nat) from by omega] using hev
+  have hcast : Val.cast .u64 .u64 (.int ((start + 1 + (j + q) : Nat) : Int)) =
+      .ok (.int ((start + 1 + (j + q) : Nat) : Int)) :=
+    scan_string_cast_u64_u64_of _ (scan_string_u64 (start + 1 + (j + q)) (by omega))
+      (scan_string_norm 64 (start + 1 + (j + q)) (by omega))
+  let env' : Env := Env.update env "i" (.int ((start + 1 + (j + q) : Nat) : Int))
+  have hbad' : env' "bad" = some (.int 0) := by simp [env', Env.update, hbade]
+  have hi' : env' "i" = some (.int ((start + 1 + (j + q) : Nat) : Int)) := by
+    simp [env', Env.update]
+  have hn' : env' "n" = some (.int (n : Int)) := by simp [env', Env.update, hne]
+  have hcond : evalCond env' m scan_stringCond = .ok false := by
+    have h := scan_string_cond_loop env' m (start + 1 + (j + q)) n 0 hi' hn' hbad'
+      (by omega) hn64 (by decide)
+    simpa [heq] using h
+  have hb2 : evalCond env' m scan_stringCBad2 = .ok false := by
+    have h := scan_string_cond_bad2 env' m 0 hbad' (by decide)
+    simpa using h
+  refine ⟨4, env', ?_⟩
+  exact SRunN.step (SStep.assignLocal (v := .int ((start + 1 + (j + q) : Nat) : Int))
+      (v' := .int ((start + 1 + (j + q) : Nat) : Int)) hev' hcast
+      (SResume.loopFalse hcond SResume.seq))
+    (SRunN.step (SStep.seqStep)
+      (SRunN.step (SStep.iteFalse hb2)
+        (SRunN.step (SStep.skipStep SResume.seq) (SRunN.zero _))))
+
+/-! ## Assembling the three outcomes from partial runs -/
+
+theorem scan_string_refuse_of (bs : List UInt8) (start n : Nat) (m : Mem) (k : SCont)
+    (env : Env) (nn0 : Nat)
+    (hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn0
+      (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩))
+    (hn : env "n" = some (.int (n : Int))) (hn64 : n < 2 ^ 64)
+    (hnone : scanAhead (bs.drop (start + 1)) = none) :
+    scan_stringRefuse bs start m k env := by
+  obtain ⟨nn1, env', hrun1⟩ := scan_string_setBad_run bs start n m k env hn hn64
+  exact ⟨_, env', sRunN_append hrun hrun1, hnone⟩
+
+theorem scan_string_cont_of (bs : List UInt8) (b o start n : Nat) (m : Mem) (k : SCont)
+    (j q : Nat) (env : Env) (nn0 : Nat) (hqpos : 0 < q)
+    (hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn0
+      (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI q,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩))
+    (hstep : ∃ env' : Env,
+      SStep ⟨env, m, shippedProgram, .u64, scan_stringIncI q,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩
+        (.step ⟨env', m, shippedProgram, .u64, scan_stringBodyLoop,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) ∧
+      scan_stringInv bs b o start n m (j + q) env' m)
+    (hjlt : j + q < (bs.drop (start + 1)).length) :
+    scan_stringCont bs b o start n m k j env := by
+  obtain ⟨env', hstep', hinv⟩ := hstep
+  exact ⟨nn0 + 1, j + q, env', sRunN_append hrun (SRunN.step hstep' (SRunN.zero _)),
+    by omega, hinv, hjlt⟩
+
+theorem scan_string_exit_of (bs : List UInt8) (b o start n : Nat) (m : Mem) (k : SCont)
+    (j q : Nat) (env : Env) (nn0 : Nat) (hq31 : q < 2 ^ 31)
+    (hI : scan_stringInv bs b o start n m j env m)
+    (hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn0
+      (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI q,
+        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩))
+    (heq : start + 1 + (j + q) = n)
+    (hnone : scanAhead (bs.drop (start + 1)) = none) :
+    scan_stringRefuse bs start m k env := by
+  obtain ⟨nn1, env', hrun1⟩ :=
+    scan_string_inc_exit bs b o start n m k j q env m hI hq31 heq
+  exact ⟨_, env', sRunN_append hrun hrun1, hnone⟩
+
+/-! ## Evaluating the compound arm conditions -/
+
+theorem scan_string_cond_and_false_left {env : Env} {m : Mem} {a b : SExpr}
+    (ha : evalCond env m a = .ok false) :
+    evalCond env m (.land a b) = .ok false := by
+  unfold evalCond at ha ⊢
+  cases h : evalExpr env m a with
+  | error f => simp [h] at ha
+  | ok va =>
+    have ht : Val.truthy va = .ok false := by simpa [h] using ha
+    simp [evalExpr, h, ht]
+
+theorem scan_string_cond_simple (env : Env) (m : Mem) (c : UInt8)
+    (h : evalExpr env m (scan_stringBI 1) = .ok (.int (c.toNat : Int)))
+    (hty : (scan_stringBI 1).ty = .u8) :
+    evalCond env m scan_stringCSimple = .ok (isSimpleEscape c) := by
+  have h1 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 34 h hty (by decide)
+  have h2 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 92 h hty (by decide)
+  have h3 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 47 h hty (by decide)
+  have h4 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 98 h hty (by decide)
+  have h5 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 102 h hty (by decide)
+  have h6 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 110 h hty (by decide)
+  have h7 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 114 h hty (by decide)
+  have h8 := scan_string_cond_u8_eq env m (scan_stringBI 1) c 116 h hty (by decide)
+  have e2 := scan_string_cond_or h1 h2
+  have e3 := scan_string_cond_or e2 h3
+  have e4 := scan_string_cond_or e3 h4
+  have e5 := scan_string_cond_or e4 h5
+  have e6 := scan_string_cond_or e5 h6
+  have e7 := scan_string_cond_or e6 h7
+  have e8 := scan_string_cond_or e7 h8
+  simpa [scan_stringCSimple, isSimpleEscape] using e8
+
+theorem scan_string_cond_hex_at (env : Env) (m : Mem) (k : Nat) (c : UInt8)
+    (h : evalExpr env m (scan_stringBI k) = .ok (.int (c.toNat : Int)))
+    (hty : (scan_stringBI k).ty = .u8) :
+    evalCond env m (scan_stringHex (scan_stringBI k)) = .ok (isHexDigit c) := by
+  have h1 := scan_string_cond_u8_leK env m (scan_stringBI k) c 48 h hty (by decide)
+  have h2 := scan_string_cond_u8_le env m (scan_stringBI k) c 57 h hty (by decide)
+  have h3 := scan_string_cond_u8_leK env m (scan_stringBI k) c 65 h hty (by decide)
+  have h4 := scan_string_cond_u8_le env m (scan_stringBI k) c 70 h hty (by decide)
+  have h5 := scan_string_cond_u8_leK env m (scan_stringBI k) c 97 h hty (by decide)
+  have h6 := scan_string_cond_u8_le env m (scan_stringBI k) c 102 h hty (by decide)
+  have a := scan_string_cond_and h1 h2
+  have b := scan_string_cond_and h3 h4
+  have d := scan_string_cond_and h5 h6
+  have ab := scan_string_cond_or a b
+  have abd := scan_string_cond_or ab d
+  simpa [scan_stringHex, isHexDigit] using abd
+
+theorem scan_string_cond_cont_at (env : Env) (m : Mem) (k : Nat) (c : UInt8)
+    (h : evalExpr env m (scan_stringBI k) = .ok (.int (c.toNat : Int)))
+    (hty : (scan_stringBI k).ty = .u8) :
+    evalCond env m (.land (scan_stringLeK 128 (scan_stringBI k)) (scan_stringLe (scan_stringBI k) 191)) = .ok (isCont c) := by
+  have h1 := scan_string_cond_u8_leK env m (scan_stringBI k) c 128 h hty (by decide)
+  have h2 := scan_string_cond_u8_le env m (scan_stringBI k) c 191 h hty (by decide)
+  have a := scan_string_cond_and h1 h2
+  simpa [isCont] using a
+
+theorem scan_string_cond_unicode (env : Env) (m : Mem) (i n : Nat) (d1 d2 d3 d4 : UInt8)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hik : i + 5 < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (h1 : evalExpr env m (scan_stringBI 2) = .ok (.int (d1.toNat : Int)))
+    (h2 : evalExpr env m (scan_stringBI 3) = .ok (.int (d2.toNat : Int)))
+    (h3 : evalExpr env m (scan_stringBI 4) = .ok (.int (d3.toNat : Int)))
+    (h4 : evalExpr env m (scan_stringBI 5) = .ok (.int (d4.toNat : Int))) :
+    evalCond env m scan_stringCUnicode =
+      .ok ((((decide (i + 5 < n) && isHexDigit d1) && isHexDigit d2) &&
+        isHexDigit d3) && isHexDigit d4) := by
+  have hb := scan_string_cond_bound env m i n 5 hi hn hi64 (by decide) hik hn64
+  have hq1 := scan_string_cond_hex_at env m 2 d1 h1 rfl
+  have hq2 := scan_string_cond_hex_at env m 3 d2 h2 rfl
+  have hq3 := scan_string_cond_hex_at env m 4 d3 h3 rfl
+  have hq4 := scan_string_cond_hex_at env m 5 d4 h4 rfl
+  have a := scan_string_cond_and hb hq1
+  have b := scan_string_cond_and a hq2
+  have cc := scan_string_cond_and b hq3
+  have dd := scan_string_cond_and cc hq4
+  simpa [scan_stringCUnicode] using dd
+
+def scan_stringS3a (c c1 : UInt8) : Bool := decide (c.toNat ≠ 224) || decide (160 ≤ c1.toNat)
+def scan_stringS3b (c c1 : UInt8) : Bool := decide (c.toNat ≠ 237) || decide (c1.toNat ≤ 159)
+def scan_stringS4a (c c1 : UInt8) : Bool := decide (c.toNat ≠ 240) || decide (144 ≤ c1.toNat)
+def scan_stringS4b (c c1 : UInt8) : Bool := decide (c.toNat ≠ 244) || decide (c1.toNat ≤ 143)
+
+def scan_stringQ3 (c c1 c2 : UInt8) : Bool := isCont c1 && (isCont c2 && second3Ok c c1)
+
+def scan_stringQ4 (c c1 c2 c3 : UInt8) : Bool := isCont c1 && (isCont c2 && (isCont c3 && second4Ok c c1))
+
+def scan_stringL3 (bnd a1 c1 a2 c2 s3a s3b : Bool) : Bool :=
+  ((((((bnd && a1) && c1) && a2) && c2) && s3a) && s3b)
+
+def scan_stringL4 (bnd a1 c1 a2 c2 a3 c3 sa sb : Bool) : Bool :=
+  ((((((((bnd && a1) && c1) && a2) && c2) && a3) && c3) && sa) && sb)
+
+def scan_stringB2 (i n : Nat) (c1 : UInt8) : Bool :=
+  (decide (i + 1 < n) && decide (128 ≤ c1.toNat)) && decide (c1.toNat ≤ 191)
+
+def scan_stringB3 (i n : Nat) (c c1 c2 : UInt8) : Bool :=
+  scan_stringL3 (decide (i + 2 < n)) (decide (128 ≤ c1.toNat)) (decide (c1.toNat ≤ 191))
+    (decide (128 ≤ c2.toNat)) (decide (c2.toNat ≤ 191))
+    (decide (c.toNat ≠ 224) || decide (160 ≤ c1.toNat))
+    (decide (c.toNat ≠ 237) || decide (c1.toNat ≤ 159))
+
+def scan_stringB4 (i n : Nat) (c c1 c2 c3 : UInt8) : Bool :=
+  scan_stringL4 (decide (i + 3 < n)) (decide (128 ≤ c1.toNat)) (decide (c1.toNat ≤ 191))
+    (decide (128 ≤ c2.toNat)) (decide (c2.toNat ≤ 191)) (decide (128 ≤ c3.toNat))
+    (decide (c3.toNat ≤ 191))
+    (decide (c.toNat ≠ 240) || decide (144 ≤ c1.toNat))
+    (decide (c.toNat ≠ 244) || decide (c1.toNat ≤ 143))
+
+theorem scan_string_cond_utf8_2 (env : Env) (m : Mem) (i n : Nat) (c1 : UInt8)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hik : i + 1 < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int))) :
+    evalCond env m scan_stringCUtf8_2 = .ok (scan_stringB2 i n c1) := by
+  have hb := scan_string_cond_bound env m i n 1 hi hn hi64 (by decide) hik hn64
+  have h1a := scan_string_cond_u8_leK env m (scan_stringBI 1) c1 128 h1 rfl (by decide)
+  have h1b := scan_string_cond_u8_le env m (scan_stringBI 1) c1 191 h1 rfl (by decide)
+  have a := scan_string_cond_and hb h1a
+  have b := scan_string_cond_and a h1b
+  simpa [scan_stringCUtf8_2, scan_stringB2] using b
+
+theorem scan_string_conj4_assoc (a b c d : Bool) :
+    (((a && b) && c) && d) = (a && (b && (c && d))) := by
+  cases a <;> cases b <;> cases c <;> cases d <;> rfl
+
+theorem scan_string_conj6_assoc (a b c d e f : Bool) :
+    (((((a && b) && c) && d) && e) && f) = ((a && b) && ((c && d) && (e && f))) := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> rfl
+
+theorem scan_string_conj8_assoc (a b c d e f g hh : Bool) :
+    (((((((a && b) && c) && d) && e) && f) && g) && hh) =
+      ((a && b) && ((c && d) && ((e && f) && (g && hh)))) := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;>
+    cases g <;> cases hh <;> rfl
+
+theorem scan_string_conj4_false {a b c d : Bool} (hconj : (((a && b) && c) && d) = false) :
+    (a && (b && (c && d))) = false := by
+  rw [scan_string_conj4_assoc a b c d] at hconj
+  exact hconj
+
+theorem scan_string_conj6_false {a b c d e f : Bool}
+    (hconj : ((((((a && b) && c) && d) && e) && f)) = false) :
+    ((a && b) && ((c && d) && (e && f))) = false := by
+  rw [scan_string_conj6_assoc a b c d e f] at hconj
+  exact hconj
+
+theorem scan_string_conj8_false {a b c d e f g hh : Bool}
+    (hconj : ((((((((a && b) && c) && d) && e) && f) && g) && hh)) = false) :
+    ((a && b) && ((c && d) && ((e && f) && (g && hh)))) = false := by
+  rw [scan_string_conj8_assoc a b c d e f g hh] at hconj
+  exact hconj
+
+theorem scan_string_cond_second3a (env : Env) (m : Mem) (c c1 : UInt8)
+    (h : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)))
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int))) :
+    evalCond env m (.lor (scan_stringNe scan_stringBI0 224) (scan_stringLeK 160 (scan_stringBI 1))) =
+      .ok (decide (c.toNat ≠ 224) || decide (160 ≤ c1.toNat)) :=
+  scan_string_cond_or (scan_string_cond_u8_ne env m scan_stringBI0 c 224 h rfl (by decide))
+    (scan_string_cond_u8_leK env m (scan_stringBI 1) c1 160 h1 rfl (by decide))
+
+theorem scan_string_cond_second3b (env : Env) (m : Mem) (c c1 : UInt8)
+    (h : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)))
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int))) :
+    evalCond env m (.lor (scan_stringNe scan_stringBI0 237) (scan_stringLe (scan_stringBI 1) 159)) =
+      .ok (decide (c.toNat ≠ 237) || decide (c1.toNat ≤ 159)) :=
+  scan_string_cond_or (scan_string_cond_u8_ne env m scan_stringBI0 c 237 h rfl (by decide))
+    (scan_string_cond_u8_le env m (scan_stringBI 1) c1 159 h1 rfl (by decide))
+
+theorem scan_string_cond_second4a (env : Env) (m : Mem) (c c1 : UInt8)
+    (h : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)))
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int))) :
+    evalCond env m (.lor (scan_stringNe scan_stringBI0 240) (scan_stringLeK 144 (scan_stringBI 1))) =
+      .ok (decide (c.toNat ≠ 240) || decide (144 ≤ c1.toNat)) :=
+  scan_string_cond_or (scan_string_cond_u8_ne env m scan_stringBI0 c 240 h rfl (by decide))
+    (scan_string_cond_u8_leK env m (scan_stringBI 1) c1 144 h1 rfl (by decide))
+
+theorem scan_string_cond_second4b (env : Env) (m : Mem) (c c1 : UInt8)
+    (h : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)))
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int))) :
+    evalCond env m (.lor (scan_stringNe scan_stringBI0 244) (scan_stringLe (scan_stringBI 1) 143)) =
+      .ok (decide (c.toNat ≠ 244) || decide (c1.toNat ≤ 143)) :=
+  scan_string_cond_or (scan_string_cond_u8_ne env m scan_stringBI0 c 244 h rfl (by decide))
+    (scan_string_cond_u8_le env m (scan_stringBI 1) c1 143 h1 rfl (by decide))
+
+theorem scan_string_cond_utf8_3 (env : Env) (m : Mem) (i n : Nat) (c c1 c2 : UInt8)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hik : i + 2 < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (h0 : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)))
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int)))
+    (h2 : evalExpr env m (scan_stringBI 2) = .ok (.int (c2.toNat : Int))) :
+    evalCond env m scan_stringCUtf8_3 = .ok (scan_stringB3 i n c c1 c2) := by
+  have hb := scan_string_cond_bound env m i n 2 hi hn hi64 (by decide) hik hn64
+  have hc1a := scan_string_cond_u8_leK env m (scan_stringBI 1) c1 128 h1 rfl (by decide)
+  have hc1b := scan_string_cond_u8_le env m (scan_stringBI 1) c1 191 h1 rfl (by decide)
+  have hc2a := scan_string_cond_u8_leK env m (scan_stringBI 2) c2 128 h2 rfl (by decide)
+  have hc2b := scan_string_cond_u8_le env m (scan_stringBI 2) c2 191 h2 rfl (by decide)
+  have hs3a := scan_string_cond_second3a env m c c1 h0 h1
+  have hs3b := scan_string_cond_second3b env m c c1 h0 h1
+  have a := scan_string_cond_and hb hc1a
+  have b := scan_string_cond_and a hc1b
+  have cc := scan_string_cond_and b hc2a
+  have dd := scan_string_cond_and cc hc2b
+  have ee := scan_string_cond_and dd hs3a
+  have ff := scan_string_cond_and ee hs3b
+  simpa [scan_stringCUtf8_3, scan_stringB3, scan_stringL3] using ff
+
+theorem scan_string_cond_utf8_4 (env : Env) (m : Mem) (i n : Nat) (c c1 c2 c3 : UInt8)
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hik : i + 3 < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (h0 : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)))
+    (h1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int)))
+    (h2 : evalExpr env m (scan_stringBI 2) = .ok (.int (c2.toNat : Int)))
+    (h3 : evalExpr env m (scan_stringBI 3) = .ok (.int (c3.toNat : Int))) :
+    evalCond env m scan_stringCUtf8_4 = .ok (scan_stringB4 i n c c1 c2 c3) := by
+  have hb := scan_string_cond_bound env m i n 3 hi hn hi64 (by decide) hik hn64
+  have hc1a := scan_string_cond_u8_leK env m (scan_stringBI 1) c1 128 h1 rfl (by decide)
+  have hc1b := scan_string_cond_u8_le env m (scan_stringBI 1) c1 191 h1 rfl (by decide)
+  have hc2a := scan_string_cond_u8_leK env m (scan_stringBI 2) c2 128 h2 rfl (by decide)
+  have hc2b := scan_string_cond_u8_le env m (scan_stringBI 2) c2 191 h2 rfl (by decide)
+  have hc3a := scan_string_cond_u8_leK env m (scan_stringBI 3) c3 128 h3 rfl (by decide)
+  have hc3b := scan_string_cond_u8_le env m (scan_stringBI 3) c3 191 h3 rfl (by decide)
+  have hsa := scan_string_cond_second4a env m c c1 h0 h1
+  have hsb := scan_string_cond_second4b env m c c1 h0 h1
+  have a := scan_string_cond_and hb hc1a
+  have b := scan_string_cond_and a hc1b
+  have cc := scan_string_cond_and b hc2a
+  have dd := scan_string_cond_and cc hc2b
+  have ee := scan_string_cond_and dd hc3a
+  have ff := scan_string_cond_and ee hc3b
+  have gg := scan_string_cond_and ff hsa
+  have hh2 := scan_string_cond_and gg hsb
+  simpa [scan_stringCUtf8_4, scan_stringB4, scan_stringL4] using hh2
+
+/-! ## The loop body runs -/
+
+set_option maxHeartbeats 2000000
+
+theorem scan_string_body_step (bs : List UInt8) (b o start n : Nat) (m : Mem) (k : SCont)
+    (j : Nat) (env : Env)
+    (hI : scan_stringInv bs b o start n m j env m)
+    (hj : j < (bs.drop (start + 1)).length) :
+    scan_stringCont bs b o start n m k j env ∨ scan_stringAccept bs start m k j env ∨
+      scan_stringRefuse bs start m k env := by
+  obtain ⟨hm, hlen, hstart, hn64, hn66, hblk0, hbytes, hp, hstarte, hne, hie, hbade, hle, hmap⟩ := hI
+  obtain ⟨blk, hblk, hsized⟩ := hblk0
+  let i : Nat := start + 1 + j
+  have hie' : env "i" = some (.int (i : Int)) := hie
+  have htlen : (bs.drop (start + 1)).length = n - (start + 1) := by
+    rw [List.length_drop, hlen]
+  have hin : i < n := by have := hj; rw [htlen] at this; omega
+  have hi64 : i < 2 ^ 64 := by omega
+  have hi6 : i + 6 < 2 ^ 64 := by omega
+  have hj1 : j + 1 ≤ (bs.drop (start + 1)).length := by omega
+  let c := (bs.drop (start + 1)).get ⟨j, hj⟩
+  have hcons : (bs.drop (start + 1)).drop j =
+      c :: (bs.drop (start + 1)).drop (j + 1) :=
+    List.drop_eq_getElem_cons hj
+  have hmap0 : scanAhead (bs.drop (start + 1)) =
+      (scanAhead (c :: (bs.drop (start + 1)).drop (j + 1))).map (fun k => j + k) := by
+    have h := hmap
+    rw [hcons] at h
+    exact h
+  have hbs_c : bs.get? i = some c := by
+    have h1 : (bs.drop (start + 1)).get? j = some c :=
+      List.getElem?_eq_getElem hj
+    have h2 : (bs.drop (start + 1)).get? j = bs.get? i :=
+      List.getElem?_drop (xs := bs) (i := start + 1) (j := j)
+    rw [h2] at h1
+    exact h1
+  have hrhead : evalExpr env m scan_stringBI0 = .ok (.int (c.toNat : Int)) :=
+    scan_string_read_head env m bs b o n i c blk hp hie' hi64 hblk hsized hlen hbytes hin hbs_c
+  have hqEv : evalCond env m scan_stringCQuote = .ok (decide (c.toNat = 34)) :=
+    scan_string_cond_u8_eq env m scan_stringBI0 c 34 hrhead rfl (by decide)
+  cases hq : decide (c.toNat = 34) with
+  | true =>
+      -- accepted string: `bad = 2`, `i = i + 1`, then return `i`
+      have hqT : evalCond env m scan_stringCQuote = .ok true := by simpa [hq] using hqEv
+      have hqs : isQuote c = true := by simpa [isQuote, hq]
+      have hev : evalExpr env m (.arith .add (.var "i" .u64) (.num 1 .int) .u64) =
+          .ok (.int ((i + 1 : Nat) : Int)) := scan_string_eval_add env m i 1 hie' hi64 (by decide) (by omega)
+      have hcast : Val.cast .u64 .u64 (.int ((i + 1 : Nat) : Int)) =
+          .ok (.int ((i + 1 : Nat) : Int)) :=
+        scan_string_cast_u64_u64_of _ (scan_string_u64 (i + 1) (by omega)) (scan_string_norm 64 (i + 1) (by omega))
+      let envA : Env := Env.update (Env.update env "bad" (.int 2)) "i" (.int ((i + 1 : Nat) : Int))
+      have hbadA : envA "bad" = some (.int 2) := by simp [envA, Env.update]
+      have hiA : envA "i" = some (.int ((start + 1 + (j + 1) : Nat) : Int)) := by
+        have hcastI : ((i + 1 : Nat) : Int) = ((start + 1 + (j + 1) : Nat) : Int) := rfl
+        simp [envA, Env.update, hcastI]
+      have hnA : envA "n" = some (.int (n : Int)) := by simp [envA, Env.update, hne]
+      have hcondA : evalCond envA m scan_stringCond = .ok false := by
+        have h := scan_string_cond_loop envA m (i + 1) n 2 hiA hnA hbadA (by omega) hn64 (by decide)
+        simpa using h
+      have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 4
+          (.step ⟨envA, m, shippedProgram, .u64, scan_stringRest, k⟩) :=
+        SRunN.step (SStep.iteTrue hqT)
+          (SRunN.step (SStep.seqStep)
+            (SRunN.step
+              (SStep.assignLocal (v := .int 2) (v' := .int 2) rfl
+                (scan_string_cast_i32_u64_of 2 (scan_string_i32 2 (by decide)) (scan_string_norm 64 2 (by decide)))
+                SResume.seq)
+              (SRunN.step
+                (SStep.assignLocal (v := .int ((i + 1 : Nat) : Int)) (v' := .int ((i + 1 : Nat) : Int))
+                  hev hcast (SResume.loopFalse hcondA SResume.seq))
+                (SRunN.zero _))))
+      have hsome : scanAhead (bs.drop (start + 1)) = some (j + 1) := by
+        have h := hmap0
+        rw [scanAhead_quote c ((bs.drop (start + 1)).drop (j + 1)) hqs] at h
+        simpa using h
+      refine Or.inr (Or.inl ⟨6, envA, ?_, hiA, hsome⟩)
+      exact sRunN_append hrun (scan_string_tail_accept m k envA hbadA)
+  | false =>
+      have hqF : evalCond env m scan_stringCQuote = .ok false := by simpa [hq] using hqEv
+      have hqs : isQuote c = false := by simpa [isQuote, hq]
+      have hbEv : evalCond env m scan_stringCBack = .ok (decide (c.toNat = 92)) :=
+        scan_string_cond_u8_eq env m scan_stringBI0 c 92 hrhead rfl (by decide)
+      cases hbk : decide (c.toNat = 92) with
+      | true =>
+          have hbkT : evalCond env m scan_stringCBack = .ok true := by simpa [hbk] using hbEv
+          have hbs : isBackslash c = true := by simpa [isBackslash, hbk]
+          have hbev : evalCond env m (scan_stringCBound 1) = .ok (decide (i + 1 < n)) :=
+            scan_string_cond_bound env m i n 1 hie' hne hi64 (by decide) (by omega) hn64
+          cases hb1 : decide (i + 1 < n) with
+          | false =>
+              have hb1F : evalCond env m (scan_stringCBound 1) = .ok false := by simpa [hb1] using hbev
+              have hrest0 : (bs.drop (start + 1)).drop (j + 1) = [] := by
+                apply List.drop_eq_nil_of_le
+                rw [htlen]
+                have := of_decide_eq_false hb1
+                omega
+              have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none := by
+                rw [hrest0]
+                exact scanAhead_escape_end c hqs hbs
+              have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                have h := hmap0; rw [harm] at h; simpa using h
+              have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                    .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 3
+                  (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                    .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                SRunN.step (SStep.iteFalse hqF)
+                  (SRunN.step (SStep.iteTrue hbkT)
+                    (SRunN.step (SStep.iteFalse hb1F) (SRunN.zero _)))
+              exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 3 hrun hne hn64 hnone))
+          | true =>
+              have hb1T : evalCond env m (scan_stringCBound 1) = .ok true := by simpa [hb1] using hbev
+              have hlt1 : i + 1 < n := of_decide_eq_true hb1
+              have hj2 : j + 1 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+              let e1 := (bs.drop (start + 1)).get ⟨j + 1, hj2⟩
+              have hcons1 : (bs.drop (start + 1)).drop (j + 1) =
+                  e1 :: (bs.drop (start + 1)).drop (j + 2) :=
+                List.drop_eq_getElem_cons hj2
+              have hmap1 : scanAhead (bs.drop (start + 1)) =
+                  (scanAhead (c :: e1 :: (bs.drop (start + 1)).drop (j + 2))).map
+                    (fun k => j + k) := by
+                have h := hmap0
+                rw [hcons1] at h
+                exact h
+              have hbs_e1 : bs.get? (i + 1) = some e1 := by
+                have h1 : (bs.drop (start + 1)).get? (j + 1) = some e1 :=
+                  List.getElem?_eq_getElem hj2
+                have h2 : (bs.drop (start + 1)).get? (j + 1) = bs.get? (i + 1) :=
+                  List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 1)
+                rw [h2] at h1; exact h1
+              have hre1 : evalExpr env m (scan_stringBI 1) = .ok (.int (e1.toNat : Int)) :=
+                scan_string_read_off env m bs b o n i 1 e1 blk hp hie' hi64 (by decide) (by omega)
+                  hblk hsized hlen hbytes (by omega) hbs_e1
+              have hsimple := scan_string_cond_simple env m e1 hre1 rfl
+              cases hs : isSimpleEscape e1 with
+              | true =>
+                  have hsT : evalCond env m scan_stringCSimple = .ok true := by simpa [hs] using hsimple
+                  have hmapnew : scanAhead (bs.drop (start + 1)) =
+                      (scanAhead ((bs.drop (start + 1)).drop (j + 2))).map
+                        (fun k => (j + 2) + k) := by
+                    have h := hmap1
+                    rw [scanAhead_escape_simple c e1 ((bs.drop (start + 1)).drop (j + 2)) hqs hbs hs,
+                      Sealean.Examples.Option.map_add_comp] at h
+                    simpa using h
+                  have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 4
+                      (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI 2,
+                        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                    SRunN.step (SStep.iteFalse hqF)
+                      (SRunN.step (SStep.iteTrue hbkT)
+                        (SRunN.step (SStep.iteTrue hb1T)
+                          (SRunN.step (SStep.iteTrue hsT) (SRunN.zero _))))
+                  by_cases hik2 : i + 2 < n
+                  · have hstep := scan_string_inc_cont bs b o start n m k j 2 env m
+                      ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                        hstarte, hne, hie, hbade, hle, hmap⟩
+                      (by decide) (by omega) hik2 (by omega) hmapnew
+                    exact Or.inl (scan_string_cont_of bs b o start n m k j 2 env 4 (by decide) hrun hstep (by rw [htlen]; omega))
+                  · have heq : start + 1 + (j + 2) = n := by omega
+                    have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                      have hd : (bs.drop (start + 1)).drop (j + 2) = [] := by
+                        apply List.drop_eq_nil_of_le; rw [htlen]; omega
+                      have h := hmapnew; rw [hd] at h
+                      simpa [scan_string_scanAhead_nil] using h
+                    exact Or.inr (Or.inr (scan_string_exit_of bs b o start n m k j 2 env 4 (by decide)
+                      ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                        hstarte, hne, hie, hbade, hle, hmap⟩ hrun heq hnone))
+              | false =>
+                  have hsF : evalCond env m scan_stringCSimple = .ok false := by simpa [hs] using hsimple
+                  have huev : evalCond env m scan_stringCU = .ok (decide (e1.toNat = 117)) :=
+                    scan_string_cond_u8_eq env m (scan_stringBI 1) e1 117 hre1 rfl (by decide)
+                  cases hu : decide (e1.toNat = 117) with
+                  | false =>
+                      have huF : evalCond env m scan_stringCU = .ok false := by simpa [hu] using huev
+                      have harm : scanAhead (c :: e1 :: (bs.drop (start + 1)).drop (j + 2)) = none :=
+                        scanAhead_escape_bad c e1 ((bs.drop (start + 1)).drop (j + 2)) hqs hbs hs hu
+                      have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                        have h := hmap1; rw [harm] at h; simpa using h
+                      have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 5
+                          (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                        SRunN.step (SStep.iteFalse hqF)
+                          (SRunN.step (SStep.iteTrue hbkT)
+                            (SRunN.step (SStep.iteTrue hb1T)
+                              (SRunN.step (SStep.iteFalse hsF)
+                                (SRunN.step (SStep.iteFalse huF) (SRunN.zero _)))))
+                      exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 5 hrun hne hn64 hnone))
+                  | true =>
+                      have huT : evalCond env m scan_stringCU = .ok true := by simpa [hu] using huev
+                      by_cases hb5 : decide (i + 5 < n)
+                      · have hb5T : decide (i + 5 < n) = true := hb5
+                        have hlt5 : i + 5 < n := of_decide_eq_true hb5T
+                        have hj3 : j + 2 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                        have hj4 : j + 3 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                        have hj5 : j + 4 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                        have hj6 : j + 5 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                        let d1 := (bs.drop (start + 1)).get ⟨j + 2, hj3⟩
+                        let d2 := (bs.drop (start + 1)).get ⟨j + 3, hj4⟩
+                        let d3 := (bs.drop (start + 1)).get ⟨j + 4, hj5⟩
+                        let d4 := (bs.drop (start + 1)).get ⟨j + 5, hj6⟩
+                        have hd1g : bs.get? (i + 2) = some d1 := by
+                          have h1 : (bs.drop (start + 1)).get? (j + 2) = some d1 :=
+                            List.getElem?_eq_getElem hj3
+                          have h2 : (bs.drop (start + 1)).get? (j + 2) = bs.get? (i + 2) :=
+                            List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 2)
+                          rw [h2] at h1; exact h1
+                        have hd2g : bs.get? (i + 3) = some d2 := by
+                          have h1 : (bs.drop (start + 1)).get? (j + 3) = some d2 :=
+                            List.getElem?_eq_getElem hj4
+                          have h2 : (bs.drop (start + 1)).get? (j + 3) = bs.get? (i + 3) :=
+                            List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 3)
+                          rw [h2] at h1; exact h1
+                        have hd3g : bs.get? (i + 4) = some d3 := by
+                          have h1 : (bs.drop (start + 1)).get? (j + 4) = some d3 :=
+                            List.getElem?_eq_getElem hj5
+                          have h2 : (bs.drop (start + 1)).get? (j + 4) = bs.get? (i + 4) :=
+                            List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 4)
+                          rw [h2] at h1; exact h1
+                        have hd4g : bs.get? (i + 5) = some d4 := by
+                          have h1 : (bs.drop (start + 1)).get? (j + 5) = some d4 :=
+                            List.getElem?_eq_getElem hj6
+                          have h2 : (bs.drop (start + 1)).get? (j + 5) = bs.get? (i + 5) :=
+                            List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 5)
+                          rw [h2] at h1; exact h1
+                        have hr1 : evalExpr env m (scan_stringBI 2) = .ok (.int (d1.toNat : Int)) :=
+                          scan_string_read_off env m bs b o n i 2 d1 blk hp hie' hi64 (by decide)
+                            (by omega) hblk hsized hlen hbytes (by omega) hd1g
+                        have hr2 : evalExpr env m (scan_stringBI 3) = .ok (.int (d2.toNat : Int)) :=
+                          scan_string_read_off env m bs b o n i 3 d2 blk hp hie' hi64 (by decide)
+                            (by omega) hblk hsized hlen hbytes (by omega) hd2g
+                        have hr3 : evalExpr env m (scan_stringBI 4) = .ok (.int (d3.toNat : Int)) :=
+                          scan_string_read_off env m bs b o n i 4 d3 blk hp hie' hi64 (by decide)
+                            (by omega) hblk hsized hlen hbytes (by omega) hd3g
+                        have hr4 : evalExpr env m (scan_stringBI 5) = .ok (.int (d4.toNat : Int)) :=
+                          scan_string_read_off env m bs b o n i 5 d4 blk hp hie' hi64 (by decide)
+                            (by omega) hblk hsized hlen hbytes (by omega) hd4g
+                        have hU := scan_string_cond_unicode env m i n d1 d2 d3 d4 hie' hne hi64
+                          (by omega) hn64 hr1 hr2 hr3 hr4
+                        have hdrop4 : (bs.drop (start + 1)).drop (j + 2) =
+                            d1 :: d2 :: d3 :: d4 :: (bs.drop (start + 1)).drop (j + 6) := by
+                          rw [show (bs.drop (start + 1)).drop (j + 2) =
+                              d1 :: (bs.drop (start + 1)).drop (j + 3) from
+                            List.drop_eq_getElem_cons hj3]
+                          rw [show (bs.drop (start + 1)).drop (j + 3) =
+                              d2 :: (bs.drop (start + 1)).drop (j + 4) from
+                            List.drop_eq_getElem_cons hj4]
+                          rw [show (bs.drop (start + 1)).drop (j + 4) =
+                              d3 :: (bs.drop (start + 1)).drop (j + 5) from
+                            List.drop_eq_getElem_cons hj5]
+                          rw [show (bs.drop (start + 1)).drop (j + 5) =
+                              d4 :: (bs.drop (start + 1)).drop (j + 6) from
+                            List.drop_eq_getElem_cons hj6]
+                        cases hUv : ((((decide (i + 5 < n) && isHexDigit d1) && isHexDigit d2) &&
+                            isHexDigit d3) && isHexDigit d4) with
+                        | true =>
+                            obtain ⟨hb5t, hd1t, hd2t, hd3t, hd4t⟩ := scan_string_and5_true hUv
+                            have hUT : evalCond env m scan_stringCUnicode = .ok true := by
+                              simpa [hUv] using hU
+                            have hmap2 : scanAhead (bs.drop (start + 1)) =
+                                (scanAhead ((bs.drop (start + 1)).drop (j + 6))).map
+                                  (fun k => (j + 6) + k) := by
+                              have h := hmap1
+                              rw [hdrop4, scanAhead_unicode c e1 d1 d2 d3 d4
+                                ((bs.drop (start + 1)).drop (j + 6)) hqs hbs hu hd1t hd2t hd3t hd4t,
+                                Sealean.Examples.Option.map_add_comp] at h
+                              simpa using h
+                            have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                  .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 6
+                                (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI 6,
+                                  .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                              SRunN.step (SStep.iteFalse hqF)
+                                (SRunN.step (SStep.iteTrue hbkT)
+                                  (SRunN.step (SStep.iteTrue hb1T)
+                                    (SRunN.step (SStep.iteFalse hsF)
+                                      (SRunN.step (SStep.iteTrue huT)
+                                        (SRunN.step (SStep.iteTrue hUT) (SRunN.zero _))))))
+                            by_cases hik6 : i + 6 < n
+                            · have hstep := scan_string_inc_cont bs b o start n m k j 6 env m
+                                ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                  hstarte, hne, hie, hbade, hle, hmap⟩
+                                (by decide) (by omega) hik6 (by omega) hmap2
+                              exact Or.inl (scan_string_cont_of bs b o start n m k j 6 env 6 (by decide) hrun hstep (by rw [htlen]; omega))
+                            · have heq : start + 1 + (j + 6) = n := by omega
+                              have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                have hd : (bs.drop (start + 1)).drop (j + 6) = [] := by
+                                  apply List.drop_eq_nil_of_le; rw [htlen]; omega
+                                have h := hmap2; rw [hd] at h
+                                simpa [scan_string_scanAhead_nil] using h
+                              exact Or.inr (Or.inr (scan_string_exit_of bs b o start n m k j 6 env 6 (by decide)
+                                ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                  hstarte, hne, hie, hbade, hle, hmap⟩ hrun heq hnone))
+                        | false =>
+                            have hleft : (((isHexDigit d1 && isHexDigit d2) && isHexDigit d3) &&
+                                isHexDigit d4) = false := by
+                              simpa [hb5T] using hUv
+                            have hQ : (isHexDigit d1 && (isHexDigit d2 && (isHexDigit d3 &&
+                                isHexDigit d4))) = false := scan_string_conj4_false hleft
+                            have hcondF : evalCond env m scan_stringCUnicode = .ok false := by
+                              simpa [hUv] using hU
+                            have harm : scanAhead (c :: e1 :: d1 :: d2 :: d3 :: d4 ::
+                                (bs.drop (start + 1)).drop (j + 6)) = none :=
+                              scanAhead_unicode_bad c e1 d1 d2 d3 d4
+                                ((bs.drop (start + 1)).drop (j + 6)) hqs hbs hu hQ
+                            have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                              have h := hmap1; rw [hdrop4, harm] at h; simpa using h
+                            have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                  .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 6
+                                (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                  .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                              SRunN.step (SStep.iteFalse hqF)
+                                (SRunN.step (SStep.iteTrue hbkT)
+                                  (SRunN.step (SStep.iteTrue hb1T)
+                                    (SRunN.step (SStep.iteFalse hsF)
+                                      (SRunN.step (SStep.iteTrue huT)
+                                        (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _))))))
+                            exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 6 hrun hne hn64 hnone))
+
+                      · have hb5f : decide (i + 5 < n) = false := by simpa using hb5
+                        have hb5ev : evalCond env m (scan_stringCBound 5) = .ok (decide (i + 5 < n)) :=
+                          scan_string_cond_bound env m i n 5 hie' hne hi64 (by decide) (by omega) hn64
+                        have hb5F : evalCond env m (scan_stringCBound 5) = .ok false := by
+                          simpa [hb5f] using hb5ev
+                        have hcondF : evalCond env m scan_stringCUnicode = .ok false := by
+                          have a : evalCond env m (.land (scan_stringCBound 5) (scan_stringHex (scan_stringBI 2))) = .ok false :=
+                            scan_string_cond_and_false_left hb5F
+                          have bb : evalCond env m (.land (.land (scan_stringCBound 5) (scan_stringHex (scan_stringBI 2))) (scan_stringHex (scan_stringBI 3))) = .ok false :=
+                            scan_string_cond_and_false_left a
+                          have cc : evalCond env m (.land (.land (.land (scan_stringCBound 5) (scan_stringHex (scan_stringBI 2))) (scan_stringHex (scan_stringBI 3))) (scan_stringHex (scan_stringBI 4))) = .ok false :=
+                            scan_string_cond_and_false_left bb
+                          have dd : evalCond env m (.land (.land (.land (.land (scan_stringCBound 5) (scan_stringHex (scan_stringBI 2))) (scan_stringHex (scan_stringBI 3))) (scan_stringHex (scan_stringBI 4))) (scan_stringHex (scan_stringBI 5))) = .ok false :=
+                            scan_string_cond_and_false_left cc
+                          simpa [scan_stringCUnicode] using dd
+                        have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                          have hl : ((bs.drop (start + 1)).drop (j + 2)).length < 4 := by
+                            rw [List.length_drop, htlen]
+                            have := of_decide_eq_false hb5f; omega
+                          have harm := scanAhead_unicode_truncated c e1
+                            ((bs.drop (start + 1)).drop (j + 2)) hqs hbs hu hl
+                          have h := hmap1; rw [harm] at h; simpa using h
+                        have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 6
+                            (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                          SRunN.step (SStep.iteFalse hqF)
+                            (SRunN.step (SStep.iteTrue hbkT)
+                              (SRunN.step (SStep.iteTrue hb1T)
+                                (SRunN.step (SStep.iteFalse hsF)
+                                  (SRunN.step (SStep.iteTrue huT)
+                                    (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _))))))
+                        exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 6 hrun hne hn64 hnone))
+      | false =>
+          have hbF : evalCond env m scan_stringCBack = .ok false := by simpa [hbk] using hbEv
+          have hbs : isBackslash c = false := by simpa [isBackslash, hbk]
+          -- the plain byte classes: control, ASCII, and the UTF-8 arms
+          have hctEv : evalCond env m scan_stringCControl = .ok (decide (c.toNat < 32)) :=
+            scan_string_cond_u8_lt env m scan_stringBI0 c 32 hrhead rfl (by decide)
+          cases hct : decide (c.toNat < 32) with
+          | true =>
+              have hctT : evalCond env m scan_stringCControl = .ok true := by simpa [hct] using hctEv
+              have hctrl : isControl c = true := by simpa [isControl, hct]
+              have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none :=
+                scanAhead_control c ((bs.drop (start + 1)).drop (j + 1)) hqs hbs hctrl
+              have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                have h := hmap0; rw [harm] at h; simpa using h
+              have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                    .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 3
+                  (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad, .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                SRunN.step (SStep.iteFalse hqF)
+                  (SRunN.step (SStep.iteFalse hbF)
+                    (SRunN.step (SStep.iteTrue hctT) (SRunN.zero _)))
+              exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 3 hrun hne hn64 hnone))
+          | false =>
+              have hctF : evalCond env m scan_stringCControl = .ok false := by simpa [hct] using hctEv
+              have hctrl : isControl c = false := by simpa [isControl, hct]
+              have hasEv : evalCond env m scan_stringCAscii = .ok (decide (c.toNat < 128)) :=
+                scan_string_cond_u8_lt env m scan_stringBI0 c 128 hrhead rfl (by decide)
+              cases has : decide (c.toNat < 128) with
+              | true =>
+                  have hasT : evalCond env m scan_stringCAscii = .ok true := by simpa [has] using hasEv
+                  have hasc : isAscii c = true := by simpa [isAscii, has]
+                  have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) =
+                      (scanAhead ((bs.drop (start + 1)).drop (j + 1))).map (1 + ·) :=
+                    scanAhead_raw c ((bs.drop (start + 1)).drop (j + 1)) hqs hbs hctrl hasc
+                  have hmapnew : scanAhead (bs.drop (start + 1)) =
+                      (scanAhead ((bs.drop (start + 1)).drop (j + 1))).map (fun k => (j + 1) + k) := by
+                    have h := hmap0
+                    rw [harm, Sealean.Examples.Option.map_add_comp] at h
+                    simpa using h
+                  have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 4
+                      (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI 1, .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                    SRunN.step (SStep.iteFalse hqF)
+                      (SRunN.step (SStep.iteFalse hbF)
+                        (SRunN.step (SStep.iteFalse hctF)
+                          (SRunN.step (SStep.iteTrue hasT) (SRunN.zero _))))
+                  by_cases hlt : i + 1 < n
+                  · have hstep := scan_string_inc_cont bs b o start n m k j 1 env m
+                      ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp, hstarte,
+                        hne, hie, hbade, hle, hmap⟩ (by decide) (by omega) hlt (by omega) hmapnew
+                    exact Or.inl (scan_string_cont_of bs b o start n m k j 1 env 4 (by decide) hrun hstep (by rw [htlen]; omega))
+                  · have heq : start + 1 + (j + 1) = n := by omega
+                    have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                      have hd : (bs.drop (start + 1)).drop (j + 1) = [] := by
+                        apply List.drop_eq_nil_of_le
+                        rw [htlen]; omega
+                      have h := hmapnew; rw [hd] at h; simpa [scan_string_scanAhead_nil] using h
+                    exact Or.inr (Or.inr (scan_string_exit_of bs b o start n m k j 1 env 4 (by decide)
+                      ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp, hstarte,
+                        hne, hie, hbade, hle, hmap⟩ hrun heq hnone))
+              | false =>
+                  have hasF : evalCond env m scan_stringCAscii = .ok false := by simpa [has] using hasEv
+                  have hasc : isAscii c = false := by simpa [isAscii, has]
+                  have hlowEv : evalCond env m scan_stringCLow = .ok (decide (c.toNat < 194)) :=
+                    scan_string_cond_u8_lt env m scan_stringBI0 c 194 hrhead rfl (by decide)
+                  cases hl : decide (c.toNat < 194) with
+                  | true =>
+                      have hlT : evalCond env m scan_stringCLow = .ok true := by simpa [hl] using hlowEv
+                      have hC2 : decide (c.toNat < 0xC2) = true := by simpa using hl
+                      have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none :=
+                        scanAhead_utf8_bad_low c ((bs.drop (start + 1)).drop (j + 1)) hqs hbs hctrl hasc hC2
+                      have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                        have h := hmap0; rw [harm] at h; simpa using h
+                      have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 5
+                          (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                            .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                        SRunN.step (SStep.iteFalse hqF)
+                          (SRunN.step (SStep.iteFalse hbF)
+                            (SRunN.step (SStep.iteFalse hctF)
+                              (SRunN.step (SStep.iteFalse hasF)
+                                (SRunN.step (SStep.iteTrue hlT) (SRunN.zero _)))))
+                      exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 5 hrun hne hn64 hnone))
+                  | false =>
+                      have hlF : evalCond env m scan_stringCLow = .ok false := by simpa [hl] using hlowEv
+                      have hC2F : decide (c.toNat < 0xC2) = false := by simpa using hl
+                      have h224Ev : evalCond env m scan_stringC224 = .ok (decide (c.toNat < 224)) :=
+                        scan_string_cond_u8_lt env m scan_stringBI0 c 224 hrhead rfl (by decide)
+                      cases h224 : decide (c.toNat < 224) with
+                      | true =>
+                          have h224T : evalCond env m scan_stringC224 = .ok true := by simpa [h224] using h224Ev
+                          have hE0 : decide (c.toNat < 0xE0) = true := by simpa using h224
+                          by_cases hb2 : decide (i + 1 < n)
+                          · have hb2t : decide (i + 1 < n) = true := hb2
+                            have hlt1 : i + 1 < n := of_decide_eq_true hb2t
+                            have hj2 : j + 1 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                            let c1 := (bs.drop (start + 1)).get ⟨j + 1, hj2⟩
+                            have hcons1 : (bs.drop (start + 1)).drop (j + 1) =
+                                c1 :: (bs.drop (start + 1)).drop (j + 2) :=
+                              List.drop_eq_getElem_cons hj2
+                            have hmap1 : scanAhead (bs.drop (start + 1)) =
+                                (scanAhead (c :: c1 :: (bs.drop (start + 1)).drop (j + 2))).map
+                                  (fun k => j + k) := by
+                              have h := hmap0; rw [hcons1] at h; exact h
+                            have hbs_c1 : bs.get? (i + 1) = some c1 := by
+                              have h1 : (bs.drop (start + 1)).get? (j + 1) = some c1 :=
+                                List.getElem?_eq_getElem hj2
+                              have h2 : (bs.drop (start + 1)).get? (j + 1) = bs.get? (i + 1) :=
+                                List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 1)
+                              rw [h2] at h1; exact h1
+                            have hr1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int)) :=
+                              scan_string_read_off env m bs b o n i 1 c1 blk hp hie' hi64 (by decide)
+                                (by omega) hblk hsized hlen hbytes (by omega) hbs_c1
+                            have hU2 := scan_string_cond_utf8_2 env m i n c1 hie' hne hi64 (by omega) hn64 hr1
+                            have hcondF2 : evalCond env m scan_stringCUtf8_2 = .ok (scan_stringB2 i n c1) := hU2
+                            cases hcv : scan_stringB2 i n c1 with
+                            | true =>
+                                have hcondT : evalCond env m scan_stringCUtf8_2 = .ok true := by
+                                  rw [hcondF2]
+                                  exact congrArg Except.ok hcv
+                                have hcv' := hcv
+                                simp only [scan_stringB2, Bool.and_eq_true] at hcv'
+                                obtain ⟨⟨_, hc1a⟩, hc1b⟩ := hcv'
+                                have hcontT : isCont c1 = true := by simp [isCont, hc1a, hc1b]
+                                have hmapnew : scanAhead (bs.drop (start + 1)) =
+                                    (scanAhead ((bs.drop (start + 1)).drop (j + 2))).map
+                                      (fun k => (j + 2) + k) := by
+                                  have h := hmap1
+                                  rw [scanAhead_utf8_2 c c1 ((bs.drop (start + 1)).drop (j + 2))
+                                    hqs hbs hctrl hasc hC2F hE0] at h
+                                  simp only [hcontT, ite_true] at h
+                                  rw [Sealean.Examples.Option.map_add_comp] at h
+                                  simpa using h
+                                have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                      .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 7
+                                    (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI 2,
+                                      .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                  SRunN.step (SStep.iteFalse hqF)
+                                    (SRunN.step (SStep.iteFalse hbF)
+                                      (SRunN.step (SStep.iteFalse hctF)
+                                        (SRunN.step (SStep.iteFalse hasF)
+                                          (SRunN.step (SStep.iteFalse hlF)
+                                            (SRunN.step (SStep.iteTrue h224T)
+                                              (SRunN.step (SStep.iteTrue hcondT) (SRunN.zero _)))))))
+                                by_cases hik2 : i + 2 < n
+                                · have hstep := scan_string_inc_cont bs b o start n m k j 2 env m
+                                    ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                      hstarte, hne, hie, hbade, hle, hmap⟩
+                                    (by decide) (by omega) hik2 (by omega) hmapnew
+                                  exact Or.inl (scan_string_cont_of bs b o start n m k j 2 env 7 (by decide) hrun hstep (by rw [htlen]; omega))
+                                · have heq : start + 1 + (j + 2) = n := by omega
+                                  have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                    have hd : (bs.drop (start + 1)).drop (j + 2) = [] := by
+                                      apply List.drop_eq_nil_of_le; rw [htlen]; omega
+                                    have h := hmapnew; rw [hd] at h
+                                    simpa [scan_string_scanAhead_nil] using h
+                                  exact Or.inr (Or.inr (scan_string_exit_of bs b o start n m k j 2 env 7 (by decide)
+                                    ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                      hstarte, hne, hie, hbade, hle, hmap⟩ hrun heq hnone))
+                            | false =>
+                                have hcondF' : evalCond env m scan_stringCUtf8_2 = .ok false := by
+                                  rw [hcondF2]
+                                  exact congrArg Except.ok hcv
+                                have hcontF : isCont c1 = false := by
+                                  have hp : (decide (128 ≤ c1.toNat) && decide (c1.toNat ≤ 191)) = false := by
+                                    have hcv'' := hcv
+                                    simp only [scan_stringB2, hb2t, Bool.true_and] at hcv''
+                                    exact hcv''
+                                  simpa [isCont] using hp
+                                have harm : scanAhead (c :: c1 :: (bs.drop (start + 1)).drop (j + 2)) =
+                                    none := by
+                                  rw [scanAhead_utf8_2 c c1 ((bs.drop (start + 1)).drop (j + 2))
+                                    hqs hbs hctrl hasc hC2F hE0]
+                                  simp [hcontF]
+                                have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                  have h := hmap1; rw [harm] at h; simpa using h
+                                have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                      .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 7
+                                    (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                      .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                  SRunN.step (SStep.iteFalse hqF)
+                                    (SRunN.step (SStep.iteFalse hbF)
+                                      (SRunN.step (SStep.iteFalse hctF)
+                                        (SRunN.step (SStep.iteFalse hasF)
+                                          (SRunN.step (SStep.iteFalse hlF)
+                                            (SRunN.step (SStep.iteTrue h224T)
+                                              (SRunN.step (SStep.iteFalse hcondF') (SRunN.zero _)))))))
+                                exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 7 hrun hne hn64 hnone))
+                          · have hb2f : decide (i + 1 < n) = false := by simpa using hb2
+                            have hb2ev : evalCond env m (scan_stringCBound 1) = .ok (decide (i + 1 < n)) :=
+                              scan_string_cond_bound env m i n 1 hie' hne hi64 (by decide) (by omega) hn64
+                            have hb2F : evalCond env m (scan_stringCBound 1) = .ok false := by
+                              simpa [hb2f] using hb2ev
+                            have hcondF : evalCond env m scan_stringCUtf8_2 = .ok false := by
+                              have a : evalCond env m (.land (scan_stringCBound 1) (scan_stringLeK 128 (scan_stringBI 1))) =
+                                  .ok false := scan_string_cond_and_false_left hb2F
+                              have b : evalCond env m (.land (.land (scan_stringCBound 1) (scan_stringLeK 128 (scan_stringBI 1)))
+                                  (scan_stringLe (scan_stringBI 1) 191)) = .ok false := scan_string_cond_and_false_left a
+                              simpa [scan_stringCUtf8_2, scan_stringB2] using b
+                            have hrest0 : (bs.drop (start + 1)).drop (j + 1) = [] := by
+                              apply List.drop_eq_nil_of_le; rw [htlen]
+                              have := of_decide_eq_false hb2f; omega
+                            have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none := by
+                              rw [hrest0]
+                              exact scanAhead_utf8_2_truncated c hqs hbs hctrl hasc hC2F hE0
+                            have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                              have h := hmap0; rw [harm] at h; simpa using h
+                            have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                  .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 7
+                                (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                  .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                              SRunN.step (SStep.iteFalse hqF)
+                                (SRunN.step (SStep.iteFalse hbF)
+                                  (SRunN.step (SStep.iteFalse hctF)
+                                    (SRunN.step (SStep.iteFalse hasF)
+                                      (SRunN.step (SStep.iteFalse hlF)
+                                        (SRunN.step (SStep.iteTrue h224T)
+                                          (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _)))))))
+                            exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 7 hrun hne hn64 hnone))
+                      | false =>
+                          have h224F : evalCond env m scan_stringC224 = .ok false := by simpa [h224] using h224Ev
+                          have hE0F : decide (c.toNat < 0xE0) = false := by simpa using h224
+                          have h240Ev : evalCond env m scan_stringC240 = .ok (decide (c.toNat < 240)) :=
+                            scan_string_cond_u8_lt env m scan_stringBI0 c 240 hrhead rfl (by decide)
+                          cases h240 : decide (c.toNat < 240) with
+                          | true =>
+                              have h240T : evalCond env m scan_stringC240 = .ok true := by simpa [h240] using h240Ev
+                              have hF0 : decide (c.toNat < 0xF0) = true := by simpa using h240
+                              by_cases hb3 : decide (i + 2 < n)
+                              · have hb3t : decide (i + 2 < n) = true := hb3
+                                have hlt2 : i + 2 < n := of_decide_eq_true hb3t
+                                have hj2 : j + 1 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                                have hj3 : j + 2 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                                let c1 := (bs.drop (start + 1)).get ⟨j + 1, hj2⟩
+                                let c2 := (bs.drop (start + 1)).get ⟨j + 2, hj3⟩
+                                have hcons2 : (bs.drop (start + 1)).drop j =
+                                    c :: c1 :: c2 :: (bs.drop (start + 1)).drop (j + 3) := by
+                                  rw [hcons]
+                                  rw [show (bs.drop (start + 1)).drop (j + 1) =
+                                      c1 :: (bs.drop (start + 1)).drop (j + 2) from
+                                    List.drop_eq_getElem_cons hj2]
+                                  rw [show (bs.drop (start + 1)).drop (j + 2) =
+                                      c2 :: (bs.drop (start + 1)).drop (j + 3) from
+                                    List.drop_eq_getElem_cons hj3]
+                                have hmap3 : scanAhead (bs.drop (start + 1)) =
+                                    (scanAhead (c :: c1 :: c2 :: (bs.drop (start + 1)).drop (j + 3))).map
+                                      (fun k => j + k) := by
+                                  have h := hmap
+                                  rw [hcons2] at h; exact h
+                                have hbs_c1 : bs.get? (i + 1) = some c1 := by
+                                  have h1 : (bs.drop (start + 1)).get? (j + 1) = some c1 :=
+                                    List.getElem?_eq_getElem hj2
+                                  have h2 : (bs.drop (start + 1)).get? (j + 1) = bs.get? (i + 1) :=
+                                    List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 1)
+                                  rw [h2] at h1; exact h1
+                                have hbs_c2 : bs.get? (i + 2) = some c2 := by
+                                  have h1 : (bs.drop (start + 1)).get? (j + 2) = some c2 :=
+                                    List.getElem?_eq_getElem hj3
+                                  have h2 : (bs.drop (start + 1)).get? (j + 2) = bs.get? (i + 2) :=
+                                    List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 2)
+                                  rw [h2] at h1; exact h1
+                                have hr1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int)) :=
+                                  scan_string_read_off env m bs b o n i 1 c1 blk hp hie' hi64 (by decide)
+                                    (by omega) hblk hsized hlen hbytes (by omega) hbs_c1
+                                have hr2 : evalExpr env m (scan_stringBI 2) = .ok (.int (c2.toNat : Int)) :=
+                                  scan_string_read_off env m bs b o n i 2 c2 blk hp hie' hi64 (by decide)
+                                    (by omega) hblk hsized hlen hbytes (by omega) hbs_c2
+                                have hU3 := scan_string_cond_utf8_3 env m i n c c1 c2 hie' hne hi64
+                                  (by omega) hn64 hrhead hr1 hr2
+                                cases hcv : scan_stringB3 i n c c1 c2 with
+                                | true =>
+                                    have hcv' := hcv
+                                    simp only [scan_stringB3, scan_stringL3, Bool.and_eq_true] at hcv'
+                                    obtain ⟨⟨⟨⟨⟨⟨hbnd, hc1a⟩, hc1b⟩, hc2a⟩, hc2b⟩, hs3a⟩, hs3b⟩ := hcv' 
+                                    have hcondT : evalCond env m scan_stringCUtf8_3 = .ok true := by
+                                      rw [hU3]; simpa [scan_stringB3] using congrArg (fun b => (Except.ok b : Except Fault Bool)) hcv
+                                    have hQ3 : scan_stringQ3 c c1 c2 = true := by
+                                      simp_all [scan_stringQ3, isCont, second3Ok]
+                                    have hQ3u : (isCont c1 && (isCont c2 && second3Ok c c1)) = true := by
+                                      simpa [scan_stringQ3] using hQ3
+                                    have hmapnew : scanAhead (bs.drop (start + 1)) =
+                                        (scanAhead ((bs.drop (start + 1)).drop (j + 3))).map
+                                          (fun k => (j + 3) + k) := by
+                                      have h := hmap3
+                                      rw [scanAhead_utf8_3 c c1 c2 ((bs.drop (start + 1)).drop (j + 3))
+                                        hqs hbs hctrl hasc hC2F hE0F hF0] at h
+                                      simp only [hQ3u, ite_true] at h
+                                      rw [Sealean.Examples.Option.map_add_comp] at h
+                                      simpa using h
+                                    have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 8
+                                        (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI 3,
+                                          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                      SRunN.step (SStep.iteFalse hqF)
+                                        (SRunN.step (SStep.iteFalse hbF)
+                                          (SRunN.step (SStep.iteFalse hctF)
+                                            (SRunN.step (SStep.iteFalse hasF)
+                                              (SRunN.step (SStep.iteFalse hlF)
+                                                (SRunN.step (SStep.iteFalse h224F)
+                                                  (SRunN.step (SStep.iteTrue h240T)
+                                                    (SRunN.step (SStep.iteTrue hcondT) (SRunN.zero _))))))))
+                                    by_cases hik3 : i + 3 < n
+                                    · have hstep := scan_string_inc_cont bs b o start n m k j 3 env m
+                                        ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                          hstarte, hne, hie, hbade, hle, hmap⟩
+                                        (by decide) (by omega) hik3 (by omega) hmapnew
+                                      exact Or.inl (scan_string_cont_of bs b o start n m k j 3 env 8 (by decide) hrun hstep (by rw [htlen]; omega))
+                                    · have heq : start + 1 + (j + 3) = n := by omega
+                                      have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                        have hd : (bs.drop (start + 1)).drop (j + 3) = [] := by
+                                          apply List.drop_eq_nil_of_le; rw [htlen]; omega
+                                        have h := hmapnew; rw [hd] at h
+                                        simpa [scan_string_scanAhead_nil] using h
+                                      exact Or.inr (Or.inr (scan_string_exit_of bs b o start n m k j 3 env 8 (by decide)
+                                        ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                          hstarte, hne, hie, hbade, hle, hmap⟩ hrun heq hnone))
+                                | false =>
+                                    have hleft6 : (((((((decide (128 ≤ c1.toNat) && decide (c1.toNat ≤ 191)) &&
+                                        decide (128 ≤ c2.toNat)) && decide (c2.toNat ≤ 191)) &&
+                                        scan_stringS3a c c1) && scan_stringS3b c c1))) = false := by
+                                      have hcv' := hcv
+                                      simp only [scan_stringB3, scan_stringL3, hb3t, Bool.true_and] at hcv'
+                                      exact hcv' 
+                                    have hQ3' : (isCont c1 && (isCont c2 && second3Ok c c1)) = false := by
+                                      simpa only [isCont, second3Ok, scan_stringS3a, scan_stringS3b] using
+                                        scan_string_conj6_false hleft6
+                                    have hcondF : evalCond env m scan_stringCUtf8_3 = .ok false := by
+                                      rw [hU3]; simpa [scan_stringB3] using congrArg (fun b => (Except.ok b : Except Fault Bool)) hcv
+                                    have harm : scanAhead (c :: c1 :: c2 ::
+                                        (bs.drop (start + 1)).drop (j + 3)) = none := by
+                                      rw [scanAhead_utf8_3 c c1 c2 ((bs.drop (start + 1)).drop (j + 3))
+                                        hqs hbs hctrl hasc hC2F hE0F hF0]
+                                      simp [hQ3']
+                                    have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                      have h := hmap3; rw [harm] at h; simpa using h
+                                    have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 8
+                                        (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                      SRunN.step (SStep.iteFalse hqF)
+                                        (SRunN.step (SStep.iteFalse hbF)
+                                          (SRunN.step (SStep.iteFalse hctF)
+                                            (SRunN.step (SStep.iteFalse hasF)
+                                              (SRunN.step (SStep.iteFalse hlF)
+                                                (SRunN.step (SStep.iteFalse h224F)
+                                                  (SRunN.step (SStep.iteTrue h240T)
+                                                    (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _))))))))
+                                    exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 8 hrun hne hn64 hnone))
+                              · have hb3f : decide (i + 2 < n) = false := by simpa using hb3
+                                have hb3ev : evalCond env m (scan_stringCBound 2) = .ok (decide (i + 2 < n)) :=
+                                  scan_string_cond_bound env m i n 2 hie' hne hi64 (by decide) (by omega) hn64
+                                have hb3F : evalCond env m (scan_stringCBound 2) = .ok false := by
+                                  simpa [hb3f] using hb3ev
+                                have hcondF : evalCond env m scan_stringCUtf8_3 = .ok false := by
+                                  have a : evalCond env m (.land (scan_stringCBound 2) (scan_stringLeK 128 (scan_stringBI 1))) =
+                                      .ok false := scan_string_cond_and_false_left hb3F
+                                  have b : evalCond env m (.land (.land (scan_stringCBound 2) (scan_stringLeK 128 (scan_stringBI 1)))
+                                      (scan_stringLe (scan_stringBI 1) 191)) = .ok false := scan_string_cond_and_false_left a
+                                  have cc : evalCond env m (.land (.land (.land (scan_stringCBound 2)
+                                      (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                      (scan_stringLeK 128 (scan_stringBI 2))) = .ok false := scan_string_cond_and_false_left b
+                                  have dd : evalCond env m (.land (.land (.land (.land (scan_stringCBound 2)
+                                      (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                      (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191)) = .ok false :=
+                                    scan_string_cond_and_false_left cc
+                                  have ee : evalCond env m (.land (.land (.land (.land (.land (scan_stringCBound 2)
+                                      (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                      (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+                                      (.lor (scan_stringNe scan_stringBI0 224) (scan_stringLeK 160 (scan_stringBI 1)))) = .ok false :=
+                                    scan_string_cond_and_false_left dd
+                                  have ff : evalCond env m (.land (.land (.land (.land (.land (.land (scan_stringCBound 2)
+                                      (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                      (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+                                      (.lor (scan_stringNe scan_stringBI0 224) (scan_stringLeK 160 (scan_stringBI 1))))
+                                      (.lor (scan_stringNe scan_stringBI0 237) (scan_stringLe (scan_stringBI 1) 159))) = .ok false :=
+                                    scan_string_cond_and_false_left ee
+                                  simpa [scan_stringCUtf8_3] using ff
+                                have hl : ((bs.drop (start + 1)).drop (j + 1)).length < 2 := by
+                                  rw [List.length_drop, htlen]
+                                  have := of_decide_eq_false hb3f; omega
+                                have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none :=
+                                  scanAhead_utf8_3_truncated c ((bs.drop (start + 1)).drop (j + 1))
+                                    hl hqs hbs hctrl hasc hC2F hE0F hF0
+                                have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                  have h := hmap0; rw [harm] at h; simpa using h
+                                have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                      .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 8
+                                    (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                      .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                  SRunN.step (SStep.iteFalse hqF)
+                                    (SRunN.step (SStep.iteFalse hbF)
+                                      (SRunN.step (SStep.iteFalse hctF)
+                                        (SRunN.step (SStep.iteFalse hasF)
+                                          (SRunN.step (SStep.iteFalse hlF)
+                                            (SRunN.step (SStep.iteFalse h224F)
+                                              (SRunN.step (SStep.iteTrue h240T)
+                                                (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _))))))))
+                                exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 8 hrun hne hn64 hnone))
+                          | false =>
+                              have h240F : evalCond env m scan_stringC240 = .ok false := by simpa [h240] using h240Ev
+                              have hF0F : decide (c.toNat < 0xF0) = false := by simpa using h240
+                              have h245Ev : evalCond env m scan_stringC245 = .ok (decide (c.toNat < 245)) :=
+                                scan_string_cond_u8_lt env m scan_stringBI0 c 245 hrhead rfl (by decide)
+                              cases h245 : decide (c.toNat < 245) with
+                              | true =>
+                                  have h245T : evalCond env m scan_stringC245 = .ok true := by simpa [h245] using h245Ev
+                                  have hF5 : decide (c.toNat < 0xF5) = true := by simpa using h245
+                                  by_cases hb4 : decide (i + 3 < n)
+                                  · have hb4t : decide (i + 3 < n) = true := hb4
+                                    have hlt3 : i + 3 < n := of_decide_eq_true hb4t
+                                    have hj2 : j + 1 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                                    have hj3 : j + 2 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                                    have hj4 : j + 3 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+                                    let c1 := (bs.drop (start + 1)).get ⟨j + 1, hj2⟩
+                                    let c2 := (bs.drop (start + 1)).get ⟨j + 2, hj3⟩
+                                    let c3 := (bs.drop (start + 1)).get ⟨j + 3, hj4⟩
+                                    have hcons3 : (bs.drop (start + 1)).drop j =
+                                        c :: c1 :: c2 :: c3 :: (bs.drop (start + 1)).drop (j + 4) := by
+                                      rw [hcons]
+                                      rw [show (bs.drop (start + 1)).drop (j + 1) =
+                                          c1 :: (bs.drop (start + 1)).drop (j + 2) from
+                                        List.drop_eq_getElem_cons hj2]
+                                      rw [show (bs.drop (start + 1)).drop (j + 2) =
+                                          c2 :: (bs.drop (start + 1)).drop (j + 3) from
+                                        List.drop_eq_getElem_cons hj3]
+                                      rw [show (bs.drop (start + 1)).drop (j + 3) =
+                                          c3 :: (bs.drop (start + 1)).drop (j + 4) from
+                                        List.drop_eq_getElem_cons hj4]
+                                    have hmap4 : scanAhead (bs.drop (start + 1)) =
+                                        (scanAhead (c :: c1 :: c2 :: c3 ::
+                                          (bs.drop (start + 1)).drop (j + 4))).map (fun k => j + k) := by
+                                      have h := hmap
+                                      rw [hcons3] at h; exact h
+                                    have hbs_c1 : bs.get? (i + 1) = some c1 := by
+                                      have h1 : (bs.drop (start + 1)).get? (j + 1) = some c1 :=
+                                        List.getElem?_eq_getElem hj2
+                                      have h2 : (bs.drop (start + 1)).get? (j + 1) = bs.get? (i + 1) :=
+                                        List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 1)
+                                      rw [h2] at h1; exact h1
+                                    have hbs_c2 : bs.get? (i + 2) = some c2 := by
+                                      have h1 : (bs.drop (start + 1)).get? (j + 2) = some c2 :=
+                                        List.getElem?_eq_getElem hj3
+                                      have h2 : (bs.drop (start + 1)).get? (j + 2) = bs.get? (i + 2) :=
+                                        List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 2)
+                                      rw [h2] at h1; exact h1
+                                    have hbs_c3 : bs.get? (i + 3) = some c3 := by
+                                      have h1 : (bs.drop (start + 1)).get? (j + 3) = some c3 :=
+                                        List.getElem?_eq_getElem hj4
+                                      have h2 : (bs.drop (start + 1)).get? (j + 3) = bs.get? (i + 3) :=
+                                        List.getElem?_drop (xs := bs) (i := start + 1) (j := j + 3)
+                                      rw [h2] at h1; exact h1
+                                    have hr1 : evalExpr env m (scan_stringBI 1) = .ok (.int (c1.toNat : Int)) :=
+                                      scan_string_read_off env m bs b o n i 1 c1 blk hp hie' hi64 (by decide)
+                                        (by omega) hblk hsized hlen hbytes (by omega) hbs_c1
+                                    have hr2 : evalExpr env m (scan_stringBI 2) = .ok (.int (c2.toNat : Int)) :=
+                                      scan_string_read_off env m bs b o n i 2 c2 blk hp hie' hi64 (by decide)
+                                        (by omega) hblk hsized hlen hbytes (by omega) hbs_c2
+                                    have hr3 : evalExpr env m (scan_stringBI 3) = .ok (.int (c3.toNat : Int)) :=
+                                      scan_string_read_off env m bs b o n i 3 c3 blk hp hie' hi64 (by decide)
+                                        (by omega) hblk hsized hlen hbytes (by omega) hbs_c3
+                                    have hU4 := scan_string_cond_utf8_4 env m i n c c1 c2 c3 hie' hne hi64
+                                      (by omega) hn64 hrhead hr1 hr2 hr3
+                                    cases hcv : scan_stringL4 (decide (i + 3 < n)) (decide (128 ≤ c1.toNat))
+                                        (decide (c1.toNat ≤ 191)) (decide (128 ≤ c2.toNat))
+                                        (decide (c2.toNat ≤ 191)) (decide (128 ≤ c3.toNat))
+                                        (decide (c3.toNat ≤ 191))
+                                        (decide (c.toNat ≠ 240) || decide (144 ≤ c1.toNat))
+                                        (decide (c.toNat ≠ 244) || decide (c1.toNat ≤ 143)) with
+                                    | true =>
+                                        have hcv' := hcv
+                                        simp only [scan_stringB4, scan_stringL4, Bool.and_eq_true] at hcv'
+                                        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hbnd, hc1a⟩, hc1b⟩, hc2a⟩, hc2b⟩, hc3a⟩, hc3b⟩, hsa⟩, hsb⟩ := hcv' 
+                                        have hcondT : evalCond env m scan_stringCUtf8_4 = .ok true := by
+                                          rw [hU4]; simpa [scan_stringB4] using congrArg (fun b => (Except.ok b : Except Fault Bool)) hcv
+                                        have hQ4 : scan_stringQ4 c c1 c2 c3 = true := by
+                                          simp_all [scan_stringQ4, isCont, second4Ok]
+                                        have hQ4u : (isCont c1 && (isCont c2 && (isCont c3 && second4Ok c c1))) = true := by
+                                          simpa [scan_stringQ4] using hQ4
+                                        have hmapnew : scanAhead (bs.drop (start + 1)) =
+                                            (scanAhead ((bs.drop (start + 1)).drop (j + 4))).map
+                                              (fun k => (j + 4) + k) := by
+                                          have h := hmap4
+                                          rw [scanAhead_utf8_4 c c1 c2 c3
+                                            ((bs.drop (start + 1)).drop (j + 4))
+                                            hqs hbs hctrl hasc hC2F hE0F hF0F hF5] at h
+                                          simp only [hQ4u, ite_true] at h
+                                          rw [Sealean.Examples.Option.map_add_comp] at h
+                                          simpa using h
+                                        have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 9
+                                            (.step ⟨env, m, shippedProgram, .u64, scan_stringIncI 4,
+                                              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                          SRunN.step (SStep.iteFalse hqF)
+                                            (SRunN.step (SStep.iteFalse hbF)
+                                              (SRunN.step (SStep.iteFalse hctF)
+                                                (SRunN.step (SStep.iteFalse hasF)
+                                                  (SRunN.step (SStep.iteFalse hlF)
+                                                    (SRunN.step (SStep.iteFalse h224F)
+                                                      (SRunN.step (SStep.iteFalse h240F)
+                                                        (SRunN.step (SStep.iteTrue h245T)
+                                                          (SRunN.step (SStep.iteTrue hcondT) (SRunN.zero _)))))))))
+                                        by_cases hik4 : i + 4 < n
+                                        · have hstep := scan_string_inc_cont bs b o start n m k j 4 env m
+                                            ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                              hstarte, hne, hie, hbade, hle, hmap⟩
+                                            (by decide) (by omega) hik4 (by omega) hmapnew
+                                          exact Or.inl (scan_string_cont_of bs b o start n m k j 4 env 9 (by decide) hrun hstep (by rw [htlen]; omega))
+                                        · have heq : start + 1 + (j + 4) = n := by omega
+                                          have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                            have hd : (bs.drop (start + 1)).drop (j + 4) = [] := by
+                                              apply List.drop_eq_nil_of_le; rw [htlen]; omega
+                                            have h := hmapnew; rw [hd] at h
+                                            simpa [scan_string_scanAhead_nil] using h
+                                          exact Or.inr (Or.inr (scan_string_exit_of bs b o start n m k j 4 env 9 (by decide)
+                                            ⟨rfl, hlen, hstart, hn64, hn66, ⟨blk, hblk, hsized⟩, hbytes, hp,
+                                              hstarte, hne, hie, hbade, hle, hmap⟩ hrun heq hnone))
+                                    | false =>
+                                        have hleft8 : (((((((((decide (128 ≤ c1.toNat) && decide (c1.toNat ≤ 191)) &&
+                                            decide (128 ≤ c2.toNat)) && decide (c2.toNat ≤ 191)) &&
+                                            decide (128 ≤ c3.toNat)) && decide (c3.toNat ≤ 191)) &&
+                                            scan_stringS4a c c1) && scan_stringS4b c c1))) = false := by
+                                          have hcv' := hcv
+                                          simp only [scan_stringB4, scan_stringL4, hb4t, Bool.true_and] at hcv'
+                                          exact hcv' 
+                                        have hQ4' : (isCont c1 && (isCont c2 && (isCont c3 && second4Ok c c1))) = false := by
+                                          simpa only [isCont, second4Ok, scan_stringS4a, scan_stringS4b] using
+                                            scan_string_conj8_false hleft8
+                                        have hcondF : evalCond env m scan_stringCUtf8_4 = .ok false := by
+                                          rw [hU4]; simpa [scan_stringB4] using congrArg (fun b => (Except.ok b : Except Fault Bool)) hcv
+                                        have harm : scanAhead (c :: c1 :: c2 :: c3 ::
+                                            (bs.drop (start + 1)).drop (j + 4)) = none := by
+                                          rw [scanAhead_utf8_4 c c1 c2 c3
+                                            ((bs.drop (start + 1)).drop (j + 4))
+                                            hqs hbs hctrl hasc hC2F hE0F hF0F hF5]
+                                          simp [hQ4']
+                                        have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                          have h := hmap4; rw [harm] at h; simpa using h
+                                        have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 9
+                                            (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                          SRunN.step (SStep.iteFalse hqF)
+                                            (SRunN.step (SStep.iteFalse hbF)
+                                              (SRunN.step (SStep.iteFalse hctF)
+                                                (SRunN.step (SStep.iteFalse hasF)
+                                                  (SRunN.step (SStep.iteFalse hlF)
+                                                    (SRunN.step (SStep.iteFalse h224F)
+                                                      (SRunN.step (SStep.iteFalse h240F)
+                                                        (SRunN.step (SStep.iteTrue h245T)
+                                                          (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _)))))))))
+                                        exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 9 hrun hne hn64 hnone))
+                                  · have hb4f : decide (i + 3 < n) = false := by simpa using hb4
+                                    have hb4ev : evalCond env m (scan_stringCBound 3) = .ok (decide (i + 3 < n)) :=
+                                      scan_string_cond_bound env m i n 3 hie' hne hi64 (by decide) (by omega) hn64
+                                    have hb4F : evalCond env m (scan_stringCBound 3) = .ok false := by
+                                      simpa [hb4f] using hb4ev
+                                    have hcondF : evalCond env m scan_stringCUtf8_4 = .ok false := by
+                                      have a : evalCond env m (.land (scan_stringCBound 3) (scan_stringLeK 128 (scan_stringBI 1))) =
+                                          .ok false := scan_string_cond_and_false_left hb4F
+                                      have b : evalCond env m (.land (.land (scan_stringCBound 3) (scan_stringLeK 128 (scan_stringBI 1)))
+                                          (scan_stringLe (scan_stringBI 1) 191)) = .ok false := scan_string_cond_and_false_left a
+                                      have cc : evalCond env m (.land (.land (.land (scan_stringCBound 3)
+                                          (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 2))) = .ok false := scan_string_cond_and_false_left b
+                                      have dd : evalCond env m (.land (.land (.land (.land (scan_stringCBound 3)
+                                          (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191)) = .ok false :=
+                                        scan_string_cond_and_false_left cc
+                                      have ee : evalCond env m (.land (.land (.land (.land (.land (scan_stringCBound 3)
+                                          (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 3))) = .ok false := scan_string_cond_and_false_left dd
+                                      have ff : evalCond env m (.land (.land (.land (.land (.land (.land
+                                          (scan_stringCBound 3) (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 3))) (scan_stringLe (scan_stringBI 3) 191)) = .ok false :=
+                                        scan_string_cond_and_false_left ee
+                                      have gg : evalCond env m (.land (.land (.land (.land (.land (.land (.land
+                                          (scan_stringCBound 3) (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 3))) (scan_stringLe (scan_stringBI 3) 191))
+                                          (.lor (scan_stringNe scan_stringBI0 240) (scan_stringLeK 144 (scan_stringBI 1)))) = .ok false :=
+                                        scan_string_cond_and_false_left ff
+                                      have hh4 : evalCond env m (.land (.land (.land (.land (.land (.land (.land (.land
+                                          (scan_stringCBound 3) (scan_stringLeK 128 (scan_stringBI 1))) (scan_stringLe (scan_stringBI 1) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 2))) (scan_stringLe (scan_stringBI 2) 191))
+                                          (scan_stringLeK 128 (scan_stringBI 3))) (scan_stringLe (scan_stringBI 3) 191))
+                                          (.lor (scan_stringNe scan_stringBI0 240) (scan_stringLeK 144 (scan_stringBI 1))))
+                                          (.lor (scan_stringNe scan_stringBI0 244) (scan_stringLe (scan_stringBI 1) 143))) = .ok false :=
+                                        scan_string_cond_and_false_left gg
+                                      simpa [scan_stringCUtf8_4] using hh4
+                                    have hl : ((bs.drop (start + 1)).drop (j + 1)).length < 3 := by
+                                      rw [List.length_drop, htlen]
+                                      have := of_decide_eq_false hb4f; omega
+                                    have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none :=
+                                      scanAhead_utf8_4_truncated c ((bs.drop (start + 1)).drop (j + 1))
+                                        hl hqs hbs hctrl hasc hC2F hE0F hF0F hF5
+                                    have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                      have h := hmap0; rw [harm] at h; simpa using h
+                                    have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 9
+                                        (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                      SRunN.step (SStep.iteFalse hqF)
+                                        (SRunN.step (SStep.iteFalse hbF)
+                                          (SRunN.step (SStep.iteFalse hctF)
+                                            (SRunN.step (SStep.iteFalse hasF)
+                                              (SRunN.step (SStep.iteFalse hlF)
+                                                (SRunN.step (SStep.iteFalse h224F)
+                                                  (SRunN.step (SStep.iteFalse h240F)
+                                                    (SRunN.step (SStep.iteTrue h245T)
+                                                      (SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _)))))))))
+                                    exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 9 hrun hne hn64 hnone))
+                              | false =>
+                                  have h245F : evalCond env m scan_stringC245 = .ok false := by simpa [h245] using h245Ev
+                                  have hF5F : decide (c.toNat < 0xF5) = false := by simpa using h245
+                                  have harm : scanAhead (c :: (bs.drop (start + 1)).drop (j + 1)) = none :=
+                                    scanAhead_utf8_bad_high c ((bs.drop (start + 1)).drop (j + 1))
+                                      hqs hbs hctrl hasc hC2F hE0F hF0F hF5F
+                                  have hnone : scanAhead (bs.drop (start + 1)) = none := by
+                                    have h := hmap0; rw [harm] at h; simpa using h
+                                  have hrun : SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+                                        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ 8
+                                      (.step ⟨env, m, shippedProgram, .u64, scan_stringSetBad,
+                                        .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+                                    SRunN.step (SStep.iteFalse hqF)
+                                      (SRunN.step (SStep.iteFalse hbF)
+                                        (SRunN.step (SStep.iteFalse hctF)
+                                          (SRunN.step (SStep.iteFalse hasF)
+                                            (SRunN.step (SStep.iteFalse hlF)
+                                              (SRunN.step (SStep.iteFalse h224F)
+                                                (SRunN.step (SStep.iteFalse h240F)
+                                                  (SRunN.step (SStep.iteFalse h245F) (SRunN.zero _))))))))
+                                  exact Or.inr (Or.inr (scan_string_refuse_of bs start n m k env 8 hrun hne hn64 hnone))
+
+
+/-! ## Running the loop from the body entry -/
+
+theorem scan_string_loop_body (bs : List UInt8) (b o start n : Nat) (m : Mem) (k : SCont) :
+    ∀ (M j : Nat) (env : Env), (bs.drop (start + 1)).length - j = M →
+      j < (bs.drop (start + 1)).length →
+      scan_stringInv bs b o start n m j env m →
+      (∃ (nn : Nat) (env' : Env) (kk : Nat),
+          scanAhead (bs.drop (start + 1)) = some kk ∧
+          SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+            (.step ⟨env', m, shippedProgram, .u64, .ret (some (.var "i" .u64)),
+              .seq (.ret (some (.num 0 .int))) k⟩) ∧
+          env' "i" = some (.int ((start + 1 + kk : Nat) : Int)) ∧
+          start + 1 + kk ≤ n) ∨
+      (∃ (nn : Nat) (env' : Env),
+          scanAhead (bs.drop (start + 1)) = none ∧
+          SRunN ⟨env, m, shippedProgram, .u64, scan_stringBodyLoop,
+              .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩ nn
+            (.step ⟨env', m, shippedProgram, .u64, .ret (some (.num 0 .int)), k⟩)) := by
+  intro M
+  induction M using Nat.strongRecOn with
+  | ind M ih =>
+  intro j env hM hj hI
+  rcases scan_string_body_step bs b o start n m k j env hI hj with hcont | hacc | href
+  · obtain ⟨nn, j', env', hrun, hjlt, hI', hj'lt⟩ := hcont
+    have hM' : (bs.drop (start + 1)).length - j' < M := by omega
+    rcases ih ((bs.drop (start + 1)).length - j') hM' j' env' rfl hj'lt hI' with
+      ⟨nn', env'', kk, hsome, hrun', hi', hkb⟩ | ⟨nn', env'', hnone, hrun'⟩
+    · exact Or.inl ⟨_, env'', kk, hsome, sRunN_append hrun hrun', hi', hkb⟩
+    · exact Or.inr ⟨_, env'', hnone, sRunN_append hrun hrun'⟩
+  · obtain ⟨nn, env', hrun, hi', hsome⟩ := hacc
+    have hkb : start + 1 + (j + 1) ≤ n := by
+      obtain ⟨_, hlen', _, _, _, _, _, _, _, _, _, _, _, _⟩ := hI
+      have htlen : (bs.drop (start + 1)).length = n - (start + 1) := by
+        rw [List.length_drop, hlen']
+      omega
+    exact Or.inl ⟨_, env', j + 1, hsome, hrun, hi', hkb⟩
+  · obtain ⟨nn, env', hrun, hnone⟩ := href
+    exact Or.inr ⟨_, env', hnone, hrun⟩
+
+/-! ## The universal `scan_string` run -/
+
 theorem scan_string_run_universal :
-    ∀ (bs : List UInt8) (args : List Val) (m : Mem) (k : SCont),
-      scanPre bs args m →
-        ∃ (f : SFunc) (v : Val) (m' : Mem),
-          shippedProgram.lookup "scan_string" = some f ∧
-            scanPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
-  sorry
+    ∀ (bs : List UInt8) (args : List Val) (m : Mem) (k : SCont), scanPre bs args m →
+      ∃ (f : SFunc) (v : Val) (m' : Mem),
+        shippedProgram.lookup "scan_string" = some f ∧
+          scanPost bs args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
+  intro bs args m k hpre
+  obtain ⟨b, o, start, n, hargs, hlen, hstart, hn64, hn66, hblk, hbytes, hq⟩ := hpre
+  obtain ⟨fn, hfn⟩ : ∃ g, shippedProgram.lookup "scan_string" = some g := ⟨_, rfl⟩
+  have hparams : fn.params = [("p", .ptr .u8), ("start", .u64), ("n", .u64)] := by
+    have h : (shippedProgram.lookup "scan_string").map (fun f => f.params) =
+        some [("p", .ptr .u8), ("start", .u64), ("n", .u64)] := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hret : fn.ret = .u64 := by
+    have h : (shippedProgram.lookup "scan_string").map (fun f => f.ret) = some .u64 := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hbody : fn.body = bodyOf shippedProgram "scan_string" := by simp [bodyOf, hfn]
+  let env0 : Env := bindParams fn.params args
+  have hp0 : env0 "p" = some (.ptr b o) := by simp [env0, hargs, hparams, bindParams]
+  have hst0 : env0 "start" = some (.int (start : Int)) := by
+    simp [env0, hargs, hparams, bindParams]
+  have hn0 : env0 "n" = some (.int (n : Int)) := by
+    simp [env0, hargs, hparams, bindParams]
+  have hi0 : env0 "i" = none := by simp [env0, hargs, hparams, bindParams]
+  have hstart64 : start < 2 ^ 64 := by omega
+  have hn1 : start + 1 < 2 ^ 64 := by omega
+  have he1 : evalExpr env0 m (.arith .add (.var "start" .u64) (.num 1 .int) .u64) =
+      .ok (.int ((start + 1 : Nat) : Int)) :=
+    scan_string_eval_add_var env0 m "start" start 1 hst0 hstart64 (by decide) (by omega)
+  have hc1 : Val.cast .u64 .u64 (.int ((start + 1 : Nat) : Int)) =
+      .ok (.int ((start + 1 : Nat) : Int)) :=
+    scan_string_cast_u64_u64_of _ (scan_string_u64 (start + 1) hn1) (scan_string_norm 64 (start + 1) hn1)
+  have he0 : evalExpr env0 m (.num 0 .int) = .ok (.int 0) := rfl
+  have hc0 : Val.cast .i32 .u64 (.int 0) = .ok (.int 0) :=
+    scan_string_cast_i32_u64_of 0 (scan_string_i32 0 (by decide)) (scan_string_norm 64 0 (by decide))
+  let env2 : Env := Env.update (Env.update env0 "i" (.int ((start + 1 : Nat) : Int))) "bad" (.int 0)
+  have htlen : (bs.drop (start + 1)).length = n - (start + 1) := by
+    rw [List.length_drop, hlen]
+  have hie0 : env2 "i" = some (.int ((start + 1 + 0 : Nat) : Int)) := by
+    simp [env2, Env.update]
+  have hbad0 : env2 "bad" = some (.int 0) := by simp [env2, Env.update]
+  have hp2 : env2 "p" = some (.ptr b o) := by simp [env2, Env.update, hp0]
+  have hst2 : env2 "start" = some (.int (start : Int)) := by simp [env2, Env.update, hst0]
+  have hn2 : env2 "n" = some (.int (n : Int)) := by simp [env2, Env.update, hn0]
+  have hmap0 : scanAhead (bs.drop (start + 1)) =
+      (scanAhead ((bs.drop (start + 1)).drop 0)).map (fun k => 0 + k) := by
+    rw [List.drop_zero]
+    cases scanAhead (bs.drop (start + 1)) <;> simp
+  have hInv0 : scan_stringInv bs b o start n m 0 env2 m :=
+    ⟨rfl, hlen, hstart, hn64, hn66, hblk, hbytes, hp2, hst2, hn2, hie0, hbad0, by omega, hmap0⟩
+  have hinit : SRunN ⟨env0, m, shippedProgram, .u64, scan_stringBody, k⟩ 5
+      (.step ⟨env2, m, shippedProgram, .u64, .loop scan_stringCond scan_stringBodyLoop, .seq scan_stringRest k⟩) :=
+    SRunN.step SStep.seqStep
+      (SRunN.step (SStep.declOk he1 hc1 SResume.seq)
+        (SRunN.step SStep.seqStep
+          (SRunN.step (SStep.declOk he0 hc0 SResume.seq)
+            (SRunN.step SStep.seqStep (SRunN.zero _)))))
+  by_cases hlt0 : start + 1 < n
+  · have h0lt : 0 < (bs.drop (start + 1)).length := by rw [htlen]; omega
+    have hcond0 : evalCond env2 m scan_stringCond = .ok true := by
+      have h := scan_string_cond_loop env2 m (start + 1 + 0) n 0 hie0 hn2 hbad0
+        (by omega) hn64 (by decide)
+      have : start + 1 + 0 < n := by omega
+      simpa [this] using h
+    have hstep0 : SStep ⟨env2, m, shippedProgram, .u64,
+          .loop scan_stringCond scan_stringBodyLoop, .seq scan_stringRest k⟩
+        (.step ⟨env2, m, shippedProgram, .u64, scan_stringBodyLoop,
+          .loop scan_stringCond scan_stringBodyLoop (.seq scan_stringRest k)⟩) :=
+      SStep.loopEnter (SResume.loopTrue hcond0)
+    rcases scan_string_loop_body bs b o start n m k (bs.drop (start + 1)).length 0 env2
+        rfl h0lt hInv0 with ⟨nn, env', kk, hsome, hrun, hi', hkb⟩ | ⟨nn, env', hnone, hrun⟩
+    · refine ⟨fn, .int ((start + 1 + kk : Nat) : Int), m, hfn,
+        ⟨b, o, start, n, hargs, hlen, Or.inl ⟨kk, hsome, rfl, rfl⟩⟩, ?_⟩
+      have hrunEx : ∃ nnAll : Nat,
+          SRunN ⟨bindParams fn.params args, m, shippedProgram, fn.ret, fn.body, k⟩ nnAll
+            (.step ⟨env', m, shippedProgram, fn.ret, .ret (some (.var "i" .u64)),
+              .seq (.ret (some (.num 0 .int))) k⟩) :=
+        ⟨_, by
+          rw [hret, hbody, scan_string_body_eq]
+          exact sRunN_append hinit (sRunN_append (SRunN.step hstep0 (SRunN.zero _)) hrun)⟩
+      obtain ⟨nnAll, hrunAll⟩ := hrunEx
+      refine BodyRun_of_ret (f := fn) (args := args) (m := m) (k := k)
+        (e := .var "i" .u64) (env' := env') (m' := m) (x := start + 1 + kk)
+        (kw := .seq (.ret (some (.num 0 .int))) k) hrunAll ?_ ?_ ?_
+      · exact fun h => SResumeRet.seq h
+      · rw [evalExpr, hi']
+      · have hlt : start + 1 + kk < 2 ^ 64 := by omega
+        rw [hret]
+        exact scan_string_cast_u64_u64_of _ (scan_string_u64 _ hlt) (scan_string_norm 64 _ hlt)
+    · refine ⟨fn, .int 0, m, hfn,
+        ⟨b, o, start, n, hargs, hlen, Or.inr ⟨hnone, rfl, rfl⟩⟩, ?_⟩
+      have hrunEx : ∃ nnAll : Nat,
+          SRunN ⟨bindParams fn.params args, m, shippedProgram, fn.ret, fn.body, k⟩ nnAll
+            (.step ⟨env', m, shippedProgram, fn.ret, .ret (some (.num 0 .int)), k⟩) :=
+        ⟨_, by
+          rw [hret, hbody, scan_string_body_eq]
+          exact sRunN_append hinit (sRunN_append (SRunN.step hstep0 (SRunN.zero _)) hrun)⟩
+      obtain ⟨nnAll, hrunAll⟩ := hrunEx
+      refine BodyRun_of_ret (f := fn) (args := args) (m := m) (k := k)
+        (e := .num 0 .int) (env' := env') (m' := m) (x := 0) (kw := k) hrunAll ?_ ?_ ?_
+      · exact fun h => h
+      · rfl
+      · rw [hret]
+        exact scan_string_cast_i32_u64_of 0 (scan_string_i32 0 (by decide)) (scan_string_norm 64 0 (by decide))
+  · -- the loop is never entered
+    have hcondF : evalCond env2 m scan_stringCond = .ok false := by
+      have h := scan_string_cond_loop env2 m (start + 1 + 0) n 0 hie0 hn2 hbad0
+        (by omega) hn64 (by decide)
+      have hnlt : ¬ (start + 1 + 0 < n) := by omega
+      simpa [hnlt] using h
+    have hb2F : evalCond env2 m scan_stringCBad2 = .ok false := by
+      have h := scan_string_cond_bad2 env2 m 0 hbad0 (by decide)
+      simpa using h
+    have htail0 : (bs.drop (start + 1)).length = 0 := by rw [htlen]; omega
+    have htailnil : (bs.drop (start + 1)) = [] := List.eq_nil_of_length_eq_zero htail0
+    have hnone : scanAhead (bs.drop (start + 1)) = none := by
+      rw [htailnil]; exact scan_string_scanAhead_nil
+    have hrun0 : SRunN ⟨env2, m, shippedProgram, .u64, .loop scan_stringCond scan_stringBodyLoop,
+          .seq scan_stringRest k⟩ 4
+        (.step ⟨env2, m, shippedProgram, .u64, .ret (some (.num 0 .int)), k⟩) :=
+      SRunN.step (SStep.loopEnter (SResume.loopFalse hcondF SResume.seq))
+        (SRunN.step SStep.seqStep
+          (SRunN.step (SStep.iteFalse hb2F)
+            (SRunN.step (SStep.skipStep SResume.seq) (SRunN.zero _))))
+    refine ⟨fn, .int 0, m, hfn,
+      ⟨b, o, start, n, hargs, hlen, Or.inr ⟨hnone, rfl, rfl⟩⟩, ?_⟩
+    have hrunEx : ∃ nnAll : Nat,
+        SRunN ⟨bindParams fn.params args, m, shippedProgram, fn.ret, fn.body, k⟩ nnAll
+          (.step ⟨env2, m, shippedProgram, fn.ret, .ret (some (.num 0 .int)), k⟩) :=
+      ⟨_, by
+        rw [hret, hbody, scan_string_body_eq]
+        exact sRunN_append hinit hrun0⟩
+    obtain ⟨nnAll, hrunAll⟩ := hrunEx
+    refine BodyRun_of_ret (f := fn) (args := args) (m := m) (k := k)
+      (e := .num 0 .int) (env' := env2) (m' := m) (x := 0) (kw := k) hrunAll ?_ ?_ ?_
+    · exact fun h => h
+    · rfl
+    · rw [hret]
+      exact scan_string_cast_i32_u64_of 0 (scan_string_i32 0 (by decide)) (scan_string_norm 64 0 (by decide))
+
+
+end ScanStringUniversal
 
 section RfcNumberUniversal
 
