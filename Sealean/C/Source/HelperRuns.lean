@@ -13498,7 +13498,9 @@ example : ∃ (f : SFunc) (v : Val) (m' : Mem),
 end JsonMachineUniversal
 
 /-- `SourceHelperRuns` holds of the shipped program. -/
-theorem sourceHelperRuns_shipped : SourceHelperRuns shippedProgram := by
-  sorry
+theorem sourceHelperRuns_shipped : SourceHelperRuns shippedProgram :=
+  ⟨json_lex_run_universal, json_machine_run_universal, scan_token_run_universal,
+    scan_string_run_universal, literal_run_universal, rfc_number_run_universal,
+    scan_number_run_universal, grammar_step_run_universal⟩
 
 end Sealean.C.Source
