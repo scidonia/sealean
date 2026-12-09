@@ -8834,6 +8834,12 @@ theorem rfc_number_run_universal :
 
 end RfcNumberUniversal
 
+open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
+open Sealean.Json
+open Sealean.Json.Walk
+open Sealean.Examples
+open Sealean.Contracts
+
 /-! ## The emitted `scan_token` body and its step layer -/
 
 /-! ## The emitted body -/
