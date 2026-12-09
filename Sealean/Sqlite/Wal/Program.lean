@@ -140,8 +140,10 @@ private partial def tokenize : List Char → Except String (List Tok)
                 if isSingleSym c then do
                   let ts ← tokenize rest
                   pure (.sym c.toString :: ts)
-                else tokenize rest
-        | [] => if isSingleSym c then pure [.sym c.toString] else pure []
+                else .error s!"unrecognised character '{c}'"
+        | [] =>
+            if isSingleSym c then pure [.sym c.toString]
+            else .error s!"unrecognised character '{c}'"
 
 /-! ## The parser -/
 
@@ -702,12 +704,37 @@ def exprHasShift : SExpr → Bool
   | .cast a _ => exprHasShift a
   | .addrOfIndex a i _ => exprHasShift a || exprHasShift i
 
+/-- Whether an expression contains a bitwise-and node, one of the operators in
+the pinned `BYTESWAP32` expansion. -/
+def exprHasBand : SExpr → Bool
+  | .arith .band _ _ _ => true
+  | .num _ _ | .hexNum _ _ | .var _ _ | .undef _ => false
+  | .index a i _ => exprHasBand a || exprHasBand i
+  | .un _ a _ => exprHasBand a
+  | .arith _ a b _ => exprHasBand a || exprHasBand b
+  | .cmp _ a b | .ptrCmp _ a b | .land a b | .lor a b => exprHasBand a || exprHasBand b
+  | .cond c a b _ => exprHasBand c || exprHasBand a || exprHasBand b
+  | .shift _ a b _ => exprHasBand a || exprHasBand b
+  | .cast a _ => exprHasBand a
+  | .addrOfIndex a i _ => exprHasBand a || exprHasBand i
+
+/-- A `BYTESWAP32` expansion: the pinned macro's masks and shifts. -/
+def isByteswap (e : SExpr) : Bool := exprHasBand e && exprHasShift e
+
 def hasSwapS1Update : SStmt → Bool
   | .seq a b => hasSwapS1Update a || hasSwapS1Update b
   | .ite _ t e => hasSwapS1Update t || hasSwapS1Update e
   | .loop _ body => hasSwapS1Update body
   | .assign (.var "s1" .u32) (.arith .add (.var "s1" .u32)
-      (.arith .add e (.var _ .u32) .u32) .u32) => exprHasShift e
+      (.arith .add e (.var "s2" .u32) .u32) .u32) => isByteswap e
+  | _ => false
+
+def hasSwapS2Update : SStmt → Bool
+  | .seq a b => hasSwapS2Update a || hasSwapS2Update b
+  | .ite _ t e => hasSwapS2Update t || hasSwapS2Update e
+  | .loop _ body => hasSwapS2Update body
+  | .assign (.var "s2" .u32) (.arith .add (.var "s2" .u32)
+      (.arith .add e (.var "s1" .u32) .u32) .u32) => isByteswap e
   | _ => false
 
 def hasPtrInc2 : SStmt → Bool
@@ -742,30 +769,92 @@ def countS1 : SStmt → Nat
       (.arith .add (.var "tmp" .u32) (.var "s2" .u32) .u32) .u32) => 1
   | _ => 0
 
+def countS2 : SStmt → Nat
+  | .seq a b => countS2 a + countS2 b
+  | .ite _ t e => countS2 t + countS2 e
+  | .loop _ body => countS2 body
+  | .assign (.var "s2" .u32) (.arith .add (.var "s2" .u32)
+      (.arith .add (.var "tmp" .u32) (.var "s1" .u32) .u32) .u32) => 1
+  | _ => 0
+
+def countPtrInc1 : SStmt → Nat
+  | .seq a b => countPtrInc1 a + countPtrInc1 b
+  | .ite _ t e => countPtrInc1 t + countPtrInc1 e
+  | .loop _ body => countPtrInc1 body
+  | .assign (.var "aData" (.ptr .u32))
+      (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32)) => 1
+  | _ => 0
+
 def hasSwapLoop (s : SStmt) : Bool :=
-  scanLoops (fun body => hasSwapS1Update body && hasPtrInc2 body) s
+  scanLoops (fun body =>
+    hasSwapS1Update body && hasSwapS2Update body && hasPtrInc2 body) s
 
 def hasUnrolled64 (s : SStmt) : Bool :=
-  scanLoops (fun body => countS1 body == 8) s
+  scanLoops (fun body =>
+    countS1 body == 8 && countS2 body == 8 && countPtrInc1 body == 16) s
 
 def hasNativePair (s : SStmt) : Bool :=
   scanLoops (fun body => decide (body = walPairBody)) s
 
 def hasPointerLtTest (s : SStmt) : Bool := scanLoopConds isPtrLt s
 
-def hasSeedShape : SStmt → Bool
-  | .seq a b => hasSeedShape a || hasSeedShape b
-  | .ite c t e => decide (c = .var "aIn" (.ptr .u32)) || hasSeedShape t || hasSeedShape e
-  | .loop _ body => hasSeedShape body
+def hasS1FromIn : SStmt → Bool
+  | .seq a b => hasS1FromIn a || hasS1FromIn b
+  | .assign (.var "s1" .u32)
+      (.index (.var "aIn" (.ptr .u32)) (.num 0 .int) .u32) => true
   | _ => false
 
-def hasOutputShape : SStmt → Bool
-  | .seq a b => hasOutputShape a || hasOutputShape b
-  | .ite _ t e => hasOutputShape t || hasOutputShape e
-  | .loop _ body => hasOutputShape body
+def hasS2FromIn : SStmt → Bool
+  | .seq a b => hasS2FromIn a || hasS2FromIn b
+  | .assign (.var "s2" .u32)
+      (.index (.var "aIn" (.ptr .u32)) (.num 1 .int) .u32) => true
+  | _ => false
+
+def hasZeroS2 : SStmt → Bool
+  | .seq a b => hasZeroS2 a || hasZeroS2 b
+  | .assign (.var "s2" .u32) (.num 0 .int) => true
+  | _ => false
+
+def hasS1FromS2 : SStmt → Bool
+  | .seq a b => hasS1FromS2 a || hasS1FromS2 b
+  | .assign (.var "s1" .u32) (.var "s2" .u32) => true
+  | _ => false
+
+/-- The seed branch: `aIn` present with both words read, and the zero seed in
+the branch taken when it is null. -/
+def isSeedIte : SStmt → Bool
+  | .seq a b => isSeedIte a || isSeedIte b
+  | .ite c t e =>
+      decide (c = .var "aIn" (.ptr .u32)) &&
+        hasS1FromIn t && hasS2FromIn t && hasZeroS2 e && hasS1FromS2 e
+  | _ => false
+
+def hasSeedShape (s : SStmt) : Bool := isSeedIte s
+
+def hasOut0 : SStmt → Bool
+  | .seq a b => hasOut0 a || hasOut0 b
+  | .ite _ t e => hasOut0 t || hasOut0 e
+  | .loop _ body => hasOut0 body
   | .assign (.index (.var "aOut" (.ptr .u32)) (.num 0 .int) .u32) (.var "s1" .u32) => true
+  | _ => false
+
+def hasOut1 : SStmt → Bool
+  | .seq a b => hasOut1 a || hasOut1 b
+  | .ite _ t e => hasOut1 t || hasOut1 e
+  | .loop _ body => hasOut1 body
   | .assign (.index (.var "aOut" (.ptr .u32)) (.num 1 .int) .u32) (.var "s2" .u32) => true
   | _ => false
+
+/-- Both output words are stored, each at its own index. -/
+def hasOutputShape (s : SStmt) : Bool := hasOut0 s && hasOut1 s
+
+/-- A shift-only accumulator update with no mask term, for the negative
+control. -/
+def walShiftOnlyUpdate : SStmt :=
+  .assign (.var "s1" .u32)
+    (.arith .add (.var "s1" .u32)
+      (.arith .add (.shift .shl (.var "aData" (.ptr .u32)) (.num 1 .int) .u32)
+        (.var "s2" .u32) .u32) .u32)
 
 /-- The first accumulator seed operand of the swapped loop. -/
 def swapSeedOperand : SStmt → Option String
@@ -869,10 +958,13 @@ theorem walChecksum_mutation_sensitive :
       swapSeedOperand walChecksumMutantBody = some "s1" := by
   decide
 
-/-- The census scans discriminate: a term with none of the shapes is rejected. -/
+/-- The census scans discriminate: a term with none of the shapes is rejected,
+and a shift-only accumulator update without the mask terms is not a swapped
+update. -/
 theorem walChecksum_census_negative :
     hasSwapLoop .skip = false ∧ hasUnrolled64 .skip = false ∧
-      hasNativePair .skip = false := by decide
+      hasNativePair .skip = false ∧ hasSwapS1Update walShiftOnlyUpdate = false := by
+  decide
 
 /-! ## The native pair run -/
 
