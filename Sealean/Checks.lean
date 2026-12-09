@@ -10,6 +10,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 -/
 
 import Sealean
+import Sealean.C.Source.Public
 
 namespace Sealean.Checks
 
@@ -475,4 +476,8 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.C.Lex.scanToken_tag_witness
 #print axioms Sealean.C.Lex.sourceRfcNumber_body_census
 #print axioms Sealean.C.Lex.sourceScanToken_boundary_census
+#print axioms Sealean.C.Source.shipped_json_parse_c_correct
+#print axioms Sealean.C.Source.shipped_json_parse_c_public_decode
+#print axioms Sealean.C.Source.shipped_json_parse_c_reference_agreement
+#print axioms Sealean.C.Source.shipped_json_parse_c_witness
 end Sealean.Checks
