@@ -7,6 +7,7 @@ fuel. The proof exhibits the machine's step count, so it is a total-correctness
 proof, not a partial one.
 -/
 
+import Sealean.Proofs.Facts
 import Sealean.Semantics.Run
 import Sealean.Contracts.Contract
 
@@ -14,6 +15,7 @@ namespace Sealean.Examples
 
 open Sealean
 open Sealean.Contracts
+open Sealean.Proofs
 
 /-- The loop condition `i < n`. -/
 def skipCond : Expr := .cmp .lt (.var "i" .u64) (.var "n" .u64)
@@ -53,12 +55,6 @@ theorem skipEnv_i (i n : Nat) : skipEnv i n "i" = some (.int i) := by
 
 theorem skipEnv_n (i n : Nat) : skipEnv i n "n" = some (.int n) := by
   simp [skipEnv, skipFunc, bindArgs]
-
-theorem nat_mod_2_64 (a : Nat) (h : a < 2 ^ 64) :
-    (a : Int) % (2 ^ 64 : Int) = (a : Int) := by
-  rw [Int.emod_eq_of_lt]
-  · exact Int.natCast_nonneg a
-  · exact_mod_cast h
 
 theorem eval_skip_cond_true (i n : Nat) (m : Mem) (hi : i < 2 ^ 64)
     (hn : n < 2 ^ 64) (h : i < n) :

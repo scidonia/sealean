@@ -10,6 +10,7 @@ The proof connects them: the loop invariant keeps the cursor inside the digit
 run, and the exit condition makes the returned index the scan stop.
 -/
 
+import Sealean.Proofs.Facts
 import Sealean.Proofs.While
 import Sealean.Contracts.Contract
 import Sealean.Semantics.Run
@@ -248,12 +249,6 @@ theorem numberEnv_update_i (b o n i i' : Nat) :
       · subst hx5
         simp [numberEnv, bindArgs, numberFunc, Env.update, hx]
       · simp [numberEnv, bindArgs, numberFunc, Env.update, hx, hx4, hx5]
-
-theorem number_mod_2_64 (a : Nat) (h : a < 2 ^ 64) :
-    (a : Int) % (2 ^ 64 : Int) = (a : Int) := by
-  rw [Int.emod_eq_of_lt]
-  · exact Int.natCast_nonneg a
-  · exact Int.ofNat_lt.mpr h
 
 theorem interpret_u8_nat (c : UInt8) :
     Chunk.interpret .u8 (c.toNat : Int) = (c.toNat : Int) := by
@@ -500,7 +495,7 @@ theorem eval_inc (b o n i : Nat) (m : Mem) (hi1 : i + 1 < 2 ^ 64) :
   simp [numberIncExpr, evalExpr, numberEnv_i, Val.arith, Val.ofSigned, Ty.isSigned,
     Ty.bitWidth, Ty.interpret, Val.normalize]
   change (↑(i + 1) : Int) % ((2 : Int) ^ 64) = (↑(i + 1) : Int)
-  rw [number_mod_2_64 (i + 1) hi1]
+  rw [nat_mod_2_64 (i + 1) hi1]
 
 /-! ## The loop invariant and its proof -/
 
@@ -535,11 +530,6 @@ theorem numberInv_init (b o n i0 : Nat) (m : Mem) (hin : i0 < n) :
   refine ⟨i0, by omega, by omega, rfl, rfl, ?_⟩
   intro k hk hlt
   omega
-
-theorem Steps_trans {s t u : State} (h : Steps s t) (h' : Steps t u) : Steps s u := by
-  induction h with
-  | refl => exact h'
-  | step hs _ ih => exact Steps.step hs (ih h')
 
 /-- One pass: either it reaches the next loop head with a smaller variant, or it
 finishes with the scan result. -/

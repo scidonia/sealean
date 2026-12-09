@@ -5,6 +5,7 @@ import Sealean.C.Digit
 import Sealean.Examples.ParserFull
 import Sealean.Examples.ParserScalars
 import Sealean.C.SourceSemantics
+import Sealean.Proofs.Facts
 
 namespace Sealean.C.Lex
 
@@ -409,10 +410,6 @@ theorem haltsTo_seq_skip (env : Env) (m : Mem) (s : Stmt) (k : Cont) (o : Outcom
     rfl
   · intro e m o
     rfl
-
-theorem resume_finish (env : Env) (m : Mem) (k : Cont) :
-    Resume env m k (finish env m k) :=
-  Resume_finish env m k
 
 theorem EvalEq_andThen_true_cmp (op : Val.CmpOp) (a b : Expr) :
     EvalEq (.andThen (.cmp op a b) (.const (.int 1) .bool)) (.cmp op a b) := by

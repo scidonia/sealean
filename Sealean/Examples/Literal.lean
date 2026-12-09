@@ -1,3 +1,4 @@
+import Sealean.Proofs.Facts
 import Sealean.Semantics.Run
 import Sealean.Contracts.Contract
 
@@ -5,6 +6,7 @@ namespace Sealean.Examples
 
 open Sealean
 open Sealean.Contracts
+open Sealean.Proofs
 
 /-- The bytes a `uint8_t` buffer holds for `null`. -/
 def literalBytesNull : List UInt8 := [110, 117, 108, 108]
@@ -125,12 +127,6 @@ private theorem literal_add_u64 (i k : Nat) (h : i + k < 2 ^ 64) :
   simp [Val.arith, Val.ofSigned, Ty.isSigned, Ty.bitWidth, Ty.interpret, Val.normalize]
   omega
 
-private theorem literal_interpret_u64 (x : Int) (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
-    Ty.interpret .u64 x = x := by
-  show Val.normalize 64 x = x
-  unfold Val.normalize
-  rw [Int.emod_eq_of_lt h0 h]
-
 private theorem literal_ptrAdd {m : Mem} {b o k : Nat} {blk : Alloc}
     (hblk : m.blocks b = some blk) (hk : o + k ≤ blk.size) :
     m.ptrAdd (.ptr b o) (k : Int) = .ok (.ptr b (o + k)) := by
@@ -141,29 +137,6 @@ private theorem literal_ptrAdd {m : Mem} {b o k : Nat} {blk : Alloc}
   rw [if_pos hle]
   have : (((o : Int) + (k : Int)).toNat) = o + k := by omega
   rw [this]
-
-private theorem literal_u8_interpret (c : UInt8) :
-    Chunk.interpret .u8 (c.toNat : Int) = (c.toNat : Int) := by
-  show (c.toNat : Int) % (2 ^ 8 : Int) = (c.toNat : Int)
-  rw [Int.emod_eq_of_lt]
-  · exact Int.natCast_nonneg c.toNat
-  · exact_mod_cast UInt8.toNat_lt c
-
-private theorem literal_load_byte {m : Mem} {b o : Nat} {c : UInt8}
-    (h : m.cell? b o = some (.byte c)) :
-    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
-  unfold Mem.cell? at h
-  split at h
-  · simp at h
-  · rename_i blk hb
-    split at h
-    · rename_i hlt
-      injection h with hv
-      have h1 : ¬ o + 1 > blk.size := Nat.not_lt.mpr (Nat.succ_le_of_lt hlt)
-      have h2 : ¬ o % 1 ≠ 0 := by rw [Nat.mod_one]; simp
-      simp [Mem.load, hb, h1, h2, hv, Chunk.size, Chunk.align,
-        Chunk.decode, Chunk.decodeBytes, literal_u8_interpret]
-    · simp at h
 
 /- Byte equality through the specification's Bool. -/
 
@@ -194,9 +167,9 @@ private theorem literal_eval_at (E : Env) (m : Mem) (b o i k : Nat) {blk : Alloc
     rw [show o + (i + k) = o + i + k by omega]; exact hcell
   simp only [literalExprAt, evalExpr, evalAddr, Expr.ty, Ty.sizeOf_u8, Int.natCast_one, Int.mul_one, Chunk.ofTy?, hp, hei,
     literal_add_u64 (i := i) (k := k) hadd,
-    literal_interpret_u64 ((i + k : Nat) : Int) hiki0 hiki64,
+    interpret_u64_of ((i + k : Nat) : Int) hiki0 hiki64,
     literal_ptrAdd (m := m) (b := b) (o := o) (k := i + k) hblk (by omega),
-    literal_load_byte hcell']
+    mem_load_u8_byte hcell']
 
 private theorem literal_evalExpr_byte (E : Env) (m : Mem) (b o i k d : Nat) {blk : Alloc}
     {c : UInt8}
@@ -224,8 +197,8 @@ private theorem literal_evalExpr_inRange (E : Env) (m : Mem) (i n : Nat)
     evalExpr E m literalInRange = .ok (.int (if decide (i < n) then 1 else 0)) := by
   simp only [literalInRange, evalExpr, Val.compare, Expr.ty, Ty.bitWidth, hei, hen,
     decide_eq_true_eq]
-  simp only [literal_interpret_u64 (i : Int) (Int.natCast_nonneg _) (by exact_mod_cast hi),
-      literal_interpret_u64 (n : Int) (Int.natCast_nonneg _) (by exact_mod_cast hn)]
+  simp only [interpret_u64_of (i : Int) (Int.natCast_nonneg _) (by exact_mod_cast hi),
+      interpret_u64_of (n : Int) (Int.natCast_nonneg _) (by exact_mod_cast hn)]
   by_cases h : i < n
   · have h' : ((i : Int) < (n : Int)) := by exact_mod_cast h
     simp [h, h', decide_eq_true_eq]
@@ -239,8 +212,8 @@ private theorem literal_evalExpr_within (E : Env) (m : Mem) (i n k : Nat)
   have hof : ((i : Int) + (k : Int)) = ((i + k : Nat) : Int) := by omega
   simp only [literalWithin, evalExpr, Val.compare, Expr.ty, hei, hen,
     literal_add_u64 (i := i) (k := k) hk, decide_eq_true_eq, hof]
-  simp only [literal_interpret_u64 ((i + k : Nat) : Int) (Int.natCast_nonneg _) (by exact_mod_cast hk),
-      literal_interpret_u64 (n : Int) (Int.natCast_nonneg _) (by exact_mod_cast hn)]
+  simp only [interpret_u64_of ((i + k : Nat) : Int) (Int.natCast_nonneg _) (by exact_mod_cast hk),
+      interpret_u64_of (n : Int) (Int.natCast_nonneg _) (by exact_mod_cast hn)]
   by_cases h : i + k ≤ n
   · have h' : ((i : Int) + (k : Int)) ≤ (n : Int) := by omega
     simp [h, h', decide_eq_true_eq]

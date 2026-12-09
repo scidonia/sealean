@@ -13,6 +13,7 @@ helper transcripts, the C source and the canonical source lines are bound by
 `include_str` guards.
 -/
 
+import Sealean.Proofs.Facts
 import Sealean.Examples.ParserSlice
 import Sealean.Examples.String
 import Sealean.Examples.Number
@@ -669,35 +670,6 @@ private theorem rfcBody_eq : rfcNumberFunc.body = rfcBody := rfl
 
 /-! ## Memory and arithmetic evaluations -/
 
-private theorem interpret_u64_of {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
-    Ty.interpret .u64 x = x := by
-  show Val.normalize 64 x = x
-  unfold Val.normalize
-  rw [Int.emod_eq_of_lt h0 h]
-
-private theorem interpret_u8_of {x : Int} (h0 : 0 ≤ x) (h : x < 256) :
-    Ty.interpret .u8 x = x := by
-  show Val.normalize 8 x = x
-  unfold Val.normalize
-  have h' : (2 : Int) ^ 8 = 256 := by decide
-  rw [h', Int.emod_eq_of_lt h0 h]
-
-private theorem mem_load_u8_byte {m : Mem} {b o : Nat} {c : UInt8}
-    (h : m.cell? b o = some (.byte c)) :
-    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
-  unfold Mem.cell? at h
-  split at h
-  · simp at h
-  · rename_i blk hb
-    split at h
-    · rename_i hlt
-      injection h with hv
-      have h1 : ¬ o + 1 > blk.size := Nat.not_lt.mpr (Nat.succ_le_of_lt hlt)
-      have h2 : ¬ o % 1 ≠ 0 := by rw [Nat.mod_one]; simp
-      simp [Mem.load, hb, h1, h2, hv, Chunk.size, Chunk.align,
-        Chunk.decode, Chunk.decodeBytes, interpret_u8_nat]
-    · simp at h
-
 private theorem rfc_eval_var {E : Env} {m : Mem} {x : VarName} {ty : Ty} {v : Val}
     (h : E x = some v) : evalExpr E m (.var x ty) = .ok v := by
   simp [evalExpr, h]
@@ -733,7 +705,7 @@ private theorem rfc_eval_byteAt {E : Env} {m : Mem} {b o : Nat} {idx : Expr} {k 
         · simp [Mem.cell?, hblk, hlt'] at hcell
   obtain ⟨blk, hblk, hsize, hdat⟩ := hcell'
   have hadd : m.ptrAdd (.ptr b o) (Ty.interpret .u64 (k : Int)) = .ok (.ptr b (o + k)) := by
-    rw [interpret_u64_of (Int.natCast_nonneg k) (by exact_mod_cast hk64)]
+    rw [interpret_u64_of _ (Int.natCast_nonneg k) (by exact_mod_cast hk64)]
     unfold Mem.ptrAdd
     simp [hblk]
     have h1 : ¬ ((o : Int) + (k : Int) < 0) := by omega
@@ -782,9 +754,9 @@ private theorem rfc_eval_le_const {E : Env} {m : Mem} {idx : Expr} {c : UInt8} {
       .ok (.int (if d ≤ c.toNat then 1 else 0)) := by
   simp only [evalExpr, hbyte, Val.compare]
   have hd' : Ty.interpret .u8 (d : Int) = (d : Int) :=
-    interpret_u8_of (Int.natCast_nonneg d) (by exact_mod_cast hd)
+    interpret_u8_of_range _ (Int.natCast_nonneg d) (by exact_mod_cast hd)
   have hc' : Ty.interpret .u8 (c.toNat : Int) = (c.toNat : Int) :=
-    interpret_u8_of (Int.natCast_nonneg _) (by exact_mod_cast c.toNat_lt)
+    interpret_u8_of_range _ (Int.natCast_nonneg _) (by exact_mod_cast c.toNat_lt)
   try rw [show (Expr.const (.int (d : Int)) .u8).ty = .u8 from rfl]
   try rw [show (byteAt idx).ty = .u8 from rfl]
   rw [hd', hc']
@@ -801,9 +773,9 @@ private theorem rfc_eval_le_const57 {E : Env} {m : Mem} {idx : Expr} {c : UInt8}
       .ok (.int (if c.toNat ≤ d then 1 else 0)) := by
   simp only [evalExpr, hbyte, Val.compare]
   have hd' : Ty.interpret .u8 (d : Int) = (d : Int) :=
-    interpret_u8_of (Int.natCast_nonneg d) (by exact_mod_cast hd)
+    interpret_u8_of_range _ (Int.natCast_nonneg d) (by exact_mod_cast hd)
   have hc' : Ty.interpret .u8 (c.toNat : Int) = (c.toNat : Int) :=
-    interpret_u8_of (Int.natCast_nonneg _) (by exact_mod_cast c.toNat_lt)
+    interpret_u8_of_range _ (Int.natCast_nonneg _) (by exact_mod_cast c.toNat_lt)
   try rw [show (Expr.const (.int (d : Int)) .u8).ty = .u8 from rfl]
   try rw [show (byteAt idx).ty = .u8 from rfl]
   rw [hd', hc']
@@ -838,9 +810,9 @@ private theorem rfc_eval_inBounds {E : Env} {m : Mem} {idx : Expr} {k n : Nat}
     (hk64 : k < 2 ^ 64) (hn64 : n < 2 ^ 64) :
     evalExpr E m (rfcInBounds idx) = .ok (.int (if k < n then 1 else 0)) := by
   have hki : Ty.interpret .u64 (k : Int) = (k : Int) :=
-    interpret_u64_of (Int.natCast_nonneg k) (by exact_mod_cast hk64)
+    interpret_u64_of _ (Int.natCast_nonneg k) (by exact_mod_cast hk64)
   have hni : Ty.interpret .u64 (n : Int) = (n : Int) :=
-    interpret_u64_of (Int.natCast_nonneg n) (by exact_mod_cast hn64)
+    interpret_u64_of _ (Int.natCast_nonneg n) (by exact_mod_cast hn64)
   simp only [rfcInBounds, evalExpr, hidx, hn, hidxty, Val.compare, hki, hni]
   by_cases h : k < n
   · have h' : (k : Int) < (n : Int) := by exact_mod_cast h
@@ -2311,9 +2283,9 @@ private theorem evalCond_lead {bs : List UInt8} {b o i n s d e : Nat} {m : Mem}
     have hd : evalExpr (rfcEnvAt b o i n s d e) m (.var "d" .u64) = .ok (.int (d : Int)) :=
       rfc_eval_var (rfcEnvAt_d b o i n s d e)
     have hdi : Ty.interpret .u64 (d : Int) = (d : Int) :=
-      interpret_u64_of (Int.natCast_nonneg d) (by exact_mod_cast hd64)
+      interpret_u64_of _ (Int.natCast_nonneg d) (by exact_mod_cast hd64)
     have hsi : Ty.interpret .u64 ((s + 1 : Nat) : Int) = ((s + 1 : Nat) : Int) :=
-      interpret_u64_of (Int.natCast_nonneg _) (by omega)
+      interpret_u64_of _ (Int.natCast_nonneg _) (by omega)
     have hgt' := evalCmp_gt (E := rfcEnvAt b o i n s d e) (m := m) hd hadd hdi hsi
     rw [hgt']
     have hcast : ((s + 1 : Nat) : Int) = (s : Int) + 1 := by push_cast; rfl
@@ -7475,25 +7447,6 @@ theorem jsonScalars_verified :
 
 /-! ## Slice proof apparatus -/
 
-/-- A `u8` load from a cell holding a byte succeeds with that byte's value. -/
-private theorem scalar_load_of_cell {m : Mem} {b : Block} {o : Offset} {c : UInt8}
-    (h : m.cell? b o = some (.byte c)) :
-    m.load .u8 b o = .ok (.int (c.toNat : Int)) := by
-  have hlt256 : (c.toNat : Int) < 256 := Int.ofNat_lt.mpr c.toNat_lt
-  have hmod : (c.toNat : Int) % 256 = (c.toNat : Int) :=
-    Int.emod_eq_of_lt (Int.natCast_nonneg _) hlt256
-  unfold Mem.cell? at h
-  cases hb : m.blocks b with
-  | none => simp [hb] at h
-  | some blk =>
-    by_cases hosz : o < blk.size
-    · have hdata : blk.data o = .byte c := by simpa [hb, hosz] using h
-      have hnot : ¬ blk.size < o + 1 := Nat.not_lt.mpr (Nat.succ_le_of_lt hosz)
-      simp [Mem.load, hb, hnot, Nat.mod_one, hdata, Chunk.size, Chunk.signed, Chunk.decode,
-        Chunk.decodeBytes, Chunk.interpret, Val.normalize]
-      exact hmod
-    · simp [hb, hosz] at h
-
 /-- The whitespace loop stops at the first non-whitespace byte: two prefixes
 that stop at non-whitespace bytes stop at the same index. -/
 private theorem scalar_ws_stop_unique {m : Mem} {db : Block} {do' : Offset}
@@ -7548,7 +7501,7 @@ private theorem scalar_jsonNullAt_of_take {m : Mem} {db : Block} {do' : Offset}
       exact Option.some.inj h
     have hcell := hbytes (k + 0) hbl
     rw [hg] at hcell
-    have hl := scalar_load_of_cell hcell
+    have hl := mem_load_u8_byte hcell
     simpa using hl
   have hload1 : m.load .u8 db (do' + k + 1) = .ok (.int 117) := by
     have hbl : k + 1 < bs.length := by omega
@@ -7558,7 +7511,7 @@ private theorem scalar_jsonNullAt_of_take {m : Mem} {db : Block} {do' : Offset}
       exact Option.some.inj h
     have hcell := hbytes (k + 1) hbl
     rw [hg] at hcell
-    have hl := scalar_load_of_cell hcell
+    have hl := mem_load_u8_byte hcell
     simpa [Nat.add_assoc] using hl
   have hload2 : m.load .u8 db (do' + k + 2) = .ok (.int 108) := by
     have hbl : k + 2 < bs.length := by omega
@@ -7568,7 +7521,7 @@ private theorem scalar_jsonNullAt_of_take {m : Mem} {db : Block} {do' : Offset}
       exact Option.some.inj h
     have hcell := hbytes (k + 2) hbl
     rw [hg] at hcell
-    have hl := scalar_load_of_cell hcell
+    have hl := mem_load_u8_byte hcell
     simpa [Nat.add_assoc] using hl
   have hload3 : m.load .u8 db (do' + k + 3) = .ok (.int 108) := by
     have hbl : k + 3 < bs.length := by omega
@@ -7578,7 +7531,7 @@ private theorem scalar_jsonNullAt_of_take {m : Mem} {db : Block} {do' : Offset}
       exact Option.some.inj h
     have hcell := hbytes (k + 3) hbl
     rw [hg] at hcell
-    have hl := scalar_load_of_cell hcell
+    have hl := mem_load_u8_byte hcell
     simpa [Nat.add_assoc] using hl
   exact ⟨hload0, hload1, hload2, hload3⟩
 

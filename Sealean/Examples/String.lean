@@ -25,6 +25,7 @@ in bounds. Admitting the full `size_t` range would need the body to test
 `n - i` instead, which is a separate change.
 -/
 
+import Sealean.Proofs.Facts
 import Sealean.Proofs.While
 import Sealean.Contracts.Contract
 
@@ -591,12 +592,6 @@ theorem int_mod_2_8 (a : Nat) (h : a < 2 ^ 8) :
   · exact Int.natCast_nonneg a
   · exact_mod_cast h
 
-theorem int_mod_2_64 (a : Nat) (h : a < 2 ^ 64) :
-    (a : Int) % (2 ^ 64 : Int) = (a : Int) := by
-  rw [Int.emod_eq_of_lt]
-  · exact Int.natCast_nonneg a
-  · exact_mod_cast h
-
 /-! ## The C program: statements -/
 
 def setBad : Stmt :=
@@ -868,12 +863,6 @@ theorem steps_final_refuse (env : Env) (m : Mem) (bad : Nat)
   exact HaltsTo.step (Step.iteFalse hcond)
     (HaltsTo.ret (Step.retSome (by simp [evalExpr, litU64])))
 
-
-/-- Transitivity of the finite-run relation. -/
-private theorem Steps_trans {s t u : State} (h : Steps s t) (h' : Steps t u) : Steps s u := by
-  induction h with
-  | refl => exact h'
-  | step hs _ ih => exact Steps.step hs (ih h')
 
 private theorem steps_ite_true {env : Env} {m : Mem} {c : Expr} {t e : Stmt} {k : Cont}
     (h : evalCond env m c = .ok true) :
@@ -2553,7 +2542,6 @@ theorem scan_unterminated_witness :
 #print axioms eval_byte_at
 #print axioms eval_add_u64
 #print axioms int_mod_2_8
-#print axioms int_mod_2_64
 #print axioms eval_scan_cond
 #print axioms eval_scan_cond_total
 #print axioms scanInv_init

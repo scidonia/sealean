@@ -28,6 +28,7 @@ import Lean
 import Sealean.C.Frontend
 import Sealean.Examples.String
 import Sealean.Contracts.Contract
+import Sealean.Proofs.Facts
 
 namespace Sealean.C.String
 
@@ -697,37 +698,6 @@ theorem EvalEq_andThen {a a' b b' : Expr} (ha : EvalEq a a') (hb : EvalEq b b') 
   intro env m
   simp only [evalExpr, ha env m, hb env m]
 
-/-- `&&` is associative up to its value and fault. -/
-theorem eval_andThen_assoc (env : Env) (m : Mem) (a b c : Expr) :
-    evalExpr env m (.andThen (.andThen a b) c) =
-      evalExpr env m (.andThen a (.andThen b c)) := by
-  simp only [evalExpr]
-  cases h1 : evalExpr env m a with
-  | error f => simp only [h1] <;> rfl
-  | ok va =>
-      cases h2 : Val.truthy va with
-      | error f => simp only [h1, h2] <;> rfl
-      | ok ba =>
-          cases ba with
-          | false => simp only [h1, h2] <;> rfl
-          | true =>
-              cases h3 : evalExpr env m b with
-              | error f => simp only [h1, h2, h3] <;> rfl
-              | ok vb =>
-                  cases h4 : Val.truthy vb with
-                  | error f => simp only [h1, h2, h3, h4] <;> rfl
-                  | ok bb =>
-                      cases bb with
-                      | false => simp only [h1, h2, h3, h4] <;> rfl
-                      | true =>
-                          cases h5 : evalExpr env m c with
-                          | error f => simp only [h1, h2, h3, h4, h5] <;> rfl
-                          | ok vc =>
-                              cases h6 : Val.truthy vc with
-                              | error f => simp only [h1, h2, h3, h4, h5, h6] <;> rfl
-                              | ok bc =>
-                                  cases bc <;> simp only [h1, h2, h3, h4, h5, h6] <;> rfl
-
 /-- The `||` association law as an expression equivalence. -/
 theorem EvalEq_or_assoc (a b c : Expr) :
     EvalEq (.orElse (.orElse a b) c) (.orElse a (.orElse b c)) :=
@@ -736,7 +706,7 @@ theorem EvalEq_or_assoc (a b c : Expr) :
 /-- The `&&` association law as an expression equivalence. -/
 theorem EvalEq_and_assoc (a b c : Expr) :
     EvalEq (.andThen (.andThen a b) c) (.andThen a (.andThen b c)) :=
-  fun env m => eval_andThen_assoc env m a b c
+  fun env m => Sealean.C.SourceSemantics.eval_andThen_assoc env m a b c
 
 /-- Merge two `||` trees, right-nesting the first one's leaves in front of the
 second. -/

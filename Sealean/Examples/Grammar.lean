@@ -12,6 +12,7 @@ code, so the table's `Nat`-facing form is bridged to the state type by
 
 import Sealean.Contracts.Contract
 import Sealean.Semantics.Extern
+import Sealean.Proofs.Facts
 import Sealean.Proofs.While
 import Sealean.Examples.Emit
 
@@ -3248,12 +3249,6 @@ theorem grammar_faultless (bt : Block) (ot : Offset) (bs : Block) (os : Offset)
     obtain ⟨c, hc⟩ := hloop
     rw [hc]; simp
   exact absurd herr hok
-
-/-- A finite-run relation composes. -/
-theorem Steps_trans {s t u : State} (h : Steps s t) (h' : Steps t u) : Steps s u := by
-  induction h with
-  | refl => exact h'
-  | step hs _ ih => exact Steps.step hs (ih h')
 
 /-- The loop continuation's exit step from an outcome-level `HaltFrom`. -/
 theorem haltFrom_step_inv {s : State} {o : Outcome} (h : HaltFrom (.step s) o) :

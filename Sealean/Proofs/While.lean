@@ -1,24 +1,20 @@
 /-
 A generic total-correctness rule for `while` over the computable semantics.
 
-`Steps` is the finite-run relation a loop pass needs, `HaltFrom` is the
-outcome-level resumption relation the zero-iteration exit is stated against, and
-`while_rule` turns an invariant, a strictly decreasing natural-number variant,
-and three premises on the condition into a `HaltsTo` at the loop head. One
-concrete loop is then discharged through the rule, and its run extracted to a
-concrete outcome.
+The finite-run relation `Steps` a loop pass needs is declared in
+`Sealean.Proofs.Facts`; `HaltFrom` is the outcome-level resumption relation the
+zero-iteration exit is stated against, and `while_rule` turns an invariant, a
+strictly decreasing natural-number variant, and three premises on the condition
+into a `HaltsTo` at the loop head. One concrete loop is then discharged through
+the rule, and its run extracted to a concrete outcome.
 -/
 
+import Sealean.Proofs.Facts
 import Sealean.Semantics.Run
 
 namespace Sealean.Proofs
 
 open Sealean
-
-/-- The finite-run relation: a sequence of machine steps reaching a state. -/
-inductive Steps : State → State → Prop
-  | refl (s : State) : Steps s s
-  | step {s s' t : State} (h : Step s (.step s')) (ht : Steps s' t) : Steps s t
 
 /-- A run into a halting run extends it. -/
 theorem Steps.sound {s s' : State} {o : Outcome} (h : Steps s s') (ht : HaltsTo s' o) :
@@ -118,13 +114,6 @@ def loopVar (env : Env) (m : Mem) : Nat :=
 /-- The fixture post on the loop's outcome. -/
 def loopPost (n : Nat) (m₀ : Mem) : Outcome → Prop :=
   fun o => o = .ret (.int (n : Int)) m₀
-
-/-- Canonical `u64` words are fixed by modulo `2^64`. -/
-theorem nat_mod_2_64 (a : Nat) (h : a < 2 ^ 64) :
-    (a : Int) % (2 ^ 64 : Int) = (a : Int) := by
-  rw [Int.emod_eq_of_lt]
-  · exact Int.natCast_nonneg a
-  · exact_mod_cast h
 
 /-- `loopEnv` binds `i`. -/
 theorem loopEnv_i (i n : Nat) : loopEnv i n "i" = some (.int (i : Int)) := by

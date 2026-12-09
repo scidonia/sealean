@@ -132,8 +132,11 @@ import Sealean.Core.Ty
 import Sealean.Core.Stmt
 import Sealean.Core.Mem
 import Sealean.Semantics.Eval
+import Sealean.Proofs.Facts
 
 namespace Sealean.C.SourceSemantics
+
+open Sealean.Proofs
 
 c_source_gate (include_str "../../c/json_parser.c") (include_str "../../c/json_parser.h")
 
@@ -156,58 +159,7 @@ theorem elaboration_certificate : ElaborationCertificate :=
 example (h : ElaborationCertificate) : sourceJsonParse = Sealean.Examples.jsonFullFunc :=
   h.json_parse
 
-/-! ## D7: `&&` re-association preserves value and faults -/
-
-/-- D7: C's left-associative `a && b && c` and the model's right-nested form
-have the same value and the same fault. -/
-theorem eval_andThen_assoc (env : Env) (m : Mem) (a b c : Expr) :
-    evalExpr env m (.andThen (.andThen a b) c) =
-      evalExpr env m (.andThen a (.andThen b c)) := by
-  simp only [evalExpr]
-  cases ha : evalExpr env m a with
-  | error f => simp only [] <;> rfl
-  | ok va =>
-      cases ht : Val.truthy va with
-      | error f => simp only [ht] <;> rfl
-      | ok ba =>
-          cases ba
-          · simp only [ht] <;> rfl
-          · cases hb : evalExpr env m b with
-            | error f => simp only [ht] <;> rfl
-            | ok vb =>
-                cases hu : Val.truthy vb with
-                | error f => simp only [ht, hu] <;> rfl
-                | ok bb =>
-                    cases bb
-                    · simp only [ht, hu] <;> rfl
-                    · cases hc : evalExpr env m c with
-                      | error f => simp only [ht, hu] <;> rfl
-                      | ok vc =>
-                          cases hv : Val.truthy vc with
-                          | error f =>
-                              simp only [ht, hu, hv] <;> rfl
-                          | ok bc =>
-                              cases bc <;> simp only [ht, hu, hv] <;> rfl
-
 /-! ## D8: `uint8_t`/`int` comparison promotion -/
-
-/-- `x` as an unsigned byte interpreted at `.u8` is `x` itself. -/
-private theorem interpret_u8_of_range (x : Int) (h0 : 0 ≤ x) (h1 : x < 256) :
-    Ty.interpret .u8 x = x := by
-  simp [Ty.interpret, Ty.isSigned, Ty.bitWidth, Val.normalize, Int.emod_eq_of_lt h0 h1]
-
-/-- For a non-negative `x` below `2^31`, the signed `int` interpretation is
-`x` itself. -/
-private theorem interpret_i32_of_range (x : Int) (h0 : 0 ≤ x) (h1 : x < 2 ^ 31) :
-    Ty.interpret .i32 x = x := by
-  have h2 : (2 : Int) ^ 32 = 4294967296 := by decide
-  have h2' : (2 : Int) ^ (32 - 1) = 2147483648 := by decide
-  have hmod : x % (2 : Int) ^ 32 = x := Int.emod_eq_of_lt h0 (by omega)
-  show (let r := x % (2 : Int) ^ 32;
-        if r < (2 : Int) ^ (32 - 1) then r else r - (2 : Int) ^ 32) = x
-  dsimp only
-  rw [hmod, h2', h2]
-  exact ite_eq_left (by omega)
 
 /-- A promoted `uint8_t` and the same value as `int` interpret identically on
 the admitted range, so every comparison agrees. -/
