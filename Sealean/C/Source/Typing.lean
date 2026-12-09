@@ -69,8 +69,9 @@ inductive UStmt where
   /-- A declaration with no initializer; the local binds an undefined value. -/
   | declUninit (x : VarName) (t : STy)
   | assign (lv : ULValue) (rhs : UExpr)
-  /-- `lv op= rhs`. Only `+=` is admitted, and the lowering preserves the single
-  evaluation of the lvalue the source form has. -/
+  /-- `lv op= rhs`. Only `+=` is admitted. The lowering repeats the lvalue
+  expression, which is pure in the admitted subset, so no observable effect is
+  duplicated. -/
   | assignOp (op : SArithOp) (lv : ULValue) (rhs : UExpr)
   | ite (c : UExpr) (t e : UStmt)
   | loop (c : UExpr) (body : UStmt)

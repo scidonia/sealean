@@ -248,7 +248,8 @@ surface (`UStmt`) adds three forms that lower to it, so neither the core
 statement form nor `SStmt` gains a constructor:
 
 - `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
-  and a read that needs a concrete value faults `undefinedValue` at that read.
+  and an operation that consumes the value faults `undefinedValue` when it
+  needs a concrete value.
 - `do body while (c)` lowers to `SStmt.doWhile body c = seq body (loop c body)`;
   the body runs once before the first test and no effect is dropped. A
   declaration inside the body is refused at annotation, as for `while`.
@@ -527,10 +528,11 @@ semantics it borrows is the same one a compiler would target.
   unit is the first such translation unit: `Sealean/Sqlite/Wal/Program.lean`
   reads the pinned `c/sqlite/wal_pin.c` at elaboration time, strips comments,
   tokenizes, locates the unique `static void walChecksumBytes` definition,
-  expands the pinned `BYTESWAP32` macro by token substitution of its pure
-  argument, lowers the `do`/`while` loop, `+=`, the hoisted `*aData++`
-  temporary and the uninitialised `tmp` declaration, and annotates the body
-  with `inferProgram` to emit `walChecksumProg`. The kernel checks that emitted
+  applies the pinned `BYTESWAP32` definition through the reader's fixed
+  four-mask expansion with the pure argument substituted, lowers the
+  `do`/`while` loop, `+=`, the hoisted `*aData++` temporary and the
+  uninitialised `tmp` declaration, and annotates the body with `inferProgram`
+  to emit `walChecksumProg`. The kernel checks that emitted
   term: `walChecksum_typed_check` typechecks it, `walChecksum_census` names the
   swapped loop, the 64-byte unrolled loop, the ordinary pair, the pointer test
   and both output stores in it, and `walChecksum_mutation_sensitive` requires a
