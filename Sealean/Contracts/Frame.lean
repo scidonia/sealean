@@ -122,7 +122,7 @@ theorem update_blocks_extend {m m' : Mem} {b : Block} {blk : Alloc}
       rw [if_pos rfl, hblk]
       dsimp only
       rw [Alloc.writeRange_size, Alloc.writeRange_out blk (o + len) vals hout]
-    exact hsame.trans (h.2 j hj)
+    exact hsame.trans (h.2 j (by intro hmem; exact hj ⟨hmem.1, by omega⟩))
 
 /-- A successful store inside the written region keeps the agreement. -/
 theorem mem_store {m m' m'' : Mem} {c : Chunk} {b : Block} {o o' : Offset}
@@ -268,7 +268,7 @@ end Sealean.Mem
 namespace Sealean.C.Source
 
 /-- A resumption that continues reports the heap it started from. -/
-private theorem sResume_step_mem_private (env : Env) (m : Mem) (p : Program) (rt : STy) :
+private theorem sResume_step_mem_private {env : Env} {m : Mem} {p : Program} {rt : STy} :
     ∀ (k : SCont) {o : SOutcome}, SResume env m p rt k o →
       ∀ {s' : SState}, o = .step s' → s'.mem = m := by
   intro k
@@ -293,7 +293,7 @@ private theorem sResume_step_mem_private (env : Env) (m : Mem) (p : Program) (rt
       | frame => cases he
 
 /-- A resumption never returns a value: it continues or faults. -/
-private theorem no_ret_resume (env : Env) (m : Mem) (p : Program) (rt : STy) :
+private theorem no_ret_resume {env : Env} {m : Mem} {p : Program} {rt : STy} :
     ∀ (k : SCont) {o : SOutcome}, SResume env m p rt k o →
       ∀ (v : Val) (m' : Mem), o ≠ .ret v m' := by
   intro k
@@ -318,7 +318,7 @@ private theorem no_ret_resume (env : Env) (m : Mem) (p : Program) (rt : STy) :
       | frame => cases he
 
 /-- A return resumption that ends reports the heap it started from. -/
-private theorem sResumeRet_ret_mem_private (env : Env) (m : Mem) (p : Program) (rt : STy) :
+private theorem sResumeRet_ret_mem_private {env : Env} {m : Mem} {p : Program} {rt : STy} :
     ∀ (k : SCont) (v : Val) {o : SOutcome}, SResumeRet env m p rt k v o →
       ∀ {v' : Val} {m' : Mem}, o = .ret v' m' → m' = m := by
   intro k
@@ -343,8 +343,8 @@ private theorem sResumeRet_ret_mem_private (env : Env) (m : Mem) (p : Program) (
       | frameNone hk => exact absurd he (no_ret_resume hk v' m')
 
 /-- A return resumption that continues reports the heap it started from. -/
-private theorem sResumeRet_step_mem_private (env : Env) (m : Mem) (p : Program)
-    (rt : STy) :
+private theorem sResumeRet_step_mem_private {env : Env} {m : Mem} {p : Program}
+    {rt : STy} :
     ∀ (k : SCont) (v : Val) {o : SOutcome}, SResumeRet env m p rt k v o →
       ∀ {s' : SState}, o = .step s' → s'.mem = m := by
   intro k
@@ -364,8 +364,8 @@ private theorem sResumeRet_step_mem_private (env : Env) (m : Mem) (p : Program)
   | frame env' dest rt' k ih =>
       intro v o h s' he
       cases h with
-      | frameSome _ hk => exact sResume_step_mem_private env' m p rt' k hk he
+      | frameSome _ hk => exact sResume_step_mem_private hk he
       | frameCastFault _ => cases he
-      | frameNone hk => exact sResume_step_mem_private env' m p rt' k hk he
+      | frameNone hk => exact sResume_step_mem_private hk he
 
 end Sealean.C.Source
