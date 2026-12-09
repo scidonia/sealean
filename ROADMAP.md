@@ -25,6 +25,15 @@ The per-item `commit` fields in the block below are planned squash subjects.
 This run delivered each item's own reviewed commits on a branch, so the history
 carries those subjects rather than the planned ones.
 
+After the closure, the proof surface is factored. A1 records the repeated proof
+idioms and centralises the exact duplicate facts; A2 extracts the memory-frame
+and writability/in-bounds invariance layer; A3 adds statement-level triples and
+a measure-indexed loop rule and adopts them in the worked contracts. The
+assessment counts — 114 duplicate declaration-signature groups (235
+declarations), 177 `Frame` occurrences, 214 `inBounds` occurrences, 244
+`HaltsTo.step` chaining sites, and `star` used only inside its own module — are
+recorded in `docs/proof-reuse-assessment.md` by A1.
+
 | Item | Outcome |
 | --- | --- |
 | S6 | Remove the unused `JSON_MAX_TOKENS` macro, re-pin the source gate, and keep the C ABI/regressions green. |
@@ -37,6 +46,9 @@ carries those subjects rather than the planned ones.
 | V1 | Re-elaborate the independent reader in the source gate so a cached `Program.olean` cannot stand in for the pinned bytes. |
 | V2 | Add a tracked native ABI harness for the ten smoke cases at the closure header, with a failing mutation control. |
 | V3 | Reconcile the record and the 9 December north-star review with the closure revision and the new verification coverage. |
+| A1 | Record the repeated proof idioms and centralise the duplicated numeric, interpretation, load, run-composition and resume facts. |
+| A2 | Extract a memory-frame and writability/in-bounds invariance layer and replace the per-predicate and per-helper instances. |
+| A3 | Add statement-level total-correctness triples and a measure-indexed loop rule, and adopt them in the worked contracts. |
 
 ```json
 {
@@ -378,6 +390,85 @@ carries those subjects rather than the planned ones.
         "final gate including the ABI harness"
       ],
       "commit": "docs: record the gate coverage and native ABI harness"
+    },
+    {
+      "id": "A1",
+      "title": "Proof-reuse assessment and shared facts",
+      "outcome": "A tracked assessment records the repeated proof idioms with counts and anchors, and the duplicated numeric, interpretation, load, run-composition and resume facts live once in Sealean/Proofs/Facts.lean with their call sites migrated.",
+      "dependsOn": [],
+      "ownedPaths": [
+        "Sealean/Proofs/Facts.lean",
+        "docs/proof-reuse-assessment.md",
+        "Sealean/Proofs/While.lean",
+        "Sealean/Examples/Skip.lean",
+        "Sealean/Examples/Number.lean",
+        "Sealean/Examples/String.lean",
+        "Sealean/Examples/Literal.lean",
+        "Sealean/Examples/Grammar.lean",
+        "Sealean/Examples/ParserScalars.lean",
+        "Sealean/C/Lex.lean",
+        "Sealean/C/String.lean",
+        "Sealean/C/SourceSemantics.lean"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "assessment page with the duplicate groups, frame/inBounds counts and anchors",
+        "Facts module with the shared declarations",
+        "migrated call sites and no local copy left in the owned files",
+        "remote build, axiom gate and source gate"
+      ],
+      "commit": "proofs: share the repeated facts and record the reuse assessment"
+    },
+    {
+      "id": "A2",
+      "title": "Frame and invariance layer",
+      "outcome": "Sealean/Contracts/Frame.lean states memory agreement outside a region and proves preservation for store, step, run and halt, plus writability and in-bounds invariance; the jsonFrame_* and per-helper invariance lemmas that are instances are replaced, and the remaining duplicated facts in the large JSON modules are migrated.",
+      "dependsOn": [
+        "A1"
+      ],
+      "ownedPaths": [
+        "Sealean/Contracts/Frame.lean",
+        "Sealean/C/Source/Compose.lean",
+        "Sealean/C/Source/HelperRuns.lean",
+        "Sealean/Examples/ParserFull.lean",
+        "Sealean/Examples/ParserSlice.lean",
+        "Sealean/Examples/ParserScalars.lean",
+        "Sealean/Json/CBoundary.lean",
+        "Sealean/Examples/Grammar.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "build-first",
+      "evidence": [
+        "generic frame relation and preservation lemmas",
+        "replaced per-predicate and per-helper instances",
+        "no public contract statement changed",
+        "remote build, axiom gate and source gate"
+      ],
+      "commit": "proofs: extract the frame and invariance layer"
+    },
+    {
+      "id": "A3",
+      "title": "Statement triples and loop rule",
+      "outcome": "A statement-level total-correctness triple over HaltsTo with skip, sequence, assignment/store and frame rules absorbs the manual step chains, a measure-indexed loop rule generalises the existing while rule, and the worked contracts adopt both.",
+      "dependsOn": [
+        "A2"
+      ],
+      "ownedPaths": [
+        "Sealean/Proofs/Hoare.lean",
+        "Sealean/Proofs/While.lean",
+        "Sealean/Examples/StoreByte.lean",
+        "docs/c-semantics.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "build-first",
+      "evidence": [
+        "triple definition and statement rules including the frame rule",
+        "StoreByte re-proved through the triple",
+        "loop rule adopted by one existing loop proof",
+        "remote build, axiom gate and source gate"
+      ],
+      "commit": "proofs: add statement triples and a loop rule"
     }
   ]
 }
