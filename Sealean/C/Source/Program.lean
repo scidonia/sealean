@@ -752,16 +752,24 @@ def emitProgram (src hdr : String) : Except String Program := do
 /-- Structural equality of two source expressions. -/
 private def SExpr.eqb : SExpr → SExpr → Bool
   | .num n t, .num m u => (n == m) && (t == u)
+  | .hexNum n t, .hexNum m u => (n == m) && (t == u)
   | .var x t, .var y u => (x == y) && (t == u)
   | .index a i t, .index a' i' t' => SExpr.eqb a a' && SExpr.eqb i i' && (t == t')
   | .un o a t, .un o' a' t' => (o == o') && SExpr.eqb a a' && (t == t')
   | .arith o a b t, .arith o' a' b' t' =>
       (o == o') && SExpr.eqb a a' && SExpr.eqb b b' && (t == t')
   | .cmp o a b, .cmp o' a' b' => (o == o') && SExpr.eqb a a' && SExpr.eqb b b'
+  | .ptrCmp o a b, .ptrCmp o' a' b' => (o == o') && SExpr.eqb a a' && SExpr.eqb b b'
   | .land a b, .land a' b' => SExpr.eqb a a' && SExpr.eqb b b'
   | .lor a b, .lor a' b' => SExpr.eqb a a' && SExpr.eqb b b'
   | .cond c a b t, .cond c' a' b' t' =>
       SExpr.eqb c c' && SExpr.eqb a a' && SExpr.eqb b b' && (t == t')
+  | .shift o a b t, .shift o' a' b' t' =>
+      (o == o') && SExpr.eqb a a' && SExpr.eqb b b' && (t == t')
+  | .cast a t, .cast a' t' => SExpr.eqb a a' && (t == t')
+  | .addrOfIndex a i t, .addrOfIndex a' i' t' =>
+      SExpr.eqb a a' && SExpr.eqb i i' && (t == t')
+  | .undef t, .undef t' => (t == t')
   | _, _ => false
 
 /-- Structural equality of two source lvalues. -/
@@ -817,6 +825,7 @@ private def emitList (elem : Lean.Expr) : List Lean.Expr → Lean.Expr
 private def emitSTy : STy → Lean.Expr
   | .void => mkConst ``STy.void
   | .u8 => mkConst ``STy.u8
+  | .u32 => mkConst ``STy.u32
   | .u64 => mkConst ``STy.u64
   | .int => mkConst ``STy.int
   | .long => mkConst ``STy.long
@@ -832,6 +841,13 @@ private def emitArithOp : SArithOp → Lean.Expr
   | .mul => mkConst ``SArithOp.mul
   | .div => mkConst ``SArithOp.div
   | .mod => mkConst ``SArithOp.mod
+  | .band => mkConst ``SArithOp.band
+  | .bor => mkConst ``SArithOp.bor
+  | .bxor => mkConst ``SArithOp.bxor
+
+private def emitShiftOp : SShiftOp → Lean.Expr
+  | .shl => mkConst ``SShiftOp.shl
+  | .shr => mkConst ``SShiftOp.shr
 
 private def emitCmpOp : SCmpOp → Lean.Expr
   | .eq => mkConst ``SCmpOp.eq
@@ -855,6 +871,7 @@ mutual
 
 private def emitExpr : SExpr → Lean.Expr
   | .num n t => mkApp2 (mkConst ``SExpr.num) (mkNatLit n) (emitSTy t)
+  | .hexNum n t => mkApp2 (mkConst ``SExpr.hexNum) (mkNatLit n) (emitSTy t)
   | .var x t => mkApp2 (mkConst ``SExpr.var) (mkStrLit x) (emitSTy t)
   | .index a i t => mkApp3 (mkConst ``SExpr.index) (emitExpr a) (emitExpr i) (emitSTy t)
   | .un op a t => mkApp3 (mkConst ``SExpr.un) (emitUnOp op) (emitExpr a) (emitSTy t)
@@ -863,11 +880,20 @@ private def emitExpr : SExpr → Lean.Expr
         (emitSTy t)
   | .cmp op a b => mkApp3 (mkConst ``SExpr.cmp) (emitCmpOp op) (emitExpr a)
       (emitExpr b)
+  | .ptrCmp op a b => mkApp3 (mkConst ``SExpr.ptrCmp) (emitCmpOp op) (emitExpr a)
+      (emitExpr b)
   | .land a b => mkApp2 (mkConst ``SExpr.land) (emitExpr a) (emitExpr b)
   | .lor a b => mkApp2 (mkConst ``SExpr.lor) (emitExpr a) (emitExpr b)
   | .cond c a b t =>
       mkApp4 (mkConst ``SExpr.cond) (emitExpr c) (emitExpr a) (emitExpr b)
         (emitSTy t)
+  | .shift op a b t =>
+      mkApp4 (mkConst ``SExpr.shift) (emitShiftOp op) (emitExpr a) (emitExpr b)
+        (emitSTy t)
+  | .cast a t => mkApp2 (mkConst ``SExpr.cast) (emitExpr a) (emitSTy t)
+  | .addrOfIndex a i t =>
+      mkApp3 (mkConst ``SExpr.addrOfIndex) (emitExpr a) (emitExpr i) (emitSTy t)
+  | .undef t => mkApp (mkConst ``SExpr.undef) (emitSTy t)
 
 private def emitLValue : SLValue → Lean.Expr
   | .var x t => mkApp2 (mkConst ``SLValue.var) (mkStrLit x) (emitSTy t)
@@ -903,7 +929,10 @@ private def emitFunc : SFunc → Lean.Expr
   | f => mkApp4 (mkConst ``SFunc.mk) (mkStrLit f.name) (emitSTy f.ret)
       (emitParams f.params) (emitStmt f.body)
 
-private def emitProgramExpr (p : Program) : Lean.Expr :=
+/-- Emit a `Program` term with the same shape `shippedProgram` has. A module
+that reads another pinned translation unit uses it to add its own reducible
+definition, so the kernel checks the emitted term rather than the reader. -/
+def emitProgramExpr (p : Program) : Lean.Expr :=
   mkApp (mkConst ``Program.mk) (emitList (mkConst ``SFunc) (p.funcs.map emitFunc))
 
 /-- Emit `shippedProgram` as a reducible definition read from the given bytes,
@@ -1013,14 +1042,20 @@ def hasCondIndexStore (arr : String) (k : Nat) : SStmt → Bool
 /-- The expression mentions the literal `n`. -/
 def exprHasNum (n : Nat) : SExpr → Bool
   | .num m _ => m == n
+  | .hexNum m _ => m == n
   | .var _ _ => false
   | .index a i _ => exprHasNum n a || exprHasNum n i
   | .un _ a _ => exprHasNum n a
   | .arith _ a b _ => exprHasNum n a || exprHasNum n b
   | .cmp _ a b => exprHasNum n a || exprHasNum n b
+  | .ptrCmp _ a b => exprHasNum n a || exprHasNum n b
   | .land a b => exprHasNum n a || exprHasNum n b
   | .lor a b => exprHasNum n a || exprHasNum n b
   | .cond c a b _ => exprHasNum n c || exprHasNum n a || exprHasNum n b
+  | .shift _ a b _ => exprHasNum n a || exprHasNum n b
+  | .cast a _ => exprHasNum n a
+  | .addrOfIndex a i _ => exprHasNum n a || exprHasNum n i
+  | .undef _ => false
 
 /-- `s` contains an assignment into `arr` whose right-hand side mentions the
 literal `n`: the lexer's packed record word. -/
@@ -1073,7 +1108,9 @@ def hasGrammarEntry : SStmt → Bool
 def exprHasCmpNum (n : Nat) : SExpr → Bool
   | .cmp _ a b => exprHasNum n a || exprHasNum n b ||
       exprHasCmpNum n a || exprHasCmpNum n b
+  | .ptrCmp _ a b => exprHasCmpNum n a || exprHasCmpNum n b
   | .num m _ => m == n
+  | .hexNum m _ => m == n
   | .var _ _ => false
   | .index a i _ => exprHasCmpNum n a || exprHasCmpNum n i
   | .un _ a _ => exprHasCmpNum n a
@@ -1081,6 +1118,10 @@ def exprHasCmpNum (n : Nat) : SExpr → Bool
   | .land a b => exprHasCmpNum n a || exprHasCmpNum n b
   | .lor a b => exprHasCmpNum n a || exprHasCmpNum n b
   | .cond c a b _ => exprHasCmpNum n c || exprHasCmpNum n a || exprHasCmpNum n b
+  | .shift _ a b _ => exprHasCmpNum n a || exprHasCmpNum n b
+  | .cast a _ => exprHasCmpNum n a
+  | .addrOfIndex a i _ => exprHasCmpNum n a || exprHasCmpNum n i
+  | .undef _ => false
 
 /-- `s` contains a conditional whose test mentions `n`. -/
 def hasNumTest (n : Nat) : SStmt → Bool

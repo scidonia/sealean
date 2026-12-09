@@ -105,6 +105,17 @@ undefined programs. A contract-oriented model can be stricter: the fault is
 where the obligation is, and a contract that needs a signed operation promises
 its range.
 
+The source layer (`Sealean/C/Source/Syntax.lean`) narrows this vocabulary to
+the C types a checked translation unit uses. Its `STy` has `void`, `u8`, `u32`,
+`u64`, `int`, `long` and one pointer level; `u32` targets `Ty.u32` with rank 32,
+unsigned and integral, so it promotes to itself and converts to `long` or `u64`
+in the usual arithmetic conversions. A decimal literal is typed by value as
+`int`, then `long` (`STy.numTy`); an unsuffixed hexadecimal literal follows C11
+6.4.4.1 and takes the first of `int`, `unsigned int` (`u32`), `long`,
+`unsigned long` (`u64`) that represents it (`STy.hexNumTy`). This is why
+`0xFF000000` is `u32`, so a hexadecimal literal does not widen the checksum's
+`&` and `<<` to 64 bits.
+
 ## 4. Memory
 
 Memory (`Core/Mem.lean`) is CompCert's block model without physical addresses.
@@ -177,6 +188,39 @@ right, as in Clight. `evalExpr env m e` returns `Except Fault Val`:
 - `&&` and `||` short-circuit and yield `0`/`1`;
 - `sizeof` and `alignof` yield the layout facts of the type.
 
+The source layer's `SExpr` is the annotated form its checker and evaluator
+consume (`Sealean/C/Source/Typing.lean`, `Exec.lean`). On top of the core
+expression forms it has:
+
+- `cast e t`, an explicit cast. Only integral-to-integral and
+  object-pointer-to-object-pointer conversions are admitted (`Castable`);
+  integer/pointer punning is rejected at typing and faults `invalidCast` at the
+  value layer. `castVal` passes `Val.undef` through unchanged, so a conversion
+  of an uninitialised value stays undefined rather than faulting at the
+  conversion.
+- `addrOfIndex a i t`, the address `&a[i]` at the pointer type `t = .ptr τ`. It
+  evaluates the pointer and the index and forms the scaled address
+  `a + i * sizeof τ` without a load.
+- `arith op a b t` includes `&`, `|` and `^` (`SArithOp.band`, `.bor`, `.bxor`),
+  which use the usual arithmetic conversions exactly as `+` does.
+- `shift op a b t` (`<<`, `>>`; `SShiftOp`) is a distinct node, not an
+  `SArithOp`: its result is the promoted left operand, and evaluation converts
+  the left operand to the result type and the right operand only to its own
+  promotion.
+- `ptrCmp op a b`, a relational comparison (`<`, `<=`, `>`, `>=`) of two
+  identical pointer types. Its typing rule requires a relational operator
+  (`SCmpOp.isRelational`); evaluation requires both values to be pointers in one
+  block and compares their offsets, and a different block faults
+  `undefinedValue`. Equality and inequality of pointers stay in `cmp` and use
+  `Val.compare`.
+- `undef t`, an undefined value at type `t`; an uninitialised declaration binds
+  it.
+
+The `cmp` node itself is unchanged: it converts both operands to the common
+operand type and applies `Val.compare`. Pointer ordering is therefore a
+separate node rather than a change to the comparison rule, and the established
+comparison facts continue to hold verbatim.
+
 ```mermaid
 flowchart TD
   E[Expr] -->|evalExpr| V[Val]
@@ -198,6 +242,27 @@ must be caller-provided heap objects behind a pointer; `&x` on a local faults.
 This keeps a first-order model where a store through a pointer cannot silently
 overwrite a loop counter, and it makes the frame a heap frame. It is a real
 restriction on the admitted C, recorded in section 8.
+
+The source layer's `SStmt` is the typed statement form. The untyped statement
+surface (`UStmt`) adds three forms that lower to it, so neither the core
+statement form nor `SStmt` gains a constructor:
+
+- `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
+  and an operation that consumes the value faults `undefinedValue` when it
+  needs a concrete value.
+- `do body while (c)` lowers to `SStmt.doWhile body c = seq body (loop c body)`;
+  the body runs once before the first test and no effect is dropped. A
+  declaration inside the body is refused at annotation, as for `while`.
+- `lv += rhs` on an integral lvalue lowers to
+  `assign lv (arith add lv.toExpr rhs t)` at the usual arithmetic conversion `t`
+  of the lvalue's type and the right-hand side's type, so the result converts
+  back to the lvalue's type on assignment. On a pointer variable `p` with a
+  decimal literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`). Every
+  other compound operator is refused.
+- `*p++` is not a typed expression: `UExpr.postIncDeref p` is refused by
+  `inferExpr`. The reader lowers `lv += *p++ + rest` to a load of `p[0]`, the
+  pointer store `p = &p[1]`, and the `+=` at `lv`, in that order, so the load's
+  address, the cursor increment and the updated accumulator are all preserved.
 
 A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
 (the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
@@ -425,10 +490,11 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | `eq`/`ne` only; ordering faults |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one block by offset and faults across blocks |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
+| Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
 | Structs, arrays | fields and array types | `array` size; `struct` size/alignment; field lvalues carry a front-end offset, element addresses are scaled by the element size |
@@ -454,6 +520,34 @@ semantics it borrows is the same one a compiler would target.
   has the kernel check that each emitted definition equals its proved model.
   The front end is trusted — the kernel checks the term equality, not that
   elaboration preserves C meaning — and it covers that translation unit only.
+  Source-layer forms beyond the JSON unit's (`u32` and hexadecimal literals,
+  casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
+  declarations, `do`/`while`, `+=` and the reader's `*p++` lowering) extend the
+  checked subset; a translation unit that uses them is read by its own trusted
+  reader, and the kernel still checks only the emitted term. The WAL checksum
+  unit is the first such translation unit: `Sealean/Sqlite/Wal/Program.lean`
+  reads the pinned `c/sqlite/wal_pin.c` at elaboration time, strips comments,
+  tokenizes, locates the unique `static void walChecksumBytes` definition,
+  applies the pinned `BYTESWAP32` definition through the reader's fixed
+  four-mask expansion with the pure argument substituted, lowers the
+  `do`/`while` loop, `+=`, the hoisted `*aData++` temporary and the
+  uninitialised `tmp` declaration, and annotates the body with `inferProgram`
+  to emit `walChecksumProg`. The kernel checks that emitted
+  term: `walChecksum_typed_check` typechecks it, `walChecksum_census` names the
+  swapped loop, the 64-byte unrolled loop, the ordinary pair, the pointer test,
+  the seed branch and both output stores in it, and
+  `walChecksum_mutation_sensitive` requires a one-line data-dependent mutation
+  of the pinned bytes to produce a structurally different program, and pins
+  the seed operand each body names (`s2` in the pinned body, `s1` in the
+  mutant). The reader refuses an unrecognised construct, a second definition,
+  an unrecognised macro use, or a post-increment outside the admitted
+  lowering, and the elaboration refuses a no-op mutation or an unchanged term.
+  `tools/check_parser_source.sh` covers the JSON front end only, so the WAL
+  source binding is the focused re-elaboration of
+  `Sealean/Sqlite/Wal/Program.lean`; that reader is trusted, and the pinned
+  bytes are read when that module is elaborated — a plain `lake build` does not
+  track the included file, so elaborating the module again is what re-checks
+  the emitted term.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
 - Nothing here claims that a C compiler compiles the modelled function to the
@@ -495,8 +589,10 @@ semantics it borrows is the same one a compiler would target.
    elaborated: the five required definitions `json_parse`, `json_lex`,
    `json_machine`, `grammar_step` and `scan_number` have their kernel-checked
    term equalities, the remaining helper bodies have their own source-body
-   theorems, and section 9 states the boundary. The general front end and
-   contract attachment remain open.
+   theorems, and section 9 states the boundary. The WAL checksum unit has a
+   module-specific reader that emits its body and a mutation control; a reader
+   for that unit that carries source spans and attaches adjacent contracts is
+   not yet built. The general front end and contract attachment remain open.
 6. Extend the frame rule to access confinement. The preservation half is
    delivered (`store_frame`, section 7); what remains is a postcondition that
    states exactly which footprint was written and a trace or effect projection

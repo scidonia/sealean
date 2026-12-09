@@ -36,6 +36,8 @@ namespace Sealean.C.Source
 algorithm annotates each node. -/
 inductive UExpr where
   | num (n : Nat)
+  /-- An unsuffixed hexadecimal literal, typed by `STy.hexNumTy`. -/
+  | hexNum (n : Nat)
   | var (x : VarName)
   | index (a i : UExpr)
   | un (op : SUnOp) (a : UExpr)
@@ -44,6 +46,13 @@ inductive UExpr where
   | land (a b : UExpr)
   | lor (a b : UExpr)
   | cond (c a b : UExpr)
+  | shift (op : SShiftOp) (a b : UExpr)
+  | cast (a : UExpr) (t : STy)
+  | addrOfIndex (a i : UExpr)
+  /-- `*p++` as a value, naming the incremented pointer. The source subset has
+  no side-effecting expression, so the reader must lower it before typing;
+  `inferExpr` refuses it. -/
+  | postIncDeref (x : VarName)
 deriving Repr, DecidableEq
 
 /-- An untyped assignment target. -/
@@ -57,9 +66,17 @@ inductive UStmt where
   | skip
   | seq (a b : UStmt)
   | decl (x : VarName) (t : STy) (init : UExpr)
+  /-- A declaration with no initializer; the local binds an undefined value. -/
+  | declUninit (x : VarName) (t : STy)
   | assign (lv : ULValue) (rhs : UExpr)
+  /-- `lv op= rhs`. Only `+=` is admitted. The lowering repeats the lvalue
+  expression, which is pure in the admitted subset, so no observable effect is
+  duplicated. -/
+  | assignOp (op : SArithOp) (lv : ULValue) (rhs : UExpr)
   | ite (c : UExpr) (t e : UStmt)
   | loop (c : UExpr) (body : UStmt)
+  /-- `do body while (c)`. -/
+  | doWhile (body : UStmt) (c : UExpr)
   | ret (e : Option UExpr)
   | call (f : String) (args : List UExpr) (dest : Option VarName)
 deriving Repr
@@ -115,6 +132,33 @@ theorem assignable_sound {src dst : STy} (h : assignable src dst = true) :
   · rw [Bool.and_eq_true] at h
     exact Assignable.integral h.1 h.2
 
+/-- C's explicit cast, as a relation: any integral type converts to any
+integral type, and any object pointer converts to any object pointer. The
+conversion of an integer to a pointer or a pointer to an integer is
+implementation-defined and not admitted. -/
+inductive Castable : STy → STy → Prop where
+  /-- An integral type converts to an integral type. -/
+  | integral {s d : STy} (hs : s.isIntegral = true) (hd : d.isIntegral = true) :
+      Castable s d
+  /-- An object pointer converts to an object pointer. -/
+  | ptr {s d : STy} (hs : s.isPointer = true) (hd : d.isPointer = true) :
+      Castable s d
+
+/-- The decision procedure for `Castable`. -/
+def castable (src dst : STy) : Bool :=
+  (src.isIntegral && dst.isIntegral) || (src.isPointer && dst.isPointer)
+
+/-- The decision procedure accepts only castable pairs. -/
+theorem castable_sound {src dst : STy} (h : castable src dst = true) :
+    Castable src dst := by
+  unfold castable at h
+  rw [Bool.or_eq_true] at h
+  rcases h with h | h
+  · rw [Bool.and_eq_true] at h
+    exact Castable.integral h.1 h.2
+  · rw [Bool.and_eq_true] at h
+    exact Castable.ptr h.1 h.2
+
 /-- The integer promotion as a relation: a type below `int`'s rank becomes
 `int`, every other type is its own promotion. -/
 inductive Promote : STy → STy → Prop where
@@ -145,6 +189,9 @@ reads its subterms' annotations and concludes the node's own annotation. -/
 inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
   /-- A decimal literal has the first of `int`, `long` that represents it. -/
   | num {n : Nat} {t : STy} (h : STy.numTy n = some t) : ExprTyping Γ (.num n t) t
+  /-- An unsuffixed hexadecimal literal has C's constant type by value. -/
+  | hexNum {n : Nat} {t : STy} (h : STy.hexNumTy n = some t) :
+      ExprTyping Γ (.hexNum n t) t
   /-- A visible local has its declared type. -/
   | var {x : VarName} {t : STy} (h : lookupLocal Γ x = some t) :
       ExprTyping Γ (.var x t) t
@@ -166,6 +213,11 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
   | cmp {op : SCmpOp} {a b : SExpr} {tc : STy} (ha : ExprTyping Γ a a.ty)
       (hb : ExprTyping Γ b b.ty) (hc : STy.usualConversion a.ty b.ty = some tc) :
       ExprTyping Γ (.cmp op a b) .int
+  /-- A relational comparison of two identical pointer types is an `int`. -/
+  | ptrCmp {op : SCmpOp} {a b : SExpr} (ha : ExprTyping Γ a a.ty)
+      (hb : ExprTyping Γ b b.ty) (heq : a.ty = b.ty) (hp : a.ty.isPointer = true)
+      (hr : op.isRelational = true) :
+      ExprTyping Γ (.ptrCmp op a b) .int
   /-- Logical and: scalar operands, an `int` result. -/
   | land {a b : SExpr} (ha : ExprTyping Γ a a.ty) (hb : ExprTyping Γ b b.ty)
       (hsa : a.ty.isScalar = true) (hsb : b.ty.isScalar = true) :
@@ -180,6 +232,20 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
       (hsc : c.ty.isScalar = true) (ha : ExprTyping Γ a a.ty)
       (hb : ExprTyping Γ b b.ty) (ht : STy.usualConversion a.ty b.ty = some t) :
       ExprTyping Γ (.cond c a b t) t
+  /-- A shift: both operands integral, the result the promoted left operand. -/
+  | shift {op : SShiftOp} {a b : SExpr} {t : STy} (ha : ExprTyping Γ a a.ty)
+      (hb : ExprTyping Γ b b.ty) (hia : a.ty.isIntegral = true)
+      (hib : b.ty.isIntegral = true) (ht : Promote a.ty t) :
+      ExprTyping Γ (.shift op a b t) t
+  /-- An explicit cast between integral types or between object pointers. -/
+  | cast {a : SExpr} {t : STy} (ha : ExprTyping Γ a a.ty) (hc : Castable a.ty t) :
+      ExprTyping Γ (.cast a t) t
+  /-- Address-of an indexed lvalue: a pointer to the element type. -/
+  | addrOfIndex {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
+      (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
+      ExprTyping Γ (.addrOfIndex a i (.ptr τ)) (.ptr τ)
+  /-- An undefined value has the type it is annotated with. -/
+  | undef {t : STy} : ExprTyping Γ (.undef t) t
 
 /-- Lvalue typing: the target names an object of type `t`. -/
 inductive LValueTyping (Γ : EnvT) : SLValue → STy → Prop where
@@ -259,6 +325,7 @@ inductive ProgramTyping (p : Program) : Prop where
 satisfy the judgment. -/
 def checkExpr (Γ : EnvT) : SExpr → Bool
   | .num n t => decide (STy.numTy n = some t)
+  | .hexNum n t => decide (STy.hexNumTy n = some t)
   | .var x t => decide (lookupLocal Γ x = some t)
   | .index a i t =>
       checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = .ptr t) && i.ty.isIntegral))
@@ -270,6 +337,9 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
       checkExpr Γ a && (checkExpr Γ b && decide (STy.usualArith a.ty b.ty = some t))
   | .cmp _ a b =>
       checkExpr Γ a && (checkExpr Γ b && (STy.usualConversion a.ty b.ty).isSome)
+  | .ptrCmp op a b =>
+      checkExpr Γ a && (checkExpr Γ b &&
+        (decide (a.ty = b.ty) && (a.ty.isPointer && op.isRelational)))
   | .land a b =>
       checkExpr Γ a && (checkExpr Γ b && (a.ty.isScalar && b.ty.isScalar))
   | .lor a b =>
@@ -277,6 +347,13 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
   | .cond c a b t =>
       checkExpr Γ c && (c.ty.isScalar &&
         (checkExpr Γ a && (checkExpr Γ b && decide (STy.usualConversion a.ty b.ty = some t))))
+  | .shift _ a b t =>
+      checkExpr Γ a && (checkExpr Γ b && (a.ty.isIntegral &&
+        (b.ty.isIntegral && promotionB a.ty t)))
+  | .cast a t => checkExpr Γ a && castable a.ty t
+  | .addrOfIndex a i t =>
+      checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = t) && (t.isPointer && i.ty.isIntegral)))
+  | .undef _ => true
 
 /-- Lvalue checking. -/
 def checkLValue (Γ : EnvT) : SLValue → Bool
@@ -339,6 +416,9 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
   | .num n t, h => by
       simp only [checkExpr, decide_eq_true_eq] at h
       exact ExprTyping.num h
+  | .hexNum n t, h => by
+      simp only [checkExpr, decide_eq_true_eq] at h
+      exact ExprTyping.hexNum h
   | .var x t, h => by
       simp only [checkExpr, decide_eq_true_eq] at h
       exact ExprTyping.var h
@@ -368,6 +448,10 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
       | none => simp [hconv] at hc
       | some tc =>
           exact ExprTyping.cmp (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) hconv
+  | .ptrCmp op a b, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨ha, hb, heq, hp, hr⟩ := h
+      exact ExprTyping.ptrCmp (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) heq hp hr
   | .land a b, h => by
       simp only [checkExpr, Bool.and_eq_true] at h
       obtain ⟨ha, hb, hsa, hsb⟩ := h
@@ -381,6 +465,29 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
       obtain ⟨hc, hsc, ha, hb, ht⟩ := h
       exact ExprTyping.cond (checkExpr_sound Γ c hc) hsc (checkExpr_sound Γ a ha)
         (checkExpr_sound Γ b hb) ht
+  | .shift op a b t, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hb, hia, hib, ht⟩ := h
+      exact ExprTyping.shift (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb)
+        hia hib (promotionB_sound ht)
+  | .cast a t, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hc⟩ := h
+      exact ExprTyping.cast (checkExpr_sound Γ a ha) (castable_sound hc)
+  | .addrOfIndex a i t, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨ha, hi, hat, htp, hki⟩ := h
+      cases t with
+      | void => simp [STy.isPointer] at htp
+      | u8 => simp [STy.isPointer] at htp
+      | u32 => simp [STy.isPointer] at htp
+      | u64 => simp [STy.isPointer] at htp
+      | int => simp [STy.isPointer] at htp
+      | long => simp [STy.isPointer] at htp
+      | ptr τ =>
+          exact ExprTyping.addrOfIndex (checkExpr_sound Γ a ha) (checkExpr_sound Γ i hi)
+            hat hki
+  | .undef t, _ => ExprTyping.undef
 
 /-- The lvalue checker accepts only typed lvalues. -/
 theorem checkLValue_sound (Γ : EnvT) : ∀ (lv : SLValue), checkLValue Γ lv = true →
@@ -554,6 +661,10 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
       match STy.numTy n with
       | some t => .ok (.num n t)
       | none => .error s!"literal {n} has no type in the admitted subset"
+  | .hexNum n =>
+      match STy.hexNumTy n with
+      | some t => .ok (.hexNum n t)
+      | none => .error s!"hexadecimal literal {n} has no type in the admitted subset"
   | .var x =>
       match lookupLocal Γ x with
       | some t => .ok (.var x t)
@@ -585,7 +696,9 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
       let a' ← inferExpr Γ a
       let b' ← inferExpr Γ b
       match STy.usualConversion a'.ty b'.ty with
-      | some _ => .ok (.cmp op a' b')
+      | some tc =>
+          if tc.isPointer && op.isRelational then .ok (.ptrCmp op a' b')
+          else .ok (.cmp op a' b')
       | none => .error "comparison operands have no common type"
   | .land a b => do
       let a' ← inferExpr Γ a
@@ -605,6 +718,26 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
       match STy.usualConversion a'.ty b'.ty with
       | some t => .ok (.cond c' a' b' t)
       | none => .error "conditional arms have no common type"
+  | .shift op a b => do
+      let a' ← inferExpr Γ a
+      let b' ← inferExpr Γ b
+      if a'.ty.isIntegral && b'.ty.isIntegral then
+        .ok (.shift op a' b' a'.ty.promote)
+      else .error "shift operands are not integers"
+  | .cast a t => do
+      let a' ← inferExpr Γ a
+      if castable a'.ty t then .ok (.cast a' t)
+      else .error "cast is not an integer or pointer conversion"
+  | .addrOfIndex a i => do
+      let a' ← inferExpr Γ a
+      let i' ← inferExpr Γ i
+      match a'.ty with
+      | .ptr τ =>
+          if i'.ty.isIntegral then .ok (.addrOfIndex a' i' (.ptr τ))
+          else .error "index of an address-of is not an integer"
+      | _ => .error "address-of indexing applies to a pointer"
+  | .postIncDeref _ =>
+      .error "post-increment pointer dereference must be lowered by the reader"
 
 /-- Annotate an untyped assignment target. -/
 def inferLValue (Γ : EnvT) : ULValue → Except String SLValue
@@ -645,12 +778,34 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
       if assignable e'.ty t then pure () else
         .error s!"initializer of {x} is not assignable to its declared type"
       pure (.decl x t e', (x, t) :: Γ)
+  | .declUninit x t =>
+      pure (.decl x t (.undef t), (x, t) :: Γ)
   | .assign lv rhs => do
       let lv' ← inferLValue Γ lv
       let rhs' ← inferExpr Γ rhs
       if assignable rhs'.ty lv'.ty then pure () else
         .error "assigned value is not assignable to the target"
       pure (.assign lv' rhs', Γ)
+  | .assignOp op lv rhs => do
+      let lv' ← inferLValue Γ lv
+      let rhs' ← inferExpr Γ rhs
+      match op with
+      | .add =>
+          if lv'.ty.isIntegral then
+            match STy.usualArith lv'.ty rhs'.ty with
+            | some t =>
+                if assignable t lv'.ty then
+                  pure (.assign lv' (.arith .add lv'.toExpr rhs' t), Γ)
+                else .error "compound assignment result is not assignable to the target"
+            | none => .error "compound assignment operands have no common integer type"
+          else
+            match lv', rhs' with
+            | .var p (.ptr τ), .num k .int =>
+                pure (.assign (.var p (.ptr τ))
+                  (.addrOfIndex (.var p (.ptr τ)) (.num k .int) (.ptr τ)), Γ)
+            | _, _ =>
+                .error "compound assignment on a pointer requires a variable and a literal index"
+      | _ => .error "only += is admitted as a compound assignment"
   | .ite c t e => do
       let c' ← inferExpr Γ c
       if !c'.ty.isScalar then .error "if condition is not a scalar"
@@ -665,6 +820,12 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
       let (body', Γb) ← inferStmt rt sigs Γ body
       if Γb = Γ then pure () else .error "a declaration in a nested statement is not admitted"
       pure (.loop c' body', Γ)
+  | .doWhile body c => do
+      let (body', Γb) ← inferStmt rt sigs Γ body
+      if Γb = Γ then pure () else .error "a declaration in a do/while body is not admitted"
+      let c' ← inferExpr Γ c
+      if !c'.ty.isScalar then .error "do/while condition is not a scalar"
+      pure (SStmt.doWhile body' c', Γ)
   | .ret none =>
       if rt = .void then .ok (.ret none, Γ)
       else .error "a value-returning function returns without a value"
@@ -702,6 +863,7 @@ def inferProgram (fs : List UFunc) : Except String Program := do
 /-! ## Axiom census -/
 
 #print axioms assignable_sound
+#print axioms castable_sound
 #print axioms promotionB_sound
 #print axioms checkExpr_sound
 #print axioms checkLValue_sound
