@@ -219,7 +219,7 @@ private def seqOf : List UStmt → UStmt
   | [s] => .seq s .skip
   | s :: rest => .seq s (seqOf rest)
 
-private def parseBinAux (operand : List Tok → Except String (UExpr × List Tok))
+private partial def parseBinAux (operand : List Tok → Except String (UExpr × List Tok))
     (ops : List (String × SArithOp)) (lhs : UExpr) (rest : List Tok) :
     Except String (UExpr × List Tok) :=
   match rest with
@@ -237,7 +237,7 @@ private def parseBin (operand : List Tok → Except String (UExpr × List Tok))
   let (lhs, rest) ← operand toks
   parseBinAux operand ops lhs rest
 
-private def parseCmpAux (operand : List Tok → Except String (UExpr × List Tok))
+private partial def parseCmpAux (operand : List Tok → Except String (UExpr × List Tok))
     (ops : List (String × SCmpOp)) (lhs : UExpr) (rest : List Tok) :
     Except String (UExpr × List Tok) :=
   match rest with
@@ -372,7 +372,7 @@ private def parseLValue (toks : List Tok) : Except String (ULValue × List Tok) 
   let (x, rest) ← expectIdent toks
   parseLValueIndexes (.var x) rest
 
-private def parseAssignExpr (toks : List Tok) :
+private partial def parseAssignExpr (toks : List Tok) :
     Except String (List UStmt × UExpr × List Tok) :=
   match toks with
   | .ident _ :: _ =>
@@ -405,9 +405,9 @@ private def parseAssignStmt (toks : List Tok) : Except String (UStmt × List Tok
       pure (.assignOp .add lv e, rest''')
   | _ => .error "expected '=' or '+=' in a statement"
 
-private def parseDecls (base : STy) (acc : List UStmt) :
-    List Tok → Except String (List UStmt × List Tok) :=
-  fun toks => do
+private partial def parseDecls (base : STy) (acc : List UStmt) :
+    List Tok → Except String (List UStmt × List Tok)
+  | toks => do
     let (t, rest) ← parseStars base toks
     let (x, rest) ← expectIdent rest
     match rest with
@@ -654,10 +654,10 @@ walChecksumProgram (include_str "../../../c/sqlite/wal_pin.c")
 /-! ## The emitted body and the census -/
 
 /-- The emitted checksum body. -/
-def walChecksumBody : SStmt := bodyOf walChecksumProg "walChecksumBytes"
+abbrev walChecksumBody : SStmt := bodyOf walChecksumProg "walChecksumBytes"
 
 /-- The emitted body of the one-line mutant. -/
-def walChecksumMutantBody : SStmt := bodyOf walChecksumMutantProg "walChecksumBytes"
+abbrev walChecksumMutantBody : SStmt := bodyOf walChecksumMutantProg "walChecksumBytes"
 
 /-- The ordinary native pair, as the reader lowers it: the first load uses the
 old cursor, the cursor then advances, the accumulator updates, and the second
