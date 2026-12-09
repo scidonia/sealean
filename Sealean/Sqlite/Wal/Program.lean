@@ -653,6 +653,16 @@ walChecksumProgram (include_str "../../../c/sqlite/wal_pin.c")
 
 /-! ## The emitted body and the census -/
 
+/-- The emitted checksum body. This alias is kernel-visible only: Lean 4.35's
+compiler mislowers a definition whose value projects the emitted term (an IR
+join-point failure), so the project is marked `noncomputable` and is never
+compiled. -/
+noncomputable def walChecksumBody : SStmt := bodyOf walChecksumProg "walChecksumBytes"
+
+/-- The emitted body of the one-line mutant. -/
+noncomputable def walChecksumMutantBody : SStmt :=
+  bodyOf walChecksumMutantProg "walChecksumBytes"
+
 /-- The ordinary native pair, as the reader lowers it: the first load uses the
 old cursor, the cursor then advances, the accumulator updates, and the second
 load uses the new cursor before the second accumulator update. -/
@@ -766,6 +776,75 @@ def swapSeedOperand : SStmt → Option String
       (.arith .add e (.var o .u32) .u32) .u32) => if exprHasShift e then some o else none
   | _ => none
 
+/-! ## Structural equality of emitted programs -/
+
+/-- Structural equality of two source expressions. -/
+private def walExprEqb : SExpr → SExpr → Bool
+  | .num n t, .num m u => (n == m) && (t == u)
+  | .hexNum n t, .hexNum m u => (n == m) && (t == u)
+  | .var x t, .var y u => (x == y) && (t == u)
+  | .index a i t, .index a' i' t' => walExprEqb a a' && walExprEqb i i' && (t == t')
+  | .un o a t, .un o' a' t' => (o == o') && walExprEqb a a' && (t == t')
+  | .arith o a b t, .arith o' a' b' t' =>
+      (o == o') && walExprEqb a a' && walExprEqb b b' && (t == t')
+  | .cmp o a b, .cmp o' a' b' => (o == o') && walExprEqb a a' && walExprEqb b b'
+  | .ptrCmp o a b, .ptrCmp o' a' b' => (o == o') && walExprEqb a a' && walExprEqb b b'
+  | .land a b, .land a' b' => walExprEqb a a' && walExprEqb b b'
+  | .lor a b, .lor a' b' => walExprEqb a a' && walExprEqb b b'
+  | .cond c a b t, .cond c' a' b' t' =>
+      walExprEqb c c' && walExprEqb a a' && walExprEqb b b' && (t == t')
+  | .shift o a b t, .shift o' a' b' t' =>
+      (o == o') && walExprEqb a a' && walExprEqb b b' && (t == t')
+  | .cast a t, .cast a' t' => walExprEqb a a' && (t == t')
+  | .addrOfIndex a i t, .addrOfIndex a' i' t' =>
+      walExprEqb a a' && walExprEqb i i' && (t == t')
+  | .undef t, .undef t' => (t == t')
+  | _, _ => false
+
+/-- Structural equality of two source lvalues. -/
+private def walLValueEqb : SLValue → SLValue → Bool
+  | .var x t, .var y u => (x == y) && (t == u)
+  | .index a i t, .index a' i' t' => walExprEqb a a' && walExprEqb i i' && (t == t')
+  | _, _ => false
+
+/-- Structural equality of two source statements. -/
+private def walStmtEqb : SStmt → SStmt → Bool
+  | .skip, .skip => true
+  | .seq a b, .seq a' b' => walStmtEqb a a' && walStmtEqb b b'
+  | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && walExprEqb e e'
+  | .assign lv e, .assign lv' e' => walLValueEqb lv lv' && walExprEqb e e'
+  | .ite c t e, .ite c' t' e' =>
+      walExprEqb c c' && walStmtEqb t t' && walStmtEqb e e'
+  | .loop c body, .loop c' body' => walExprEqb c c' && walStmtEqb body body'
+  | .ret e, .ret e' =>
+      (match e, e' with
+       | none, none => true
+       | some a, some b => walExprEqb a b
+       | _, _ => false)
+  | .call f args dest, .call f' args' dest' =>
+      (f == f') &&
+        (args.length == args'.length) &&
+        (args.zipWith (fun a b => walExprEqb a b) args').all (fun b => b) &&
+        (match dest, dest' with
+         | none, none => true
+         | some (x, t), some (x', t') => (x == x') && (t == t')
+         | _, _ => false)
+  | _, _ => false
+
+/-- Structural equality of two source functions. -/
+private def walFuncEqb (a b : SFunc) : Bool :=
+  (a.name == b.name) && (a.ret == b.ret) &&
+    (a.params.length == b.params.length) &&
+    (a.params.zipWith (fun p q => (p.1 == q.1) && (p.2 == q.2)) b.params).all
+      (fun b => b) &&
+    walStmtEqb a.body b.body
+
+/-- Structural equality of two emitted programs: the mutation control's
+comparison, written out so it does not rest on a derived instance. -/
+def walProgramEqb (p q : Program) : Bool :=
+  (p.funcs.length == q.funcs.length) &&
+    (p.funcs.zipWith (fun a b => walFuncEqb a b) q.funcs).all (fun b => b)
+
 /-! ## Typechecking, census and mutation sensitivity -/
 
 /-- The emitted checksum body satisfies the source typing judgment. -/
@@ -775,19 +854,19 @@ theorem walChecksum_typed_check : checkProgram walChecksumProg = true := by deci
 ordinary native pair, the pointer comparison, both seed shapes and both output
 stores. -/
 theorem walChecksum_census :
-    hasSwapLoop (bodyOf walChecksumProg "walChecksumBytes") = true ∧
-      hasUnrolled64 (bodyOf walChecksumProg "walChecksumBytes") = true ∧
-      hasNativePair (bodyOf walChecksumProg "walChecksumBytes") = true ∧
-      hasPointerLtTest (bodyOf walChecksumProg "walChecksumBytes") = true ∧
-      hasSeedShape (bodyOf walChecksumProg "walChecksumBytes") = true ∧
-      hasOutputShape (bodyOf walChecksumProg "walChecksumBytes") = true := by
+    hasSwapLoop walChecksumBody = true ∧
+      hasUnrolled64 walChecksumBody = true ∧
+      hasNativePair walChecksumBody = true ∧
+      hasPointerLtTest walChecksumBody = true ∧
+      hasSeedShape walChecksumBody = true ∧
+      hasOutputShape walChecksumBody = true := by
   decide
 
 /-- Changing the swapped accumulator's seed operand changes the emitted term. -/
 theorem walChecksum_mutation_sensitive :
-    decide (walChecksumProg = walChecksumMutantProg) = false ∧
-      swapSeedOperand (bodyOf walChecksumProg "walChecksumBytes") = some "s2" ∧
-      swapSeedOperand (bodyOf walChecksumMutantProg "walChecksumBytes") = some "s1" := by
+    walProgramEqb walChecksumProg walChecksumMutantProg = false ∧
+      swapSeedOperand walChecksumBody = some "s2" ∧
+      swapSeedOperand walChecksumMutantBody = some "s1" := by
   decide
 
 /-- The census scans discriminate: a term with none of the shapes is rejected. -/
@@ -813,7 +892,26 @@ def walPairEnv : Env :=
 
 def walK : SCont := .seq .skip .stop
 
-def walPairProg : Program := { funcs := [] }
+/-- The pair at the emitted program's start: the reader-lowered body under the
+pinned checksum program. -/
+noncomputable def walPairInit : SState :=
+  { env := walPairEnv, mem := walPairMem, prog := walChecksumProg,
+    retTy := .void, stmt := walPairBody, k := .seq .skip .stop }
+
+/-- After the first load and cursor increment. -/
+noncomputable def walPairMid : SState :=
+  { env := Env.update (Env.update walPairEnv "tmp" (.int 0x03020100)) "aData" (.ptr 1 4),
+    mem := walPairMem, prog := walChecksumProg, retTy := .void,
+    stmt := .seq walPairS3 (.seq walPairS4 (.seq walPairS5 (.seq walPairS6 .skip))),
+    k := .seq .skip .stop }
+
+/-- After the second load and both accumulator updates. -/
+noncomputable def walPairEnd : SState :=
+  { env := Env.update (Env.update (Env.update (Env.update walPairEnv
+        "tmp" (.int 0x07060504)) "s1" (.int 0x03020100)) "aData" (.ptr 1 8))
+        "s2" (.int 0x0A080604),
+    mem := walPairMem, prog := walChecksumProg, retTy := .void,
+    stmt := .skip, k := .seq .skip .stop }
 
 def walPairRest5 : SStmt := .seq walPairS6 .skip
 def walPairRest4 : SStmt := .seq walPairS5 walPairRest5
@@ -828,6 +926,18 @@ def walPairEnv4 : Env := Env.update walPairEnv3 "tmp" (.int 0x07060504)
 def walPairEnv5 : Env := Env.update walPairEnv4 "aData" (.ptr 1 8)
 def walPairEnv6 : Env := Env.update walPairEnv5 "s2" (.int 0x0A080604)
 
+/-- The state at the end of the pair, spelled as its update chain, is the run's
+last state; the environment update orders differ only in re-binding keys. -/
+private theorem walPairEnd_eq :
+    walPairEnd = ⟨walPairEnv6, walPairMem, walChecksumProg, .void, .skip, walK⟩ := by
+  simp only [walPairEnd, SState.mk.injEq]
+  refine ⟨?_, rfl, rfl, rfl, rfl, rfl⟩
+  funext y
+  by_cases h1 : y = "tmp" <;> by_cases h2 : y = "s1" <;> by_cases h3 : y = "s2" <;>
+    by_cases h4 : y = "aData" <;>
+    simp_all [walPairEnv6, walPairEnv5, walPairEnv4, walPairEnv3, walPairEnv2,
+      walPairEnv1, walPairEnv, Env.update]
+
 theorem walPair_load0 : walPairMem.load .u32 1 0 = .ok (.int 0x03020100) := by
   rfl
 
@@ -836,95 +946,94 @@ theorem walPair_load1 : walPairMem.load .u32 1 4 = .ok (.int 0x07060504) := by
 
 theorem walPair_prefix :
     walPairMem.load .u32 1 0 = .ok (.int 0x03020100) ∧
-      SRunN ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩ 4
-        (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩) ∧
-      walPairEnv2 "tmp" = some (.int 0x03020100) ∧
-      walPairEnv2 "aData" = some (.ptr 1 4) ∧
-      walPairMem = walPairMem := by
+      SRunN walPairInit 4 (.step walPairMid) ∧
+      walPairMid.env "tmp" = some (.int 0x03020100) ∧
+      walPairMid.env "aData" = some (.ptr 1 4) ∧
+      walPairMid.mem = walPairMem := by
   refine ⟨walPair_load0, ?_, rfl, rfl, rfl⟩
-  have h1 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩
-      (.step ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+  have h1 : SStep walPairInit
+      (.step ⟨walPairEnv, walPairMem, walChecksumProg, .void, walPairS1,
         .seq walPairRest1 walK⟩) := SStep.seqStep
-  have h2 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+  have h2 : SStep ⟨walPairEnv, walPairMem, walChecksumProg, .void, walPairS1,
         .seq walPairRest1 walK⟩
-      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩) :=
+      (.step ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairRest1, walK⟩) :=
     SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
       (by rfl) (by rfl) SResume.seq
-  have h3 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩
-      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+  have h3 : SStep ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairRest1, walK⟩
+      (.step ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairS2,
         .seq walPairRest2 walK⟩) := SStep.seqStep
-  have h4 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+  have h4 : SStep ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairS2,
         .seq walPairRest2 walK⟩
-      (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩) :=
+      (.step ⟨walPairEnv2, walPairMem, walChecksumProg, .void, walPairRest2, walK⟩) :=
     SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
       (by rfl) (by rfl) SResume.seq
   exact SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.step h4
-    (SRunN.zero ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩))))
+    (SRunN.zero ⟨walPairEnv2, walPairMem, walChecksumProg, .void, walPairRest2, walK⟩))))
 
 theorem walPair_final :
     walPairMem.load .u32 1 4 = .ok (.int 0x07060504) ∧
-      SRunN ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩ 12
-        (.step ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩) ∧
-      (⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩ : SState).stmt = .skip ∧
-      (⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩ : SState).k = walK ∧
-      walPairEnv6 "tmp" = some (.int 0x07060504) ∧
-      walPairEnv6 "s1" = some (.int 0x03020100) ∧
-      walPairEnv6 "s2" = some (.int 0x0A080604) ∧
-      walPairEnv6 "aData" = some (.ptr 1 8) ∧
-      walPairMem = walPairMem := by
+      SRunN walPairInit 12 (.step walPairEnd) ∧
+      walPairEnd.stmt = .skip ∧
+      walPairEnd.k = .seq .skip .stop ∧
+      walPairEnd.env "tmp" = some (.int 0x07060504) ∧
+      walPairEnd.env "s1" = some (.int 0x03020100) ∧
+      walPairEnd.env "s2" = some (.int 0x0A080604) ∧
+      walPairEnd.env "aData" = some (.ptr 1 8) ∧
+      walPairEnd.mem = walPairMem := by
   refine ⟨walPair_load1, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h1 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairBody, walK⟩
-      (.step ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+  rw [walPairEnd_eq]
+  have h1 : SStep walPairInit
+      (.step ⟨walPairEnv, walPairMem, walChecksumProg, .void, walPairS1,
         .seq walPairRest1 walK⟩) := SStep.seqStep
-  have h2 : SStep ⟨walPairEnv, walPairMem, walPairProg, .void, walPairS1,
+  have h2 : SStep ⟨walPairEnv, walPairMem, walChecksumProg, .void, walPairS1,
         .seq walPairRest1 walK⟩
-      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩) :=
+      (.step ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairRest1, walK⟩) :=
     SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
       (by rfl) (by rfl) SResume.seq
-  have h3 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairRest1, walK⟩
-      (.step ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+  have h3 : SStep ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairRest1, walK⟩
+      (.step ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairS2,
         .seq walPairRest2 walK⟩) := SStep.seqStep
-  have h4 : SStep ⟨walPairEnv1, walPairMem, walPairProg, .void, walPairS2,
+  have h4 : SStep ⟨walPairEnv1, walPairMem, walChecksumProg, .void, walPairS2,
         .seq walPairRest2 walK⟩
-      (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩) :=
+      (.step ⟨walPairEnv2, walPairMem, walChecksumProg, .void, walPairRest2, walK⟩) :=
     SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
       (by rfl) (by rfl) SResume.seq
-  have h5 : SStep ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairRest2, walK⟩
-      (.step ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairS3,
+  have h5 : SStep ⟨walPairEnv2, walPairMem, walChecksumProg, .void, walPairRest2, walK⟩
+      (.step ⟨walPairEnv2, walPairMem, walChecksumProg, .void, walPairS3,
         .seq walPairRest3 walK⟩) := SStep.seqStep
-  have h6 : SStep ⟨walPairEnv2, walPairMem, walPairProg, .void, walPairS3,
+  have h6 : SStep ⟨walPairEnv2, walPairMem, walChecksumProg, .void, walPairS3,
         .seq walPairRest3 walK⟩
-      (.step ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairRest3, walK⟩) :=
+      (.step ⟨walPairEnv3, walPairMem, walChecksumProg, .void, walPairRest3, walK⟩) :=
     SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
       (by rfl) (by rfl) SResume.seq
-  have h7 : SStep ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairRest3, walK⟩
-      (.step ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairS4,
+  have h7 : SStep ⟨walPairEnv3, walPairMem, walChecksumProg, .void, walPairRest3, walK⟩
+      (.step ⟨walPairEnv3, walPairMem, walChecksumProg, .void, walPairS4,
         .seq walPairRest4 walK⟩) := SStep.seqStep
-  have h8 : SStep ⟨walPairEnv3, walPairMem, walPairProg, .void, walPairS4,
+  have h8 : SStep ⟨walPairEnv3, walPairMem, walChecksumProg, .void, walPairS4,
         .seq walPairRest4 walK⟩
-      (.step ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairRest4, walK⟩) :=
+      (.step ⟨walPairEnv4, walPairMem, walChecksumProg, .void, walPairRest4, walK⟩) :=
     SStep.assignLocal (v := .int 0x07060504) (v' := .int 0x07060504)
       (by rfl) (by rfl) SResume.seq
-  have h9 : SStep ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairRest4, walK⟩
-      (.step ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairS5,
+  have h9 : SStep ⟨walPairEnv4, walPairMem, walChecksumProg, .void, walPairRest4, walK⟩
+      (.step ⟨walPairEnv4, walPairMem, walChecksumProg, .void, walPairS5,
         .seq walPairRest5 walK⟩) := SStep.seqStep
-  have h10 : SStep ⟨walPairEnv4, walPairMem, walPairProg, .void, walPairS5,
+  have h10 : SStep ⟨walPairEnv4, walPairMem, walChecksumProg, .void, walPairS5,
         .seq walPairRest5 walK⟩
-      (.step ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairRest5, walK⟩) :=
+      (.step ⟨walPairEnv5, walPairMem, walChecksumProg, .void, walPairRest5, walK⟩) :=
     SStep.assignLocal (v := .ptr 1 8) (v' := .ptr 1 8)
       (by rfl) (by rfl) SResume.seq
-  have h11 : SStep ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairRest5, walK⟩
-      (.step ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairS6,
+  have h11 : SStep ⟨walPairEnv5, walPairMem, walChecksumProg, .void, walPairRest5, walK⟩
+      (.step ⟨walPairEnv5, walPairMem, walChecksumProg, .void, walPairS6,
         .seq .skip walK⟩) := SStep.seqStep
-  have h12 : SStep ⟨walPairEnv5, walPairMem, walPairProg, .void, walPairS6,
+  have h12 : SStep ⟨walPairEnv5, walPairMem, walChecksumProg, .void, walPairS6,
         .seq .skip walK⟩
-      (.step ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩) :=
+      (.step ⟨walPairEnv6, walPairMem, walChecksumProg, .void, .skip, walK⟩) :=
     SStep.assignLocal (v := .int 0x0A080604) (v' := .int 0x0A080604)
       (by rfl) (by rfl) SResume.seq
   exact SRunN.step h1 (SRunN.step h2 (SRunN.step h3 (SRunN.step h4
     (SRunN.step h5 (SRunN.step h6 (SRunN.step h7 (SRunN.step h8
     (SRunN.step h9 (SRunN.step h10 (SRunN.step h11 (SRunN.step h12
-    (SRunN.zero ⟨walPairEnv6, walPairMem, walPairProg, .void, .skip, walK⟩))))))))))))
+    (SRunN.zero ⟨walPairEnv6, walPairMem, walChecksumProg, .void, .skip, walK⟩))))))))))))
 
 /-! ## Shared facts used by the checksum program -/
 
