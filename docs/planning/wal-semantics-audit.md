@@ -7,7 +7,8 @@ lines 888–944 (`walChecksumBytes`) and 1032–1085 (`walDecodeFrame`), and
 [`src/util.c`](https://github.com/sqlite/sqlite/blob/65ceee7c97b1ec3db2c2e76a78f3c254abc1d473/src/util.c)
 lines 1766–1784 (`sqlite3Get4byte`). `src/wal.c` hashes to
 `baff5a6c5a312412b9efe0895c12fe5e9d4cb3be38cd0bb33ae0e9fc4e250db3`; the
-fetched copy was re-checked with `sha256sum`, which reported the same digest.
+fetched copy was re-checked with `sha256sum` on the fetched `src/wal.c`,
+which printed the same digest.
 The SeaLean source is the reviewed baseline `276d028`, which the roadmap base
 `ee4e54c` carries unchanged; every Lean anchor below names a file and line in
 that source. The target profile is the one pinned
@@ -63,8 +64,17 @@ no compiler, machine-code or ABI-correspondence claim; it makes no filesystem,
 crash-recovery, checkpointing or synchronization claim; and it changes no check
 or module. The recovery call site `src/wal.c:1455`–`1552` is named only as
 outside the two-body scope. D, E and the later proof items carry the claims
-this audit prepares; the audit answers the three maintainer questions only as
-far as the compared text supports them.
+this audit prepares. To that extent it answers the handoff's three maintainer
+questions:
+
+- **Which C bytes were checked?** The pinned commit, the two function spans,
+  the helper span and the `src/wal.c` digest in the header of this document.
+- **Which complete frames can be accepted?** Not decided here. B specifies the
+  acceptance predicate and P2/P3 prove it; this audit inventories the source
+  constructs those proofs need.
+- **What memory changes when validation fails?** Not decided here. P2's exit
+  table and H's proof state it; this audit records the in-place
+  `aFrameCksum` extension as the source fact those rows rest on.
 
 ## 2. What the two layers already provide
 
@@ -75,7 +85,7 @@ The source layer's whole grammar is four inductive types:
 | Form | Declaration | What exists |
 | --- | --- | --- |
 | Types | `Sealean/C/Source/Syntax.lean:52` (`STy.target`), `:92` (`numTy`), `:107` (`usualArith`) | `void`, `u8`, `u64`, `int`, `long`, `ptr`; one pointer level; decimal literals typed `int`/`long` |
-| Expressions | `Sealean/C/Source/Syntax.lean:159` | `num`, `var`, `index`, unary `!`/`-`, `+ - * / %`, six comparisons, `&&`, `||`, conditional |
+| Expressions | `Sealean/C/Source/Syntax.lean:159` | `num`, `var`, `index`, unary `!`/`-`, `+ - * / %`, six comparisons, `&&`, logical-or, conditional |
 | Lvalues | `Sealean/C/Source/Syntax.lean:189` | local variable and indexed pointer element |
 | Statements | `Sealean/C/Source/Syntax.lean:210` | `skip`, `seq`, `decl` (with initializer), `assign`, `ite`, `while` (`loop`), `return`, call (statement, optional destination) |
 
@@ -132,11 +142,14 @@ tree.
 
 `u32` is not an `STy`. The checksum body declares `u32 s1, s2`, `u32 *aData`,
 `u32 *aEnd`, and the decoder declares `u32 *aCksum`, `u32 pgno`; cast targets
-are `u32 *`. The decoder also reads fields whose declared C types are `u8`,
-`u16`, `u32` and `int` (`WalIndexHdr` at `wal.c:321`–`333`; layout evidence:
-`Wal.hdr` at offset 72, `Wal.szPage` at 56, `WalIndexHdr.aFrameCksum` at 96,
-`aSalt` at 104). `STy` ends at `long`, so neither the locals nor the field
-types can be written.
+are `u32 *`. The decoder reads `pWal->hdr.bigEndCksum` (`u8`),
+`pWal->hdr.aFrameCksum` and `pWal->hdr.aSalt` (`u32[2]` each), and
+`pWal->szPage` (`u32`); it reads no `u16` or `int` field. (`WalIndexHdr.szPage`
+is a `u16`, but these bodies do not read it.) `STy` ends at `long`, so neither
+the locals nor the accessed field types can be written. Layout evidence:
+`Wal.hdr` at offset 72 and `Wal.szPage` at 56; within `Wal.hdr`,
+`aFrameCksum` is at 96 in `Wal` coordinates (24 within the header) and `aSalt`
+at 104 (32 within the header).
 
 C's unsuffixed literal typing is also missing. `STy.numTy`
 (`Sealean/C/Source/Syntax.lean:92`) chooses `int` below 2³¹ and `long` below
@@ -146,8 +159,9 @@ C's unsuffixed literal typing is also missing. `STy.numTy`
 respectively. `0xFF000000` as `long` would turn the `&` and `<<` in the macro
 into 64-bit arithmetic, which is not the SQLite checksum.
 
-**Extension.** Add `STy.u32` (and `STy.u16` for a typed field table) with
-`target := .u32/.u16`, the rank and signedness entries, and literal typing;
+**Extension.** Add `STy.u32` with `target := .u32`, the rank and signedness
+entries, and literal typing; add `STy.u16` only if a complete typed field table
+is modeled, which these two bodies do not require;
 add hexadecimal literals to the tokenizer and the C constant-type order
 (`int`, `unsigned int`, `long`, `unsigned long`) to `numTy`; extend the type
 spellings in `parseCType` (`Program.lean:370`) to the qualifiers and typedef
@@ -166,7 +180,7 @@ The bodies use three declaration shapes the source subset rejects:
 
 `SStmt.decl` carries an initializer (`Syntax.lean:213`), `StmtTyping.decl`
 requires one (`Typing.lean:215`), `checkStmt`'s declaration arm requires one
-(`Typing.lean:432`), and `parseDecl` demands `=` (`Program.lean:575`). The
+(`Typing.lean:300`–`:301`), and `parseDecl` demands `=` (`Program.lean:575`). The
 reader also admits a declaration only at the function body's top level
 (`parseStmt`'s `top` flag, `Program.lean:589`), which is a separate restriction
 discussed in §5.
@@ -179,7 +193,7 @@ yields an undefined value and an operation that needs a concrete value faults
 multiple declarators to one declaration per name in the reader. Desugar the
 chained assignment to its value-preserving sequence (`s2 = 0; s1 = s2;`), which
 is exact for register locals. Rule locations: `Syntax.lean:213`;
-`Typing.lean:215`, `:294`, `:432`; `Exec.lean:300`; `Program.lean:575`,
+`Typing.lean:215`, `:294`, `:300`–`:301`; `Exec.lean:300`; `Program.lean:575`,
 `:589`, `:626`.
 
 ### 3.3 `do`/`while`
@@ -397,7 +411,9 @@ rule uses `usualArith` (`Typing.lean:162`, `Syntax.lean:107`), which would
 wrongly unify the operands. Add a `shift` typing rule (left integral, right
 integral, result `left.promote`) and an execution arm that passes the shift
 count without converting it to the result type; `Val.arith` already faults
-`invalidShift` for a count outside `[0, width)` (`Core/Val.lean:118`). Bitwise
+`invalidShift` when the count is at least the width (`y.toNat ≥ w`,
+`Core/Val.lean:118`); a negative count is coerced by `Int.toNat` to zero and is
+not separately rejected. Bitwise
 `& | ^` can use the ordinary conversion, since C applies the usual arithmetic
 conversions there. Rule locations: `Syntax.lean:132`, `:138`, `:107`;
 `Typing.lean:159`, `:162`; `Exec.lean:55`, `:114`; core `Val.lean:87`,
@@ -584,15 +600,15 @@ needs. `Consumer` names the roadmap item that lands the extension (D or E).
 | 23 | `pgno = sqlite3Get4byte(...)` | `wal.c:1053` | present shape | supported | E | callee must be in the program |
 | 24 | `band`, `shl`, `shr` for `BYTESWAP32` | `wal.c:874`–`:877` | absent | typed desugaring | D | `SArithOp` (`Syntax.lean:138`), shift typing (`Typing.lean:162`), `arithOpToVal` (`Exec.lean:55`) |
 | 25 | `(u32 *)`, `(u8 *)` pointer casts | `wal.c:896`–`:897` | absent | parser rule | D | cast expression (`Syntax.lean:159`), `castVal` (`Exec.lean:76`) |
-| 26 | pointer comparison `<`, `>`; one-past | `wal.c:914`, `:933`, `:938` | equality only | memory rule | D | comparison rule (`Val.lean:153`, `Exec.lean:125`); same-block offsets |
-| 27 | `aData++` pointer increment | §3.4 | absent | typed desugaring | D | `aData = &aData[1]`; §5 |
+| 26 | pointer comparison `<`; one-past | `wal.c:914`, `:933`, `:938` | equality only | memory rule | D | comparison rule (`Val.lean:153`, `Exec.lean:125`); same-block offsets |
+| 27 | `aData++` pointer increment | `wal.c:917`–`:918`, `:936`–`:937` | absent | typed desugaring | D | `aData = &aData[1]`; §5 |
 | 28 | `memcpy(&x,p,4)` | `util.c:1769`, `:1773` | absent | memory rule | E | `Mem.copy` + extern (`Core/Stmt.lean:73`) |
 | 29 | `__builtin_bswap32(x)` | `util.c:1774` | absent | memory rule | E | `Val.bswap32` (`Core/Val.lean:87`), call binding |
 | 30 | `memcmp` zero test | `wal.c:1047` | absent | memory rule | E | `Mem` byte compare + extern |
 | 31 | `&x` of a local | `util.c:1769`, `:1773` | faults `addressOfLocal` | memory rule | E | addressable locals (`Exec.lean:186`, `Core/Val.lean:200`, `Mem.lean:246`) |
-| 32 | `assert(...)` | `wal.c:907`, `:940`, `:1042` | macro | target assumption | D/E | compiled out under `NDEBUG=1`; add an `assert` statement only for a debug build |
+| 32 | `assert(...)` | `wal.c:907`, `:940`, `:1042` | macro | target assumption | D | compiled out under `NDEBUG=1`; add an `assert` statement only for a debug build (the decoder's assertion uses the same macro and is E's to land) |
 | 33 | `short-circuit` logical-or, `!` | `wal.c:1072` | present | supported | E | none |
-| 34 | `if`/`else`, `return`, calls, params | throughout | present | supported | D/E | none |
+| 34 | `if`/`else`, `return`, calls, params | throughout | present | supported | D | none |
 
 ## 4. Admitted-profile interpretation of reading bytes as aligned `u32`
 
@@ -617,7 +633,11 @@ The store side is symmetric (`Mem.lean:246`–`:256`), with the additional
 writability check. There is no effective-type or strict-aliasing state in the
 model: cells are `undef`, a byte, or a pointer fragment (`Mem.lean:24`–`:28`),
 so a `u32` load over bytes written individually, or by another typed store, or
-by a byte copy, is defined whenever the four cells are concrete bytes. The
+by a byte copy, is defined whenever the four cells are concrete bytes. A load
+whose cells are pointer fragments is not an integer decode: `Chunk.decode`
+returns `Val.undef`, and an operation that needs a concrete value faults
+`undefinedValue`; the load itself faults only on an `undef` cell, a dead
+block, an out-of-bounds range or misalignment. The
 existing byte-store/byte-load proof (`stored_load`, `Mem.lean:309`–`:316`) is
 the small instance of the same fact. Exact aliasing of the seed and output
 (`aIn == aOut`) is therefore not special: the function reads `aIn[0]`,
@@ -656,8 +676,9 @@ a profile fact: the page data and frame buffers must be suitably aligned for
 `u32`, and the 24-byte frame header keeps a frame's payload at the same
 4-byte phase as the frame start. The layout evidence for `Wal` and
 `WalIndexHdr` fixes the offsets used by field access: `Wal.hdr` at 72
-(8-aligned), `WalIndexHdr.aFrameCksum` at 96 (4-aligned), `aSalt` at 104
-(4-aligned), and the `u8`/`u16` fields at their natural offsets. Those facts
+(8-aligned), `Wal.hdr.aFrameCksum` at 96 in `Wal` coordinates (24 within the
+header, 4-aligned), `Wal.hdr.aSalt` at 104 (32 within the header), and the
+`u8` field `bigEndCksum` at 13 within the header. Those facts
 belong to the layout evidence the source-pin work records; the offsets are
 restated here so this audit does not depend on a path that is not yet in the
 tree. The model checks each access rather than trusting the offset.
@@ -771,8 +792,9 @@ anchors named in §3.
 
 **D — checksum body (first milestone P1).**
 
-1. `STy.u32` (and `u16` if the field table needs it), with `target`, rank,
-   signedness, promotion and literal typing; hexadecimal literals and C's
+1. `STy.u32` (with `u16` only if a complete typed field table is modeled;
+   no read here needs it), with `target`, rank, signedness, promotion and
+   literal typing; hexadecimal literals and C's
    unsuffixed constant-type order. (`Syntax.lean:52`, `:63`, `:72`, `:77`,
    `:92`, `:107`; `Program.lean:83`, `:370`.)
 2. Uninitialised and multiple declarations; chained-assignment lowering.
@@ -906,7 +928,7 @@ selected branch 1771–1774.
 `:132`, `:138`, `:147`, `:159`, `:189`, `:210`, `:249`, `:298`.
 `Sealean/C/Source/Typing.lean:145`, `:152`, `:162`, `:166`, `:170`, `:185`,
 `:190`, `:208`, `:215`, `:218`, `:222`, `:226`, `:235`, `:239`, `:294`,
-`:432`, `:470`, `:636`, `:658`, `:666`.
+`:300`–`:301`, `:470`, `:636`, `:658`, `:666`.
 `Sealean/C/Source/Exec.lean:55`, `:76`, `:80`, `:86`, `:114`, `:125`,
 `:139`, `:153`, `:185`, `:230`, `:255`, `:261`, `:287`, `:299`, `:336`,
 `:367`, `:394`.
