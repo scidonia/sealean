@@ -118,8 +118,9 @@ input-preservation conjunct and the unrelated-cell conjunct.
 The independent source type described below declares its own vocabulary —
 `SourceResult`, `CReturns`, `AllMaximalSourceRunsReturn`,
 `InputAndCallerFramePreserved`, `DecodePublicResult`, `ReferenceResult` and
-`ReturnedStatusAgrees` — as the clauses of `ShippedJsonParseCCorrect`, which is
-stated and not proved.
+`ReturnedStatusAgrees` — as the clauses of `ShippedJsonParseCCorrect`, which
+`Sealean.C.Source.shipped_json_parse_c_correct`
+(`Sealean/C/Source/Public.lean`) proves for every admitted call.
 
 `sourceSummarySteps` is the definition that records the entry's two replaced
 summary steps: the `json_lex` call and, when the lexer's status is `ok`, the
@@ -148,7 +149,10 @@ returned value and the final heap:
 - `CReturns` and `AllMaximalSourceRunsReturn`: some run of `json_parse` returns
   it, every maximal run returns the same value and heap, no run faults, and no
   run diverges. The relation is the relational small-step `SStep`/`SRunN`, not a
-  computable runner; determinism and termination are not claimed here.
+  computable runner; the theorem proves termination and terminal uniqueness for
+  every admitted call, and `SStep_deterministic` with `SRunN_deterministic`
+  (`Sealean/C/Source/Compose.lean`) establishes that every step and run has at
+  most one successor.
 - `InputAndCallerFramePreserved`: the run left every cell outside the tape
   region `[tape, tape + 8*cap)` unchanged and left every input byte unchanged.
   The `8 * cap` length is the weakening of the model's
@@ -157,12 +161,28 @@ returned value and the final heap:
 - `DecodePublicResult args r = ReferenceResult bs cap`: the model's public
   decoder reads the source run's final heap back to `cEntryObservation bs cap`.
 
-That type is **stated and not proved** at this revision. No declaration named
-`shipped_json_parse_c_correct` exists here, and nothing in this item analyses a
-run of the shipped entry or any helper. Its subject is the `Program` term
-`Sealean.C.Source.shippedProgram` that the reader emits from the pinned bytes
-(sections 3, 6 and 8); its non-vacuity witnesses are `admitted_call_inhabited`
-and `reference_result_null`.
+That type is **proved** by `Sealean.C.Source.shipped_json_parse_c_correct`
+(`Sealean/C/Source/Public.lean`) for every admitted call. Its subject is the
+`Program` term `Sealean.C.Source.shippedProgram` that the reader emits from the
+pinned bytes (sections 3, 6 and 8). The proof consumes
+`sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`), which proves
+`SourceHelperRuns shippedProgram` — one universal finite body run for each of
+the eight reachable helper targets: `json_lex`, `json_machine`, `scan_token`,
+`scan_string`, `literal`, `rfc_number`, `scan_number` and `grammar_step` —
+together with `sourceSummarySteps_holds` and `sourceSummarySteps_CReturns`
+(`Sealean/C/Source/Compose.lean`), which compose those runs into the entry
+execution and its frame; the conditional bridge
+`sourceEntry_halts_of_helper_runs` is therefore unconditional. `shippedProgram`
+has nine functions: the `json_parse` entry and the eight helper targets the
+source call graph names. `shipped_json_parse_c_public_decode` states the
+caller-visible tape (the two public header words, the committed record prefix,
+and the decoded observation) and `shipped_json_parse_c_reference_agreement`
+states, for every admitted call, the policy's `ok` and refusal content of the
+decoded observation. The non-vacuity witnesses are
+`admitted_call_inhabited`, `reference_result_null`, `sourceEntry_witness`, and
+`shipped_json_parse_c_witness`, which instantiates the theorem at the admitted
+two-space-then-`null` call at capacity three and at the admitted
+capacity-refusing call at capacity two.
 
 The source program is also checked against the source typing judgment: the
 kernel proves `ProgramTyping Sealean.C.Source.shippedProgram` through
@@ -485,8 +505,12 @@ source-entry declarations are reported there too: `Json.statusCode_lt_sixteen`,
 `Examples.refStatus_tooDeep` and `Examples.refStatus_longNumber`. The
 `CReference` report covers `Json.cEntryObservation` through
 `Json.cEntryObservation_null`, including `Json.cReference_premise` and
-`Json.cReference_specCorrect`. Read the names from `Sealean/Checks.lean` rather
-than a line number.
+`Json.cReference_specCorrect`.
+The source-ABI report adds `Sealean.C.Source.shipped_json_parse_c_correct`,
+`Sealean.C.Source.shipped_json_parse_c_public_decode`,
+`Sealean.C.Source.shipped_json_parse_c_reference_agreement` and
+`Sealean.C.Source.shipped_json_parse_c_witness`. Read the names from
+`Sealean/Checks.lean` rather than a line number.
 
 ## 6. The trusted boundary
 

@@ -110,24 +110,40 @@ record contents are all part of that claim.
   takes `NativeRunRefines Limits.default` as its only premise.
 - `Sealean.C.Source.ShippedJsonParseCCorrect`
   (`Sealean/C/Source/Theorem.lean`) is the independent source-level contract,
-  **stated and not proved**. It is a `Prop` over `SourceAdmittedCall` — the
-  four-argument ABI signature plus `sourceAdmittedCall` — concluding existence
-  and terminal uniqueness of a return, fault freedom, absence of divergence,
-  tape-region and input preservation with the source-to-model relation being the
-  identity on `(Val, Mem)`, the returned status code, and the model's public
-  decoder reading the final heap back to `cEntryObservation bs cap`. Its
-  hypothesis class is inhabited (`admitted_call_inhabited`) and its decode half
-  is a concrete observation (`reference_result_null`). The same module pair
-  checks, as kernel facts, that `shippedProgram` is well formed, has the entry
-  signature `([.ptr .u8, .u64, .ptr .u64, .u64], .u64)`, has the nine functions
-  and eight call targets the source call graph names, carries the census's
-  load-bearing forms, and satisfies the source typing judgment
-  (`ProgramTyping shippedProgram`, through `checkProgram_sound` and a decided
-  checker verdict). A one-statement program whose assignment is an
-  integer/pointer conversion is rejected by the same checker
-  (`illTyped_not_check`). No declaration named
-  `shipped_json_parse_c_correct` exists at this revision, and no theorem here
-  analyses a run of the shipped entry.
+  and `Sealean.C.Source.shipped_json_parse_c_correct`
+  (`Sealean/C/Source/Public.lean`) proves it for every admitted call. It is a
+  `Prop` over `SourceAdmittedCall` — the four-argument ABI signature plus
+  `sourceAdmittedCall` — concluding existence and terminal uniqueness of a
+  return, fault freedom, absence of divergence, tape-region and input
+  preservation with the source-to-model relation being the identity on
+  `(Val, Mem)`, the returned status code, and the model's public decoder
+  reading the final heap back to `cEntryObservation bs cap`. The proof consumes
+  `sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`), which proves
+  `SourceHelperRuns shippedProgram`: one universal finite body run for each of
+  the eight reachable helper targets (`json_lex`, `json_machine`, `scan_token`,
+  `scan_string`, `literal`, `rfc_number`, `scan_number`, `grammar_step`), and
+  `sourceSummarySteps_holds` with `sourceSummarySteps_CReturns`
+  (`Sealean/C/Source/Compose.lean`), which compose them into the entry
+  execution; the conditional bridge `sourceEntry_halts_of_helper_runs` is
+  therefore unconditional. `shipped_json_parse_c_public_decode` exposes the
+  caller-visible tape — the two public header words, the committed record
+  prefix, and the decoded observation — and
+  `shipped_json_parse_c_reference_agreement` states, for every admitted call,
+  the policy's `ok` and refusal content of the decoded observation.
+  `shipped_json_parse_c_witness` instantiates the theorem at
+  the admitted two-space-then-`null` call at capacity three (returned status
+  `0`) and at the admitted capacity-refusing call at capacity two (returned
+  status `4`). Its hypothesis class is inhabited (`admitted_call_inhabited`)
+  and its decode half is a concrete observation (`reference_result_null`);
+  `sourceEntry_witness` (`Sealean/C/Source/Compose.lean`) is the witness-level
+  entry run. The same module pair checks, as kernel facts, that `shippedProgram`
+  is well formed, has the entry signature
+  `([.ptr .u8, .u64, .ptr .u64, .u64], .u64)`, has the nine functions and eight
+  call targets the source call graph names, carries the census's load-bearing
+  forms, and satisfies the source typing judgment (`ProgramTyping
+  shippedProgram`, through `checkProgram_sound` and a decided checker verdict).
+  A one-statement program whose assignment is an integer/pointer conversion is
+  rejected by the same checker (`illTyped_not_check`).
 - `Sealean.Json.json_parse_c_total_correct` is the source-semantics entry
   theorem, in `Sealean/Json/CBoundary.lean`. For every call admitted by
   `sourceAdmittedCall` — the four-argument shape, `2 ≤ cap`, the 8-byte-aligned
@@ -158,14 +174,18 @@ record contents are all part of that claim.
   `docs/c-json-parser.md` section 8 is the textual half of that trust.
   Independently, `Sealean.C.Source.ShippedJsonParseCCorrect` states the same
   contract over the translation unit's own source semantics and the `Program`
-  term the reader emits from those bytes. That type is **stated and not
-  proved**: no run of `shippedProgram`'s `json_parse` or any helper is
-  analysed, and determinism and termination of the relational step relation are
-  not claimed. What the kernel does check is that the emitted program is well
-  formed, has the four-argument entry signature, carries the census's
-  load-bearing forms, and satisfies the source typing judgment
-  (`ProgramTyping shippedProgram`). The reader that produces the term is
-  trusted; the digest pin and its elaboration-time controls exercise that
+  term the reader emits from those bytes, and
+  `Sealean.C.Source.shipped_json_parse_c_correct`
+  (`Sealean/C/Source/Public.lean`) proves it for every admitted call: the
+  source `json_parse` returns on every admitted call, every maximal run
+  returns the same value and heap, no run faults, and no run diverges. What
+  remains unproved is the compiled-artifact correspondence and any Lean-LLVM
+  equality; the theorem is about the independent source semantics over
+  `shippedProgram`, not about a compiled binary. The kernel also checks that
+  the emitted program is well formed, has the four-argument entry signature,
+  carries the census's load-bearing forms, and satisfies the source typing
+  judgment (`ProgramTyping shippedProgram`). The reader that produces the term
+  is trusted; the digest pin and its elaboration-time controls exercise that
   trust.
 - The call boundary is `Sealean/Json/CBoundary.lean`:
   `jsonParse_entry_correct_cReference` is the unconditional form at
