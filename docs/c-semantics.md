@@ -368,7 +368,8 @@ The rules, each sound against `Step` and proved in `Sealean/Proofs/Hoare.lean`,
 are `skip_rule` (the continuation's resumption satisfies the postcondition),
 `seq_rule` (the first statement under the second's continuation),
 `assignLocal_rule` (the evaluated value's resumption or the evaluation fault),
-`assignHeap_rule` (the stored heap's resumption or either fault arm) and
+`assignHeap_rule` (the stored heap's resumption or either fault arm, for a
+non-local lvalue) and
 `retNone_rule` (`return;` unwound to the continuation).
 `satisfiesTotal_of_triple` is the bridge from a triple at the empty
 continuation, with the parameters bound and the initial heap fixed, to
@@ -478,8 +479,10 @@ semantics it borrows is the same one a compiler would target.
    composes `SatisfiesTotal` and `FaultFree` into `Verified`.
 2. Assignment, sequence, store and return rules are stated and sound against
    `Step` (`Sealean/Proofs/Hoare.lean`), and the loop rule is stated over the
-   triple (`while_triple`, `Sealean/Proofs/While.lean`). The `ite`, call,
-   extern, block, `break` and `continue` rules remain open.
+   triple (`while_triple`, `Sealean/Proofs/While.lean`). The `ite`, extern,
+   block, `break` and `continue` rules remain open, and so does a statement
+   rule for calls; the call step and its frame continuation are in place
+   (section 6).
 3. Add a global environment and recursion, and compose contracts across calls;
    the call rule and its frame continuation are in place.
    Allocation and release are extern kernels with freshness, extent and release

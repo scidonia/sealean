@@ -66,9 +66,10 @@ theorem while_rule {c : Expr} {body : Stmt} {k : Cont}
       exact ⟨.fault f, hfault env₀ m₀ f hinit hc,
         HaltsTo.fault (Step.whileEnter (Resume.loopFault hc))⟩
 
-/-- The loop rule over the triple: the same four premise groups as
-`while_rule`, with the conclusion closed over the loop head, so a loop composes
-with the straight-line rules. `while_rule` is its instance at one start state. -/
+/-- The loop rule over the triple: the same three premise groups as
+`while_rule` (it drops the initial-state hypothesis), with the conclusion closed
+over the loop head, so a loop composes with the straight-line rules.
+`while_rule` is its instance at one start state. -/
 theorem while_triple {c : Expr} {body : Stmt} {k : Cont}
     (I : Env → Mem → Prop) (V : Env → Mem → Nat) (Q : Outcome → Prop)
     (hpass : ∀ env m, I env m → evalCond env m c = .ok true →

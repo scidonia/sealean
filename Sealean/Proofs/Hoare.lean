@@ -8,9 +8,10 @@ return-only postcondition the worked contracts use, and `HaltFrom` — the
 outcome-level resumption relation — turns a continuation's result back into a
 run, so it lives here below the loop layer that also uses it.
 
-The rules are one per straight-line statement form, each sound against `Step`:
-`skip_rule`, `seq_rule`, `assignLocal_rule`, `assignHeap_rule` and
-`retNone_rule`. `store_agreesOutside` reads the store's region agreement off
+The statement rules delivered here are `skip_rule`, `seq_rule`,
+`assignLocal_rule`, `assignHeap_rule` and `retNone_rule`, each sound against
+`Step`; `ite`, call, extern, block, `break` and `continue` have no statement
+rule here. `store_agreesOutside` reads the store's region agreement off
 `Contracts.Frame.mem_store`, and `store_frame` is the frame rule:
 `(star P (pointsTo b o c v)).holds m'` from a preserved assertion, the written
 cell, their footprint disjointness, and the stored value's load. Preservation is
