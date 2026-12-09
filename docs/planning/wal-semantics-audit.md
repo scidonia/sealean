@@ -401,8 +401,8 @@ The swapped loop needs the `BYTESWAP32` macro expansion
 That needs `&`, `<<` and `>>`. `SArithOp` has only `add`, `sub`, `mul`, `div`,
 `mod` (`Syntax.lean:138`); `SUnOp` has only `not`, `neg` (`:132`). The core's
 `Val.ArithOp` has `band`, `bor`, `bxor`, `shl`, `shr` and `Val.arith` defines
-them (`Core/Val.lean:87`, `:100`), and the core expression node carries them
-(`Core/Expr.lean:38`).
+them (`Core/Val.lean:87`, `:100`), and the core `arith` expression node carries them
+(`Core/Expr.lean:36`).
 
 **Extension.** Add `band`, `bor`, `bxor`, `shl`, `shr` to `SArithOp` and the
 corresponding mapping in `arithOpToVal` (`Exec.lean:55`). Typing needs care for
@@ -534,7 +534,7 @@ verified kernels (`docs/c-semantics.md` §6).
   unused sign convention in the trust ledger. Expose it through the same extern
   mechanism.
 - **Addressable locals.** `memcpy(&x,p,4)` takes the address of a local
-  (`util.c:1769`). The model's locals are registers and `&local` faults
+  (`util.c:1773`, the selected branch). The model's locals are registers and `&local` faults
   (`Exec.lean:186`; `docs/c-semantics.md` §6, §8). Add address-taken locals as
   allocated cells: promote an address-taken local to a stack block at function
   entry, make `evalAddr` return that block, and route reads/writes of it
@@ -597,7 +597,7 @@ needs. `Consumer` names the roadmap item that lands the extension (D or E).
 | 19 | `&pWal->hdr.aSalt` field address | `wal.c:1047` | absent | typed desugaring | E | #16 + #17 |
 | 20 | `memcmp(...) != 0` expression call | `wal.c:1047` | statement calls only | typed desugaring | E | hoist to temp (`Program.lean:626`); `Mem` compare primitive (#30) |
 | 21 | `sqlite3Get4byte(...)` in a logical-or test | `wal.c:1072`–`:1073` | statement calls only | typed desugaring | E | hoist with short-circuit; helper binding |
-| 22 | `sqlite3Get4byte(...)` RHS of store | `wal.c:1083` | statement calls only | supported | E | call with destination (`Syntax.lean:218`) |
+| 22 | `*pnTruncate = sqlite3Get4byte(...)` deref-destination call | `wal.c:1083` | statement calls only | typed desugaring | E | hoist the call to a temp, then the deref store (#12) (`Program.lean:626`, `Exec.lean:185`) |
 | 23 | `pgno = sqlite3Get4byte(...)` | `wal.c:1053` | present shape | supported | E | callee must be in the program |
 | 24 | `band`, `shl`, `shr` for `BYTESWAP32` | `wal.c:874`–`:877` | absent | typed desugaring | D | `SArithOp` (`Syntax.lean:138`), shift typing (`Typing.lean:162`), `arithOpToVal` (`Exec.lean:55`) |
 | 25 | `(u32 *)`, `(u8 *)` pointer casts | `wal.c:896`–`:897` | absent | parser rule | D | cast expression (`Syntax.lean:159`), `castVal` (`Exec.lean:76`) |
@@ -628,7 +628,7 @@ follows (`Exec.lean:86`–`:103`):
    has size 4 and alignment 4 (`Mem.lean:41`, `:48`);
 5. a successful load decodes little-endian: `b0 + 256·b1 + 65536·b2 +
    16777216·b3`, then `Chunk.interpret .u32` normalises to `[0, 2³²)`
-   (`Mem.lean:85`–`:119`; `Core/Val.lean:56`).
+   (`Mem.lean:80`, `:85`–`:119`; `Core/Val.lean:45`, `:56`).
 
 The store side is symmetric (`Mem.lean:246`–`:256`), with the additional
 writability check. There is no effective-type or strict-aliasing state in the
@@ -692,6 +692,13 @@ writes those four bytes. A `u8` store followed by a `u32` load is defined if
 all four cells are concrete bytes; there is no "declared type" to violate.
 This is a deliberate model choice, and it is what makes the `memcpy`-based
 reader in `sqlite3Get4byte` expressible without a type-punning rule.
+
+`storeLValue` converts the assigned value to the element type
+(`castVal src lv.ty v`) before it evaluates the lvalue address
+(`Exec.lean:230`–`:240`). The conversion is pure, so a store through an
+aliased buffer writes the value computed from the pre-store heap; for the
+audited calls the conversion is the identity and the address is the same
+block and offset as the pointer argument.
 
 The C standard's effective-type rule is outside the model. Reading an object
 declared as a `u8` array through a `u32 *` is not generally allowed in C; the
@@ -861,8 +868,9 @@ from the admitted subset.
 
 ## 7. Trust ledger
 
-These are the only assumptions; each is a profile, ABI or library fact, not a
-missing language rule.
+These are the only inputs that the model does not prove; each is a profile,
+ABI, library or claim-premise fact, not a missing language rule (items 5–7 are
+premises on the claim rather than target facts).
 
 1. **Target profile.** x86-64, LP64, little-endian; `u8`/`u16`/`u32`/`u64` are
    1/2/4/8 bytes, `int` 4, `long` 8, pointers 8; `SQLITE_BYTEORDER=1234` and
@@ -931,7 +939,7 @@ selected branch 1771–1774.
 `:190`, `:208`, `:215`, `:218`, `:222`, `:226`, `:235`, `:239`, `:294`,
 `:300`–`:301`, `:470`, `:636`, `:658`, `:666`.
 `Sealean/C/Source/Exec.lean:55`, `:76`, `:80`, `:86`, `:114`, `:125`,
-`:139`, `:153`, `:185`, `:230`, `:255`, `:261`, `:287`, `:299`, `:336`,
+`:139`, `:153`, `:185`, `:230`, `:255`, `:261`, `:287`, `:300`, `:336`,
 `:367`, `:394`.
 `Sealean/C/Source/Program.lean:83`, `:92`, `:101`, `:139`, `:370`, `:511`,
 `:525`, `:556`, `:575`, `:589`, `:626`.
