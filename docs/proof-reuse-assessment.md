@@ -73,113 +73,78 @@ because of binder style or spelling.
 | Family | Copies at `1ceeb74` | Disposition |
 | --- | --- | --- |
 | `nat_mod_2_64` | `Number.lean:252` (`number_mod_2_64`), `Skip.lean:57`, `String.lean:594` (`int_mod_2_64`), `While.lean:123` | All four copies are in modules edited here. One shared copy in `Sealean/Proofs/Facts.lean:38`; the `Number` use of `number_mod_2_64` (`Number.lean:503` `@1ceeb74`, `:498` on the final tree) now names `nat_mod_2_64`; the other three local copies deleted and their uses resolve inside `Sealean.Proofs` — `Skip`, `String` and `Number` open it, and `While` declares that namespace. |
-| `Ty.interpret .u64` | Implicit: `HelperRuns.lean:6292`, `HelperRuns.lean:12366`, `ParserScalars.lean:672`. Explicit: `HelperRuns.lean:427`, `Literal.lean:128`. | The two copies in modules edited here (`ParserScalars.lean:672`, `Literal.lean:128`) merge into the explicit-`x` fact at `Sealean/Proofs/Facts.lean:50`; `ParserScalars.lean`'s implicit uses gained an explicit `_`. The three `HelperRuns` copies stay, outside the edited modules. |
-| `mem_load_u8_byte` | Nat binders: `HelperRuns.lean:6321`, `Literal.lean:152` (`literal_load_byte`), `ParserScalars.lean:685`. Block/Offset binders: `ParserFull.lean:4679`, `ParserFull.lean:10290`, `ParserScalars.lean:7479` (`scalar_load_of_cell`). | Both shapes present in the edited modules merge into `Sealean/Proofs/Facts.lean:69`; `Block`/`Offset` are `Nat` abbreviations, so the call sites unify. Literal's use became `mem_load_u8_byte hcell'`, and the four scalar-slice uses became `mem_load_u8_byte hcell`. The `HelperRuns`/`ParserFull` copies stay. |
+| `Ty.interpret .u64` | Implicit: `HelperRuns.lean:6292`, `HelperRuns.lean:12366`, `ParserScalars.lean:672`. Explicit: `HelperRuns.lean:427`, `Literal.lean:128`. | The two copies in modules edited here (`ParserScalars.lean:672`, `Literal.lean:128`) merge into the explicit-`x` fact at `Sealean/Proofs/Facts.lean:50`; `ParserScalars.lean`'s implicit uses gained an explicit `_`. A2 moved the three `HelperRuns` copies to `Facts.lean:50`; the only surviving copy is `Facts.lean:50`. |
+| `mem_load_u8_byte` | Nat binders: `HelperRuns.lean:6321`, `Literal.lean:152` (`literal_load_byte`), `ParserScalars.lean:685`. Block/Offset binders: `ParserFull.lean:4679`, `ParserFull.lean:10290`, `ParserScalars.lean:7479` (`scalar_load_of_cell`). | Both shapes present in the edited modules merge into `Sealean/Proofs/Facts.lean:69`; `Block`/`Offset` are `Nat` abbreviations, so the call sites unify. Literal's use became `mem_load_u8_byte hcell'`, and the four scalar-slice uses became `mem_load_u8_byte hcell`. A2 moved the `HelperRuns` and `ParserFull` copies to `Facts.lean:69`; the only surviving copy is `Facts.lean:69`. |
 | `Steps_trans` | `Grammar.lean:3253`, `Number.lean:539`, `String.lean:873` (private) | Merged into `Sealean/Proofs/Facts.lean:32`; `Number`'s copy was unused. Every consumer already opens `Sealean.Proofs`. |
-| `jsonFrame_refl` | `ParserFull.lean:9413` (`jsonFrame_refl_mem`), `ParserScalars.lean:4908` (`scalar_jsonFrame_refl`), `ParserSlice.lean:783` (`jsonFrame_refl`) | Three differently named variants; only the `ParserScalars` copy is in an edited module, and it is left in place for the frame follow-on. |
+| `jsonFrame_refl` | `ParserFull.lean:9413` (`jsonFrame_refl_mem`), `ParserScalars.lean:4908` (`scalar_jsonFrame_refl`), `ParserSlice.lean:783` (`jsonFrame_refl`) | A2 deleted all three and replaced them with the frame layer; no copy remains. |
 | `Resume_finish` | `Lex.lean:413` (`resume_finish`, a wrapper), `Run.lean:107` (`Resume_finish`) | The `Lex` wrapper moves to `Sealean/Proofs/Facts.lean:128`, declared inside `Sealean.C.Lex` so the fully qualified name cited by `Checks.lean:461` is unchanged. `Run.lean:107` stays. |
 | `eval_andThen_assoc` | `SourceSemantics.lean:163`, `C/String.lean:701` | Merged into `Sealean/Proofs/Facts.lean:95`, declared inside `Sealean.C.SourceSemantics` so `Checks.lean:395` keeps resolving; `C/String.lean:709` now cites the fully qualified name. |
-| `interpret_u8_of_range` | `SourceSemantics.lean:195`, `ParserScalars.lean:678` (spelled `interpret_u8_of`); explicit `HelperRuns.lean:1841` and implicit `HelperRuns.lean:6308` also match the statement | Both edited copies merge into `Sealean/Proofs/Facts.lean:45` with explicit `x`; the four `ParserScalars` uses were renamed and given an explicit `_`. The `HelperRuns` copies stay. |
-| `interpret_i32_of_range` | `SourceSemantics.lean:201`, `HelperRuns.lean:1848` | Only the `SourceSemantics` copy moves, to `Sealean/Proofs/Facts.lean:57`. |
+| `interpret_u8_of_range` | `SourceSemantics.lean:195`, `ParserScalars.lean:678` (spelled `interpret_u8_of`); explicit `HelperRuns.lean:1841` and implicit `HelperRuns.lean:6308` also match the statement | Both edited copies merge into `Sealean/Proofs/Facts.lean:45` with explicit `x`; the four `ParserScalars` uses were renamed and given an explicit `_`. A2 moved the `HelperRuns` copies to `Facts.lean:45`; the only surviving copy is `Facts.lean:45`. |
+| `interpret_i32_of_range` | `SourceSemantics.lean:201`, `HelperRuns.lean:1848` | A2 moved both copies to `Facts.lean:57` and removed the `HelperRuns` copy. |
 
 ### After the change
 
-Re-measured on the final tree, with the same commands and script:
+Two measurement points, same commands and script:
 
-- Lean source files 57; source lines 77,980; declarations at column 0 with
-  prefixes 4,418 and without 3,461; the parser accepts 4,398 declarations.
-- Duplicate groups 289 and declarations in them 1,325 for all kinds; 110 groups
-  and 221 declarations for theorem-kind statements.
+- A1 final tree (`3e970e5`): 57 files; 77,980 lines; column-0 declarations with
+  prefixes 4,418 and without 3,461; the parser accepts 4,398; duplicate groups
+  289 / 1,325 declarations (all kinds), 110 / 221 theorem-kind.
+- A2 final tree (`2189787`): 58 files; 78,167 lines; prefixes 4,418, without
+  3,457; the parser accepts 4,398; duplicate groups 282 / 1,310 (all kinds),
+  103 / 206 theorem-kind.
 
-The five groups that disappeared are the four-copy `nat_mod_2_64` group, the
-three-copy `Steps_trans` group, the two-copy `eval_andThen_assoc` group, the
-two-copy `Chunk.interpret .u8` group (`Literal.lean:145`, `Number.lean:258`),
-and the implicit-`x` `interpret_u8_of` group. Three groups shrank by one member
-without disappearing: the Nat-binder byte load (`HelperRuns.lean:6321` and the
-new `Facts` fact remain), the Block/Offset byte load (the two `ParserFull`
-copies remain), and the implicit-`x` `Ty.interpret .u64` group (the two
-`HelperRuns` copies remain). Four equal-sized groups replaced a deleted copy
-with the shared fact: explicit-`x` `Ty.interpret .u64`, explicit-`x`
-`interpret_u8_of_range`, `interpret_i32_of_range`, and `Resume_finish`.
+A2 retired seven groups: the three `jsonFrame` refl variants, the explicit and
+implicit `Ty.interpret .u64`, `interpret_u8_of_range` and
+`interpret_i32_of_range` copies in `HelperRuns`, and both `mem_load_u8_byte`
+shapes. The only surviving fact copies are `Facts.lean:45,50,57,69`;
+`Resume_finish` remains at `Facts.lean:128` and `Run.lean:107`.
 
 ## Pattern clusters
 
 Paths are relative to `Sealean/`; anchors are on the final tree.
 
-- **`Frame`.** `grep -ro 'Frame' Sealean --include='*.lean' | wc -l` → 168
-  occurrences across 12 files. Per file, with the file's first occurrence (counts
-  sum to 168):
+- **`Frame`.** 168 occurrences across 13 files. Per file, with the file's first occurrence:
 
   | File | Occurrences | First occurrence |
   | --- | --- | --- |
-  | `Examples/ParserScalars.lean` | 56 | `Examples/ParserScalars.lean:3455` |
-  | `Examples/ParserSlice.lean` | 41 | `Examples/ParserSlice.lean:107` |
-  | `Examples/ParserFull.lean` | 29 | `Examples/ParserFull.lean:4537` |
-  | `C/Source/Compose.lean` | 14 | `C/Source/Compose.lean:1094` |
+  | `Examples/ParserScalars.lean` | 54 | `Examples/ParserScalars.lean:3455` |
+  | `Examples/ParserSlice.lean` | 41 | `Examples/ParserSlice.lean:5` |
+  | `Examples/ParserFull.lean` | 24 | `Examples/ParserFull.lean:4537` |
+  | `C/Source/Compose.lean` | 14 | `C/Source/Compose.lean:1084` |
   | `C/Source/CallPath.lean` | 9 | `C/Source/CallPath.lean:597` |
-  | `Json/CBoundary.lean` | 8 | `Json/CBoundary.lean:518` |
+  | `Json/CBoundary.lean` | 9 | `Json/CBoundary.lean:518` |
+  | `Contracts/Frame.lean` | 4 | `Contracts/Frame.lean:21` |
+  | `C/Source/HelperRuns.lean` | 4 | `C/Source/HelperRuns.lean:13815` |
   | `C/Source/Theorem.lean` | 3 | `C/Source/Theorem.lean:67` |
   | `Checks.lean` | 2 | `Checks.lean:376` |
   | `C/Source/Public.lean` | 2 | `C/Source/Public.lean:79` |
-  | `C/Source/HelperRuns.lean` | 2 | `C/Source/HelperRuns.lean:14023` |
   | `Semantics/Call.lean` | 1 | `Semantics/Call.lean:141` |
   | `Contracts/Assertion.lean` | 1 | `Contracts/Assertion.lean:149` |
 
-- **`jsonFrame_`.** `grep -ro 'jsonFrame_' Sealean --include='*.lean' | wc -l`
-  → 59 occurrences. `grep -ro 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u | wc -l`
-  → 19, the number of distinct file/name pairs, because `-r -o` prefixes the
-  file; `grep -roh 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u | wc -l`
-  → 8, the number of distinct identifiers: `jsonFrame_header_extend`,
-  `jsonFrame_input_preserved`, `jsonFrame_mono`, `jsonFrame_other_cells`,
-  `jsonFrame_refl`, `jsonFrame_refl_mem`, `jsonFrame_shift`, `jsonFrame_store`.
-  The predicate and its lemmas are declared at:
+- **`jsonFrame_`.** 43 occurrences over 8 files, 15 file/name pairs and 5
+  identifiers. A2 deleted `jsonFrame_refl`, `jsonFrame_refl_mem`,
+  `jsonFrame_shift` and `scalar_jsonFrame_refl`. The declarations are:
 
   | Name | Declaration |
   | --- | --- |
-  | `jsonFrame` | `Examples/ParserSlice.lean:107` (`def`) |
-  | `jsonFrame_header_extend` | `C/Source/Compose.lean:1094` |
+  | `jsonFrame` | `Examples/ParserSlice.lean:108` (`def`) |
+  | `jsonFrame_header_extend` | `C/Source/Compose.lean:1084` |
   | `jsonFrame_input_preserved` | `Json/CBoundary.lean:1248` |
-  | `jsonFrame_mono` | `Examples/ParserFull.lean:9430` |
+  | `jsonFrame_mono` | `Examples/ParserFull.lean:9304` |
   | `jsonFrame_other_cells` | `Json/CBoundary.lean:1272` |
-  | `jsonFrame_refl` | `Examples/ParserSlice.lean:783` (`private`) |
-  | `jsonFrame_refl_mem` | `Examples/ParserFull.lean:9413` |
-  | `jsonFrame_shift` | `Examples/ParserFull.lean:9419` |
-  | `jsonFrame_store` | `Examples/ParserSlice.lean:787` |
+  | `jsonFrame_store` | `Examples/ParserSlice.lean:784` |
 
-  The `jsonFrame_refl` proposition is also declared under another name,
-  `scalar_jsonFrame_refl`, at `Examples/ParserScalars.lean:4880`; the table has
-  one row per declared identifier, so it is not exhaustive of the proposition's
-  declarations. Per file, with the first `jsonFrame_` occurrence (counts sum to
-  59):
+  Per file, with the first occurrence (counts sum to 43): `ParserSlice` 12 at
+  `784`; `ParserScalars` 11 at `5013`; `Compose` 6 at `1084`; `CBoundary` 4 at
+  `1248`; `CallPath` 4 at `805`; `ParserFull` 3 at `9304`; `Checks` 2 at `376`;
+  `Public` 1 at `98`.
 
-  | File | Occurrences | First occurrence |
-  | --- | --- | --- |
-  | `Examples/ParserSlice.lean` | 18 | `Examples/ParserSlice.lean:783` |
-  | `Examples/ParserScalars.lean` | 17 | `Examples/ParserScalars.lean:4880` |
-  | `Examples/ParserFull.lean` | 7 | `Examples/ParserFull.lean:9413` |
-  | `C/Source/Compose.lean` | 6 | `C/Source/Compose.lean:1094` |
-  | `Json/CBoundary.lean` | 4 | `Json/CBoundary.lean:1248` |
-  | `C/Source/CallPath.lean` | 4 | `C/Source/CallPath.lean:805` |
-  | `Checks.lean` | 2 | `Checks.lean:376` |
-  | `C/Source/Public.lean` | 1 | `C/Source/Public.lean:98` |
-
-- **`inBounds`.** `grep -ro 'inBounds' Sealean --include='*.lean' | wc -l` → 220
-  occurrences; `grep -r 'inBounds' Sealean --include='*.lean' | wc -l` → 214
-  lines. Per file, with the first occurrence (counts sum to 220):
-
-  | File | Occurrences | First occurrence |
-  | --- | --- | --- |
-  | `Examples/ParserScalars.lean` | 58 | `Examples/ParserScalars.lean:806` |
-  | `Examples/ParserSlice.lean` | 43 | `Examples/ParserSlice.lean:122` |
-  | `C/Source/HelperRuns.lean` | 42 | `C/Source/HelperRuns.lean:53` |
-  | `Examples/ParserFull.lean` | 32 | `Examples/ParserFull.lean:1055` |
-  | `C/Source/Compose.lean` | 17 | `C/Source/Compose.lean:879` |
-  | `Examples/Whitespace.lean` | 9 | `Examples/Whitespace.lean:71` |
-  | `Examples/Grammar.lean` | 7 | `Examples/Grammar.lean:4787` |
-  | `Examples/Literal.lean` | 5 | `Examples/Literal.lean:106` |
-  | `Examples/StoreByte.lean` | 3 | `Examples/StoreByte.lean:29` |
-  | `Examples/Emit.lean` | 3 | `Examples/Emit.lean:296` |
-  | `Core/Mem.lean` | 1 | `Core/Mem.lean:221` |
+- **`inBounds`.** 226 occurrences over 219 lines across 12 files. Per file,
+  with the first occurrence (counts sum to 226): `ParserScalars` 58 at `806`;
+  `ParserSlice` 43 at `123`; `HelperRuns` 29 at `1254`; `ParserFull` 28 at
+  `1055`; `Contracts/Frame` 25 at `10`; `Compose` 15 at `969`; `Whitespace` 9
+  at `71`; `Grammar` 7 at `4787`; `Literal` 5 at `106`; `StoreByte` 3 at `29`;
+  `Emit` 3 at `296`; `Core/Mem` 1 at `221`.
 
 - **`HaltsTo.step`.** `grep -ro 'HaltsTo\.step' Sealean --include='*.lean' | wc -l`
   → 448 occurrences; the line count `grep -r 'HaltsTo\.step' ... | wc -l` → 244.
@@ -241,17 +206,16 @@ contract is stated through it.
 `Sealean.C.Lex.resume_finish`, with their call sites in the edited modules
 migrated and their local copies deleted.
 
-**Frame and in-bounds follow-on (A2).** The frame family is the largest
-remaining repeat: `jsonFrame_*` accounts for 59 occurrences over 8 identifiers
-and 8 files, including the `jsonFrame_refl` trio at `ParserFull.lean:9413`,
-`ParserScalars.lean:4880` and `ParserSlice.lean:783`. The copies of the
-interpretation and byte-load facts that remain outside the edited modules sit
-at `HelperRuns.lean:6292,6308,6321,427,1841,1848,1864,2438` and
-`ParserFull.lean:4679,10290`. The `inBounds` predicates (220 occurrences over
-214 lines) and the `HaltsTo.step` transport (448 occurrences over 244 lines)
-belong to the same layer. The large JSON modules `HelperRuns`,
-`ParserFull` and `ParserSlice` are the bulk of it and were deliberately left
-untouched here.
+**Frame and in-bounds extraction (A2, done).** `Sealean/Contracts/Frame.lean`
+states memory agreement outside a region and proves preservation for store,
+source `storeLValue`, source step, source run and source halt, plus
+writability/in-bounds invariance. It replaced the exact `jsonFrame_*` and
+per-helper instances and moved the left-over byte-load and interpretation facts
+to `Facts.lean`: 26 local declarations deleted, every call site migrated. The
+kept families are `jsonFrame`, `jsonFrame_mono`, `jsonFrame_store`,
+`jsonFrame_other_cells`, `jsonFrame_header_extend`,
+`jsonFrame_input_preserved`, `jsonLex_writable_frame`, `jsonFull_tail_frame`,
+`jsonFull_post_of_frame` and `jsonScalars_frame_of_post`.
 
 **Triples and loop follow-on (A3).** `while_rule` is a single statement applied
 at nine sites, and the decreasing-variant pattern around it overlaps the 15
@@ -274,6 +238,10 @@ first, then the cited file with its old and new line.
 | `docs/json-proof.md:124` | `Examples.scanString_totalCorrect` | `String.lean:2361` | `String.lean:2350` |
 | `docs/c-json-parser.md:399` | `Examples.bytes_unique` | `ParserScalars.lean:3670` | `ParserScalars.lean:3642` |
 | `docs/c-json-parser.md:408` | `Examples.drive` | `Grammar.lean:127` | `Grammar.lean:128` |
+| `docs/c-json-parser.md:398` | `Examples.jsonFull_totalCorrect` | `ParserFull.lean:9814` | `ParserFull.lean:9684` |
+| `docs/c-json-parser.md:399` | `Examples.jsonFull_faultFree` | `ParserFull.lean:10136` | `ParserFull.lean:10006` |
+| `docs/c-json-parser.md:400` | `Examples.refLex_tokensWellFormed` | `ParserFull.lean:8625` | `ParserFull.lean:8592` |
+| `docs/c-json-parser.md:726` | `Examples.jsonFullPre` | `ParserFull.lean:8458` | `ParserFull.lean:8425` |
 
 The `Grammar.lean` citation moves by one line because the module gained an
 `import Sealean.Proofs.Facts` line; the deletion of its `Steps_trans` is far

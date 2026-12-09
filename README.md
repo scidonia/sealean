@@ -64,6 +64,7 @@ from a cached build.
 | `Sealean/Contracts/Footprint.lean` | finite byte footprints and separation |
 | `Sealean/Contracts/Assertion.lean` | byte-range, points-to, initialization and permission assertions |
 | `Sealean/Contracts/Contract.lean` | pre/post contracts and satisfaction predicates |
+| `Sealean/Contracts/Frame.lean` | memory agreement outside a region, preservation lemmas, writability and in-bounds invariance |
 | `Sealean/Contracts/Extern.lean` | kernel contract view and a two-call composed contract |
 | `Sealean/Examples/StoreByte.lean` | worked contract `void store_byte(uint8_t *p) { *p = 42; }` |
 | `Sealean/Examples/Skip.lean` | total-correctness fixture for `skip` |

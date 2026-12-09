@@ -395,9 +395,9 @@ In construction order, with module anchors:
   the entry facts are obtained first, then the reference's parse result is
   matched and the premise supplies the `.ok` and `.error` branches.
 - `jsonParse_entry` is `Examples.jsonFull_totalCorrect`
-  (`Sealean/Examples/ParserFull.lean:9814`), `Examples.jsonFull_faultFree`
-  (`:10136`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3642`),
-  `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8625`),
+  (`Sealean/Examples/ParserFull.lean:9684`), `Examples.jsonFull_faultFree`
+  (`:10006`), `Examples.bytes_unique` (`Sealean/Examples/ParserScalars.lean:3642`),
+  `Examples.refLex_tokensWellFormed` (`Sealean/Examples/ParserFull.lean:8592`),
   `decodeHeapWords_eq` (`Sealean/Json/CBoundary.lean:289`) and
   `heapRecordWords_recordBytes` (`Sealean/Json/CBoundary.lean:133`).
 - `jsonFull_totalCorrect` rests on the lexer and machine total-correctness
@@ -723,7 +723,7 @@ The trusted items beyond the theorem are:
   related to the theorem. That correspondence is unproved and is not an axiom
   of the proof.
 - The caller preconditions `jsonFullPre` states
-  (`Sealean/Examples/ParserFull.lean:8458`): the argument shape, `2 ≤ cap`,
+  (`Sealean/Examples/ParserFull.lean:8425`): the argument shape, `2 ≤ cap`,
   `cap < 2^64`, the tape's writability and record permissions, the input's
   readability, and the revision-1 record-window clause
   `db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16`. The stronger source
