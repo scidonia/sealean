@@ -5300,20 +5300,6 @@ theorem jsonLexAux_bytes_store {db tb : Block} {do' to' n cap k : Nat} {bs : Jso
   · rw [storedU64_cell_other hne]
     exact hcell
 
-theorem jsonLexAux_frame_store_ext {m0 m : Mem} {tb : Block} {base k : Nat} {blk : Alloc}
-    {w : Int} (hframe : jsonFrame m0 m tb base (8 * k)) (hblk : m.blocks tb = some blk) :
-    jsonFrame m0 (storedU64 m blk tb (base + 8 * k) w) tb base (8 * (k + 1)) := by
-  refine ⟨?_, ?_⟩
-  · intro b hb
-    rw [storedU64_blocks_other hb]
-    exact hframe.1 b hb
-  · intro j hj
-    have hout : ¬ (base + 8 * k ≤ j ∧ j < base + 8 * k + 8) := by
-      intro hc
-      exact hj (by constructor <;> omega)
-    rw [storedU64_cell_same_out hblk hout]
-    exact hframe.2 j (by intro hc; exact hj (by constructor <;> omega))
-
 theorem jsonLexAux_take_succ_eq {toks : List Json.Token} {k : Nat} {tk : Json.Token}
     (hget : toks.get? k = some tk) : toks.take (k + 1) = toks.take k ++ [tk] := by
   obtain ⟨hk, hEq⟩ := List.getElem?_eq_some_iff.mp (by simpa [List.get?] using hget)
@@ -6175,8 +6161,7 @@ theorem jsonLexAux_body_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m
           change jsonFrame m0 (storedU64 m blk tb (to' + 8 * (2 + k))
             (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16) (8 * (k + 1))
           rw [← haddr]
-          exact jsonLexAux_frame_store_ext (base := to' + 16) (k := k)
-            (w := (encodeRecord tk.kind tk.start tk.stop : Int)) hframe hblk
+          exact Frame.update_blocks_extend hframe hblk
         by_cases hcont : tk.stop < n
         · -- the loop continues
           have hcondT' : evalCond (jsonLexAux_lexEnv db tb do' to' tk.stop n cap (k + 1)
@@ -9332,31 +9317,12 @@ theorem jsonMachineKernel_exec {tb : Block} {to' : Offset} {count : Nat}
 
 /-! ### Frame and status helpers for the entry composition -/
 
-theorem jsonFrame_refl_mem (m : Mem) (tb : Block) (to' : Offset) (len : Nat) :
-    jsonFrame m m tb to' len :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl⟩
-
-/-- Re-basing a written-region frame by a fixed offset.
--/
-theorem jsonFrame_shift {m m' : Mem} {tb : Block} {to' : Offset} {k len : Nat}
-    (h : jsonFrame m m' tb (to' + k) len) :
-    jsonFrame m m' tb to' (k + len) := by
-  refine ⟨h.1, ?_⟩
-  intro j hj
-  apply h.2 j
-  intro hmem
-  exact hj ⟨Nat.le_trans (Nat.le_add_right to' k) hmem.1, by omega⟩
-
 /-- Lengthening a written-region frame.
 -/
 theorem jsonFrame_mono {m m' : Mem} {tb : Block} {to' : Offset} {len : Nat}
     (h : jsonFrame m m' tb to' len) {len' : Nat} (hle : len ≤ len') :
-    jsonFrame m m' tb to' len' := by
-  refine ⟨h.1, ?_⟩
-  intro j hj
-  apply h.2 j
-  intro hmem
-  exact hj ⟨hmem.1, Nat.lt_of_lt_of_le hmem.2 (Nat.add_le_add_left hle to')⟩
+    jsonFrame m m' tb to' len' :=
+  Frame.mono h hle
 
 /-- The lexer's status is one of `ok`, `invalid` and `outOfCapacity`. -/
 theorem refLexStatus_cases (bs : Json.Bytes) (cap : Nat) :
@@ -9960,7 +9926,7 @@ theorem jsonFull_totalCorrect :
       have hrecFin : tapeRecords mfin tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) :=
         jsonFull_tail_records hrec' hblk
       have hframeFin : jsonFrame m mfin tb to' (16 + 8 * refLexCount bs cap) :=
-        jsonFull_tail_frame (jsonFrame_shift (k := 16) hframe') hblk (by omega)
+        jsonFull_tail_frame (Frame.shift (k := 16) hframe') hblk (by omega)
       refine ⟨.int (Json.Abi.statusCode (refStatus bs cap)),
         mfin, ?_, ?_⟩
       · exact hpref hstepM1 (HaltsTo.step hstepM2 htail)
@@ -10041,7 +10007,7 @@ theorem jsonFull_totalCorrect :
       have hrecFin : tapeRecords mfin tb (to' + 16) ((refLex bs).take (refLexCount bs cap)) :=
         jsonFull_tail_records hrec' hblk
       have hframeFin : jsonFrame m mfin tb to' (16 + 8 * refLexCount bs cap) :=
-        jsonFull_tail_frame (jsonFrame_shift (k := 16) hframe') hblk (by omega)
+        jsonFull_tail_frame (Frame.shift (k := 16) hframe') hblk (by omega)
       refine ⟨.int (Json.Abi.statusCode (refStatus bs cap)),
         mfin, ?_, ?_⟩
       · exact hpref hstepM1 (HaltsTo.step hstepM2 htail)

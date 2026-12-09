@@ -14024,8 +14024,7 @@ theorem json_lex_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem
               (storedU64 m blk tb (to' + 8 * (2 + k))
                 (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16) (8 * (k + 1)) := by
             rw [← haddr]
-            exact jsonLexAux_frame_store_ext (base := to' + 16) (k := k)
-              (w := (encodeRecord tk.kind tk.start tk.stop : Int)) hframe hblk
+            exact Sealean.Contracts.Frame.update_blocks_extend hframe hblk
           -- the tokenizer's prefix property at the new cursor
           have hprefix' : (tokenizeFrom bs tk.stop = none → Walk.tokenize bs = none) ∧
               (∀ t, tokenizeFrom bs tk.stop = some t →
@@ -14166,8 +14165,7 @@ theorem json_lex_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem
               (storedU64 m blk tb (to' + 8 * (2 + k))
                 (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16) (8 * (k + 1)) := by
             rw [← haddr]
-            exact jsonLexAux_frame_store_ext (base := to' + 16) (k := k)
-              (w := (encodeRecord tk.kind tk.start tk.stop : Int)) hframe hblk
+            exact Sealean.Contracts.Frame.update_blocks_extend hframe hblk
           have hlex0 : refLexAux bs fuel' tk.stop = [] := by
             cases fuel' with
             | zero => simp [refLexAux]

@@ -4876,11 +4876,6 @@ private theorem scalar_parser_record_word_eval (env : Env) (m : Mem) (i : Nat)
   apply congrArg (fun z : Int => (Val.int z : Val))
   omega
 
-
-private theorem scalar_jsonFrame_refl (m : Mem) (tb : Block) (to' : Offset) (len : Nat) :
-    jsonFrame m m tb to' len :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl⟩
-
 /-- Every `Json.Kind` tag is at most `10`. -/
 theorem kindTag_le_ten (kind : Json.Kind) : kindTag kind ≤ 10 := by
   cases kind <;> decide
@@ -5013,7 +5008,7 @@ private theorem scalar_ok_stores
       · simpa [twoWords, okHeader, Json.Abi.offsetWord] using hload1
     · exact storedU64_load (m := m2) (blk := blk2) (b := tb) (o := to' + 8 * 2)
         (w := (w : Int)) hm2blk hb2q hal2 (Int.natCast_nonneg w) hw64
-    · have hf0 : jsonFrame m m tb to' 24 := scalar_jsonFrame_refl m tb to' 24
+    · have hf0 : jsonFrame m m tb to' 24 := Frame.refl m tb to' 24
       have hf1 : jsonFrame m m1 tb to' 24 :=
         jsonFrame_store (o := to' + 8 * 0) (len := 24) (w := (0 : Int)) hf0 htb
           ⟨frame_lo to' (8 * 0), by show to' + 8 ≤ to' + 24; exact frame_hi to' 8 24 (by decide)⟩
@@ -5094,7 +5089,7 @@ private theorem scalar_cap_then_halts
     · refine ⟨?_, ?_⟩
       · simpa [twoWords, capacityHeader, Json.Abi.statusWord, Json.Abi.statusCode] using hm2load
       · simpa [twoWords, capacityHeader, Json.Abi.offsetWord] using hm2load1
-    · have hf0 : jsonFrame m m tb to' 16 := scalar_jsonFrame_refl m tb to' 16
+    · have hf0 : jsonFrame m m tb to' 16 := Frame.refl m tb to' 16
       have hf1 : jsonFrame m m1 tb to' 16 :=
         jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := (4 : Int)) hf0 htb
           ⟨frame_lo to' (8 * 0), by show to' + 8 ≤ to' + 16; exact frame_hi to' 8 16 (by decide)⟩
@@ -5171,7 +5166,7 @@ private theorem scalar_invalid_halts_rest
     · refine ⟨?_, ?_⟩
       · simpa [twoWords, invalidHeader, Json.Abi.statusWord, Json.Abi.statusCode] using hm2load
       · simpa [twoWords, invalidHeader, Json.Abi.offsetWord] using hm2load1
-    · have hf0 : jsonFrame m m tb to' 16 := scalar_jsonFrame_refl m tb to' 16
+    · have hf0 : jsonFrame m m tb to' 16 := Frame.refl m tb to' 16
       have hf1 : jsonFrame m m1 tb to' 16 :=
         jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := (1 : Int)) hf0 htb
           ⟨frame_lo to' (8 * 0), by show to' + 8 ≤ to' + 16; exact frame_hi to' 8 16 (by decide)⟩
@@ -5248,7 +5243,7 @@ private theorem scalar_invalid_halts_stop
     · refine ⟨?_, ?_⟩
       · simpa [twoWords, invalidHeader, Json.Abi.statusWord, Json.Abi.statusCode] using hm2load
       · simpa [twoWords, invalidHeader, Json.Abi.offsetWord] using hm2load1
-    · have hf0 : jsonFrame m m tb to' 16 := scalar_jsonFrame_refl m tb to' 16
+    · have hf0 : jsonFrame m m tb to' 16 := Frame.refl m tb to' 16
       have hf1 : jsonFrame m m1 tb to' 16 :=
         jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := (1 : Int)) hf0 htb
           ⟨frame_lo to' (8 * 0), by show to' + 8 ≤ to' + 16; exact frame_hi to' 8 16 (by decide)⟩
@@ -6027,7 +6022,7 @@ private theorem scalar_limit_halts (db tb : Block) (do' to' : Offset) (n cap : N
     · refine ⟨?_, ?_⟩
       · simpa [twoWords, tooLongHeader, Json.Abi.statusWord, Json.Abi.statusCode] using hm2load
       · simpa [twoWords, tooLongHeader, Json.Abi.offsetWord] using hm2load1
-    · have hf0 : jsonFrame m m tb to' 16 := scalar_jsonFrame_refl m tb to' 16
+    · have hf0 : jsonFrame m m tb to' 16 := Frame.refl m tb to' 16
       have hf1 : jsonFrame m m1 tb to' 16 :=
         jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := (2 : Int)) hf0 htb
           ⟨frame_lo to' (8 * 0), by show to' + 8 ≤ to' + 16; exact frame_hi to' 8 16 (by decide)⟩

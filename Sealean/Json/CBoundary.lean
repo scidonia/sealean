@@ -1273,7 +1273,7 @@ theorem jsonFrame_other_cells {m m' : Mem} {tb : Block} {to' len : Nat}
     (h : jsonFrame m m' tb to' len) :
     ∀ (b : Block) (o : Offset), b ≠ tb → m'.cell? b o = m.cell? b o := by
   intro b o hb
-  simp [Mem.cell?, h.1 b hb]
+  exact Frame.cell_other h b o hb
 
 /-- The frame length fits inside the admitted tape region. -/
 theorem frame_length_le_cap (bs : Bytes) {cap : Nat} (h2 : 2 ≤ cap) :

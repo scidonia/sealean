@@ -781,28 +781,16 @@ theorem json_store_word (db tb : Block) (do' to' : Offset) (i n cap q w : Nat) (
   simp [storeLValue, parserTapeIdx, haddr, LValue.ty, Chunk.ofTy?,
     storeU64_eq_stored hblk hin hal' hw]
 
-private theorem jsonFrame_refl (m : Mem) (tb : Block) (to' : Offset) (len : Nat) :
-    jsonFrame m m tb to' len :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl⟩
-
 theorem jsonFrame_store {m m' : Mem} {blk : Alloc} {tb : Block} {to' o : Offset}
     {len : Nat} {w : Int}
     (hframe : jsonFrame m m' tb to' len) (hblk : m'.blocks tb = some blk)
     (ho : to' ≤ o ∧ o + 8 ≤ to' + len) :
     jsonFrame m (storedU64 m' blk tb o w) tb to' len := by
-  refine ⟨?_, ?_⟩
-  · intro b hb
-    show (if b = tb then some (blk.writeRange o (Chunk.encode .u64 (.int w))) else m'.blocks b) =
-      m.blocks b
-    rw [if_neg hb]
-    exact hframe.1 b hb
-  · intro j hj
-    rw [storedU64_cell_same_out hblk ?_]
-    exact hframe.2 j hj
-    intro hmem
-    obtain ⟨ho1, ho2⟩ := ho
-    obtain ⟨hm1, hm2⟩ := hmem
-    exact hj ⟨Nat.le_trans ho1 hm1, Nat.lt_of_lt_of_le hm2 ho2⟩
+  have hlen : (Chunk.encode .u64 (.int w)).length = 8 := by
+    simp [Chunk.encode, Chunk.encodeInt]
+  refine Frame.update_blocks (vals := Chunk.encode .u64 (.int w)) hframe hblk ⟨ho.1, ?_⟩
+  rw [hlen]
+  exact ho.2
 
 /-! ## Record word, token decode, and object extent -/
 
@@ -1187,7 +1175,7 @@ theorem json_tail_total
                   tb (to' + 8 * 1) 0).load .u64 tb (to' + 8) = .ok (.int 0) := by
                 simpa using hm2load
               simpa [Json.Abi.offsetWord, capacityHeader] using h0
-            · have hf0 : jsonFrame m₀ m₀ tb to' 16 := jsonFrame_refl m₀ tb to' 16
+            · have hf0 : jsonFrame m₀ m₀ tb to' 16 := Frame.refl m₀ tb to' 16
               have hf1 : jsonFrame m₀ (storedU64 m₀ tblk tb (to' + 8 * 0) 4) tb to' 16 :=
                 jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := 4) hf0 htb
                   ⟨Nat.le_refl _, Nat.add_le_add_left (by decide : 8 ≤ 16) to'⟩
@@ -1435,7 +1423,7 @@ theorem json_tail_total
                   hm2blk hb2q hal2 (by exact_mod_cast (Nat.zero_le _)) hwbound
               rw [json_record_word_form]
               simpa using hl3
-            · have hf0 : jsonFrame m₀ m₀ tb to' 24 := jsonFrame_refl m₀ tb to' 24
+            · have hf0 : jsonFrame m₀ m₀ tb to' 24 := Frame.refl m₀ tb to' 24
               have hf1 : jsonFrame m₀ (storedU64 m₀ tblk tb (to' + 8 * 0) 0) tb to' 24 :=
                 jsonFrame_store (o := to' + 8 * 0) (len := 24) (w := 0) hf0 htb
                   ⟨Nat.le_refl _, Nat.add_le_add_left (by decide : 8 ≤ 24) to'⟩
@@ -1547,7 +1535,7 @@ theorem json_tail_total
             exact hnull ⟨hk, hnullk⟩
           · simpa [Json.Abi.statusWord, Json.Abi.statusCode, invalidHeader] using hm2load
           · simpa [Json.Abi.offsetWord, invalidHeader] using hm2load1
-          · have hf0 : jsonFrame m₀ m₀ tb to' 16 := jsonFrame_refl m₀ tb to' 16
+          · have hf0 : jsonFrame m₀ m₀ tb to' 16 := Frame.refl m₀ tb to' 16
             have hf1 : jsonFrame m₀ (storedU64 m₀ tblk tb (to' + 8 * 0) 1) tb to' 16 :=
               jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := 1) hf0 htb
                 ⟨Nat.le_refl _, Nat.add_le_add_left (by decide : 8 ≤ 16) to'⟩
@@ -1919,7 +1907,7 @@ theorem jsonParse_totalCorrect :
       · refine ⟨db, tb, do', to', n, cap, rfl, Or.inl ⟨h8, rfl, ⟨?_, ?_⟩, ?_⟩⟩
         · simpa [Json.Abi.statusWord, Json.Abi.statusCode, tooLongHeader] using hm2load
         · simpa [Json.Abi.offsetWord, tooLongHeader] using hm2load1
-        · have hf0 : jsonFrame m m tb to' 16 := jsonFrame_refl m tb to' 16
+        · have hf0 : jsonFrame m m tb to' 16 := Frame.refl m tb to' 16
           have hf1 : jsonFrame m (storedU64 m tblk tb (to' + 8 * 0) 2) tb to' 16 :=
             jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := 2) hf0 htb
               ⟨Nat.le_refl _, Nat.add_le_add_left (by decide : 8 ≤ 16) to'⟩
@@ -2209,7 +2197,7 @@ theorem jsonParse_limit_return
         (HaltsTo.step hstep7 (HaltsTo.step hstep8 (HaltsTo.ret hstep9))))))))
     · simpa [Json.Abi.statusWord, Json.Abi.statusCode, tooLongHeader] using hm2load
     · simpa [Json.Abi.offsetWord, tooLongHeader] using hm2load1
-    · have hf0 : jsonFrame m m tb to' 16 := jsonFrame_refl m tb to' 16
+    · have hf0 : jsonFrame m m tb to' 16 := Frame.refl m tb to' 16
       have hf1 : jsonFrame m (storedU64 m tblk tb (to' + 8 * 0) 2) tb to' 16 :=
         jsonFrame_store (o := to' + 8 * 0) (len := 16) (w := 2) hf0 htb
           ⟨Nat.le_refl _, Nat.add_le_add_left (by decide : 8 ≤ 16) to'⟩
