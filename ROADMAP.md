@@ -16,7 +16,10 @@ The header/ABI cleanup lands first so the source artifact is cut against the
 final header. S1 then fixes the independent source semantics and theorem type.
 S2 and S3 prove the first source call path and the reachable fragment; S4
 composes the eight helper transitions; S5 transports the public theorem; S7
-publishes the reproducible record.
+publishes the reproducible record. S4's lexer conjunct takes `jsonLexPreTape`,
+the prepared-tape precondition: `jsonLexPre` alone admits a tape whose header
+words are read-only, and a store cannot make them writable, so S4b carries the
+`Compose.lean` correction.
 
 | Item | Outcome |
 | --- | --- |
@@ -31,6 +34,28 @@ publishes the reproducible record.
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "The lexer call's source precondition must carry the prepared tape, so the interface correction lives in Compose.lean beside HelperRuns.lean",
+      "changes": [
+        {
+          "item": "S4b",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/HelperRuns.lean"
+          ],
+          "to": [
+            "Sealean/C/Source/HelperRuns.lean",
+            "Sealean/C/Source/Compose.lean"
+          ],
+          "basis": "boundary"
+        }
+      ]
+    }
+  ],
   "collector": "dag/c-semantics-closure",
   "base": "78a9385",
   "merge": "merge",
@@ -42,15 +67,27 @@ publishes the reproducible record.
       "id": "SRCSEM",
       "name": "independent source semantics",
       "owner": "S1",
-      "surface": ["Sealean/C/Source/Program.lean", "Sealean/C/Source/Theorem.lean"],
-      "consumers": ["S2", "S3", "S4", "S5"]
+      "surface": [
+        "Sealean/C/Source/Program.lean",
+        "Sealean/C/Source/Theorem.lean"
+      ],
+      "consumers": [
+        "S2",
+        "S3",
+        "S4",
+        "S5"
+      ]
     },
     {
       "id": "FINAL",
       "name": "concrete source entry theorem",
       "owner": "S5",
-      "surface": ["Sealean/C/Source/Public.lean"],
-      "consumers": ["S7"]
+      "surface": [
+        "Sealean/C/Source/Public.lean"
+      ],
+      "consumers": [
+        "S7"
+      ]
     }
   ],
   "items": [
@@ -82,7 +119,9 @@ publishes the reproducible record.
       "id": "S1",
       "title": "Independent source semantics and theorem contract",
       "outcome": "An independent C source semantics (Clight or a restricted semantics defined without Frontend.lowerFunc), the concrete shipped source program, the source judgment, and the final theorem type are fixed with the target model, source/header and trust boundary stated.",
-      "dependsOn": ["S6"],
+      "dependsOn": [
+        "S6"
+      ],
       "ownedPaths": [
         "Sealean/C/Source/Syntax.lean",
         "Sealean/C/Source/Typing.lean",
@@ -106,8 +145,12 @@ publishes the reproducible record.
       "id": "S2",
       "title": "First source call-and-return path",
       "outcome": "A real admitted call returns through the source semantics for leading whitespace + null, through both header stores, with the public decode and caller memory relation checked.",
-      "dependsOn": ["S1"],
-      "ownedPaths": ["Sealean/C/Source/CallPath.lean"],
+      "dependsOn": [
+        "S1"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/CallPath.lean"
+      ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
@@ -121,8 +164,12 @@ publishes the reproducible record.
       "id": "S3",
       "title": "Reachable source fragment semantics",
       "outcome": "Every reachable source expression and statement form has its target type, promotion, literal, arithmetic, short-circuit, indexing, alignment and frame obligation proved for this translation unit, including early exits.",
-      "dependsOn": ["S1"],
-      "ownedPaths": ["Sealean/C/Source/Fragment.lean"],
+      "dependsOn": [
+        "S1"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/Fragment.lean"
+      ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
@@ -136,8 +183,13 @@ publishes the reproducible record.
       "id": "S4",
       "title": "Compose the eight source helper transitions",
       "outcome": "The generic call-site composition, source summary relation, the four deferred metatheorems/step-run infrastructure and witness-level finite helper runs are proved; the universal eight runs are the named residual SourceHelperRuns, discharged by S4b.",
-      "dependsOn": ["S2", "S3"],
-      "ownedPaths": ["Sealean/C/Source/Compose.lean"],
+      "dependsOn": [
+        "S2",
+        "S3"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/Compose.lean"
+      ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
@@ -152,8 +204,13 @@ publishes the reproducible record.
       "id": "S4b",
       "title": "Universal source helper runs",
       "outcome": "SourceHelperRuns is proved universally for the eight reachable helper targets, discharging S4's conditional bridge: every admitted helper call has a finite defined source run returning to its caller with the related state.",
-      "dependsOn": ["S4"],
-      "ownedPaths": ["Sealean/C/Source/HelperRuns.lean"],
+      "dependsOn": [
+        "S4"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/HelperRuns.lean",
+        "Sealean/C/Source/Compose.lean"
+      ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
@@ -168,7 +225,10 @@ publishes the reproducible record.
       "id": "S5",
       "title": "Transport the public ABI theorem",
       "outcome": "The concrete source entry satisfies shipped_json_parse_c_correct: universal terminated defined returns, frame, returned count and decoded tape, and cReference success/refusal agreement for every admitted call.",
-      "dependsOn": ["S4", "S4b"],
+      "dependsOn": [
+        "S4",
+        "S4b"
+      ],
       "ownedPaths": [
         "Sealean/C/Source/Public.lean",
         "Sealean/Json/CBoundary.lean",
@@ -190,8 +250,13 @@ publishes the reproducible record.
       "id": "S7",
       "title": "Final source-semantics report",
       "outcome": "One reproducible record states the exact source semantics, theorem/type, axioms, source and header, target model, limits, reference boundary and every remaining trusted assumption.",
-      "dependsOn": ["S5"],
-      "ownedPaths": ["README.md", "docs"],
+      "dependsOn": [
+        "S5"
+      ],
+      "ownedPaths": [
+        "README.md",
+        "docs"
+      ],
       "profile": "Focused",
       "workflow": "build-first",
       "evidence": [
