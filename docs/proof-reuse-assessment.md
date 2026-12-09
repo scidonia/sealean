@@ -28,6 +28,9 @@ fenced script is the reproducible source.
   stripped, a non-empty statement required): 4,409, printed by the script
   below.
 
+These commands cover `Sealean/`; the import-only root `Sealean.lean` (54 lines,
+0 declarations) lies outside every count.
+
 Both column-0 counts anchor on the first character, so a declaration indented
 inside a `where` or `let` block is not counted; that is the floor, not an
 inventory of every local definition.
@@ -83,7 +86,7 @@ because of binder style or spelling.
 
 Re-measured on the final tree, with the same commands and script:
 
-- Lean source files 57; source lines 77,978; declarations at column 0 with
+- Lean source files 57; source lines 77,980; declarations at column 0 with
   prefixes 4,418 and without 3,461; the parser accepts 4,398 declarations.
 - Duplicate groups 289 and declarations in them 1,325 for all kinds; 110 groups
   and 221 declarations for theorem-kind statements.
@@ -123,9 +126,10 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   | `Contracts/Assertion.lean` | 1 | `Contracts/Assertion.lean:149` |
 
 - **`jsonFrame_`.** `grep -ro 'jsonFrame_' Sealean --include='*.lean' | wc -l`
-  → 59 occurrences. A `sort -u | wc -l` form of that command prints `file:match`,
-  so the count of 19 is distinct file/name pairs, not distinct identifiers; the
-  distinct identifiers are 8: `jsonFrame_header_extend`,
+  → 59 occurrences. `grep -ro 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u | wc -l`
+  → 19, the number of distinct file/name pairs, because `-r -o` prefixes the
+  file; `grep -roh 'jsonFrame_[A-Za-z0-9_]*' Sealean --include='*.lean' | sort -u | wc -l`
+  → 8, the number of distinct identifiers: `jsonFrame_header_extend`,
   `jsonFrame_input_preserved`, `jsonFrame_mono`, `jsonFrame_other_cells`,
   `jsonFrame_refl`, `jsonFrame_refl_mem`, `jsonFrame_shift`, `jsonFrame_store`.
   The predicate and its lemmas are declared at:
@@ -142,7 +146,11 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   | `jsonFrame_shift` | `Examples/ParserFull.lean:9419` |
   | `jsonFrame_store` | `Examples/ParserSlice.lean:787` |
 
-  Per file, with the first `jsonFrame_` occurrence (counts sum to 59):
+  The `jsonFrame_refl` proposition is also declared under another name,
+  `scalar_jsonFrame_refl`, at `Examples/ParserScalars.lean:4880`; the table has
+  one row per declared identifier, so it is not exhaustive of the proposition's
+  declarations. Per file, with the first `jsonFrame_` occurrence (counts sum to
+  59):
 
   | File | Occurrences | First occurrence |
   | --- | --- | --- |
@@ -195,18 +203,17 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
 
 - **`Nat.strongRecOn`.** `grep -rn 'Nat\.strongRecOn' Sealean --include='*.lean'`
   → 15 sites: `C/Source/Compose.lean:569,620,662`,
-  `C/Source/HelperRuns.lean:2265,4561,4877,14403`, `C/String.lean:1277`,
-  `Examples/Grammar.lean:1595`, `Examples/Number.lean:192`,
-  `Examples/ParserFull.lean:6381`, `Examples/ParserScalars.lean:581`,
-  `Examples/Skip.lean:168`, `Json/Walk.lean:522`, `Proofs/While.lean:64`.
+  `C/Source/HelperRuns.lean:2265,4561,4877,14403`, `C/String.lean:1247`,
+  `Examples/Grammar.lean:1596`, `Examples/Number.lean:193`,
+  `Examples/ParserFull.lean:6381`, `Examples/ParserScalars.lean:582`,
+  `Examples/Skip.lean:164`, `Json/Walk.lean:522`, `Proofs/While.lean:60`.
 - **`while_rule`.** `grep -rno 'while_rule' Sealean --include='*.lean' | wc -l`
-  → 12 occurrences: one definition (`While.lean:45` `@1ceeb74`, `While.lean:41`
-  on the final tree), one header docstring (`While.lean:6`), one comment
-  (`ParserFull.lean:7742`), and nine call sites: `C/Digit.lean:36`,
-  `Examples/Grammar.lean:4925`, `Examples/Number.lean:706`,
+  → 12 occurrences: one definition (`While.lean:41`), one header docstring
+  (`While.lean:6`), one comment (`ParserFull.lean:7742`), and nine call sites:
+  `C/Digit.lean:36`, `Examples/Grammar.lean:4920`, `Examples/Number.lean:696`,
   `Examples/ParserFull.lean:8326`, `Examples/ParserSlice.lean:1750`,
-  `Examples/String.lean:2369`, `Examples/Whitespace.lean:520`,
-  `Json/Walk.lean:3076`, `Proofs/While.lean:288`.
+  `Examples/String.lean:2358`, `Examples/Whitespace.lean:520`,
+  `Json/Walk.lean:3076`, `Proofs/While.lean:277`.
 
 ## The separation layer is unused
 
@@ -237,8 +244,8 @@ migrated and their local copies deleted.
 **Frame and in-bounds follow-on (A2).** The frame family is the largest
 remaining repeat: `jsonFrame_*` accounts for 59 occurrences over 8 identifiers
 and 8 files, including the `jsonFrame_refl` trio at `ParserFull.lean:9413`,
-`ParserScalars.lean:4908` and `ParserSlice.lean:783`, and the `rfc_*` variants
-at `HelperRuns.lean:6292,6308,6321,427,1841,1848,1864,2438` and
+`ParserScalars.lean:4880` and `ParserSlice.lean:783`, and the `HelperRuns`
+copies at `HelperRuns.lean:6292,6308,6321,427,1841,1848,1864,2438` and
 `ParserFull.lean:4679,10290`. The `inBounds` predicates (220 occurrences over
 214 lines) and the `HaltsTo.step` transport (448 occurrences over 244 lines)
 belong to the same layer. The large JSON modules `HelperRuns`,
