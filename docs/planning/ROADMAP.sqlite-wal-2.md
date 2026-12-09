@@ -22,6 +22,37 @@ trust ledger.
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "Adding STy.u32 makes the five exhaustive cases blocks in Fragment.lean non-exhaustive; the mechanical u32 arms belong to the same source extension, so D owns the file for those arms",
+      "changes": [
+        {
+          "item": "D",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean"
+          ]
+        }
+      ]
+    }
+  ],
   "collector": "dag/sqlite-wal",
   "base": "f072d8f",
   "merge": "merge",
@@ -41,7 +72,8 @@ trust ledger.
         "Sealean/C/Source/Exec.lean",
         "Sealean/C/Source/Program.lean",
         "Sealean/Sqlite/Wal/Program.lean",
-        "docs/c-semantics.md"
+        "docs/c-semantics.md",
+        "Sealean/C/Source/Fragment.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
@@ -59,7 +91,9 @@ trust ledger.
       "id": "E",
       "title": "Admit the decoder and helpers",
       "outcome": "The pinned walDecodeFrame and its helper closure are emitted and typechecked: struct and arrow lvalues with layout offsets, address-of, dereference stores, expression calls, short-circuit, memcpy, memcmp and bswap32 bound to the selected branch/config, with every library/builtin contract named in the trust ledger.",
-      "dependsOn": ["D"],
+      "dependsOn": [
+        "D"
+      ],
       "ownedPaths": [
         "Sealean/C/Source/Syntax.lean",
         "Sealean/C/Source/Typing.lean",
@@ -84,7 +118,10 @@ trust ledger.
       "title": "Native reference checks",
       "outcome": "A test-only native build exercises the pinned static functions and compares them with the specification vectors, capturing return values, both outputs, rolling checksum and surrounding bytes, including a recovery-shaped allocation.",
       "dependsOn": [],
-      "ownedPaths": ["tests/wal/", "tools/wal_native.sh"],
+      "ownedPaths": [
+        "tests/wal/",
+        "tools/wal_native.sh"
+      ],
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
@@ -99,8 +136,13 @@ trust ledger.
       "id": "G",
       "title": "Prove the checksum source theorem P1",
       "outcome": "For every admitted walChecksumBytes invocation, all maximal source runs terminate with the same final state and no modeled fault; the two output words equal the specification fold; caller memory outside the eight-byte output is preserved.",
-      "dependsOn": ["D"],
-      "ownedPaths": ["Sealean/Sqlite/Wal/Checksum.lean", "Sealean/Checks.lean"],
+      "dependsOn": [
+        "D"
+      ],
+      "ownedPaths": [
+        "Sealean/Sqlite/Wal/Checksum.lean",
+        "Sealean/Checks.lean"
+      ],
       "profile": "Assurance",
       "workflow": "build-first",
       "evidence": [
@@ -115,8 +157,14 @@ trust ledger.
       "id": "H",
       "title": "Prove the decoder source theorem P2",
       "outcome": "For every admitted complete frame, the decoder terminates uniquely and fault-free and realizes the three-row exit table, including the in-place rolling checksum on a late rejection, exact scalar outputs and the frame.",
-      "dependsOn": ["E", "G"],
-      "ownedPaths": ["Sealean/Sqlite/Wal/DecoderProof.lean", "Sealean/Checks.lean"],
+      "dependsOn": [
+        "E",
+        "G"
+      ],
+      "ownedPaths": [
+        "Sealean/Sqlite/Wal/DecoderProof.lean",
+        "Sealean/Checks.lean"
+      ],
       "profile": "Assurance",
       "workflow": "build-first",
       "evidence": [
@@ -131,8 +179,12 @@ trust ledger.
       "id": "I",
       "title": "Prove the accepted-prefix corollary P3",
       "outcome": "For a well-formed header and a finite frame sequence supplied by a caller that stops on first rejection, the successful prefix, decoded fields and per-frame checksums agree with the format fold; the last accepted checksum is distinguished from the concrete cell after a late rejection.",
-      "dependsOn": ["H"],
-      "ownedPaths": ["Sealean/Sqlite/Wal/Prefix.lean"],
+      "dependsOn": [
+        "H"
+      ],
+      "ownedPaths": [
+        "Sealean/Sqlite/Wal/Prefix.lean"
+      ],
       "profile": "Assurance",
       "workflow": "build-first",
       "evidence": [
@@ -147,8 +199,17 @@ trust ledger.
       "id": "J",
       "title": "Verify and package",
       "outcome": "One record states which C bytes were checked, which complete frames are accepted, and what memory changes when validation fails, with theorem types, axioms, source identity, target configuration, reproduction commands and the trust ledger.",
-      "dependsOn": ["F", "I"],
-      "ownedPaths": ["README.md", "docs/", "AGENTS.md", "tools/", "tests/"],
+      "dependsOn": [
+        "F",
+        "I"
+      ],
+      "ownedPaths": [
+        "README.md",
+        "docs/",
+        "AGENTS.md",
+        "tools/",
+        "tests/"
+      ],
       "profile": "Focused",
       "workflow": "build-first",
       "evidence": [
