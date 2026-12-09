@@ -656,20 +656,30 @@ walChecksumProgram (include_str "../../../c/sqlite/wal_pin.c")
 /-- The ordinary native pair, as the reader lowers it: the first load uses the
 old cursor, the cursor then advances, the accumulator updates, and the second
 load uses the new cursor before the second accumulator update. -/
+def walPairS1 : SStmt :=
+  .assign (.var "tmp" .u32) (.index (.var "aData" (.ptr .u32)) (.num 0 .int) .u32)
+
+def walPairS2 : SStmt :=
+  .assign (.var "aData" (.ptr .u32))
+    (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32))
+
+def walPairS3 : SStmt :=
+  .assign (.var "s1" .u32)
+    (.arith .add (.var "s1" .u32)
+      (.arith .add (.var "tmp" .u32) (.var "s2" .u32) .u32) .u32)
+
+def walPairS4 : SStmt := walPairS1
+
+def walPairS5 : SStmt := walPairS2
+
+def walPairS6 : SStmt :=
+  .assign (.var "s2" .u32)
+    (.arith .add (.var "s2" .u32)
+      (.arith .add (.var "tmp" .u32) (.var "s1" .u32) .u32) .u32)
+
 def walPairBody : SStmt :=
-  .seq (.assign (.var "tmp" .u32) (.index (.var "aData" (.ptr .u32)) (.num 0 .int) .u32))
-  (.seq (.assign (.var "aData" (.ptr .u32))
-          (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32)))
-  (.seq (.assign (.var "s1" .u32)
-          (.arith .add (.var "s1" .u32)
-            (.arith .add (.var "tmp" .u32) (.var "s2" .u32) .u32) .u32))
-  (.seq (.assign (.var "tmp" .u32) (.index (.var "aData" (.ptr .u32)) (.num 0 .int) .u32))
-  (.seq (.assign (.var "aData" (.ptr .u32))
-          (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32)))
-  (.seq (.assign (.var "s2" .u32)
-          (.arith .add (.var "s2" .u32)
-            (.arith .add (.var "tmp" .u32) (.var "s1" .u32) .u32) .u32))
-        .skip)))))
+  .seq walPairS1 (.seq walPairS2 (.seq walPairS3
+    (.seq walPairS4 (.seq walPairS5 (.seq walPairS6 .skip)))))
 
 def exprHasShift : SExpr → Bool
   | .shift _ _ _ _ => true
@@ -785,6 +795,99 @@ theorem walChecksum_census_negative :
     hasSwapLoop .skip = false ∧ hasUnrolled64 .skip = false ∧
       hasNativePair .skip = false := by decide
 
+/-! ## The native pair run -/
+
+def walPairBytes : List UInt8 := [0, 1, 2, 3, 4, 5, 6, 7]
+
+def walPairMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then
+        some { size := 8, data := fun j => MemVal.byte (walPairBytes.getD j 0),
+               writable := fun _ => true }
+      else none,
+    next := 2 }
+
+def walPairEnv : Env :=
+  Env.update (Env.update (Env.update (fun _ => none) "s1" (.int 0)) "s2" (.int 0))
+    "aData" (.ptr 1 0)
+
+def walPairInit : SState :=
+  { env := walPairEnv, mem := walPairMem, prog := walChecksumProg,
+    retTy := .void, stmt := walPairBody, k := .seq .skip .stop }
+
+def walPairMidEnv : Env :=
+  Env.update (Env.update walPairEnv "tmp" (.int 0x03020100)) "aData" (.ptr 1 4)
+
+def walPairMid : SState :=
+  { env := walPairMidEnv, mem := walPairMem, prog := walChecksumProg,
+    retTy := .void, stmt := .seq walPairS3 (.seq walPairS4 (.seq walPairS5 (.seq walPairS6 .skip))),
+    k := .seq .skip .stop }
+
+def walPairEndEnv : Env :=
+  Env.update (Env.update (Env.update (Env.update (Env.update (Env.update walPairEnv
+    "tmp" (.int 0x03020100)) "aData" (.ptr 1 4)) "s1" (.int 0x03020100))
+    "tmp" (.int 0x07060504)) "aData" (.ptr 1 8)) "s2" (.int 0x0A080604)
+
+def walPairEnd : SState :=
+  { env := walPairEndEnv, mem := walPairMem, prog := walChecksumProg,
+    retTy := .void, stmt := .skip, k := .seq .skip .stop }
+
+theorem walPair_load0 : walPairMem.load .u32 1 0 = .ok (.int 0x03020100) := by
+  rfl
+
+theorem walPair_load1 : walPairMem.load .u32 1 4 = .ok (.int 0x07060504) := by
+  rfl
+
+theorem walPair_prefix :
+    walPairMem.load .u32 1 0 = .ok (.int 0x03020100) ∧
+      SRunN walPairInit 4 (.step walPairMid) ∧
+      walPairMid.env "tmp" = some (.int 0x03020100) ∧
+      walPairMid.env "aData" = some (.ptr 1 4) ∧
+      walPairMid.mem = walPairMem := by
+  refine ⟨walPair_load0, ?_, rfl, rfl, rfl⟩
+  refine SRunN.step ?h1 (SRunN.step ?h2 (SRunN.step ?h3 (SRunN.step ?h4
+    (SRunN.zero walPairMid))))
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
+      (by rfl) (by rfl) SResume.seq
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
+      (by rfl) (by rfl) SResume.seq
+
+theorem walPair_final :
+    walPairMem.load .u32 1 4 = .ok (.int 0x07060504) ∧
+      SRunN walPairInit 12 (.step walPairEnd) ∧
+      walPairEnd.stmt = .skip ∧
+      walPairEnd.k = .seq .skip .stop ∧
+      walPairEnd.env "tmp" = some (.int 0x07060504) ∧
+      walPairEnd.env "s1" = some (.int 0x03020100) ∧
+      walPairEnd.env "s2" = some (.int 0x0A080604) ∧
+      walPairEnd.env "aData" = some (.ptr 1 8) ∧
+      walPairEnd.mem = walPairMem := by
+  refine ⟨walPair_load1, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine SRunN.step ?h1 (SRunN.step ?h2 (SRunN.step ?h3 (SRunN.step ?h4
+    (SRunN.step ?h5 (SRunN.step ?h6 (SRunN.step ?h7 (SRunN.step ?h8
+    (SRunN.step ?h9 (SRunN.step ?h10 (SRunN.step ?h11 (SRunN.step ?h12
+    (SRunN.zero walPairEnd)))))))))))))
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
+      (by rfl) (by rfl) SResume.seq
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .ptr 1 4) (v' := .ptr 1 4)
+      (by rfl) (by rfl) SResume.seq
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .int 0x03020100) (v' := .int 0x03020100)
+      (by rfl) (by rfl) SResume.seq
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .int 0x07060504) (v' := .int 0x07060504)
+      (by rfl) (by rfl) SResume.seq
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .ptr 1 8) (v' := .ptr 1 8)
+      (by rfl) (by rfl) SResume.seq
+  · exact SStep.seqStep
+  · exact SStep.assignLocal (v := .int 0x0A080604) (v' := .int 0x0A080604)
+      (by rfl) (by rfl) SResume.seq
+
 /-! ## Shared facts used by the checksum program -/
 
 theorem walShared_literal_types :
@@ -845,6 +948,8 @@ theorem walLowering_facts :
 #print axioms walChecksum_census
 #print axioms walChecksum_mutation_sensitive
 #print axioms walChecksum_census_negative
+#print axioms walPair_prefix
+#print axioms walPair_final
 #print axioms walShared_literal_types
 #print axioms walPointerOrder_facts
 #print axioms walPtrCmp_typing
