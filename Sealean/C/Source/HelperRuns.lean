@@ -8842,8 +8842,2683 @@ theorem scan_token_run_universal :
           scanTokenPost args m v m' ∧ BodyRun shippedProgram f args m k v m' := by
   sorry
 
-/-- The universal `json_lex` run: the postcondition, the prepared tape at the
-caller's record window, and the caller's continuation. -/
+section JsonLexUniversal
+
+open Sealean.Json.Walk
+open Sealean.C.Source.Fragment
+open Sealean.Contracts
+
+open Sealean.Contracts
+
+/-- The lexer's local environment: the four parameters and the three locals. -/
+def json_lexEnv (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) : Env :=
+  fun y =>
+    if y = "data" then some (.ptr db do')
+    else if y = "n" then some (.int (n : Int))
+    else if y = "tape" then some (.ptr tb to')
+    else if y = "cap" then some (.int (cap : Int))
+    else if y = "i" then some (.int (i : Int))
+    else if y = "k" then some (.int (k : Int))
+    else if y = "r" then some (.int (r : Int))
+    else none
+
+@[simp] theorem json_lexEnv_data (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "data" = some (.ptr db do') := by
+  simp [json_lexEnv]
+
+@[simp] theorem json_lexEnv_n (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "n" = some (.int (n : Int)) := by
+  simp [json_lexEnv]
+
+@[simp] theorem json_lexEnv_tape (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "tape" = some (.ptr tb to') := by
+  simp [json_lexEnv]
+
+@[simp] theorem json_lexEnv_cap (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "cap" = some (.int (cap : Int)) := by
+  simp [json_lexEnv]
+
+@[simp] theorem json_lexEnv_i (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "i" = some (.int (i : Int)) := by
+  simp [json_lexEnv]
+
+@[simp] theorem json_lexEnv_k (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "k" = some (.int (k : Int)) := by
+  simp [json_lexEnv]
+
+@[simp] theorem json_lexEnv_r (db tb : Block) (do' to' : Offset) (i n cap k r : Nat) :
+    json_lexEnv db tb do' to' i n cap k r "r" = some (.int (r : Int)) := by
+  simp [json_lexEnv]
+
+theorem json_lexEnv_update_i (db tb : Block) (do' to' : Offset) (i n cap k r i' : Nat) :
+    (json_lexEnv db tb do' to' i n cap k r).update "i" (.int i') =
+      json_lexEnv db tb do' to' i' n cap k r := by
+  funext y
+  by_cases hy : y = "i"
+  · subst hy
+    simp [json_lexEnv, Env.update]
+  · simp [json_lexEnv, Env.update, hy]
+
+theorem json_lexEnv_update_k (db tb : Block) (do' to' : Offset) (i n cap k r k' : Nat) :
+    (json_lexEnv db tb do' to' i n cap k r).update "k" (.int k') =
+      json_lexEnv db tb do' to' i n cap k' r := by
+  funext y
+  by_cases hy : y = "k"
+  · subst hy
+    simp [json_lexEnv, Env.update]
+  · simp [json_lexEnv, Env.update, hy]
+
+theorem json_lexEnv_update_r (db tb : Block) (do' to' : Offset) (i n cap k r r' : Nat) :
+    (json_lexEnv db tb do' to' i n cap k r).update "r" (.int r') =
+      json_lexEnv db tb do' to' i n cap k r' := by
+  funext y
+  by_cases hy : y = "r"
+  · subst hy
+    simp [json_lexEnv, Env.update]
+  · simp [json_lexEnv, Env.update, hy]
+
+/-! ## Store and run invariance for bounds -/
+
+/-- Storing through a heap lvalue preserves every range's in-bounds predicate. -/
+theorem json_lex_storeLValue_inBounds {env : Env} {m : Mem} {lv : SLValue} {src : STy}
+    {v : Val} {m' : Mem} (h : storeLValue env m lv src v = .ok m') :
+    ∀ (b : Block) (o len : Nat), m'.inBounds b o len = m.inBounds b o len := by
+  unfold storeLValue at h
+  split at h
+  · simp at h
+  · split at h
+    · simp at h
+    · split at h
+      · simp at h
+      · exact (store_inBounds_writable h).1
+
+/-- One continuing source step preserves every range's in-bounds predicate. -/
+theorem json_lex_SStep_inBounds {s s' : SState} (h : SStep s (.step s')) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
+  intro b o len
+  cases h with
+  | skipStep hres =>
+      exact (SResume_mem_step hres rfl) ▸ rfl
+  | seqStep => rfl
+  | declOk he hc hres =>
+      exact (SResume_mem_step hres rfl) ▸ rfl
+  | assignLocal he hc hres =>
+      exact (SResume_mem_step hres rfl) ▸ rfl
+  | assignHeap he hs hres =>
+      have h1 : s'.mem = _ := SResume_mem_step hres rfl
+      rw [h1]
+      exact json_lex_storeLValue_inBounds hs b o len
+  | iteTrue hc => rfl
+  | iteFalse hc => rfl
+  | loopEnter hres =>
+      exact (SResume_mem_step hres rfl) ▸ rfl
+  | retNone hrt hres =>
+      exact (SResumeRet_mem_step hres rfl) ▸ rfl
+  | retSome he hc hres =>
+      exact (SResumeRet_mem_step hres rfl) ▸ rfl
+  | call hfn hargs => rfl
+
+/-- A finite source run to a state preserves every range's in-bounds predicate. -/
+theorem json_lex_SRunN_inBounds {n : Nat} {s s' : SState}
+    (h : SRunN s n (.step s')) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
+  revert s s'
+  induction n with
+  | zero =>
+      intro s s' h b o len
+      cases h
+      rfl
+  | succ k ih =>
+      intro s s' h b o len
+      cases h with
+      | step hstep ht =>
+          exact (ih ht b o len).trans (json_lex_SStep_inBounds hstep b o len)
+
+/-- `n` loop iterations by a decreasing measure. -/
+theorem json_lex_loop_by_measure {p : Program} {rt : STy} {c : SExpr} {body : SStmt}
+    {k : SCont} (P : Nat → Env → Mem → Prop)
+    (hiter : ∀ j env m, P j env m →
+      ((∃ (n : Nat) (env' : Env) (m' : Mem),
+          SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n
+            (.step ⟨env', m', p, rt, body, .loop c body k⟩) ∧ P (j - 1) env' m') ∨
+        (∃ (n : Nat) (o : SOutcome),
+          SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n o)))
+    (hpos : ∀ j env m, P j env m → 0 < j) :
+    ∀ j env m, P j env m →
+      ∃ (n : Nat) (o : SOutcome), SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n o := by
+  intro j
+  induction j using Nat.strongRecOn with
+  | ind j ih =>
+      intro env m hj
+      rcases hiter j env m hj with ⟨n, env', m', hrun, hP⟩ | ⟨n, o, hrun⟩
+      · have hjpos := hpos j env m hj
+        obtain ⟨n', o, hrun'⟩ := ih (j - 1) (by omega) env' m' hP
+        exact ⟨n + n', o, sRunN_append hrun hrun'⟩
+      · exact ⟨n, o, hrun⟩
+
+/-! The emitted body -/
+
+def json_lexLoad : SExpr := .index (.var "data" (.ptr .u8)) (.var "i" .u64) .u8
+
+def json_lexOuterCond : SExpr := .cmp .lt (.var "i" .u64) (.var "n" .u64)
+
+def json_lexWsCond : SExpr :=
+  .land (.cmp .lt (.var "i" .u64) (.var "n" .u64))
+    (.lor (.lor (.lor (.cmp .eq json_lexLoad (.num 32 .int))
+                      (.cmp .eq json_lexLoad (.num 9 .int)))
+                (.cmp .eq json_lexLoad (.num 10 .int)))
+          (.cmp .eq json_lexLoad (.num 13 .int)))
+
+def json_lexWsBody : SStmt :=
+  .assign (.var "i" .u64) (.arith .add (.var "i" .u64) (.num 1 .int) .u64)
+
+def json_lexZeroCond : SExpr := .cmp .eq (.var "r" .u64) (.num 0 .int)
+
+def json_lexCapCond : SExpr :=
+  .cmp .ge (.arith .add (.var "k" .u64) (.num 2 .int) .u64) (.var "cap" .u64)
+
+def json_lexRecordWord : SExpr :=
+  .arith .add
+    (.arith .add (.arith .mod (.var "r" .u64) (.num 16 .int) .u64)
+      (.arith .mul (.var "i" .u64) (.num 16 .int) .u64) .u64)
+    (.arith .mul (.arith .div (.var "r" .u64) (.num 16 .int) .u64)
+      (.num 17179869184 .long) .u64) .u64
+
+def json_lexScanCall : SStmt :=
+  .call "scan_token"
+    [.var "data" (.ptr .u8), .var "i" .u64, .var "n" .u64] (some ("r", .u64))
+
+def json_lexIncK : SStmt :=
+  .assign (.var "k" .u64) (.arith .add (.var "k" .u64) (.num 1 .int) .u64)
+
+def json_lexSetI : SStmt :=
+  .assign (.var "i" .u64) (.arith .div (.var "r" .u64) (.num 16 .int) .u64)
+
+def json_lexRecordStore : SStmt :=
+  .assign (.index (.var "tape" (.ptr .u64))
+      (.arith .add (.num 2 .int) (.var "k" .u64) .u64) .u64) json_lexRecordWord
+
+def json_lexZeroRetExpr : SExpr := .arith .add
+  (.arith .mul (.var "k" .u64) (.num 16 .int) .u64) (.num 1 .int) .u64
+
+def json_lexCapRetExpr : SExpr := .arith .add
+  (.arith .mul (.var "k" .u64) (.num 16 .int) .u64) (.num 4 .int) .u64
+
+def json_lexZeroTest : SStmt := .ite json_lexZeroCond (.ret (some json_lexZeroRetExpr)) .skip
+
+def json_lexCapTest : SStmt := .ite json_lexCapCond (.ret (some json_lexCapRetExpr)) .skip
+
+def json_lexAfterScan : SStmt :=
+  .seq json_lexZeroTest
+    (.seq json_lexCapTest
+      (.seq json_lexRecordStore (.seq json_lexIncK json_lexSetI)))
+
+def json_lexBlock : SStmt := .seq json_lexScanCall json_lexAfterScan
+
+def json_lexOuterBody : SStmt :=
+  .seq (.loop json_lexWsCond json_lexWsBody) (.ite json_lexOuterCond json_lexBlock .skip)
+
+def json_lexRetExpr : SExpr := .arith .mul (.var "k" .u64) (.num 16 .int) .u64
+
+def json_lexBody : SStmt :=
+  .seq (.decl "i" .u64 (.num 0 .int))
+    (.seq (.decl "k" .u64 (.num 0 .int))
+      (.seq (.decl "r" .u64 (.num 0 .int))
+        (.seq (.loop json_lexOuterCond json_lexOuterBody) (.ret (some json_lexRetExpr)))))
+
+def json_lexParamsEnv (db tb : Block) (do' to' : Offset) (n cap : Nat) : Env :=
+  fun y =>
+    if y = "data" then some (.ptr db do')
+    else if y = "n" then some (.int (n : Int))
+    else if y = "tape" then some (.ptr tb to')
+    else if y = "cap" then some (.int (cap : Int))
+    else none
+
+theorem json_lex_bindParams_lex (db tb : Block) (do' to' : Offset) (n cap : Nat) :
+    bindParams lexParams [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] =
+      json_lexParamsEnv db tb do' to' n cap := by
+  funext y
+  by_cases h1 : y = "data"
+  · subst h1; simp [bindParams, lexParams, json_lexParamsEnv]
+  by_cases h2 : y = "n"
+  · subst h2; simp [bindParams, lexParams, json_lexParamsEnv, h1]
+  by_cases h3 : y = "tape"
+  · subst h3; simp [bindParams, lexParams, json_lexParamsEnv, h1, h2]
+  by_cases h4 : y = "cap"
+  · subst h4; simp [bindParams, lexParams, json_lexParamsEnv, h1, h2, h3]
+  simp [bindParams, lexParams, json_lexParamsEnv, h1, h2, h3, h4]
+
+theorem json_lexParamsEnv_to_env (db tb : Block) (do' to' : Offset) (n cap : Nat) :
+    (((json_lexParamsEnv db tb do' to' n cap).update "i" (.int 0)).update "k"
+      (.int 0)).update "r" (.int 0) =
+      json_lexEnv db tb do' to' 0 n cap 0 0 := by
+  funext y
+  by_cases h1 : y = "data"
+  · subst h1; simp [json_lexParamsEnv, json_lexEnv, Env.update]
+  by_cases h2 : y = "n"
+  · subst h2; simp [json_lexParamsEnv, json_lexEnv, Env.update, h1]
+  by_cases h3 : y = "tape"
+  · subst h3; simp [json_lexParamsEnv, json_lexEnv, Env.update, h1, h2]
+  by_cases h4 : y = "cap"
+  · subst h4; simp [json_lexParamsEnv, json_lexEnv, Env.update, h1, h2, h3]
+  by_cases h5 : y = "i"
+  · subst h5; simp [json_lexParamsEnv, json_lexEnv, Env.update, h1, h2, h3, h4]
+  by_cases h6 : y = "k"
+  · subst h6; simp [json_lexParamsEnv, json_lexEnv, Env.update, h1, h2, h3, h4, h5]
+  by_cases h7 : y = "r"
+  · subst h7; simp [json_lexParamsEnv, json_lexEnv, Env.update, h1, h2, h3, h4, h5, h6]
+  simp [json_lexParamsEnv, json_lexEnv, Env.update, h1, h2, h3, h4, h5, h6, h7]
+
+theorem json_lexEnv_update_zero_k (db tb : Block) (do' to' : Offset) (n cap : Nat) :
+    (json_lexEnv db tb do' to' 0 n cap 0 0).update "k" (.int 0) =
+      json_lexEnv db tb do' to' 0 n cap 0 0 := by
+  funext y
+  by_cases h1 : y = "k"
+  · subst h1; simp [json_lexEnv, Env.update]
+  simp [json_lexEnv, Env.update, h1]
+
+theorem json_lexEnv_update_zero_r (db tb : Block) (do' to' : Offset) (n cap : Nat) :
+    (json_lexEnv db tb do' to' 0 n cap 0 0).update "r" (.int 0) =
+      json_lexEnv db tb do' to' 0 n cap 0 0 := by
+  funext y
+  by_cases h1 : y = "r"
+  · subst h1; simp [json_lexEnv, Env.update]
+  simp [json_lexEnv, Env.update, h1]
+
+/-- A canonical `u64` word is its own interpretation. -/
+theorem json_lex_interpret_u64_int {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
+    Ty.interpret .u64 x = x := by
+  simp only [Ty.interpret, Ty.isSigned, Ty.bitWidth, Val.normalize, Bool.false_eq_true, if_false]
+  exact Int.emod_eq_of_lt h0 (by simpa using h)
+
+/-- Casting a `u64` to `u64` reduces to the word modulo `2^64`. -/
+theorem json_lex_cast_u64_u64 (x : Int) :
+    castVal .u64 .u64 (.int x) = .ok (.int (x % 2 ^ 64)) := by
+  have h0 : (0 : Int) ≤ x % 2 ^ 64 := Int.emod_nonneg x (by decide)
+  have hlt : x % 2 ^ 64 < 2 ^ 64 := Int.emod_lt_of_pos x (by decide)
+  have hcan : (x % 2 ^ 64) % 2 ^ 64 = x % 2 ^ 64 := Int.emod_eq_of_lt h0 hlt
+  simp [castVal, Val.cast, STy.target, Ty.interpret, Ty.isSigned, Ty.bitWidth,
+    Ty.isInteger, Val.normalize, hcan]
+
+/-- Casting a canonical `u64` word to `u64` is the identity. -/
+theorem json_lex_cast_u64_u64_canon {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 64) :
+    castVal .u64 .u64 (.int x) = .ok (.int x) := by
+  rw [json_lex_cast_u64_u64, Int.emod_eq_of_lt h0 (by simpa using h)]
+
+/-- A small nonnegative integer as an `int` value. -/
+theorem json_lex_interpret_int {x : Int} (h0 : 0 ≤ x) (hx : x < 2147483648) :
+    Ty.interpret .i32 x = x := by
+  have h32 : x % 4294967296 = x := Int.emod_eq_of_lt h0 (by omega)
+  have hnum : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hnum2 : (2 : Int) ^ (32 - 1) = 2147483648 := by decide
+  unfold Ty.interpret Val.signedValue Val.normalize
+  simp only [Ty.isSigned, Ty.bitWidth, if_true, hnum, hnum2]
+  have hcond : x % 4294967296 < 2147483648 := by rw [h32]; exact hx
+  rw [if_pos hcond, h32]
+
+/-- Casting a small integer literal to `u64`. -/
+theorem json_lex_cast_int_u64 (n : Nat) (hn : n < 2 ^ 31) :
+    castVal .int .u64 (.int (n : Int)) = .ok (.int ((n : Int) % 2 ^ 64)) := by
+  have h0 : (0 : Int) ≤ (n : Int) := Int.natCast_nonneg n
+  have hn' : (n : Int) < 2147483648 := by
+    have h : (n : Int) < ((2 ^ 31 : Nat) : Int) := Int.ofNat_lt.mpr hn
+    simpa using h
+  have hint : Ty.interpret .i32 (n : Int) = (n : Int) := json_lex_interpret_int h0 hn'
+  have hstep : castVal .int .u64 (.int (n : Int)) =
+      .ok (.int (Val.normalize 64 (Ty.interpret .i32 (n : Int)))) := rfl
+  rw [hstep, hint]
+  rfl
+
+/-- Casting a byte-sized integer to `int` is the identity. -/
+theorem json_lex_cast_u8_int {x : Int} (h0 : 0 ≤ x) (h256 : x < 256) :
+    castVal .u8 .int (.int x) = .ok (.int x) := by
+  have h8 : Val.normalize 8 x = x := by
+    unfold Val.normalize
+    exact Int.emod_eq_of_lt h0 (by simpa using h256)
+  have h32 : Val.normalize 32 x = x := by
+    unfold Val.normalize
+    have h : (2 : Int) ^ 32 = 4294967296 := by decide
+    rw [h]
+    exact Int.emod_eq_of_lt h0 (by omega)
+  have hstep : castVal .u8 .int (.int x) =
+      .ok (.int (Val.normalize 32 (Ty.interpret .u8 x))) := rfl
+  rw [hstep]
+  unfold Ty.interpret
+  simp [Ty.isSigned, Ty.bitWidth, h8, h32]
+
+/-- Casting a small `int` to `int` is the identity. -/
+theorem json_lex_cast_int_int {x : Int} (h0 : 0 ≤ x) (hx : x < 2 ^ 31) :
+    castVal .int .int (.int x) = .ok (.int x) := by
+  have hx' : x < 2147483648 := by
+    have := hx
+    rw [show (2 : Int) ^ 31 = 2147483648 from by decide] at this
+    exact this
+  have hint : Ty.interpret .i32 x = x := json_lex_interpret_int h0 hx'
+  have h32 : Val.normalize 32 x = x := by
+    unfold Val.normalize
+    have h : (2 : Int) ^ 32 = 4294967296 := by decide
+    rw [h]
+    exact Int.emod_eq_of_lt h0 (by omega)
+  have hstep : castVal .int .int (.int x) =
+      .ok (.int (Val.normalize 32 (Ty.interpret .i32 x))) := rfl
+  rw [hstep, hint]
+  rw [h32]
+
+/-- A source `.u64` addition, given the two operand conversions. -/
+theorem json_lex_eval_arith_add {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y))
+    (hca : castVal a.ty .u64 (.int x) = .ok (.int x))
+    (hcb : castVal b.ty .u64 (.int y) = .ok (.int y))
+    (hx0 : 0 ≤ x) (hx64 : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy64 : y < 2 ^ 64) :
+    evalExpr env m (.arith .add a b .u64) = .ok (.int ((x + y) % 2 ^ 64)) := by
+  have hx64' : x < 18446744073709551616 := by simpa using hx64
+  have hy64' : y < 18446744073709551616 := by simpa using hy64
+  rw [frag_evalExpr_arith ha hb, hca, hcb]
+  have hxmc : x % 18446744073709551616 = x := Int.emod_eq_of_lt hx0 hx64'
+  have hymc : y % 18446744073709551616 = y := Int.emod_eq_of_lt hy0 hy64'
+  simp [arithOpToVal, Val.arith, Val.ofSigned, STy.target, Ty.interpret, Ty.isSigned,
+    Ty.bitWidth, Val.normalize, hxmc, hymc]
+
+/-- A source `.u64` multiplication, given the two operand conversions. -/
+theorem json_lex_eval_arith_mul {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y))
+    (hca : castVal a.ty .u64 (.int x) = .ok (.int x))
+    (hcb : castVal b.ty .u64 (.int y) = .ok (.int y))
+    (hx0 : 0 ≤ x) (hx64 : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy64 : y < 2 ^ 64) :
+    evalExpr env m (.arith .mul a b .u64) = .ok (.int ((x * y) % 2 ^ 64)) := by
+  have hx64' : x < 18446744073709551616 := by simpa using hx64
+  have hy64' : y < 18446744073709551616 := by simpa using hy64
+  rw [frag_evalExpr_arith ha hb, hca, hcb]
+  have hxmc : x % 18446744073709551616 = x := Int.emod_eq_of_lt hx0 hx64'
+  have hymc : y % 18446744073709551616 = y := Int.emod_eq_of_lt hy0 hy64'
+  simp [arithOpToVal, Val.arith, Val.ofSigned, STy.target, Ty.interpret, Ty.isSigned,
+    Ty.bitWidth, Val.normalize, hxmc, hymc]
+
+/-- A source `.u64` division, given the two operand conversions. -/
+theorem json_lex_eval_arith_div {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y))
+    (hca : castVal a.ty .u64 (.int x) = .ok (.int x))
+    (hcb : castVal b.ty .u64 (.int y) = .ok (.int y))
+    (hx0 : 0 ≤ x) (hx64 : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy64 : y < 2 ^ 64)
+    (hyne : y ≠ 0) :
+    evalExpr env m (.arith .div a b .u64) = .ok (.int (x / y)) := by
+  have hx64' : x < 18446744073709551616 := by simpa using hx64
+  have hy64' : y < 18446744073709551616 := by simpa using hy64
+  rw [frag_evalExpr_arith ha hb, hca, hcb]
+  have hxmc : x % 18446744073709551616 = x := Int.emod_eq_of_lt hx0 hx64'
+  have hymc : y % 18446744073709551616 = y := Int.emod_eq_of_lt hy0 hy64' 
+  have htdiv : x.tdiv y = x / y := Int.tdiv_eq_ediv_of_nonneg hx0
+  have hq0 : 0 ≤ x / y := Int.ediv_nonneg hx0 hy0
+  have h1 : x / y ≤ x := Int.ediv_le_self y hx0
+  have hcan : x / y % 18446744073709551616 = x / y := Int.emod_eq_of_lt hq0 (by omega)
+  simp [arithOpToVal, Val.arith, Val.ofSigned, STy.target, Ty.interpret, Ty.isSigned,
+    Ty.bitWidth, Val.normalize, htdiv, hyne, hxmc, hymc, hcan]
+
+/-- A source `.u64` addition of two canonical `Nat` words. -/
+theorem json_lex_eval_arith_add_nat {env : Env} {m : Mem} {a b : SExpr} {x y : Nat}
+    (ha : evalExpr env m a = .ok (.int (x : Int)))
+    (hb : evalExpr env m b = .ok (.int (y : Int)))
+    (hca : castVal a.ty .u64 (.int (x : Int)) = .ok (.int (x : Int)))
+    (hcb : castVal b.ty .u64 (.int (y : Int)) = .ok (.int (y : Int)))
+    (hxy : x + y < 2 ^ 64) :
+    evalExpr env m (.arith .add a b .u64) = .ok (.int ((x + y : Nat) : Int)) := by
+  have hx64 : (x : Int) < 18446744073709551616 := by
+    have h : (x : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr (by omega)
+    simpa using h
+  have hy64 : (y : Int) < 18446744073709551616 := by
+    have h : (y : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr (by omega)
+    simpa using h
+  have h := json_lex_eval_arith_add ha hb hca hcb (by omega) hx64 (by omega) hy64
+  have hc : ((x : Int) + (y : Int)) % 18446744073709551616 = ((x + y : Nat) : Int) := by
+    rw [← Int.natCast_add]
+    exact Int.emod_eq_of_lt (Int.natCast_nonneg _) (by
+      have h' : ((x + y : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hxy
+      simpa using h')
+  simpa [hc] using h
+
+/-- A source `.u64` multiplication of two canonical `Nat` words. -/
+theorem json_lex_eval_arith_mul_nat {env : Env} {m : Mem} {a b : SExpr} {x y : Nat}
+    (ha : evalExpr env m a = .ok (.int (x : Int)))
+    (hb : evalExpr env m b = .ok (.int (y : Int)))
+    (hca : castVal a.ty .u64 (.int (x : Int)) = .ok (.int (x : Int)))
+    (hcb : castVal b.ty .u64 (.int (y : Int)) = .ok (.int (y : Int)))
+    (hx64n : x < 2 ^ 64) (hy64n : y < 2 ^ 64) (hxy : x * y < 2 ^ 64) :
+    evalExpr env m (.arith .mul a b .u64) = .ok (.int ((x * y : Nat) : Int)) := by
+  have hx64 : (x : Int) < 18446744073709551616 := by
+    have h : (x : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hx64n
+    simpa using h
+  have hy64 : (y : Int) < 18446744073709551616 := by
+    have h : (y : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hy64n
+    simpa using h
+  have h := json_lex_eval_arith_mul ha hb hca hcb (by omega) hx64 (by omega) hy64
+  have hc : ((x : Int) * (y : Int)) % 18446744073709551616 = ((x * y : Nat) : Int) := by
+    rw [← Int.natCast_mul]
+    exact Int.emod_eq_of_lt (Int.natCast_nonneg _) (by
+      have h' : ((x * y : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hxy
+      simpa using h')
+  simpa [hc] using h
+
+/-- A source `.u64` division of a canonical `Nat` word by sixteen. -/
+theorem json_lex_eval_arith_div16_nat {env : Env} {m : Mem} {a : SExpr} {x : Nat}
+    (ha : evalExpr env m a = .ok (.int (x : Int)))
+    (hca : castVal a.ty .u64 (.int (x : Int)) = .ok (.int (x : Int)))
+    (hx64 : x < 2 ^ 64) :
+    evalExpr env m (.arith .div a (.num 16 .int) .u64) = .ok (.int ((x / 16 : Nat) : Int)) := by
+  have hx64I : (x : Int) < 18446744073709551616 := by
+    have h : (x : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hx64
+    simpa using h
+  have hb : evalExpr env m (.num 16 .int) = .ok (.int (16 : Int)) := rfl
+  have hcb : castVal (SExpr.num 16 STy.int).ty .u64 (.int (16 : Int)) = .ok (.int 16) := by
+    have h := json_lex_cast_int_u64 16 (by decide)
+    simpa [SExpr.ty] using h
+  have h := json_lex_eval_arith_div ha hb hca hcb (by omega) hx64I (by decide) (by decide)
+    (by decide : (16 : Int) ≠ 0)
+  have hc : (x : Int) / 16 = ((x / 16 : Nat) : Int) := (Int.natCast_ediv x 16).symm
+  rw [← hc]
+  exact h
+
+/-- A source `.u64` remainder modulo the `int` literal sixteen. -/
+theorem json_lex_eval_arith_mod16 {env : Env} {m : Mem} {a : SExpr} {x : Int}
+    (ha : evalExpr env m a = .ok (.int x))
+    (hca : castVal a.ty .u64 (.int x) = .ok (.int x))
+    (hx0 : 0 ≤ x) (hx64 : x < 2 ^ 64) :
+    evalExpr env m (.arith .mod a (.num 16 .int) .u64) = .ok (.int (x % 16)) := by
+  have hx64' : x < 18446744073709551616 := by simpa using hx64
+  have hb : evalExpr env m (.num 16 .int) = .ok (.int 16) := rfl
+  have hcb : castVal (SExpr.num 16 STy.int).ty .u64 (.int 16) = .ok (.int 16) := by
+    have h := json_lex_cast_int_u64 16 (by decide)
+    simpa [SExpr.ty] using h
+  rw [frag_evalExpr_arith ha hb, hca, hcb]
+  have hxmc : x % 18446744073709551616 = x := Int.emod_eq_of_lt hx0 hx64'
+  have h16ne : (16 : Int) ≠ 0 := by decide
+  have htmod : x.tmod 16 = x % 16 := Int.tmod_eq_emod_of_nonneg hx0
+  have hmod0 : 0 ≤ x % 16 := Int.emod_nonneg x (by decide : (16 : Int) ≠ 0)
+  have hcan : x % 16 % 18446744073709551616 = x % 16 := Int.emod_eq_of_lt hmod0 (by omega)
+  have hintx : Ty.interpret Ty.u64 x = x := by
+    unfold Ty.interpret
+    simp only [Ty.isSigned, Ty.bitWidth, Bool.false_eq_true, if_false, Val.normalize]
+    exact hxmc
+  have hint16 : Ty.interpret Ty.u64 (16 : Int) = 16 := by decide
+  have hn64 : ∀ z : Int, Val.normalize 64 z = z % 18446744073709551616 := fun z => rfl
+  show Except.ok (Val.int (Val.normalize 64
+    ((Ty.interpret Ty.u64 x).tmod (Ty.interpret Ty.u64 (16 : Int))))) = .ok (.int (x % 16))
+  rw [hintx, hint16, htmod, hn64, hcan]
+
+/-- Evaluating a `lor` of two integer values. -/
+theorem json_lex_eval_lor_int {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y)) :
+    evalExpr env m (.lor a b) = .ok (.int (if x ≠ 0 ∨ y ≠ 0 then 1 else 0)) := by
+  by_cases hx : x = 0
+  · have hta : Val.truthy (.int x) = .ok false := by simp [Val.truthy, hx]
+    rw [frag_evalExpr_lor_false ha hta]
+    rw [hb]
+    by_cases hy : y = 0
+    · simp [Val.truthy, hx, hy]
+    · simp [Val.truthy, hx, hy]
+  · have hta : Val.truthy (.int x) = .ok true := by simp [Val.truthy, hx]
+    rw [frag_evalExpr_lor_true ha hta]
+    simp [hx]
+
+/-- Evaluating a `land` of two integer values. -/
+theorem json_lex_eval_land_int {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y)) :
+    evalExpr env m (.land a b) = .ok (.int (if x ≠ 0 ∧ y ≠ 0 then 1 else 0)) := by
+  by_cases hx : x = 0
+  · have hta : Val.truthy (.int x) = .ok false := by simp [Val.truthy, hx]
+    rw [frag_evalExpr_land_false ha hta]
+    simp [hx]
+  · have hta : Val.truthy (.int x) = .ok true := by simp [Val.truthy, hx]
+    rw [frag_evalExpr_land_true ha hta]
+    rw [hb]
+    by_cases hy : y = 0
+    · simp [Val.truthy, hx, hy]
+    · simp [Val.truthy, hx, hy]
+
+/-- `i < n` as the source relation evaluates it. -/
+theorem json_lex_eval_cmp_lt {env : Env} {m : Mem} {i n : Nat}
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalExpr env m (.cmp .lt (.var "i" .u64) (.var "n" .u64)) =
+      .ok (.int (if i < n then 1 else 0)) := by
+  have hmodi : (i : Int) % 18446744073709551616 = (i : Int) := by
+    simpa using Sealean.Proofs.nat_mod_2_64 i hi64
+  have hmodn : (n : Int) % 18446744073709551616 = (n : Int) := by
+    simpa using Sealean.Proofs.nat_mod_2_64 n hn64
+  simp [evalExpr, SExpr.ty, hi, hn, STy.usualConversion, STy.usualArith,
+    STy.promote, STy.rank, STy.isIntegral, castVal, Val.cast, STy.target, Ty.interpret,
+    Ty.isSigned, Ty.bitWidth, Ty.isInteger, Val.normalize, Val.compare, cmpOpToVal,
+    hmodi, hmodn]
+
+/-- The lexer's byte load as the source evaluator reads it. -/
+theorem json_lex_eval_load {env : Env} {m : Mem} {blk : Alloc} {db : Block} {do' : Offset}
+    {i : Nat} {x : Int}
+    (hdata : env "data" = some (.ptr db do'))
+    (hi : env "i" = some (.int (i : Int)))
+    (hi64 : i < 2 ^ 64)
+    (hblk : m.blocks db = some blk)
+    (hin : do' + i ≤ blk.size)
+    (hload : m.load .u8 db (do' + i) = .ok (.int x)) :
+    evalExpr env m json_lexLoad = .ok (.int x) := by
+  have hmod : (i : Int) % 18446744073709551616 = (i : Int) := by
+    simpa using Sealean.Proofs.nat_mod_2_64 i hi64
+  have hnonneg : ¬ ((do' : Int) + (i : Int) < 0) := by omega
+  have hcast : (do' : Int) + (i : Int) = ((do' + i : Nat) : Int) := by omega
+  have htoNat : ((do' : Int) + (i : Int)).toNat = do' + i := by
+    rw [hcast, Int.toNat_natCast]
+  have hptr : m.ptrAdd (.ptr db do') ((i : Int) % 18446744073709551616) =
+      .ok (.ptr db (do' + i)) := by
+    rw [hmod]
+    simp [Mem.ptrAdd, hblk, hnonneg, htoNat, hin]
+  simp [json_lexLoad, evalExpr, hdata, hi, SExpr.ty, STy.target, Ty.interpret,
+    Ty.isSigned, Ty.bitWidth, Ty.isInteger, Val.normalize, Ty.sizeOf, hptr, Chunk.ofTy?,
+    hload]
+
+/-- A byte-equality test on the loaded byte. -/
+theorem json_lex_eval_cmp_eq_byte {env : Env} {m : Mem} {x : Int} (v : Nat)
+    (hx0 : 0 ≤ x) (hx256 : x < 256) (hv0 : 0 ≤ (v : Int)) (hv256 : (v : Int) < 256)
+    (hload : evalExpr env m json_lexLoad = .ok (.int x)) :
+    evalExpr env m (.cmp .eq json_lexLoad (.num v .int)) =
+      .ok (.int (if x = (v : Int) then 1 else 0)) := by
+  have hconv : STy.usualConversion json_lexLoad.ty (SExpr.num v STy.int).ty = some .int := by
+    simp [json_lexLoad, SExpr.ty, STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+      STy.isIntegral, STy.isSigned]
+  have hb : evalExpr env m (SExpr.num v STy.int) = .ok (.int (v : Int)) := rfl
+  rw [frag_evalExpr_cmp (tc := .int) hconv hload hb]
+  have hty : json_lexLoad.ty = .u8 := rfl
+  rw [hty, json_lex_cast_u8_int hx0 hx256]
+  rw [show (SExpr.num v STy.int).ty = .int from rfl]
+  rw [json_lex_cast_int_int (x := (v : Int)) (by omega) (by omega)]
+  simp only [Val.compare, cmpOpToVal]
+  by_cases h : x = (v : Int)
+  · simp [h]
+  · simp [h]
+
+/-- The four-way whitespace test on the loaded byte. -/
+theorem json_lex_eval_ws_test {env : Env} {m : Mem} {x : Int}
+    (hx0 : 0 ≤ x) (hx256 : x < 256)
+    (hload : evalExpr env m json_lexLoad = .ok (.int x)) :
+    evalExpr env m
+      (.lor (.lor (.lor (.cmp .eq json_lexLoad (.num 32 .int))
+                        (.cmp .eq json_lexLoad (.num 9 .int)))
+                  (.cmp .eq json_lexLoad (.num 10 .int)))
+            (.cmp .eq json_lexLoad (.num 13 .int))) =
+      .ok (.int (if isWhitespace x then 1 else 0)) := by
+  have h32 := json_lex_eval_cmp_eq_byte (m := m) (env := env) 32 hx0 hx256 (by decide) (by decide) hload
+  have h9 := json_lex_eval_cmp_eq_byte (m := m) (env := env) 9 hx0 hx256 (by decide) (by decide) hload
+  have h10 := json_lex_eval_cmp_eq_byte (m := m) (env := env) 10 hx0 hx256 (by decide) (by decide) hload
+  have h13 := json_lex_eval_cmp_eq_byte (m := m) (env := env) 13 hx0 hx256 (by decide) (by decide) hload
+  have hL1 := json_lex_eval_lor_int h32 h9
+  have hL2 := json_lex_eval_lor_int hL1 h10
+  have hL3 := json_lex_eval_lor_int hL2 h13
+  rw [hL3]
+  by_cases h1 : x = 32 <;> by_cases h2 : x = 9 <;> by_cases h3 : x = 10 <;>
+    by_cases h4 : x = 13 <;> simp [isWhitespace, h1, h2, h3, h4]
+
+/-- The whitespace loop's condition, as a pure relation. -/
+theorem json_lex_eval_ws_cond {env : Env} {m : Mem} {i n : Nat} {x : Int}
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64)
+    (hx0 : 0 ≤ x) (hx256 : x < 256)
+    (hload : evalExpr env m json_lexLoad = .ok (.int x)) :
+    evalCond env m json_lexWsCond = .ok (i < n ∧ isWhitespace x) := by
+  have hlt := json_lex_eval_cmp_lt (m := m) hi hn hi64 hn64
+  have hws := json_lex_eval_ws_test (m := m) hx0 hx256 hload
+  have hland := json_lex_eval_land_int hlt hws
+  simp only [json_lexWsCond, evalCond]
+  rw [hland]
+  simp only [Val.truthy]
+  by_cases h1 : i < n <;> by_cases h2 : isWhitespace x <;> simp [h1, h2]
+
+/-- The outer loop's condition, as a pure relation. -/
+theorem json_lex_eval_outer_cond {env : Env} {m : Mem} {i n : Nat}
+    (hi : env "i" = some (.int (i : Int))) (hn : env "n" = some (.int (n : Int)))
+    (hi64 : i < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalCond env m json_lexOuterCond = .ok (i < n) := by
+  show evalCond env m (.cmp .lt (.var "i" .u64) (.var "n" .u64)) = .ok (i < n)
+  have h := json_lex_eval_cmp_lt (m := m) hi hn hi64 hn64
+  simp only [evalCond]
+  rw [h]
+  simp only [Val.truthy]
+  by_cases hh : i < n <;> simp [hh]
+
+/-- An equality comparison of two canonical `u64` operands. -/
+theorem json_lex_eval_cmp_eq_generic {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (hconv : STy.usualConversion a.ty b.ty = some .u64)
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y))
+    (hca : castVal a.ty .u64 (.int x) = .ok (.int x))
+    (hcb : castVal b.ty .u64 (.int y) = .ok (.int y))
+    (hx0 : 0 ≤ x) (hx64 : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy64 : y < 2 ^ 64) :
+    evalCond env m (.cmp .eq a b) = .ok (x = y) := by
+  have hxmc : x % 18446744073709551616 = x := Int.emod_eq_of_lt hx0 (by simpa using hx64)
+  have hymc : y % 18446744073709551616 = y := Int.emod_eq_of_lt hy0 (by simpa using hy64)
+  have hcmp : evalExpr env m (.cmp .eq a b) = .ok (.int (if x = y then 1 else 0)) := by
+    rw [frag_evalExpr_cmp (tc := .u64) hconv ha hb, hca, hcb]
+    simp only [Val.compare, cmpOpToVal, STy.target, Ty.interpret, Ty.isSigned, Ty.bitWidth,
+      Val.normalize, hxmc, hymc]
+    by_cases h : x = y
+    · simp [h]
+    · simp [h]
+  simp only [evalCond]
+  rw [hcmp]
+  simp only [Val.truthy]
+  by_cases h : x = y <;> simp [h]
+
+/-- A `>=` comparison of two canonical `u64` operands. -/
+theorem json_lex_eval_cmp_ge_generic {env : Env} {m : Mem} {a b : SExpr} {x y : Int}
+    (hconv : STy.usualConversion a.ty b.ty = some .u64)
+    (ha : evalExpr env m a = .ok (.int x)) (hb : evalExpr env m b = .ok (.int y))
+    (hca : castVal a.ty .u64 (.int x) = .ok (.int x))
+    (hcb : castVal b.ty .u64 (.int y) = .ok (.int y))
+    (hx0 : 0 ≤ x) (hx64 : x < 2 ^ 64) (hy0 : 0 ≤ y) (hy64 : y < 2 ^ 64) :
+    evalCond env m (.cmp .ge a b) = .ok (y ≤ x) := by
+  have hxmc : x % 18446744073709551616 = x := Int.emod_eq_of_lt hx0 (by simpa using hx64)
+  have hymc : y % 18446744073709551616 = y := Int.emod_eq_of_lt hy0 (by simpa using hy64)
+  have hcmp : evalExpr env m (.cmp .ge a b) = .ok (.int (if y ≤ x then 1 else 0)) := by
+    rw [frag_evalExpr_cmp (tc := .u64) hconv ha hb, hca, hcb]
+    simp only [Val.compare, cmpOpToVal, STy.target, Ty.interpret, Ty.isSigned, Ty.bitWidth,
+      Val.normalize, hxmc, hymc]
+    by_cases h : y ≤ x
+    · simp [h]; rw [hxmc, hymc]; omega
+    · simp [h]; rw [hxmc, hymc]; omega
+  simp only [evalCond]
+  rw [hcmp]
+  simp only [Val.truthy]
+  by_cases h : y ≤ x <;> simp [h]
+
+/-- The `r == 0` test. -/
+theorem json_lex_eval_zero_cond {env : Env} {m : Mem} {r : Nat}
+    (hr : env "r" = some (.int (r : Int))) (hr64 : r < 2 ^ 64) :
+    evalCond env m json_lexZeroCond = .ok (r = 0) := by
+  have hrI : 0 ≤ (r : Int) := by omega
+  have hr64I : (r : Int) < 18446744073709551616 := by
+    have h : (r : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hr64
+    simpa using h
+  have hca : castVal (SExpr.var "r" STy.u64).ty .u64 (.int (r : Int)) = .ok (.int (r : Int)) := by
+    simpa [SExpr.ty] using json_lex_cast_u64_u64_canon hrI hr64I
+  have hcb : castVal (SExpr.num 0 STy.int).ty .u64 (.int (0 : Int)) = .ok (.int 0) := by
+    have h := json_lex_cast_int_u64 0 (by decide)
+    simpa [SExpr.ty] using h
+  have h := json_lex_eval_cmp_eq_generic (a := SExpr.var "r" STy.u64) (b := SExpr.num 0 STy.int)
+    (x := (r : Int)) (y := 0) (by decide) (by simp [evalExpr, hr])
+    (by simp [evalExpr] : evalExpr env m (SExpr.num 0 STy.int) = .ok (.int 0)) hca hcb
+    hrI hr64I (by decide) (by decide)
+  show evalCond env m (.cmp .eq (SExpr.var "r" STy.u64) (SExpr.num 0 STy.int)) = .ok (r = 0)
+  rw [h]
+  congr 1
+  by_cases hh : r = 0
+  · simp [hh]
+  · have h' : ¬ ((r : Int) = 0) := by omega
+    simp [hh, h']
+
+/-- The `k + 2 >= cap` capacity test. -/
+theorem json_lex_eval_cap_cond {env : Env} {m : Mem} {k cap : Nat}
+    (hk : env "k" = some (.int (k : Int))) (hcap : env "cap" = some (.int (cap : Int)))
+    (hk64 : k + 2 < 2 ^ 64) (hcap64 : cap < 2 ^ 64) :
+    evalCond env m json_lexCapCond = .ok (cap ≤ k + 2) := by
+  have hk0 : 0 ≤ (k : Int) := by omega
+  have hk64I : (k : Int) < 18446744073709551616 := by
+    have h : (k : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr (by omega)
+    simpa using h
+  have hcap0 : 0 ≤ (cap : Int) := by omega
+  have hcap64I : (cap : Int) < 18446744073709551616 := by
+    have h : (cap : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hcap64
+    simpa using h
+  have ha : evalExpr env m (.arith .add (.var "k" .u64) (.num 2 .int) .u64) =
+      .ok (.int ((k + 2 : Nat) : Int)) :=
+    json_lex_eval_arith_add_nat (a := .var "k" .u64) (b := .num 2 .int) (x := k) (y := 2)
+      (by simp [evalExpr, hk])
+      (by simp [evalExpr] : evalExpr env m (.num 2 .int) = .ok (.int 2))
+      (json_lex_cast_u64_u64_canon hk0 hk64I)
+      (by have h := json_lex_cast_int_u64 2 (by decide); simpa [SExpr.ty] using h) hk64
+  have hk2I : 0 ≤ ((k + 2 : Nat) : Int) := by omega
+  have hk2_64 : ((k + 2 : Nat) : Int) < 2 ^ 64 := by
+    have h : ((k + 2 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+    simpa using h
+  have hca : castVal (SExpr.arith SArithOp.add (SExpr.var "k" STy.u64)
+      (SExpr.num 2 STy.int) STy.u64).ty .u64 (.int ((k + 2 : Nat) : Int)) =
+      .ok (.int ((k + 2 : Nat) : Int)) := by
+    have hbig : ((k + 2 : Nat) : Int) < 18446744073709551616 := by
+      have h : ((k + 2 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+      simpa using h
+    simpa [SExpr.ty] using json_lex_cast_u64_u64_canon hk2I hbig
+  have hcb : castVal (SExpr.var "cap" STy.u64).ty .u64 (.int (cap : Int)) =
+      .ok (.int (cap : Int)) := by
+    simpa [SExpr.ty] using json_lex_cast_u64_u64_canon hcap0 hcap64I
+  have h := json_lex_eval_cmp_ge_generic (a := SExpr.arith SArithOp.add (SExpr.var "k" STy.u64)
+      (SExpr.num 2 STy.int) STy.u64) (b := SExpr.var "cap" STy.u64)
+    (x := ((k + 2 : Nat) : Int)) (y := (cap : Int)) (by decide) ha
+    (by simp [evalExpr, hcap]) hca hcb hk2I hk2_64 hcap0 hcap64I
+  show evalCond env m (.cmp .ge (SExpr.arith SArithOp.add (SExpr.var "k" STy.u64)
+    (SExpr.num 2 STy.int) STy.u64) (SExpr.var "cap" STy.u64)) = .ok (cap ≤ k + 2)
+  rw [h]
+  congr 1
+  by_cases hh : cap ≤ k + 2
+  · simp [hh]; omega
+  · simp [hh]; omega
+
+/-- `k * 16 + c` as a source expression. -/
+theorem json_lex_eval_k16_add {env : Env} {m : Mem} {k c : Nat} (hc : c < 16)
+    (hk : evalExpr env m (.var "k" .u64) = .ok (.int (k : Int)))
+    (hk64 : k < 2 ^ 64) (hk16 : k * 16 + c < 2 ^ 64) :
+    evalExpr env m
+        (.arith .add (.arith .mul (.var "k" .u64) (.num 16 .int) .u64)
+          (.num c .int) .u64) =
+      .ok (.int ((k * 16 + c : Nat) : Int)) := by
+  have hk0 : 0 ≤ (k : Int) := by omega
+  have hk64I : (k : Int) < 18446744073709551616 := by
+    have h : (k : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+    simpa using h
+  have hmul : evalExpr env m (.arith .mul (.var "k" .u64) (.num 16 .int) .u64) =
+      .ok (.int ((k * 16 : Nat) : Int)) :=
+    json_lex_eval_arith_mul_nat (a := .var "k" .u64) (b := .num 16 .int) (x := k) (y := 16)
+      hk (by simp [evalExpr] : evalExpr env m (.num 16 .int) = .ok (.int 16))
+      (json_lex_cast_u64_u64_canon hk0 hk64I)
+      (by have h := json_lex_cast_int_u64 16 (by decide); simpa [SExpr.ty] using h)
+      hk64 (by decide) (by omega)
+  have hk16' : (k * 16 : Nat) < 2 ^ 64 := by omega
+  have hm0 : 0 ≤ ((k * 16 : Nat) : Int) := by omega
+  have hm64 : ((k * 16 : Nat) : Int) < 18446744073709551616 := by
+    have h : ((k * 16 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk16'
+    simpa using h
+  exact json_lex_eval_arith_add_nat (a := .arith .mul (.var "k" .u64) (.num 16 .int) .u64)
+    (b := .num c .int) (x := k * 16) (y := c) hmul
+    (by simp [evalExpr] : evalExpr env m (.num c .int) = .ok (.int (c : Int)))
+    (json_lex_cast_u64_u64_canon hm0 hm64)
+    (by
+      have h := json_lex_cast_int_u64 c (by omega)
+      have hc64' : (c : Int) < 18446744073709551616 := by
+        have h2 : (c : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr (by omega : c < 2 ^ 64)
+        simpa using h2
+      have hc64 : (c : Int) % 18446744073709551616 = (c : Int) :=
+        Int.emod_eq_of_lt (by omega) hc64' 
+      simpa [SExpr.ty, hc64] using h) hk16
+
+theorem json_lex_body_eq : bodyOf shippedProgram "json_lex" = json_lexBody := by
+  decide
+
+/-! ## The whitespace loop as a source run -/
+
+/-- One true-condition iteration of the whitespace loop's body. -/
+theorem json_lex_ws_body_true {env : Env} {m : Mem} {p : Program} {rt : STy} {i : Nat}
+    {rest : SStmt} {K : SCont}
+    (hi : env "i" = some (.int (i : Int))) (hi64 : i + 1 < 2 ^ 64)
+    (hcond : evalCond (Env.update env "i" (.int ((i + 1 : Nat) : Int))) m json_lexWsCond
+      = .ok true) :
+    SStep ⟨env, m, p, rt, json_lexWsBody, .loop json_lexWsCond json_lexWsBody (.seq rest K)⟩
+      (.step ⟨Env.update env "i" (.int ((i + 1 : Nat) : Int)), m, p, rt,
+        json_lexWsBody, .loop json_lexWsCond json_lexWsBody (.seq rest K)⟩) := by
+  have hi0 : 0 ≤ (i : Int) := by omega
+  have hbound : i + 1 < 2 ^ 64 := hi64
+  have hin : ∃ x : Int, x = (i : Int) + 1 := ⟨_, rfl⟩
+  have he : evalExpr env m (.arith .add (.var "i" .u64) (.num 1 .int) .u64) =
+      .ok (.int ((i + 1 : Nat) : Int)) :=
+    json_lex_eval_arith_add_nat (a := .var "i" .u64) (b := .num 1 .int) (x := i) (y := 1)
+      (by simp [evalExpr, hi]) (by simp [evalExpr] : evalExpr env m (.num 1 .int) = .ok (.int 1))
+      (json_lex_cast_u64_u64_canon hi0 (by
+        have h : (i : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr (by omega)
+        simpa using h))
+      (by have h := json_lex_cast_int_u64 1 (by decide); simpa [SExpr.ty] using h) hbound
+  have hbig : ((i + 1 : Nat) : Int) < 18446744073709551616 := by
+    have h : ((i + 1 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hbound
+    simpa using h
+  have hc : castVal .u64 .u64 (.int ((i + 1 : Nat) : Int)) = .ok (.int ((i + 1 : Nat) : Int)) :=
+    json_lex_cast_u64_u64_canon (by omega) hbig
+  exact SStep.assignLocal he hc (SResume.loopTrue hcond)
+
+/-- One false-condition iteration of the whitespace loop's body: the loop exits. -/
+theorem json_lex_ws_body_false {env : Env} {m : Mem} {p : Program} {rt : STy} {i : Nat}
+    {rest : SStmt} {K : SCont}
+    (hi : env "i" = some (.int (i : Int))) (hi64 : i + 1 < 2 ^ 64)
+    (hcond : evalCond (Env.update env "i" (.int ((i + 1 : Nat) : Int))) m json_lexWsCond
+      = .ok false) :
+    SStep ⟨env, m, p, rt, json_lexWsBody, .loop json_lexWsCond json_lexWsBody (.seq rest K)⟩
+      (.step ⟨Env.update env "i" (.int ((i + 1 : Nat) : Int)), m, p, rt, rest, K⟩) := by
+  have hi0 : 0 ≤ (i : Int) := by omega
+  have hbound : i + 1 < 2 ^ 64 := hi64
+  have he : evalExpr env m (.arith .add (.var "i" .u64) (.num 1 .int) .u64) =
+      .ok (.int ((i + 1 : Nat) : Int)) :=
+    json_lex_eval_arith_add_nat (a := .var "i" .u64) (b := .num 1 .int) (x := i) (y := 1)
+      (by simp [evalExpr, hi]) (by simp [evalExpr] : evalExpr env m (.num 1 .int) = .ok (.int 1))
+      (json_lex_cast_u64_u64_canon hi0 (by
+        have h : (i : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr (by omega)
+        simpa using h))
+      (by have h := json_lex_cast_int_u64 1 (by decide); simpa [SExpr.ty] using h) hbound
+  have hbig : ((i + 1 : Nat) : Int) < 18446744073709551616 := by
+    have h : ((i + 1 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hbound
+    simpa using h
+  have hc : castVal .u64 .u64 (.int ((i + 1 : Nat) : Int)) = .ok (.int ((i + 1 : Nat) : Int)) :=
+    json_lex_cast_u64_u64_canon (by omega) hbig
+  exact SStep.assignLocal he hc (SResume.loopFalse hcond SResume.seq)
+
+/-! ## Condition evaluations at byte positions -/
+
+theorem json_lex_ws_cond_true_at {m : Mem} {db tb : Block} {do' to' : Offset} {bs : Json.Bytes}
+    {i n cap k r : Nat} {c : UInt8}
+    (hbytes : (Assertion.bytes db do' bs).holds m) (hin : i < n)
+    (hlen : n = bs.length) (hn64 : n < 2 ^ 64) (hi64 : i < 2 ^ 64)
+    (hget : bs.get? i = some c) (hws : Whitespace c) :
+    evalCond (json_lexEnv db tb do' to' i n cap k r) m json_lexWsCond = .ok true := by
+  have hib : i < bs.length := hlen ▸ hin
+  have hload0 := jsonLexAux_load_of_get? hbytes hib hget
+  obtain ⟨blk, hblk, hsize⟩ := jsonLexAux_cell_bounds (hbytes i hib)
+  have hload : evalExpr (json_lexEnv db tb do' to' i n cap k r) m json_lexLoad =
+      .ok (.int (c.toNat : Int)) :=
+    json_lex_eval_load (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+      (by simp [json_lexEnv]) (by simp [json_lexEnv]) hi64 hblk (Nat.le_of_lt hsize) hload0
+  have h := json_lex_eval_ws_cond (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+    (by simp [json_lexEnv]) (by simp [json_lexEnv]) hi64 hn64 (by omega)
+    (by exact_mod_cast c.toNat_lt) hload
+  rw [h]
+  simp [hin, (jsonLexAux_whitespace_iff c).mp hws]
+
+theorem json_lex_ws_cond_false_at {m : Mem} {db tb : Block} {do' to' : Offset} {bs : Json.Bytes}
+    {i n cap k r : Nat} {c : UInt8}
+    (hbytes : (Assertion.bytes db do' bs).holds m) (hin : i < n)
+    (hlen : n = bs.length) (hn64 : n < 2 ^ 64) (hi64 : i < 2 ^ 64)
+    (hget : bs.get? i = some c) (hws : ¬ Whitespace c) :
+    evalCond (json_lexEnv db tb do' to' i n cap k r) m json_lexWsCond = .ok false := by
+  have hib : i < bs.length := hlen ▸ hin
+  have hload0 := jsonLexAux_load_of_get? hbytes hib hget
+  obtain ⟨blk, hblk, hsize⟩ := jsonLexAux_cell_bounds (hbytes i hib)
+  have hload : evalExpr (json_lexEnv db tb do' to' i n cap k r) m json_lexLoad =
+      .ok (.int (c.toNat : Int)) :=
+    json_lex_eval_load (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+      (by simp [json_lexEnv]) (by simp [json_lexEnv]) hi64 hblk (Nat.le_of_lt hsize) hload0
+  have hwsI : ¬ isWhitespace (c.toNat : Int) := fun h => hws ((jsonLexAux_whitespace_iff c).mpr h)
+  have h := json_lex_eval_ws_cond (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+    (by simp [json_lexEnv]) (by simp [json_lexEnv]) hi64 hn64 (by omega)
+    (by exact_mod_cast c.toNat_lt) hload
+  rw [h]
+  simp [hin, hwsI]
+
+/-- The loop condition at the input's end. -/
+theorem json_lex_ws_cond_false_end {m : Mem} {db tb : Block} {do' to' : Offset} {bs : Json.Bytes}
+    {n cap k r : Nat} (hn64 : n < 2 ^ 64) :
+    evalCond (json_lexEnv db tb do' to' n n cap k r) m json_lexWsCond = .ok false := by
+  have hlt := json_lex_eval_cmp_lt (env := json_lexEnv db tb do' to' n n cap k r) (m := m)
+    (i := n) (n := n) (by simp [json_lexEnv]) (by simp [json_lexEnv]) hn64 hn64
+  have hz : (if n < n then 1 else 0) = (0 : Int) := by simp
+  have hval : Val.truthy (.int (if n < n then 1 else 0)) = .ok false := by
+    simp [Val.truthy, hz]
+  have hland : evalExpr (json_lexEnv db tb do' to' n n cap k r) m json_lexWsCond =
+      .ok (.int 0) := by
+    unfold json_lexWsCond
+    exact frag_evalExpr_land_false (a := SExpr.cmp SCmpOp.lt (SExpr.var "i" STy.u64)
+      (SExpr.var "n" STy.u64)) (b := SExpr.lor (SExpr.lor (SExpr.lor
+        (SExpr.cmp SCmpOp.eq json_lexLoad (SExpr.num 32 STy.int))
+        (SExpr.cmp SCmpOp.eq json_lexLoad (SExpr.num 9 STy.int)))
+        (SExpr.cmp SCmpOp.eq json_lexLoad (SExpr.num 10 STy.int)))
+        (SExpr.cmp SCmpOp.eq json_lexLoad (SExpr.num 13 STy.int))) hlt hval
+  simp only [evalCond]
+  rw [hland]
+  simp [Val.truthy, hz]
+
+/-- The whitespace loop body, run from `i` to `skipWs bs i`. -/
+theorem json_lex_ws_run_aux (db tb : Block) (do' to' : Offset) (n cap k r : Nat) (m : Mem)
+    (bs : Json.Bytes) (rest : SStmt) (K : SCont)
+    (hn64 : n < 2 ^ 64) (hlen : n = bs.length)
+    (hbytes : (Assertion.bytes db do' bs).holds m) :
+    ∀ (w i : Nat), skipWs bs i - i ≤ w → i ≤ n → i < skipWs bs i →
+      ∃ nn : Nat, SRunN
+        ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+          json_lexWsBody, .loop json_lexWsCond json_lexWsBody (.seq rest K)⟩ nn
+        (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k r, m, shippedProgram, .u64,
+          rest, K⟩) := by
+  intro w
+  induction w with
+  | zero =>
+      intro i hle hi hlt
+      have hge : i ≤ skipWs bs i := skipWs_ge bs i
+      omega
+  | succ w ih =>
+      intro i hle hi hlt
+      have hsle : skipWs bs i ≤ n := by
+        have h := jsonLexAux_skipWs_le_length (bs := bs) (i := i) (by omega)
+        omega
+      have hi64 : i < 2 ^ 64 := by omega
+      have hlti : i < 2 ^ 64 := hi64
+      by_cases hnext : i + 1 = skipWs bs i
+      · -- the loop exits after this byte
+        have hstop := jsonLexAux_skipWs_stop_at (bs := bs) (i := i) (by omega)
+        have hcondF : evalCond (json_lexEnv db tb do' to' (i + 1) n cap k r) m
+            json_lexWsCond = .ok false := by
+          rcases hstop with hlen' | ⟨c', hget', hpc'⟩
+          · have hjn : i + 1 = n := by omega
+            subst hjn
+            exact json_lex_ws_cond_false_end (bs := bs) hn64
+          · have hjn' : skipWs bs i < n := by
+              have hltn : skipWs bs i < bs.length := get?_some_lt hget'
+              omega
+            have hj64' : skipWs bs i < 2 ^ 64 := by omega
+            have hws' : ¬ Whitespace c' := by
+              intro hw
+              have hsp : isSpaceB c' = true := isSpace_of_whitespace hw
+              rw [hsp] at hpc'
+              exact Bool.noConfusion hpc'
+            rw [hnext]
+            exact json_lex_ws_cond_false_at (m := m) (db := db) (tb := tb) (do' := do')
+              (to' := to') (bs := bs) (i := skipWs bs i) (n := n) (cap := cap) (k := k)
+              (r := r) hbytes hjn' hlen hn64 hj64' hget' hws'
+        have hstep := json_lex_ws_body_false (env := json_lexEnv db tb do' to' i n cap k r)
+          (m := m) (p := shippedProgram) (rt := .u64) (i := i) (rest := rest) (K := K)
+          (by simp [json_lexEnv]) (by omega) hcondF
+        refine ⟨1, ?_⟩
+        rw [json_lexEnv_update_i, hnext] at hstep
+        exact SRunN.step hstep (SRunN.zero _)
+      · -- the loop continues
+        have hlt' : i + 1 < skipWs bs i := by
+          have h1 : i + 1 ≤ skipWs bs i := by omega
+          exact Nat.lt_of_le_of_ne h1 hnext
+        have hsle' : skipWs bs i ≤ n := hsle
+        have hjn : i + 1 < n := Nat.lt_of_lt_of_le hlt' hsle'
+        have hj64 : i + 1 < 2 ^ 64 := by omega
+        have hib1 : i + 1 < bs.length := by omega
+        have hget1 : bs.get? (i + 1) = some bs[i + 1] := List.getElem?_eq_getElem hib1
+        have hws1 : Whitespace bs[i + 1] :=
+          space_of_lt_skipWs (Nat.le_add_right i 1) hlt' hget1
+        have hcondTrue := json_lex_ws_cond_true_at (m := m) (db := db) (tb := tb)
+          (do' := do') (to' := to') (bs := bs) (i := i + 1) (n := n) (cap := cap)
+          (k := k) (r := r) hbytes hjn hlen hn64 hj64 hget1 hws1
+        have hstep := json_lex_ws_body_true (env := json_lexEnv db tb do' to' i n cap k r)
+          (m := m) (p := shippedProgram) (rt := .u64) (i := i) (rest := rest) (K := K)
+          (by simp [json_lexEnv]) (by omega) hcondTrue
+        rw [json_lexEnv_update_i] at hstep
+        have hgeti : bs.get? i = some bs[i] :=
+          List.getElem?_eq_getElem (by omega : i < bs.length)
+        have hwsi : Whitespace bs[i] := space_of_lt_skipWs (Nat.le_refl i) hlt hgeti
+        have hsk : skipWs bs (i + 1) = skipWs bs i :=
+          jsonLexAux_skipWs_succ hgeti (isSpace_of_whitespace hwsi)
+        have hvar : skipWs bs (i + 1) - (i + 1) ≤ w := by
+          rw [hsk]
+          omega
+        obtain ⟨nn, hrun⟩ := ih (i + 1) hvar (by omega) (by rw [hsk]; exact hlt')
+        rw [hsk] at hrun
+        exact ⟨nn + 1, by
+          simpa [Nat.add_comm, Nat.add_left_comm, Nat.add_assoc] using
+            sRunN_append (SRunN.step hstep (SRunN.zero _)) hrun⟩
+
+/-- The whitespace loop statement, from any `i ≤ n` to `skipWs bs i`. -/
+theorem json_lex_ws_run (db tb : Block) (do' to' : Offset) (n cap k r : Nat) (m : Mem)
+    (bs : Json.Bytes) (rest : SStmt) (K : SCont)
+    (hn64 : n < 2 ^ 64) (hlen : n = bs.length)
+    (hbytes : (Assertion.bytes db do' bs).holds m) (hi : i ≤ n) :
+    ∃ nn : Nat, SRunN
+      ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        .loop json_lexWsCond json_lexWsBody, .seq rest K⟩ nn
+      (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k r, m, shippedProgram, .u64,
+        rest, K⟩) := by
+  by_cases hlt : i < skipWs bs i
+  · have hi64 : i < 2 ^ 64 := by
+      have h := jsonLexAux_skipWs_le_length (bs := bs) (i := i) (by omega)
+      omega
+    have hib : i < bs.length := by
+      have h := jsonLexAux_skipWs_le_length (bs := bs) (i := i) (by omega)
+      omega
+    have hgeti : bs.get? i = some bs[i] := List.getElem?_eq_getElem hib
+    have hwsi : Whitespace bs[i] := space_of_lt_skipWs (Nat.le_refl i) hlt hgeti
+    have hin : i < n := by
+      have hsle := jsonLexAux_skipWs_le_length (bs := bs) (i := i) (by omega)
+      omega
+    have hcondTrue := json_lex_ws_cond_true_at (m := m) (db := db) (tb := tb) (do' := do')
+      (to' := to') (bs := bs) (i := i) (n := n) (cap := cap) (k := k) (r := r)
+      hbytes hin hlen hn64 hi64 hgeti hwsi
+    have hstep1 : SStep ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        .loop json_lexWsCond json_lexWsBody, .seq rest K⟩
+        (.step ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+          json_lexWsBody, .loop json_lexWsCond json_lexWsBody (.seq rest K)⟩) :=
+      SStep.loopEnter (SResume.loopTrue hcondTrue)
+    obtain ⟨nn, hrun⟩ := json_lex_ws_run_aux db tb do' to' n cap k r m bs rest K hn64 hlen
+      hbytes (skipWs bs i - i) i (Nat.le_refl _) hi hlt
+    exact ⟨nn + 1, by
+      simpa [Nat.add_comm, Nat.add_left_comm, Nat.add_assoc] using
+        sRunN_append (SRunN.step hstep1 (SRunN.zero _)) hrun⟩
+  · -- no whitespace at the cursor: the loop exits immediately
+    have heq : skipWs bs i = i := Nat.le_antisymm (Nat.le_of_not_lt hlt) (skipWs_ge bs i)
+    have hcondF : evalCond (json_lexEnv db tb do' to' i n cap k r) m json_lexWsCond =
+        .ok false := by
+      by_cases hin : i < n
+      · have hstop := jsonLexAux_skipWs_stop_at (bs := bs) (i := i) (by omega)
+        rw [heq] at hstop
+        rcases hstop with hlen' | ⟨c', hget', hpc'⟩
+        · omega
+        · have hws' : ¬ Whitespace c' := by
+            intro hw
+            have hsp : isSpaceB c' = true := isSpace_of_whitespace hw
+            rw [hsp] at hpc'
+            exact Bool.noConfusion hpc'
+          exact json_lex_ws_cond_false_at (m := m) (db := db) (tb := tb) (do' := do')
+            (to' := to') (bs := bs) (i := i) (n := n) (cap := cap) (k := k) (r := r)
+            hbytes hin hlen hn64 (by omega) hget' hws'
+      · have hjn : i = n := by omega
+        subst hjn
+        exact json_lex_ws_cond_false_end (bs := bs) hn64
+    have hstep1 : SStep ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        .loop json_lexWsCond json_lexWsBody, .seq rest K⟩
+        (.step ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+          rest, K⟩) :=
+      SStep.loopEnter (SResume.loopFalse hcondF SResume.seq)
+    refine ⟨1, ?_⟩
+    rw [heq]
+    exact SRunN.step hstep1 (SRunN.zero _)
+
+/-! ## Byte-list agreement, continuation chains, and the scan call -/
+
+/-- Two byte lists describing the same cells at the same block are equal. -/
+theorem json_lex_bytes_eq {m : Mem} {db : Block} {do' : Offset} {bs bs' : Json.Bytes}
+    (h1 : (Assertion.bytes db do' bs).holds m)
+    (h2 : (Assertion.bytes db do' bs').holds m)
+    (hlen : bs.length = bs'.length) : bs = bs' := by
+  apply List.ext_getElem
+  · exact hlen
+  · intro i hi hi'
+    have c1 := h1 i hi
+    have c2 := h2 i hi'
+    exact MemVal.byte.inj (Option.some.inj (c1.symm.trans c2))
+
+/-- The packed recogniser word is below `2^64`. -/
+theorem json_lex_scanTokenWord_lt {bs : Json.Bytes} (h30 : bs.length < 2 ^ 30) (i : Nat) :
+    scanTokenWord bs i < 2 ^ 64 := by
+  unfold scanTokenWord
+  cases h : tokenAt bs i with
+  | none => decide
+  | some tk =>
+      have hb := tokenAt_stop_bounds h
+      have hk := kindTag_lt tk.kind
+      have h1 : tk.stop ≤ 2 ^ 30 - 1 := by omega
+      have h2 : kindTag tk.kind ≤ 15 := by omega
+      have h3 : tk.stop * 16 ≤ (2 ^ 30 - 1) * 16 := Nat.mul_le_mul_right 16 h1
+      have h4 : tk.stop * 16 + kindTag tk.kind ≤ (2 ^ 30 - 1) * 16 + 15 :=
+        Nat.add_le_add h3 h2
+      have h5 : (2 ^ 30 - 1) * 16 + 15 < 2 ^ 64 := by decide
+      exact Nat.lt_of_le_of_lt h4 h5
+
+/-- The lexer body's tail continuation: the final `return k * 16;`, then the
+caller's. -/
+def json_lexK (K : SCont) : SCont := .seq (.ret (some json_lexRetExpr)) K
+
+/-- The outer loop's continuation. -/
+def json_lexLoopK (K : SCont) : SCont :=
+  .loop json_lexOuterCond json_lexOuterBody (json_lexK K)
+
+/-- A continuation with a `return` in front passes returns to its tail. -/
+theorem json_lex_retpass_cons (e : SExpr) (K : SCont) : RetPass (.seq (.ret (some e)) K) K :=
+  fun h => SResumeRet.seq h
+
+/-- Prepending a statement to a passing continuation keeps it passing. -/
+theorem json_lex_retpass_seq {b : SStmt} {kw k : SCont} (h : RetPass kw k) :
+    RetPass (.seq b kw) k := fun hr => SResumeRet.seq (h hr)
+
+theorem json_lex_retpass_lexK (K : SCont) : RetPass (json_lexK K) K :=
+  json_lex_retpass_cons _ K
+
+/-- The argument list of the `scan_token` call as the lexer evaluates it. -/
+theorem json_lex_evalArgs_scan (db tb : Block) (do' to' : Offset) (j n cap k r : Nat)
+    (hj64 : j < 2 ^ 64) (hn64 : n < 2 ^ 64) :
+    evalArgs (json_lexEnv db tb do' to' j n cap k r) (m := m)
+      [.var "data" (.ptr .u8), .var "i" .u64, .var "n" .u64] [.ptr .u8, .u64, .u64] =
+      .ok [.ptr db do', .int (j : Int), .int (n : Int)] := by
+  have hptr : castVal (.ptr .u8) (.ptr .u8) (.ptr db do') = .ok (.ptr db do') := rfl
+  have hj0 : 0 ≤ (j : Int) := by omega
+  have hn0 : 0 ≤ (n : Int) := by omega
+  have hjI : (j : Int) < 18446744073709551616 := by
+    have h : (j : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hj64
+    simpa using h
+  have hnI : (n : Int) < 18446744073709551616 := by
+    have h : (n : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hn64
+    simpa using h
+  have hj : castVal .u64 .u64 (.int (j : Int)) = .ok (.int (j : Int)) :=
+    json_lex_cast_u64_u64_canon hj0 hjI
+  have hn : castVal .u64 .u64 (.int (n : Int)) = .ok (.int (n : Int)) :=
+    json_lex_cast_u64_u64_canon hn0 hnI
+  simp [evalArgs, evalExpr, SExpr.ty, json_lexEnv_data, json_lexEnv_i, json_lexEnv_n,
+    hptr, hj, hn]
+
+/-- The `scan_token` call site: the callee body run, the return conversion, the
+frame binding and the caller's resumption, at the lexer's own environment. -/
+theorem json_lex_scan_call {db tb : Block} {do' to' : Offset} {j n cap k r : Nat} {m : Mem}
+    {rest : SStmt} {K : SCont}
+    (hpre : scanTokenPre [.ptr db do', .int (j : Int), .int (n : Int)] m)
+    (hj64 : j < 2 ^ 64) (hn64 : n < 2 ^ 64) (h30 : n < 2 ^ 30) :
+    ∃ (nn w : Nat), SRunN
+        ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+          json_lexScanCall, .seq rest K⟩ nn
+        (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, rest, K⟩) ∧
+      scanTokenPost [.ptr db do', .int (j : Int), .int (n : Int)] m (.int (w : Int)) m := by
+  obtain ⟨f, v, m', hfn, hpost, n', e, env', kw, hbody, hpass, he, hcast⟩ :=
+    scan_token_run_universal [.ptr db do', .int (j : Int), .int (n : Int)] m
+      (.frame (json_lexEnv db tb do' to' j n cap k r) (some ("r", .u64)) .u64 (.seq rest K)) hpre
+  obtain ⟨b', o', i', n'', bs', hargs, hlen', hbytes', hm', hv⟩ := hpost
+  -- inject the argument list
+  have hinj := hargs
+  simp only [List.cons.injEq, and_true] at hinj
+  obtain ⟨hptrEq, hintj, hintn⟩ := hinj
+  have hb' : db = b' := (Val.ptr.inj hptrEq).1
+  have ho' : do' = o' := (Val.ptr.inj hptrEq).2
+  have hi' : i' = j := Int.ofNat.inj (Val.int.inj hintj).symm
+  have hn'' : n'' = n := Int.ofNat.inj (Val.int.inj hintn).symm
+  rw [← hb', ← ho'] at hbytes'
+  rw [hi'] at hv
+  have hlenb : n = bs'.length := hn'' ▸ hlen'
+  -- the post's word is the packed recogniser word, and the heap is unchanged
+  have hw : v = .int (scanTokenWord bs' j : Int) := hv
+  have hw64 : (scanTokenWord bs' j : Int) < 18446744073709551616 := by
+    have hlt : scanTokenWord bs' j < 2 ^ 64 :=
+      json_lex_scanTokenWord_lt (by rw [← hlenb]; exact h30) j
+    have h := Int.ofNat_lt.mpr hlt
+    simpa using h
+  have hw0 : 0 ≤ (scanTokenWord bs' j : Int) := Int.natCast_nonneg _
+  have hret : f.ret = .u64 := by
+    have h : (shippedProgram.lookup "scan_token").map (fun g => g.ret) = some .u64 := by
+      decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hparams : f.params.map (·.2) = [.ptr .u8, .u64, .u64] := by
+    have h : (shippedProgram.lookup "scan_token").map (fun g => g.params.map (·.2)) =
+        some [.ptr .u8, .u64, .u64] := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hargse : evalArgs (json_lexEnv db tb do' to' j n cap k r) m
+      [.var "data" (.ptr .u8), .var "i" .u64, .var "n" .u64] (f.params.map (·.2)) =
+      .ok [.ptr db do', .int (j : Int), .int (n : Int)] := by
+    rw [hparams]
+    exact json_lex_evalArgs_scan db tb do' to' j n cap k r hj64 hn64
+  have hcast2 : castVal f.ret .u64 v = .ok (.int (scanTokenWord bs' j : Int)) := by
+    rw [hret, hw]
+    exact json_lex_cast_u64_u64_canon hw0 hw64
+  obtain ⟨nn, hrun⟩ := sStep_call_body_run_some
+    (p := shippedProgram) (fname := "scan_token") (argsText :=
+      [.var "data" (.ptr .u8), .var "i" .u64, .var "n" .u64])
+    (env := json_lexEnv db tb do' to' j n cap k r) (m := m) (retTy := .u64)
+    (x := "r") (t := .u64) (rest := rest) (k := K)
+    (vs := [.ptr db do', .int (j : Int), .int (n : Int)]) (v := v) (vRet := v)
+    (e := e) (env' := env') (kw := kw) (m' := m') hfn hargse hbody hpass he hcast hcast2
+  refine ⟨nn, scanTokenWord bs' j, ?_, ?_⟩
+  · rw [hm'] at hrun
+    rw [json_lexEnv_update_r] at hrun
+    simpa [json_lexScanCall] using hrun
+  · exact ⟨db, do', j, n, bs', rfl, hlenb, hbytes', rfl, rfl⟩
+
+/-! ## The record store -/
+
+/-- The tape address expression `2 + k` evaluates to `k + 2`. -/
+theorem json_lex_eval_addr_k {env : Env} {m : Mem} {k : Nat}
+    (hk : env "k" = some (.int (k : Int))) (hk2 : k + 2 < 2 ^ 64) :
+    evalExpr env m (.arith .add (.num 2 .int) (.var "k" .u64) .u64) =
+      .ok (.int ((k + 2 : Nat) : Int)) := by
+  have hk64 : k < 2 ^ 64 := by omega
+  have hk0 : 0 ≤ (k : Int) := by omega
+  have hkI : (k : Int) < 18446744073709551616 := by
+    have h : (k : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+    simpa using h
+  have ha : evalExpr env m (.num 2 .int) = .ok (.int 2) := rfl
+  have hb : evalExpr env m (.var "k" .u64) = .ok (.int (k : Int)) := by
+    simp [evalExpr, hk]
+  have hca : castVal (SExpr.num 2 STy.int).ty .u64 (.int 2) = .ok (.int 2) := by
+    have h := json_lex_cast_int_u64 2 (by decide)
+    simpa [SExpr.ty] using h
+  have hcb : castVal (SExpr.var "k" STy.u64).ty .u64 (.int (k : Int)) = .ok (.int (k : Int)) := by
+    simpa [SExpr.ty] using json_lex_cast_u64_u64_canon hk0 hkI
+  simpa [Nat.add_comm] using
+    (json_lex_eval_arith_add_nat (a := .num 2 .int) (b := .var "k" .u64) (x := 2) (y := k)
+      ha hb hca hcb (by omega))
+
+/-- Storing a `u64` word at the lexer's `tape[2 + k]`. -/
+theorem json_lex_storeLValue_record {env : Env} {m : Mem} {blk : Alloc} {tb : Block}
+    {to' : Offset} {k : Nat} {w : Int}
+    (henv : env "tape" = some (.ptr tb to')) (hk : env "k" = some (.int (k : Int)))
+    (hblk : m.blocks tb = some blk)
+    (hin : to' + 8 * (2 + k) + 8 ≤ blk.size)
+    (hk2 : k + 2 < 2 ^ 64) (hal : to' % 8 = 0)
+    (hw : blk.canWrite (to' + 8 * (2 + k)) 8 = true)
+    (h0 : 0 ≤ w) (h1 : w < 2 ^ 64) :
+    storeLValue env m
+      (.index (.var "tape" (.ptr .u64))
+        (.arith .add (.num 2 .int) (.var "k" .u64) .u64) .u64) .u64 (.int w) =
+      .ok (storedU64 m blk tb (to' + 8 * (2 + k)) w) := by
+  have hcast : castVal .u64 .u64 (.int w) = .ok (.int w) := json_lex_cast_u64_u64_canon h0 h1
+  have hidx := json_lex_eval_addr_k (m := m) (env := env) hk hk2
+  have hdim : Ty.interpret .u64 ((k + 2 : Nat) : Int) = ((k + 2 : Nat) : Int) := by
+    unfold Ty.interpret
+    simp only [Ty.isSigned, Ty.bitWidth, Bool.false_eq_true, if_false, Val.normalize]
+    have h' : ((k + 2 : Nat) : Int) < 18446744073709551616 := by
+      have h : ((k + 2 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk2
+      simpa using h
+    exact Int.emod_eq_of_lt (by omega) h'
+  have hscale : ((k + 2 : Nat) : Int) * 8 = ((8 * (2 + k) : Nat) : Int) := by
+    have hk' : ((k + 2 : Nat) : Int) = (k : Int) + 2 := by rw [Int.natCast_add]; rfl
+    have h2k : ((2 + k : Nat) : Int) = 2 + (k : Int) := by rw [Int.natCast_add]; rfl
+    rw [hk', Int.natCast_mul, h2k]
+    omega
+  have hcast2 : ((to' : Int) + ((k + 2 : Nat) : Int) * 8) =
+      ((to' + 8 * (2 + k) : Nat) : Int) := by
+    rw [hscale, Int.natCast_add]
+  have hoff : ((to' : Int) + ((k + 2 : Nat) : Int) * 8).toNat = to' + 8 * (2 + k) := by
+    rw [hcast2, Int.toNat_natCast]
+  have hnn : ¬ ((to' : Int) + ((k + 2 : Nat) : Int) * 8 < 0) := by
+    rw [hcast2]
+    have h0' : (0 : Int) ≤ ((to' + 8 * (2 + k) : Nat) : Int) := by
+      exact Int.natCast_nonneg _
+    omega
+  have hbig : to' + 8 * (2 + k) ≤ blk.size :=
+    Nat.le_trans (Nat.le_add_right _ 8) hin
+  have hle : ((to' : Int) + ((k + 2 : Nat) : Int) * 8).toNat ≤ blk.size := by
+    rw [hoff]
+    exact hbig
+  have hnn' : ¬ (((to' + 8 * (2 + k) : Nat) : Int) < 0) := by
+    have h0' : (0 : Int) ≤ ((to' + 8 * (2 + k) : Nat) : Int) := Int.natCast_nonneg _
+    omega
+  have hle'' : (((to' + 8 * (2 + k) : Nat) : Int)).toNat ≤ blk.size := by
+    rw [Int.toNat_natCast]; exact hbig
+  have hptr : m.ptrAdd (.ptr tb to') (Ty.interpret .u64 ((k + 2 : Nat) : Int) * 8) =
+      .ok (.ptr tb (to' + 8 * (2 + k))) := by
+    rw [hdim]
+    unfold Mem.ptrAdd
+    dsimp only
+    rw [hcast2, if_neg hnn', hblk]
+    dsimp only
+    rw [if_pos hle'', Int.toNat_natCast]
+  have hal' : (to' + 8 * (2 + k)) % 8 = 0 := by
+    rw [Nat.add_mod, hal]
+    have h8 : (8 * (2 + k)) % 8 = 0 := Nat.mul_mod_right 8 (2 + k)
+    rw [h8, Nat.mod_eq_of_lt (by decide)]
+  have hstore : m.store .u64 tb (to' + 8 * (2 + k)) (.int w) =
+      .ok (storedU64 m blk tb (to' + 8 * (2 + k)) w) :=
+    storeU64_eq_stored hblk (by omega) hal' hw
+  have htape : evalExpr env m (.var "tape" (.ptr .u64)) = .ok (.ptr tb to') := by
+    simp [evalExpr, henv]
+  have haddr : evalAddr env m
+      (.index (.var "tape" (.ptr .u64))
+        (.arith .add (.num 2 .int) (.var "k" .u64) .u64) .u64) =
+      .ok (tb, to' + 8 * (2 + k)) := by
+    rw [frag_evalAddr_index (a := .var "tape" (.ptr .u64))
+      (i := .arith .add (.num 2 .int) (.var "k" .u64) .u64) (t := .u64) htape hidx]
+    simp only [SExpr.ty, STy.target]
+    rw [show m.ptrAdd (.ptr tb to')
+        (Ty.interpret .u64 ((k + 2 : Nat) : Int) * (Ty.sizeOf .u64 : Int)) =
+        .ok (.ptr tb (to' + 8 * (2 + k))) from hptr]
+  simp [storeLValue, hcast, haddr, SLValue.ty, STy.target, Chunk.ofTy?, hstore]
+
+/-- One record store step, from the lexer's own environment. -/
+theorem json_lex_store_step {db tb : Block} {do' to' : Offset} {j n cap k r : Nat} {m : Mem}
+    {blk : Alloc} {w : Int} {rest : SStmt} {K : SCont}
+    (hblk : m.blocks tb = some blk)
+    (hin : to' + 8 * (2 + k) + 8 ≤ blk.size)
+    (hk2 : k + 2 < 2 ^ 64) (hal : to' % 8 = 0)
+    (hw : blk.canWrite (to' + 8 * (2 + k)) 8 = true)
+    (hwval : evalExpr (json_lexEnv db tb do' to' j n cap k r) m json_lexRecordWord =
+      .ok (.int w))
+    (h0 : 0 ≤ w) (h1 : w < 2 ^ 64) :
+    SStep ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+        json_lexRecordStore, .seq rest K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k r,
+        storedU64 m blk tb (to' + 8 * (2 + k)) w, shippedProgram, .u64, rest, K⟩) := by
+  have henv : (json_lexEnv db tb do' to' j n cap k r) "tape" = some (.ptr tb to') :=
+    json_lexEnv_tape ..
+  have hk : (json_lexEnv db tb do' to' j n cap k r) "k" = some (.int (k : Int)) :=
+    json_lexEnv_k ..
+  have hstore := json_lex_storeLValue_record (env := json_lexEnv db tb do' to' j n cap k r)
+    (m := m) (blk := blk) (tb := tb) (to' := to') (k := k) (w := w) henv hk hblk hin hk2 hal
+    hw h0 h1
+  exact SStep.assignHeap hwval hstore SResume.seq
+
+/-! ## Loop-continuation passing, the long literal cast, and the record word -/
+
+theorem json_lex_retpass_loop {c : SExpr} {body : SStmt} {kw k : SCont} (h : RetPass kw k) :
+    RetPass (.loop c body kw) k := fun hr => SResumeRet.loop (h hr)
+
+theorem json_lex_retpass_LP (K : SCont) : RetPass (json_lexLoopK K) K :=
+  json_lex_retpass_loop (json_lex_retpass_lexK K)
+
+/-- A small `long` literal as an `int` value. -/
+theorem json_lex_interpret_long {x : Int} (h0 : 0 ≤ x) (hx : x < 2 ^ 63) :
+    Ty.interpret .i64 x = x := by
+  have h64 : x % (2 : Int) ^ 64 = x :=
+    Int.emod_eq_of_lt h0 (by rw [show (2 : Int) ^ 64 = 18446744073709551616 from by decide]; omega)
+  have hsub : (2 : Int) ^ (64 - 1) = 9223372036854775808 := by decide
+  unfold Ty.interpret Val.signedValue Val.normalize
+  simp only [Ty.isSigned, Ty.bitWidth, if_true, h64, hsub]
+  by_cases h : x < 9223372036854775808
+  · simp [h]
+  · omega
+
+/-- Casting a small `long` literal to `u64`. -/
+theorem json_lex_cast_long_u64 (n : Nat) (hn : (n : Int) < 2 ^ 63) :
+    castVal .long .u64 (.int (n : Int)) = .ok (.int ((n : Int) % 2 ^ 64)) := by
+  have h0 : (0 : Int) ≤ (n : Int) := Int.natCast_nonneg n
+  have hx : (n : Int) < 9223372036854775808 := by
+    have h : (n : Int) < ((2 ^ 63 : Nat) : Int) := by
+      exact hn
+    simpa using h
+  have hint : Ty.interpret .i64 (n : Int) = (n : Int) := json_lex_interpret_long h0 (by omega)
+  have hstep : castVal .long .u64 (.int (n : Int)) =
+      .ok (.int (Val.normalize 64 (Ty.interpret .i64 (n : Int)))) := rfl
+  rw [hstep, hint]
+  rfl
+
+/-- The packed record word as the lexer evaluates it. -/
+theorem json_lex_eval_record_word {env : Env} {m : Mem} {rd i : Nat} {tk : Json.Token}
+    (hi : env "i" = some (.int (i : Int))) (hr : env "r" = some (.int (rd : Int)))
+    (hmod : rd % 16 = kindTag tk.kind) (hdiv : rd / 16 = tk.stop)
+    (hrd64 : rd < 2 ^ 64) (hi30 : i < 2 ^ 30) (hstop30 : tk.stop < 2 ^ 30)
+    (hstart : tk.start = i) :
+    evalExpr env m json_lexRecordWord =
+      .ok (.int (encodeRecord tk.kind tk.start tk.stop : Int)) := by
+  have hrd0 : 0 ≤ (rd : Int) := by omega
+  have hrdI : (rd : Int) < 18446744073709551616 := by
+    have h : (rd : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hrd64
+    simpa using h
+  have hi0 : 0 ≤ (i : Int) := by omega
+  have hiI : (i : Int) < 18446744073709551616 := by
+    have h : i < 2 ^ 64 := by omega
+    have h' : (i : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr h
+    simpa using h'
+  have hvarR : evalExpr env m (.var "r" .u64) = .ok (.int (rd : Int)) := by
+    simp [evalExpr, hr]
+  have hvarI : evalExpr env m (.var "i" .u64) = .ok (.int (i : Int)) := by
+    simp [evalExpr, hi]
+  have hc16 : evalExpr env m (.num 16 .int) = .ok (.int 16) := rfl
+  have hcB : evalExpr env m (.num 17179869184 .long) = .ok (.int 17179869184) := rfl
+  have hcast16 : castVal (SExpr.num 16 STy.int).ty .u64 (.int 16) = .ok (.int 16) := by
+    have h := json_lex_cast_int_u64 16 (by decide)
+    simpa [SExpr.ty] using h
+  have hcastB : castVal (SExpr.num 17179869184 STy.long).ty .u64 (.int 17179869184) =
+      .ok (.int 17179869184) := by
+    have h := json_lex_cast_long_u64 17179869184 (by decide)
+    simpa [SExpr.ty] using h
+  have hmodE : evalExpr env m (.arith .mod (.var "r" .u64) (.num 16 .int) .u64) =
+      .ok (.int ((rd % 16 : Nat) : Int)) :=
+    json_lex_eval_arith_mod16 (a := .var "r" .u64) hvarR
+      (json_lex_cast_u64_u64_canon hrd0 hrdI) hrd0 hrdI
+  have hmulI : evalExpr env m (.arith .mul (.var "i" .u64) (.num 16 .int) .u64) =
+      .ok (.int ((i * 16 : Nat) : Int)) :=
+    json_lex_eval_arith_mul_nat (a := .var "i" .u64) (b := .num 16 .int) (x := i) (y := 16)
+      hvarI hc16 (json_lex_cast_u64_u64_canon hi0 hiI) hcast16
+      (by omega) (by decide) (by omega)
+  have hmodlt : (rd % 16 : Nat) < 2 ^ 64 := by omega
+  have himul : (i * 16 : Nat) < 2 ^ 64 := by omega
+  have hadd1b : (rd % 16 : Nat) + i * 16 < 2 ^ 64 := by omega
+  have hadd1 : evalExpr env m
+      (.arith .add (.arith .mod (.var "r" .u64) (.num 16 .int) .u64)
+        (.arith .mul (.var "i" .u64) (.num 16 .int) .u64) .u64) =
+      .ok (.int (((rd % 16) + i * 16 : Nat) : Int)) :=
+    json_lex_eval_arith_add_nat (a := .arith .mod (.var "r" .u64) (.num 16 .int) .u64)
+      (b := .arith .mul (.var "i" .u64) (.num 16 .int) .u64)
+      (x := rd % 16) (y := i * 16) hmodE hmulI
+      (by simpa [SExpr.ty] using json_lex_cast_u64_u64_canon (x := ((rd % 16 : Nat) : Int))
+            (by omega) (by exact_mod_cast hmodlt))
+      (by simpa [SExpr.ty] using json_lex_cast_u64_u64_canon (x := ((i * 16 : Nat) : Int))
+            (by omega) (by exact_mod_cast himul))
+      hadd1b
+  have hdivE : evalExpr env m (.arith .div (.var "r" .u64) (.num 16 .int) .u64) =
+      .ok (.int ((rd / 16 : Nat) : Int)) :=
+    json_lex_eval_arith_div16_nat (a := .var "r" .u64) hvarR
+      (json_lex_cast_u64_u64_canon hrd0 hrdI) hrd64
+  have hdivB : ((rd / 16) * 17179869184 : Nat) < 2 ^ 64 := by
+    rw [hdiv]
+    have hle : tk.stop ≤ 2 ^ 30 - 1 := by omega
+    calc tk.stop * 17179869184 ≤ (2 ^ 30 - 1) * 17179869184 := Nat.mul_le_mul_right _ hle
+      _ < 2 ^ 64 := by decide
+  have hmulB : evalExpr env m
+      (.arith .mul (.arith .div (.var "r" .u64) (.num 16 .int) .u64)
+        (.num 17179869184 .long) .u64) =
+      .ok (.int (((rd / 16) * 17179869184 : Nat) : Int)) :=
+    json_lex_eval_arith_mul_nat (a := .arith .div (.var "r" .u64) (.num 16 .int) .u64)
+      (b := .num 17179869184 .long) (x := rd / 16) (y := 17179869184) hdivE hcB
+      (by simpa [SExpr.ty] using json_lex_cast_u64_u64_canon (x := ((rd / 16 : Nat) : Int))
+            (by omega) (by exact_mod_cast (by omega : rd / 16 < 2 ^ 64)))
+      (by have h : (17179869184 : Int) % 18446744073709551616 = 17179869184 :=
+            Int.emod_eq_of_lt (by decide) (by decide)
+          simpa [SExpr.ty, h] using hcastB)
+      (by omega) (by decide) hdivB
+  have hsum_eq : ((rd % 16) + i * 16 + (rd / 16) * 17179869184 : Nat) =
+      encodeRecord tk.kind tk.start tk.stop := by
+    rw [hstart, hmod, hdiv]
+    exact (jsonLexAux_encodeRecord_eq (tk := tk) (i := i)).symm
+  have hsumB : ((rd % 16) + i * 16 + (rd / 16) * 17179869184 : Nat) < 2 ^ 64 := by
+    rw [hsum_eq]
+    exact encodeRecord_lt tk.kind (by omega) (by omega)
+  have hsum : evalExpr env m json_lexRecordWord =
+      .ok (.int (((rd % 16) + i * 16 + (rd / 16) * 17179869184 : Nat) : Int)) := by
+    have h := json_lex_eval_arith_add_nat (a := .arith .add
+        (.arith .mod (.var "r" .u64) (.num 16 .int) .u64)
+        (.arith .mul (.var "i" .u64) (.num 16 .int) .u64) .u64)
+      (b := .arith .mul (.arith .div (.var "r" .u64) (.num 16 .int) .u64)
+        (.num 17179869184 .long) .u64)
+      (x := (rd % 16) + i * 16) (y := (rd / 16) * 17179869184)
+      hadd1 hmulB
+      (by simpa [SExpr.ty] using json_lex_cast_u64_u64_canon
+            (x := (((rd % 16) + i * 16 : Nat) : Int)) (by omega) (by exact_mod_cast hadd1b))
+      (by simpa [SExpr.ty] using json_lex_cast_u64_u64_canon
+            (x := (((rd / 16) * 17179869184 : Nat) : Int)) (by omega)
+            (by exact_mod_cast hdivB))
+      hsumB
+    simpa [json_lexRecordWord, Nat.add_assoc] using h
+  rw [hsum, hsum_eq]
+
+/-! ## Step chains for one outer iteration -/
+
+/-- From the outer body's entry through the whitespace run to the `if`. -/
+theorem json_lex_enter_ite {db tb : Block} {do' to' : Offset} {n cap k r : Nat} {m : Mem}
+    {bs : Json.Bytes} {K : SCont} {i : Nat}
+    (hn64 : n < 2 ^ 64) (hlen : n = bs.length)
+    (hbytes : (Assertion.bytes db do' bs).holds m) (hi : i ≤ n) :
+    ∃ nn : Nat, SRunN
+      ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        json_lexOuterBody, json_lexLoopK K⟩ nn
+      (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k r, m, shippedProgram, .u64,
+        .ite json_lexOuterCond json_lexBlock .skip, json_lexLoopK K⟩) := by
+  have hseq1 : SStep ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+      json_lexOuterBody, json_lexLoopK K⟩
+      (.step ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        .loop json_lexWsCond json_lexWsBody,
+        .seq (.ite json_lexOuterCond json_lexBlock .skip) (json_lexLoopK K)⟩) :=
+    SStep.seqStep
+  obtain ⟨nws, hws⟩ := json_lex_ws_run db tb do' to' n cap k r m bs
+    (.ite json_lexOuterCond json_lexBlock .skip) (json_lexLoopK K) hn64 hlen hbytes hi
+  exact ⟨nws + 1, by
+    simpa [Nat.add_comm] using sRunN_append (SRunN.step hseq1 (SRunN.zero _)) hws⟩
+
+/-- Through the `if` and the scan call to the lexer's after-scan statement. -/
+theorem json_lex_ite_scan {db tb : Block} {do' to' : Offset} {n cap k r : Nat} {m : Mem}
+    {bs : Json.Bytes} {K : SCont} {j : Nat}
+    (hn64 : n < 2 ^ 64) (h30 : n < 2 ^ 30) (hlen : n = bs.length)
+    (hbytes : (Assertion.bytes db do' bs).holds m) (hj : j < n) :
+    ∃ (nn w : Nat), SRunN
+        ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+          .ite json_lexOuterCond json_lexBlock .skip, json_lexLoopK K⟩ nn
+        (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64,
+          json_lexAfterScan, json_lexLoopK K⟩) ∧
+      scanTokenPost [.ptr db do', .int (j : Int), .int (n : Int)] m (.int (w : Int)) m := by
+  have hj64 : j < 2 ^ 64 := by omega
+  have hcondJ0 := json_lex_eval_outer_cond (env := json_lexEnv db tb do' to' j n cap k r)
+    (m := m) (by simp [json_lexEnv]) (by simp [json_lexEnv]) hj64 hn64
+  have hcondJ : evalCond (json_lexEnv db tb do' to' j n cap k r) m json_lexOuterCond =
+      .ok true := by simpa [hj] using hcondJ0
+  have hite : SStep ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+      .ite json_lexOuterCond json_lexBlock .skip, json_lexLoopK K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+        json_lexBlock, json_lexLoopK K⟩) := SStep.iteTrue hcondJ
+  have hblock : SStep ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+      json_lexBlock, json_lexLoopK K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+        json_lexScanCall, .seq json_lexAfterScan (json_lexLoopK K)⟩) := SStep.seqStep
+  have hpre : scanTokenPre [.ptr db do', .int (j : Int), .int (n : Int)] m :=
+    ⟨db, do', j, n, bs, rfl, by omega, hlen, h30, hbytes⟩
+  obtain ⟨nscan, w, hscan, hpost⟩ :=
+    json_lex_scan_call (rest := json_lexAfterScan) (K := json_lexLoopK K) hpre hj64 hn64 h30
+  refine ⟨nscan + 1 + 1, w, ?_, hpost⟩
+  have h1 : SRunN ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64,
+      json_lexBlock, json_lexLoopK K⟩ (nscan + 1)
+      (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64,
+        json_lexAfterScan, json_lexLoopK K⟩) := by
+    simpa [Nat.add_comm] using sRunN_append (SRunN.step hblock (SRunN.zero _)) hscan
+  simpa [Nat.add_comm, Nat.add_left_comm, Nat.add_assoc] using
+    sRunN_append (SRunN.step hite (SRunN.zero _)) h1
+
+/-- The continuations after the zero test, the capacity test, and the store. -/
+def json_lexK0 (K : SCont) : SCont :=
+  .seq (.seq json_lexCapTest (.seq json_lexRecordStore (.seq json_lexIncK json_lexSetI)))
+    (json_lexLoopK K)
+
+def json_lexK1 (K : SCont) : SCont :=
+  .seq (.seq json_lexRecordStore (.seq json_lexIncK json_lexSetI)) (json_lexLoopK K)
+
+def json_lexK2 (K : SCont) : SCont :=
+  .seq (.seq json_lexIncK json_lexSetI) (json_lexLoopK K)
+
+theorem json_lex_retpass_K0 (K : SCont) : RetPass (json_lexK0 K) K :=
+  json_lex_retpass_seq (json_lex_retpass_LP K)
+
+theorem json_lex_retpass_K1 (K : SCont) : RetPass (json_lexK1 K) K :=
+  json_lex_retpass_seq (json_lex_retpass_LP K)
+
+/-- Through the zero test's false branch to the capacity test. -/
+theorem json_lex_zero_false {db tb : Block} {do' to' : Offset} {j n cap k r : Nat} {m : Mem}
+    {K : SCont} {w : Nat}
+    (hcondZF : evalCond (json_lexEnv db tb do' to' j n cap k w) m json_lexZeroCond = .ok false) :
+    ∃ nn : Nat, SRunN
+      ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, json_lexAfterScan,
+        json_lexLoopK K⟩ nn
+      (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, json_lexCapTest,
+        json_lexK1 K⟩) := by
+  have h1 : SStep ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64,
+      json_lexAfterScan, json_lexLoopK K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, json_lexZeroTest,
+        json_lexK0 K⟩) := SStep.seqStep
+  have h2 : SStep ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64,
+      json_lexZeroTest, json_lexK0 K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, .skip,
+        json_lexK0 K⟩) := SStep.iteFalse hcondZF
+  have h3 : SStep ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, .skip,
+      json_lexK0 K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64,
+        .seq json_lexCapTest (.seq json_lexRecordStore (.seq json_lexIncK json_lexSetI)),
+        json_lexLoopK K⟩) := SStep.skipStep SResume.seq
+  have h4 : SStep ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64,
+      .seq json_lexCapTest (.seq json_lexRecordStore (.seq json_lexIncK json_lexSetI)),
+      json_lexLoopK K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap k w, m, shippedProgram, .u64, json_lexCapTest,
+        json_lexK1 K⟩) := SStep.seqStep
+  exact ⟨4, by
+    simpa [Nat.add_assoc] using
+      sRunN_append (SRunN.step h1 (SRunN.zero _))
+        (sRunN_append (SRunN.step h2 (SRunN.zero _))
+          (sRunN_append (SRunN.step h3 (SRunN.zero _))
+            (SRunN.step h4 (SRunN.zero _))))⟩
+
+/-- The increment `k = k + 1`. -/
+theorem json_lex_inc_step {db tb : Block} {do' : Block} {to' : Offset} {j n cap k r : Nat}
+    {m : Mem} {rest : SStmt} {K : SCont}
+    (hk1 : k + 1 < 2 ^ 64) :
+    SStep ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64, json_lexIncK,
+        .seq rest K⟩
+      (.step ⟨json_lexEnv db tb do' to' j n cap (k + 1) r, m, shippedProgram, .u64, rest, K⟩) := by
+  have hk64 : k < 2 ^ 64 := by omega
+  have hk0 : 0 ≤ (k : Int) := by omega
+  have hkI : (k : Int) < 18446744073709551616 := by
+    have h : (k : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+    simpa using h
+  have he : evalExpr (json_lexEnv db tb do' to' j n cap k r) m
+      (.arith .add (.var "k" .u64) (.num 1 .int) .u64) =
+      .ok (.int ((k + 1 : Nat) : Int)) :=
+    json_lex_eval_arith_add_nat (a := .var "k" .u64) (b := .num 1 .int) (x := k) (y := 1)
+      (by simp [evalExpr, json_lexEnv]) (by simp [evalExpr])
+      (json_lex_cast_u64_u64_canon hk0 hkI)
+      (by have h := json_lex_cast_int_u64 1 (by decide); simpa [SExpr.ty] using h) hk1
+  have hbig : ((k + 1 : Nat) : Int) < 18446744073709551616 := by
+    have h : ((k + 1 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk1
+    simpa using h
+  have hc : castVal .u64 .u64 (.int ((k + 1 : Nat) : Int)) = .ok (.int ((k + 1 : Nat) : Int)) :=
+    json_lex_cast_u64_u64_canon (by omega) hbig
+  have h := SStep.assignLocal (p := shippedProgram) (retTy := .u64) (x := "k")
+    (k := .seq rest K) he hc SResume.seq
+  rw [json_lexEnv_update_k] at h
+  exact h
+
+/-- The cursor move `i = r / 16`, with the loop continuing. -/
+theorem json_lex_setI_cont {db tb : Block} {do' to' : Offset} {j n cap k r : Nat} {m : Mem}
+    {K : SCont}
+    (hr64 : r < 2 ^ 64)
+    (hcondT : evalCond ((json_lexEnv db tb do' to' j n cap k r).update "i"
+        (.int ((r / 16 : Nat) : Int))) m json_lexOuterCond = .ok true) :
+    SStep ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64, json_lexSetI,
+        json_lexLoopK K⟩
+      (.step ⟨(json_lexEnv db tb do' to' j n cap k r).update "i"
+        (.int ((r / 16 : Nat) : Int)), m, shippedProgram, .u64,
+        json_lexOuterBody, json_lexLoopK K⟩) := by
+  have hr0 : 0 ≤ (r : Int) := by omega
+  have hrI : (r : Int) < 18446744073709551616 := by
+    have h : (r : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hr64
+    simpa using h
+  have he : evalExpr (json_lexEnv db tb do' to' j n cap k r) m
+      (.arith .div (.var "r" .u64) (.num 16 .int) .u64) =
+      .ok (.int ((r / 16 : Nat) : Int)) :=
+    json_lex_eval_arith_div16_nat (a := .var "r" .u64) (by simp [evalExpr, json_lexEnv])
+      (json_lex_cast_u64_u64_canon hr0 hrI) hr64
+  have hbig : ((r / 16 : Nat) : Int) < 18446744073709551616 := by
+    have h : ((r / 16 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) :=
+      Int.ofNat_lt.mpr (by omega)
+    simpa using h
+  have hc : castVal .u64 .u64 (.int ((r / 16 : Nat) : Int)) = .ok (.int ((r / 16 : Nat) : Int)) :=
+    json_lex_cast_u64_u64_canon (by omega) hbig
+  exact SStep.assignLocal (p := shippedProgram) (retTy := .u64) (x := "i")
+    (k := json_lexLoopK K) he hc (SResume.loopTrue hcondT)
+
+/-- The cursor move `i = r / 16`, with the outer loop exiting. -/
+theorem json_lex_setI_exit {db tb : Block} {do' to' : Offset} {j n cap k r : Nat} {m : Mem}
+    {K : SCont}
+    (hr64 : r < 2 ^ 64)
+    (hcondF : evalCond ((json_lexEnv db tb do' to' j n cap k r).update "i"
+        (.int ((r / 16 : Nat) : Int))) m json_lexOuterCond = .ok false) :
+    SStep ⟨json_lexEnv db tb do' to' j n cap k r, m, shippedProgram, .u64, json_lexSetI,
+        json_lexLoopK K⟩
+      (.step ⟨(json_lexEnv db tb do' to' j n cap k r).update "i"
+        (.int ((r / 16 : Nat) : Int)), m, shippedProgram, .u64,
+        .ret (some json_lexRetExpr), K⟩) := by
+  have hr0 : 0 ≤ (r : Int) := by omega
+  have hrI : (r : Int) < 18446744073709551616 := by
+    have h : (r : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hr64
+    simpa using h
+  have he : evalExpr (json_lexEnv db tb do' to' j n cap k r) m
+      (.arith .div (.var "r" .u64) (.num 16 .int) .u64) =
+      .ok (.int ((r / 16 : Nat) : Int)) :=
+    json_lex_eval_arith_div16_nat (a := .var "r" .u64) (by simp [evalExpr, json_lexEnv])
+      (json_lex_cast_u64_u64_canon hr0 hrI) hr64
+  have hbig : ((r / 16 : Nat) : Int) < 18446744073709551616 := by
+    have h : ((r / 16 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) :=
+      Int.ofNat_lt.mpr (by omega)
+    simpa using h
+  have hc : castVal .u64 .u64 (.int ((r / 16 : Nat) : Int)) = .ok (.int ((r / 16 : Nat) : Int)) :=
+    json_lex_cast_u64_u64_canon (by omega) hbig
+  exact SStep.assignLocal (p := shippedProgram) (retTy := .u64) (x := "i")
+    (k := json_lexLoopK K) he hc (SResume.loopFalse hcondF SResume.seq)
+
+theorem json_lex_lt_2_64_of_lt_2_30 {x : Nat} (h : x < 2 ^ 30) : x < 18446744073709551616 := by
+  have h1 : x < 1073741824 := by simpa using h
+  omega
+
+theorem json_lex_k16_add_bound (k c : Nat) (hk : k ≤ 2 ^ 30) (hc : c ≤ 15) :
+    k * 16 + c < 18446744073709551616 := by
+  have h1 : k * 16 ≤ 2 ^ 30 * 16 := Nat.mul_le_mul_right 16 hk
+  have h2 : 2 ^ 30 * 16 + 15 < 18446744073709551616 := by decide
+  omega
+
+/-- The recogniser postcondition names the same packed word as the caller's own
+byte list. -/
+theorem json_lex_word_eq {m : Mem} {db : Block} {do' : Offset} {bs : Json.Bytes} {j n w : Nat}
+    (hbytes : (Assertion.bytes db do' bs).holds m)
+    (hlen : n = bs.length)
+    (hpost : scanTokenPost [.ptr db do', .int (j : Int), .int (n : Int)] m
+      (.int (w : Int)) m) :
+    w = scanTokenWord bs j := by
+  obtain ⟨b', o', i', n'', bs', hargs, hlen', hbytes', hm', hv⟩ := hpost
+  have hinj := hargs
+  simp only [List.cons.injEq, and_true] at hinj
+  obtain ⟨hptrEq, hintj, hintn⟩ := hinj
+  injection hptrEq with hb' ho'
+  have hi' : i' = j := Int.ofNat.inj (Val.int.inj hintj).symm
+  have hn'' : n'' = n := Int.ofNat.inj (Val.int.inj hintn).symm
+  rw [hi'] at hv
+  rw [← hb', ← ho'] at hbytes'
+  have hlenb : n = bs'.length := hn'' ▸ hlen'
+  have hlen' : bs.length = bs'.length := by rw [← hlen, hlenb]
+  have hbs : bs' = bs := json_lex_bytes_eq hbytes' hbytes hlen'.symm
+  rw [hbs] at hv
+  exact Int.ofNat.inj (Val.int.inj hv)
+
+/-- One outer iteration, with a caller-supplied environment for the body entry. -/
+theorem json_lex_pass (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
+    (bs : Json.Bytes) (K : SCont)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hal : to' % 8 = 0)
+    (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
+    ∀ (fuel' i k r : Nat) (m : Mem),
+      jsonLexAux_inv db tb do' to' n cap m0 bs (fuel' + 1) i k m →
+      ( (∃ (i' k' r' : Nat) (env' : Env) (m' : Mem),
+            env' = json_lexEnv db tb do' to' i' n cap k' r' ∧
+            jsonLexAux_inv db tb do' to' n cap m0 bs fuel' i' k' m' ∧
+            ∃ nn : Nat, SRunN
+              ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+                json_lexOuterBody, json_lexLoopK K⟩ nn
+              (.step ⟨env', m', shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩))
+        ∨ (∃ (nn : Nat) (v : Val) (e : SExpr) (env' : Env) (m' : Mem) (kw : SCont),
+            SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+                json_lexOuterBody, json_lexLoopK K⟩ nn
+              (.step ⟨env', m', shippedProgram, .u64, .ret (some e), kw⟩) ∧
+            RetPass kw K ∧ evalExpr env' m' e = .ok v ∧ castVal e.ty .u64 v = .ok v ∧
+            jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0 v m')) := by
+  intro fuel' i k r m hinv
+  obtain ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0, hbytes, hrecm, htape, hframe,
+    htok_none, htok_some⟩ := hinv
+  have hn64 : n < 2 ^ 64 := by omega
+  have hk64 : k < 2 ^ 64 := by
+    have := refLex_length_le bs
+    omega
+  have hkLen30 : k < 2 ^ 30 := by
+    have := refLex_length_le bs
+    omega
+  have hfuel_i : bs.length + 1 ≤ (fuel' + 1) + i := by omega
+  obtain ⟨n1, h1⟩ := json_lex_enter_ite (db := db) (tb := tb) (do' := do') (to' := to')
+    (n := n) (cap := cap) (k := k) (r := r) (m := m) (bs := bs) (K := K) (i := i)
+    hn64 hlen hbytes (by omega)
+  by_cases hj : skipWs bs i < n
+  · -- a token starts at the cursor
+    have hjlen : skipWs bs i < bs.length := by omega
+    obtain ⟨n2, w, h2, hpost⟩ := json_lex_ite_scan (db := db) (tb := tb) (do' := do') (to' := to')
+      (n := n) (cap := cap) (k := k) (r := r) (m := m) (bs := bs) (K := K)
+      (j := skipWs bs i) hn64 h30 hlen hbytes hj
+    have hw : w = scanTokenWord bs (skipWs bs i) := json_lex_word_eq hbytes hlen hpost
+    subst hw
+    have hw64 : scanTokenWord bs (skipWs bs i) < 2 ^ 64 :=
+      json_lex_scanTokenWord_lt (by rw [← hlen]; exact h30) _
+    have hrun2 : SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        json_lexOuterBody, json_lexLoopK K⟩ (n1 + n2)
+        (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k (scanTokenWord bs (skipWs bs i)),
+          m, shippedProgram, .u64, json_lexAfterScan, json_lexLoopK K⟩) :=
+      sRunN_append h1 h2
+    by_cases hw0 : scanTokenWord bs (skipWs bs i) = 0
+    · -- the invalid exit
+      have hnoneTk : tokenAt bs (skipWs bs i) = none :=
+        (jsonLexAux_scanTokenWord_eq_zero bs (skipWs bs i)).mp hw0
+      have hcondZ : evalCond (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+          (scanTokenWord bs (skipWs bs i))) m json_lexZeroCond = .ok true := by
+        have h := json_lex_eval_zero_cond (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+          (scanTokenWord bs (skipWs bs i))) (m := m) (r := scanTokenWord bs (skipWs bs i))
+          (by simp [json_lexEnv]) hw64
+        simpa [hw0] using h
+      have heval : evalExpr (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+          (scanTokenWord bs (skipWs bs i))) m json_lexZeroRetExpr =
+          .ok (.int ((k * 16 + 1 : Nat) : Int)) :=
+        json_lex_eval_k16_add (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+          (scanTokenWord bs (skipWs bs i))) (m := m) (k := k) (c := 1) (by decide)
+          (by simp [evalExpr, json_lexEnv]) hk64 (by
+            have h := json_lex_k16_add_bound k 1 (by omega) (by decide)
+            simpa using h)
+      have hcastv : castVal json_lexZeroRetExpr.ty .u64
+          (.int ((k * 16 + 1 : Nat) : Int)) = .ok (.int ((k * 16 + 1 : Nat) : Int)) := by
+        have hbig : ((k * 16 + 1 : Nat) : Int) < 18446744073709551616 := by
+          have h : ((k * 16 + 1 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) :=
+            Int.ofNat_lt.mpr (by
+              have h' := json_lex_k16_add_bound k 1 (by omega) (by decide)
+              simpa using h')
+          simpa using h
+        simpa [SExpr.ty, json_lexZeroRetExpr] using json_lex_cast_u64_u64_canon (by omega) hbig
+      have hlex0 : refLexAux bs (fuel' + 1) i = [] :=
+        jsonLexAux_refLexAux_none bs fuel' i hjlen hnoneTk
+      have hlexEq : refLex bs = (refLex bs).take k := by
+        calc refLex bs = (refLex bs).take k ++ refLexAux bs (fuel' + 1) i := hlex
+          _ = (refLex bs).take k ++ [] := by rw [hlex0]
+          _ = (refLex bs).take k := List.append_nil _
+      have htok : Walk.tokenize bs = none :=
+        htok_none (jsonLexAux_tokenizeFrom_none hjlen hnoneTk)
+      have hpostL := jsonLexAux_post_invalid hlen hbytes0 hk_len hk_cap hlexEq htape hframe htok
+      have hrunZ : ∃ nn : Nat, SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m,
+          shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩ nn
+          (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i)), m, shippedProgram, .u64,
+            .ret (some json_lexZeroRetExpr), json_lexK0 K⟩) :=
+        ⟨_, by
+          refine sRunN_append (n' := 2) hrun2 ?_
+          refine SRunN.step SStep.seqStep ?_
+          exact SRunN.step (SStep.iteTrue hcondZ) (SRunN.zero _)⟩
+      obtain ⟨nnZ, hrunZ⟩ := hrunZ
+      refine Or.inr ⟨nnZ, .int ((k * 16 + 1 : Nat) : Int), json_lexZeroRetExpr,
+        json_lexEnv db tb do' to' (skipWs bs i) n cap k (scanTokenWord bs (skipWs bs i)), m,
+        json_lexK0 K, hrunZ, json_lex_retpass_K0 K, heval, hcastv, ?_⟩
+      simpa using hpostL
+    · -- a token at the cursor
+      obtain ⟨tk, htkSome⟩ : ∃ tk, tokenAt bs (skipWs bs i) = some tk :=
+        jsonLexAux_scanTokenWord_pos hw0
+      have hspec := tokenAt_spec (by rw [← hlen]; exact h30) htkSome
+      have htkStart : tk.start = skipWs bs i := hspec.1
+      have hstop8 : tk.stop < 2 ^ 30 := by
+        have := hspec.2.2.1
+        omega
+      have hstopLe : tk.stop ≤ bs.length := hspec.2.2.1
+      have hi8j : skipWs bs i < 2 ^ 30 := by omega
+      have hwordEq : scanTokenWord bs (skipWs bs i) = tk.stop * 16 + kindTag tk.kind :=
+        jsonLexAux_scanTokenWord_some htkSome
+      have hcondZF : evalCond (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+          (scanTokenWord bs (skipWs bs i))) m json_lexZeroCond = .ok false := by
+        have h := json_lex_eval_zero_cond (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+          (scanTokenWord bs (skipWs bs i))) (m := m) (r := scanTokenWord bs (skipWs bs i))
+          (by simp [json_lexEnv]) hw64
+        simpa [hw0] using h
+      by_cases hcapLt : k + 2 < cap
+      · -- the record is stored; the loop continues or ends
+        have hkCap64 : k + 2 < 2 ^ 64 := by
+          have h : k < 18446744073709551616 := json_lex_lt_2_64_of_lt_2_30 hkLen30
+          omega
+        have hcondCapF : evalCond (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) m json_lexCapCond = .ok false := by
+          have h := json_lex_eval_cap_cond (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) (m := m) (k := k) (cap := cap)
+            (json_lexEnv_k ..) (json_lexEnv_cap ..) hkCap64 hcap64
+          have hle : ¬ (cap ≤ k + 2) := by omega
+          simpa [hle] using h
+        -- the store's data
+        obtain ⟨blk, hblk, hbnd⟩ :=
+          jsonLexAux_inBounds_bounds (m := m) (tb := tb) (o := to' + 8 * (2 + k))
+            (len := 8) (h := (hrecm (2 + k) (by omega) (by omega)).1)
+        have hwcan : blk.canWrite (to' + 8 * (2 + k)) 8 = true := by
+          have := (hrecm (2 + k) (by omega) (by omega)).2
+          simpa [Mem.writable, hblk] using this
+        have hrecE : evalExpr (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) m json_lexRecordWord =
+            .ok (.int (encodeRecord tk.kind tk.start tk.stop : Int)) :=
+          json_lex_eval_record_word (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) (m := m) (rd := scanTokenWord bs (skipWs bs i))
+            (i := skipWs bs i) (tk := tk) (by simp [json_lexEnv])
+            (by simp [json_lexEnv]) (jsonLexAux_scanTokenWord_mod16 htkSome)
+            (jsonLexAux_scanTokenWord_div16 htkSome) hw64 hi8j hstop8 htkStart
+        have henc64 : (encodeRecord tk.kind tk.start tk.stop : Int) < 2 ^ 64 := by
+          have h : encodeRecord tk.kind tk.start tk.stop < 2 ^ 64 :=
+            encodeRecord_lt tk.kind (by omega) (by omega)
+          have h' : (encodeRecord tk.kind tk.start tk.stop : Int) < ((2 ^ 64 : Nat) : Int) :=
+            Int.ofNat_lt.mpr h
+          simpa using h'
+        have henc0 : 0 ≤ (encodeRecord tk.kind tk.start tk.stop : Int) := by omega
+        -- the steps: capacity false, store, increment
+        have hstoreStep := json_lex_store_step (db := db) (tb := tb) (do' := do') (to' := to')
+          (j := skipWs bs i) (n := n) (cap := cap) (k := k)
+          (r := scanTokenWord bs (skipWs bs i)) (m := m) (blk := blk)
+          (w := (encodeRecord tk.kind tk.start tk.stop : Int))
+          (rest := .seq json_lexIncK json_lexSetI) (K := json_lexLoopK K)
+          hblk hbnd (by
+            have h : k < 18446744073709551616 := by
+              exact json_lex_lt_2_64_of_lt_2_30 hkLen30
+            omega) hal hwcan hrecE henc0 henc64
+        have hincStep := json_lex_inc_step (db := db) (tb := tb) (do' := do') (to' := to')
+          (j := skipWs bs i) (n := n) (cap := cap) (k := k)
+          (r := scanTokenWord bs (skipWs bs i))
+          (m := storedU64 m blk tb (to' + 8 * (2 + k))
+            (encodeRecord tk.kind tk.start tk.stop : Int))
+          (rest := json_lexSetI) (K := json_lexLoopK K)
+          (by
+            have h' : k < 18446744073709551616 := by
+              exact json_lex_lt_2_64_of_lt_2_30 hkLen30
+            have h : k + 1 < 18446744073709551616 := by omega
+            simpa using h)
+        have hnew64 : scanTokenWord bs (skipWs bs i) / 16 < 2 ^ 64 := by
+          rw [jsonLexAux_scanTokenWord_div16 htkSome]; omega
+        by_cases hcont : tk.stop < n
+        · -- the loop continues
+          have hdiv : scanTokenWord bs (skipWs bs i) / 16 = tk.stop :=
+            jsonLexAux_scanTokenWord_div16 htkSome
+          have hcondT : evalCond ((json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))).update "i"
+              (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)))
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int))
+              json_lexOuterCond = .ok true := by
+            rw [json_lexEnv_update_i]
+            have h := json_lex_eval_outer_cond (env := json_lexEnv db tb do' to'
+              (scanTokenWord bs (skipWs bs i) / 16) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))) (m := storedU64 m blk tb (to' + 8 * (2 + k))
+            (encodeRecord tk.kind tk.start tk.stop : Int)) (i := scanTokenWord bs (skipWs bs i) / 16)
+              (n := n) (json_lexEnv_i ..) (json_lexEnv_n ..)
+              (by rw [hdiv]; exact json_lex_lt_2_64_of_lt_2_30 hstop8) hn64
+            rw [h, hdiv]
+            simp [hcont]
+          have hsetStep := json_lex_setI_cont (db := db) (tb := tb) (do' := do') (to' := to')
+            (j := skipWs bs i) (n := n) (cap := cap) (k := k + 1)
+            (r := scanTokenWord bs (skipWs bs i)) (m := storedU64 m blk tb (to' + 8 * (2 + k))
+            (encodeRecord tk.kind tk.start tk.stop : Int)) (K := K) hw64 hcondT
+          -- the invariant after the stored record
+          have hknewI : k + 1 ≤ tk.stop := by
+            have hge := skipWs_ge bs i
+            omega
+          have hlexSome : refLexAux bs (fuel' + 1) i =
+              tk :: refLexAux bs fuel' tk.stop :=
+            jsonLexAux_refLexAux_some bs fuel' i tk hjlen htkSome
+          have hlexPre : refLex bs =
+              (refLex bs).take k ++ tk :: refLexAux bs fuel' tk.stop := by
+            calc refLex bs = (refLex bs).take k ++ refLexAux bs (fuel' + 1) i := hlex
+              _ = (refLex bs).take k ++ tk :: refLexAux bs fuel' tk.stop := by rw [hlexSome]
+          have hlexNew : refLex bs =
+              (refLex bs).take (k + 1) ++ refLexAux bs fuel' tk.stop :=
+            jsonLexAux_take_succ hlexPre
+          have hknewLen : k + 1 ≤ (refLex bs).length := by
+            rw [hlexPre, List.length_append, List.length_cons]
+            have htk : ((refLex bs).take k).length = k := by
+              rw [List.length_take]; exact Nat.min_eq_left hk_len
+            rw [htk]
+            omega
+          have hknewCap : k + 1 ≤ fullRefMaxTokens cap := by
+            have hc3 : 3 ≤ cap := by omega
+            unfold fullRefMaxTokens
+            rw [if_pos (by omega)]
+            omega
+          have hbytes' : (Assertion.bytes db do' bs).holds
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int)) :=
+            jsonLexAux_bytes_store hbytes hblk hlen hdis (by omega)
+          have hrecm' : jsonTapeRecordsPre
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int)) tb to' cap :=
+            jsonLexAux_rec_pre_store hrecm hblk
+          have hgetk : (refLex bs).get? k = some tk := by
+            simp only [List.get?]
+            rw [hlexPre, List.getElem?_append_right (l₁ := (refLex bs).take k)
+              (l₂ := tk :: refLexAux bs fuel' tk.stop) (i := k)
+              (by rw [List.length_take]; exact Nat.min_le_left _ _)]
+            rw [List.length_take, Nat.min_eq_left hk_len]
+            simp
+          have haddr : to' + 16 + 8 * k = to' + 8 * (2 + k) := by
+            have h : 8 * (2 + k) = 16 + 8 * k := by rw [Nat.mul_add]
+            rw [h, Nat.add_assoc]
+          have hbnd' : to' + 16 + 8 * k + 8 ≤ blk.size := by
+            have h : to' + 16 + 8 * k + 8 = to' + 8 * (2 + k) + 8 := by rw [haddr]
+            rw [h]; exact hbnd
+          have hal' : (to' + 16 + 8 * k) % 8 = 0 := by
+            rw [haddr, Nat.add_mod, hal]
+            have h8 : (8 * (2 + k)) % 8 = 0 := Nat.mul_mod_right 8 (2 + k)
+            rw [h8, Nat.mod_eq_of_lt (by decide)]
+          have htape' : tapeRecords
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16)
+              ((refLex bs).take (k + 1)) := by
+            rw [← haddr]
+            exact jsonLexAux_tapeRecords_store (base := to' + 16) (k := k)
+              (toks := refLex bs) (tk := tk) (blk := blk)
+              (w := (encodeRecord tk.kind tk.start tk.stop : Int))
+              htape hgetk hblk hbnd' hal' (Int.natCast_nonneg _) henc64 rfl
+          have hframe' : jsonFrame m0
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16) (8 * (k + 1)) := by
+            rw [← haddr]
+            exact jsonLexAux_frame_store_ext (base := to' + 16) (k := k)
+              (w := (encodeRecord tk.kind tk.start tk.stop : Int)) hframe hblk
+          -- the tokenizer's prefix property at the new cursor
+          have hprefix' : (tokenizeFrom bs tk.stop = none → Walk.tokenize bs = none) ∧
+              (∀ t, tokenizeFrom bs tk.stop = some t →
+                Walk.tokenize bs = some ((refLex bs).take (k + 1) ++ t)) := by
+            rcases jsonLexAux_reconstruct (bs := bs) (fuel := fuel' + 1) (i := i)
+              hfuel_i hi_le with hnone | hsome
+            · have hnextNone : tokenizeFrom bs tk.stop = none := by
+                have hmap : tokenizeFrom bs i = none := hnone
+                rw [tokenizeFrom_step bs (by rw [← hlen]; exact hj) htkSome] at hmap
+                cases h : tokenizeFrom bs tk.stop with
+                | none => rfl
+                | some t => rw [h] at hmap; simp at hmap
+              refine ⟨fun _ => htok_none hnone, ?_⟩
+              intro t ht
+              exact absurd ht (by rw [hnextNone]; simp)
+            · have hsome' : tokenizeFrom bs i = some (tk :: refLexAux bs fuel' tk.stop) := by
+                rw [hlexSome] at hsome
+                exact hsome
+              have hnextSome := jsonLexAux_tokenizeFrom_cons_inv hjlen htkSome hsome'
+              refine ⟨?_, ?_⟩
+              · intro h
+                exact absurd h (by rw [hnextSome]; simp)
+              · intro t ht
+                have ht_eq : t = refLexAux bs fuel' tk.stop := by
+                  rw [hnextSome] at ht
+                  exact (Option.some.inj ht).symm
+                subst ht_eq
+                have htokEq := htok_some (tk :: refLexAux bs fuel' tk.stop) hsome'
+                rw [htokEq]
+                apply congrArg (fun l => some l)
+                rw [jsonLexAux_take_succ_eq hgetk]
+                simp
+          have hrunX : ∃ nn : Nat, SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m,
+              shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩ nn
+              (.step ⟨(json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+                (scanTokenWord bs (skipWs bs i))).update "i"
+                (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)),
+                storedU64 m blk tb (to' + 8 * (2 + k))
+                  (encodeRecord tk.kind tk.start tk.stop : Int),
+                shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩) :=
+            ⟨_, by
+              refine sRunN_append (n' := 11) hrun2 ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step (SStep.iteFalse hcondZF) ?_
+              refine SRunN.step (SStep.skipStep SResume.seq) ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step (SStep.iteFalse hcondCapF) ?_
+              refine SRunN.step (SStep.skipStep SResume.seq) ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step hstoreStep ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step hincStep ?_
+              exact SRunN.step hsetStep (SRunN.zero _)⟩
+          obtain ⟨nnX, hrunX⟩ := hrunX
+          rw [← hdiv] at hlexNew hprefix'
+          refine Or.inl ⟨scanTokenWord bs (skipWs bs i) / 16, k + 1,
+            scanTokenWord bs (skipWs bs i),
+            (json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))).update "i"
+              (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)),
+            storedU64 m blk tb (to' + 8 * (2 + k))
+              (encodeRecord tk.kind tk.start tk.stop : Int), ?_, ?_, nnX, hrunX⟩
+          · exact json_lexEnv_update_i db tb do' to' (skipWs bs i) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i)) (scanTokenWord bs (skipWs bs i) / 16)
+          · refine ⟨?_, ?_, hknewLen, hknewCap, by omega, hlexNew, hbytes0, hbytes',
+              hrecm', htape', hframe', hprefix'.1, hprefix'.2⟩
+            · rw [hdiv]; exact hstopLe
+            · rw [hdiv]; exact hknewI
+        · -- the loop ends after the written token
+          have hdiv : scanTokenWord bs (skipWs bs i) / 16 = tk.stop :=
+            jsonLexAux_scanTokenWord_div16 htkSome
+          have hcondF' : evalCond ((json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))).update "i"
+              (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)))
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int))
+              json_lexOuterCond = .ok false := by
+            rw [json_lexEnv_update_i]
+            have h := json_lex_eval_outer_cond (env := json_lexEnv db tb do' to'
+              (scanTokenWord bs (skipWs bs i) / 16) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))) (m := storedU64 m blk tb (to' + 8 * (2 + k))
+            (encodeRecord tk.kind tk.start tk.stop : Int)) (i := scanTokenWord bs (skipWs bs i) / 16)
+              (n := n) (json_lexEnv_i ..) (json_lexEnv_n ..)
+              (by rw [hdiv]; exact json_lex_lt_2_64_of_lt_2_30 hstop8) hn64
+            rw [h, hdiv]
+            simp [hcont]
+          have hsetStep := json_lex_setI_exit (db := db) (tb := tb) (do' := do') (to' := to')
+            (j := skipWs bs i) (n := n) (cap := cap) (k := k + 1)
+            (r := scanTokenWord bs (skipWs bs i)) (m := storedU64 m blk tb (to' + 8 * (2 + k))
+            (encodeRecord tk.kind tk.start tk.stop : Int)) (K := K) hw64 hcondF' 
+          have hstopEq : tk.stop = bs.length := by omega
+          -- the invariant at exit and the postcondition
+          have hlexSome : refLexAux bs (fuel' + 1) i =
+              tk :: refLexAux bs fuel' tk.stop :=
+            jsonLexAux_refLexAux_some bs fuel' i tk hjlen htkSome
+          have hlexPre : refLex bs =
+              (refLex bs).take k ++ tk :: refLexAux bs fuel' tk.stop := by
+            calc refLex bs = (refLex bs).take k ++ refLexAux bs (fuel' + 1) i := hlex
+              _ = (refLex bs).take k ++ tk :: refLexAux bs fuel' tk.stop := by rw [hlexSome]
+          have hknewLen : k + 1 ≤ (refLex bs).length := by
+            rw [hlexPre, List.length_append, List.length_cons]
+            have htk : ((refLex bs).take k).length = k := by
+              rw [List.length_take]; exact Nat.min_eq_left hk_len
+            rw [htk]
+            omega
+          have hknewCap : k + 1 ≤ fullRefMaxTokens cap := by
+            have hc3 : 3 ≤ cap := by omega
+            unfold fullRefMaxTokens
+            rw [if_pos (by omega)]
+            omega
+          have hgetk : (refLex bs).get? k = some tk := by
+            simp only [List.get?]
+            rw [hlexPre, List.getElem?_append_right (l₁ := (refLex bs).take k)
+              (l₂ := tk :: refLexAux bs fuel' tk.stop) (i := k)
+              (by rw [List.length_take]; exact Nat.min_le_left _ _)]
+            rw [List.length_take, Nat.min_eq_left hk_len]
+            simp
+          have haddr : to' + 16 + 8 * k = to' + 8 * (2 + k) := by
+            have h : 8 * (2 + k) = 16 + 8 * k := by rw [Nat.mul_add]
+            rw [h, Nat.add_assoc]
+          have hbnd' : to' + 16 + 8 * k + 8 ≤ blk.size := by
+            have h : to' + 16 + 8 * k + 8 = to' + 8 * (2 + k) + 8 := by rw [haddr]
+            rw [h]; exact hbnd
+          have hal' : (to' + 16 + 8 * k) % 8 = 0 := by
+            rw [haddr, Nat.add_mod, hal]
+            have h8 : (8 * (2 + k)) % 8 = 0 := Nat.mul_mod_right 8 (2 + k)
+            rw [h8, Nat.mod_eq_of_lt (by decide)]
+          have htape' : tapeRecords
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16)
+              ((refLex bs).take (k + 1)) := by
+            rw [← haddr]
+            exact jsonLexAux_tapeRecords_store (base := to' + 16) (k := k)
+              (toks := refLex bs) (tk := tk) (blk := blk)
+              (w := (encodeRecord tk.kind tk.start tk.stop : Int))
+              htape hgetk hblk hbnd' hal' (Int.natCast_nonneg _) henc64 rfl
+          have hframe' : jsonFrame m0
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int)) tb (to' + 16) (8 * (k + 1)) := by
+            rw [← haddr]
+            exact jsonLexAux_frame_store_ext (base := to' + 16) (k := k)
+              (w := (encodeRecord tk.kind tk.start tk.stop : Int)) hframe hblk
+          have hlex0 : refLexAux bs fuel' tk.stop = [] := by
+            cases fuel' with
+            | zero => simp [refLexAux]
+            | succ f =>
+                exact jsonLexAux_refLexAux_nil bs f tk.stop (by
+                  have h := skipWs_ge bs tk.stop
+                  omega)
+          have hlexEq : refLex bs = (refLex bs).take (k + 1) := by
+            have htake := jsonLexAux_take_succ hlexPre
+            rw [hlex0] at htake
+            simpa using htake
+          have htok : Walk.tokenize bs ≠ none := by
+            intro hnone
+            have hts : tokenizeFrom bs tk.stop = some [] :=
+              jsonLexAux_tokenizeFrom_all_space (by simpa [hstopEq] using skipWs_ge bs tk.stop)
+            have htsi : tokenizeFrom bs i = some [tk] := by
+              rw [tokenizeFrom_step bs (by rw [← hlen]; exact hj) htkSome, hts]
+              rfl
+            have := htok_some [tk] htsi
+            rw [hnone] at this
+            exact absurd this (by simp)
+          have hpostL := jsonLexAux_post_ok hlen hbytes0 hknewLen hknewCap hlexEq htape' hframe' htok
+          -- the value and its conversion
+          have hx64 : (k + 1 : Nat) < 2 ^ 64 := by
+            have h : k < 18446744073709551616 := json_lex_lt_2_64_of_lt_2_30 hkLen30
+            omega
+          have hxy : (k + 1) * 16 < 2 ^ 64 :=
+            json_lex_k16_add_bound (k + 1) 0 (by omega) (by decide)
+          have hbig16 : (((k + 1) * 16 : Nat) : Int) < 18446744073709551616 := by
+            have h : (((k + 1) * 16 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) :=
+              Int.ofNat_lt.mpr hxy
+            simpa using h
+          have hevalS : evalExpr (json_lexEnv db tb do' to'
+              (scanTokenWord bs (skipWs bs i) / 16) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i)))
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int))
+              json_lexRetExpr = .ok (.int (((k + 1) * 16 : Nat) : Int)) := by
+            have hk0 : 0 ≤ ((k + 1 : Nat) : Int) := by omega
+            have hkI : ((k + 1 : Nat) : Int) < 18446744073709551616 := by
+              have h : ((k + 1 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hx64
+              simpa using h
+            simpa [json_lexRetExpr] using
+              (json_lex_eval_arith_mul_nat
+                (env := json_lexEnv db tb do' to' (scanTokenWord bs (skipWs bs i) / 16) n cap
+                  (k + 1) (scanTokenWord bs (skipWs bs i)))
+                (m := storedU64 m blk tb (to' + 8 * (2 + k))
+                  (encodeRecord tk.kind tk.start tk.stop : Int))
+                (a := .var "k" .u64) (b := .num 16 .int) (x := k + 1) (y := 16)
+                (by simp [evalExpr, json_lexEnv]) rfl (json_lex_cast_u64_u64_canon hk0 hkI)
+                (by have h := json_lex_cast_int_u64 16 (by decide); simpa [SExpr.ty] using h)
+                hx64 (by decide) hxy)
+          have heval : evalExpr ((json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))).update "i"
+              (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)))
+              (storedU64 m blk tb (to' + 8 * (2 + k))
+                (encodeRecord tk.kind tk.start tk.stop : Int))
+              json_lexRetExpr = .ok (.int (((k + 1) * 16 : Nat) : Int)) := by
+            rw [json_lexEnv_update_i]
+            exact hevalS
+          have hcastv : castVal json_lexRetExpr.ty .u64
+              (.int (((k + 1) * 16 : Nat) : Int)) = .ok (.int (((k + 1) * 16 : Nat) : Int)) := by
+            simpa [SExpr.ty, json_lexRetExpr] using
+              json_lex_cast_u64_u64_canon (by omega) hbig16
+          have hrunE : ∃ nn : Nat, SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m,
+              shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩ nn
+              (.step ⟨(json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+                (scanTokenWord bs (skipWs bs i))).update "i"
+                (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)),
+                storedU64 m blk tb (to' + 8 * (2 + k))
+                  (encodeRecord tk.kind tk.start tk.stop : Int),
+                shippedProgram, .u64, .ret (some json_lexRetExpr), K⟩) :=
+            ⟨_, by
+              refine sRunN_append (n' := 11) hrun2 ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step (SStep.iteFalse hcondZF) ?_
+              refine SRunN.step (SStep.skipStep SResume.seq) ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step (SStep.iteFalse hcondCapF) ?_
+              refine SRunN.step (SStep.skipStep SResume.seq) ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step hstoreStep ?_
+              refine SRunN.step SStep.seqStep ?_
+              refine SRunN.step hincStep ?_
+              exact SRunN.step hsetStep (SRunN.zero _)⟩
+          obtain ⟨nnE, hrunE⟩ := hrunE
+          refine Or.inr ⟨nnE, .int (((k + 1) * 16 : Nat) : Int), json_lexRetExpr,
+            (json_lexEnv db tb do' to' (skipWs bs i) n cap (k + 1)
+              (scanTokenWord bs (skipWs bs i))).update "i"
+              (.int ((scanTokenWord bs (skipWs bs i) / 16 : Nat) : Int)),
+            storedU64 m blk tb (to' + 8 * (2 + k))
+              (encodeRecord tk.kind tk.start tk.stop : Int),
+            K, hrunE, (fun h => h), heval, hcastv, ?_⟩
+          simpa using hpostL
+      · -- the capacity refusal
+        have hcapGe : cap ≤ k + 2 := Nat.le_of_not_lt hcapLt
+        have hkCap64 : k + 2 < 2 ^ 64 := by
+          have h : k < 18446744073709551616 := json_lex_lt_2_64_of_lt_2_30 hkLen30
+          omega
+        have hcondCapT : evalCond (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) m json_lexCapCond = .ok true := by
+          have h := json_lex_eval_cap_cond (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) (m := m) (k := k) (cap := cap)
+            (json_lexEnv_k ..) (json_lexEnv_cap ..) hkCap64 hcap64
+          have hle : cap ≤ k + 2 := hcapGe
+          simpa [hle] using h
+        have heval : evalExpr (json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) m json_lexCapRetExpr =
+            .ok (.int ((k * 16 + 4 : Nat) : Int)) :=
+          json_lex_eval_k16_add (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k
+            (scanTokenWord bs (skipWs bs i))) (m := m) (k := k) (c := 4) (by decide)
+            (by simp [evalExpr, json_lexEnv]) hk64 (by
+              have h := json_lex_k16_add_bound k 4 (by omega) (by decide)
+              simpa using h)
+        have hcastv : castVal json_lexCapRetExpr.ty .u64
+            (.int ((k * 16 + 4 : Nat) : Int)) = .ok (.int ((k * 16 + 4 : Nat) : Int)) := by
+          have hbig : ((k * 16 + 4 : Nat) : Int) < 18446744073709551616 := by
+            have h : ((k * 16 + 4 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) :=
+              Int.ofNat_lt.mpr (by
+                have h' := json_lex_k16_add_bound k 4 (by omega) (by decide)
+                simpa using h')
+            simpa using h
+          simpa [SExpr.ty, json_lexCapRetExpr] using json_lex_cast_u64_u64_canon (by omega) hbig
+        have hkmle : fullRefMaxTokens cap ≤ k := by
+          unfold fullRefMaxTokens
+          by_cases hc2 : 2 ≤ cap
+          · rw [if_pos hc2]; omega
+          · rw [if_neg hc2]; omega
+        have hkmax : k = fullRefMaxTokens cap := Nat.le_antisymm hk_cap hkmle
+        have hlexPre : refLex bs =
+            (refLex bs).take k ++ tk :: refLexAux bs fuel' tk.stop := by
+          calc refLex bs = (refLex bs).take k ++ refLexAux bs (fuel' + 1) i := hlex
+            _ = (refLex bs).take k ++ tk :: refLexAux bs fuel' tk.stop := by
+                rw [jsonLexAux_refLexAux_some bs fuel' i tk hjlen htkSome]
+        have hlt : fullRefMaxTokens cap < (refLex bs).length := by
+          rw [← hkmax]
+          have hge : k + 1 ≤ (refLex bs).length := by
+            rw [hlexPre]
+            have htk : ((refLex bs).take k).length = k := by
+              rw [List.length_take]; exact Nat.min_eq_left hk_len
+            rw [List.length_append, List.length_cons, htk]
+            omega
+          omega
+        have hpostL := jsonLexAux_post_cap hlen hbytes0 hkmax hlt htape hframe
+        have hrunC : ∃ nn : Nat, SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m,
+            shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩ nn
+            (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k
+              (scanTokenWord bs (skipWs bs i)), m, shippedProgram, .u64,
+              .ret (some json_lexCapRetExpr), json_lexK1 K⟩) :=
+          ⟨_, by
+            refine sRunN_append (n' := 5) hrun2 ?_
+            refine SRunN.step SStep.seqStep ?_
+            refine SRunN.step (SStep.iteFalse hcondZF) ?_
+            refine SRunN.step (SStep.skipStep SResume.seq) ?_
+            refine SRunN.step SStep.seqStep ?_
+            exact SRunN.step (SStep.iteTrue hcondCapT) (SRunN.zero _)⟩
+        obtain ⟨nnC, hrunC⟩ := hrunC
+        refine Or.inr ⟨nnC, .int ((k * 16 + 4 : Nat) : Int), json_lexCapRetExpr,
+          json_lexEnv db tb do' to' (skipWs bs i) n cap k (scanTokenWord bs (skipWs bs i)), m,
+          json_lexK1 K, hrunC, json_lex_retpass_K1 K, heval, hcastv, ?_⟩
+        simpa using hpostL
+  · -- the whitespace run reaches the end of the input
+    have hcondF : evalCond (json_lexEnv db tb do' to' (skipWs bs i) n cap k r) m
+        json_lexOuterCond = .ok false := by
+      have hj64 : skipWs bs i < 2 ^ 64 := by
+        have := jsonLexAux_skipWs_le_length (bs := bs) (i := i) (by omega)
+        omega
+      have h := json_lex_eval_outer_cond (env := json_lexEnv db tb do' to' (skipWs bs i) n cap k r)
+        (m := m) (by simp [json_lexEnv]) (by simp [json_lexEnv]) hj64 hn64
+      simpa [hj] using h
+    have hlex0 : refLexAux bs (fuel' + 1) i = [] :=
+      jsonLexAux_refLexAux_nil bs fuel' i (by rw [← hlen]; exact hj)
+    have hlexEq : refLex bs = (refLex bs).take k := by
+      calc refLex bs = (refLex bs).take k ++ refLexAux bs (fuel' + 1) i := hlex
+        _ = (refLex bs).take k ++ [] := by rw [hlex0]
+        _ = (refLex bs).take k := List.append_nil _
+    have htok : Walk.tokenize bs ≠ none := by
+      intro hnone
+      have hts : tokenizeFrom bs i = some [] :=
+        jsonLexAux_tokenizeFrom_all_space (by rw [← hlen]; exact Nat.le_of_not_lt hj)
+      have := htok_some [] hts
+      rw [hnone] at this
+      exact absurd this (by simp)
+    have hpostL := jsonLexAux_post_ok hlen hbytes0 hk_len hk_cap hlexEq htape hframe htok
+    have heval : evalExpr (json_lexEnv db tb do' to' (skipWs bs i) n cap k r) m
+        json_lexRetExpr = .ok (.int ((k * 16 : Nat) : Int)) :=
+      json_lex_eval_arith_mul_nat (a := .var "k" .u64) (b := .num 16 .int) (x := k) (y := 16)
+        (by simp [evalExpr, json_lexEnv]) (by simp [evalExpr])
+        (json_lex_cast_u64_u64_canon (by omega) (by
+          have h : (k : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+          simpa using h))
+        (by have h := json_lex_cast_int_u64 16 (by decide); simpa [SExpr.ty] using h)
+        (by omega) (by decide) (by omega)
+    have hcastv : castVal json_lexRetExpr.ty .u64 (.int ((k * 16 : Nat) : Int)) =
+        .ok (.int ((k * 16 : Nat) : Int)) := by
+      have hbig : ((k * 16 : Nat) : Int) < 18446744073709551616 := by
+        have h : ((k * 16 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := by
+          exact_mod_cast (by omega : k * 16 < 2 ^ 64)
+        simpa using h
+      simpa [SExpr.ty, json_lexRetExpr] using json_lex_cast_u64_u64_canon (by omega) hbig
+    have hrunW : ∃ nn : Nat, SRunN ⟨json_lexEnv db tb do' to' i n cap k r, m,
+        shippedProgram, .u64, json_lexOuterBody, json_lexLoopK K⟩ nn
+        (.step ⟨json_lexEnv db tb do' to' (skipWs bs i) n cap k r, m,
+          shippedProgram, .u64, .ret (some json_lexRetExpr), K⟩) :=
+      ⟨_, by
+        refine sRunN_append (n' := 2) h1 ?_
+        refine SRunN.step (SStep.iteFalse hcondF) ?_
+        exact SRunN.step (SStep.skipStep (SResume.loopFalse hcondF SResume.seq))
+          (SRunN.zero _)⟩
+    obtain ⟨nnW, hrunW⟩ := hrunW
+    refine Or.inr ⟨nnW, .int ((k * 16 : Nat) : Int), json_lexRetExpr,
+      json_lexEnv db tb do' to' (skipWs bs i) n cap k r, m, K, hrunW,
+      (fun h => h), heval, hcastv, ?_⟩
+    simpa using hpostL
+
+/-- The outer loop, from any state satisfying the invariant, halts at a return
+satisfying the lexer's postcondition. -/
+theorem json_lex_body_iter (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
+    (bs : Json.Bytes) (K : SCont)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hal : to' % 8 = 0)
+    (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
+    ∀ (fuel i k r : Nat) (env : Env) (m : Mem),
+      env = json_lexEnv db tb do' to' i n cap k r →
+      jsonLexAux_inv db tb do' to' n cap m0 bs fuel i k m →
+      ∃ (nn : Nat) (e : SExpr) (env' : Env) (m' : Mem) (kw : SCont) (v : Val),
+        SRunN ⟨env, m, shippedProgram, .u64,
+          json_lexOuterBody, json_lexLoopK K⟩ nn
+          (.step ⟨env', m', shippedProgram, .u64, .ret (some e), kw⟩) ∧
+        RetPass kw K ∧ evalExpr env' m' e = .ok v ∧ castVal e.ty .u64 v = .ok v ∧
+        jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0 v m' := by
+  intro fuel
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
+    intro i k r env m henv hinv
+    subst henv
+    obtain ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0, hbytes, hrecm, htape, hframe,
+      htok_none, htok_some⟩ := hinv
+    have hn64 : n < 2 ^ 64 := by omega
+    have hi64 : i < 2 ^ 64 := by
+      have := refLex_length_le bs
+      omega
+    have hk64 : k < 2 ^ 64 := by
+      have := refLex_length_le bs
+      omega
+    have hkLen30 : k < 2 ^ 30 := by
+      have := refLex_length_le bs
+      omega
+    have hfuelpos : 1 ≤ fuel := by
+      have := refLex_length_le bs
+      omega
+    obtain ⟨fuel', rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    rcases json_lex_pass db tb do' to' n cap m0 bs K hlen h30 hcap64 hal hdis fuel' i k r m
+        ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0, hbytes, hrecm, htape, hframe,
+          htok_none, htok_some⟩ with
+      ⟨i', k', r', env', m', heq, hinv', nn, hrun⟩ |
+      ⟨nn, v, e, env', m', kw, hrun, hpass, he, hcast, hpost⟩
+    · obtain ⟨nn2, e2, env2, m2, kw2, v2, hrun2, hpass2, he2, hcast2, hpost2⟩ :=
+        ih fuel' (by omega) i' k' r' env' m' heq hinv'
+      refine ⟨nn2 + nn, e2, env2, m2, kw2, v2, ?_, hpass2, he2, hcast2, hpost2⟩
+      simpa [Nat.add_comm] using sRunN_append hrun hrun2
+    · exact ⟨nn, e, env', m', kw, v, hrun, hpass, he, hcast, hpost⟩
+
+/-- The outer loop statement: enter the body or exit at the input's end. -/
+theorem json_lex_loop_run (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
+    (bs : Json.Bytes) (K : SCont)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hal : to' % 8 = 0)
+    (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16) :
+    ∀ (fuel i k r : Nat) (env : Env) (m : Mem),
+      env = json_lexEnv db tb do' to' i n cap k r →
+      jsonLexAux_inv db tb do' to' n cap m0 bs fuel i k m →
+      ∃ (nn : Nat) (e : SExpr) (env' : Env) (m' : Mem) (kw : SCont) (v : Val),
+        SRunN ⟨env, m, shippedProgram, .u64,
+          .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩ nn
+          (.step ⟨env', m', shippedProgram, .u64, .ret (some e), kw⟩) ∧
+        RetPass kw K ∧ evalExpr env' m' e = .ok v ∧ castVal e.ty .u64 v = .ok v ∧
+        jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0 v m' := by
+  intro fuel i k r env m henv hinv
+  subst henv
+  obtain ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0, hbytes, hrecm, htape, hframe,
+    htok_none, htok_some⟩ := hinv
+  have hn64 : n < 2 ^ 64 := by omega
+  have hi64 : i < 2 ^ 64 := by
+    have := refLex_length_le bs
+    omega
+  have hkLen30 : k < 2 ^ 30 := by
+    have := refLex_length_le bs
+    omega
+  have hk64 : k < 2 ^ 64 := by omega
+  by_cases hin : i < n
+  · have hcondT : evalCond (json_lexEnv db tb do' to' i n cap k r) m json_lexOuterCond =
+        .ok true := by
+      have h := json_lex_eval_outer_cond (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+        (by simp [json_lexEnv]) (by simp [json_lexEnv]) hi64 hn64
+      simpa [hin] using h
+    have hentry : SStep ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩
+        (.step ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+          json_lexOuterBody, json_lexLoopK K⟩) :=
+      SStep.loopEnter (SResume.loopTrue hcondT)
+    obtain ⟨nn, e, env', m', kw, v, hrun, hpass, he, hcast, hpost⟩ :=
+      json_lex_body_iter db tb do' to' n cap m0 bs K hlen h30 hcap64 hal hdis fuel i k r
+        (json_lexEnv db tb do' to' i n cap k r) m rfl
+        ⟨hi_le, hki, hk_len, hk_cap, hfuel, hlex, hbytes0, hbytes, hrecm, htape, hframe,
+          htok_none, htok_some⟩
+    refine ⟨nn + 1, e, env', m', kw, v, ?_, hpass, he, hcast, hpost⟩
+    simpa [Nat.add_comm] using sRunN_append (SRunN.step hentry (SRunN.zero _)) hrun
+  · have hiEq : i = bs.length := by omega
+    have hcondF : evalCond (json_lexEnv db tb do' to' i n cap k r) m json_lexOuterCond =
+        .ok false := by
+      have h := json_lex_eval_outer_cond (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+        (by simp [json_lexEnv]) (by simp [json_lexEnv]) hi64 hn64
+      simpa [hin] using h
+    have hfuelpos : 1 ≤ fuel := by
+      have := refLex_length_le bs
+      omega
+    obtain ⟨fuel', rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    have hlex0 : refLexAux bs (fuel' + 1) i = [] :=
+      jsonLexAux_refLexAux_nil bs fuel' i (by
+        rw [hiEq]
+        exact Nat.not_lt.mpr (skipWs_ge bs bs.length))
+    have hlexEq : refLex bs = (refLex bs).take k := by
+      calc refLex bs = (refLex bs).take k ++ refLexAux bs (fuel' + 1) i := hlex
+        _ = (refLex bs).take k ++ [] := by rw [hlex0]
+        _ = (refLex bs).take k := List.append_nil _
+    have htok : Walk.tokenize bs ≠ none := by
+      intro hnone
+      have hts : tokenizeFrom bs i = some [] :=
+        jsonLexAux_tokenizeFrom_all_space (by rw [hiEq]; exact skipWs_ge bs bs.length)
+      have := htok_some [] hts
+      rw [hnone] at this
+      exact absurd this (by simp)
+    have hpostL := jsonLexAux_post_ok hlen hbytes0 hk_len hk_cap hlexEq htape hframe htok
+    have hx64 : k * 16 < 2 ^ 64 :=
+      json_lex_k16_add_bound k 0 (by omega) (by decide)
+    have heval : evalExpr (json_lexEnv db tb do' to' i n cap k r) m json_lexRetExpr =
+        .ok (.int ((k * 16 : Nat) : Int)) := by
+      have hk0 : 0 ≤ (k : Int) := by omega
+      have hkI : (k : Int) < 18446744073709551616 := by
+        have h : (k : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hk64
+        simpa using h
+      simpa [json_lexRetExpr] using
+        (json_lex_eval_arith_mul_nat (env := json_lexEnv db tb do' to' i n cap k r) (m := m)
+          (a := .var "k" .u64) (b := .num 16 .int) (x := k) (y := 16)
+          (by simp [evalExpr, json_lexEnv]) rfl (json_lex_cast_u64_u64_canon hk0 hkI)
+          (by have h := json_lex_cast_int_u64 16 (by decide); simpa [SExpr.ty] using h)
+          hk64 (by decide) hx64)
+    have hbig : ((k * 16 : Nat) : Int) < 18446744073709551616 := by
+      have h : ((k * 16 : Nat) : Int) < ((2 ^ 64 : Nat) : Int) := Int.ofNat_lt.mpr hx64
+      simpa using h
+    have hcastv : castVal json_lexRetExpr.ty .u64 (.int ((k * 16 : Nat) : Int)) =
+        .ok (.int ((k * 16 : Nat) : Int)) := by
+      simpa [SExpr.ty, json_lexRetExpr] using json_lex_cast_u64_u64_canon (by omega) hbig
+    have hstep : SStep ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+        .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩
+        (.step ⟨json_lexEnv db tb do' to' i n cap k r, m, shippedProgram, .u64,
+          .ret (some json_lexRetExpr), K⟩) :=
+      SStep.loopEnter (SResume.loopFalse hcondF SResume.seq)
+    exact ⟨1, json_lexRetExpr, json_lexEnv db tb do' to' i n cap k r, m, K,
+      .int ((k * 16 : Nat) : Int), by
+        simpa using SRunN.step hstep (SRunN.zero _), fun h => h, heval, hcastv, hpostL⟩
+
+/-- The lexer's whole body: the three declarations and the outer loop. -/
+theorem json_lex_universal_body_run (db tb : Block) (do' to' : Offset) (n cap : Nat) (m0 : Mem)
+    (bs : Json.Bytes) (K : SCont)
+    (hlen : n = bs.length) (h30 : n < 2 ^ 30) (hcap64 : cap < 2 ^ 64)
+    (hal : to' % 8 = 0)
+    (hdis : db ≠ tb ∨ to' + 8 * cap ≤ do' ∨ do' + n ≤ to' + 16)
+    (m : Mem) (hinv : jsonLexAux_inv db tb do' to' n cap m0 bs (bs.length + 1) 0 0 m) :
+    ∃ (nn : Nat) (e : SExpr) (env' : Env) (m' : Mem) (kw : SCont) (v : Val),
+      SRunN ⟨bindParams lexParams [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)],
+        m, shippedProgram, .u64, json_lexBody, K⟩ nn
+        (.step ⟨env', m', shippedProgram, .u64, .ret (some e), kw⟩) ∧
+      RetPass kw K ∧ evalExpr env' m' e = .ok v ∧ castVal e.ty .u64 v = .ok v ∧
+      jsonLexPost [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] m0 v m' := by
+  -- the body's declaration prefix
+  have hcast0 : castVal .int .u64 (.int (0 : Int)) = .ok (.int (0 : Int)) := by
+    have h := json_lex_cast_int_u64 0 (by decide)
+    simpa using h
+  have he0 : evalExpr (bindParams lexParams
+      [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]) m (.num 0 .int) =
+      .ok (.int (0 : Int)) := rfl
+  have hd1 : SStep ⟨bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+        .u64, .seq (.decl "i" .u64 (.num 0 .int))
+          (.seq (.decl "k" .u64 (.num 0 .int))
+            (.seq (.decl "r" .u64 (.num 0 .int))
+              (.seq (.loop json_lexOuterCond json_lexOuterBody)
+                (.ret (some json_lexRetExpr))))), K⟩
+        (.step ⟨bindParams lexParams
+          [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+          .u64, .decl "i" .u64 (.num 0 .int),
+          .seq (.seq (.decl "k" .u64 (.num 0 .int))
+            (.seq (.decl "r" .u64 (.num 0 .int))
+              (.seq (.loop json_lexOuterCond json_lexOuterBody)
+                (.ret (some json_lexRetExpr))))) K⟩) := SStep.seqStep
+  have hd2 : SStep ⟨bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+        .u64, .decl "i" .u64 (.num 0 .int),
+        .seq (.seq (.decl "k" .u64 (.num 0 .int))
+          (.seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr))))) K⟩
+        (.step ⟨(bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i"
+            (.int 0), m, shippedProgram, .u64,
+          .seq (.decl "k" .u64 (.num 0 .int))
+            (.seq (.decl "r" .u64 (.num 0 .int))
+              (.seq (.loop json_lexOuterCond json_lexOuterBody)
+                (.ret (some json_lexRetExpr)))), K⟩) :=
+    SStep.declOk he0 hcast0 SResume.seq
+  have hd3 : SStep ⟨(bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+        m, shippedProgram, .u64, .seq (.decl "k" .u64 (.num 0 .int))
+          (.seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr)))), K⟩
+        (.step ⟨(bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+          m, shippedProgram, .u64, .decl "k" .u64 (.num 0 .int),
+          .seq (.seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr)))) K⟩) := SStep.seqStep
+  have hd4 : SStep ⟨(bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+        m, shippedProgram, .u64, .decl "k" .u64 (.num 0 .int),
+        .seq (.seq (.decl "r" .u64 (.num 0 .int))
+          (.seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr)))) K⟩
+        (.step ⟨((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i"
+            (.int 0)).update "k" (.int 0), m, shippedProgram, .u64,
+          .seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr))), K⟩) :=
+    SStep.declOk he0 hcast0 SResume.seq
+  have hd5 : SStep ⟨((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0), m, shippedProgram, .u64,
+        .seq (.decl "r" .u64 (.num 0 .int))
+          (.seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr))), K⟩
+        (.step ⟨((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0), m, shippedProgram, .u64, .decl "r" .u64 (.num 0 .int),
+          .seq (.seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr))) K⟩) := SStep.seqStep
+  have hd6 : SStep ⟨((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0), m, shippedProgram, .u64, .decl "r" .u64 (.num 0 .int),
+        .seq (.seq (.loop json_lexOuterCond json_lexOuterBody)
+          (.ret (some json_lexRetExpr))) K⟩
+        (.step ⟨(((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+          .seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr)), K⟩) :=
+    SStep.declOk he0 hcast0 SResume.seq
+  have hd7 : SStep ⟨(((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+        .seq (.loop json_lexOuterCond json_lexOuterBody)
+          (.ret (some json_lexRetExpr)), K⟩
+        (.step ⟨(((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+          .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩) := SStep.seqStep
+  have henv0 : (((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0)).update "r" (.int 0) =
+      json_lexEnv db tb do' to' 0 n cap 0 0 := by
+    rw [json_lex_bindParams_lex]
+    exact json_lexParamsEnv_to_env db tb do' to' n cap
+  -- the declaration prefix as one run
+  have hprefix : ∃ nn : Nat, SRunN ⟨bindParams lexParams
+      [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram, .u64,
+      json_lexBody, K⟩ nn
+      (.step ⟨json_lexEnv db tb do' to' 0 n cap 0 0, m, shippedProgram, .u64,
+        .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩) := by
+    have h7 : SRunN ⟨(((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+        .seq (.loop json_lexOuterCond json_lexOuterBody)
+          (.ret (some json_lexRetExpr)), K⟩ 1
+        (.step ⟨(((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+          .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩) :=
+      SRunN.step hd7 (SRunN.zero _)
+    have h6 : SRunN ⟨((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0), m, shippedProgram, .u64, .decl "r" .u64 (.num 0 .int),
+        .seq (.seq (.loop json_lexOuterCond json_lexOuterBody)
+          (.ret (some json_lexRetExpr))) K⟩ 1
+        (.step ⟨(((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+          .seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr)), K⟩) :=
+      SRunN.step hd6 (SRunN.zero _)
+    have h5 : SRunN ⟨((bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+        "k" (.int 0), m, shippedProgram, .u64,
+        .seq (.decl "r" .u64 (.num 0 .int))
+          (.seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr))), K⟩ 1
+        (.step ⟨((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0), m, shippedProgram, .u64, .decl "r" .u64 (.num 0 .int),
+          .seq (.seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr))) K⟩) :=
+      SRunN.step hd5 (SRunN.zero _)
+    have h4 : SRunN ⟨(bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+        m, shippedProgram, .u64, .decl "k" .u64 (.num 0 .int),
+        .seq (.seq (.decl "r" .u64 (.num 0 .int))
+          (.seq (.loop json_lexOuterCond json_lexOuterBody)
+            (.ret (some json_lexRetExpr)))) K⟩ 1
+        (.step ⟨((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0), m, shippedProgram, .u64,
+          .seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr))), K⟩) :=
+      SRunN.step hd4 (SRunN.zero _)
+    have h3 : SRunN ⟨(bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+        m, shippedProgram, .u64, .seq (.decl "k" .u64 (.num 0 .int))
+          (.seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr)))), K⟩ 1
+        (.step ⟨(bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+          m, shippedProgram, .u64, .decl "k" .u64 (.num 0 .int),
+          .seq (.seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr)))) K⟩) :=
+      SRunN.step hd3 (SRunN.zero _)
+    have h2 : SRunN ⟨bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+        .u64, .decl "i" .u64 (.num 0 .int),
+        .seq (.seq (.decl "k" .u64 (.num 0 .int))
+          (.seq (.decl "r" .u64 (.num 0 .int))
+            (.seq (.loop json_lexOuterCond json_lexOuterBody)
+              (.ret (some json_lexRetExpr))))) K⟩ 1
+        (.step ⟨(bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0),
+          m, shippedProgram, .u64,
+          .seq (.decl "k" .u64 (.num 0 .int))
+            (.seq (.decl "r" .u64 (.num 0 .int))
+              (.seq (.loop json_lexOuterCond json_lexOuterBody)
+                (.ret (some json_lexRetExpr)))), K⟩) :=
+      SRunN.step hd2 (SRunN.zero _)
+    have h1 : SRunN ⟨bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+        .u64, json_lexBody, K⟩ 1
+        (.step ⟨bindParams lexParams
+          [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+          .u64, .decl "i" .u64 (.num 0 .int),
+          .seq (.seq (.decl "k" .u64 (.num 0 .int))
+            (.seq (.decl "r" .u64 (.num 0 .int))
+              (.seq (.loop json_lexOuterCond json_lexOuterBody)
+                (.ret (some json_lexRetExpr))))) K⟩) :=
+      SRunN.step hd1 (SRunN.zero _)
+    have hall : SRunN ⟨bindParams lexParams
+        [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)], m, shippedProgram,
+        .u64, json_lexBody, K⟩ 7
+        (.step ⟨(((bindParams lexParams
+            [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)]).update "i" (.int 0)).update
+            "k" (.int 0)).update "r" (.int 0), m, shippedProgram, .u64,
+          .loop json_lexOuterCond json_lexOuterBody, json_lexK K⟩) := by
+      simpa [Nat.add_assoc] using
+        sRunN_append h1 (sRunN_append h2 (sRunN_append h3 (sRunN_append h4
+          (sRunN_append h5 (sRunN_append h6 h7)))))
+    refine ⟨7, ?_⟩
+    rw [henv0] at hall
+    exact hall
+  obtain ⟨npre, hpre⟩ := hprefix
+  obtain ⟨nn, e, env', m', kw, v, hrun, hpass, he, hcast, hpost⟩ :=
+    json_lex_loop_run db tb do' to' n cap m0 bs K hlen h30 hcap64 hal hdis
+      (bs.length + 1) 0 0 0 (json_lexEnv db tb do' to' 0 n cap 0 0) m rfl hinv
+  refine ⟨npre + nn, e, env', m', kw, v, ?_, hpass, he, hcast, hpost⟩
+  exact sRunN_append hpre hrun
+
+/-- The universal `json_lex` source run. -/
 theorem json_lex_run_universal :
     ∀ (args : List Val) (m : Mem) (k : SCont), jsonLexPreTape args m →
       ∃ (f : SFunc) (v : Val) (m' : Mem) (db tb : Block) (do' to' : Offset)
@@ -8852,7 +11527,79 @@ theorem json_lex_run_universal :
           shippedProgram.lookup "json_lex" = some f ∧
           jsonLexPost args m v m' ∧ jsonTapePre m' tb to' cap ∧
           BodyRun shippedProgram f args m k v m' := by
-  sorry
+  intro args m k hpre
+  obtain ⟨hpreLex, db2, tb2, do2', to2', n2, cap2, hargs2, hTape2⟩ := hpre
+  obtain ⟨db, tb, do', to', n, cap, bs, hargs, hlen, h30, hcap64, hal, hbytes, hrec, hdis⟩ :=
+    hpreLex
+  -- the two precondition tuples name the same arguments
+  have hlist : ([.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] : List Val) =
+      [.ptr db2 do2', .int (n2 : Int), .ptr tb2 to2', .int (cap2 : Int)] :=
+    hargs.symm.trans hargs2
+  simp only [List.cons.injEq, and_true] at hlist
+  obtain ⟨hp1, hi1, hp2, hi2⟩ := hlist
+  injection hp1 with hdb hdo
+  injection hp2 with htb hto
+  have hn2 : n = n2 := Int.ofNat.inj (Val.int.inj hi1)
+  have hcap2 : cap = cap2 := Int.ofNat.inj (Val.int.inj hi2)
+  rw [← htb, ← hto, ← hcap2] at hTape2
+  -- the initial invariant
+  have hinv : jsonLexAux_inv db tb do' to' n cap m bs (bs.length + 1) 0 0 m := by
+    refine ⟨by omega, by omega, by omega, by omega, by omega, ?_, hbytes, hbytes, hrec, ?_,
+      ?_, ?_, ?_⟩
+    · simp [refLex]
+    · intro kk tk hk
+      rw [List.take_zero] at hk
+      simp [List.get?] at hk
+    · exact ⟨fun _ _ => rfl, fun _ _ => rfl⟩
+    · intro h
+      simpa [Walk.tokenize] using h
+    · intro t ht
+      simpa [Walk.tokenize, List.take_zero, List.nil_append] using ht
+  -- the function's signature
+  obtain ⟨f, hfn⟩ : ∃ g, shippedProgram.lookup "json_lex" = some g := ⟨_, rfl⟩
+  have hparams : f.params = lexParams := by
+    have h : (shippedProgram.lookup "json_lex").map (fun g => g.params) = some lexParams := by
+      decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hret : f.ret = .u64 := by
+    have h : (shippedProgram.lookup "json_lex").map (fun g => g.ret) = some .u64 := by decide
+    rw [hfn] at h
+    exact Option.some.inj h
+  have hbody : f.body = json_lexBody := by
+    rw [show f.body = bodyOf shippedProgram "json_lex" from by simp [bodyOf, hfn],
+      json_lex_body_eq]
+  -- the whole body run
+  obtain ⟨nn, e, env', m', kw, v, hrun, hpass, he, hcast, hpost⟩ :=
+    json_lex_universal_body_run db tb do' to' n cap m bs k hlen h30 hcap64 hal hdis m hinv
+  have hrun' : SRunN ⟨bindParams f.params args, m, shippedProgram, f.ret, f.body, k⟩ nn
+      (.step ⟨env', m', shippedProgram, f.ret, .ret (some e), kw⟩) := by
+    rw [hparams, hbody, hret, hargs]
+    exact hrun
+  have hcast' : castVal e.ty f.ret v = .ok v := by
+    rw [hret]
+    exact hcast
+  have hpost' : jsonLexPost args m v m' := by
+    rw [hargs]
+    exact hpost
+  -- the prepared tape survives the run
+  have htape' : jsonTapePre m' tb to' cap := by
+    obtain ⟨halign, hin0, hwr0, hin1, hwr1, hin2⟩ := hTape2
+    refine ⟨halign, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [json_lex_SRunN_inBounds hrun tb to' 8]; exact hin0
+    · rw [SRunN_writable hrun tb to' 8]; exact hwr0
+    · rw [json_lex_SRunN_inBounds hrun tb (to' + 8) 8]; exact hin1
+    · rw [SRunN_writable hrun tb (to' + 8) 8]; exact hwr1
+    · intro h3
+      obtain ⟨hb2, hw2⟩ := hin2 h3
+      refine ⟨?_, ?_⟩
+      · rw [json_lex_SRunN_inBounds hrun tb (to' + 16) 8]; exact hb2
+      · rw [SRunN_writable hrun tb (to' + 16) 8]; exact hw2
+  exact ⟨f, v, m', db, tb, do', to', n, cap, hargs, hfn, hpost', htape',
+    ⟨nn, e, env', kw, hrun', hpass, he, hcast'⟩⟩
+
+
+end JsonLexUniversal
 
 section JsonMachineUniversal
 
