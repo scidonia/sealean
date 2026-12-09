@@ -930,7 +930,8 @@ def walPairEnv6 : Env := Env.update walPairEnv5 "s2" (.int 0x0A080604)
 last state; the environment update orders differ only in re-binding keys. -/
 private theorem walPairEnd_eq :
     walPairEnd = ⟨walPairEnv6, walPairMem, walChecksumProg, .void, .skip, walK⟩ := by
-  simp only [walPairEnd, SState.mk.injEq]
+  simp only [walPairEnd]
+  rw [SState.mk.injEq]
   refine ⟨?_, rfl, rfl, rfl, rfl, rfl⟩
   funext y
   by_cases h1 : y = "tmp" <;> by_cases h2 : y = "s1" <;> by_cases h3 : y = "s2" <;>
