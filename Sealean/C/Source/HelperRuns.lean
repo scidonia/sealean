@@ -1771,7 +1771,7 @@ theorem scan_number_interpret_u8 (c : UInt8) :
   have h : c.toNat < 256 := by
     have := c.toNat_lt
     omega
-  exact Sealean.Proofs.interpret_u8_of (c.toNat : Int) (by exact_mod_cast Nat.zero_le c.toNat)
+  exact Sealean.Proofs.interpret_u8_of_range (c.toNat : Int) (by exact_mod_cast Nat.zero_le c.toNat)
     (by exact_mod_cast h)
 
 theorem scan_number_interpret_i32 (x : Nat) (hx : x < 2 ^ 31) :
@@ -6211,7 +6211,7 @@ theorem rfc_cast_u8_int {x : Int} (h0 : 0 ≤ x) (h : x < 256) :
     castVal .u8 .int (.int x) = .ok (.int x) := by
   show Val.cast .u8 .i32 (.int x) = .ok (.int x)
   simp [Val.cast, Ty.isInteger, Ty.bitWidth, Ty.isSigned,
-    Sealean.Proofs.interpret_u8_of x h0 h, Sealean.Proofs.interpret_i32_of_range x h0 (by omega),
+    Sealean.Proofs.interpret_u8_of_range x h0 h, Sealean.Proofs.interpret_i32_of_range x h0 (by omega),
     rfc_normalize_of h0 (by omega : x < 2 ^ 32)]
 
 theorem rfc_cast_int_int {x : Int} (h0 : 0 ≤ x) (h : x < 2 ^ 31) :
