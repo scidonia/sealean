@@ -579,19 +579,19 @@ needs. `Consumer` names the roadmap item that lands the extension (D or E).
 | 18 | array fields `aFrameCksum`, `aSalt`, decay | `wal.c:1040`, `:1047` | absent | typed desugaring | E | `Ty.array` (`Ty.lean:19`); explicit decay |
 | 19 | `&pWal->hdr.aSalt` field address | `wal.c:1047` | absent | typed desugaring | E | #16 + #17 |
 | 20 | `memcmp(...) != 0` expression call | `wal.c:1047` | statement calls only | typed desugaring | E | hoist to temp (`Program.lean:626`); `Mem` compare primitive (#30) |
-| 21 | `sqlite3Get4byte(...)` in `||` | `wal.c:1072`–`:1073` | statement calls only | typed desugaring | E | hoist with short-circuit; helper binding |
+| 21 | `sqlite3Get4byte(...)` in a logical-or test | `wal.c:1072`–`:1073` | statement calls only | typed desugaring | E | hoist with short-circuit; helper binding |
 | 22 | `sqlite3Get4byte(...)` RHS of store | `wal.c:1083` | statement calls only | supported | E | call with destination (`Syntax.lean:218`) |
 | 23 | `pgno = sqlite3Get4byte(...)` | `wal.c:1053` | present shape | supported | E | callee must be in the program |
 | 24 | `band`, `shl`, `shr` for `BYTESWAP32` | `wal.c:874`–`:877` | absent | typed desugaring | D | `SArithOp` (`Syntax.lean:138`), shift typing (`Typing.lean:162`), `arithOpToVal` (`Exec.lean:55`) |
 | 25 | `(u32 *)`, `(u8 *)` pointer casts | `wal.c:896`–`:897` | absent | parser rule | D | cast expression (`Syntax.lean:159`), `castVal` (`Exec.lean:76`) |
-| 26 | pointer `<`, `>`; one-past | `wal.c:914`, `:933`, `:938` | equality only | memory rule | D | comparison rule (`Val.lean:153`, `Exec.lean:125`); same-block offsets |
+| 26 | pointer comparison `<`, `>`; one-past | `wal.c:914`, `:933`, `:938` | equality only | memory rule | D | comparison rule (`Val.lean:153`, `Exec.lean:125`); same-block offsets |
 | 27 | `aData++` pointer increment | §3.4 | absent | typed desugaring | D | `aData = &aData[1]`; §5 |
 | 28 | `memcpy(&x,p,4)` | `util.c:1769`, `:1773` | absent | memory rule | E | `Mem.copy` + extern (`Core/Stmt.lean:73`) |
 | 29 | `__builtin_bswap32(x)` | `util.c:1774` | absent | memory rule | E | `Val.bswap32` (`Core/Val.lean:87`), call binding |
 | 30 | `memcmp` zero test | `wal.c:1047` | absent | memory rule | E | `Mem` byte compare + extern |
 | 31 | `&x` of a local | `util.c:1769`, `:1773` | faults `addressOfLocal` | memory rule | E | addressable locals (`Exec.lean:186`, `Core/Val.lean:200`, `Mem.lean:246`) |
 | 32 | `assert(...)` | `wal.c:907`, `:940`, `:1042` | macro | target assumption | D/E | compiled out under `NDEBUG=1`; add an `assert` statement only for a debug build |
-| 33 | `short-circuit` `||`, `!` | `wal.c:1072` | present | supported | E | none |
+| 33 | `short-circuit` logical-or, `!` | `wal.c:1072` | present | supported | E | none |
 | 34 | `if`/`else`, `return`, calls, params | throughout | present | supported | D/E | none |
 
 ## 4. Admitted-profile interpretation of reading bytes as aligned `u32`
