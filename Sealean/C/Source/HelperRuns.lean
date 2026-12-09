@@ -12019,6 +12019,24 @@ theorem scan_token_prefix {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont} :
     (sRunN_append h1 (sRunN_append h2 h3))
 
 
+theorem scan_token_word_lt {bs : Bytes} (h30 : bs.length < 2 ^ 30) (i : Nat) :
+    scanTokenWord bs i < 2 ^ 64 := by
+  unfold scanTokenWord
+  cases h : tokenAt bs i with
+  | none => decide
+  | some tk =>
+      have h1 : tk.stop ≤ 2 ^ 30 - 1 := by
+        have hle := tokenAt_stop_le h
+        omega
+      have h2 : kindTag tk.kind ≤ 15 := by
+        have hlt := kindTag_lt tk.kind
+        omega
+      have h3 : tk.stop * 16 ≤ (2 ^ 30 - 1) * 16 := Nat.mul_le_mul_right 16 h1
+      have h4 : tk.stop * 16 + kindTag tk.kind ≤ (2 ^ 30 - 1) * 16 + 15 :=
+        Nat.add_le_add h3 h2
+      have h5 : (2 ^ 30 - 1) * 16 + 15 < 2 ^ 64 := by decide
+      exact Nat.lt_of_le_of_lt h4 h5
+
 theorem scan_token_pack {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
     (hlen : n = bs.length) (h8 : n < 2 ^ 30)
     (hbytes : (Sealean.Contracts.Assertion.bytes b o bs).holds m)
@@ -12040,7 +12058,7 @@ theorem scan_token_pack {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
     rw [hret]
     show castVal .u64 .u64 (.int _) = .ok (.int _)
     exact scan_token_cast_u64_u64 _ (Int.natCast_nonneg _) (by
-      have h := json_lex_scanTokenWord_lt (bs := bs) (by rw [← hlen]; exact h8) i
+      have h := scan_token_word_lt (bs := bs) (by rw [← hlen]; exact h8) i
       omega)
   exact BodyRun_of_ret (e := scan_token_r) (by
     simpa [hparams, hret, hbody, scan_token_env, scan_token_retStmt] using hfull) (fun h => h) he hcast
