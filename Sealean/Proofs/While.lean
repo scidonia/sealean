@@ -2,14 +2,16 @@
 A generic total-correctness rule for `while` over the computable semantics.
 
 The finite-run relation `Steps` a loop pass needs is declared in
-`Sealean.Proofs.Facts`; `HaltFrom` is the outcome-level resumption relation the
-zero-iteration exit is stated against, and `while_rule` turns an invariant, a
+`Sealean.Proofs.Facts`; `HaltFrom` (defined in `Sealean/Proofs/Hoare.lean`) is
+the outcome-level resumption relation the zero-iteration exit is stated against,
+and `while_rule` turns an invariant, a
 strictly decreasing natural-number variant, and three premises on the condition
 into a `HaltsTo` at the loop head. One concrete loop is then discharged through
 the rule, and its run extracted to a concrete outcome.
 -/
 
 import Sealean.Proofs.Facts
+import Sealean.Proofs.Hoare
 import Sealean.Semantics.Run
 
 namespace Sealean.Proofs
@@ -22,20 +24,6 @@ theorem Steps.sound {s s' : State} {o : Outcome} (h : Steps s s') (ht : HaltsTo 
   induction h with
   | refl => exact ht
   | step hstep _ ih => exact HaltsTo.step hstep (ih ht)
-
-/-- Resuming from an outcome halts at another. -/
-inductive HaltFrom : Outcome → Outcome → Prop
-  | ret {v : Val} {m : Mem} : HaltFrom (.ret v m) (.ret v m)
-  | fault {f : Fault} : HaltFrom (.fault f) (.fault f)
-  | step {s : State} {o : Outcome} (h : HaltsTo s o) : HaltFrom (.step s) o
-
-/-- A step into a resuming halting run is a halting run. -/
-theorem HaltFrom.haltsTo {s : State} {o' o : Outcome} (hs : Step s o') (h : HaltFrom o' o) :
-    HaltsTo s o := by
-  cases h with
-  | ret => exact HaltsTo.ret hs
-  | fault => exact HaltsTo.fault hs
-  | step hh => exact HaltsTo.step hs hh
 
 /-- The generic loop rule. -/
 theorem while_rule {c : Expr} {body : Stmt} {k : Cont}
@@ -77,6 +65,21 @@ theorem while_rule {c : Expr} {body : Stmt} {k : Cont}
   | error f =>
       exact ⟨.fault f, hfault env₀ m₀ f hinit hc,
         HaltsTo.fault (Step.whileEnter (Resume.loopFault hc))⟩
+
+/-- The loop rule over the triple: the same four premise groups as
+`while_rule`, with the conclusion closed over the loop head, so a loop composes
+with the straight-line rules. `while_rule` is its instance at one start state. -/
+theorem while_triple {c : Expr} {body : Stmt} {k : Cont}
+    (I : Env → Mem → Prop) (V : Env → Mem → Nat) (Q : Outcome → Prop)
+    (hpass : ∀ env m, I env m → evalCond env m c = .ok true →
+      (∃ env' m', I env' m' ∧ evalCond env' m' c = .ok true ∧ V env' m' < V env m ∧
+        Steps ⟨env, m, body, .loop c body k⟩ ⟨env', m', body, .loop c body k⟩)
+      ∨ (∃ o, Q o ∧ HaltsTo ⟨env, m, body, .loop c body k⟩ o))
+    (hexit : ∀ env m, I env m → evalCond env m c = .ok false →
+      ∃ o, Q o ∧ HaltFrom (finish env m k) o)
+    (hfault : ∀ env m f, I env m → evalCond env m c = .error f → Q (.fault f)) :
+    Triple I (.while c body) k Q :=
+  fun env m hI => while_rule (env₀ := env) (m₀ := m) I V Q hI hpass hexit hfault
 
 /-- The fixture condition `i < n`. -/
 def loopCond : Expr := .cmp .lt (.var "i" .u64) (.var "n" .u64)
@@ -274,10 +277,9 @@ theorem loop_fault (n : Nat) (m₀ : Mem) :
 theorem loop_total (n : Nat) (m : Mem) (h64 : n < 2 ^ 64) :
     ∃ o, loopPost n m o ∧
       HaltsTo ⟨loopEnv 0 n, m, .while loopCond loopBody, loopK⟩ o :=
-  while_rule (c := loopCond) (body := loopBody) (k := loopK)
-    (env₀ := loopEnv 0 n) (m₀ := m)
-    (loopInv n m) loopVar (loopPost n m)
-    (loopInv_init n m h64) (loop_step n m) (loop_exit n m) (loop_fault n m)
+  while_triple (I := loopInv n m) (V := loopVar) (Q := loopPost n m)
+    (loop_step n m) (loop_exit n m) (loop_fault n m)
+    (loopEnv 0 n) m (loopInv_init n m h64)
 
 /-- The fixture's concrete outcome. -/
 theorem loop_total_ret (n : Nat) (m : Mem) (h64 : n < 2 ^ 64) :
