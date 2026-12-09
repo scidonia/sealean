@@ -73,7 +73,8 @@ the term equality. The assumptions the lowering makes are:
    to right; `.andThen`/`.orElse` short-circuit and yield 0/1
    (`Sealean/Semantics/Eval.lean:57-100`). C's `&&` and `||` sequence
    left-to-right with the same short-circuit; `&&` is normalised right and the
-   two nestings agree in value and in faults (D7), while `||` stays left.
+   two nestings agree in value and in faults (the `&&` re-association fact in
+   `Sealean/Proofs/Facts.lean`), while `||` stays left.
    Call arguments are pure and at most one reads memory, so the model's
    left-to-right order is a permitted C order with the same values and
    definedness (`Sealean/Semantics/Eval.lean:20,129`).
@@ -112,7 +113,8 @@ the term equality. The assumptions the lowering makes are:
     elaboration-preservation theorem is not claimed, and stock compilation of
     the C remains a separate trust assumption.
 
-11. No axiom. Every assumption above is prose or a checked lemma (D7--D11);
+11. No axiom. Every assumption above is prose or a checked lemma (the `&&`
+    re-association fact in `Sealean/Proofs/Facts.lean`, D8--D11);
     none is an `axiom` declaration, and no `sorry` ships. The `#print axioms`
     reports below name only `propext`, `Classical.choice` and `Quot.sound`.
 
