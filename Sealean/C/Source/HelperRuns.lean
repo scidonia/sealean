@@ -8835,10 +8835,6 @@ theorem rfc_number_run_universal :
 end RfcNumberUniversal
 
 /-! ## The emitted `scan_token` body and its step layer -/
-open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
-open Sealean.Json
-open Sealean.Json.Walk
-open Sealean.Examples
 
 /-! ## The emitted body -/
 
@@ -10117,14 +10113,6 @@ theorem scan_token_arm_58 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
 
 /-! ## The delegating `scan_token` arms -/
 
-open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
-open Sealean.Json
-open Sealean.Json.Walk
-open Sealean.Examples
-open Sealean.Contracts
-
-set_option maxRecDepth 1000000
-set_option maxHeartbeats 4000000
 
 /-- The three arguments of the delegating calls as `scan_token` evaluates them. -/
 theorem scan_token_evalArgs_scan_string (env : Env) (m : Mem) (b o i n : Nat)
@@ -10315,11 +10303,6 @@ theorem scan_token_arm_string {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
       simp [scan_token_r, evalExpr, Env.update]
     exact ⟨_, _, hrun, by rw [hword]; exact hval⟩
 
-open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
-open Sealean.Json
-open Sealean.Json.Walk
-open Sealean.Examples
-open Sealean.Contracts
 
 /-! ## Generic bridges -/
 
@@ -10844,11 +10827,6 @@ theorem scan_token_arm_none {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
 
 /-! ## The literal arm of `scan_token` -/
 
-open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
-open Sealean.Json
-open Sealean.Json.Walk
-open Sealean.Examples
-open Sealean.Contracts
 
 /-! ### Shared helpers -/
 
@@ -11987,11 +11965,6 @@ theorem scan_token_arm_literal {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont
 
 /-! ## Prefix, packaging and the universal run -/
 
-open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
-open Sealean.Json
-open Sealean.Json.Walk
-open Sealean.Examples
-open Sealean.Contracts
 
 theorem scan_token_prefix {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont} :
     SRunN ⟨scan_token_env b o i n, m, shippedProgram, .u64, scan_token_body, k⟩ 3
