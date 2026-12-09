@@ -78,6 +78,31 @@ words are read-only, and a store cannot make them writable, so S4b carries the
           ]
         }
       ]
+    },
+    {
+      "revision": 4,
+      "source": "#proposal",
+      "reason": "The gate coverage is recited in two source-module headers, so the record item owns those comments as well",
+      "changes": [
+        {
+          "item": "V3",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "README.md",
+            "docs",
+            "AGENTS.md"
+          ],
+          "to": [
+            "README.md",
+            "docs",
+            "AGENTS.md",
+            "Sealean/C/SourceSemantics.lean",
+            "Sealean/C/Source/Program.lean"
+          ],
+          "basis": "boundary"
+        }
+      ]
     }
   ],
   "collector": "dag/c-semantics-closure",
@@ -337,7 +362,9 @@ words are read-only, and a store cannot make them writable, so S4b carries the
       "ownedPaths": [
         "README.md",
         "docs",
-        "AGENTS.md"
+        "AGENTS.md",
+        "Sealean/C/SourceSemantics.lean",
+        "Sealean/C/Source/Program.lean"
       ],
       "profile": "Focused",
       "workflow": "build-first",
