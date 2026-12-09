@@ -314,27 +314,6 @@ theorem BodyRun_of_ret_u64 {p : Program} {f : SFunc} {args : List Val} {m : Mem}
   BodyRun_of_ret hrun (fun h => h) he
     (by rw [hret, hty]; exact cast_u64_u64_int x hx)
 
-/-- Well-founded iteration of a source loop: from a body-entry state whose
-measure is the Nat index, one iteration either returns to the body entry with
-the measure decreased, or ends the loop. -/
-theorem SRunN_loop_by_measure {p : Program} {rt : STy} {c : SExpr} {body : SStmt}
-    {k : SCont} (P : Nat → Env → Mem → Prop)
-    (hiter : ∀ j env m, P j env m →
-      (∃ n env' m', SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n
-          (.step ⟨env', m', p, rt, body, .loop c body k⟩) ∧ P (j - 1) env' m')
-      ∨ (∃ n o, SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n o))
-    (hpos : ∀ j env m, P j env m → 0 < j) :
-    ∀ j env m, P j env m → ∃ n o, SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n o := by
-  intro j
-  induction j using Nat.strongRecOn with
-  | _ j ih =>
-      intro env m hj
-      rcases hiter j env m hj with ⟨n, env', m', hrun, hj'⟩ | ⟨n, o, hrun⟩
-      · have hlt : j - 1 < j := by have := hpos j env m hj; omega
-        obtain ⟨n', o', hrun'⟩ := ih (j - 1) hlt env' m' hj'
-        exact ⟨n + n', o', sRunN_append hrun hrun'⟩
-      · exact ⟨n, o, hrun⟩
-
 /-- Fuel for the `grammar_step` table: the number of source steps from the
 body entry to the `return r` state, for each `(st, tag)` pair in the table's
 domain. -/
@@ -12254,28 +12233,6 @@ theorem json_lex_SRunN_inBounds {n : Nat} {s s' : SState}
       | step hstep ht =>
           exact (ih ht b o len).trans (json_lex_SStep_inBounds hstep b o len)
 
-/-- `n` loop iterations by a decreasing measure. -/
-theorem json_lex_loop_by_measure {p : Program} {rt : STy} {c : SExpr} {body : SStmt}
-    {k : SCont} (P : Nat → Env → Mem → Prop)
-    (hiter : ∀ j env m, P j env m →
-      ((∃ (n : Nat) (env' : Env) (m' : Mem),
-          SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n
-            (.step ⟨env', m', p, rt, body, .loop c body k⟩) ∧ P (j - 1) env' m') ∨
-        (∃ (n : Nat) (o : SOutcome),
-          SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n o)))
-    (hpos : ∀ j env m, P j env m → 0 < j) :
-    ∀ j env m, P j env m →
-      ∃ (n : Nat) (o : SOutcome), SRunN ⟨env, m, p, rt, body, .loop c body k⟩ n o := by
-  intro j
-  induction j using Nat.strongRecOn with
-  | ind j ih =>
-      intro env m hj
-      rcases hiter j env m hj with ⟨n, env', m', hrun, hP⟩ | ⟨n, o, hrun⟩
-      · have hjpos := hpos j env m hj
-        obtain ⟨n', o, hrun'⟩ := ih (j - 1) (by omega) env' m' hP
-        exact ⟨n + n', o, sRunN_append hrun hrun'⟩
-      · exact ⟨n, o, hrun⟩
-
 /-! The emitted body -/
 
 def json_lexLoad : SExpr := .index (.var "data" (.ptr .u8)) (.var "i" .u64) .u8
@@ -16780,5 +16737,77 @@ theorem sourceHelperRuns_shipped : SourceHelperRuns shippedProgram :=
   ⟨json_lex_run_universal, json_machine_run_universal, scan_token_run_universal,
     scan_string_run_universal, literal_run_universal, rfc_number_run_universal,
     scan_number_run_universal, grammar_step_run_universal⟩
+
+/-! ## Non-vacuity witnesses -/
+
+/-- The `grammar_step` precondition holds at the reference table entry. -/
+example : grammarStepPre [.int 0, .int 6] Mem.empty :=
+  ⟨0, 6, rfl, by decide, by decide⟩
+
+/-- The `literal` precondition holds at the reference call state. -/
+example : literalPre literalArgs callInit := by
+  refine ⟨1, 0, 2, 6, rfl, by decide, by decide, by decide, by decide, ?_⟩
+  intro k hk
+  exact ⟨_, Json.fullWitnessMem_bytes wsNull 3 k hk⟩
+
+/-- The `scan_number` precondition holds at the reference call state. -/
+example : numberPre numberArgs numberMem := by
+  refine ⟨1, 0, 3, 0, rfl, by decide, by decide, ?_, ?_⟩
+  · intro k hk
+    exact ⟨_, Json.fullWitnessMem_bytes numberBytes 3 k hk⟩
+  · simp [numberMem, fullWitnessMem, byteOf, Mem.cell?, isDigitNat, numberBytes]
+
+/-- The `scan_string` precondition holds at the reference call state. -/
+example : scanPre scanStringBytes scanStringArgs scanStringMem := by
+  refine ⟨1, 0, 0, 4, rfl, rfl, by decide, by decide, by decide, ?_, ?_, by decide⟩
+  · simp [scanStringMem, fullWitnessMem, scanStringBytes]
+  · exact Json.fullWitnessMem_bytes scanStringBytes 3
+
+/-- The `rfc_number` precondition holds at the reference call state. -/
+example : rfcNumberPre rfcBytes rfcArgs rfcMem := by
+  refine ⟨1, 0, 0, 2, rfl, rfl, by decide, by decide, ?_, by decide⟩
+  · exact Json.fullWitnessMem_bytes rfcBytes 3
+
+/-- The `scan_token` precondition holds at the reference call state. -/
+example : scanTokenPre scanArgs callInit := by
+  refine ⟨1, 0, 2, 6, wsNull, rfl, by decide, rfl, by decide, ?_⟩
+  exact Json.fullWitnessMem_bytes wsNull 3
+
+/-- The `json_lex` precondition holds at the reference call state and its
+prepared tape. -/
+example : jsonLexPreTape callArgs callInit := by
+  refine ⟨?_, 1, 2, 0, 0, 6, 3, rfl, ?_⟩
+  · refine ⟨1, 2, 0, 0, 6, 3, wsNull, rfl, rfl, by decide, by decide, by decide, ?_,
+      ?_, ?_⟩
+    · exact Json.fullWitnessMem_bytes wsNull 3
+    · intro w h1 h2
+      have hw : w = 2 := by omega
+      rw [hw]
+      decide
+    · exact Or.inl (by decide)
+  · unfold jsonTapePre
+    decide
+
+/-! ## Axiom census -/
+
+#print axioms BodyRun_of_ret
+#print axioms BodyRun_of_ret_u64
+#print axioms grammar_step_run_universal
+#print axioms literal_run_universal
+#print axioms scan_number_run_universal
+#print axioms scan_string_run_universal
+#print axioms rfc_number_run_universal
+#print axioms scan_token_run_universal
+#print axioms json_lex_run_universal
+#print axioms json_machine_run_universal
+#print axioms sourceHelperRuns_shipped
+#print axioms storeLValue_writable
+#print axioms sResumeFun_mem
+#print axioms sResumeRetFun_mem
+#print axioms SResume_mem_step
+#print axioms SResumeRet_mem_step
+#print axioms SStep_writable
+#print axioms SRunN_writable
+#print axioms jsonLexPre_not_jsonTapePre
 
 end Sealean.C.Source
