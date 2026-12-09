@@ -4,6 +4,15 @@ A Lean model of a C subset's semantics, and the contract language stated over
 it. There is no compiler, no lowering and no target correspondence here: the
 deliverable is the semantic surface a C contract is written and proved against.
 
+The shipped C JSON parser entry carries a kernel-checked theorem,
+`Sealean.C.Source.shipped_json_parse_c_correct : ShippedJsonParseCCorrect`
+(`Sealean/C/Source/`), stated over an independent Lean source semantics for
+every admitted `json_parse` call: the returned status word and, through the
+public decode, the committed count and record prefix, agreement with the
+reference policy, and the written-region and input frame.
+`docs/c-json-parser.md` is the full record of the theorem, its limits and its
+trust boundary.
+
 The semantic core is taken from the C target of verified compilation — CompCert's
 Clight and memory model, which is what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
 emits C in. Concretely:
@@ -69,6 +78,7 @@ the C bytes are read again rather than taken from a cached build.
 | `Sealean/Examples/FullGrammar.lean` | full value grammar proof module over the structural machine |
 | `Sealean/C/Frontend.lean` | the admitted-C parser, typing and lowering that elaborates the shipped translation unit |
 | `Sealean/C/SourceSemantics.lean` | the build-time elaboration of `c/json_parser.c` and `c/json_parser.h`, the five kernel-checked term equalities, and the assumption record |
+| `Sealean/C/Source/` | independent source syntax, typing, execution, reader, composition, helper runs and the public theorem |
 | `Sealean/C/String.lean` | source-body theorem for `scan_string` |
 | `Sealean/C/Literal.lean` | source-body theorem for `literal` |
 | `Sealean/C/Digit.lean` | source-body theorem for the digit scanner |
@@ -87,7 +97,7 @@ the C bytes are read again rather than taken from a cached build.
 | `Sealean/Json/Stage1.lean` | four stage-1 units as verified extern kernels, with Lean-LLVM pins |
 | `Sealean/Json/Abi.lean` | tape header, status, refusal and record decode with the 16 + 8*count extent |
 | `Sealean/Json/CReference.lean` | the entry observation and producer, the five-field reference premise, and the canonical reference that discharges it |
-| `Sealean/Json/CBoundary.lean` | `json_parse_c_total_correct`, the source-level entry theorem, and `jsonParse_entry_correct_cReference`, the unconditional call-boundary theorem |
+| `Sealean/Json/CBoundary.lean` | `json_parse_c_total_correct`, the reified-model-body theorem, and `jsonParse_entry_correct_cReference`, the unconditional call-boundary theorem |
 | `Sealean/Json/Walk.lean` | model-side tape walk: canonical tokenizer, C2 observation, ABI record agreement, emission `Func` |
 | `Sealean/Json/Correct.lean` | conditional producer agreement over a named reference premise |
 | `Sealean/Json/Main.lean` | conditional `SpecCorrect` theorems for the model producer |
@@ -130,7 +140,7 @@ and states the reference's `ok`, `invalid`, capacity and depth policy under the
 shipped `json_parse` name, discharging the five-field `CReferencePremise` at the
 constructed canonical `cReference`.
 
-`Sealean.Json.json_parse_c_total_correct` is the source-level entry theorem. It
+`Sealean.Json.json_parse_c_total_correct` is the reified-model-body theorem. It
 starts from the reified shipped `json_parse` body `sourceJsonParse` and the
 admission `sourceAdmittedCall` — the four-argument shape, `2 ≤ cap` with
 `cap < 2 ^ 64`, an 8-byte-aligned tape whose whole region
@@ -143,7 +153,17 @@ cap`, and the `cReference` policy on the `ok` and refusal branches.
 and, on `ok`, `json_machine`); `sourceReachableSteps` bundles all eight
 kernel-to-source links.
 
-The C text reaches that theorem through a checked front end:
+The final source-level theorem is
+`Sealean.C.Source.shipped_json_parse_c_correct : ShippedJsonParseCCorrect`
+(`Sealean/C/Source/Public.lean`), stated over the independent source semantics
+and the `Program` term that `Sealean/C/Source/Program.lean` emits from the same
+pinned bytes at elaboration. For every `sourceAdmittedCall` it gives a
+returning run, terminal uniqueness, fault freedom, the status word, the `8*cap`
+written-region frame with every input byte preserved, the committed record
+prefix, and the `cReference` policy. `docs/c-json-parser.md` states both
+theorems, their limits and their trust boundary.
+
+The reified-model-body theorem reaches the C text through a checked front end:
 `Sealean/C/SourceSemantics.lean` elaborates the exact `c/json_parser.c` and
 `c/json_parser.h` bytes at build time and the kernel checks that each emitted
 definition is definitionally equal to its proved model, at the LP64 target —
