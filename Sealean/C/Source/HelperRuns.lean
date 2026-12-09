@@ -8834,6 +8834,8 @@ theorem rfc_number_run_universal :
 
 end RfcNumberUniversal
 
+section ScanTokenUniversal
+
 open Sealean (Val Mem Block Offset Env Fault Chunk Alloc)
 open Sealean.Json
 open Sealean.Json.Walk
@@ -8955,30 +8957,10 @@ def scan_token_body : SStmt :=
   .seq (.decl "r" .u64 (.num 0 .int))
     (.seq scan_token_big (.ret (some scan_token_r)))
 
-def scan_token_else : SStmt → SStmt
-  | .ite _ _ e => e
-  | _ => .skip
-def scan_token_then : SStmt → SStmt
-  | .ite _ t _ => t
-  | _ => .skip
-def scan_token_cond : SStmt → SExpr
-  | .ite c _ _ => c
-  | _ => .num 0 .int
-def scan_token_fst : SStmt → SStmt
-  | .seq a _ => a
-  | _ => .skip
-def scan_token_snd : SStmt → SStmt
-  | .seq _ b => b
-  | _ => .skip
-
 theorem scan_token_body_eq : bodyOf shippedProgram "scan_token" = scan_token_body := by
   decide
 
 /-! ## Environment facts -/
-
-theorem scan_token_env_p (b o i n : Nat) : scan_token_env b o i n "p" = some (.ptr b o) := rfl
-theorem scan_token_env_i (b o i n : Nat) : scan_token_env b o i n "i" = some (.int (i : Int)) := rfl
-theorem scan_token_env_n (b o i n : Nat) : scan_token_env b o i n "n" = some (.int (n : Int)) := rfl
 
 theorem scan_token_env_upd_p (b o i n j : Nat) :
     (Env.update (scan_token_env b o i n) "r" (.int (j : Int))) "p" = some (.ptr b o) := rfl
@@ -10119,7 +10101,6 @@ theorem scan_token_arm_58 {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont}
 
 /-! ## The delegating `scan_token` arms -/
 
-
 /-- The three arguments of the delegating calls as `scan_token` evaluates them. -/
 theorem scan_token_evalArgs_scan_string (env : Env) (m : Mem) (b o i n : Nat)
     (hp : env "p" = some (.ptr b o)) (hiE : env "i" = some (.int (i : Int)))
@@ -10873,15 +10854,6 @@ theorem scan_token_orList_one {env : Env} {m : Mem} {start : SExpr}
       simp only [List.foldl_cons]
       exact scan_token_orList_one (start := SExpr.lor start (scan_token_rEq k))
         (scan_token_lor_one hs) ks
-
-theorem scan_token_nonScalar_any_true (c : UInt8) (h : isScalarByte c = false) :
-    scanTokenAux_nonScalar.any (fun k => decide (c.toNat = k)) = true := by
-  cases hb : scanTokenAux_nonScalar.any (fun k => decide (c.toNat = k)) with
-  | false =>
-      have hs := scanTokenAux_any_nonScalar_false hb
-      rw [hs] at h
-      exact Bool.noConfusion h
-  | true => rfl
 
 theorem scan_token_litHead_true_of (env : Env) (m : Mem) (c : UInt8)
     (hb : evalExpr env m scan_token_byte = .ok (.int (c.toNat : Int)))
@@ -11971,7 +11943,6 @@ theorem scan_token_arm_literal {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont
 
 /-! ## Prefix, packaging and the universal run -/
 
-
 theorem scan_token_prefix {b o i n : Nat} {bs : Bytes} {m : Mem} {k : SCont} :
     SRunN ⟨scan_token_env b o i n, m, shippedProgram, .u64, scan_token_body, k⟩ 3
       (.step ⟨scan_token_envU b o i n, m, shippedProgram, .u64, scan_token_i1,
@@ -12147,6 +12118,7 @@ theorem scan_token_run_universal :
   · obtain ⟨nr, env', hr, he⟩ := scan_token_arm_none hin hile hlen
     exact finish nr env' hr he
 
+end ScanTokenUniversal
 
 section JsonLexUniversal
 
