@@ -338,9 +338,9 @@ private theorem sResumeRet_ret_mem_private {env : Env} {m : Mem} {p : Program} {
   | frame env' dest rt' k ih =>
       intro v o h v' m' he
       cases h with
-      | frameSome _ hk => exact absurd he (no_ret_resume hk v' m')
+      | frameSome _ hk => exact absurd he (no_ret_resume k hk v' m')
       | frameCastFault _ => cases he
-      | frameNone hk => exact absurd he (no_ret_resume hk v' m')
+      | frameNone hk => exact absurd he (no_ret_resume k hk v' m')
 
 /-- A return resumption that continues reports the heap it started from. -/
 private theorem sResumeRet_step_mem_private {env : Env} {m : Mem} {p : Program}
@@ -364,8 +364,8 @@ private theorem sResumeRet_step_mem_private {env : Env} {m : Mem} {p : Program}
   | frame env' dest rt' k ih =>
       intro v o h s' he
       cases h with
-      | frameSome _ hk => exact sResume_step_mem_private hk he
+      | frameSome _ hk => exact sResume_step_mem_private k hk he
       | frameCastFault _ => cases he
-      | frameNone hk => exact sResume_step_mem_private hk he
+      | frameNone hk => exact sResume_step_mem_private k hk he
 
 end Sealean.C.Source
