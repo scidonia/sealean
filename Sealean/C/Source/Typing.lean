@@ -66,9 +66,16 @@ inductive UStmt where
   | skip
   | seq (a b : UStmt)
   | decl (x : VarName) (t : STy) (init : UExpr)
+  /-- A declaration with no initializer; the local binds an undefined value. -/
+  | declUninit (x : VarName) (t : STy)
   | assign (lv : ULValue) (rhs : UExpr)
+  /-- `lv op= rhs`. Only `+=` is admitted, and the lowering preserves the single
+  evaluation of the lvalue the source form has. -/
+  | assignOp (op : SArithOp) (lv : ULValue) (rhs : UExpr)
   | ite (c : UExpr) (t e : UStmt)
   | loop (c : UExpr) (body : UStmt)
+  /-- `do body while (c)`. -/
+  | doWhile (body : UStmt) (c : UExpr)
   | ret (e : Option UExpr)
   | call (f : String) (args : List UExpr) (dest : Option VarName)
 deriving Repr
@@ -770,12 +777,34 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
       if assignable e'.ty t then pure () else
         .error s!"initializer of {x} is not assignable to its declared type"
       pure (.decl x t e', (x, t) :: Γ)
+  | .declUninit x t =>
+      pure (.decl x t (.undef t), (x, t) :: Γ)
   | .assign lv rhs => do
       let lv' ← inferLValue Γ lv
       let rhs' ← inferExpr Γ rhs
       if assignable rhs'.ty lv'.ty then pure () else
         .error "assigned value is not assignable to the target"
       pure (.assign lv' rhs', Γ)
+  | .assignOp op lv rhs => do
+      let lv' ← inferLValue Γ lv
+      let rhs' ← inferExpr Γ rhs
+      match op with
+      | .add =>
+          if lv'.ty.isIntegral then
+            match STy.usualArith lv'.ty rhs'.ty with
+            | some t =>
+                if assignable t lv'.ty then
+                  pure (.assign lv' (.arith .add lv'.toExpr rhs' t), Γ)
+                else .error "compound assignment result is not assignable to the target"
+            | none => .error "compound assignment operands have no common integer type"
+          else
+            match lv', rhs' with
+            | .var p (.ptr τ), .num k .int =>
+                pure (.assign (.var p (.ptr τ))
+                  (.addrOfIndex (.var p (.ptr τ)) (.num k .int) (.ptr τ)), Γ)
+            | _, _ =>
+                .error "compound assignment on a pointer requires a variable and a literal index"
+      | _ => .error "only += is admitted as a compound assignment"
   | .ite c t e => do
       let c' ← inferExpr Γ c
       if !c'.ty.isScalar then .error "if condition is not a scalar"
@@ -790,6 +819,12 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
       let (body', Γb) ← inferStmt rt sigs Γ body
       if Γb = Γ then pure () else .error "a declaration in a nested statement is not admitted"
       pure (.loop c' body', Γ)
+  | .doWhile body c => do
+      let (body', Γb) ← inferStmt rt sigs Γ body
+      if Γb = Γ then pure () else .error "a declaration in a do/while body is not admitted"
+      let c' ← inferExpr Γ c
+      if !c'.ty.isScalar then .error "do/while condition is not a scalar"
+      pure (SStmt.doWhile body' c', Γ)
   | .ret none =>
       if rt = .void then .ok (.ret none, Γ)
       else .error "a value-returning function returns without a value"

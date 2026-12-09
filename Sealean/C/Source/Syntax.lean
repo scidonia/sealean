@@ -276,8 +276,9 @@ translation unit calls a function only for its value (`x = f(...);`), and that
 shape is this constructor with a destination. The destination carries the
 declared type of the local it binds, which the execution needs in order to
 apply the assignment conversion the typing judgment records. `loop` is a
-`while` statement; `ite` always has both branches, with `skip` for a missing
-`else`, which is exact because a declaration may not occur in a branch. -/
+`while` statement; `SStmt.doWhile` is the exact derived form of `do`/`while`.
+`ite` always has both branches, with `skip` for a missing `else`, which is
+exact because a declaration may not occur in a branch. -/
 inductive SStmt where
   | skip
   | seq (a b : SStmt)
@@ -322,6 +323,12 @@ def innerDeclNames : SStmt → List String
   | .ite _ t e => t.declNames ++ e.declNames
   | .loop _ body => body.declNames
   | _ => []
+
+/-- `do body while (c)` as its exact lowering: the body once, then the `while`
+form. The body therefore runs before the first test, and no effect is dropped;
+`SStmt` itself has no extra constructor because the core statement form does
+not. -/
+def doWhile (body : SStmt) (c : SExpr) : SStmt := .seq body (.loop c body)
 
 end SStmt
 

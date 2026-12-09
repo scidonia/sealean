@@ -243,6 +243,26 @@ This keeps a first-order model where a store through a pointer cannot silently
 overwrite a loop counter, and it makes the frame a heap frame. It is a real
 restriction on the admitted C, recorded in section 8.
 
+The source layer's `SStmt` is the typed statement form. The untyped statement
+surface (`UStmt`) adds three forms that lower to it, so neither the core
+statement form nor `SStmt` gains a constructor:
+
+- `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
+  and a read that needs a concrete value faults `undefinedValue` at that read.
+- `do body while (c)` lowers to `SStmt.doWhile body c = seq body (loop c body)`;
+  the body runs once before the first test and no effect is dropped. A
+  declaration inside the body is refused at annotation, as for `while`.
+- `lv += rhs` on an integral lvalue lowers to
+  `assign lv (arith add lv.toExpr rhs t)` at the usual arithmetic conversion `t`
+  of the lvalue's type and the right-hand side's type, so the result converts
+  back to the lvalue's type on assignment. On a pointer variable `p` with a
+  literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`). Every other
+  compound operator is refused.
+- `*p++` is not a typed expression: `UExpr.postIncDeref p` is refused by
+  `inferExpr`. The reader lowers `lv += *p++ + rest` to a load of `p[0]`, the
+  pointer store `p = &p[1]`, and the `+=` at `lv`, in that order, so the load's
+  address, the cursor increment and the updated accumulator are all preserved.
+
 A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
 (the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
 enclosing loop), `block k` (leave a nested scope), or `frame env' dest k` (a
@@ -473,6 +493,7 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
+| Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
 | Structs, arrays | fields and array types | `array` size; `struct` size/alignment; field lvalues carry a front-end offset, element addresses are scaled by the element size |
@@ -498,6 +519,11 @@ semantics it borrows is the same one a compiler would target.
   has the kernel check that each emitted definition equals its proved model.
   The front end is trusted — the kernel checks the term equality, not that
   elaboration preserves C meaning — and it covers that translation unit only.
+  Source-layer forms beyond the JSON unit's (`u32` and hexadecimal literals,
+  casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
+  declarations, `do`/`while`, `+=` and the reader's `*p++` lowering) extend the
+  checked subset; a translation unit that uses them is read by its own trusted
+  reader, and the kernel still checks only the emitted term.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
 - Nothing here claims that a C compiler compiles the modelled function to the
