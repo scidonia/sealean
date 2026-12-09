@@ -293,14 +293,17 @@ a `u64` local or arithmetic expression casts by identity, an `int` constant is
 converted to the return type at the `return` statement. -/
 theorem BodyRun_of_ret {p : Program} {f : SFunc} {args : List Val} {m : Mem}
     {k : SCont} {n : Nat} {e : SExpr} {env' : Env} {m' : Mem} {x : Nat}
+    {kw : SCont}
     (hrun : SRunN ⟨bindParams f.params args, m, p, f.ret, f.body, k⟩ n
-      (.step ⟨env', m', p, f.ret, .ret (some e), k⟩))
+      (.step ⟨env', m', p, f.ret, .ret (some e), kw⟩))
+    (hpass : RetPass kw k)
     (he : evalExpr env' m' e = .ok (.int (x : Int)))
     (hcast : castVal e.ty f.ret (.int (x : Int)) = .ok (.int (x : Int))) :
     BodyRun p f args m k (.int (x : Int)) m' :=
-  ⟨n, e, env', k, hrun, fun h => h, he, hcast⟩
+  ⟨n, e, env', kw, hrun, hpass, he, hcast⟩
 
-/-- The `u64`-returning specialization of `BodyRun_of_ret`. -/
+/-- The `u64`-returning specialization of `BodyRun_of_ret` whose run passes
+straight through to the caller's continuation. -/
 theorem BodyRun_of_ret_u64 {p : Program} {f : SFunc} {args : List Val} {m : Mem}
     {k : SCont} {n : Nat} {e : SExpr} {env' : Env} {m' : Mem} {x : Nat}
     (hret : f.ret = .u64) (hty : e.ty = .u64)
@@ -308,7 +311,8 @@ theorem BodyRun_of_ret_u64 {p : Program} {f : SFunc} {args : List Val} {m : Mem}
       (.step ⟨env', m', p, f.ret, .ret (some e), k⟩))
     (he : evalExpr env' m' e = .ok (.int (x : Int))) (hx : x < 2 ^ 64) :
     BodyRun p f args m k (.int (x : Int)) m' :=
-  BodyRun_of_ret hrun he (by rw [hret, hty]; exact cast_u64_u64_int x hx)
+  BodyRun_of_ret hrun (fun h => h) he
+    (by rw [hret, hty]; exact cast_u64_u64_int x hx)
 
 /-- Well-founded iteration of a source loop: from a body-entry state whose
 measure is the Nat index, one iteration either returns to the body entry with
