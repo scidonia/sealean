@@ -1157,15 +1157,6 @@ noncomputable def plugK (k : SCont) : SCont → SCont :=
 
 theorem plugK_stop (k : SCont) : plugK k .stop = k := rfl
 
-theorem plugK_seq (k : SCont) (b : SStmt) (c : SCont) :
-    plugK k (.seq b c) = .seq b (plugK k c) := rfl
-
-theorem plugK_loop (k : SCont) (e : SExpr) (bo : SStmt) (c : SCont) :
-    plugK k (.loop e bo c) = .loop e bo (plugK k c) := rfl
-
-theorem plugK_frame (k : SCont) (env : Env) (d : Option (VarName × STy)) (rt : STy)
-    (c : SCont) : plugK k (.frame env d rt c) = .frame env d rt (plugK k c) := rfl
-
 /-- A resumed statement never returns. -/
 theorem SResume_not_ret :
     ∀ (env : Env) (m : Mem) (p : Program) (rt : STy) (c : SCont) {v : Val} {m' : Mem},
@@ -1309,40 +1300,6 @@ theorem plugK_retpass : ∀ (kw : SCont), RetPass kw .stop →
       cases h with
       | frameSome hc hres => exact SResume_not_ret _ _ _ _ c hres
       | frameNone hres => exact SResume_not_ret _ _ _ _ c hres
-
-/-- A `u64` store followed by a load at the same address returns the stored value. -/
-theorem store_load_same_u64 {m : Mem} {blk : Alloc} {b : Block} {o : Offset} {w : Int}
-    (h0 : 0 ≤ w) (h1 : w < 2 ^ 64) (hblk : m.blocks b = some blk)
-    (hin : o + 8 ≤ blk.size) (hal : o % 8 = 0) :
-    (storedU64 m blk b o w).load .u64 b o = .ok (.int w) := by
-  have henc : (Chunk.encode .u64 (.int w)).length = 8 := by
-    simp [Chunk.encode, Chunk.encodeInt]
-  have hblk' : (storedU64 m blk b o w).blocks b =
-      some (blk.writeRange o (Chunk.encode .u64 (.int w))) := by
-    simp [storedU64]
-  have hdata : (List.range 8).map
-        (fun i => (blk.writeRange o (Chunk.encode .u64 (.int w))).data (o + i)) =
-      Chunk.encode .u64 (.int w) := by
-    apply List.ext_getElem
-    · simp [henc]
-    · intro i hi1 hi2
-      rw [List.getElem_map, List.getElem_range]
-      rw [Alloc.writeRange_at blk o (Chunk.encode .u64 (.int w)) (i := i) (by rw [henc]; omega)]
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi2]
-      rfl
-  have hcells : (Chunk.encode .u64 (.int w)).any (fun c => c == MemVal.undef) = false := by
-    simp [Chunk.encode, Chunk.encodeInt]
-  have hsz8 : Chunk.size .u64 = 8 := rfl
-  have hal8 : Chunk.align .u64 = 8 := rfl
-  have hnot1 : ¬ (o + Chunk.size .u64 > (blk.writeRange o (Chunk.encode .u64 (.int w))).size) := by
-    rw [Alloc.writeRange_size, hsz8]
-    exact Nat.not_lt.mpr hin
-  simp only [Mem.load, hblk']
-  rw [if_neg hnot1]
-  rw [if_neg (by rw [hal8]; exact fun h => h hal : ¬ (o % Chunk.align .u64 ≠ 0))]
-  rw [hsz8, hdata, hcells]
-  simp only [Bool.false_eq_true, if_false]
-  exact congrArg Except.ok (Sealean.Examples.decode_encode_u64 w h0 h1)
 
 theorem evalCond_s_eq_zero (env : Env) (m : Mem) (x : Int) (hx : env "s" = some (.int x))
     (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) :
@@ -2494,10 +2451,10 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
       simp [storedU64]
     have hload0 : m0.load .u64 tb to' = .ok (.int w0) := by
       rw [hm0]
-      exact store_load_same_u64 hw0 hw0' hblkEq hb1 htapeLex.1
+      exact storedU64_load hblkEq hb1 htapeLex.1 hw0 hw0'
     have hload1 : m1.load .u64 tb (to' + 8) = .ok (.int w1) := by
       rw [hm1]
-      exact store_load_same_u64 hw1 hw1' hblk0 hsize0 hal8
+      exact storedU64_load hblk0 hsize0 hal8 hw1 hw1'
     have hload0' : m1.load .u64 tb to' = .ok (.int w0) := by
       rw [load_u64_of_store_disjoint (o := to' + 8) (o' := to') (hstore := hst1)
         (hdisj := Or.inl (Nat.le_refl _))]
