@@ -720,8 +720,8 @@ The trusted items beyond the theorem are:
   none enters the statement.
 - Stock compilation of the C: no claim is made that a compiler compiles
   `c/json_parser.c` to the behaviour of the model, and no compiled binary is
-  produced or related to the theorem. That correspondence is unproved and is
-  not an axiom of the proof.
+  related to the theorem. That correspondence is unproved and is not an axiom
+  of the proof.
 - The caller preconditions `jsonFullPre` states
   (`Sealean/Examples/ParserFull.lean:8458`): the argument shape, `2 ≤ cap`,
   `cap < 2^64`, the tape's writability and record permissions, the input's
