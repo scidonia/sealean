@@ -30,6 +30,9 @@ words are read-only, and a store cannot make them writable, so S4b carries the
 | S4 | Compose the eight helper transitions into source executions with matching returns and caller resumption. |
 | S5 | Transport `json_parse_c_total_correct` to the concrete source entry as `shipped_json_parse_c_correct`. |
 | S7 | Publish the final theorem, axioms, source/header identity, limits, reference boundary and trusted assumptions. |
+| V1 | Re-elaborate the independent reader in the source gate so a cached `Program.olean` cannot stand in for the pinned bytes. |
+| V2 | Add a tracked native ABI harness for the ten smoke cases at the closure header, with a failing mutation control. |
+| V3 | Reconcile the record and the 9 December north-star review with the closure revision and the new verification coverage. |
 
 ```json
 {
@@ -61,7 +64,7 @@ words are read-only, and a store cannot make them writable, so S4b carries the
   "merge": "merge",
   "delivery": "branch",
   "ci": "advisory",
-  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tools/check_parser_source.sh --gate",
+  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tools/check_parser_source.sh --gate && bash tests/checks/abi.sh",
   "interfaces": [
     {
       "id": "SRCSEM",
@@ -266,6 +269,62 @@ words are read-only, and a store cannot make them writable, so S4b carries the
         "reproduction commands and final gate"
       ],
       "commit": "docs: report the source-semantics closure"
+    },
+    {
+      "id": "V1",
+      "title": "Gate the independent reader",
+      "outcome": "The source gate re-elaborates Sealean/C/Source/Program.lean on the pinned C and header bytes, so a cached elaboration cannot stand in for the emitted program; a C-body mutation with updated digest pins fails the gate through the reader's controls.",
+      "dependsOn": [],
+      "ownedPaths": [
+        "tools/check_parser_source.sh"
+      ],
+      "profile": "Assurance",
+      "workflow": "build-first",
+      "evidence": [
+        "gate and negative modes name and re-elaborate Sealean/C/Source/Program.lean",
+        "a mutated C body with updated digest pins is rejected from the reader, not a cache",
+        "green gate at the closure header"
+      ],
+      "commit": "tools: re-elaborate the independent reader in the source gate"
+    },
+    {
+      "id": "V2",
+      "title": "Tracked native ABI smoke harness",
+      "outcome": "A tracked harness compiles the pinned C with a stock C compiler and runs the success, malformed, invalid-UTF-8, empty, exact-capacity, insufficient-capacity and depth-limit cases, asserting the returned status, both header words, committed-prefix initialization, input preservation and out-of-tape sentinels.",
+      "dependsOn": [],
+      "ownedPaths": [
+        "tests/abi/",
+        "tests/checks/abi.sh"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "ten cases pass at the closure header under -O2 -Wall -Wextra -Werror",
+        "a deliberate ABI mutation fails the harness",
+        "the command is reproducible from the repository"
+      ],
+      "commit": "tests: run the shipped C ABI smoke harness"
+    },
+    {
+      "id": "V3",
+      "title": "Reconcile the closure record and north-star review",
+      "outcome": "The record states the gate's reader coverage and the tracked ABI harness, and the 9 December north-star review carries a dated status note naming the closure revision and the two verification facts it predated.",
+      "dependsOn": [
+        "V1",
+        "V2"
+      ],
+      "ownedPaths": [
+        "README.md",
+        "docs"
+      ],
+      "profile": "Focused",
+      "workflow": "build-first",
+      "evidence": [
+        "reproduction and gate coverage stated accurately",
+        "north-star review carries its dated status note",
+        "final gate including the ABI harness"
+      ],
+      "commit": "docs: record the gate coverage and native ABI harness"
     }
   ]
 }
