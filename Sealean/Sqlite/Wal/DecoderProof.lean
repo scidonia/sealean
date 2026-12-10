@@ -4730,4 +4730,576 @@ theorem walGet4byte_call_frame
     exact this
   exact ⟨m', n, hn, hnext, hcells', hblocks, ⟨_, hblk, walCopyBlock_size _ _ _ _⟩⟩
 
+/-! ## The stored-pair comparison runs -/
+
+/-- The stored pair's first word differs: the offset-16 helper call runs and
+the decoder returns zero; the offset-20 call is skipped. -/
+theorem walDec_mismatchRunA {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m m0 : Mem} {env : Env}
+    (hframeInb : m.inBounds P.frameBlock P.frameOff 24 = true)
+    (hframeCells : ∀ j, j < 24 →
+      m.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)))
+    (hfresh : m.blocks m.next = none)
+    (hlive : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk → b < m.next)
+    (hprevA : previous.a < 2 ^ 32) (hprevB : previous.b < 2 ^ 32)
+    (h4 : Fresh4 m0 m)
+    (haFrame : env "aFrame" = some (.ptr P.frameBlock P.frameOff))
+    (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
+    (hcandA : m.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)))
+    (hcandB : m.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)))
+    (hne : (candidate order previous f).a ≠
+      (decodeFrameHeader f.hdr).checksum.a) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩ n
+        (.ret (.int 0) m') ∧
+      m'.next = m.next + 1 ∧
+      (∃ blk : Alloc, m'.blocks m.next = some blk ∧ blk.size = 4) ∧
+      (∀ b' : Block, b' ≠ m.next → m'.blocks b' = m.blocks b') ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      WalDecCellsPres P m m' true ∧
+      (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+        ∃ blk', m'.blocks b = some blk') ∧
+      Fresh4 m0 m' := by
+  set rest : SStmt :=
+    .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
+      (.ret (some (.num 0 .int)))
+      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
+        (.ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
+          (.ret (some (.num 0 .int))) .skip)) with hrest
+  obtain ⟨m₁, n16, hrun16, hnext16, hcells16, hblocks16, hnew16⟩ :=
+    walGet4byte_call_frame P f m 16 "tmp2" rest (.seq walDecBodyPostMismatch .stop)
+      env .int hframeInb hframeCells hfresh (by decide) haFrame
+  have hpre : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩
+      (2 + n16)
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int, rest, .seq walDecBodyPostMismatch .stop⟩) :=
+    sRunN_append (SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _)))
+      hrun16
+  have htmp2 : (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+      "tmp2" = some (.int ((beWordAt f.hdr 16 : Nat) : Int)) := by
+    simp [Env.update]
+  have haCksum' :
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) "aCksum" =
+        some (.ptr P.walBlock (P.walOff + 96)) := by
+    simp [Env.update, haCksum]
+  obtain ⟨wblk, hwblk, -⟩ := wal_load_blocks hcandA
+  have hwalNe : P.walBlock ≠ m.next := Nat.ne_of_lt (hlive P.walBlock wblk hwblk)
+  have hcandA1 : m₁.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 96)
+      (hblocks16 P.walBlock hwalNe)]
+    exact hcandA
+  have hcandB1 : m₁.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 100)
+      (hblocks16 P.walBlock hwalNe)]
+    exact hcandB
+  have hltA : (candidate order previous f).a < 2 ^ 32 :=
+    extend_a_lt order hprevA _
+  have hcondA := walEval_mismatchCondA (m := m₁)
+    (env := Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+    (candA := (candidate order previous f).a) haCksum' hcandA1 htmp2 hltA
+  have hcondT : Sealean.C.Source.evalCond
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) m₁
+      (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) = .ok true := by
+    rw [hcondA]
+    simp [hne]
+  have hite : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+      m₁, walDecoderProg, .int, rest, .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int, .ret (some (.num 0 .int)),
+        .seq walDecBodyPostMismatch .stop⟩) :=
+    SRunN.step (SStep.iteTrue hcondT) (SRunN.zero _)
+  have hret : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+      m₁, walDecoderProg, .int, .ret (some (.num 0 .int)),
+      .seq walDecBodyPostMismatch .stop⟩ 1 (.ret (.int 0) m₁) :=
+    SRunN.ret (SStep.retSome (v := .int 0) (v' := .int 0) rfl
+      (castVal_int_self (signedValue_small (by decide) (by decide))
+        (by decide) (by decide))
+      (SResumeRet.seq (SResumeRet.stop (.int 0))))
+  have hcellsPres : WalDecCellsPres P m m₁ true :=
+    WalDecCellsPres.fresh hblocks16
+      (fun b blk hb => Nat.ne_of_lt (hlive b blk hb))
+  have hpres : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₁.blocks b = some blk' := by
+    intro b blk hb
+    have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb)
+    exact ⟨blk, by rw [hblocks16 b hbne]; exact hb⟩
+  obtain ⟨fblk, hfblk, hfsz⟩ := hnew16
+  have hfresh4 : Fresh4 m0 m₁ := Fresh4.alloc h4 hblocks16 hfblk hfsz
+  refine ⟨m₁, (2 + n16) + 2, ?_, hnext16, ⟨fblk, hfblk, hfsz⟩, hblocks16,
+    hcandA1, hcandB1, hcellsPres, hpres, hfresh4⟩
+  exact sRunN_append hpre (sRunN_append hite hret)
+
+/-- The stored pair's first word agrees and the second differs: both helper
+calls run and the decoder returns zero. -/
+theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m m0 : Mem} {env : Env}
+    (hframeInb : m.inBounds P.frameBlock P.frameOff 24 = true)
+    (hframeCells : ∀ j, j < 24 →
+      m.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)))
+    (hfresh : m.blocks m.next = none)
+    (hlive : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk → b < m.next)
+    (hprevA : previous.a < 2 ^ 32) (hprevB : previous.b < 2 ^ 32)
+    (h4 : Fresh4 m0 m)
+    (haFrame : env "aFrame" = some (.ptr P.frameBlock P.frameOff))
+    (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
+    (hcandA : m.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)))
+    (hcandB : m.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)))
+    (ha : (candidate order previous f).a =
+      (decodeFrameHeader f.hdr).checksum.a)
+    (hne : (candidate order previous f).b ≠
+      (decodeFrameHeader f.hdr).checksum.b) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩ n
+        (.ret (.int 0) m') ∧
+      m'.next = m.next + 2 ∧
+      (∃ blk : Alloc, m'.blocks m.next = some blk ∧ blk.size = 4) ∧
+      (∃ blk : Alloc, m'.blocks (m.next + 1) = some blk ∧ blk.size = 4) ∧
+      (∀ b' : Block, b' ≠ m.next → b' ≠ m.next + 1 →
+        m'.blocks b' = m.blocks b') ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      WalDecCellsPres P m m' true ∧
+      (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+        ∃ blk', m'.blocks b = some blk') ∧
+      Fresh4 m0 m' := by
+  set rest2 : SStmt :=
+    .ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
+      (.ret (some (.num 0 .int))) .skip with hrest2
+  set rest1 : SStmt :=
+    .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
+      (.ret (some (.num 0 .int)))
+      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
+        rest2) with hrest1
+  obtain ⟨m₁, n16, hrun16, hnext16, hcells16, hblocks16, hnew16⟩ :=
+    walGet4byte_call_frame P f m 16 "tmp2" rest1 (.seq walDecBodyPostMismatch .stop)
+      env .int hframeInb hframeCells hfresh (by decide) haFrame
+  have hpre : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩
+      (2 + n16)
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩) :=
+    sRunN_append (SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _)))
+      hrun16
+  have htmp2 : (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+      "tmp2" = some (.int ((beWordAt f.hdr 16 : Nat) : Int)) := by
+    simp [Env.update]
+  have haCksum' :
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) "aCksum" =
+        some (.ptr P.walBlock (P.walOff + 96)) := by
+    simp [Env.update, haCksum]
+  obtain ⟨wblk, hwblk, -⟩ := wal_load_blocks hcandA
+  have hwalNe : P.walBlock ≠ m.next := Nat.ne_of_lt (hlive P.walBlock wblk hwblk)
+  have hcandA1 : m₁.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 96)
+      (hblocks16 P.walBlock hwalNe)]
+    exact hcandA
+  have hcandB1 : m₁.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 100)
+      (hblocks16 P.walBlock hwalNe)]
+    exact hcandB
+  have hltA : (candidate order previous f).a < 2 ^ 32 :=
+    extend_a_lt order hprevA _
+  have hcondA := walEval_mismatchCondA (m := m₁)
+    (env := Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+    (candA := (candidate order previous f).a) haCksum' hcandA1 htmp2 hltA
+  have hcondAF : Sealean.C.Source.evalCond
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) m₁
+      (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) = .ok false := by
+    rw [hcondA]
+    simp [ha]
+  have hstepF : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+      m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
+          [walFrameByte 20] (some ("tmp", .u32))) rest2,
+        .seq walDecBodyPostMismatch .stop⟩) :=
+    SRunN.step (SStep.iteFalse hcondAF) (SRunN.zero _)
+  have hstepSeq : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+      m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
+        [walFrameByte 20] (some ("tmp", .u32))) rest2,
+      .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int,
+        .call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)),
+        .seq rest2 (.seq walDecBodyPostMismatch .stop)⟩) :=
+    SRunN.step SStep.seqStep (SRunN.zero _)
+  have hframeBne : P.frameBlock ≠ m.next := by
+    intro heq
+    obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+    rw [heq, hfresh] at hfrblk
+    cases hfrblk
+  have hframeInb1 : m₁.inBounds P.frameBlock P.frameOff 24 = true := by
+    unfold Mem.inBounds
+    rw [hblocks16 P.frameBlock hframeBne]
+    unfold Mem.inBounds at hframeInb
+    exact hframeInb
+  have hframeCells1 : ∀ j, j < 24 →
+      m₁.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocks16 P.frameBlock hframeBne)]
+    exact hframeCells j hj
+  have hnoneNext : m.blocks (m.next + 1) = none := by
+    cases hb : m.blocks (m.next + 1) with
+    | none => rfl
+    | some blk => exact absurd (hlive _ blk hb) (Nat.not_lt.mpr (Nat.le_succ _))
+  have hfresh1 : m₁.blocks m₁.next = none := by
+    rw [hnext16, hblocks16 (m.next + 1) (Nat.succ_ne_self _)]
+    exact hnoneNext
+  have haFrame1 :
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) "aFrame" =
+        some (.ptr P.frameBlock P.frameOff) := by
+    simp [Env.update, haFrame]
+  obtain ⟨m₂, n20, hrun20, hnext20, hcells20, hblocks20, hnew20⟩ :=
+    walGet4byte_call_frame P f m₁ 20 "tmp" rest2
+      (.seq walDecBodyPostMismatch .stop)
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+      .int hframeInb1 hframeCells1 hfresh1 (by decide) haFrame1
+  have htmp : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "tmp" =
+      some (.int ((beWordAt f.hdr 20 : Nat) : Int)) := by
+    simp [Env.update]
+  have haCksum'' : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "aCksum" =
+      some (.ptr P.walBlock (P.walOff + 96)) := by
+    simp [Env.update, haCksum]
+  have hwalNe20 : P.walBlock ≠ m₁.next := by
+    rw [hnext16]
+    exact Nat.ne_of_lt (Nat.lt_trans (hlive P.walBlock wblk hwblk) (Nat.lt_succ_self _))
+  have hb2 : m₂.blocks P.walBlock = m₁.blocks P.walBlock :=
+    hblocks20 P.walBlock hwalNe20
+  have hb1 : m₁.blocks P.walBlock = m.blocks P.walBlock :=
+    hblocks16 P.walBlock hwalNe
+  have hcandA2 : m₂.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 96) hb2,
+        wal_load_blocks_eq (c := .u32) (o := P.walOff + 96) hb1]
+    exact hcandA
+  have hcandB2 : m₂.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 100) hb2,
+        wal_load_blocks_eq (c := .u32) (o := P.walOff + 100) hb1]
+    exact hcandB
+  have hltB : (candidate order previous f).b < 2 ^ 32 :=
+    extend_b_lt order hprevB _
+  have hcondB := walEval_mismatchCondB (m := m₂)
+    (env := Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int)))
+    (candB := (candidate order previous f).b) haCksum'' hcandB2 htmp hltB
+  have hcondT : Sealean.C.Source.evalCond (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) m₂
+      (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) = .ok true := by
+    rw [hcondB]
+    simp [hne]
+  have hite : SRunN ⟨Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+      rest2, .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update (Env.update env "tmp2"
+        (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+        (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+        .ret (some (.num 0 .int)), .seq walDecBodyPostMismatch .stop⟩) :=
+    SRunN.step (SStep.iteTrue hcondT) (SRunN.zero _)
+  have hret : SRunN ⟨Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+      .ret (some (.num 0 .int)), .seq walDecBodyPostMismatch .stop⟩ 1
+      (.ret (.int 0) m₂) :=
+    SRunN.ret (SStep.retSome (v := .int 0) (v' := .int 0) rfl
+      (castVal_int_self (signedValue_small (by decide) (by decide))
+        (by decide) (by decide))
+      (SResumeRet.seq (SResumeRet.stop (.int 0))))
+  have hcells1 : WalDecCellsPres P m m₁ true :=
+    WalDecCellsPres.fresh hblocks16
+      (fun b blk hb => Nat.ne_of_lt (hlive b blk hb))
+  have hcells2 : WalDecCellsPres P m₁ m₂ true :=
+    WalDecCellsPres.fresh hblocks20
+      (fun b blk hb => by
+        intro heq
+        rw [heq, hfresh1] at hb
+        cases hb)
+  have hpres1 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₁.blocks b = some blk' := by
+    intro b blk hb
+    have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb)
+    exact ⟨blk, by rw [hblocks16 b hbne]; exact hb⟩
+  have hcells : WalDecCellsPres P m m₂ true :=
+    WalDecCellsPres.trans hpres1 hcells1 hcells2
+  have hpres : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₂.blocks b = some blk' := by
+    intro b blk hb
+    obtain ⟨blk1, hb1'⟩ := hpres1 b blk hb
+    have hbne20 : b ≠ m₁.next := by
+      rw [hnext16]
+      have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb)
+      exact fun hh => hbne (by omega)
+    exact ⟨blk1, by rw [hblocks20 b hbne20]; exact hb1'⟩
+  obtain ⟨fblk0, hfblk0, hfsz0⟩ := hnew16
+  obtain ⟨fblk1, hfblk1, hfsz1⟩ := hnew20
+  have hfresh4 : Fresh4 m0 m₂ :=
+    Fresh4.alloc (Fresh4.alloc h4 hblocks16 hfblk0 hfsz0)
+      (m := m₁) hblocks20 hfblk1 hfsz1
+  have hblocksB : ∀ b' : Block, b' ≠ m.next → b' ≠ m.next + 1 →
+      m₂.blocks b' = m.blocks b' := by
+    intro b' hb1' hb2'
+    rw [hblocks20 b' (by rw [hnext16]; exact hb2')]
+    exact hblocks16 b' hb1'
+  refine ⟨m₂, ((2 + n16) + 1) + (1 + n20) + 2, ?_, ?_, ⟨fblk0, ?_, hfsz0⟩,
+    ⟨fblk1, ?_, hfsz1⟩, hblocksB, hcandA2, hcandB2, hcells, hpres, hfresh4⟩
+  · exact sRunN_append hpre
+      (sRunN_append hstepF (sRunN_append hstepSeq (sRunN_append hrun20
+        (sRunN_append hite hret))))
+  · rw [hnext20, hnext16]
+  · rw [← hnext16]; exact hfblk0
+  · exact hfblk1
+
+/-- Both stored words agree: the decoder continues at the accept prefix after
+two helper calls. -/
+theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m m0 : Mem} {env : Env}
+    (hframeInb : m.inBounds P.frameBlock P.frameOff 24 = true)
+    (hframeCells : ∀ j, j < 24 →
+      m.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)))
+    (hfresh : m.blocks m.next = none)
+    (hlive : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk → b < m.next)
+    (hprevA : previous.a < 2 ^ 32) (hprevB : previous.b < 2 ^ 32)
+    (h4 : Fresh4 m0 m)
+    (haFrame : env "aFrame" = some (.ptr P.frameBlock P.frameOff))
+    (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
+    (hcandA : m.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)))
+    (hcandB : m.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)))
+    (ha : (candidate order previous f).a =
+      (decodeFrameHeader f.hdr).checksum.a)
+    (hb : (candidate order previous f).b =
+      (decodeFrameHeader f.hdr).checksum.b) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩ n
+        (.step ⟨Env.update (Env.update env "tmp2"
+          (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+          "tmp" (.int ((beWordAt f.hdr 20 : Nat) : Int)),
+          m', walDecoderProg, .int, walDecBodyPostMismatch, .stop⟩) ∧
+      m'.next = m.next + 2 ∧
+      (∃ blk : Alloc, m'.blocks m.next = some blk ∧ blk.size = 4) ∧
+      (∃ blk : Alloc, m'.blocks (m.next + 1) = some blk ∧ blk.size = 4) ∧
+      (∀ b' : Block, b' ≠ m.next → b' ≠ m.next + 1 →
+        m'.blocks b' = m.blocks b') ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      WalDecCellsPres P m m' true ∧
+      (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+        ∃ blk', m'.blocks b = some blk') ∧
+      Fresh4 m0 m' := by
+  set rest2 : SStmt :=
+    .ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
+      (.ret (some (.num 0 .int))) .skip with hrest2
+  set rest1 : SStmt :=
+    .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
+      (.ret (some (.num 0 .int)))
+      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
+        rest2) with hrest1
+  obtain ⟨m₁, n16, hrun16, hnext16, hcells16, hblocks16, hnew16⟩ :=
+    walGet4byte_call_frame P f m 16 "tmp2" rest1 (.seq walDecBodyPostMismatch .stop)
+      env .int hframeInb hframeCells hfresh (by decide) haFrame
+  have hpre : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩
+      (2 + n16)
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩) :=
+    sRunN_append (SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _)))
+      hrun16
+  have htmp2 : (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+      "tmp2" = some (.int ((beWordAt f.hdr 16 : Nat) : Int)) := by
+    simp [Env.update]
+  have haCksum' :
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) "aCksum" =
+        some (.ptr P.walBlock (P.walOff + 96)) := by
+    simp [Env.update, haCksum]
+  obtain ⟨wblk, hwblk, -⟩ := wal_load_blocks hcandA
+  have hwalNe : P.walBlock ≠ m.next := Nat.ne_of_lt (hlive P.walBlock wblk hwblk)
+  have hcandA1 : m₁.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 96)
+      (hblocks16 P.walBlock hwalNe)]
+    exact hcandA
+  have hcandB1 : m₁.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 100)
+      (hblocks16 P.walBlock hwalNe)]
+    exact hcandB
+  have hltA : (candidate order previous f).a < 2 ^ 32 :=
+    extend_a_lt order hprevA _
+  have hcondA := walEval_mismatchCondA (m := m₁)
+    (env := Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+    (candA := (candidate order previous f).a) haCksum' hcandA1 htmp2 hltA
+  have hcondAF : Sealean.C.Source.evalCond
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) m₁
+      (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) = .ok false := by
+    rw [hcondA]
+    simp [ha]
+  have hstepF : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+      m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
+          [walFrameByte 20] (some ("tmp", .u32))) rest2,
+        .seq walDecBodyPostMismatch .stop⟩) :=
+    SRunN.step (SStep.iteFalse hcondAF) (SRunN.zero _)
+  have hstepSeq : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+      m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
+        [walFrameByte 20] (some ("tmp", .u32))) rest2,
+      .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
+        m₁, walDecoderProg, .int,
+        .call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)),
+        .seq rest2 (.seq walDecBodyPostMismatch .stop)⟩) :=
+    SRunN.step SStep.seqStep (SRunN.zero _)
+  have hframeBne : P.frameBlock ≠ m.next := by
+    intro heq
+    obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+    rw [heq, hfresh] at hfrblk
+    cases hfrblk
+  have hframeInb1 : m₁.inBounds P.frameBlock P.frameOff 24 = true := by
+    unfold Mem.inBounds
+    rw [hblocks16 P.frameBlock hframeBne]
+    unfold Mem.inBounds at hframeInb
+    exact hframeInb
+  have hframeCells1 : ∀ j, j < 24 →
+      m₁.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocks16 P.frameBlock hframeBne)]
+    exact hframeCells j hj
+  have hnoneNext : m.blocks (m.next + 1) = none := by
+    cases hb' : m.blocks (m.next + 1) with
+    | none => rfl
+    | some blk => exact absurd (hlive _ blk hb') (Nat.not_lt.mpr (Nat.le_succ _))
+  have hfresh1 : m₁.blocks m₁.next = none := by
+    rw [hnext16, hblocks16 (m.next + 1) (Nat.succ_ne_self _)]
+    exact hnoneNext
+  have haFrame1 :
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int))) "aFrame" =
+        some (.ptr P.frameBlock P.frameOff) := by
+    simp [Env.update, haFrame]
+  obtain ⟨m₂, n20, hrun20, hnext20, hcells20, hblocks20, hnew20⟩ :=
+    walGet4byte_call_frame P f m₁ 20 "tmp" rest2
+      (.seq walDecBodyPostMismatch .stop)
+      (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+      .int hframeInb1 hframeCells1 hfresh1 (by decide) haFrame1
+  have htmp : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "tmp" =
+      some (.int ((beWordAt f.hdr 20 : Nat) : Int)) := by
+    simp [Env.update]
+  have haCksum'' : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "aCksum" =
+      some (.ptr P.walBlock (P.walOff + 96)) := by
+    simp [Env.update, haCksum]
+  have hwalNe20 : P.walBlock ≠ m₁.next := by
+    rw [hnext16]
+    exact Nat.ne_of_lt (Nat.lt_trans (hlive P.walBlock wblk hwblk) (Nat.lt_succ_self _))
+  have hb2 : m₂.blocks P.walBlock = m₁.blocks P.walBlock :=
+    hblocks20 P.walBlock hwalNe20
+  have hb1 : m₁.blocks P.walBlock = m.blocks P.walBlock :=
+    hblocks16 P.walBlock hwalNe
+  have hcandA2 : m₂.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 96) hb2,
+        wal_load_blocks_eq (c := .u32) (o := P.walOff + 96) hb1]
+    exact hcandA
+  have hcandB2 : m₂.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 100) hb2,
+        wal_load_blocks_eq (c := .u32) (o := P.walOff + 100) hb1]
+    exact hcandB
+  have hltB : (candidate order previous f).b < 2 ^ 32 :=
+    extend_b_lt order hprevB _
+  have hcondB := walEval_mismatchCondB (m := m₂)
+    (env := Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int)))
+    (candB := (candidate order previous f).b) haCksum'' hcandB2 htmp hltB
+  have hcondF : Sealean.C.Source.evalCond (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) m₂
+      (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) = .ok false := by
+    rw [hcondB]
+    simp [hb]
+  have hite : SRunN ⟨Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+      rest2, .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update (Env.update env "tmp2"
+        (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+        (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+        .skip, .seq walDecBodyPostMismatch .stop⟩) :=
+    SRunN.step (SStep.iteFalse hcondF) (SRunN.zero _)
+  have hskip : SRunN ⟨Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+      .skip, .seq walDecBodyPostMismatch .stop⟩ 1
+      (.step ⟨Env.update (Env.update env "tmp2"
+        (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+        (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
+        walDecBodyPostMismatch, .stop⟩) :=
+    SRunN.step (SStep.skipStep SResume.seq) (SRunN.zero _)
+  have hcells1 : WalDecCellsPres P m m₁ true :=
+    WalDecCellsPres.fresh hblocks16
+      (fun b blk hb' => Nat.ne_of_lt (hlive b blk hb'))
+  have hcells2 : WalDecCellsPres P m₁ m₂ true :=
+    WalDecCellsPres.fresh hblocks20
+      (fun b blk hb' => by
+        intro heq
+        rw [heq, hfresh1] at hb'
+        cases hb')
+  have hpres1 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₁.blocks b = some blk' := by
+    intro b blk hb'
+    have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb')
+    exact ⟨blk, by rw [hblocks16 b hbne]; exact hb'⟩
+  have hcells : WalDecCellsPres P m m₂ true :=
+    WalDecCellsPres.trans hpres1 hcells1 hcells2
+  have hpres : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₂.blocks b = some blk' := by
+    intro b blk hb'
+    obtain ⟨blk1, hb1'⟩ := hpres1 b blk hb'
+    have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb')
+    have hbne20 : b ≠ m₁.next := by
+      rw [hnext16]; omega
+    exact ⟨blk1, by rw [hblocks20 b hbne20]; exact hb1'⟩
+  obtain ⟨fblk0, hfblk0, hfsz0⟩ := hnew16
+  obtain ⟨fblk1, hfblk1, hfsz1⟩ := hnew20
+  have hfresh4 : Fresh4 m0 m₂ :=
+    Fresh4.alloc (Fresh4.alloc h4 hblocks16 hfblk0 hfsz0)
+      (m := m₁) hblocks20 hfblk1 hfsz1
+  have hblocksOk : ∀ b' : Block, b' ≠ m.next → b' ≠ m.next + 1 →
+      m₂.blocks b' = m.blocks b' := by
+    intro b' hb1' hb2'
+    rw [hblocks20 b' (by rw [hnext16]; exact hb2')]
+    exact hblocks16 b' hb1'
+  refine ⟨m₂, ((2 + n16) + 1) + (1 + n20) + 2, ?_, ?_, ⟨fblk0, ?_, hfsz0⟩,
+    ⟨fblk1, ?_, hfsz1⟩, hblocksOk, hcandA2, hcandB2, hcells, hpres, hfresh4⟩
+  · exact sRunN_append hpre
+      (sRunN_append hstepF (sRunN_append hstepSeq (sRunN_append hrun20
+        (sRunN_append hite hskip))))
+  · rw [hnext20, hnext16]
+  · rw [← hnext16]; exact hfblk0
+  · exact hfblk1
+
 end Sealean.Sqlite.Wal
