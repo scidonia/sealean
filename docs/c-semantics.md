@@ -334,8 +334,10 @@ overwrite a loop counter, and it makes the frame a heap frame. It is a real
 restriction on the admitted C, recorded in section 8.
 
 The source layer's `SStmt` is the typed statement form. The untyped statement
-surface (`UStmt`) adds three forms that lower to it, so neither the core
-statement form nor `SStmt` gains a constructor:
+surface (`UStmt`) adds three forms that lower to it, so the core statement form
+gains no constructor; `SStmt` itself gains only the two forms below, which a
+reader resolves from a declaration and a call it reads directly rather than
+lowering an untyped node:
 
 - `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
   and an operation that consumes the value faults `undefinedValue` when it
@@ -377,6 +379,41 @@ directly:
   and resumes. The step relation has one rule per outcome: success, an argument
   or transition fault, a destination conversion fault, and a name outside the
   table (which faults `unboundVariable`).
+
+The decoder reader's own lowerings are over the pinned text, not over an untyped
+node:
+
+- The pinned `sqlite3Get4byte` has four preprocessor branches. The reader
+  selects the profile's branch by its directive line,
+  `#elif SQLITE_BYTEORDER==1234 && GCC_VERSION>=4003000`, takes the statements
+  up to the next `#elif`/`#else`/`#endif`, and refuses a pin where the directive
+  or those statements are absent. The selected statements must be exactly
+  `u32 x;`, `memcpy(&x,p,4);`, `return __builtin_bswap32(x);`; the reader checks
+  the typed term they lower to, so a pin whose selected branch differs is
+  refused rather than silently emitting a different helper.
+- That helper is the address-taken cell of section 4. `u32 x;` becomes
+  `declCell x u32`, `memcpy(&x,p,4)` becomes `externCall "memcpy"` with the cell
+  pointer `x`, the source `p` and the byte count `4`, and
+  `return __builtin_bswap32(x)` becomes `ret (some (bswap32 x[0]))`: the value
+  use of the promoted local is the index-0 load, and `&x` is the cell pointer.
+  A local whose address is never taken stays a register, and the address of a
+  register local or of a parameter is refused.
+- A program call in a condition is hoisted to a statement call with a top-level
+  temporary. In the decoder's `||` guard, `sqlite3Get4byte(&aFrame[16])` and
+  `sqlite3Get4byte(&aFrame[20])` become two `call` statements on `u32`
+  temporaries, and `if (A || B) { return 0; }` becomes
+  `seq (call A) (ite testA (ret 0) (seq (call B) (ite testB (ret 0) skip)))`.
+  The second call therefore runs only on the first comparison's false branch:
+  the order and the short-circuit are the shape of the emitted statements, which
+  the kernel checks (`hasShortCircuitCall`), not a side condition on a reader
+  rule. A `memcmp(...) != 0` condition stays a pure `memcmp` node inside a
+  `cmp`, with no hoisting. A condition that contains a program call and has a
+  non-`skip` `else` branch is refused, because the nested `if` would give the
+  call a path that bypasses the else.
+- `*p` is the existing index-0 lvalue: `*piPage = pgno` is
+  `piPage[0] = pgno`, and `*pnTruncate = sqlite3Get4byte(&aFrame[4])` is a call
+  to a `u32` temporary followed by `pnTruncate[0] = tmp`. No dereference lvalue
+  is added, so the core statement relation is unchanged.
 
 A `void` function whose body falls off its end is a `return;` in C, but the
 statement relation's body boundary faults `fellOffEnd`; the relation is not
@@ -674,6 +711,25 @@ semantics it borrows is the same one a compiler would target.
   bytes are read when that module is elaborated — a plain `lake build` does not
   track the included file, so elaborating the module again is what re-checks
   the emitted term.
+  The decoder unit is the second such translation unit:
+  `Sealean/Sqlite/Wal/Decoder.lean` reads the same pinned file at elaboration
+  time, strips block comments, selects the `sqlite3Get4byte` branch as section
+  6 describes (refusing a pin without it), parses the selected statements and
+  the `walDecodeFrame` body into typed terms, and emits `walHelperProg`,
+  `walDecoderPairProg` and the full `walDecoderProg` — the checksum function,
+  the helper and the decoder. The kernel checks that term:
+  `walDecoder_typed_check` typechecks it, `walDecoder_census` names the pinned
+  field reads, the index-0 stores, the salt comparison, the short-circuit guard,
+  the helper calls at their frame offsets and the five-argument checksum calls,
+  and `walDecoder_mutation_sensitive` requires the one-line salt-offset mutation
+  (`&aFrame[8]` to `&aFrame[16]`) to change the emitted program, through a
+  complete structural equality and the census at both offsets.
+  `walGet4byte_run` is a concrete run of the emitted helper on a four-byte
+  block: `declCell` allocates the fresh cell, `memcpy` fills it, and
+  `__builtin_bswap32` of its index-0 load returns the big-endian word
+  `0x00010203`, leaving the caller's block unchanged. The decoder elaboration
+  re-runs on the pinned bytes for the same reason: a plain `lake build` does
+  not track the included file.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
 - The source layer's library and builtin contracts are its trust ledger: each
@@ -700,11 +756,15 @@ semantics it borrows is the same one a compiler would target.
     little-endian `u32` load. The reader promotes a local only when the body
     takes its address; the pinned helper's `x` in `memcpy(&x,p,4)` is the
     cell.
-  - The reader's branch selection: `sqlite3Get4byte` is emitted from the
-    `SQLITE_BYTEORDER==1234 && GCC_VERSION>=4003000` branch (the
+  - The reader's branch selection and lowerings: `sqlite3Get4byte` is emitted
+    from the `SQLITE_BYTEORDER==1234 && GCC_VERSION>=4003000` branch (the
     `memcpy`-then-`__builtin_bswap32` form), which is the selected pinned
     configuration; the reader is trusted machinery, and the kernel checks the
-    emitted term rather than that the branch was chosen correctly.
+    emitted term rather than that the branch was chosen correctly. The decoder
+    reader's condition-call hoisting order, its nested-`if` short-circuit, its
+    `*p` index-0 lowering and its address promotion are part of the same trust:
+    `walDecoder_census` checks the emitted statements' shape, not that the
+    reader read the C correctly.
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
@@ -754,10 +814,11 @@ semantics it borrows is the same one a compiler would target.
    elaborated: the five required definitions `json_parse`, `json_lex`,
    `json_machine`, `grammar_step` and `scan_number` have their kernel-checked
    term equalities, the remaining helper bodies have their own source-body
-   theorems, and section 9 states the boundary. The WAL checksum unit has a
-   module-specific reader that emits its body and a mutation control; a reader
-   for that unit that carries source spans and attaches adjacent contracts is
-   not yet built. The general front end and contract attachment remain open.
+   theorems, and section 9 states the boundary. The WAL checksum unit and the
+   decoder unit each have a module-specific reader that emits their bodies and
+   carries a mutation control; a reader for either unit that carries source
+   spans and attaches adjacent contracts is not yet built. The general front
+   end and contract attachment remain open.
 7. Extend the frame rule to access confinement. The preservation half is
    delivered (`store_frame`, section 7); what remains is a postcondition that
    states exactly which footprint was written and a trace or effect projection
