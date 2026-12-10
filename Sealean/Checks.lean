@@ -11,6 +11,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 
 import Sealean
 import Sealean.C.Source.Public
+import Sealean.Sqlite.Wal.Checksum
 
 namespace Sealean.Checks
 
@@ -480,4 +481,47 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.C.Source.shipped_json_parse_c_public_decode
 #print axioms Sealean.C.Source.shipped_json_parse_c_reference_agreement
 #print axioms Sealean.C.Source.shipped_json_parse_c_witness
+
+/-! ## SQLite WAL checksum support (P1) -/
+
+#print axioms Sealean.Sqlite.Wal.walChecksumBody_eq_prefix
+#print axioms Sealean.Sqlite.Wal.walChecksumMutantBody_ne_prefix
+#print axioms Sealean.Sqlite.Wal.walChecksumProg_lookup
+#print axioms Sealean.Sqlite.Wal.walChecksumEmittedFunc_shape
+#print axioms Sealean.Sqlite.Wal.walChecksumProgWithTail_eq
+#print axioms Sealean.Sqlite.Wal.SRunN_append
+#print axioms Sealean.Sqlite.Wal.retTail_retNone
+#print axioms Sealean.Sqlite.Wal.retTail_seq_retNone
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_null
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_swap
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_seed
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_alias
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_unrolled
+#print axioms Sealean.Sqlite.Wal.extend_pair_little
+#print axioms Sealean.Sqlite.Wal.extend_pair_big
+#print axioms Sealean.Sqlite.Wal.u32_decode_bytes
+#print axioms Sealean.Sqlite.Wal.load_u32_eq_leWord
+#print axioms Sealean.Sqlite.Wal.castVal_u32_self
+#print axioms Sealean.Sqlite.Wal.castVal_u32_mod
+#print axioms Sealean.Sqlite.Wal.val_arith_band_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_add_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_shl_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_shr_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_shl_u32'
+#print axioms Sealean.Sqlite.Wal.val_arith_shr_u32'
+#print axioms Sealean.Sqlite.Wal.int_of_nat_lt_pow
+#print axioms Sealean.Sqlite.Wal.natCast_ediv256
+#print axioms Sealean.Sqlite.Wal.natCast_ediv16777216
+#print axioms Sealean.Sqlite.Wal.walLandShiftMask
+#print axioms Sealean.Sqlite.Wal.walBswapNat_eq_bytes
+#print axioms Sealean.Sqlite.Wal.walExtract0
+#print axioms Sealean.Sqlite.Wal.walExtract1
+#print axioms Sealean.Sqlite.Wal.walExtract2
+#print axioms Sealean.Sqlite.Wal.walExtract3
+#print axioms Sealean.Sqlite.Wal.walBswapBytes_leWord
+#print axioms Sealean.Sqlite.Wal.walBswapNat_leWord
+#print axioms Sealean.Sqlite.Wal.walBswapInt
+#print axioms Sealean.Sqlite.Wal.byteswap32_eval
+#print axioms Sealean.Sqlite.Wal.evalCond_ptrCmp_lt
+#print axioms Sealean.Sqlite.Wal.extend_take_step
 end Sealean.Checks
