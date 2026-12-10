@@ -36,12 +36,12 @@ The route is also pinned by its behavior contract:
 nix shell nixpkgs#gcc -c bash -c 'bash tests/btree/native_witness_contract.sh --cc gcc'
 ```
 
-With the pinned SQLite 3.55.0 tree at `/tmp/sqlite-pin-c1/sqlite-pin-c1`:
+With `DIR` set to the pinned SQLite 3.55.0 tree:
 
 ```
 nix shell nixpkgs#gcc -c bash -c 'bash tools/btree_native.sh \
-  --source /tmp/sqlite-pin-c1/sqlite-pin-c1 --cc gcc --negative'
-bash tools/btree_source_pin.sh --check --source /tmp/sqlite-pin-c1/sqlite-pin-c1
+  --source "$DIR" --cc gcc --negative'
+bash tools/btree_source_pin.sh --check --source "$DIR"
 ```
 
 Compiler: `gcc (GCC) 15.3.0`. Sanitizer runtime: `libasan`/`libubsan`
