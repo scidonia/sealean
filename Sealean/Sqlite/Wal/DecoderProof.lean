@@ -4388,7 +4388,7 @@ theorem walStoredU32_pres {m : Mem} {blk : Alloc} {b : Block} {o : Offset} {w : 
     by_cases hbb : b' = b
     · subst hbb
       have hbk : blk' = blk := Option.some.inj (hb'.symm.trans hblk)
-      refine ⟨blk.writeRange o (Chunk.encode .u32 (.int w)), rfl, ?_⟩
+      refine ⟨blk.writeRange o (Chunk.encode .u32 (.int w)), by simp [walStoredU32], ?_⟩
       rw [Alloc.writeRange_size, hbk]
     · rw [hblocks]; simp only [if_neg hbb]
       exact ⟨blk', hb', rfl⟩
@@ -5055,7 +5055,7 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
     WalDecCellsPres.fresh hblocks20
       (fun b blk hb => by
         intro heq
-        rw [heq, hnextPi, hfresh1] at hb
+        rw [heq, hfresh1] at hb
         cases hb)
   have hpres1 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
       ∃ blk', m₁.blocks b = some blk' := by
@@ -5517,9 +5517,10 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
   have hePn : Sealean.C.Source.evalExpr (Env.update env "tmp3"
       (.int ((beWordAt f.hdr 4 : Nat) : Int))) m₂ (.var "tmp3" .u32) =
       .ok (.int (walDbSize f)) := by
+    have hu : (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int))) "tmp3" =
+        some (.int ((beWordAt f.hdr 4 : Nat) : Int)) := by simp [Env.update]
     have h := walEvalVar (env := Env.update env "tmp3"
-      (.int ((beWordAt f.hdr 4 : Nat) : Int))) (x := "tmp3") (t := .u32)
-      (by simp [Env.update])
+      (.int ((beWordAt f.hdr 4 : Nat) : Int))) (x := "tmp3") (t := .u32) hu
     simpa [walDbSize, decodeFrameHeader] using h
   have hpnTrunc' : (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)))
       "pnTruncate" = some (.ptr P.pnTruncBlock P.pnTruncOff) := by
@@ -5566,7 +5567,9 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
     show (walStoredU32 m₂ blkPn P.pnTruncBlock P.pnTruncOff (walDbSize f)).blocks
       m.next = some fblk
     rw [show (walStoredU32 m₂ blkPn P.pnTruncBlock P.pnTruncOff (walDbSize f)).blocks
-        m.next = m₂.blocks m.next from by simp [walStoredU32, hpnNe]]
+        m.next = m₂.blocks m.next from by
+          simp only [walStoredU32]
+          rw [if_neg (show ¬ (m.next = P.pnTruncBlock) from fun h => hpnNe h.symm)]]
     exact hfblk'
   have hpres1 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
       ∃ blk', (walPiStoreMem m P blkPi (walPageNo f)).blocks b = some blk' := by
@@ -5642,7 +5645,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
             from hblocks4 P.piPageBlock hpiNe1]
           exact h1
         obtain ⟨b2, hb2, hsz2⟩ := wal_inBounds hinb2
-        rw [hb] at hb2 hsz2
+        rw [hb] at hb2
         have : b2 = blkPn := Option.some.inj (hb2.symm.trans hblkPn2)
         rw [this] at hsz2; exact hsz2
       · exact Or.inl hb
@@ -5655,7 +5658,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
         rcases hdisjPiPn with h0 | h0 | h0 | h0 | h0
         · exact absurd h0 (by decide)
         · exact absurd h0 (by decide)
-        · exact absurd hb h0
+        · exact absurd hb.symm h0
         · exact Or.inl h0
         · exact Or.inr h0
       · exact Or.inl hb
@@ -5686,11 +5689,11 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
         rcases hdisjPiWal with h0 | h0 | h0 | h0 | h0
         · exact absurd h0 (by decide)
         · exact absurd h0 (by decide)
-        · exact absurd hb h0
-        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
+        · exact absurd hb.symm h0
+        · exact Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _))
         · have heq : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
-          exact Or.inr (Or.inl (heq ▸ Nat.le_trans
-            (Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff) h0))
+          exact Or.inl (heq ▸ Nat.le_trans
+            (Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff) h0)
       · exact Or.inl hb
   have hwal100_pi : (walPiStoreMem m P blkPi (walPageNo f)).load .u32
       P.walBlock (P.walOff + 100) = m.load .u32 P.walBlock (P.walOff + 100) := by
@@ -5709,7 +5712,6 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       · right
         have heq : P.walOff + 100 = P.walOff + 96 + 4 := by rw [Nat.add_assoc]
         rw [heq, Nat.add_mod, walRollingAlign hwalAl]
-        rfl
       · exact Or.inl hb
     · by_cases hb : P.walBlock = P.piPageBlock
       · right
@@ -5717,10 +5719,11 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
         rcases hdisjPiWal with h0 | h0 | h0 | h0 | h0
         · exact absurd h0 (by decide)
         · exact absurd h0 (by decide)
-        · exact absurd hb h0
-        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
-        · exact Or.inr (Or.inl (Nat.le_trans
-            (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0))
+        · exact absurd hb.symm h0
+        · exact Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _))
+        · have heq : P.walOff + 100 + 4 = P.walOff + 104 := by rw [Nat.add_assoc]
+          exact Or.inl (heq ▸ Nat.le_trans
+            (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0)
       · exact Or.inl hb
 
   have hwalNe1 : P.walBlock ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
@@ -5767,11 +5770,11 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
         rcases hdisjPnWal with h0 | h0 | h0 | h0 | h0
         · exact absurd h0 (by decide)
         · exact absurd h0 (by decide)
-        · exact absurd hb h0
-        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
+        · exact absurd hb.symm h0
+        · exact Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _))
         · have heq : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
-          exact Or.inr (Or.inl (heq ▸ Nat.le_trans
-            (Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff) h0))
+          exact Or.inl (heq ▸ Nat.le_trans
+            (Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff) h0)
       · exact Or.inl hb
   have hwal100_m3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).load .u32
       P.walBlock (P.walOff + 100) = m₂.load .u32 P.walBlock (P.walOff + 100) := by
@@ -5790,7 +5793,6 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       · right
         have heq : P.walOff + 100 = P.walOff + 96 + 4 := by rw [Nat.add_assoc]
         rw [heq, Nat.add_mod, walRollingAlign hwalAl]
-        rfl
       · exact Or.inl hb
     · by_cases hb : P.walBlock = P.pnTruncBlock
       · right
@@ -5798,10 +5800,11 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
         rcases hdisjPnWal with h0 | h0 | h0 | h0 | h0
         · exact absurd h0 (by decide)
         · exact absurd h0 (by decide)
-        · exact absurd hb h0
-        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
-        · exact Or.inr (Or.inl (Nat.le_trans
-            (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0))
+        · exact absurd hb.symm h0
+        · exact Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _))
+        · have heq : P.walOff + 100 + 4 = P.walOff + 104 := by rw [Nat.add_assoc]
+          exact Or.inl (heq ▸ Nat.le_trans
+            (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0)
       · exact Or.inl hb
   -- the frame and page cells
   have hframePi : ∀ j, j < 24 →
