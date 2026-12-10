@@ -854,8 +854,9 @@ semantics it borrows is the same one a compiler would target.
   geometry (`jpegPatched_guard_fires_returns_error`,
   `sof3_patched_returns_error`) and reaches the read on a passing one
   (`jpegPatched_guard_passes_reaches_read`, `pass_patched_reaches_read`), while
-  the 12.3.0 slice's SOF3 read writes 1200 bytes into the 600-byte row buffer
-  (`sof3_vulnerable_overrun`). The kernel checks the emitted terms and these
+  the 12.3.0 slice's SOF3 read reports a 1200-byte write that exceeds the
+  600-byte row buffer (`sof3_vulnerable_overrun`); the model does not execute
+  the call. The kernel checks the emitted terms and these
   theorems, not the reader: the projection is the trusted boundary stated
   above, and libjpeg's write extent is the named trust entry for
   `jpeg_read_scanlines`.

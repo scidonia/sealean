@@ -36,9 +36,9 @@ count at 164), block 2 the 88-byte codec state (an `int` 600 at 24 and 52, and
 pointer fragments to block 1 at 56, 64 and 72 so one heap serves both the
 13.0.0 and the 12.3.0 codec-state layouts).
 
-The statements are transcribed from the approved plan. The witness theorems
-are instances of the universal guard bridge and the step runs, and every
-statement below is proved.
+The statements below fix the slice's vocabulary; the witness theorems are
+instances of the universal guard bridge and the step runs, and every statement
+below is proved.
 -/
 
 import Lean
@@ -79,8 +79,6 @@ def jpegBytes13 : SExpr := .fieldLoad (.var "state" jpegCodecTy13) "bytes" 52 .i
 
 def jpegBuffer13 : SExpr :=
   .addrOfField (.var "state" jpegCodecTy13) "buffer" 64 (.ptr (.ptr .u8))
-
-def jpegXsize12 : SExpr := .fieldLoad (.var "state" jpegCodecTy12) "xsize" 24 .int
 
 def jpegBytes12 : SExpr := .fieldLoad (.var "state" jpegCodecTy12) "bytes" 52 .int
 
