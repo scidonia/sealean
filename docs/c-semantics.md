@@ -131,17 +131,30 @@ field table, so the type stays a plain algebraic type with decidable equality.
 The field table is the front-end layout registry
 `structInfo : String → Option (Nat × Nat × List (String × Nat × STy))` in
 `Sealean/C/Source/Typing.lean`, keyed by the struct's name and holding the
-*accessed-field projection* of the pinned size/offset table in
-`docs/planning/wal-source-pin.md` §2 — the fields the admitted bodies access,
-not the complete table. It records `Wal` (size 144, align 8; `hdr` at 72 as a
+*accessed-field projection* of the pinned size/offset tables
+(`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md`
+§2) — the fields the admitted bodies access, not the complete table. It
+records `Wal` (size 144, align 8; `hdr` at 72 as a
 `WalIndexHdr`, `szPage` at 56 as `u32`) and `WalIndexHdr` (size 48, align 4;
 `bigEndCksum` at 13 as `u8`, `aFrameCksum` at 24 and `aSalt` at 32 as
-`u32[2]`). `fieldOf?` is the lookup by struct and field name, and `layoutOK`
-decides the registry's consistency: each field's offset plus its size is within
-the struct's size, each offset meets the field's alignment, and the struct's
-size is a multiple of its alignment. Every field-access rule below compares its
-node's `(fname, off, t)` against that entry, so the offset is the recorded one
-and not a number the reader chose.
+`u32[2]`). Beside the WAL structs it records the Pillow JPEG decoder's
+accessed fields (`docs/planning/pillow-source-pin.md` §2, §11):
+`ImagingCodecStateInstance130` (size 88, align 8; `xsize` at 24 as `int`,
+`bytes` at 52 as `int`, `buffer` at 64 as `u8 *`, `context` at 72 as
+`void *`), `ImagingCodecStateInstance123` (size 80, align 8; the same four
+fields with `buffer` at 56 and `context` at 64), `JPEGSTATE` (size 1080,
+align 8; `cinfo` at 16 as a `jpeg_decompress_struct`) and
+`jpeg_decompress_struct` (size 632, align 8; `output_width` at 136 as `u32`,
+`output_components` at 148 as `int`). The two codec-state keys carry a release
+suffix because the registry is keyed by name and one C tag carries two pinned
+layouts: each suffix names the release whose layout probe recorded the entry,
+so the 13.0.0 and 12.3.0 forms are distinct keys rather than one entry
+standing for both. `fieldOf?` is the lookup by struct and field name, and
+`layoutOK` decides the registry's consistency: each field's offset plus its
+size is within the struct's size, each offset meets the field's alignment, and
+the struct's size is a multiple of its alignment. Every field-access rule below
+compares its node's `(fname, off, t)` against that entry, so the offset is the
+recorded one and not a number the reader chose.
 
 A decimal literal is typed by value as
 `int`, then `long` (`STy.numTy`); an unsuffixed hexadecimal literal follows C11
@@ -384,16 +397,21 @@ directly:
   reads and writes are the existing indexed lvalue at offset 0; `SStmt` needs
   no dereference lvalue and the core relation is unchanged.
 - `externCall name args dest` is a library call statement. Its typing uses the
-  front end's signature table `libSig`: at this slice `memcpy` is the only
-  entry, with two object-pointer parameters and a `u64` size parameter,
-  returning `void`. An object-pointer argument must have a pointer type and a
-  size argument an integral type (`LibAssignable`); a call to a name outside
-  the table is untyped. Execution evaluates the arguments left to right with
-  those conversions, runs the library transition (`externExec`: byte copy for
-  `memcpy`), binds the result into the destination when the call names one,
-  and resumes. The step relation has one rule per outcome: success, an argument
-  or transition fault, a destination conversion fault, and a name outside the
-  table (which faults `unboundVariable`).
+  front end's signature table `libSig`, which has three entries: `memcpy` (two
+  object-pointer parameters and a size parameter, returning `void`),
+  `jpeg_read_scanlines` (two object-pointer parameters and a size parameter,
+  returning `int`) and `jpeg_destroy_decompress` (one object-pointer
+  parameter, returning `void`). An object-pointer argument must have a pointer
+  type and a size argument an integral type (`LibAssignable`); a call to a
+  name outside the table is untyped. Execution evaluates the arguments left to
+  right with those conversions, runs the library transition (`externExec`:
+  byte copy for `memcpy`), binds the result into the destination when the call
+  names one, and resumes. A name in `libSig` with no `externExec` transition —
+  the two JPEG entries — is typed, but its execution faults `undefinedValue`;
+  the P2 slice reaches the read and does not execute it. The step relation has
+  one rule per outcome: success, an argument or transition fault, a destination
+  conversion fault, and a name outside the table (which faults
+  `unboundVariable`).
 
 The decoder reader's own lowerings are over the pinned text, not over an untyped
 node:
@@ -675,9 +693,9 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
-| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (only `memcpy` at this slice); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
-| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset table is the pinned pin, not model data |
+| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), holding the `Wal`/`WalIndexHdr` entries and the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries; every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
 | Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
@@ -794,6 +812,20 @@ semantics it borrows is the same one a compiler would target.
     time, in increasing offset order. C leaves overlapping ranges undefined,
     and the model's byte order is the analogue of the libc one-pass copy, so no
     contract may depend on the overlap behaviour.
+  - `jpeg_read_scanlines` (`externCall "jpeg_read_scanlines"`): libjpeg's
+    scanline read; a successful call returns `1` and writes
+    `output_width * output_components` bytes at `state->buffer`. This is the
+    named trust boundary of `docs/planning/pillow-source-pin.md` §9 item 2.
+    The model does not execute the call (`externExec` has no entry): the
+    emitted slice's run stops at the read statement, and no step of the call
+    succeeds — a step into it faults, `undefinedValue` once its arguments
+    evaluate (section 6). The write extent is P1's `ScanlineRead`.
+  - `jpeg_destroy_decompress` (`externCall "jpeg_destroy_decompress"`): libjpeg
+    releases the decompression context; the model does not execute it
+    (`externExec` has no entry). The P2 slice's executed error row is the
+    return, and the reader requires the pinned destroy call between the guard
+    and `state->state++;` without emitting it; it has its own typed statement,
+    `jpegDestroyStmt`.
   - `memcmp` (`SExpr.memcmp`): libc compares two byte ranges. The model reads
     all `n` bytes of each and yields `0` exactly when the ranges are equal and
     `1` otherwise; it does not model C's negative/positive sign convention,
@@ -817,6 +849,20 @@ semantics it borrows is the same one a compiler would target.
     `*p` index-0 lowering and its address promotion are part of the same trust:
     `walDecoder_census` checks the emitted statements' shape, not that the
     reader read the C correctly.
+- The Pillow JPEG decoder unit is the third such translation unit:
+  `Sealean/Pillow/Jpeg/GuardProof.lean` emits the 13.0.0 slice's geometry guard
+  and `jpeg_read_scanlines` call and the 12.3.0 slice's unguarded read over the
+  pinned spans, types both, and checks execution theorems over the emitted
+  terms. The emitted 13.0.0 slice returns the i32 word for `-1` on a firing
+  geometry (`jpegPatched_guard_fires_returns_error`,
+  `sof3_patched_returns_error`) and reaches the read on a passing one
+  (`jpegPatched_guard_passes_reaches_read`, `pass_patched_reaches_read`), while
+  the 12.3.0 slice's SOF3 read reports a 1200-byte write that exceeds the
+  600-byte row buffer (`sof3_vulnerable_overrun`); the model does not execute
+  the call. The kernel checks the emitted terms and these
+  theorems, not the reader: the projection is the trusted boundary stated
+  above, and libjpeg's write extent is the named trust entry for
+  `jpeg_read_scanlines`.
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
@@ -849,12 +895,15 @@ semantics it borrows is the same one a compiler would target.
    Allocation and release are extern kernels with freshness, extent and release
    contracts (section 4); allocation is total, with no out-of-memory outcome.
 4. The struct layout is delivered as the front end's accessed-field registry:
-   `structInfo` holds the pinned `Wal`/`WalIndexHdr` entries, every field rule
+   `structInfo` holds the pinned `Wal`/`WalIndexHdr` and Pillow JPEG
+   (`ImagingCodecStateInstance130`, `ImagingCodecStateInstance123`,
+   `JPEGSTATE`, `jpeg_decompress_struct`) entries, every field rule
    checks its node against the entry, and `layoutOK` checks the registry's
    consistency. What remains open is a complete layout function for arbitrary
    structs, deriving the full size/offset table from declarations instead of
-   holding the accessed projection; the complete pinned table stays in
-   `docs/planning/wal-source-pin.md` §2.
+   holding the accessed projection; the complete pinned tables stay in
+   `docs/planning/wal-source-pin.md` §2 and `docs/planning/pillow-source-pin.md`
+   §2.
 5. Addressable locals are closed: a local whose address is taken is promoted by
    the reader to a cell (`declCell`), and its reads, writes and address are the
    indexed lvalue at 0 and the cell pointer, so `&x` no longer restricts the

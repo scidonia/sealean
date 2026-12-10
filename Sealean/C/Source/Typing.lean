@@ -190,7 +190,8 @@ abbrev Field := String × Nat × STy
 
 /-- The accessed fields of `struct WalIndexHdr`, with the offsets of the pinned
 size/offset table. This is the accessed-field projection only: the complete
-table stays in `docs/planning/wal-source-pin.md` §2. -/
+tables stay in `docs/planning/wal-source-pin.md` §2 and
+`docs/planning/pillow-source-pin.md` §2. -/
 def walIndexHdrFields : List Field :=
   [("bigEndCksum", 13, .u8),
    ("aFrameCksum", 24, .array .u32 2),
@@ -201,13 +202,38 @@ def walFields : List Field :=
   [("hdr", 72, .struct "WalIndexHdr" 48 4),
    ("szPage", 56, .u32)]
 
+/-- The accessed fields of the 13.0.0 `struct ImagingCodecStateInstance`
+(`c/pillow/imaging_codec_state.h`; offsets from `c/pillow/layout_probe.c`). -/
+def jpegCodecFields130 : List Field :=
+  [("xsize", 24, .int), ("bytes", 52, .int),
+   ("buffer", 64, .ptr .u8), ("context", 72, .ptr .void)]
+
+/-- The accessed fields of the 12.3.0 `struct ImagingCodecStateInstance`
+(`c/pillow/imaging_codec_state_12.h`; offsets from `c/pillow/layout_probe_12.c`). -/
+def jpegCodecFields123 : List Field :=
+  [("xsize", 24, .int), ("bytes", 52, .int),
+   ("buffer", 56, .ptr .u8), ("context", 64, .ptr .void)]
+
+/-- The accessed field of `JPEGSTATE` (`c/pillow/jpeg_state.h`). -/
+def jpegStateFields : List Field :=
+  [("cinfo", 16, .struct "jpeg_decompress_struct" 632 8)]
+
+/-- The accessed fields of `struct jpeg_decompress_struct`. -/
+def jpegDecompressFields : List Field :=
+  [("output_width", 136, .u32), ("output_components", 148, .int)]
+
 /-- The front-end layout registry: a struct's name to its size, alignment and
-accessed fields. The complete size/offset table is the pinned one; this table
-carries the fields the admitted bodies access. A name outside the table has no
-known layout and no field rule applies. -/
+accessed fields. The complete size/offset tables are the pinned ones
+(`docs/planning/wal-source-pin.md` §2 and `docs/planning/pillow-source-pin.md`
+§2); this table carries the fields the admitted bodies access. A name outside
+the table has no known layout and no field rule applies. -/
 def structInfo : String → Option (Nat × Nat × List Field)
   | "Wal" => some (144, 8, walFields)
   | "WalIndexHdr" => some (48, 4, walIndexHdrFields)
+  | "ImagingCodecStateInstance130" => some (88, 8, jpegCodecFields130)
+  | "ImagingCodecStateInstance123" => some (80, 8, jpegCodecFields123)
+  | "JPEGSTATE" => some (1080, 8, jpegStateFields)
+  | "jpeg_decompress_struct" => some (632, 8, jpegDecompressFields)
   | _ => none
 
 /-- The registry entry for a field of a struct: its byte offset and type. -/
@@ -234,10 +260,12 @@ inductive LibParam where
 deriving Repr, DecidableEq
 
 /-- The library functions the source layer binds, as their parameter kinds and
-result type. `memcpy` is the only entry at this slice; a name outside the table
-is untyped. -/
+result type: `memcpy`, `jpeg_read_scanlines` and `jpeg_destroy_decompress`; a
+name outside the table is untyped. -/
 def libSig : String → Option (List LibParam × STy)
   | "memcpy" => some ([.objPtr, .objPtr, .size], .void)
+  | "jpeg_read_scanlines" => some ([.objPtr, .objPtr, .size], .int)
+  | "jpeg_destroy_decompress" => some ([.objPtr], .void)
   | _ => none
 
 /-- A library argument is assignable to a parameter kind: an object pointer
