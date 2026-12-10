@@ -4367,6 +4367,32 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers}
         Int.ofNat_inj] using hX
     simp [hX, hY]
 
+/-- A `u32` store preserves the live-block set and the extents of the blocks
+it leaves in place. -/
+theorem walStoredU32_pres {m : Mem} {blk : Alloc} {b : Block} {o : Offset} {w : Int}
+    (hblk : m.blocks b = some blk) :
+    (∀ b', (walStoredU32 m blk b o w).blocks b' = none ↔ m.blocks b' = none) ∧
+    (∀ (b' : Block) (blk' : Alloc), m.blocks b' = some blk' →
+      ∃ blk'', (walStoredU32 m blk b o w).blocks b' = some blk'' ∧
+        blk''.size = blk'.size) := by
+  have hblocks : ∀ x, (walStoredU32 m blk b o w).blocks x =
+      if x = b then some (blk.writeRange o (Chunk.encode .u32 (.int w))) else m.blocks x :=
+    fun x => rfl
+  constructor
+  · intro b'
+    rw [hblocks]
+    by_cases hb : b' = b
+    · subst hb; simp [hblk]
+    · simp [hb]
+  · intro b' blk' hb'
+    by_cases hbb : b' = b
+    · subst hbb
+      rw [hblocks]; simp only [if_pos rfl]
+      exact ⟨blk.writeRange o (Chunk.encode .u32 (.int w)), rfl,
+        by rw [Alloc.writeRange_size]⟩
+    · rw [hblocks]; simp only [if_neg hbb]
+      exact ⟨blk', hb', rfl⟩
+
 /-- A `u32` load inside a block reads the same after a `u32` store at a
 disjoint range of the same block, and is untouched at another block. -/
 theorem walStoredU32_load_other {m : Mem} {blk : Alloc} {b : Block}
@@ -5293,5 +5319,566 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
   · rw [hblocks20 m.next (by rw [hnext16]; exact (Nat.succ_ne_self _).symm)]
     exact hfblk0
   · rw [← hnext16]; exact hfblk1
+
+/-! ## The accept stage -/
+
+/-- The page number as the word the decoder stores. -/
+abbrev walPageNo (f : Frame) : Int := ((decodeFrameHeader f.hdr).pageNo : Int)
+
+/-- The database size as the word the decoder stores. -/
+abbrev walDbSize (f : Frame) : Int := ((decodeFrameHeader f.hdr).dbSize : Int)
+
+/-- The heap after the `*piPage` store. -/
+abbrev walPiStoreMem (m : Mem) (P : WalDecoderPointers) (blk : Alloc) (w : Int) : Mem :=
+  walStoredU32 m blk P.piPageBlock P.piPageOff w
+
+/-- The heap after the `*pnTruncate` store. -/
+abbrev walPnStoreMem (m : Mem) (P : WalDecoderPointers) (blk : Alloc) (w : Int) : Mem :=
+  walStoredU32 m blk P.pnTruncBlock P.pnTruncOff w
+
+/-- The accept prefix: `*piPage = pgno`, `*pnTruncate = get4byte(&aFrame[4])`,
+`return 1`. -/
+theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
+    {env : Env}
+    (hframeInb : m.inBounds P.frameBlock P.frameOff 24 = true)
+    (hframeCells : ∀ j, j < 24 →
+      m.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)))
+    (hdataInb : m.inBounds P.dataBlock P.dataOff f.page.length = true)
+    (hfresh : m.blocks m.next = none)
+    (hlive : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk → b < m.next)
+    (h4 : Fresh4 m0 m)
+    (hwalInb : m.inBounds P.walBlock P.walOff 144 = true)
+    (hwalAl : P.walOff % 4 = 0)
+    (hpiInb : m.inBounds P.piPageBlock P.piPageOff 4 = true)
+    (hpiWr : m.writable P.piPageBlock P.piPageOff 4 = true)
+    (hpiAl : P.piPageOff % 4 = 0)
+    (hpnInb : m.inBounds P.pnTruncBlock P.pnTruncOff 4 = true)
+    (hpnWr : m.writable P.pnTruncBlock P.pnTruncOff 4 = true)
+    (hpnAl : P.pnTruncOff % 4 = 0)
+    (hdisjPiPn : DisjointRanges P.piPageBlock P.piPageOff 4 P.pnTruncBlock P.pnTruncOff 4)
+    (hdisjPiFrame : DisjointRanges P.piPageBlock P.piPageOff 4 P.frameBlock P.frameOff 24)
+    (hdisjPnFrame : DisjointRanges P.pnTruncBlock P.pnTruncOff 4 P.frameBlock P.frameOff 24)
+    (hdisjPiData : DisjointRanges P.piPageBlock P.piPageOff 4 P.dataBlock P.dataOff f.page.length)
+    (hdisjPnData : DisjointRanges P.pnTruncBlock P.pnTruncOff 4 P.dataBlock P.dataOff f.page.length)
+    (hdisjPiWal : DisjointRanges P.piPageBlock P.piPageOff 4 P.walBlock P.walOff 144)
+    (hdisjPnWal : DisjointRanges P.pnTruncBlock P.pnTruncOff 4 P.walBlock P.walOff 144)
+    (haFrame : env "aFrame" = some (.ptr P.frameBlock P.frameOff))
+    (hpiPage : env "piPage" = some (.ptr P.piPageBlock P.piPageOff))
+    (hpnTrunc : env "pnTruncate" = some (.ptr P.pnTruncBlock P.pnTruncOff))
+    (hpgno : env "pgno" = some (.int ((decodeFrameHeader f.hdr).pageNo : Int))) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostMismatch, .stop⟩ n
+        (.ret (.int 1) m') ∧
+      m'.next = m.next + 1 ∧
+      (∃ blk : Alloc, m'.blocks m.next = some blk ∧ blk.size = 4) ∧
+      (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+        ∃ blk', m'.blocks b = some blk') ∧
+      WalDecCellsPres P m m' true ∧
+      Fresh4 m0 m' ∧
+      m'.load .u32 P.piPageBlock P.piPageOff = .ok (.int (walPageNo f)) ∧
+      m'.load .u32 P.pnTruncBlock P.pnTruncOff = .ok (.int (walDbSize f)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        m.load .u32 P.walBlock (P.walOff + 96) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        m.load .u32 P.walBlock (P.walOff + 100) ∧
+      (∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j)) := by
+  have hpgNoLt : (decodeFrameHeader f.hdr).pageNo < 2 ^ 32 := by
+    show beWordAt f.hdr 0 < 2 ^ 32
+    unfold beWordAt; simpa using beWord_lt (f.hdr.drop 0)
+  have hdbLt : (decodeFrameHeader f.hdr).dbSize < 2 ^ 32 := by
+    show beWordAt f.hdr 4 < 2 ^ 32
+    unfold beWordAt; simpa using beWord_lt (f.hdr.drop 4)
+  have hpgNoCast : 0 ≤ walPageNo f := Int.natCast_nonneg _
+  have hpgNoCanon : walPageNo f < 2 ^ 32 := by
+    have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
+    rw [hpow]; exact Int.ofNat_lt.mpr hpgNoLt
+  have hdbCast : 0 ≤ walDbSize f := Int.natCast_nonneg _
+  have hdbCanon : walDbSize f < 2 ^ 32 := by
+    have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
+    rw [hpow]; exact Int.ofNat_lt.mpr hdbLt
+  obtain ⟨blkPi, hblkPi, hszPi⟩ := wal_inBounds hpiInb
+  obtain ⟨blkPi', hblkPi', hcanPi⟩ := wal_writable hpiWr
+  have hPiEq : blkPi' = blkPi := Option.some.inj (hblkPi'.symm.trans hblkPi)
+  rw [hPiEq] at hcanPi
+  have hcastPi : castVal .u32 .u32 (.int (walPageNo f)) = .ok (.int (walPageNo f)) :=
+    castVal_u32_self hpgNoCast hpgNoCanon
+  have haddrPi : Sealean.C.Source.evalAddr env m
+      (.index (.var "piPage" (.ptr .u32)) (.num 0 .int) .u32) =
+      .ok (P.piPageBlock, P.piPageOff) :=
+    walEvalAddr_index_zero hpiPage hblkPi hszPi
+  have hePi : Sealean.C.Source.evalExpr env m (.var "pgno" .u32) =
+      .ok (.int (walPageNo f)) := walEvalVar hpgno
+  have hstorePi : Sealean.C.Source.storeLValue env m
+      (.index (.var "piPage" (.ptr .u32)) (.num 0 .int) .u32)
+      (.var "pgno" .u32).ty (.int (walPageNo f)) =
+      .ok (walPiStoreMem m P blkPi (walPageNo f)) := by
+    simp only [Sealean.C.Source.storeLValue, hcastPi, haddrPi, SLValue.ty, SExpr.ty,
+      STy.target, Chunk.ofTy?]
+    exact wal_store_u32 hblkPi hszPi hpiAl hcanPi
+  have hstepPi : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostMismatch, .stop⟩ 2
+      (.step ⟨env, walPiStoreMem m P blkPi (walPageNo f), walDecoderProg, .int,
+        walDecBodyPostPiStore, .stop⟩) :=
+    SRunN.step SStep.seqStep
+      (SRunN.step (SStep.assignHeap hePi hstorePi SResume.seq) (SRunN.zero _))
+  have hframeBne : P.frameBlock ≠ m.next := by
+    intro heq
+    obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+    rw [heq, hfresh] at hfrblk
+    cases hfrblk
+  have hinbStore : ∀ (b : Block) (o n : Nat), m.inBounds b o n = true →
+      (walPiStoreMem m P blkPi (walPageNo f)).inBounds b o n = true := by
+    intro b o n hb
+    by_cases hbb : b = P.piPageBlock
+    · subst hbb
+      unfold Mem.inBounds at hb ⊢
+      rw [hblkPi] at hb
+      simp only [walPiStoreMem, walStoredU32, if_pos rfl, Alloc.writeRange_size]
+      exact hb
+    · unfold Mem.inBounds at hb ⊢
+      simp only [walPiStoreMem, walStoredU32, if_neg hbb]
+      exact hb
+  have hwrStore : ∀ (b : Block) (o n : Nat), m.writable b o n = true →
+      (walPiStoreMem m P blkPi (walPageNo f)).writable b o n = true := by
+    intro b o n hb
+    by_cases hbb : b = P.piPageBlock
+    · subst hbb
+      unfold Mem.writable at hb ⊢
+      rw [hblkPi] at hb
+      simp only [walPiStoreMem, walStoredU32, if_pos rfl]
+      simpa [Alloc.writeRange, Alloc.canWrite] using hb
+    · unfold Mem.writable at hb ⊢
+      simp only [walPiStoreMem, walStoredU32, if_neg hbb]
+      exact hb
+  have hframeInb1 : (walPiStoreMem m P blkPi (walPageNo f)).inBounds
+      P.frameBlock P.frameOff 24 = true :=
+    hinbStore P.frameBlock P.frameOff 24 hframeInb
+  have hframeCells1 : ∀ j, j < 24 →
+      (walPiStoreMem m P blkPi (walPageNo f)).cell? P.frameBlock
+          (P.frameOff + j) = some (.byte (f.hdr.getD j 0)) := by
+    intro j hj
+    rw [walStoredU32_cell_other hblkPi ?_]
+    · exact hframeCells j hj
+    · rcases DisjointRanges.not_mem_right hdisjPiFrame
+        ⟨Nat.le_add_right P.frameOff j, Nat.add_lt_add_left hj P.frameOff⟩ with h | h | h
+      · exact Or.inl h.symm
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr h)
+  have hfresh1 : (walPiStoreMem m P blkPi (walPageNo f)).blocks m.next = none := by
+    by_cases hb : m.next = P.piPageBlock
+    · rw [hb, hblkPi] at hfresh
+      cases hfresh
+    · simp [walPiStoreMem, walStoredU32, hb, hfresh]
+  have hnextPi : (walPiStoreMem m P blkPi (walPageNo f)).next = m.next := rfl
+  have hstepTr : SRunN ⟨env, walPiStoreMem m P blkPi (walPageNo f),
+      walDecoderProg, .int, walDecBodyPostPiStore, .stop⟩ 2
+      (.step ⟨env, walPiStoreMem m P blkPi (walPageNo f), walDecoderProg, .int,
+        .call "sqlite3Get4byte" [walFrameByte 4] (some ("tmp3", .u32)),
+        .seq (.assign (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
+          (.var "tmp3" .u32)) (.seq walDecReturn1 .stop)⟩) :=
+    SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _))
+  obtain ⟨m₂, n4, hrun4, hnext4, hcells4, hblocks4, hnew4⟩ :=
+    walGet4byte_call_frame P f (walPiStoreMem m P blkPi (walPageNo f)) 4 "tmp3"
+      (.assign (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
+        (.var "tmp3" .u32))
+      (.seq walDecReturn1 .stop) env .int hframeInb1 hframeCells1 hfresh1
+      (by decide) haFrame
+  have hpnNe : P.pnTruncBlock ≠ m.next := by
+    intro heq
+    obtain ⟨pblk, hpblk, -⟩ := wal_inBounds hpnInb
+    rw [heq, hfresh] at hpblk
+    cases hpblk
+  have hpiNe1 : P.piPageBlock ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
+    rw [hnextPi]
+    exact Nat.ne_of_lt (hlive P.piPageBlock blkPi hblkPi)
+  have hpnNe1 : P.pnTruncBlock ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
+    rw [hnextPi]; exact hpnNe
+  have hpnInb1 : (walPiStoreMem m P blkPi (walPageNo f)).inBounds
+      P.pnTruncBlock P.pnTruncOff 4 = true :=
+    hinbStore P.pnTruncBlock P.pnTruncOff 4 hpnInb
+  have hpnWr1 : (walPiStoreMem m P blkPi (walPageNo f)).writable
+      P.pnTruncBlock P.pnTruncOff 4 = true :=
+    hwrStore P.pnTruncBlock P.pnTruncOff 4 hpnWr
+  obtain ⟨blkPn, hblkPn1, hszPn⟩ := wal_inBounds hpnInb1
+  have hblkPn2 : m₂.blocks P.pnTruncBlock = some blkPn := by
+    rw [hblocks4 P.pnTruncBlock hpnNe1]; exact hblkPn1
+  have hwrPn2 : m₂.writable P.pnTruncBlock P.pnTruncOff 4 = true := by
+    unfold Mem.writable
+    rw [show m₂.blocks P.pnTruncBlock =
+      (walPiStoreMem m P blkPi (walPageNo f)).blocks P.pnTruncBlock
+      from hblocks4 P.pnTruncBlock hpnNe1]
+    unfold Mem.writable at hpnWr1
+    exact hpnWr1
+  obtain ⟨blkPn2, hblkPn2, hcanPn2⟩ := wal_writable hwrPn2
+  have hblkPnEq : blkPn2 = blkPn := Option.some.inj (hblkPn2.symm.trans hblkPn2)
+  rw [hblkPnEq] at hcanPn2
+  have hePn : Sealean.C.Source.evalExpr (Env.update env "tmp3"
+      (.int ((beWordAt f.hdr 4 : Nat) : Int))) m₂ (.var "tmp3" .u32) =
+      .ok (.int (walDbSize f)) := by
+    have h := walEvalVar (env := Env.update env "tmp3"
+      (.int ((beWordAt f.hdr 4 : Nat) : Int))) (x := "tmp3") (t := .u32)
+      (by simp [Env.update])
+    simpa [walDbSize, decodeFrameHeader] using h
+  have hpnTrunc' : (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)))
+      "pnTruncate" = some (.ptr P.pnTruncBlock P.pnTruncOff) := by
+    simp [Env.update, hpnTrunc]
+  have hcastPn : castVal .u32 .u32 (.int (walDbSize f)) = .ok (.int (walDbSize f)) :=
+    castVal_u32_self hdbCast hdbCanon
+  have haddrPn : Sealean.C.Source.evalAddr
+      (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int))) m₂
+      (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32) =
+      .ok (P.pnTruncBlock, P.pnTruncOff) :=
+    walEvalAddr_index_zero hpnTrunc' hblkPn2 hszPn
+  have hstorePn : Sealean.C.Source.storeLValue
+      (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int))) m₂
+      (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
+      (.var "tmp3" .u32).ty (.int (walDbSize f)) =
+      .ok (walPnStoreMem m₂ P blkPn (walDbSize f)) := by
+    simp only [Sealean.C.Source.storeLValue, hcastPn, haddrPn, SLValue.ty, SExpr.ty,
+      STy.target, Chunk.ofTy?]
+    exact wal_store_u32 hblkPn2 hszPn hpnAl hcanPn2
+  have hstepPn : SRunN ⟨Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)),
+      m₂, walDecoderProg, .int,
+      .assign (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
+        (.var "tmp3" .u32), .seq walDecReturn1 .stop⟩ 1
+      (.step ⟨Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)),
+        walPnStoreMem m₂ P blkPn (walDbSize f), walDecoderProg, .int,
+        walDecReturn1, .stop⟩) :=
+    SRunN.step (SStep.assignHeap hePn hstorePn SResume.seq) (SRunN.zero _)
+  have hret : SRunN ⟨Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)),
+      walPnStoreMem m₂ P blkPn (walDbSize f), walDecoderProg, .int,
+      walDecReturn1, .stop⟩ 1
+      (.ret (.int 1) (walPnStoreMem m₂ P blkPn (walDbSize f))) :=
+    SRunN.ret (SStep.retSome (v := .int 1) (v' := .int 1) rfl
+      (castVal_int_self (signedValue_small (by decide) (by decide))
+        (by decide) (by decide))
+      (SResumeRet.stop (.int 1)))
+  -- the final heap
+  have hnext3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).next = m.next + 1 := by
+    show m₂.next = m.next + 1
+    rw [hnext4, hnextPi]
+  obtain ⟨fblk, hfblk, hfsz⟩ := hnew4
+  have hfblk' : m₂.blocks m.next = some fblk := by
+    rw [← hnextPi]; exact hfblk
+  have hfblk3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).blocks m.next = some fblk := by
+    show (walStoredU32 m₂ blkPn P.pnTruncBlock P.pnTruncOff (walDbSize f)).blocks
+      m.next = some fblk
+    rw [show (walStoredU32 m₂ blkPn P.pnTruncBlock P.pnTruncOff (walDbSize f)).blocks
+        m.next = m₂.blocks m.next from by simp [walStoredU32, hpnNe]]
+    exact hfblk'
+  have hpres1 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', (walPiStoreMem m P blkPi (walPageNo f)).blocks b = some blk' := by
+    intro b blk hb
+    by_cases hbPi : b = P.piPageBlock
+    · subst hbPi
+      refine ⟨blkPi.writeRange P.piPageOff (Chunk.encode .u32 (.int (walPageNo f))), ?_⟩
+      show (walStoredU32 m blkPi P.piPageBlock P.piPageOff (walPageNo f)).blocks
+        P.piPageBlock = _
+      simp [walStoredU32]
+    · refine ⟨blk, ?_⟩
+      show (walStoredU32 m blkPi P.piPageBlock P.piPageOff (walPageNo f)).blocks b =
+        some blk
+      simp [walStoredU32, hbPi]; exact hb
+  have hpres2 : ∀ (b : Block) (blk : Alloc),
+      (walPiStoreMem m P blkPi (walPageNo f)).blocks b = some blk →
+      ∃ blk', m₂.blocks b = some blk' := by
+    intro b blk hb
+    have hbne : b ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
+      intro heq
+      rw [heq, hfresh1] at hb
+      cases hb
+    exact ⟨blk, by rw [hblocks4 b hbne]; exact hb⟩
+  have hpres3 : ∀ (b : Block) (blk : Alloc), m₂.blocks b = some blk →
+      ∃ blk', (walPnStoreMem m₂ P blkPn (walDbSize f)).blocks b = some blk' := by
+    intro b blk hb
+    have hpres := (walStoredU32_pres (m := m₂) (blk := blkPn)
+      (b := P.pnTruncBlock) (o := P.pnTruncOff) (w := walDbSize f) hblkPn2).1 b
+    cases h3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).blocks b with
+    | none =>
+        rw [h3] at hpres
+        rw [hpres.mp rfl] at hb
+        cases hb
+    | some blk' => exact ⟨blk', rfl⟩
+  have hcellsA : WalDecCellsPres P m (walPiStoreMem m P blkPi (walPageNo f)) true :=
+    WalDecCellsPres.piPageStore hblkPi rfl
+  have hcellsB : WalDecCellsPres P (walPiStoreMem m P blkPi (walPageNo f)) m₂ true :=
+    WalDecCellsPres.fresh hblocks4
+      (fun b blk hb => by
+        intro heq
+        rw [heq, hfresh1] at hb
+        cases hb)
+  have hcellsC : WalDecCellsPres P m₂ (walPnStoreMem m₂ P blkPn (walDbSize f)) true :=
+    WalDecCellsPres.pnTruncStore hblkPn2 rfl
+  have hcells : WalDecCellsPres P m (walPnStoreMem m₂ P blkPn (walDbSize f)) true :=
+    WalDecCellsPres.trans hpres1 hcellsA
+      (WalDecCellsPres.trans hpres2 hcellsB hcellsC)
+  have hfresh4A : Fresh4 m0 (walPiStoreMem m P blkPi (walPageNo f)) :=
+    Fresh4.pres h4 (walStoredU32_pres hblkPi).1 (walStoredU32_pres hblkPi).2
+  have hfresh4B : Fresh4 m0 m₂ := Fresh4.alloc hfresh4A hblocks4 hfblk' hfsz
+  have hfresh4 : Fresh4 m0 (walPnStoreMem m₂ P blkPn (walDbSize f)) :=
+    Fresh4.pres hfresh4B (walStoredU32_pres hblkPn2).1 (walStoredU32_pres hblkPn2).2
+  -- the output loads
+  have hpi_m1 : (walPiStoreMem m P blkPi (walPageNo f)).load .u32
+      P.piPageBlock P.piPageOff = .ok (.int (walPageNo f)) :=
+    wal_load_stored hblkPi hszPi hpiAl hpgNoCast hpgNoCanon
+  have hpi_m2 : m₂.load .u32 P.piPageBlock P.piPageOff =
+      (walPiStoreMem m P blkPi (walPageNo f)).load .u32 P.piPageBlock P.piPageOff :=
+    wal_load_blocks_eq (c := .u32) (o := P.piPageOff)
+      (hblocks4 P.piPageBlock hpiNe1)
+  have hpi_m3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).load .u32
+      P.piPageBlock P.piPageOff = m₂.load .u32 P.piPageBlock P.piPageOff := by
+    apply walStoredU32_load_other hblkPn2
+    · by_cases hb : P.piPageBlock = P.pnTruncBlock
+      · right
+        have hinb2 : m₂.inBounds P.piPageBlock P.piPageOff 4 = true := by
+          have h1 : (walPiStoreMem m P blkPi (walPageNo f)).inBounds
+              P.piPageBlock P.piPageOff 4 = true :=
+            hinbStore P.piPageBlock P.piPageOff 4 hpiInb
+          unfold Mem.inBounds at h1 ⊢
+          rw [show m₂.blocks P.piPageBlock =
+            (walPiStoreMem m P blkPi (walPageNo f)).blocks P.piPageBlock
+            from hblocks4 P.piPageBlock hpiNe1]
+          exact h1
+        obtain ⟨b2, hb2, hsz2⟩ := wal_inBounds hinb2
+        rw [hb] at hb2 hsz2
+        have : b2 = blkPn := Option.some.inj (hb2.symm.trans hblkPn2)
+        rw [this] at hsz2; exact hsz2
+      · exact Or.inl hb
+    · by_cases hb : P.piPageBlock = P.pnTruncBlock
+      · right; exact hpiAl
+      · exact Or.inl hb
+    · by_cases hb : P.piPageBlock = P.pnTruncBlock
+      · right
+        unfold DisjointRanges at hdisjPiPn
+        rcases hdisjPiPn with h0 | h0 | h0 | h0 | h0
+        · exact absurd h0 (by decide)
+        · exact absurd h0 (by decide)
+        · exact absurd hb h0
+        · exact Or.inl h0
+        · exact Or.inr h0
+      · exact Or.inl hb
+  have hpn_m3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).load .u32
+      P.pnTruncBlock P.pnTruncOff = .ok (.int (walDbSize f)) :=
+    wal_load_stored hblkPn2 hszPn hpnAl hdbCast hdbCanon
+  -- the rolling pair is untouched
+  have hwal96_pi : (walPiStoreMem m P blkPi (walPageNo f)).load .u32
+      P.walBlock (P.walOff + 96) = m.load .u32 P.walBlock (P.walOff + 96) := by
+    apply walStoredU32_load_other hblkPi
+    · by_cases hb : P.walBlock = P.piPageBlock
+      · right
+        rw [hb] at hwalInb
+        obtain ⟨wblk, hwblk, hwsz⟩ := wal_inBounds hwalInb
+        have : wblk = blkPi := Option.some.inj (hwblk.symm.trans hblkPi)
+        rw [this] at hwsz
+        have h100 : P.walOff + 100 ≤ P.walOff + 144 :=
+          Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff
+        have heq : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
+        exact heq ▸ Nat.le_trans h100 hwsz
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.piPageBlock
+      · right; exact walRollingAlign hwalAl
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.piPageBlock
+      · right
+        unfold DisjointRanges at hdisjPiWal
+        rcases hdisjPiWal with h0 | h0 | h0 | h0 | h0
+        · exact absurd h0 (by decide)
+        · exact absurd h0 (by decide)
+        · exact absurd hb h0
+        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
+        · have heq : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
+          exact Or.inr (Or.inl (heq ▸ Nat.le_trans
+            (Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff) h0))
+      · exact Or.inl hb
+  have hwal100_pi : (walPiStoreMem m P blkPi (walPageNo f)).load .u32
+      P.walBlock (P.walOff + 100) = m.load .u32 P.walBlock (P.walOff + 100) := by
+    apply walStoredU32_load_other hblkPi
+    · by_cases hb : P.walBlock = P.piPageBlock
+      · right
+        rw [hb] at hwalInb
+        obtain ⟨wblk, hwblk, hwsz⟩ := wal_inBounds hwalInb
+        have : wblk = blkPi := Option.some.inj (hwblk.symm.trans hblkPi)
+        rw [this] at hwsz
+        have h104 : P.walOff + 104 ≤ P.walOff + 144 :=
+          Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff
+        exact Nat.le_trans h104 hwsz
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.piPageBlock
+      · right
+        have heq : P.walOff + 100 = P.walOff + 96 + 4 := by rw [Nat.add_assoc]
+        rw [heq, Nat.add_mod, walRollingAlign hwalAl]
+        rfl
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.piPageBlock
+      · right
+        unfold DisjointRanges at hdisjPiWal
+        rcases hdisjPiWal with h0 | h0 | h0 | h0 | h0
+        · exact absurd h0 (by decide)
+        · exact absurd h0 (by decide)
+        · exact absurd hb h0
+        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
+        · exact Or.inr (Or.inl (Nat.le_trans
+            (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0))
+      · exact Or.inl hb
+
+  have hwalNe1 : P.walBlock ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
+    rw [hnextPi]
+    obtain ⟨wblk, hwblk, -⟩ := wal_inBounds hwalInb
+    exact Nat.ne_of_lt (hlive P.walBlock wblk hwblk)
+  have hwalInb2 : m₂.inBounds P.walBlock P.walOff 144 = true := by
+    have h1 : (walPiStoreMem m P blkPi (walPageNo f)).inBounds
+        P.walBlock P.walOff 144 = true :=
+      hinbStore P.walBlock P.walOff 144 hwalInb
+    unfold Mem.inBounds at h1 ⊢
+    rw [show m₂.blocks P.walBlock =
+      (walPiStoreMem m P blkPi (walPageNo f)).blocks P.walBlock
+      from hblocks4 P.walBlock hwalNe1]
+    exact h1
+  have hwal96_m2 : m₂.load .u32 P.walBlock (P.walOff + 96) =
+      (walPiStoreMem m P blkPi (walPageNo f)).load .u32 P.walBlock (P.walOff + 96) :=
+    wal_load_blocks_eq (c := .u32) (o := P.walOff + 96)
+      (hblocks4 P.walBlock hwalNe1)
+  have hwal100_m2 : m₂.load .u32 P.walBlock (P.walOff + 100) =
+      (walPiStoreMem m P blkPi (walPageNo f)).load .u32 P.walBlock (P.walOff + 100) :=
+    wal_load_blocks_eq (c := .u32) (o := P.walOff + 100)
+      (hblocks4 P.walBlock hwalNe1)
+  have hwal96_m3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).load .u32
+      P.walBlock (P.walOff + 96) = m₂.load .u32 P.walBlock (P.walOff + 96) := by
+    apply walStoredU32_load_other hblkPn2
+    · by_cases hb : P.walBlock = P.pnTruncBlock
+      · right
+        rw [hb] at hwalInb2
+        obtain ⟨wblk, hwblk, hwsz⟩ := wal_inBounds hwalInb2
+        have : wblk = blkPn := Option.some.inj (hwblk.symm.trans hblkPn2)
+        rw [this] at hwsz
+        have h100 : P.walOff + 100 ≤ P.walOff + 144 :=
+          Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff
+        have heq : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
+        exact heq ▸ Nat.le_trans h100 hwsz
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.pnTruncBlock
+      · right; exact walRollingAlign hwalAl
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.pnTruncBlock
+      · right
+        unfold DisjointRanges at hdisjPnWal
+        rcases hdisjPnWal with h0 | h0 | h0 | h0 | h0
+        · exact absurd h0 (by decide)
+        · exact absurd h0 (by decide)
+        · exact absurd hb h0
+        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
+        · have heq : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
+          exact Or.inr (Or.inl (heq ▸ Nat.le_trans
+            (Nat.add_le_add_left (by decide : 100 ≤ 144) P.walOff) h0))
+      · exact Or.inl hb
+  have hwal100_m3 : (walPnStoreMem m₂ P blkPn (walDbSize f)).load .u32
+      P.walBlock (P.walOff + 100) = m₂.load .u32 P.walBlock (P.walOff + 100) := by
+    apply walStoredU32_load_other hblkPn2
+    · by_cases hb : P.walBlock = P.pnTruncBlock
+      · right
+        rw [hb] at hwalInb2
+        obtain ⟨wblk, hwblk, hwsz⟩ := wal_inBounds hwalInb2
+        have : wblk = blkPn := Option.some.inj (hwblk.symm.trans hblkPn2)
+        rw [this] at hwsz
+        have h104 : P.walOff + 104 ≤ P.walOff + 144 :=
+          Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff
+        exact Nat.le_trans h104 hwsz
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.pnTruncBlock
+      · right
+        have heq : P.walOff + 100 = P.walOff + 96 + 4 := by rw [Nat.add_assoc]
+        rw [heq, Nat.add_mod, walRollingAlign hwalAl]
+        rfl
+      · exact Or.inl hb
+    · by_cases hb : P.walBlock = P.pnTruncBlock
+      · right
+        unfold DisjointRanges at hdisjPnWal
+        rcases hdisjPnWal with h0 | h0 | h0 | h0 | h0
+        · exact absurd h0 (by decide)
+        · exact absurd h0 (by decide)
+        · exact absurd hb h0
+        · exact Or.inr (Or.inr (Nat.le_trans h0 (Nat.le_add_right _ _)))
+        · exact Or.inr (Or.inl (Nat.le_trans
+            (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0))
+      · exact Or.inl hb
+  -- the frame and page cells
+  have hframePi : ∀ j, j < 24 →
+      (walPiStoreMem m P blkPi (walPageNo f)).cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j) := by
+    intro j hj
+    apply walStoredU32_cell_other hblkPi
+    rcases DisjointRanges.not_mem_right hdisjPiFrame
+      ⟨Nat.le_add_right P.frameOff j, Nat.add_lt_add_left hj P.frameOff⟩ with h | h | h
+    · exact Or.inl h.symm
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr h)
+  have hframeGet : ∀ j, j < 24 →
+      m₂.cell? P.frameBlock (P.frameOff + j) =
+        (walPiStoreMem m P blkPi (walPageNo f)).cell? P.frameBlock (P.frameOff + j) := by
+    intro j hj
+    have hbne : P.frameBlock ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
+      rw [hnextPi]; exact hframeBne
+    rw [wal_cell_blocks_eq (hblocks4 P.frameBlock hbne)]
+  have hframePn : ∀ j, j < 24 →
+      (walPnStoreMem m₂ P blkPn (walDbSize f)).cell? P.frameBlock (P.frameOff + j) =
+        m₂.cell? P.frameBlock (P.frameOff + j) := by
+    intro j hj
+    apply walStoredU32_cell_other hblkPn2
+    rcases DisjointRanges.not_mem_right hdisjPnFrame
+      ⟨Nat.le_add_right P.frameOff j, Nat.add_lt_add_left hj P.frameOff⟩ with h | h | h
+    · exact Or.inl h.symm
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr h)
+  have hdataPi : ∀ j, j < f.page.length →
+      (walPiStoreMem m P blkPi (walPageNo f)).cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j) := by
+    intro j hj
+    apply walStoredU32_cell_other hblkPi
+    rcases DisjointRanges.not_mem_right hdisjPiData
+      ⟨Nat.le_add_right P.dataOff j, Nat.add_lt_add_left hj P.dataOff⟩ with h | h | h
+    · exact Or.inl h.symm
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr h)
+  have hdataGet : ∀ j, j < f.page.length →
+      m₂.cell? P.dataBlock (P.dataOff + j) =
+        (walPiStoreMem m P blkPi (walPageNo f)).cell? P.dataBlock (P.dataOff + j) := by
+    intro j hj
+    have hbne : P.dataBlock ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
+      rw [hnextPi]
+      obtain ⟨dblk, hdblk, -⟩ := wal_inBounds hdataInb
+      exact Nat.ne_of_lt (hlive P.dataBlock dblk hdblk)
+    rw [wal_cell_blocks_eq (hblocks4 P.dataBlock hbne)]
+  have hdataPn : ∀ j, j < f.page.length →
+      (walPnStoreMem m₂ P blkPn (walDbSize f)).cell? P.dataBlock (P.dataOff + j) =
+        m₂.cell? P.dataBlock (P.dataOff + j) := by
+    intro j hj
+    apply walStoredU32_cell_other hblkPn2
+    rcases DisjointRanges.not_mem_right hdisjPnData
+      ⟨Nat.le_add_right P.dataOff j, Nat.add_lt_add_left hj P.dataOff⟩ with h | h | h
+    · exact Or.inl h.symm
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr h)
+  have hframeFinal : ∀ j, j < 24 →
+      (walPnStoreMem m₂ P blkPn (walDbSize f)).cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j) :=
+    fun j hj => (hframePn j hj).trans ((hframeGet j hj).trans (hframePi j hj))
+  have hdataFinal : ∀ j, j < f.page.length →
+      (walPnStoreMem m₂ P blkPn (walDbSize f)).cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j) :=
+    fun j hj => (hdataPn j hj).trans ((hdataGet j hj).trans (hdataPi j hj))
+  refine ⟨walPnStoreMem m₂ P blkPn (walDbSize f), _, ?_, hnext3,
+    ⟨fblk, hfblk3, hfsz⟩, ?_, hcells, hfresh4,
+    (hpi_m3.trans hpi_m2).trans hpi_m1, hpn_m3,
+    (hwal96_m3.trans hwal96_m2).trans hwal96_pi,
+    (hwal100_m3.trans hwal100_m2).trans hwal100_pi, hframeFinal, hdataFinal⟩
+  · exact sRunN_append hstepPi (sRunN_append hstepTr (sRunN_append hrun4
+      (sRunN_append hstepPn hret)))
+  · intro b blk hb
+    obtain ⟨blk1, hb1⟩ := hpres1 b blk hb
+    obtain ⟨blk2, hb2⟩ := hpres2 b blk1 hb1
+    obtain ⟨blk3, hb3⟩ := hpres3 b blk2 hb2
+    exact ⟨blk3, hb3⟩
 
 end Sealean.Sqlite.Wal
