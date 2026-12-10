@@ -141,8 +141,9 @@ theorem sizeTProduct_lt_two_pow_64 (components : Nat) (outputWidth : UInt32)
     (Nat.mul_le_mul hc (Nat.le_of_lt outputWidth.toNat_lt_size))
     (by decide : intMax * 2 ^ 32 < 2 ^ 64)
 
-/-- On the C domain the `(JDIMENSION)state->xsize`, `(size_t)state->bytes` and
-`(int)output_components` casts are identities, so this is the exact
+/-- On the C domain the `(JDIMENSION)state->xsize` cast and the value-preserving
+`int → size_t` conversions of `state->output_components` and `state->bytes`
+are identities, so this is the exact
 `c/pillow/jpegdecode_13.c:208-210` disjunction; `sizeTProduct_eq` supplies the
 right disjunct. -/
 theorem guardFires_iff_nat (xsize bytes components : Nat) (outputWidth : UInt32)
