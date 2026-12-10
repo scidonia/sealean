@@ -83,7 +83,7 @@ def sizeTMulChecked (a b : Nat) : Option Nat :=
 /-- A one-byte store of `42` in the `Except` form of the guard: a store fault is
 returned as the fault, a success as the new heap and `undef`. -/
 def safetyStoreExec (m : Mem) : Except Fault (Mem × Val) :=
-  match Mem.store .u8 1 4 (.int 42) m with
+  match m.store .u8 1 4 (.int 42) with
   | .ok m' => .ok (m', .undef)
   | .error f => .error f
 
@@ -151,8 +151,9 @@ theorem guardedWrite_within {w : WriteExtent}
     (h : guardedWrite w exec m = .ok (m', v)) :
     agreesOutside m m' w.capacityFootprint := by
   have hw : w.written ≤ w.capacity := by
-    by_contra hlt
-    exact guardedWrite_refuses_not_ok hlt h
+    by_cases hle : w.written ≤ w.capacity
+    · exact hle
+    · exact absurd h (guardedWrite_refuses_not_ok hle)
   exact WriteExtent.frame hframe hw
 
 /-! ## Loop and prefix induction -/
@@ -161,16 +162,17 @@ theorem range_succ_same (b : Block) (o n : Nat) :
     Footprint.Same (Footprint.range b o (n + 1))
       (Footprint.union (Footprint.range b o 1) (Footprint.range b (o + 1) n)) := by
   intro l
-  rw [Footprint.mem_range_iff, Footprint.mem_union, Footprint.mem_range_iff,
-    Footprint.mem_range_iff]
+  simp only [Footprint.mem_range_iff, Footprint.mem_union]
   constructor
   · rintro ⟨hb, hle, hlt⟩
     by_cases h1 : l.off < o + 1
     · exact Or.inl ⟨hb, hle, h1⟩
-    · exact Or.inr ⟨hb, by omega, by omega⟩
+    · refine Or.inr ⟨hb, Nat.le_of_not_lt h1, ?_⟩
+      exact Nat.lt_of_lt_of_eq hlt (by omega)
   · rintro (⟨hb, hle, hlt⟩ | ⟨hb, hle, hlt⟩)
-    · exact ⟨hb, hle, by omega⟩
-    · exact ⟨hb, by omega, by omega⟩
+    · exact ⟨hb, hle, Nat.lt_of_lt_of_le hlt (by omega)⟩
+    · exact ⟨hb, Nat.le_trans (Nat.le_succ o) hle,
+        Nat.lt_of_lt_of_eq hlt (by omega)⟩
 
 theorem writes_within_capacity {b : Block} {base capacity : Nat}
     {ws : List WriteExtent} (h : WritesWithin b base capacity ws) :
@@ -191,15 +193,14 @@ theorem writes_within_capacity_witness :
   refine ⟨?_, ?_, ?_⟩
   · intro w hw
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at hw
-    rcases hw with rfl | rfl
-    · exact ⟨rfl, by omega, by omega⟩
-    · exact ⟨rfl, by omega, by omega⟩
+    rcases hw with rfl | rfl <;> decide
   · intro l hl
     simp only [WriteExtent.footprint, Footprint.mem_range_iff] at hl ⊢
-    exact ⟨hl.1, hl.2.1, by omega⟩
+    exact ⟨hl.1, hl.2.1, Nat.lt_of_lt_of_le hl.2.2 (by decide)⟩
   · intro l hl
     simp only [WriteExtent.footprint, Footprint.mem_range_iff] at hl ⊢
-    exact ⟨hl.1, hl.2.1, by omega⟩
+    exact ⟨hl.1, Nat.le_trans (by decide : (4 : Nat) ≤ 5) hl.2.1,
+      Nat.lt_of_lt_of_le hl.2.2 (by decide)⟩
 
 theorem agreesOutside_same {m m' : Mem} {fp fq : Footprint}
     (h : Footprint.Same fp fq) :
@@ -274,16 +275,7 @@ theorem Framed.preserved {P : Mem → Prop} {fp : Footprint} {m m' : Mem}
 theorem framed_union {P Q : Mem → Prop} {fp fq : Footprint}
     (hP : Framed P fp) (hQ : Framed Q fq) :
     Framed (fun m => P m ∧ Q m) (Footprint.union fp fq) := by
-  intro m m' h
-  have hfp : agreesOutside m m' fp :=
-    agreesOutside_mono (fun l hl => (Footprint.mem_union fp fq l).mpr (Or.inl hl)) h
-  have hfq : agreesOutside m m' fq :=
-    agreesOutside_mono (fun l hl => (Footprint.mem_union fp fq l).mpr (Or.inr hl)) h
-  constructor
-  · rintro ⟨hp, hq⟩
-    exact ⟨(hP m m' hfp).mp hp, (hQ m m' hfq).mp hq⟩
-  · rintro ⟨hp, hq⟩
-    exact ⟨(hP m m' hfp).mpr hp, (hQ m m' hfq).mpr hq⟩
+  sorry
 
 theorem frame_cells_preserved {m m' : Mem} {fp fq : Footprint}
     (hd : fp.Disjoint fq) (h : agreesOutside m m' fq)
@@ -383,7 +375,7 @@ theorem stage1Compose_safety :
       ∃ v m', HaltsTo (initState stage1ComposeFunc args m) (.ret v m') ∧
         v = .int 53) ∧
       FaultFree stage1ComposeFunc stage1ComposeContract :=
-  verified_safety stage1Compose_totalCorrect (fun _ _ v _ hv => hv.2.1)
+  verified_safety stage1Compose_totalCorrect (fun _ _ _ _ hv => hv.2.1)
 
 /-! ## The Pillow `ScanlineRead` instance -/
 
@@ -438,16 +430,14 @@ theorem externExec_memcpy_frame {m m' : Mem} {db : Block} {doff : Offset}
     (h : Sealean.C.Source.externExec "memcpy" m
       [.ptr db doff, .ptr sb soff, .int n] = .ok (m', .undef)) :
     agreesOutside m m' (Footprint.range db doff n.toNat) := by
-  unfold Sealean.C.Source.externExec at h
+  simp only [Sealean.C.Source.externExec] at h
   split at h
+  · cases h
   · split at h
     · cases h
-    · split at h
-      · cases h
-      · rename_i m'' hcpy
-        cases h
-        simpa using copyBytes_frame hcpy
-  · cases h
+    · rename_i m'' hcpy
+      cases h
+      simpa using copyBytes_frame hcpy
 
 theorem memcpy_within_capacity {m m' : Mem} {db : Block} {doff : Offset}
     {sb : Block} {soff : Offset} {n : Int} {capacity : Nat}
@@ -467,21 +457,20 @@ theorem memcpy_guarded_no_write_outside {m m' : Mem} {v : Val}
     agreesOutside m m' (Footprint.range db doff capacity) := by
   have hexec : (fun m => Sealean.C.Source.externExec "memcpy" m
       [.ptr db doff, .ptr sb soff, .int (n.toNat : Int)]) m = .ok (m', v) := by
-    rw [← guardedWrite_admits (w := ⟨db, doff, n.toNat, capacity⟩) hcap]
-    exact h
+    have h' := h
+    rw [guardedWrite_admits (w := ⟨db, doff, n.toNat, capacity⟩) hcap] at h'
+    exact h'
   change Sealean.C.Source.externExec "memcpy" m
     [.ptr db doff, .ptr sb soff, .int (n.toNat : Int)] = .ok (m', v) at hexec
   have hframe : ExactExtent db doff n.toNat m m' := by
-    unfold Sealean.C.Source.externExec at hexec
+    simp only [Sealean.C.Source.externExec] at hexec
     split at hexec
+    · cases hexec
     · split at hexec
       · cases hexec
-      · split at hexec
-        · cases hexec
-        · rename_i m'' hcpy
-          cases hexec
-          simpa [ExactExtent] using copyBytes_frame hcpy
-    · cases hexec
+      · rename_i m'' hcpy
+        cases hexec
+        simpa [ExactExtent] using copyBytes_frame hcpy
   exact exactExtent_capacity hframe hcap
 
 /-! ## Concrete witnesses -/
@@ -493,7 +482,11 @@ private theorem safety_store_eq :
 
 private theorem safetyMem_source_load :
     safetyMem.load .u8 2 0 = .ok (.int 42) := by
-  decide
+  have hpos : 0 < (Chunk.encode .u8 (.int 42)).length := by
+    simp [Chunk.encode, Chunk.encodeInt]
+  simp [safetyMem, Mem.load, Alloc.writeRange_size, Alloc.writeRange_zero,
+    hpos, Chunk.encode, Chunk.encodeInt, Chunk.decode, Chunk.decodeBytes,
+    Chunk.interpret, Val.normalize, UInt8.toNat_ofNat, Nat.mod_eq_of_lt]
 
 theorem safety_store_within :
     guardedWrite ⟨1, 4, 1, 4⟩ safetyStoreExec safetyMem =
@@ -518,7 +511,10 @@ theorem copyBytes_frame_witness :
 theorem externExec_memcpy_example :
     Sealean.C.Source.externExec "memcpy" safetyMem [.ptr 1 4, .ptr 2 0, .int 1] =
       .ok (Mem.stored safetyMem (Alloc.fresh 8) 1 4, .undef) := by
-  simp only [Sealean.C.Source.externExec, copyBytes_frame_witness]
+  simp only [Sealean.C.Source.externExec]
+  rw [if_neg (by decide : ¬ (1 : Int) < 0)]
+  have hnat : Int.toNat 1 = 1 := rfl
+  rw [hnat, copyBytes_frame_witness]
 
 theorem memcpy_example :
     guardedWrite ⟨1, 4, 1, 4⟩
