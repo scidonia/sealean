@@ -3,11 +3,12 @@
 The safety-law programme closed with S1-S4. The remaining C work has two
 independent tracks:
 
-1. **Semantics fidelity.** The btree `DecodeSafetyClaim` is proved over a model
-   whose varint is little-endian, whose read set omits the nine-byte lookahead,
-   and which omits the four-byte cell-size clamp. The native pager-shaped
-   allocation is clean; the exact-512 ASan red is the model's read-set gap. Close
-   the model gaps, re-prove the claim, and re-run the native route/contract.
+1. **Semantics fidelity.** The btree `DecodeSafetyClaim` was proved over a model
+   whose varint, read set and four-byte cell-size clamp were the identified gaps.
+   C1 closes them: big-endian varints, the lookahead/pager slack in the read set,
+   and the four-byte clamp; the claim is re-proved and the native route/contract
+   re-run. The native pager-shaped allocation is clean; the exact-512 ASan
+   observation is the model's read-set gap.
 2. **Front end and oracle.** The cerberus-lean port has no Lean C parser: the
    OCaml Menhir/ocamllex parser produces Cabs JSON, the Lean `CabsImport` and the
    Cabs→Core pipeline consume it. The parser spike showed a bounded Lean
@@ -38,6 +39,40 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "C1 closes the documented model gaps, so its closure must correct the root README's stale domain/theorem names/caveat; add README to C1",
+      "changes": [
+        {
+          "item": "C1",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/Sqlite/Btree/Safety.lean",
+            "Sealean/Sqlite/Btree/SafetyProof.lean",
+            "Sealean/Checks.lean",
+            "tests/btree",
+            "tools/btree_native.sh",
+            "docs/safety.md",
+            "docs/planning/btree-source-pin.md"
+          ],
+          "to": [
+            "Sealean/Sqlite/Btree/Safety.lean",
+            "Sealean/Sqlite/Btree/SafetyProof.lean",
+            "Sealean/Checks.lean",
+            "tests/btree",
+            "tools/btree_native.sh",
+            "docs/safety.md",
+            "docs/planning/btree-source-pin.md",
+            "README.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
+    }
+  ],
   "collector": "dag/c-work",
   "base": "296cbdf1f9d5cf4635b32db45940f80fa9974273",
   "merge": "merge",
@@ -58,7 +93,8 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "tests/btree",
         "tools/btree_native.sh",
         "docs/safety.md",
-        "docs/planning/btree-source-pin.md"
+        "docs/planning/btree-source-pin.md",
+        "README.md"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
@@ -94,7 +130,9 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
       "id": "C3",
       "title": "Lean C parser for the admitted subset",
       "outcome": "A Lean lexer/parser constructing the real Lean Cabs AST for the admitted constructs (the units' subset plus for, static assertions, alignof/offsetof, initializers and literals), with cpp/#line handling, loud refusal outside the subset, and a construct-by-construct Cabs differential against the C2 fixtures.",
-      "dependsOn": ["C2"],
+      "dependsOn": [
+        "C2"
+      ],
       "ownedPaths": [
         "Sealean/C/Frontend/Cabs.lean",
         "Sealean/C/Frontend/Lexer.lean",
@@ -117,7 +155,9 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
       "id": "C4",
       "title": "Cabs to SeaLean source adapter",
       "outcome": "The parsed Cabs is translated to Sealean.C.Source for the admitted subset, refusing unsupported forms loudly; the existing contract/proof layer consumes the adapter's output, and the translation's trust boundary and differential fixtures are recorded.",
-      "dependsOn": ["C3"],
+      "dependsOn": [
+        "C3"
+      ],
       "ownedPaths": [
         "Sealean/C/Frontend/Translate.lean",
         "tests/frontend",
@@ -137,7 +177,9 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
       "id": "C5",
       "title": "Differential oracle for the admitted units",
       "outcome": "WAL checksum/decoder and btree harnesses run in cerberus-lean and SeaLean's concrete semantics on the same adversarial inputs; the comparison layer, corpus and triage are documented, and divergences are classified (C bug, model/reader gap, oracle bug). The harness is an optional development gate, never part of lake build.",
-      "dependsOn": ["C2"],
+      "dependsOn": [
+        "C2"
+      ],
       "ownedPaths": [
         "tests/oracle/units",
         "tools/oracle_differential.sh"
@@ -156,7 +198,10 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
       "id": "C6",
       "title": "Admitted-subset coverage expansion",
       "outcome": "The constructs the units need beyond the current reader/parser (for, static assertions, alignof/offsetof, initializers, string/character literals, the preprocessor boundary) are supported in the source semantics and typing and differentially tested against the Cabs oracle; the subset boundary is explicit and recorded.",
-      "dependsOn": ["C3", "C4"],
+      "dependsOn": [
+        "C3",
+        "C4"
+      ],
       "ownedPaths": [
         "Sealean/C/Source/Syntax.lean",
         "Sealean/C/Source/Typing.lean",
@@ -178,7 +223,14 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
       "id": "C7",
       "title": "Record the C-work programme",
       "outcome": "A tracked record states the oracle bridge, the Lean parser/adapter, the coverage, the btree model-fidelity result, the trust boundaries and the exclusions; README, AGENTS and the scope ROADMAP carry the C-work boundary.",
-      "dependsOn": ["C1", "C2", "C3", "C4", "C5", "C6"],
+      "dependsOn": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6"
+      ],
       "ownedPaths": [
         "README.md",
         "AGENTS.md",
