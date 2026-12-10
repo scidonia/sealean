@@ -3933,9 +3933,10 @@ theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
     (hpWal : env "pWal" = some (.ptr P.walBlock P.walOff)) :
     Sealean.C.Source.evalExpr env m (.cmp .eq walBigEnd (.num 0 .int)) =
       .ok (.int (if order = .little then 1 else 0)) := by
-  have hbyte : Sealean.C.Source.evalExpr env m
-      (.fieldLoad walHdrPtr "bigEndCksum" 13 .u8) =
-      .ok (.int (if order = .little then 0 else 1)) := walEval_bigEnd h hpWal
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbigEnd, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := h
+  have h1 : Sealean.C.Source.evalExpr env m walHdrPtr =
+      .ok (.ptr P.walBlock (P.walOff + 72)) := walEval_hdrPtr hpWal
   cases order with
   | little =>
       have hc : castVal .u8 .int (.int 0) = .ok (.int 0) :=
@@ -3943,7 +3944,8 @@ theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
       change Sealean.C.Source.evalExpr env m
         (.cmp .eq (.fieldLoad walHdrPtr "bigEndCksum" 13 .u8) (.num 0 .int)) =
         .ok (.int 1)
-      simp [Sealean.C.Source.evalExpr, hbyte, hc, castVal_int_zero, Val.compare,
+      simp [Sealean.C.Source.evalExpr, h1, hbigEnd, Chunk.ofTy?, STy.target,
+        Nat.add_assoc, hc, castVal_int_zero, Val.compare,
         STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
         STy.isIntegral, STy.isSigned, SExpr.ty]
   | big =>
@@ -3952,7 +3954,8 @@ theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
       change Sealean.C.Source.evalExpr env m
         (.cmp .eq (.fieldLoad walHdrPtr "bigEndCksum" 13 .u8) (.num 0 .int)) =
         .ok (.int 0)
-      simp [Sealean.C.Source.evalExpr, hbyte, hc, castVal_int_zero, Val.compare,
+      simp [Sealean.C.Source.evalExpr, h1, hbigEnd, Chunk.ofTy?, STy.target,
+        Nat.add_assoc, hc, castVal_int_zero, Val.compare,
         STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
         STy.isIntegral, STy.isSigned, SExpr.ty]
 
