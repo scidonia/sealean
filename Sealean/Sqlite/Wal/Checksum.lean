@@ -464,4 +464,243 @@ theorem extend_pair_big :
     extend .big ⟨0, 0⟩ walPairBytes = ⟨0x00010203, 0x0406080A⟩ := by
   decide
 
+
+/-! ## The u32 load bridge -/
+
+/-- Four byte cells decode to the little-endian word they spell. -/
+theorem u32_decode_bytes (b0 b1 b2 b3 : UInt8) :
+    Chunk.decode .u32 [.byte b0, .byte b1, .byte b2, .byte b3]
+      = .int (leWord [b0, b1, b2, b3]) := by
+  have h0 := b0.toNat_lt
+  have h1 := b1.toNat_lt
+  have h2 := b2.toNat_lt
+  have h3 := b3.toNat_lt
+  have hlt : b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) < 2 ^ 32 := by
+    omega
+  simp only [Chunk.decode, Chunk.decodeBytes, Chunk.interpret, Chunk.size_u32,
+    Chunk.signed_u32, Bool.false_eq_true, ite_false, Val.normalize, Option.map_some,
+    Int.mul_zero, Int.add_zero]
+  have hcast : (↑b0.toNat + 256 * (↑b1.toNat + 256 * (↑b2.toNat + 256 * ↑b3.toNat)) : Int)
+      = ↑(b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))) := by
+    push_cast
+    rfl
+  rw [hcast]
+  have hltI : (↑(b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))) : Int)
+      < (2 : Int) ^ 32 := by
+    exact_mod_cast hlt
+  rw [Int.emod_eq_of_lt (Int.natCast_nonneg _) hltI]
+  have hL : b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))
+      = b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat := by
+    omega
+  rw [hL]
+  simp [leWord, byteAt]
+
+/-- A four-byte little-endian load of a block's cells is `leWord` of those
+bytes, under the alignment and in-bounds facts the admission supplies. -/
+theorem load_u32_eq_leWord {m : Mem} {b : Block} {blk : Alloc} {o : Offset}
+    {d : Nat → UInt8}
+    (hblk : m.blocks b = some blk)
+    (hbound : o + 4 ≤ blk.size)
+    (halign : o % 4 = 0)
+    (hdata : ∀ i, i < 4 → blk.data (o + i) = .byte (d i)) :
+    m.load .u32 b o = .ok (.int (leWord [d 0, d 1, d 2, d 3])) := by
+  unfold Mem.load
+  rw [hblk]
+  dsimp only
+  have h1 : ¬ o + Chunk.u32.size > blk.size := by
+    rw [Chunk.size_u32]
+    exact Nat.not_lt.mpr hbound
+  have h2 : ¬ o % Chunk.u32.align ≠ 0 := by
+    rw [Chunk.align_u32]
+    intro h; exact h halign
+  rw [if_neg h1, if_neg h2]
+  have hcells : (List.range Chunk.u32.size).map (fun i => blk.data (o + i))
+      = [.byte (d 0), .byte (d 1), .byte (d 2), .byte (d 3)] := by
+    rw [Chunk.size_u32]
+    have hrange : (List.range 4) = [0, 1, 2, 3] := by decide
+    rw [hrange]
+    simp only [List.map_cons, List.map_nil]
+    rw [hdata 0 (by decide), hdata 1 (by decide), hdata 2 (by decide), hdata 3 (by decide)]
+  rw [hcells]
+  have hany : (([.byte (d 0), .byte (d 1), .byte (d 2), .byte (d 3)] : List MemVal).any
+      (fun c => c == .undef)) = false := by
+    simp
+  rw [hany]
+  simp only [Bool.false_eq_true, ite_false]
+  rw [u32_decode_bytes]
+
+/-! ## The u32 arithmetic bridge -/
+
+theorem castVal_u32_self {a : Int} (h0 : 0 ≤ a) (h1 : a < 2 ^ 32) :
+    castVal .u32 .u32 (.int a) = .ok (.int a) := by
+  have h : Val.normalize 32 (Val.normalize 32 a) = a := by
+    simp only [Val.normalize]
+    rw [Int.emod_eq_of_lt h0 h1, Int.emod_eq_of_lt h0 h1]
+  show Except.ok (Val.int (Val.normalize 32 (Val.normalize 32 a))) = Except.ok (Val.int a)
+  rw [h]
+
+theorem val_arith_band_u32 {a b : Int} :
+    Val.arith .u32 .band (.int a) (.int b)
+      = .ok (.int (Int.ofNat (Nat.land a.toNat b.toNat))) := rfl
+
+theorem val_arith_add_u32 {a b : Int} :
+    Val.arith .u32 .add (.int a) (.int b) = .ok (.int ((a + b) % 2 ^ 32)) := by
+  show Except.ok (Val.int (Val.normalize 32
+    (Val.normalize 32 a + Val.normalize 32 b))) =
+    Except.ok (Val.int ((a + b) % 2 ^ 32))
+  simp only [Val.normalize]
+  rw [← Int.add_emod]
+
+theorem val_arith_shl_u32 {a : Int} {k : Nat} (ha : 0 ≤ a) (ha' : a < 2 ^ 32)
+    (hk : k < 32) :
+    Val.arith .u32 .shl (.int a) (.int (k : Int))
+      = .ok (.int ((a * 2 ^ k) % 2 ^ 32)) := by
+  have htn : (Int.ofNat k).toNat = k := Int.toNat_natCast k
+  have hif : ¬ (k ≥ 32) := by omega
+  show (if (Int.ofNat k).toNat ≥ 32 then Except.error Fault.invalidShift
+        else Except.ok (Val.int (Val.normalize 32
+          (Val.normalize 32 a * 2 ^ (Int.ofNat k).toNat))))
+      = Except.ok (Val.int ((a * 2 ^ k) % 2 ^ 32))
+  rw [htn, if_neg hif]
+  simp only [Val.normalize]
+  rw [Int.emod_eq_of_lt ha ha']
+
+theorem val_arith_shr_u32 {a : Int} {k : Nat} (ha : 0 ≤ a) (ha' : a < 2 ^ 32)
+    (hk : k < 32) :
+    Val.arith .u32 .shr (.int a) (.int (k : Int))
+      = .ok (.int ((a / 2 ^ k) % 2 ^ 32)) := by
+  have htn : (Int.ofNat k).toNat = k := Int.toNat_natCast k
+  have hif : ¬ (k ≥ 32) := by omega
+  show (if (Int.ofNat k).toNat ≥ 32 then Except.error Fault.invalidShift
+        else Except.ok (Val.int (Val.normalize 32
+          (Val.normalize 32 a / 2 ^ (Int.ofNat k).toNat))))
+      = Except.ok (Val.int ((a / 2 ^ k) % 2 ^ 32))
+  rw [htn, if_neg hif]
+  simp only [Val.normalize]
+  rw [Int.emod_eq_of_lt ha ha']
+
+/-! ## The byteswap identity -/
+
+/-- A mask of `r` low bits placed at bit `k` extracts exactly those bits. -/
+theorem walLandShiftMask (a k r : Nat) :
+    a &&& (((2 ^ r - 1) <<< k)) = (((a >>> k) &&& (2 ^ r - 1)) <<< k) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_shiftLeft, Nat.testBit_and, Nat.testBit_shiftLeft]
+  rw [Nat.testBit_and, Nat.testBit_shiftRight]
+  rw [Nat.testBit_two_pow_sub_one]
+  by_cases hk : i ≥ k
+  · have hsub : k + (i - k) = i := by omega
+    simp [hk, hsub]
+  · simp [hk]
+
+/-- The four masked/shifted terms of the pinned `BYTESWAP32` expansion. -/
+def walBswapNat (a : Nat) : Nat :=
+  ((a &&& 255) <<< 24) + ((a &&& 0xFF00) <<< 8) +
+    ((a &&& 0xFF0000) >>> 8) + ((a &&& 0xFF000000) >>> 24)
+
+/-- The byte permutation, written as extracts. -/
+def walBswapBytes (a : Nat) : Nat :=
+  (a % 256) * 2 ^ 24 + (a / 256 % 256) * 2 ^ 16 +
+    (a / 65536 % 256) * 2 ^ 8 + (a / 16777216 % 256)
+
+theorem walBswapNat_eq_bytes (a : Nat) :
+    walBswapNat a = walBswapBytes a := by
+  unfold walBswapNat walBswapBytes
+  rw [show a &&& 255 = a % 256 by
+        rw [show (255 : Nat) = 2 ^ 8 - 1 by decide]
+        exact Nat.and_two_pow_sub_one_eq_mod a 8]
+  rw [show a &&& 0xFF00 = ((a / 256 % 256) <<< 8) by
+        rw [show (0xFF00 : Nat) = (2 ^ 8 - 1) <<< 8 by decide]
+        rw [walLandShiftMask a 8 8]
+        rw [Nat.and_two_pow_sub_one_eq_mod]
+        rw [Nat.shiftRight_eq_div_pow]]
+  rw [show a &&& 0xFF0000 = ((a / 65536 % 256) <<< 16) by
+        rw [show (0xFF0000 : Nat) = (2 ^ 8 - 1) <<< 16 by decide]
+        rw [walLandShiftMask a 16 8]
+        rw [Nat.and_two_pow_sub_one_eq_mod]
+        rw [Nat.shiftRight_eq_div_pow]]
+  rw [show a &&& 0xFF000000 = ((a / 16777216 % 256) <<< 24) by
+        rw [show (0xFF000000 : Nat) = (2 ^ 8 - 1) <<< 24 by decide]
+        rw [walLandShiftMask a 24 8]
+        rw [Nat.and_two_pow_sub_one_eq_mod]
+        rw [Nat.shiftRight_eq_div_pow]]
+  rw [show ((a / 256 % 256) <<< 8) <<< 8 = (a / 256 % 256) <<< 16 by
+        rw [← Nat.shiftLeft_add]]
+  rw [show (((a / 65536 % 256) <<< 16) >>> 8) = (a / 65536 % 256) <<< 8 by
+        rw [show (16 : Nat) = 8 + 8 by decide]
+        rw [Nat.shiftLeft_add]
+        rw [Nat.shiftLeft_shiftRight]]
+  rw [show (((a / 16777216 % 256) <<< 24) >>> 24) = (a / 16777216 % 256) by
+        rw [Nat.shiftLeft_shiftRight]]
+  simp only [Nat.shiftLeft_eq]
+
+/-- The low digit of the nested base-256 form. -/
+theorem walExtract0 (b0 b1 b2 b3 : Nat) (h0 : b0 < 256) :
+    (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) % 256 = b0 := by
+  rw [show b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+        = b0 + (b1 + 256 * (b2 + 256 * b3)) * 256 by omega]
+  rw [Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt h0]
+
+theorem walExtract1 (b0 b1 b2 b3 : Nat) (h0 : b0 < 256) (h1 : b1 < 256) :
+    (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256 % 256 = b1 := by
+  rw [show b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+        = b0 + (b1 + 256 * (b2 + 256 * b3)) * 256 by omega]
+  rw [Nat.add_mul_div_right b0 _ (by decide)]
+  rw [Nat.div_eq_of_lt h0, Nat.zero_add]
+  rw [show b1 + 256 * (b2 + 256 * b3) = b1 + (b2 + 256 * b3) * 256 by omega]
+  rw [Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt h1]
+
+theorem walExtract2 (b0 b1 b2 b3 : Nat) (h0 : b0 < 256) (h1 : b1 < 256)
+    (h2 : b2 < 256) :
+    (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 65536 % 256 = b2 := by
+  rw [show b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+        = (b0 + 256 * b1) + (b2 + 256 * b3) * 65536 by omega]
+  rw [Nat.add_mul_div_right _ _ (by decide)]
+  rw [Nat.div_eq_of_lt (by omega), Nat.zero_add]
+  rw [show b2 + 256 * b3 = b2 + b3 * 256 by omega]
+  rw [Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt h2]
+
+theorem walExtract3 (b0 b1 b2 b3 : Nat) (h0 : b0 < 256) (h1 : b1 < 256)
+    (h2 : b2 < 256) (h3 : b3 < 256) :
+    (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 16777216 % 256 = b3 := by
+  rw [show b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+        = (b0 + 256 * b1 + 65536 * b2) + b3 * 16777216 by omega]
+  rw [Nat.add_mul_div_right _ _ (by decide)]
+  rw [Nat.div_eq_of_lt (by omega), Nat.zero_add]
+  rw [Nat.mod_eq_of_lt h3]
+
+/-- The four extracted bytes of a little-endian word are its big-endian word:
+the byte pair the checksum reads in the two orders. -/
+theorem walBswapBytes_leWord (b0 b1 b2 b3 : UInt8) :
+    walBswapBytes (leWord [b0, b1, b2, b3]) = beWord [b0, b1, b2, b3] := by
+  have h0 := b0.toNat_lt
+  have h1 := b1.toNat_lt
+  have h2 := b2.toNat_lt
+  have h3 := b3.toNat_lt
+  have hL : leWord [b0, b1, b2, b3]
+      = b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) := by
+    simp [leWord, byteAt]
+    omega
+  have hB : beWord [b0, b1, b2, b3]
+      = b3.toNat + 256 * (b2.toNat + 256 * (b1.toNat + 256 * b0.toNat)) := by
+    simp [beWord, byteAt]
+    omega
+  rw [hL, hB]
+  unfold walBswapBytes
+  rw [walExtract0 b0.toNat b1.toNat b2.toNat b3.toNat h0]
+  rw [walExtract1 b0.toNat b1.toNat b2.toNat b3.toNat h0 h1]
+  rw [walExtract2 b0.toNat b1.toNat b2.toNat b3.toNat h0 h1 h2]
+  rw [walExtract3 b0.toNat b1.toNat b2.toNat b3.toNat h0 h1 h2 h3]
+  rw [show (2 : Nat) ^ 8 = 256 by decide,
+      show (2 : Nat) ^ 16 = 65536 by decide,
+      show (2 : Nat) ^ 24 = 16777216 by decide]
+  omega
+
+/-- The masked/shifted byte swap of a little-endian word is its big-endian
+word. -/
+theorem walBswapNat_leWord (b0 b1 b2 b3 : UInt8) :
+    walBswapNat (leWord [b0, b1, b2, b3]) = beWord [b0, b1, b2, b3] := by
+  rw [walBswapNat_eq_bytes, walBswapBytes_leWord]
+
 end Sealean.Sqlite.Wal
