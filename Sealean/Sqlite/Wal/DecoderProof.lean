@@ -2385,32 +2385,32 @@ def walDecPgnoCond : SExpr := .cmp .eq (.var "pgno" .u32) (.num 0 .int)
 /-- The page-size guard's condition: `!pWal->szPage`. -/
 def walDecPageSizeCond : SExpr := .un .not walSzPage .int
 
-/-- The body after the salt guard: the page-number call and everything after it. -/
-def walDecBodyPostSalt : SStmt := .seq walDecPgnoCall walDecBodyPostPgnoCall
-
-/-- The body after the page-number call. -/
-def walDecBodyPostPgnoCall : SStmt := .seq walDecPgnoIf walDecBodyPostPgnoGuard
-
-/-- The body after the page-number guard. -/
-def walDecBodyPostPgnoGuard : SStmt := .seq walDecPageSizeIf walDecBodyPostPageSize
-
-/-- The body after the page-size guard. -/
-def walDecBodyPostPageSize : SStmt := .seq walDecNativeAssign walDecBodyPostSelector
-
-/-- The body after the selector assignment. -/
-def walDecBodyPostSelector : SStmt := .seq walDecCksumCall1 walDecBodyPostCksum1
-
-/-- The body after the first checksum call. -/
-def walDecBodyPostCksum1 : SStmt := .seq walDecCksumCall2 walDecBodyPostCksum2
-
-/-- The body after the second checksum call. -/
-def walDecBodyPostCksum2 : SStmt := .seq walDecMismatchRest walDecBodyPostMismatch
+/-- The body after the page-number store. -/
+def walDecBodyPostPiStore : SStmt := .seq walDecTruncCall walDecReturn1
 
 /-- The body after the stored-pair comparison. -/
 def walDecBodyPostMismatch : SStmt := .seq walDecPiPageStore walDecBodyPostPiStore
 
-/-- The body after the page-number store. -/
-def walDecBodyPostPiStore : SStmt := .seq walDecTruncCall walDecReturn1
+/-- The body after the second checksum call. -/
+def walDecBodyPostCksum2 : SStmt := .seq walDecMismatchRest walDecBodyPostMismatch
+
+/-- The body after the first checksum call. -/
+def walDecBodyPostCksum1 : SStmt := .seq walDecCksumCall2 walDecBodyPostCksum2
+
+/-- The body after the selector assignment. -/
+def walDecBodyPostSelector : SStmt := .seq walDecCksumCall1 walDecBodyPostCksum1
+
+/-- The body after the page-size guard. -/
+def walDecBodyPostPageSize : SStmt := .seq walDecNativeAssign walDecBodyPostSelector
+
+/-- The body after the page-number guard. -/
+def walDecBodyPostPgnoGuard : SStmt := .seq walDecPageSizeIf walDecBodyPostPageSize
+
+/-- The body after the page-number call. -/
+def walDecBodyPostPgnoCall : SStmt := .seq walDecPgnoIf walDecBodyPostPgnoGuard
+
+/-- The body after the salt guard: the page-number call and everything after it. -/
+def walDecBodyPostSalt : SStmt := .seq walDecPgnoCall walDecBodyPostPgnoCall
 
 /-- The body after the six declarations: the salt guard first. -/
 def walDecBodyPostDecl : SStmt := .seq walDecSaltIf walDecBodyPostSalt
@@ -2523,15 +2523,20 @@ theorem walEval_hdrPtr {env : Env} {m : Mem} {P : WalDecoderPointers}
     (h : env "pWal" = some (.ptr P.walBlock P.walOff)) :
     Sealean.C.Source.evalExpr env m walHdrPtr =
       .ok (.ptr P.walBlock (P.walOff + 72)) :=
-  evalExpr_addrOfField_of (walEvalVar h)
+  walEval_addrOfField env m P.walBlock P.walOff 72 "pWal" walPWalTy "hdr"
+    (.ptr (.struct "WalIndexHdr" 48 4)) h
 
 /-- `&pWal->hdr.aSalt` is `pWal + 104`. -/
 theorem walEval_saltAddr {env : Env} {m : Mem} {P : WalDecoderPointers}
     (h : env "pWal" = some (.ptr P.walBlock P.walOff)) :
     Sealean.C.Source.evalExpr env m walSaltAddr =
       .ok (.ptr P.walBlock (P.walOff + 104)) := by
-  have h1 := walEval_hdrPtr h
-  have h2 := evalExpr_addrOfField_of (fname := "aSalt") (off := 32) h1
+  have h1 : Sealean.C.Source.evalExpr env m walHdrPtr =
+      .ok (.ptr P.walBlock (P.walOff + 72)) := walEval_hdrPtr h
+  have h2 : Sealean.C.Source.evalExpr env m
+      (.addrOfField walHdrPtr "aSalt" 32 (.ptr (.array .u32 2))) =
+      .ok (.ptr P.walBlock ((P.walOff + 72) + 32)) :=
+    evalExpr_addrOfField_of (b := P.walBlock) (o := P.walOff + 72) h1
   simpa [walSaltAddr, Nat.add_assoc] using h2
 
 /-- The `aCksum` initializer is the rolling pair's address. -/
@@ -2539,8 +2544,12 @@ theorem walEval_cksumPtr {env : Env} {m : Mem} {P : WalDecoderPointers}
     (h : env "pWal" = some (.ptr P.walBlock P.walOff)) :
     Sealean.C.Source.evalExpr env m walCksumPtr =
       .ok (.ptr P.walBlock (P.walOff + 96)) := by
-  have h1 := walEval_hdrPtr h
-  have h2 := evalExpr_decay_of (fname := "aFrameCksum") (off := 24) h1
+  have h1 : Sealean.C.Source.evalExpr env m walHdrPtr =
+      .ok (.ptr P.walBlock (P.walOff + 72)) := walEval_hdrPtr h
+  have h2 : Sealean.C.Source.evalExpr env m
+      (.decay walHdrPtr "aFrameCksum" 24 (.ptr .u32)) =
+      .ok (.ptr P.walBlock ((P.walOff + 72) + 24)) :=
+    evalExpr_decay_of (b := P.walBlock) (o := P.walOff + 72) h1
   simpa [walCksumPtr, Nat.add_assoc] using h2
 
 /-- The `getD` of a `drop` is the original list's later byte. -/
@@ -2560,14 +2569,14 @@ theorem getD_drop {α : Type} (xs : List α) (d : α) :
 /-- The WAL header's eight salt bytes are eight bytes. -/
 theorem walSaltBytes_length {f : Frame} (h : 24 ≤ f.wal.length) :
     (walSaltBytes f).length = 8 := by
-  simp [walSaltBytes, List.length_take, List.length_drop]
-  omega
+  rw [walSaltBytes, List.length_take, List.length_drop]
+  exact Nat.min_eq_left (by omega)
 
 /-- The frame header's eight salt bytes are eight bytes. -/
 theorem frameSaltBytes_length {f : Frame} (h : f.hdr.length = 24) :
     (frameSaltBytes f).length = 8 := by
-  simp [frameSaltBytes, List.length_take, List.length_drop]
-  omega
+  rw [frameSaltBytes, List.length_take, List.length_drop, h]
+  exact Nat.min_eq_left (by decide)
 
 /-- A frame-salt byte is the frame header's byte eight positions later. -/
 theorem frameSaltBytes_getD {f : Frame} {i : Nat} (hi : i < 8) :
