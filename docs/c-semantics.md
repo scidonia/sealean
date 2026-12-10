@@ -706,8 +706,13 @@ semantics it borrows is the same one a compiler would target.
   types with their field-load, field-address and array-decay nodes, and the
   library statement `externCall` with the `memcmp` and `bswap32` expressions)
   extend the checked subset; a translation unit that uses them is read by its
-  own trusted reader, and the kernel still checks only the emitted term. The
-  WAL checksum unit is the first such translation unit:
+  own trusted reader. The reader is trusted: the kernel checks the emitted
+  term's typing and shape controls, and for the WAL units it also checks
+  execution theorems over the term — `walChecksum_correct`,
+  `walDecodeFrame_correct`, and the accepted-prefix results in
+  `Sealean/Sqlite/Wal/Prefix.lean` — which are claims about the emitted term
+  under the stated admissions, not about the C source's meaning. The WAL
+  checksum unit is the first such translation unit:
   `Sealean/Sqlite/Wal/Program.lean` reads the pinned `c/sqlite/wal_pin.c` at
   elaboration time, strips comments, tokenizes, locates the unique
   `static void walChecksumBytes` definition,
@@ -763,6 +768,16 @@ semantics it borrows is the same one a compiler would target.
   not track the included file.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
+- Pointer order in these theorems is the source layer's `pointerOrder`
+  (`Sealean/C/Source/Exec.lean`): it orders two same-block pointers by offset
+  and faults `undefinedValue` across blocks, but it does not check that the
+  block is live. It approximates C's same-live-array-object rule.
+  `walChecksum_correct` and `walDecodeFrame_correct` are sound on their admitted
+  domains because each compared pair lies in one bounded admitted block. The
+  trusted-reader boundary is explicit: the kernel checks the emitted term and
+  the execution theorems over it, not that elaboration preserves C meaning; the
+  projection is textual and the selected preprocessor branches are those
+  recorded in the pin.
 - The source layer's library and builtin contracts are its trust ledger: each
   is an assumption about the C library or compiler, recorded here rather than
   proved, and a contract that rests on one inherits it.
