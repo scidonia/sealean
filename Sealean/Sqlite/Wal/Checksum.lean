@@ -703,4 +703,195 @@ theorem walBswapNat_leWord (b0 b1 b2 b3 : UInt8) :
     walBswapNat (leWord [b0, b1, b2, b3]) = beWord [b0, b1, b2, b3] := by
   rw [walBswapNat_eq_bytes, walBswapBytes_leWord]
 
+
+/-! ## The byteswap evaluation bridge -/
+
+theorem castVal_u32_mod (a : Int) :
+    castVal .u32 .u32 (.int a) = .ok (.int (a % 2 ^ 32)) := by
+  have h : Val.normalize 32 (Val.normalize 32 a) = a % 2 ^ 32 := by
+    simp only [Val.normalize]
+    rw [Int.emod_emod]
+  show Except.ok (Val.int (Val.normalize 32 (Val.normalize 32 a))) =
+    Except.ok (Val.int (a % 2 ^ 32))
+  rw [h]
+
+theorem val_arith_shl_u32' (a : Int) {k : Nat} (hk : k < 32) :
+    Val.arith .u32 .shl (.int a) (.int (k : Int))
+      = .ok (.int (((a % 2 ^ 32) * 2 ^ k) % 2 ^ 32)) := by
+  have htn : (Int.ofNat k).toNat = k := Int.toNat_natCast k
+  have hif : ¬ (k ≥ 32) := by omega
+  show (if (Int.ofNat k).toNat ≥ 32 then Except.error Fault.invalidShift
+        else Except.ok (Val.int (Val.normalize 32
+          (Val.normalize 32 a * 2 ^ (Int.ofNat k).toNat))))
+      = Except.ok (Val.int (((a % 2 ^ 32) * 2 ^ k) % 2 ^ 32))
+  rw [htn, if_neg hif]
+  simp only [Val.normalize]
+
+theorem val_arith_shr_u32' (a : Int) {k : Nat} (hk : k < 32) :
+    Val.arith .u32 .shr (.int a) (.int (k : Int))
+      = .ok (.int (((a % 2 ^ 32) / 2 ^ k) % 2 ^ 32)) := by
+  have htn : (Int.ofNat k).toNat = k := Int.toNat_natCast k
+  have hif : ¬ (k ≥ 32) := by omega
+  show (if (Int.ofNat k).toNat ≥ 32 then Except.error Fault.invalidShift
+        else Except.ok (Val.int (Val.normalize 32
+          (Val.normalize 32 a / 2 ^ (Int.ofNat k).toNat))))
+      = Except.ok (Val.int (((a % 2 ^ 32) / 2 ^ k) % 2 ^ 32))
+  rw [htn, if_neg hif]
+  simp only [Val.normalize]
+
+theorem int_of_nat_lt_pow {m n : Nat} (h : m < 2 ^ n) :
+    Int.ofNat m < (2 : Int) ^ n := by
+  have hcast : (2 : Int) ^ n = ↑((2 : Nat) ^ n) := by push_cast; rfl
+  rw [hcast]
+  exact Int.ofNat_lt.mpr h
+
+theorem natCast_ediv256 (m : Nat) :
+    (↑m : Int) / (↑(256 : Nat) : Int) = ↑(m / 256) :=
+  Int.ofNat_ediv_ofNat
+
+theorem natCast_ediv16777216 (m : Nat) :
+    (↑m : Int) / (↑(16777216 : Nat) : Int) = ↑(m / 16777216) :=
+  Int.ofNat_ediv_ofNat
+
+theorem walBswapInt (a : Nat) :
+    ((((Int.ofNat (a.land 255) % 2 ^ 32 * 2 ^ 24 % 2 ^ 32 +
+        Int.ofNat (a.land 65280) % 2 ^ 32 * 2 ^ 8 % 2 ^ 32) % 2 ^ 32 +
+        Int.ofNat (a.land 16711680) % 2 ^ 32 / 2 ^ 8 % 2 ^ 32) % 2 ^ 32 +
+        Int.ofNat (a.land 4278190080) % 2 ^ 32 / 2 ^ 24 % 2 ^ 32) % 2 ^ 32)
+      = ↑(walBswapNat a) := by
+  have b0 : a.land 255 ≤ 255 := by
+    have h := Nat.and_lt_two_pow a (show (255 : Nat) < 2 ^ 8 by decide)
+    rw [show (2 : Nat) ^ 8 = 256 by decide] at h
+    show a &&& 255 ≤ 255
+    exact Nat.le_of_lt_succ h
+  have b1 : a.land 65280 ≤ 65280 := by
+    show a &&& 65280 ≤ 65280
+    exact Nat.and_le_right
+  have b2 : a.land 16711680 ≤ 16711680 := by
+    show a &&& 16711680 ≤ 16711680
+    exact Nat.and_le_right
+  have b3 : a.land 4278190080 ≤ 4278190080 := by
+    show a &&& 4278190080 ≤ 4278190080
+    exact Nat.and_le_right
+  have n0 : 0 ≤ Int.ofNat (a.land 255) := Int.natCast_nonneg _
+  have n1 : 0 ≤ Int.ofNat (a.land 65280) := Int.natCast_nonneg _
+  have n2 : 0 ≤ Int.ofNat (a.land 16711680) := Int.natCast_nonneg _
+  have n3 : 0 ≤ Int.ofNat (a.land 4278190080) := Int.natCast_nonneg _
+  have hx0 : Int.ofNat (a.land 255) % (2 : Int) ^ 32 = Int.ofNat (a.land 255) :=
+    Int.emod_eq_of_lt n0 (int_of_nat_lt_pow (by omega : a.land 255 < 2 ^ 32))
+  have hx1 : Int.ofNat (a.land 65280) % (2 : Int) ^ 32 = Int.ofNat (a.land 65280) :=
+    Int.emod_eq_of_lt n1 (int_of_nat_lt_pow (by omega : a.land 65280 < 2 ^ 32))
+  have hx2 : Int.ofNat (a.land 16711680) % (2 : Int) ^ 32 = Int.ofNat (a.land 16711680) :=
+    Int.emod_eq_of_lt n2 (int_of_nat_lt_pow (by omega : a.land 16711680 < 2 ^ 32))
+  have hx3 : Int.ofNat (a.land 4278190080) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 4278190080) :=
+    Int.emod_eq_of_lt n3 (int_of_nat_lt_pow (by omega : a.land 4278190080 < 2 ^ 32))
+  have hp0 : (Int.ofNat (a.land 255) * (2 : Int) ^ 24) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 255) * (2 : Int) ^ 24 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.mul_nonneg n0 (by decide)
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 24 = 16777216 by decide, show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  have hp1 : (Int.ofNat (a.land 65280) * (2 : Int) ^ 8) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 65280) * (2 : Int) ^ 8 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.mul_nonneg n1 (by decide)
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 8 = 256 by decide, show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  have hq2 : (Int.ofNat (a.land 16711680) / (2 : Int) ^ 8) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 16711680) / (2 : Int) ^ 8 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.ediv_nonneg n2 (by decide)
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 8 = 256 by decide, show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  have hq3 : (Int.ofNat (a.land 4278190080) / (2 : Int) ^ 24) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 4278190080) / (2 : Int) ^ 24 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.ediv_nonneg n3 (by decide)
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 24 = 16777216 by decide, show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  have hs1 : (Int.ofNat (a.land 255) * (2 : Int) ^ 24 +
+      Int.ofNat (a.land 65280) * (2 : Int) ^ 8) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 255) * (2 : Int) ^ 24 +
+        Int.ofNat (a.land 65280) * (2 : Int) ^ 8 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.add_nonneg (Int.mul_nonneg n0 (by decide)) (Int.mul_nonneg n1 (by decide))
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 8 = 256 by decide, show (2 : Nat) ^ 24 = 16777216 by decide,
+        show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  have hs2 : (Int.ofNat (a.land 255) * (2 : Int) ^ 24 +
+      Int.ofNat (a.land 65280) * (2 : Int) ^ 8 +
+      Int.ofNat (a.land 16711680) / (2 : Int) ^ 8) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 255) * (2 : Int) ^ 24 +
+        Int.ofNat (a.land 65280) * (2 : Int) ^ 8 +
+        Int.ofNat (a.land 16711680) / (2 : Int) ^ 8 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.add_nonneg (Int.add_nonneg (Int.mul_nonneg n0 (by decide))
+        (Int.mul_nonneg n1 (by decide))) (Int.ediv_nonneg n2 (by decide))
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 8 = 256 by decide, show (2 : Nat) ^ 24 = 16777216 by decide,
+        show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  have hs3 : (Int.ofNat (a.land 255) * (2 : Int) ^ 24 +
+      Int.ofNat (a.land 65280) * (2 : Int) ^ 8 +
+      Int.ofNat (a.land 16711680) / (2 : Int) ^ 8 +
+      Int.ofNat (a.land 4278190080) / (2 : Int) ^ 24) % (2 : Int) ^ 32 =
+      Int.ofNat (a.land 255) * (2 : Int) ^ 24 +
+        Int.ofNat (a.land 65280) * (2 : Int) ^ 8 +
+        Int.ofNat (a.land 16711680) / (2 : Int) ^ 8 +
+        Int.ofNat (a.land 4278190080) / (2 : Int) ^ 24 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.add_nonneg (Int.add_nonneg (Int.add_nonneg
+        (Int.mul_nonneg n0 (by decide)) (Int.mul_nonneg n1 (by decide)))
+        (Int.ediv_nonneg n2 (by decide))) (Int.ediv_nonneg n3 (by decide))
+    · apply int_of_nat_lt_pow
+      rw [show (2 : Nat) ^ 8 = 256 by decide, show (2 : Nat) ^ 24 = 16777216 by decide,
+        show (2 : Nat) ^ 32 = 4294967296 by decide]
+      omega
+  rw [hx0, hp0, hx1, hp1, hs1, hx2, hq2, hs2, hx3, hq3, hs3]
+  rw [show (2 : Int) ^ 8 = 256 by decide, show (2 : Int) ^ 24 = 16777216 by decide]
+  rw [show (16777216 : Int) = ↑(16777216 : Nat) by rfl,
+      show (256 : Int) = ↑(256 : Nat) by rfl]
+  simp only [Int.ofNat_eq_natCast]
+  rw [← Int.natCast_mul (a.land 255) 16777216]
+  rw [← Int.natCast_mul (a.land 65280) 256]
+  rw [natCast_ediv256 (a.land 16711680)]
+  rw [natCast_ediv16777216 (a.land 4278190080)]
+  rw [← Int.natCast_add, ← Int.natCast_add, ← Int.natCast_add]
+  unfold walBswapNat
+  simp only [Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+  rw [show (2 : Nat) ^ 24 = 16777216 by decide,
+      show (2 : Nat) ^ 8 = 256 by decide]
+  rfl
+
+theorem byteswap32_eval {env : Env} {m : Mem} {x : SExpr} {L : Int}
+    (hx : Sealean.C.Source.evalExpr env m x = .ok (.int L)) (hxty : x.ty = .u32)
+    (h0 : 0 ≤ L) (h1 : L < 2 ^ 32) :
+    Sealean.C.Source.evalExpr env m (bswap32 x) = .ok (.int (walBswapNat L.toNat)) := by
+  have h255 : castVal .int .u32 (.int (↑(255 : Nat))) = .ok (.int (↑(255 : Nat))) := rfl
+  have h65280 : castVal .int .u32 (.int (↑(65280 : Nat))) = .ok (.int (↑(65280 : Nat))) := rfl
+  have h16711680 : castVal .int .u32 (.int (↑(16711680 : Nat))) =
+      .ok (.int (↑(16711680 : Nat))) := rfl
+  have h4278190080 : castVal .u32 .u32 (.int (↑(4278190080 : Nat))) =
+      .ok (.int (↑(4278190080 : Nat))) := rfl
+  have h24 : castVal .int .int (.int (↑(24 : Nat))) = .ok (.int (↑(24 : Nat))) := rfl
+  have h8 : castVal .int .int (.int (↑(8 : Nat))) = .ok (.int (↑(8 : Nat))) := rfl
+  have hpromote : STy.promote .int = .int := rfl
+  have hL : L % 2 ^ 32 = L := Int.emod_eq_of_lt h0 h1
+  simp only [SExpr.ty] at hxty
+  simp only [bswap32, Sealean.C.Source.evalExpr, hx, hxty, SExpr.ty, hpromote, STy.target, arithOpToVal, shiftOpToVal,
+    castVal_u32_mod, val_arith_band_u32, val_arith_add_u32,
+    val_arith_shl_u32' _ (k := 24) (by decide),
+    val_arith_shl_u32' _ (k := 8) (by decide),
+    val_arith_shr_u32' _ (k := 8) (by decide),
+    val_arith_shr_u32' _ (k := 24) (by decide),
+    h255, h65280, h16711680, h4278190080, h24, h8, hL]
+  simp only [Int.toNat_natCast, Int.emod_emod]
+  rw [walBswapInt]
+
 end Sealean.Sqlite.Wal
