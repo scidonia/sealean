@@ -4032,23 +4032,27 @@ theorem walStoredU32_cell_other {m : Mem} {blk : Alloc} {b : Block}
     rw [Sealean.C.Source.Fragment.frag_chunk_encode_length .u32 (.int w)]
     rw [Chunk.size_u32]
   by_cases hb : b' = b
-  · subst hb
+  · have hblk2 : m.blocks b = some blk := by rw [← hb]; exact hblk
     have hnot : ¬ (o ≤ j ∧ j < o + (Chunk.encode .u32 (.int w)).length) := by
       rcases h with h | h | h
-      · exact absurd rfl h
+      · exact absurd hb h
       · omega
       · omega
     by_cases hj : j < blk.size
-    · have h1 : (walStoredU32 m blk b o w).cell? b j =
+    · have h1 : (walStoredU32 m blk b o w).cell? b' j =
           some ((blk.writeRange o (Chunk.encode .u32 (.int w))).data j) := by
-        simp [Mem.cell?, walStoredU32, hblk, hj, writeRange_size]
-      have h2 : m.cell? b j = some (blk.data j) := by
-        simp [Mem.cell?, hblk, hj]
-      rw [h1, h2, writeRange_out _ _ _ hnot]
-    · have h1 : (walStoredU32 m blk b o w).cell? b j = none := by
-        simp [Mem.cell?, walStoredU32, hblk, hj, writeRange_size]
-      have h2 : m.cell? b j = none := by
-        simp [Mem.cell?, hblk, hj]
+        rw [hb]
+        simp [Mem.cell?, walStoredU32, hblk2, hj, Alloc.writeRange_size]
+      have h2 : m.cell? b' j = some (blk.data j) := by
+        rw [hb]
+        simp [Mem.cell?, hblk2, hj]
+      rw [h1, h2, Alloc.writeRange_out _ _ _ hnot]
+    · have h1 : (walStoredU32 m blk b o w).cell? b' j = none := by
+        rw [hb]
+        simp [Mem.cell?, walStoredU32, hblk2, hj, Alloc.writeRange_size]
+      have h2 : m.cell? b' j = none := by
+        rw [hb]
+        simp [Mem.cell?, hblk2, hj]
       rw [h1, h2]
   · have hb' : (walStoredU32 m blk b o w).blocks b' = m.blocks b' := by
       simp [walStoredU32, hb]
@@ -4081,17 +4085,17 @@ theorem DisjointRanges.not_mem_left {b o n b' o' n' : Nat}
     (hj : o ≤ j ∧ j < o + n) :
     b ≠ b' ∨ j < o' ∨ o' + n' ≤ j := by
   by_cases hbb : b = b'
-  · subst hbb
-    unfold DisjointRanges at h
+  · unfold DisjointRanges at h
     rcases h with h0 | h0 | h0 | h0 | h0
-    · subst h0; exfalso; omega
-    · subst h0
+    · exfalso
+      exact absurd (by simpa [h0] using hj.2) (Nat.not_lt.mpr hj.1)
+    · right
       by_cases hjo : j < o'
-      · exact Or.inr (Or.inl hjo)
-      · exact Or.inr (Or.inr (by omega))
-    · exact absurd rfl h0
-    · exact Or.inr (Or.inl (by omega))
-    · exact Or.inr (Or.inr (by omega))
+      · exact Or.inl hjo
+      · exact Or.inr (by simpa [h0] using Nat.le_of_not_lt hjo)
+    · exact absurd hbb h0
+    · exact Or.inr (Or.inl (Nat.lt_of_lt_of_le hj.2 h0))
+    · exact Or.inr (Or.inr (Nat.le_trans h0 hj.1))
   · exact Or.inl hbb
 
 /-- A `DisjointRanges` fact excludes a point of its second range from the
@@ -4101,17 +4105,17 @@ theorem DisjointRanges.not_mem_right {b o n b' o' n' : Nat}
     (hj : o' ≤ j ∧ j < o' + n') :
     b ≠ b' ∨ j < o ∨ o + n ≤ j := by
   by_cases hbb : b = b'
-  · subst hbb
-    unfold DisjointRanges at h
+  · unfold DisjointRanges at h
     rcases h with h0 | h0 | h0 | h0 | h0
-    · subst h0
+    · right
       by_cases hjo : j < o
-      · exact Or.inr (Or.inl hjo)
-      · exact Or.inr (Or.inr (by omega))
-    · subst h0; exfalso; omega
-    · exact absurd rfl h0
-    · exact Or.inr (Or.inr (by omega))
-    · exact Or.inr (Or.inl (by omega))
+      · exact Or.inl hjo
+      · exact Or.inr (by simpa [h0] using Nat.le_of_not_lt hjo)
+    · exfalso
+      exact absurd (by simpa [h0] using hj.2) (Nat.not_lt.mpr hj.1)
+    · exact absurd hbb h0
+    · exact Or.inr (Or.inr (Nat.le_trans h0 hj.1))
+    · exact Or.inr (Or.inl (Nat.lt_of_lt_of_le hj.2 h0))
   · exact Or.inl hbb
 
 /-- A store preserves the live-block set. -/
@@ -4159,7 +4163,7 @@ theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
     have h' := (hpres b).mpr hmn
     rw [hsome] at h'
     cases h'
-  obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists.mp hne
+  obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists'.mp hne
   exact h b blk' hnone hsome'.symm
 
 theorem Fresh4.trans {m0 m1 m2 : Mem} (h1 : Fresh4 m0 m1) (h2 : Fresh4 m1 m2) :
@@ -4167,8 +4171,8 @@ theorem Fresh4.trans {m0 m1 m2 : Mem} (h1 : Fresh4 m0 m1) (h2 : Fresh4 m1 m2) :
   intro b blk hnone hsome
   by_cases hm1 : m1.blocks b = none
   · exact h2 b blk hm1 hsome
-  · obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists.mp hm1
-    exact h1 b blk' hnone hsome'.symm
+  · obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists'.mp hm1
+    exact h1 b blk' hnone hsome'
 
 /-- The guards' three consequences. -/
 theorem guardsHold_parts {f : Frame} (h : guardsHold f = true) :
