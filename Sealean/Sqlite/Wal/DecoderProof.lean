@@ -1089,4 +1089,317 @@ theorem walGet4byte_body_run
   rw [walHelperBody_eq]
   exact SRunN.step hstep1 (SRunN.step hstep2 (SRunN.step hstep3
     (SRunN.step hstep4 (SRunN.zero _))))
+
+/-! ## Four-byte words and byte lists -/
+
+/-- The pinned byteswap of a little-endian word is the big-endian word of the
+same bytes. -/
+theorem bswap32Word_leWord4 (b0 b1 b2 b3 : UInt8) :
+    bswap32Word ((leWord [b0, b1, b2, b3] : Nat) : Int)
+      = ((beWord [b0, b1, b2, b3] : Nat) : Int) := by
+  have hlt : leWord [b0, b1, b2, b3] < 2 ^ 32 := leWord_lt _
+  have h0 : (0 : Int) ≤ ((leWord [b0, b1, b2, b3] : Nat) : Int) := Int.natCast_nonneg _
+  have hltI : ((leWord [b0, b1, b2, b3] : Nat) : Int) < (2 : Int) ^ 32 := by
+    have h : (2 : Int) ^ 32 = ((2 ^ 32 : Nat) : Int) := by decide
+    rw [h]
+    exact Int.ofNat_lt.mpr hlt
+  unfold bswap32Word
+  rw [show Val.normalize 32 ((leWord [b0, b1, b2, b3] : Nat) : Int)
+        = ((leWord [b0, b1, b2, b3] : Nat) : Int) from by
+      unfold Val.normalize
+      exact Int.emod_eq_of_lt h0 hltI]
+  have hbridge : ((((leWord [b0, b1, b2, b3] : Nat) : Int) % 256) * 2 ^ 24
+      + ((((leWord [b0, b1, b2, b3] : Nat) : Int) / 256) % 256) * 2 ^ 16
+      + ((((leWord [b0, b1, b2, b3] : Nat) : Int) / 65536) % 256) * 2 ^ 8
+      + ((((leWord [b0, b1, b2, b3] : Nat) : Int) / 16777216) % 256))
+      = ((walBswapBytes (leWord [b0, b1, b2, b3]) : Nat) : Int) := by
+    unfold walBswapBytes
+    simp only [Int.natCast_add, Int.natCast_mul, Int.natCast_emod,
+      Int.natCast_ediv, Int.natCast_pow]
+    rfl
+  rw [hbridge, walBswapBytes_leWord]
+
+/-- The big-endian word reads only the first four bytes of its list. -/
+theorem beWord_eq_take4 (bs : Bytes) : beWord bs = beWord (bs.take 4) := by
+  unfold beWord
+  rw [← walByteAt_take bs 4 0 (by decide), ← walByteAt_take bs 4 1 (by decide),
+      ← walByteAt_take bs 4 2 (by decide), ← walByteAt_take bs 4 3 (by decide)]
+
+/-- The big-endian word at an offset is the big-endian word of the four bytes
+that start there. -/
+theorem beWord_take4_drop (bs : Bytes) (o : Nat) :
+    beWord (bs.drop o) =
+      beWord [bs.getD o 0, bs.getD (o + 1) 0, bs.getD (o + 2) 0, bs.getD (o + 3) 0] := by
+  rw [beWord_eq_take4 (bs.drop o)]
+  have htake : (bs.drop o).take 4 = (List.take 8 (bs.drop o)).take 4 := by
+    rw [List.take_take]
+    rfl
+  rw [htake, ← beWord_eq_take4 (List.take 8 (bs.drop o)), beWord_take8_drop]
+
+/-- The little-endian word of a stored 32-bit value's four bytes is that
+value. -/
+theorem leWord_leBytes4 (w : Int) (h0 : 0 ≤ w) (h1 : w < 2 ^ 32) :
+    leWord [UInt8.ofNat ((w / ((256 : Int) ^ 0)) % 256).toNat,
+            UInt8.ofNat ((w / ((256 : Int) ^ 1)) % 256).toNat,
+            UInt8.ofNat ((w / ((256 : Int) ^ 2)) % 256).toNat,
+            UInt8.ofNat ((w / ((256 : Int) ^ 3)) % 256).toNat] = w.toNat := by
+  have h := wal_dec_enc_u32 w h0 h1
+  have henc : Chunk.encode .u32 (.int w) =
+      [MemVal.byte (UInt8.ofNat ((w / ((256 : Int) ^ 0)) % 256).toNat),
+       MemVal.byte (UInt8.ofNat ((w / ((256 : Int) ^ 1)) % 256).toNat),
+       MemVal.byte (UInt8.ofNat ((w / ((256 : Int) ^ 2)) % 256).toNat),
+       MemVal.byte (UInt8.ofNat ((w / ((256 : Int) ^ 3)) % 256).toNat)] := by
+    simp only [Chunk.encode, Chunk.encodeInt, Chunk.size,
+      show (List.range 4) = [0, 1, 2, 3] from by decide,
+      List.map_cons, List.map_nil]
+  rw [henc, u32_decode_bytes] at h
+  have hval : ((leWord [UInt8.ofNat ((w / ((256 : Int) ^ 0)) % 256).toNat,
+            UInt8.ofNat ((w / ((256 : Int) ^ 1)) % 256).toNat,
+            UInt8.ofNat ((w / ((256 : Int) ^ 2)) % 256).toNat,
+            UInt8.ofNat ((w / ((256 : Int) ^ 3)) % 256).toNat] : Nat) : Int) = w := by
+    injection h
+  exact Int.natCast_inj.mp (by rw [hval, Int.toNat_of_nonneg h0])
+
+/-! ## Loading a byte run and comparing two -/
+
+/-- A byte cell witnesses its block, bounds and content. -/
+theorem walCell_byte_block {m : Mem} {b : Block} {o : Nat} {v : UInt8}
+    (h : m.cell? b o = some (.byte v)) :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ o < blk.size ∧ blk.data o = .byte v := by
+  have hlive : ∃ blk : Alloc, m.blocks b = some blk := by
+    cases h' : m.blocks b with
+    | none => rw [Mem.cell?, h'] at h; cases h
+    | some blk => exact ⟨blk, rfl⟩
+  obtain ⟨blk, hblk⟩ := hlive
+  by_cases hlt : o < blk.size
+  · refine ⟨blk, hblk, hlt, ?_⟩
+    have hcell : some (blk.data o) = some (.byte v) := by
+      simpa [Mem.cell?, hblk, if_pos hlt] using h
+    exact Option.some.inj hcell
+  · have hnone : m.cell? b o = none := by simp [Mem.cell?, hblk, if_neg hlt]
+    rw [hnone] at h
+    cases h
+
+/-- A `u8` load of a byte cell is the byte's value. -/
+theorem load_u8_of_cell {m : Mem} {b : Block} {o : Nat} {v : UInt8}
+    (h : m.cell? b o = some (.byte v)) :
+    m.load .u8 b o = .ok (.int (v.toNat : Int)) := by
+  obtain ⟨blk, hblk, hlt, hdata⟩ := walCell_byte_block h
+  exact load_u8_byte hblk hlt hdata
+
+/-- A run of initialized bytes loads as the list of their values. -/
+theorem walLoadBytes_cells {m : Mem} {b : Block} :
+    ∀ (n : Nat) (o : Nat) (d : Nat → UInt8),
+      (∀ i, i < n → m.cell? b (o + i) = some (.byte (d i))) →
+      loadBytes m b o n =
+        .ok ((List.range n).map fun i => .int (((d i).toNat : Nat) : Int))
+  | 0, o, d, h => rfl
+  | n + 1, o, d, h => by
+      rw [show loadBytes m b o (n + 1) =
+        (match m.load .u8 b o with
+         | Except.error f => Except.error f
+         | Except.ok v => match loadBytes m b (o + 1) n with
+             | Except.error f => Except.error f
+             | Except.ok vs => Except.ok (v :: vs)) from rfl]
+      rw [load_u8_of_cell (by simpa using h 0 (by omega))]
+      rw [walLoadBytes_cells n (o + 1) (fun i => d (i + 1)) (fun i hi => by
+        have hh := h (i + 1) (by omega)
+        rwa [show o + (i + 1) = o + 1 + i by omega] at hh)]
+      dsimp only
+      rw [List.range_succ_eq_map, List.map_cons]
+      congr 1
+      rw [List.cons.injEq]
+      refine ⟨rfl, ?_⟩
+      rw [List.map_map]
+      apply List.map_congr_left
+      intro i _
+      rfl
+
+/-- The `getD` values of the first `n` bytes are the byte list's prefix. -/
+theorem map_range_getD_take (xs : Bytes) :
+    ∀ {n : Nat}, n ≤ xs.length →
+      (List.range n).map (fun i => xs.getD i 0) = xs.take n
+  | 0, _ => rfl
+  | n + 1, hn => by
+      cases xs with
+      | nil => simp at hn
+      | cons b rest =>
+          rw [List.range_succ_eq_map, List.map_cons]
+          congr 1
+          rw [List.map_map]
+          have htail : List.map ((fun i => (b :: rest).getD i 0) ∘ Nat.succ)
+              (List.range n) = List.map (fun i => rest.getD i 0) (List.range n) := by
+            apply List.map_congr_left
+            intro i _
+            simp only [Function.comp, Nat.succ_eq_add_one, List.getD_cons_succ]
+          rw [htail]
+          exact map_range_getD_take rest (by simpa using hn)
+
+/-- A byte list is its own list of `getD` values. -/
+theorem map_range_getD_int (xs : Bytes) :
+    (List.range xs.length).map (fun i => Val.int (((xs.getD i 0).toNat : Nat) : Int))
+      = xs.map (fun b => Val.int ((b.toNat : Nat) : Int)) := by
+  have h : (List.range xs.length).map (fun i => Val.int (((xs.getD i 0).toNat : Nat) : Int))
+      = ((List.range xs.length).map (fun i => xs.getD i 0)).map
+          (fun b => Val.int ((b.toNat : Nat) : Int)) := by
+    rw [List.map_map]
+    rfl
+  rw [h, map_range_getD_take xs (Nat.le_refl _),
+    List.take_of_length_le (Nat.le_refl _)]
+
+/-- The value mapping on bytes is injective. -/
+theorem val_int_u8_injective :
+    Function.Injective (fun b : UInt8 => Val.int ((b.toNat : Nat) : Int)) := by
+  intro a b h
+  have h' : ((a.toNat : Nat) : Int) = ((b.toNat : Nat) : Int) := by injection h
+  have h'' : a.toNat = b.toNat := Int.natCast_inj.mp h'
+  exact UInt8.toNat_inj.mp h''
+
+/-- Lists of `getD` values agree exactly when the lists agree. -/
+theorem map_range_getD_int_eq {xs ys : Bytes} {n : Nat}
+    (hnx : xs.length = n) (hny : ys.length = n)
+    (h : (List.range n).map (fun i => Val.int (((xs.getD i 0).toNat : Nat) : Int))
+      = (List.range n).map (fun i => Val.int (((ys.getD i 0).toNat : Nat) : Int))) :
+    xs = ys := by
+  have h1 := map_range_getD_int xs
+  have h2 := map_range_getD_int ys
+  rw [hnx] at h1
+  rw [hny] at h2
+  rw [h1, h2] at h
+  exact (List.map_inj_right (l := xs) (l' := ys)
+    (fun a b hh => val_int_u8_injective hh)).mp h
+
+/-- Two initialized byte runs compare equal exactly when their byte lists are
+equal. -/
+theorem walBytesEqual_of_cells {m : Mem} {ba oa bb ob n : Nat} {xs ys : Bytes}
+    (hlenx : xs.length = n) (hleny : ys.length = n)
+    (ha : ∀ i, i < n → m.cell? ba (oa + i) = some (.byte (xs.getD i 0)))
+    (hb : ∀ i, i < n → m.cell? bb (ob + i) = some (.byte (ys.getD i 0))) :
+    bytesEqual m (ba, oa) (bb, ob) n = .ok (xs = ys) := by
+  unfold bytesEqual
+  simp only [walLoadBytes_cells n oa (fun i => xs.getD i 0) ha,
+    walLoadBytes_cells n ob (fun i => ys.getD i 0) hb]
+  have hiff : ((List.range n).map (fun i => Val.int (((xs.getD i 0).toNat : Nat) : Int))
+      = (List.range n).map (fun i => Val.int (((ys.getD i 0).toNat : Nat) : Int)))
+      ↔ xs = ys := by
+    constructor
+    · intro h
+      exact map_range_getD_int_eq hlenx hleny h
+    · intro h; rw [h]
+  congr 1
+  rw [decide_eq_decide]
+  exact hiff
+
+/-- Two initialized byte runs with different byte lists compare unequal. -/
+theorem walBytesEqual_eq_false_of_ne {m : Mem} {ba oa bb ob n : Nat} {xs ys : Bytes}
+    (hlenx : xs.length = n) (hleny : ys.length = n)
+    (ha : ∀ i, i < n → m.cell? ba (oa + i) = some (.byte (xs.getD i 0)))
+    (hb : ∀ i, i < n → m.cell? bb (ob + i) = some (.byte (ys.getD i 0)))
+    (hne : xs ≠ ys) :
+    bytesEqual m (ba, oa) (bb, ob) n = .ok false := by
+  rw [walBytesEqual_of_cells hlenx hleny ha hb]
+  have hd : decide (xs = ys) = false := by
+    cases hdec : decide (xs = ys) with
+    | false => rfl
+    | true => exact False.elim (absurd (of_decide_eq_true hdec) hne)
+  exact congrArg Except.ok hd
+
+/-! ## Evaluating the decoder's expressions -/
+
+/-- `&x->f` evaluates to the field's address. -/
+theorem walEval_addrOfField (env : Env) (m : Mem) (b : Block) (o off : Nat)
+    (x : VarName) (t : STy) (fname : String) (t' : STy)
+    (h : env x = some (.ptr b o)) :
+    Sealean.C.Source.evalExpr env m (.addrOfField (.var x t) fname off t')
+      = .ok (.ptr b (o + off)) := by
+  show (match Sealean.C.Source.evalExpr env m (.var x t) with
+    | Except.error f => Except.error f
+    | Except.ok v => match v with
+        | Val.ptr b' o' => Except.ok (Val.ptr b' (o' + off))
+        | _ => Except.error .undefinedValue) = .ok (.ptr b (o + off))
+  rw [walEvalVar h]
+
+/-- `x->f` used as an array decays to the field's address. -/
+theorem walEval_decay (env : Env) (m : Mem) (b : Block) (o off : Nat)
+    (x : VarName) (t : STy) (fname : String) (t' : STy)
+    (h : env x = some (.ptr b o)) :
+    Sealean.C.Source.evalExpr env m (.decay (.var x t) fname off t')
+      = .ok (.ptr b (o + off)) := by
+  show (match Sealean.C.Source.evalExpr env m (.var x t) with
+    | Except.error f => Except.error f
+    | Except.ok v => match v with
+        | Val.ptr b' o' => Except.ok (Val.ptr b' (o' + off))
+        | _ => Except.error .undefinedValue) = .ok (.ptr b (o + off))
+  rw [walEvalVar h]
+
+/-- A field load reads the chunk at the field's offset. -/
+theorem walEval_fieldLoad (env : Env) (m : Mem) (b : Block) (o off : Nat)
+    (x : VarName) (t : STy) (fname : String) (t' : STy) (c : Chunk) (v : Val)
+    (h : env x = some (.ptr b o))
+    (hc : Chunk.ofTy? t'.target = some c)
+    (hload : m.load c b (o + off) = .ok v) :
+    Sealean.C.Source.evalExpr env m (.fieldLoad (.var x t) fname off t') = .ok v := by
+  show (match Sealean.C.Source.evalExpr env m (.var x t) with
+    | Except.error f => Except.error f
+    | Except.ok val => match val with
+        | Val.ptr b' o' => match Chunk.ofTy? t'.target with
+            | none => Except.error .badChunk
+            | some c' => m.load c' b' (o' + off)
+        | _ => Except.error .undefinedValue) = .ok v
+  rw [walEvalVar h]
+  dsimp only
+  rw [hc]
+  dsimp only
+  exact hload
+
+/-- A byte comparison evaluates to zero exactly when the runs are equal. -/
+theorem walEval_memcmp (env : Env) (m : Mem) (a b : SExpr) (n : Nat)
+    (ba oa bb ob : Nat) (eq : Bool)
+    (ha : Sealean.C.Source.evalExpr env m a = .ok (.ptr ba oa))
+    (hb : Sealean.C.Source.evalExpr env m b = .ok (.ptr bb ob))
+    (he : bytesEqual m (ba, oa) (bb, ob) n = .ok eq) :
+    Sealean.C.Source.evalExpr env m (.memcmp a b n)
+      = .ok (.int (if eq then 0 else 1)) := by
+  show (match Sealean.C.Source.evalExpr env m a with
+    | Except.error f => Except.error f
+    | Except.ok va => match Sealean.C.Source.evalExpr env m b with
+        | Except.error f => Except.error f
+        | Except.ok vb => match va, vb with
+            | Val.ptr ba' oa', Val.ptr bb' ob' =>
+                match bytesEqual m (ba', oa') (bb', ob') n with
+                | Except.error f => Except.error f
+                | Except.ok true => Except.ok (Val.int 0)
+                | Except.ok false => Except.ok (Val.int 1)
+            | _, _ => Except.error .undefinedValue)
+      = .ok (.int (if eq then 0 else 1))
+  rw [ha]
+  dsimp only
+  rw [hb]
+  dsimp only
+  rw [he]
+  cases eq <;> rfl
+
+/-- `&x[k]` at a byte element evaluates to the pointer past `k` bytes. -/
+theorem walEval_addrOfIndex (env : Env) (m : Mem) (blk : Alloc) (b : Block) (o k : Nat)
+    (x : VarName) (t : STy)
+    (h : env x = some (.ptr b o))
+    (hblk : m.blocks b = some blk) (hb : o + k ≤ blk.size) (hk : k < 2 ^ 31) :
+    Sealean.C.Source.evalExpr env m (.addrOfIndex (.var x t) (.num k .int) (.ptr .u8))
+      = .ok (.ptr b (o + k)) := by
+  apply evalExpr_addrOfIndex_var (ha := walEvalVar h) (hi := rfl)
+  have hint : Ty.interpret .i32 (k : Int) = (k : Int) := by
+    unfold Ty.interpret
+    simp only [Ty.isSigned, if_true]
+    unfold Val.signedValue Val.normalize
+    have h0 : (0 : Int) ≤ (k : Int) := Int.natCast_nonneg k
+    have h32 : (2 : Int) ^ Ty.i32.bitWidth = ((2 ^ 32 : Nat) : Int) := by decide
+    have h31 : (2 : Int) ^ (Ty.i32.bitWidth - 1) = ((2 ^ 31 : Nat) : Int) := by decide
+    rw [Int.emod_eq_of_lt h0 (by rw [h32]; exact Int.ofNat_lt.mpr (by omega : k < 2 ^ 32))]
+    rw [if_pos (by rw [h31]; exact Int.ofNat_lt.mpr hk)]
+  have hsz : (Ty.sizeOf Ty.u8 : Int) = 1 := rfl
+  change m.ptrAdd (.ptr b o) (Ty.interpret .i32 (k : Int) * (Ty.sizeOf Ty.u8 : Int))
+    = .ok (.ptr b (o + k))
+  rw [hint, hsz, Int.mul_one]
+  exact ptrAdd_nat hblk hb
+
 end Sealean.Sqlite.Wal
