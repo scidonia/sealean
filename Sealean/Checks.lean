@@ -629,4 +629,25 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.decodeBytes_byte4
 #print axioms Sealean.Sqlite.Wal.decodeBytes_encodeInt_u32
 
+#print axioms Sealean.Sqlite.Wal.evalExpr_addrOfIndex_var
+#print axioms Sealean.Sqlite.Wal.wal_eval_aEnd
+#print axioms Sealean.Sqlite.Wal.load_u32_bounds
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_zero
+#print axioms Sealean.Sqlite.Wal.walSwapEnv_zero
+#print axioms Sealean.Sqlite.Wal.castVal_int_self
+#print axioms Sealean.Sqlite.Wal.val_arith_mod64
+#print axioms Sealean.Sqlite.Wal.evalExpr_arith_mod64
+#print axioms Sealean.Sqlite.Wal.evalCond_unrollCond
+#print axioms Sealean.Sqlite.Wal.walSeedRunNull
+#print axioms Sealean.Sqlite.Wal.walSeedRunLive
+#print axioms Sealean.Sqlite.Wal.walSeedStageNull
+#print axioms Sealean.Sqlite.Wal.walSeedStageLive
+#print axioms Sealean.Sqlite.Wal.walDeclRun
+#print axioms Sealean.Sqlite.Wal.walOrderRun
+#print axioms Sealean.Sqlite.Wal.wal_outRun
+#print axioms Sealean.Sqlite.Wal.walRetTailCompose
+#print axioms Sealean.Sqlite.Wal.walSRun_trans
+#print axioms Sealean.Sqlite.Wal.walChecksumProgWithTail_eq
+#print axioms Sealean.Sqlite.Wal.walChecksum_correct_of_tail
+
 end Sealean.Checks

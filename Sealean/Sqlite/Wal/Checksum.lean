@@ -170,12 +170,9 @@ def out1 : SStmt :=
 
 /-! ## The whole body -/
 
-/-- The emitted checksum body through both output stores, with the tail that
-follows them as a parameter. The tail is the reader's closing statement: the
-pinned `void` body falls off, and the WAL reader is to emit the implicit
-`return;` there; keeping it a parameter keeps the body identity stable while
-that tail is settled. -/
-def walCanonPrefix (tail : SStmt) : SStmt :=
+/-- The emitted checksum body through both output stores, ending at the closing
+`skip` of the function body. -/
+def walCanonBody : SStmt :=
   .seq (.decl "tmp" .u32 (.undef .u32))
     (.seq (.decl "s1" .u32 (.undef .u32))
       (.seq (.decl "s2" .u32 (.undef .u32))
@@ -184,17 +181,18 @@ def walCanonPrefix (tail : SStmt) : SStmt :=
           (.seq (.decl "aEnd" (.ptr .u32)
                   (.cast (.addrOfIndex (.var "a" (.ptr .u8))
                     (.var "nByte" .int) (.ptr .u8)) (.ptr .u32)))
-            (.seq seedIte (.seq orderIte (.seq out0 (.seq out1 tail))))))))
+            (.seq seedIte (.seq orderIte (.seq out0 (.seq out1 .skip))))))))
 
-/-- The statement after the second output store in the emitted body. -/
+/-- The emitted body with the statement the reader appends after it. A `void`
+function that falls off the end returns from the closing brace, and the WAL
+reader emits that implicit `return;` as an explicit `ret none` after the body,
+so the parameter is the tail that follows the whole inner body. -/
+def walCanonPrefix (tail : SStmt) : SStmt := .seq walCanonBody tail
+
+/-- The statement the emitted body carries after its canonical inner body. -/
 noncomputable def walBodyTail : SStmt :=
   match walChecksumBody with
-  | .seq (.decl "tmp" .u32 (.undef .u32))
-      (.seq (.decl "s1" .u32 (.undef .u32))
-      (.seq (.decl "s2" .u32 (.undef .u32))
-      (.seq (.decl "aData" (.ptr .u32) _)
-      (.seq (.decl "aEnd" (.ptr .u32) _)
-      (.seq _ (.seq _ (.seq _ (.seq _ tail)))))))) => tail
+  | .seq inner tail => if inner = walCanonBody then tail else .skip
   | _ => .skip
 
 /-- The kernel-checked tie: the emitted body is the canonical prefix closed by
@@ -2872,5 +2870,1418 @@ theorem decodeBytes_encodeInt_u32 {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 32) :
     have hp : (2 : Int) ^ 32 = 4294967296 := by decide
     rw [← hp]; exact h1
   omega
+
+
+set_option maxRecDepth 4000000
+set_option maxHeartbeats 4000000
+
+/-! ## The emitted definition's name and the tail-parameterized lookup -/
+
+theorem walChecksumEmittedFunc_name :
+    walChecksumEmittedFunc.name = "walChecksumBytes" := by
+  decide
+
+theorem walChecksumProgWithTail_lookup (tail : SStmt) :
+    (walChecksumProgWithTail tail).lookup "walChecksumBytes" =
+      some { walChecksumEmittedFunc with body := walCanonPrefix tail } := by
+  simp [walChecksumProgWithTail, Program.lookup, walChecksumEmittedFunc_name]
+
+/-! ## Parameter binding -/
+
+theorem walChecksumEmittedFunc_params :
+    walChecksumEmittedFunc.params =
+      [("nativeCksum", .int), ("a", .ptr .u8), ("nByte", .int),
+       ("aIn", .ptr .u32), ("aOut", .ptr .u32)] :=
+  walChecksumEmittedFunc_shape.2.2
+
+theorem walBindParams_nativeCksum (nativeV : Int) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
+    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
+      "nativeCksum" = some (.int nativeV) := by
+  rw [walChecksumEmittedFunc_params]
+  rfl
+
+theorem walBindParams_a (nativeV : Int) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
+    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
+      "a" = some (.ptr aBlock aOff) := by
+  rw [walChecksumEmittedFunc_params]
+  rfl
+
+theorem walBindParams_nByte (nativeV : Int) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
+    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
+      "nByte" = some (.int (nByte : Int)) := by
+  rw [walChecksumEmittedFunc_params]
+  rfl
+
+theorem walBindParams_aIn (nativeV : Int) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
+    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
+      "aIn" = some aIn := by
+  rw [walChecksumEmittedFunc_params]
+  rfl
+
+theorem walBindParams_aOut (nativeV : Int) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
+    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
+      "aOut" = some (.ptr aOutBlock aOutOff) := by
+  rw [walChecksumEmittedFunc_params]
+  rfl
+
+theorem walBindParams_other (nativeV : Int) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) (y : VarName)
+    (h1 : y ≠ "nativeCksum") (h2 : y ≠ "a") (h3 : y ≠ "nByte")
+    (h4 : y ≠ "aIn") (h5 : y ≠ "aOut") :
+    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
+      y = none := by
+  rw [walChecksumEmittedFunc_params]
+  simp [Sealean.C.Source.bindParams, h1, h2, h3, h4, h5]
+
+/-! ## Cast helpers -/
+
+theorem walCastUndef (src dst : STy) : castVal src dst .undef = .ok .undef := rfl
+
+theorem walCastPtrPtr {t₁ t₂ : STy} {b : Block} {o : Nat} :
+    castVal (.ptr t₁) (.ptr t₂) (.ptr b o) = .ok (.ptr b o) := rfl
+
+/-- A successful load witnesses the block it read and the range it covered. -/
+theorem wal_load_blocks {m : Mem} {c : Chunk} {b : Block} {o : Nat} {v : Val}
+    (h : m.load c b o = .ok v) :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ o + c.size ≤ blk.size := by
+  unfold Mem.load at h
+  split at h
+  · simp at h
+  · rename_i blk hb
+    split at h
+    · simp at h
+    · rename_i hle
+      exact ⟨blk, hb, Nat.le_of_not_lt hle⟩
+
+/-! ## u32 store and load vocabulary -/
+
+def walEncList (n : Nat) (x : Int) : List MemVal :=
+  (List.range n).map fun i => MemVal.byte (UInt8.ofNat ((x / ((256 : Int) ^ i)) % 256).toNat)
+
+theorem wal_byte_val (x : Int) (h0 : 0 ≤ x) :
+    ((UInt8.ofNat ((x % 256).toNat)).toNat : Int) = x % 256 := by
+  rw [UInt8.toNat_ofNat']
+  have hm : (x % 256).toNat % 256 = (x % 256).toNat := by
+    apply Nat.mod_eq_of_lt
+    have h1 : 0 ≤ x % 256 := Int.emod_nonneg x (by decide)
+    have h2 : x % 256 < 256 := Int.emod_lt_of_pos x (by decide)
+    omega
+  rw [hm, Int.toNat_of_nonneg (Int.emod_nonneg x (by decide))]
+
+theorem wal_dec_enc (n : Nat) {x : Int} (h0 : 0 ≤ x) (hlt : x < (256 : Int) ^ n) :
+    Chunk.decodeBytes (walEncList n x) = some x := by
+  induction n generalizing x with
+  | zero => simp [walEncList, Chunk.decodeBytes] at hlt ⊢; omega
+  | succ n ih =>
+      have hpow : (256 : Int) ^ (n + 1) = (256 : Int) ^ n * 256 := Int.pow_succ 256 n
+      have hx0 : 0 ≤ x / 256 := Int.ediv_nonneg h0 (by decide)
+      have hxlt : x / 256 < (256 : Int) ^ n := by
+        by_cases hlt' : x / 256 < (256 : Int) ^ n
+        · exact hlt'
+        · exfalso
+          have hge' : (256 : Int) ^ n ≤ x / 256 := by omega
+          have hmul := Int.mul_le_mul_of_nonneg_right hge' (show (0:Int) ≤ 256 by decide)
+          have hle : 256 * (x / 256) ≤ x := Int.mul_ediv_self_le (x := x) (by decide : (256:Int) ≠ 0)
+          rw [hpow] at hlt; rw [Int.mul_comm] at hmul; omega
+      have htail : List.map (fun i => MemVal.byte (UInt8.ofNat ((x / ((256 : Int) ^ i)) % 256).toNat))
+            (List.map Nat.succ (List.range n)) = walEncList n (x / 256) := by
+        rw [List.map_map]
+        apply List.map_congr_left
+        intro j _
+        simp only [Function.comp]
+        congr 1
+        rw [Int.pow_succ, Int.ediv_ediv_of_nonneg (by decide : (0:Int) ≤ 256)]
+        congr 1
+        rw [Int.mul_comm]
+      rw [walEncList, List.range_succ_eq_map, List.map_cons, htail]
+      simp only [Chunk.decodeBytes]
+      rw [ih hx0 hxlt]
+      simp only [Option.map_some]
+      have hb : ((UInt8.ofNat ((x / ((256:Int) ^ 0)) % 256).toNat).toNat : Int) = x % 256 := by
+        simpa using wal_byte_val x h0
+      rw [hb, Int.emod_add_mul_ediv]
+
+theorem wal_dec_enc_u32 (v : Int) (h0 : 0 ≤ v) (h1 : v < 2 ^ 32) :
+    Chunk.decode .u32 (Chunk.encode .u32 (.int v)) = .int v := by
+  have h : Chunk.decodeBytes (walEncList 4 v) = some v := by
+    have := wal_dec_enc 4 (x := v) h0 (by rw [show (256 : Int) ^ 4 = 2 ^ 32 by decide]; exact h1)
+    simpa [walEncList, Chunk.encodeInt] using this
+  have henc : Chunk.encode .u32 (.int v) = walEncList 4 v := by
+    simp [Chunk.encode, Chunk.encodeInt, Chunk.size, walEncList]
+  rw [henc]
+  simp [Chunk.decode, h, Chunk.interpret, Chunk.signed, Val.normalize]
+  exact Int.emod_eq_of_lt h0 h1
+
+def walStoredU32 (m : Mem) (blk : Alloc) (b : Block) (o : Offset) (w : Int) : Mem :=
+  { m with blocks := fun x => if x = b then some (blk.writeRange o (Chunk.encode .u32 (.int w))) else m.blocks x }
+
+theorem wal_store_u32 {m : Mem} {blk : Alloc} {b : Block} {o : Nat} {w : Int}
+    (hblk : m.blocks b = some blk) (hb : o + 4 ≤ blk.size) (hal : o % 4 = 0)
+    (hw : blk.canWrite o 4 = true) :
+    m.store .u32 b o (.int w) = .ok (walStoredU32 m blk b o w) := by
+  have hnot : ¬ o + 4 > blk.size := Nat.not_lt.mpr hb
+  have hmod : ¬ o % 4 ≠ 0 := by simpa using hal
+  simp [Mem.store, walStoredU32, hblk, hnot, hmod, hw, Chunk.align]
+
+theorem wal_load_stored {m : Mem} {blk : Alloc} {b : Block} {o : Nat} {w : Int}
+    (hblk : m.blocks b = some blk) (hb : o + 4 ≤ blk.size) (hal : o % 4 = 0)
+    (h0 : 0 ≤ w) (h1 : w < 2 ^ 32) :
+    (walStoredU32 m blk b o w).load .u32 b o = .ok (.int w) := by
+  unfold Mem.load
+  rw [show (walStoredU32 m blk b o w).blocks b
+      = some (blk.writeRange o (Chunk.encode .u32 (.int w))) from by
+        simp [walStoredU32]]
+  dsimp only
+  rw [if_neg (by rw [Chunk.size_u32]; exact Nat.not_lt.mpr hb)]
+  rw [if_neg (by rw [Chunk.align_u32]; exact fun h => h hal)]
+  have hcells : (List.range Chunk.u32.size).map
+      (fun i => (blk.writeRange o (Chunk.encode .u32 (.int w))).data (o + i))
+      = Chunk.u32.encode (.int w) := by
+    rw [Chunk.size_u32, show (List.range 4) = [0,1,2,3] from by decide]
+    simp only [List.map_cons, List.map_nil]
+    rw [Alloc.writeRange_at blk o _ (i := 0) (by simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u32]),
+        Alloc.writeRange_at blk o _ (i := 1) (by simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u32]),
+        Alloc.writeRange_at blk o _ (i := 2) (by simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u32]),
+        Alloc.writeRange_at blk o _ (i := 3) (by simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u32])]
+    simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u32, List.range_succ_eq_map]
+  rw [hcells, wal_dec_enc_u32 w h0 h1]
+  simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u32]
+
+/-! ## The `aEnd` initializer -/
+
+/-- A pointer-to-pointer cast evaluation: the cast target is a pointer type, so
+the conversion is the identity. -/
+theorem walEvalCastPtrPtr {env : Env} {m : Mem} {a : SExpr} {b : Block} {o : Nat}
+    (h : Sealean.C.Source.evalExpr env m a = .ok (.ptr b o)) :
+    Sealean.C.Source.evalExpr env m (.cast a (.ptr .u32)) = .ok (.ptr b o) := by
+  change (match Sealean.C.Source.evalExpr env m a with
+    | Except.error f => Except.error f
+    | Except.ok v => castVal a.ty (.ptr .u32) v) = .ok (.ptr b o)
+  rw [h]
+  rfl
+
+theorem walEvalVar {env : Env} {m : Mem} {x : VarName} {t : STy} {v : Val}
+    (h : env x = some v) :
+    Sealean.C.Source.evalExpr env m (.var x t) = .ok v := by
+  change (match env x with
+    | some v => Except.ok v
+    | none => Except.error Fault.unboundVariable) = .ok v
+  rw [h]
+
+/-- The `addrOfIndex` evaluation at a pointer type, with the index expression's
+value and the pointer addition supplied separately. The proof reduces only the
+emitted expression's own match, so the symbolic pointer addition is never
+normalized by the kernel. -/
+theorem evalExpr_addrOfIndex_var {env : Env} {m : Mem} {a i : SExpr} {τ : STy}
+    {b : Block} {o : Nat} {k : Int} {b' : Block} {o' : Nat}
+    (ha : Sealean.C.Source.evalExpr env m a = .ok (.ptr b o))
+    (hi : Sealean.C.Source.evalExpr env m i = .ok (.int k))
+    (hptr : m.ptrAdd (.ptr b o) (Ty.interpret i.ty.target k * (Ty.sizeOf τ.target : Int))
+      = .ok (.ptr b' o')) :
+    Sealean.C.Source.evalExpr env m (.addrOfIndex a i (.ptr τ)) = .ok (.ptr b' o') := by
+  unfold Sealean.C.Source.evalExpr
+  split
+  · rename_i heq
+    rw [ha] at heq
+    cases heq
+  · rename_i v heq
+    rw [ha] at heq
+    cases heq
+    split
+    · rename_i heq2
+      rw [hi] at heq2
+      cases heq2
+    · rename_i iv heq2
+      rw [hi] at heq2
+      cases heq2
+      split
+      · rename_i τ' heq
+        cases heq
+        split
+        · rename_i h1 h2
+          cases h1
+          cases h2
+          rw [hptr]
+        · simp_all
+      · simp_all
+
+theorem wal_eval_aEnd {env : Env} {m : Mem} {blk : Alloc} {b : Block} {o nByte : Nat}
+    (ha : env "a" = some (.ptr b o)) (hn : env "nByte" = some (.int (nByte : Int)))
+    (hblk : m.blocks b = some blk) (hin : o + nByte ≤ blk.size)
+    (hnb : nByte < 2 ^ 31) :
+    Sealean.C.Source.evalExpr env m
+      (.addrOfIndex (.var "a" (.ptr .u8)) (.var "nByte" .int) (.ptr .u8))
+      = .ok (.ptr b (o + nByte)) := by
+  have hlt : (nByte : Int) < (2 : Int) ^ 31 := by exact_mod_cast hnb
+  have hmod : (nByte : Int) % (2 : Int) ^ 32 = (nByte : Int) :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) (by omega)
+  have hs : Val.signedValue 32 (nByte : Int) = (nByte : Int) := by
+    unfold Val.signedValue Val.normalize
+    rw [hmod]
+    rw [show (2 : Int) ^ (32 - 1) = 2 ^ 31 by decide, ite_eq_left hlt]
+  have hval : Ty.interpret (SExpr.var "nByte" STy.int).ty.target (nByte : Int) *
+      (Ty.sizeOf (Ty.u8) : Int) = (nByte : Int) := by
+    simp [SExpr.ty, STy.target, Ty.interpret, Ty.isSigned, Ty.bitWidth, Ty.sizeOf, hs]
+  have h1 : Sealean.C.Source.evalExpr env m (.var "a" (.ptr .u8)) = .ok (.ptr b o) :=
+    walEvalVar (m := m) ha
+  have h2 : Sealean.C.Source.evalExpr env m (.var "nByte" .int) = .ok (.int (nByte : Int)) :=
+    walEvalVar (m := m) hn
+  have hp : m.ptrAdd (.ptr b o)
+      (Ty.interpret (SExpr.var "nByte" STy.int).ty.target (nByte : Int) *
+        (Ty.sizeOf (Ty.u8) : Int)) = .ok (.ptr b (o + nByte)) := by
+    rw [hval]
+    unfold Mem.ptrAdd
+    dsimp only
+    rw [ite_eq_right (by omega : ¬ (o : Int) + (nByte : Int) < 0)]
+    rw [hblk]
+    dsimp only
+    rw [show (o : Int) + (nByte : Int) = ((o + nByte : Nat) : Int) by push_cast; rfl]
+    rw [Int.toNat_natCast]
+    rw [ite_eq_left hin]
+  exact evalExpr_addrOfIndex_var h1 h2 hp
+
+/-! ## The declaration prefix and its final environment -/
+
+def walDecl0 : SStmt := .decl "tmp" .u32 (.undef .u32)
+
+def walDecl1 : SStmt := .decl "s1" .u32 (.undef .u32)
+
+def walDecl2 : SStmt := .decl "s2" .u32 (.undef .u32)
+
+def walDecl3 : SStmt :=
+  .decl "aData" (.ptr .u32) (.cast (.var "a" (.ptr .u8)) (.ptr .u32))
+
+def walDecl4 : SStmt :=
+  .decl "aEnd" (.ptr .u32)
+    (.cast (.addrOfIndex (.var "a" (.ptr .u8)) (.var "nByte" .int) (.ptr .u8))
+      (.ptr .u32))
+
+/-- The two output stores, closed by the body's final `skip`. -/
+def walOutBlock : SStmt := .seq out0 (.seq out1 .skip)
+
+/-- The loop path followed by the two output stores. -/
+def walOrderBlock : SStmt := .seq orderIte walOutBlock
+
+def walDeclRest : SStmt :=
+  .seq seedIte walOrderBlock
+
+def walDeclC0 : SStmt :=
+  .seq walDecl0 (.seq walDecl1 (.seq walDecl2 (.seq walDecl3
+    (.seq walDecl4 walDeclRest))))
+
+def walDeclC1 : SStmt :=
+  .seq walDecl1 (.seq walDecl2 (.seq walDecl3 (.seq walDecl4 walDeclRest)))
+
+def walDeclC2 : SStmt :=
+  .seq walDecl2 (.seq walDecl3 (.seq walDecl4 walDeclRest))
+
+def walDeclC3 : SStmt :=
+  .seq walDecl3 (.seq walDecl4 walDeclRest)
+
+def walDeclC4 : SStmt :=
+  .seq walDecl4 walDeclRest
+
+/-- The environment after the five declarations. -/
+def walDeclEnv (env : Env) (aBlock : Block) (aOff nByte : Nat) : Env :=
+  Env.update (Env.update (Env.update (Env.update (Env.update env
+    "tmp" .undef) "s1" .undef) "s2" .undef)
+    "aData" (.ptr aBlock aOff))
+    "aEnd" (.ptr aBlock (aOff + nByte))
+
+theorem walDeclEnv_aData (env : Env) (aBlock : Block) (aOff nByte : Nat) :
+    (walDeclEnv env aBlock aOff nByte) "aData" = some (.ptr aBlock aOff) := by
+  simp [walDeclEnv, Env.update]
+
+theorem walDeclEnv_aEnd (env : Env) (aBlock : Block) (aOff nByte : Nat) :
+    (walDeclEnv env aBlock aOff nByte) "aEnd" = some (.ptr aBlock (aOff + nByte)) := by
+  simp [walDeclEnv, Env.update]
+
+theorem walDeclEnv_s1 (env : Env) (aBlock : Block) (aOff nByte : Nat) :
+    (walDeclEnv env aBlock aOff nByte) "s1" = some .undef := by
+  simp [walDeclEnv, Env.update]
+
+theorem walDeclEnv_s2 (env : Env) (aBlock : Block) (aOff nByte : Nat) :
+    (walDeclEnv env aBlock aOff nByte) "s2" = some .undef := by
+  simp [walDeclEnv, Env.update]
+
+theorem walDeclEnv_tmp (env : Env) (aBlock : Block) (aOff nByte : Nat) :
+    (walDeclEnv env aBlock aOff nByte) "tmp" = some .undef := by
+  simp [walDeclEnv, Env.update]
+
+theorem walDeclEnv_other (env : Env) (aBlock : Block) (aOff nByte : Nat) {y : VarName}
+    (h1 : y ≠ "tmp") (h2 : y ≠ "s1") (h3 : y ≠ "s2") (h4 : y ≠ "aData")
+    (h5 : y ≠ "aEnd") :
+    (walDeclEnv env aBlock aOff nByte) y = env y := by
+  simp [walDeclEnv, Env.update, h1, h2, h3, h4, h5]
+
+/-- The five declarations run in eleven steps to the seed branch. -/
+theorem walDeclRun {env : Env} {m : Mem} {p : Program} {K : SCont} {tail : SStmt}
+    {aBlock : Block} {aOff nByte : Nat} {blk : Alloc}
+    (ha : env "a" = some (.ptr aBlock aOff))
+    (hn : env "nByte" = some (.int (nByte : Int)))
+    (hblk : m.blocks aBlock = some blk) (hin : aOff + nByte ≤ blk.size)
+    (hnb : nByte < 2 ^ 31) :
+    SRunN ⟨env, m, p, .void, walCanonPrefix tail, K⟩ 11
+      (.step ⟨walDeclEnv env aBlock aOff nByte, m, p, .void,
+        walDeclRest, .seq tail K⟩) := by
+  have hd3 : Sealean.C.Source.evalExpr env m
+      (.cast (.var "a" (.ptr .u8)) (.ptr .u32)) = .ok (.ptr aBlock aOff) := by
+    simp only [Sealean.C.Source.evalExpr, ha]
+    rfl
+  have hd4 : Sealean.C.Source.evalExpr env m
+      (.cast (.addrOfIndex (.var "a" (.ptr .u8)) (.var "nByte" .int) (.ptr .u8))
+        (.ptr .u32)) = .ok (.ptr aBlock (aOff + nByte)) :=
+    walEvalCastPtrPtr
+      (a := .addrOfIndex (.var "a" (.ptr .u8)) (.var "nByte" .int) (.ptr .u8))
+      (wal_eval_aEnd ha hn hblk hin hnb)
+  let e1 : Env := Env.update env "tmp" .undef
+  let e2 : Env := Env.update e1 "s1" .undef
+  let e3 : Env := Env.update e2 "s2" .undef
+  let e4 : Env := Env.update e3 "aData" (.ptr aBlock aOff)
+  let e5 : Env := Env.update e4 "aEnd" (.ptr aBlock (aOff + nByte))
+  have h0 : SStep ⟨env, m, p, .void, walCanonPrefix tail, K⟩
+      (.step ⟨env, m, p, .void, walCanonBody, .seq tail K⟩) :=
+    SStep.seqStep
+  have h1 : SStep ⟨env, m, p, .void, walDeclC0, .seq tail K⟩
+      (.step ⟨env, m, p, .void, walDecl0, .seq (walDeclC1) (.seq tail K)⟩) :=
+    SStep.seqStep
+  have h2 : SStep ⟨env, m, p, .void, walDecl0, .seq (walDeclC1) (.seq tail K)⟩
+      (.step ⟨e1, m, p, .void, walDeclC1, .seq tail K⟩) :=
+    SStep.declOk (v := .undef) (v' := .undef) rfl rfl SResume.seq
+  have h3 : SStep ⟨e1, m, p, .void, walDeclC1, .seq tail K⟩
+      (.step ⟨e1, m, p, .void, walDecl1, .seq (walDeclC2) (.seq tail K)⟩) :=
+    SStep.seqStep
+  have h4 : SStep ⟨e1, m, p, .void, walDecl1, .seq (walDeclC2) (.seq tail K)⟩
+      (.step ⟨e2, m, p, .void, walDeclC2, .seq tail K⟩) :=
+    SStep.declOk (v := .undef) (v' := .undef) rfl rfl SResume.seq
+  have h5 : SStep ⟨e2, m, p, .void, walDeclC2, .seq tail K⟩
+      (.step ⟨e2, m, p, .void, walDecl2, .seq (walDeclC3) (.seq tail K)⟩) :=
+    SStep.seqStep
+  have h6 : SStep ⟨e2, m, p, .void, walDecl2, .seq (walDeclC3) (.seq tail K)⟩
+      (.step ⟨e3, m, p, .void, walDeclC3, .seq tail K⟩) :=
+    SStep.declOk (v := .undef) (v' := .undef) rfl rfl SResume.seq
+  have h7 : SStep ⟨e3, m, p, .void, walDeclC3, .seq tail K⟩
+      (.step ⟨e3, m, p, .void, walDecl3, .seq (walDeclC4) (.seq tail K)⟩) :=
+    SStep.seqStep
+  have h8 : SStep ⟨e3, m, p, .void, walDecl3, .seq (walDeclC4) (.seq tail K)⟩
+      (.step ⟨e4, m, p, .void, walDeclC4, .seq tail K⟩) :=
+    SStep.declOk (v := .ptr aBlock aOff) (v' := .ptr aBlock aOff) hd3
+      walCastPtrPtr SResume.seq
+  have h9 : SStep ⟨e4, m, p, .void, walDeclC4, .seq tail K⟩
+      (.step ⟨e4, m, p, .void, walDecl4, .seq (walDeclRest) (.seq tail K)⟩) :=
+    SStep.seqStep
+  have h10 : SStep ⟨e4, m, p, .void, walDecl4, .seq (walDeclRest) (.seq tail K)⟩
+      (.step ⟨e5, m, p, .void, walDeclRest, .seq tail K⟩) :=
+    SStep.declOk (v := .ptr aBlock (aOff + nByte)) (v' := .ptr aBlock (aOff + nByte))
+      hd4 walCastPtrPtr SResume.seq
+  refine SRunN.step h0 (SRunN.step h1 (SRunN.step h2 (SRunN.step h3
+    (SRunN.step h4 (SRunN.step h5 (SRunN.step h6 (SRunN.step h7
+    (SRunN.step h8 (SRunN.step h9 (SRunN.step h10 (SRunN.zero ⟨e5, m, p, .void,
+      walDeclRest, .seq tail K⟩)))))))))))
+
+/-! ## The seed branch -/
+
+theorem walSeedCond_true {env : Env} {m : Mem} {sb : Block} {so : Nat}
+    (haIn : env "aIn" = some (.ptr sb so)) (hsb : sb ≠ 0) :
+    Sealean.C.Source.evalCond env m seedCond = .ok true := by
+  simp [seedCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, haIn,
+    Val.truthy, hsb]
+
+theorem walSeedCond_false {env : Env} {m : Mem}
+    (haIn : env "aIn" = some (.ptr 0 0)) :
+    Sealean.C.Source.evalCond env m seedCond = .ok false := by
+  simp [seedCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, haIn,
+    Val.truthy]
+
+theorem walSeedIndex0 {env : Env} {m : Mem} {sb : Block} {so : Nat} {v : Int}
+    (haIn : env "aIn" = some (.ptr sb so))
+    (hload : m.load .u32 sb so = .ok (.int v)) :
+    Sealean.C.Source.evalExpr env m
+      (.index (.var "aIn" (.ptr .u32)) (.num 0 .int) .u32) = .ok (.int v) := by
+  obtain ⟨blk, hblk, hbound⟩ := wal_load_blocks hload
+  rw [Chunk.size_u32] at hbound
+  simp only [Sealean.C.Source.evalExpr, haIn]
+  rw [show ((SExpr.num 0 STy.int).ty.target.interpret ((0 : Nat) : Int) *
+      ↑STy.u32.target.sizeOf) = (0 : Int) by decide]
+  rw [ptrAdd_zero hblk (by omega)]
+  simp [Chunk.ofTy?, STy.target, hload]
+
+theorem walSeedIndex1 {env : Env} {m : Mem} {sb : Block} {so : Nat} {v w0 : Int}
+    (haIn : env "aIn" = some (.ptr sb so))
+    (hload0 : m.load .u32 sb so = .ok (.int w0))
+    (hload : m.load .u32 sb (so + 4) = .ok (.int v)) :
+    Sealean.C.Source.evalExpr env m
+      (.index (.var "aIn" (.ptr .u32)) (.num 1 .int) .u32) = .ok (.int v) := by
+  obtain ⟨blk, hblk, hbound⟩ := wal_load_blocks hload0
+  rw [Chunk.size_u32] at hbound
+  simp only [Sealean.C.Source.evalExpr, haIn]
+  rw [show ((SExpr.num 1 STy.int).ty.target.interpret ((1 : Nat) : Int) *
+      ↑STy.u32.target.sizeOf) = ((4 : Nat) : Int) by decide]
+  rw [ptrAdd_nat hblk (by omega)]
+  simp [Chunk.ofTy?, STy.target, hload]
+
+theorem walSeedRunTrue {env : Env} {m : Mem} {p : Program} {K : SCont}
+    {seed : Checksum} {sb : Block} {so : Nat}
+    (haIn : env "aIn" = some (.ptr sb so)) (hsb : sb ≠ 0)
+    (ha0 : 0 ≤ (seed.a : Int)) (ha1 : (seed.a : Int) < 2 ^ 32)
+    (hb0 : 0 ≤ (seed.b : Int)) (hb1 : (seed.b : Int) < 2 ^ 32)
+    (hload0 : m.load .u32 sb so = .ok (.int (seed.a : Int)))
+    (hload1 : m.load .u32 sb (so + 4) = .ok (.int (seed.b : Int))) :
+    SRunN ⟨env, m, p, .void, seedIte, K⟩ 5
+      (.step ⟨Env.update (Env.update env "s1" (.int (seed.a : Int)))
+          "s2" (.int (seed.b : Int)), m, p, .void, .skip, K⟩) := by
+  have hcond : Sealean.C.Source.evalCond env m seedCond = .ok true :=
+    walSeedCond_true (m := m) haIn hsb
+  have h0 := walSeedIndex0 haIn hload0
+  have h1 := walSeedIndex1 haIn hload0 hload1
+  have hc0 : castVal (SExpr.index (SExpr.var "aIn" STy.u32.ptr) (SExpr.num 0 STy.int) STy.u32).ty .u32
+      (.int (seed.a : Int)) = .ok (.int (seed.a : Int)) :=
+    castVal_u32_self ha0 ha1
+  have hc1 : castVal (SExpr.index (SExpr.var "aIn" STy.u32.ptr) (SExpr.num 1 STy.int) STy.u32).ty .u32
+      (.int (seed.b : Int)) = .ok (.int (seed.b : Int)) :=
+    castVal_u32_self hb0 hb1
+  refine SRunN.step (SStep.iteTrue hcond) (SRunN.step SStep.seqStep
+    (SRunN.step (SStep.assignLocal (v := .int (seed.a : Int)) (v' := .int (seed.a : Int))
+      h0 hc0 SResume.seq) (SRunN.step SStep.seqStep
+      (SRunN.step (SStep.assignLocal (v := .int (seed.b : Int)) (v' := .int (seed.b : Int))
+        h1 hc1 SResume.seq) (SRunN.zero _)))))
+
+theorem walSeedRunFalse {env : Env} {m : Mem} {p : Program} {K : SCont}
+    (haIn : env "aIn" = some (.ptr 0 0)) :
+    SRunN ⟨env, m, p, .void, seedIte, K⟩ 5
+      (.step ⟨Env.update (Env.update env "s2" (.int 0)) "s1" (.int 0),
+        m, p, .void, .skip, K⟩) := by
+  have hcond : Sealean.C.Source.evalCond env m seedCond = .ok false :=
+    walSeedCond_false (m := m) haIn
+  have h0 : Sealean.C.Source.evalExpr env m (.num 0 .int) = .ok (.int 0) := rfl
+  have hc0 : castVal (SExpr.num 0 STy.int).ty .u32 (.int 0) = .ok (.int 0) := rfl
+  let e1 : Env := Env.update env "s2" (.int 0)
+  have h1 : Sealean.C.Source.evalExpr e1 m (.var "s2" .u32) = .ok (.int 0) := by
+    simp [Sealean.C.Source.evalExpr, e1, Env.update]
+  have hc1 : castVal (SExpr.var "s2" STy.u32).ty .u32 (.int 0) = .ok (.int 0) :=
+    castVal_u32_self (by decide) (by decide)
+  refine SRunN.step (SStep.iteFalse hcond) (SRunN.step SStep.seqStep
+    (SRunN.step (SStep.assignLocal (v := .int 0) (v' := .int 0) h0 hc0 SResume.seq)
+      (SRunN.step SStep.seqStep
+      (SRunN.step (SStep.assignLocal (v := .int 0) (v' := .int 0) h1 hc1 SResume.seq)
+        (SRunN.zero _)))))
+
+
+/-! ## Output stores and the frame -/
+
+theorem wal_inBounds {m : Mem} {b : Block} {o n : Nat}
+    (h : m.inBounds b o n = true) :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ o + n ≤ blk.size := by
+  unfold Mem.inBounds at h
+  split at h
+  · simp at h
+  · rename_i blk hb
+    exact ⟨blk, hb, of_decide_eq_true h⟩
+
+theorem wal_writable {m : Mem} {b : Block} {o n : Nat}
+    (h : m.writable b o n = true) :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ blk.canWrite o n = true := by
+  unfold Mem.writable at h
+  split at h
+  · simp at h
+  · rename_i blk hb
+    exact ⟨blk, hb, h⟩
+
+theorem wal_canWrite_iff {blk : Alloc} {o n : Nat} :
+    blk.canWrite o n = true ↔ ∀ i, i < n → blk.writable (o + i) = true := by
+  unfold Alloc.canWrite
+  rw [List.all_eq_true]
+  constructor
+  · intro h i hi
+    exact h i (List.mem_range.mpr hi)
+  · intro h i hi
+    exact h i (List.mem_range.mp hi)
+
+theorem wal_canWrite_mono {blk : Alloc} {o k n : Nat} (hk : k ≤ n)
+    (h : blk.canWrite o n = true) : blk.canWrite o k = true := by
+  rw [wal_canWrite_iff] at h ⊢
+  intro i hi
+  exact h i (by omega)
+
+theorem wal_canWrite_offset {blk : Alloc} {o j k : Nat}
+    (h : blk.canWrite o (j + k) = true) : blk.canWrite (o + j) k = true := by
+  rw [wal_canWrite_iff] at h ⊢
+  intro i hi
+  have := h (j + i) (by omega)
+  rwa [show o + (j + i) = o + j + i by omega] at this
+
+theorem wal_evalAddr_out0 {env : Env} {m : Mem} {blk : Alloc} {b : Block} {o : Nat}
+    (haOut : env "aOut" = some (.ptr b o))
+    (hblk : m.blocks b = some blk) (hbound : o + 4 ≤ blk.size) :
+    Sealean.C.Source.evalAddr env m
+      (.index (.var "aOut" (.ptr .u32)) (.num 0 .int) .u32) = .ok (b, o) := by
+  unfold Sealean.C.Source.evalAddr
+  simp only [Sealean.C.Source.evalExpr, haOut]
+  simp [SExpr.ty, STy.target, Ty.isSigned, Ty.sizeOf, Ty.interpret,
+    Val.signedValue, Val.normalize, Ty.bitWidth]
+  unfold Mem.ptrAdd
+  dsimp only
+  rw [if_neg (by omega : ¬ (o : Int) + 0 < 0)]
+  rw [hblk]
+  dsimp only
+  simp only [Int.add_zero]
+  rw [Int.toNat_natCast]
+  have ho : o ≤ blk.size := Nat.le_trans (Nat.le_add_right o 4) hbound
+  rw [ite_eq_left ho]
+
+theorem wal_evalAddr_out1 {env : Env} {m : Mem} {blk : Alloc} {b : Block} {o : Nat}
+    (haOut : env "aOut" = some (.ptr b o))
+    (hblk : m.blocks b = some blk) (hbound : o + 8 ≤ blk.size) :
+    Sealean.C.Source.evalAddr env m
+      (.index (.var "aOut" (.ptr .u32)) (.num 1 .int) .u32) = .ok (b, o + 4) := by
+  unfold Sealean.C.Source.evalAddr
+  simp only [Sealean.C.Source.evalExpr, haOut]
+  simp [SExpr.ty, STy.target, Ty.isSigned, Ty.sizeOf, Ty.interpret,
+    Val.signedValue, Val.normalize, Ty.bitWidth]
+  unfold Mem.ptrAdd
+  dsimp only
+  rw [if_neg (by omega : ¬ (o : Int) + 4 < 0)]
+  rw [hblk]
+  dsimp only
+  rw [show ((o : Int) + 4) = ((o + 4 : Nat) : Int) by push_cast; rfl]
+  rw [Int.toNat_natCast]
+  have ho : o + 4 ≤ blk.size := Nat.le_trans (by omega : o + 4 ≤ o + 8) hbound
+  rw [ite_eq_left ho]
+
+theorem wal_outFrame {m m1 m2 : Mem} {b : Block} {o : Nat} {a bv : Int}
+    (hs1 : m.store .u32 b o (.int a) = .ok m1)
+    (hs2 : m1.store .u32 b (o + 4) (.int bv) = .ok m2) :
+    OutsideOutputFrame m m2 b o := by
+  intro b' j hj
+  by_cases hbb : b' = b
+  · subst hbb
+    have h1 : ¬ (o ≤ j ∧ j < o + Chunk.size .u32) := by
+      rcases hj with h | (h | h)
+      · exact absurd rfl h
+      · exact fun ⟨h1, _⟩ => Nat.not_le_of_lt h h1
+      · rintro ⟨_, h2⟩
+        rw [Chunk.size_u32] at h2
+        exact Nat.not_lt_of_ge
+          (Nat.le_trans (Nat.add_le_add_left (by decide : 4 ≤ 8) o) h) h2
+    have h2 : ¬ (o + 4 ≤ j ∧ j < o + 4 + Chunk.size .u32) := by
+      rcases hj with h | (h | h)
+      · exact absurd rfl h
+      · exact fun ⟨h1, _⟩ => Nat.not_le_of_lt h (Nat.le_trans (Nat.le_add_right o 4) h1)
+      · rintro ⟨_, h2⟩
+        rw [Chunk.size_u32] at h2
+        rw [show o + 4 + 4 = o + 8 by omega] at h2
+        exact Nat.not_lt_of_ge h h2
+    exact (Sealean.C.Source.Fragment.frag_mem_store_cell_same_out hs2 (c := .u32) h2).trans
+      (Sealean.C.Source.Fragment.frag_mem_store_cell_same_out hs1 (c := .u32) h1)
+  · exact (Sealean.C.Source.Fragment.frag_mem_store_cell_other hs2 (b' := b') (j := j) hbb).trans
+      (Sealean.C.Source.Fragment.frag_mem_store_cell_other hs1 (b' := b') (j := j) hbb)
+
+theorem wal_load_stored_out {m : Mem} {blk : Alloc} {b : Block} {o o' : Nat} {v : Int}
+    (hblk : m.blocks b = some blk) (hbound : o + 4 ≤ blk.size) (halign : o % 4 = 0)
+    (hdisj : o + 4 ≤ o' ∨ o' + 4 ≤ o) :
+    (walStoredU32 m blk b o' v).load .u32 b o = m.load .u32 b o := by
+  unfold Mem.load
+  rw [show (walStoredU32 m blk b o' v).blocks b
+      = some (blk.writeRange o' (Chunk.encode .u32 (.int v))) from by simp [walStoredU32]]
+  rw [hblk]
+  dsimp only
+  rw [Alloc.writeRange_size]
+  have hmap : ∀ i, i < Chunk.u32.size →
+      (blk.writeRange o' (Chunk.encode .u32 (.int v))).data (o + i) = blk.data (o + i) := by
+    intro i hi
+    apply Alloc.writeRange_out
+    rw [show (Chunk.encode .u32 (.int v)).length = Chunk.u32.size from
+      Sealean.C.Source.Fragment.frag_chunk_encode_length .u32 (.int v)]
+    rw [Chunk.size_u32] at hi ⊢
+    rintro ⟨h1, h2⟩
+    rcases hdisj with h | h
+    · omega
+    · omega
+  have hcells : (List.map (fun i => (blk.writeRange o' (Chunk.encode .u32 (.int v))).data (o + i))
+        (List.range Chunk.u32.size))
+      = List.map (fun i => blk.data (o + i)) (List.range Chunk.u32.size) := by
+    apply List.map_congr_left
+    intro i hi
+    exact hmap i (List.mem_range.mp hi)
+  rw [hcells]
+
+theorem wal_outRun {env : Env} {m : Mem} {p : Program} {K : SCont}
+    {aOutBlock : Block} {aOutOff : Nat} {a bv : Int}
+    (haOut : env "aOut" = some (.ptr aOutBlock aOutOff))
+    (hs1 : env "s1" = some (.int a))
+    (hs2 : env "s2" = some (.int bv))
+    (ha0 : 0 ≤ a) (ha1 : a < 2 ^ 32) (hb0 : 0 ≤ bv) (hb1 : bv < 2 ^ 32)
+    (halign : aOutOff % 4 = 0)
+    (hin : m.inBounds aOutBlock aOutOff 8 = true)
+    (hw : m.writable aOutBlock aOutOff 8 = true) :
+    ∃ m',
+      SRun ⟨env, m, p, .void, .seq out0 (.seq out1 .skip), K⟩
+        (.step ⟨env, m', p, .void, .skip, K⟩) ∧
+      m'.load .u32 aOutBlock aOutOff = .ok (.int a) ∧
+      m'.load .u32 aOutBlock (aOutOff + 4) = .ok (.int bv) ∧
+      OutsideOutputFrame m m' aOutBlock aOutOff := by
+  obtain ⟨blk, hblk, hbound8⟩ := wal_inBounds hin
+  obtain ⟨blk', hblk', hcan8⟩ := wal_writable hw
+  rw [hblk] at hblk'
+  cases hblk'
+  have hb4 : aOutOff + 4 ≤ blk.size := Nat.le_trans (by omega) hbound8
+  have hcw4 : blk.canWrite aOutOff 4 = true := wal_canWrite_mono (by omega) hcan8
+  have hcw4' : blk.canWrite (aOutOff + 4) 4 = true := by
+    have := wal_canWrite_offset (blk := blk) (o := aOutOff) (j := 4) (k := 4) (by
+      simpa using hcan8)
+    simpa using this
+  let m1 : Mem := walStoredU32 m blk aOutBlock aOutOff a
+  have hm1 : m1 = walStoredU32 m blk aOutBlock aOutOff a := rfl
+  have hs1' : m.store .u32 aOutBlock aOutOff (.int a) = .ok m1 :=
+    wal_store_u32 hblk hb4 halign hcw4
+  have hblk1 : m1.blocks aOutBlock =
+      some (blk.writeRange aOutOff (Chunk.encode .u32 (.int a))) := by
+    rw [hm1]
+    simp [walStoredU32]
+  have halign4 : (aOutOff + 4) % 4 = 0 := by omega
+  let m2 : Mem := walStoredU32 m1
+    (blk.writeRange aOutOff (Chunk.encode .u32 (.int a))) aOutBlock (aOutOff + 4) bv
+  have hm2 : m2 = walStoredU32 m1
+      (blk.writeRange aOutOff (Chunk.encode .u32 (.int a))) aOutBlock (aOutOff + 4) bv := rfl
+  have hs2' : m1.store .u32 aOutBlock (aOutOff + 4) (.int bv) = .ok m2 :=
+    wal_store_u32 hblk1 (by rw [Alloc.writeRange_size]; omega) halign4 hcw4'
+  have hlv0 : Sealean.C.Source.evalAddr env m
+      (.index (.var "aOut" (.ptr .u32)) (.num 0 .int) .u32) = .ok (aOutBlock, aOutOff) :=
+    wal_evalAddr_out0 haOut hblk hb4
+  have hslv0 : Sealean.C.Source.storeLValue env m
+      (.index (.var "aOut" (.ptr .u32)) (.num 0 .int) .u32) .u32 (.int a) = .ok m1 := by
+    unfold Sealean.C.Source.storeLValue
+    rw [hlv0]
+    simp only [SLValue.ty, castVal_u32_self ha0 ha1, Chunk.ofTy?]
+    exact hs1'
+  have hstep0 : SStep ⟨env, m, p, .void,
+      .assign (.index (.var "aOut" (.ptr .u32)) (.num 0 .int) .u32) (.var "s1" .u32),
+      .seq (.seq out1 .skip) K⟩
+      (.step ⟨env, m1, p, .void, .seq out1 .skip, K⟩) := by
+    refine SStep.assignHeap (v := .int a) ?_ hslv0 SResume.seq
+    simp only [Sealean.C.Source.evalExpr, hs1]
+  have hlv1 : Sealean.C.Source.evalAddr env m1
+      (.index (.var "aOut" (.ptr .u32)) (.num 1 .int) .u32) = .ok (aOutBlock, aOutOff + 4) :=
+    wal_evalAddr_out1 haOut hblk1 (by rw [Alloc.writeRange_size]; omega)
+  have hslv1 : Sealean.C.Source.storeLValue env m1
+      (.index (.var "aOut" (.ptr .u32)) (.num 1 .int) .u32) .u32 (.int bv) = .ok m2 := by
+    unfold Sealean.C.Source.storeLValue
+    rw [hlv1]
+    simp only [SLValue.ty, castVal_u32_self hb0 hb1, Chunk.ofTy?]
+    exact hs2'
+  have hstep1 : SStep ⟨env, m1, p, .void,
+      .assign (.index (.var "aOut" (.ptr .u32)) (.num 1 .int) .u32) (.var "s2" .u32),
+      .seq .skip K⟩
+      (.step ⟨env, m2, p, .void, .skip, K⟩) := by
+    refine SStep.assignHeap (v := .int bv) ?_ hslv1 SResume.seq
+    simp only [Sealean.C.Source.evalExpr, hs2]
+  have hload0 : m2.load .u32 aOutBlock aOutOff = .ok (.int a) := by
+    have h := wal_load_stored_out (m := m1)
+      (blk := blk.writeRange aOutOff (Chunk.encode .u32 (.int a)))
+      (b := aOutBlock) (o := aOutOff) (o' := aOutOff + 4) (v := bv)
+      hblk1 (by rw [Alloc.writeRange_size]; omega) halign (Or.inl (by omega))
+    rw [show m2 = walStoredU32 m1
+        (blk.writeRange aOutOff (Chunk.encode .u32 (.int a))) aOutBlock
+        (aOutOff + 4) bv from rfl]
+    rw [h]
+    exact wal_load_stored hblk hb4 halign ha0 ha1
+  have hload1 : m2.load .u32 aOutBlock (aOutOff + 4) = .ok (.int bv) := by
+    rw [show m2 = walStoredU32 m1
+        (blk.writeRange aOutOff (Chunk.encode .u32 (.int a))) aOutBlock
+        (aOutOff + 4) bv from rfl]
+    exact wal_load_stored hblk1 (by rw [Alloc.writeRange_size]; omega) halign4 hb0 hb1
+  refine ⟨m2, ⟨4, SRunN.step SStep.seqStep
+    (SRunN.step hstep0
+      (SRunN.step SStep.seqStep
+        (SRunN.step hstep1 (SRunN.zero ⟨env, m2, p, .void, .skip, K⟩))))⟩,
+    hload0, hload1, wal_outFrame hs1' hs2'⟩
+
+/-! ## Bounds from a `u32` load and the loop-head environments -/
+
+/-- A successful `u32` load is a canonical 32-bit word. The load decodes to
+`Chunk.interpret .u32`, which is the value's normalization into `[0, 2^32)`. -/
+theorem load_u32_bounds {m : Mem} {b : Block} {o : Offset} {v : Int}
+    (h : m.load .u32 b o = .ok (.int v)) : 0 ≤ v ∧ v < 2 ^ 32 := by
+  unfold Mem.load at h
+  obtain ⟨blk, hblk⟩ : ∃ blk : Alloc, m.blocks b = some blk := by
+    split at h
+    · cases h
+    · rename_i blk hb; exact ⟨blk, hb⟩
+  rw [hblk] at h
+  dsimp only at h
+  by_cases hb1 : o + Chunk.size .u32 > blk.size
+  · rw [ite_eq_left hb1] at h
+    cases h
+  · rw [ite_eq_right hb1] at h
+    by_cases hb2 : o % Chunk.u32.align ≠ 0
+    · rw [ite_eq_left hb2] at h
+      cases h
+    · rw [ite_eq_right hb2] at h
+      by_cases hany :
+          ((List.range Chunk.u32.size).map (fun i => blk.data (o + i))).any
+            (fun cell => cell == MemVal.undef) = true
+      · rw [ite_eq_left hany] at h
+        cases h
+      · rw [ite_eq_right hany] at h
+        rw [Except.ok.injEq] at h
+        dsimp only [Chunk.decode] at h
+        split at h
+        · cases h
+          simp [Chunk.interpret, Val.normalize, Chunk.signed, Chunk.size_u32]
+          exact ⟨Int.emod_nonneg _ (by decide), Int.emod_lt_of_pos _ (by decide)⟩
+        · cases h
+
+/-- The loop-head environment of the ordinary path at index zero is the
+environment the seed branch left: the same cursor, the same accumulating pair,
+and an undefined temporary. -/
+theorem walLoopEnv_zero {e₀ : Env} {aBlock : Block} {aOff : Nat} {bytes : Bytes}
+    {order : ByteOrder} {seed : Checksum}
+    (haData : e₀ "aData" = some (.ptr aBlock aOff))
+    (hs1 : e₀ "s1" = some (.int (seed.a : Int)))
+    (hs2 : e₀ "s2" = some (.int (seed.b : Int)))
+    (htmp : e₀ "tmp" = some .undef) :
+    walLoopEnv e₀ aBlock aOff bytes order seed 0 = e₀ := by
+  funext y
+  by_cases h1 : y = "tmp"
+  · subst h1; rw [walLoopEnv_tmp]; simp [htmp]
+  · by_cases h2 : y = "aData"
+    · subst h2; rw [walLoopEnv_aData]; simp [haData]
+    · by_cases h3 : y = "s1"
+      · subst h3; rw [walLoopEnv_s1]; simp [extend_nil, hs1]
+      · by_cases h4 : y = "s2"
+        · subst h4; rw [walLoopEnv_s2]; simp [extend_nil, hs2]
+        · rw [walLoopEnv_other e₀ aBlock aOff bytes order seed 0 h1 h2 h3 h4]
+
+/-- The swapped loop's head environment at index zero is the seed environment:
+the swapped body never writes the temporary, so it is preserved. -/
+theorem walSwapEnv_zero {e₀ : Env} {aBlock : Block} {aOff : Nat} {bytes : Bytes}
+    {order : ByteOrder} {seed : Checksum}
+    (haData : e₀ "aData" = some (.ptr aBlock aOff))
+    (hs1 : e₀ "s1" = some (.int (seed.a : Int)))
+    (hs2 : e₀ "s2" = some (.int (seed.b : Int))) :
+    walSwapEnv e₀ aBlock aOff bytes order seed 0 = e₀ := by
+  funext y
+  by_cases h2 : y = "aData"
+  · subst h2; rw [walSwapEnv_aData]; simp [haData]
+  · by_cases h3 : y = "s1"
+    · subst h3; rw [walSwapEnv_s1]; simp [extend_nil, hs1]
+    · by_cases h4 : y = "s2"
+      · subst h4; rw [walSwapEnv_s2]; simp [extend_nil, hs2]
+      · rw [walSwapEnv_other e₀ aBlock aOff bytes order seed 0 h3 h4 h2]
+
+/-- The identity conversion between two `int` values: the source and target
+type are both `int`, so the conversion normalizes the signed word and leaves an
+in-range value alone. -/
+theorem castVal_int_self {a : Int} (ha : Val.signedValue 32 a = a)
+    (h0 : 0 ≤ a) (h1 : a < 2 ^ 32) : castVal .int .int (.int a) = .ok (.int a) := by
+  have hn : Val.normalize 32 (Val.signedValue 32 a) = a := by
+    unfold Val.normalize
+    rw [ha]
+    exact Int.emod_eq_of_lt h0 h1
+  exact congrArg (fun z => Except.ok (Val.int z)) hn
+
+/-- The emitted `nByte % 64` arithmetic on a non-negative length below `2^31`. -/
+theorem val_arith_mod64 {n : Nat}
+    (hs : Val.signedValue 32 (n : Int) = (n : Int))
+    (htm : (n : Int).tmod (64 : Int) = ((n % 64 : Nat) : Int))
+    (hnorm : Val.normalize 32 ((n % 64 : Nat) : Int) = ((n % 64 : Nat) : Int)) :
+    Val.arith .i32 .mod (.int (n : Int)) (.int ((64 : Nat) : Int)) =
+      .ok (.int ((n % 64 : Nat) : Int)) := by
+  unfold Val.arith
+  dsimp only
+  simp only [Ty.interpret, Ty.isSigned, Ty.bitWidth, ite_true]
+  simp [hs, show Val.signedValue 32 (64 : Int) = (64 : Int) from rfl]
+  simp only [htm, hnorm]
+  exact Int.natCast_emod n 64
+
+/-- The emitted `nByte % 64` expression at an admitted length. -/
+theorem evalExpr_arith_mod64 {env : Env} {m : Mem} {n : Nat}
+    (h : env "nByte" = some (.int (n : Int))) (hnb : n < 2 ^ 31) :
+    Sealean.C.Source.evalExpr env m
+      (.arith .mod (.var "nByte" .int) (.num 64 .int) .int)
+      = .ok (.int ((n % 64 : Nat) : Int)) := by
+  have hlt : (n : Int) < (2 : Int) ^ 31 := by exact_mod_cast hnb
+  have hmod : (n : Int) % (2 : Int) ^ 32 = (n : Int) :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) (by omega)
+  have hs : Val.signedValue 32 (n : Int) = (n : Int) := by
+    unfold Val.signedValue Val.normalize
+    rw [hmod]
+    rw [show (2 : Int) ^ (32 - 1) = 2 ^ 31 by decide, ite_eq_left hlt]
+  have htm : (n : Int).tmod (64 : Int) = ((n % 64 : Nat) : Int) := by
+    rw [Int.tmod_eq_emod (b := (64 : Int))]
+    rw [ite_eq_left (Or.inl (Int.natCast_nonneg n))]
+    exact (Int.natCast_emod n 64).symm
+  have hlt64 : ((n % 64 : Nat) : Int) < (2 : Int) ^ 32 := by
+    have h1 : n % 64 < 64 := Nat.mod_lt _ (by decide)
+    have h2 : ((n % 64 : Nat) : Int) < (64 : Int) := by exact_mod_cast h1
+    have h3 : (2 : Int) ^ 32 = 4294967296 := by decide
+    omega
+  have hnorm : Val.normalize 32 ((n % 64 : Nat) : Int) = ((n % 64 : Nat) : Int) := by
+    unfold Val.normalize
+    rw [Int.emod_eq_of_lt (Int.natCast_nonneg _) hlt64]
+  have h1 : Sealean.C.Source.evalExpr env m (.var "nByte" .int) = .ok (.int (n : Int)) := by
+    simp [Sealean.C.Source.evalExpr, h]
+  have h2 : Sealean.C.Source.evalExpr env m (.num 64 .int) = .ok (.int ((64 : Nat) : Int)) := rfl
+  have hcast : castVal (SExpr.var "nByte" STy.int).ty STy.int (.int (n : Int)) = .ok (.int (n : Int)) :=
+    castVal_int_self hs (Int.natCast_nonneg _) (by omega)
+  have hcast64 : castVal (SExpr.num 64 STy.int).ty STy.int (.int ((64 : Nat) : Int)) =
+      .ok (.int ((64 : Nat) : Int)) := rfl
+  rw [Fragment.frag_evalExpr_arith h1 h2, hcast, hcast64]
+  dsimp only
+  exact val_arith_mod64 hs htm hnorm
+
+/-- The `nByte % 64 == 0` test, evaluated on the emitted expression at a
+non-negative length below `2^31`. -/
+theorem evalCond_unrollCond {env : Env} {m : Mem} {n : Nat}
+    (h : env "nByte" = some (.int (n : Int))) (hnb : n < 2 ^ 31) :
+    Sealean.C.Source.evalCond env m unrollCond = .ok (decide (n % 64 = 0)) := by
+  have hA : Sealean.C.Source.evalExpr env m
+      (.arith .mod (.var "nByte" .int) (.num 64 .int) .int) =
+        .ok (.int ((n % 64 : Nat) : Int)) := evalExpr_arith_mod64 h hnb
+  have hB : Sealean.C.Source.evalExpr env m (.num 0 .int) = .ok (.int 0) := rfl
+  have huc : STy.usualConversion
+      (SExpr.arith .mod (.var "nByte" .int) (.num 64 .int) .int).ty
+      (SExpr.num 0 .int).ty = some .int := rfl
+  have hlt64 : ((n % 64 : Nat) : Int) < (2 : Int) ^ 32 := by
+    have h1 : n % 64 < 64 := Nat.mod_lt _ (by decide)
+    have h2 : ((n % 64 : Nat) : Int) < (64 : Int) := by exact_mod_cast h1
+    have h3 : (2 : Int) ^ 32 = 4294967296 := by decide
+    omega
+  have hca : castVal (SExpr.arith .mod (.var "nByte" .int) (.num 64 .int) .int).ty .int
+      (.int ((n % 64 : Nat) : Int)) = .ok (.int ((n % 64 : Nat) : Int)) := by
+    have hs : Val.signedValue 32 ((n % 64 : Nat) : Int) = ((n % 64 : Nat) : Int) := by
+      unfold Val.signedValue Val.normalize
+      rw [Int.emod_eq_of_lt (Int.natCast_nonneg _) hlt64]
+      rw [ite_eq_left (by omega : ((n % 64 : Nat) : Int) < 2 ^ 31)]
+    exact castVal_int_self hs (Int.natCast_nonneg _) hlt64
+  have hcb : castVal (SExpr.num 0 .int).ty .int (.int 0) = .ok (.int 0) := rfl
+  rw [Sealean.C.Source.evalCond, unrollCond, Fragment.frag_evalExpr_cmp huc hA hB, hca, hcb]
+  dsimp only [cmpOpToVal, STy.target]
+  show Val.truthy (.int (if decide (((n % 64 : Nat) : Int) = 0) then 1 else 0)) =
+    .ok (decide (n % 64 = 0))
+  rw [Val.truthy]
+  by_cases hz : n % 64 = 0
+  · have hzv : ((n % 64 : Nat) : Int) = 0 := by rw [hz]; rfl
+    simp [hzv, hz]
+  · have hzv : ((n % 64 : Nat) : Int) ≠ 0 := by
+      intro hh; exact hz (by exact_mod_cast hh)
+    simp only [hzv, hz, if_false, decide_false, Bool.false_eq_true, ne_eq, not_true]
+
+theorem walSeedRunNull {env : Env} {m : Mem} {p : Program} {K : SCont}
+    {aIn : Val} {seed : Checksum}
+    (haIn : env "aIn" = some aIn) (hnull : aIn = .ptr 0 0) (hseed : seed = ⟨0, 0⟩) :
+    SRun ⟨env, m, p, .void, seedIte, K⟩
+      (.step ⟨Env.update (Env.update env "s2" (.int 0)) "s1" (.int 0),
+        m, p, .void, .skip, K⟩) := by
+  subst hnull hseed
+  exact ⟨5, walSeedRunFalse haIn⟩
+
+/-- The live-seed arm: both accumulators are the initial heap's two words. -/
+theorem walSeedRunLive {env : Env} {m : Mem} {p : Program} {K : SCont}
+    {seed : Checksum} {sb : Block} {so : Nat}
+    (haIn : env "aIn" = some (.ptr sb so)) (hsb : sb ≠ 0)
+    (hload0 : m.load .u32 sb so = .ok (.int (seed.a : Int)))
+    (hload1 : m.load .u32 sb (so + 4) = .ok (.int (seed.b : Int))) :
+    SRun ⟨env, m, p, .void, seedIte, K⟩
+      (.step ⟨Env.update (Env.update env "s1" (.int (seed.a : Int)))
+          "s2" (.int (seed.b : Int)), m, p, .void, .skip, K⟩) := by
+  obtain ⟨ha0, ha1⟩ := load_u32_bounds hload0
+  obtain ⟨hb0, hb1⟩ := load_u32_bounds hload1
+  exact ⟨5, walSeedRunTrue haIn hsb ha0 ha1 hb0 hb1 hload0 hload1⟩
+
+/-- The null-seed branch's first accumulator. -/
+theorem walSeedEnvNull_s1 (env : Env) :
+    (Env.update (Env.update env "s2" (.int 0)) "s1" (.int 0)) "s1" = some (.int 0) := by
+  simp [Env.update]
+
+/-- The null-seed branch's second accumulator. -/
+theorem walSeedEnvNull_s2 (env : Env) :
+    (Env.update (Env.update env "s2" (.int 0)) "s1" (.int 0)) "s2" = some (.int 0) := by
+  simp [Env.update]
+
+/-- The live-seed branch's first accumulator. -/
+theorem walSeedEnvLive_s1 (env : Env) (seed : Checksum) :
+    (Env.update (Env.update env "s1" (.int (seed.a : Int))) "s2" (.int (seed.b : Int)))
+        "s1" = some (.int (seed.a : Int)) := by
+  simp [Env.update]
+
+/-- The live-seed branch's second accumulator. -/
+theorem walSeedEnvLive_s2 (env : Env) (seed : Checksum) :
+    (Env.update (Env.update env "s1" (.int (seed.a : Int))) "s2" (.int (seed.b : Int)))
+        "s2" = some (.int (seed.b : Int)) := by
+  simp [Env.update]
+
+/-- The null-seed branch leaves every other local alone. -/
+theorem walSeedEnvNull_other (env : Env) {y : VarName} (h1 : y ≠ "s1") (h2 : y ≠ "s2") :
+    (Env.update (Env.update env "s2" (.int 0)) "s1" (.int 0)) y = env y := by
+  simp [Env.update, h1, h2]
+
+/-- The live-seed branch leaves every other local alone. -/
+theorem walSeedEnvLive_other (env : Env) (seed : Checksum) {y : VarName}
+    (h1 : y ≠ "s1") (h2 : y ≠ "s2") :
+    (Env.update (Env.update env "s1" (.int (seed.a : Int))) "s2" (.int (seed.b : Int))) y =
+      env y := by
+  simp [Env.update, h1, h2]
+
+/-! ## The seed branch at an admitted call -/
+
+/-- The null-seed arm: both accumulators are zeroed and every other local is
+unchanged. -/
+theorem walSeedStageNull {p : Program} {K : SCont} {env : Env} {m : Mem}
+    {seed : Checksum}
+    (haIn : env "aIn" = some (.ptr 0 0)) (hseed : seed = ⟨0, 0⟩) :
+    ∃ e : Env, SRun ⟨env, m, p, .void, seedIte, K⟩
+        (.step ⟨e, m, p, .void, .skip, K⟩) ∧
+      e "s1" = some (.int (seed.a : Int)) ∧
+      e "s2" = some (.int (seed.b : Int)) ∧
+      e "aData" = env "aData" ∧ e "aEnd" = env "aEnd" ∧
+      e "tmp" = env "tmp" ∧ e "aOut" = env "aOut" ∧
+      e "nByte" = env "nByte" ∧ e "nativeCksum" = env "nativeCksum" ∧
+      seed.a < 2 ^ 32 ∧ seed.b < 2 ^ 32 := by
+  subst hseed
+  let e : Env := Env.update (Env.update env "s2" (.int 0)) "s1" (.int 0)
+  have hr : SRun ⟨env, m, p, .void, seedIte, K⟩
+      (.step ⟨e, m, p, .void, .skip, K⟩) := by
+    obtain ⟨n, hn⟩ := walSeedRunNull (m := m) (p := p) (K := K)
+      (aIn := .ptr 0 0) (seed := ⟨0, 0⟩) haIn rfl rfl
+    exact ⟨n, hn⟩
+  refine ⟨e, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact walSeedEnvNull_s1 env
+  · exact walSeedEnvNull_s2 env
+  · exact walSeedEnvNull_other env (y := "aData") (by decide) (by decide)
+  · exact walSeedEnvNull_other env (y := "aEnd") (by decide) (by decide)
+  · exact walSeedEnvNull_other env (y := "tmp") (by decide) (by decide)
+  · exact walSeedEnvNull_other env (y := "aOut") (by decide) (by decide)
+  · exact walSeedEnvNull_other env (y := "nByte") (by decide) (by decide)
+  · exact walSeedEnvNull_other env (y := "nativeCksum") (by decide) (by decide)
+  · decide
+  · decide
+
+/-- The live-seed arm: both accumulators are the initial heap's two words and
+every other local is unchanged. -/
+theorem walSeedStageLive {p : Program} {K : SCont} {env : Env} {m : Mem}
+    {seed : Checksum} {sb : Block} {so : Nat}
+    (haIn : env "aIn" = some (.ptr sb so)) (hsb : sb ≠ 0)
+    (hload0 : m.load .u32 sb so = .ok (.int (seed.a : Int)))
+    (hload1 : m.load .u32 sb (so + 4) = .ok (.int (seed.b : Int))) :
+    ∃ e : Env, SRun ⟨env, m, p, .void, seedIte, K⟩
+        (.step ⟨e, m, p, .void, .skip, K⟩) ∧
+      e "s1" = some (.int (seed.a : Int)) ∧
+      e "s2" = some (.int (seed.b : Int)) ∧
+      e "aData" = env "aData" ∧ e "aEnd" = env "aEnd" ∧
+      e "tmp" = env "tmp" ∧ e "aOut" = env "aOut" ∧
+      e "nByte" = env "nByte" ∧ e "nativeCksum" = env "nativeCksum" ∧
+      seed.a < 2 ^ 32 ∧ seed.b < 2 ^ 32 := by
+  let e : Env := Env.update (Env.update env "s1" (.int (seed.a : Int)))
+    "s2" (.int (seed.b : Int))
+  have hr : SRun ⟨env, m, p, .void, seedIte, K⟩
+      (.step ⟨e, m, p, .void, .skip, K⟩) := by
+    obtain ⟨n, hn⟩ := walSeedRunLive (m := m) (p := p) (K := K)
+      (seed := seed) (sb := sb) (so := so) haIn hsb hload0 hload1
+    exact ⟨n, hn⟩
+  obtain ⟨ha0, ha1⟩ := load_u32_bounds hload0
+  obtain ⟨hb0, hb1⟩ := load_u32_bounds hload1
+  refine ⟨e, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact walSeedEnvLive_s1 env seed
+  · exact walSeedEnvLive_s2 env seed
+  · exact walSeedEnvLive_other env seed (y := "aData") (by decide) (by decide)
+  · exact walSeedEnvLive_other env seed (y := "aEnd") (by decide) (by decide)
+  · exact walSeedEnvLive_other env seed (y := "tmp") (by decide) (by decide)
+  · exact walSeedEnvLive_other env seed (y := "aOut") (by decide) (by decide)
+  · exact walSeedEnvLive_other env seed (y := "nByte") (by decide) (by decide)
+  · exact walSeedEnvLive_other env seed (y := "nativeCksum") (by decide) (by decide)
+  · exact_mod_cast ha1
+  · exact_mod_cast hb1
+
+/-! ## The order and loop-path branch -/
+
+/-- The branch over `!nativeCksum` and `nByte % 64 == 0` runs the chosen loop
+and leaves an environment whose cursor and accumulating pair are the
+specification's fold over every byte. -/
+theorem walOrderRun {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum}
+    (native : Bool)
+    (hblk : m.blocks aBlock = some blk)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod8 : bytes.length % 8 = 0)
+    (hpos8 : 1 ≤ bytes.length / 8)
+    (hpos64 : bytes.length % 64 = 0 → 1 ≤ bytes.length / 64)
+    (hnByte : e₀ "nByte" = some (.int (bytes.length : Int)))
+    (hnb : bytes.length < 2 ^ 31)
+    (haData : e₀ "aData" = some (.ptr aBlock aOff))
+    (hend : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length)))
+    (htmp : e₀ "tmp" = some .undef)
+    (hs1 : e₀ "s1" = some (.int (seed.a : Int)))
+    (hs2 : e₀ "s2" = some (.int (seed.b : Int)))
+    (hnative : e₀ "nativeCksum" = some (.int (if native then 1 else 0)))
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    ∃ e' : Env, SRun ⟨e₀, m, p, .void, orderIte, K⟩
+        (.step ⟨e', m, p, .void, .skip, K⟩) ∧
+      e' "aData" = some (.ptr aBlock (aOff + bytes.length)) ∧
+      e' "s1" = some (.int ((extend (orderOfSelector native) seed bytes).a : Int)) ∧
+      e' "s2" = some (.int ((extend (orderOfSelector native) seed bytes).b : Int)) ∧
+      e' "aOut" = e₀ "aOut" := by
+  have hdiv8 : 8 * (bytes.length / 8) = bytes.length := by
+    have hd : 8 ∣ bytes.length := Nat.dvd_of_mod_eq_zero hmod8
+    rw [Nat.mul_comm]; exact Nat.div_mul_cancel hd
+  have htake8 : bytes.take (8 * (bytes.length / 8)) = bytes := by
+    rw [hdiv8, List.take_length]
+  by_cases hn : native
+  · subst hn
+    have hnc : e₀ "nativeCksum" = some (.int 1) := by simpa using hnative
+    have hc : Sealean.C.Source.evalCond e₀ m swapCond = .ok false := by
+      rw [evalCond_swapCond hnc]; rfl
+    have hs := evalCond_unrollCond (m := m) hnByte hnb
+    by_cases h64 : bytes.length % 64 = 0
+    · -- unrolled arm
+      have hdiv64 : 64 * (bytes.length / 64) = bytes.length := by
+        have hd : 64 ∣ bytes.length := Nat.dvd_of_mod_eq_zero h64
+        rw [Nat.mul_comm]; exact Nat.div_mul_cancel hd
+      have htake64 : bytes.take (64 * (bytes.length / 64)) = bytes := by
+        rw [hdiv64, List.take_length]
+      have hct : Sealean.C.Source.evalCond e₀ m unrollCond = .ok true := by
+        rw [hs]; simp [h64]
+      have hstep : SStep ⟨e₀, m, p, .void, orderIte, K⟩
+          (.step ⟨e₀, m, p, .void,
+            .seq (.ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody))
+              .skip, K⟩) :=
+        SStep.iteFalse hc
+      have hseq : SStep ⟨e₀, m, p, .void,
+          .seq (.ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody)) .skip, K⟩
+          (.step ⟨e₀, m, p, .void,
+            .ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody),
+            .seq .skip K⟩) := SStep.seqStep
+      have hite : SStep ⟨e₀, m, p, .void,
+          .ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody), .seq .skip K⟩
+          (.step ⟨e₀, m, p, .void, doWhileBlock unrolledBody, .seq .skip K⟩) :=
+        SStep.iteTrue hct
+      have hstart : walUnrolledEnv e₀ aBlock aOff bytes .little seed 0 = e₀ := by
+        rw [walUnrolledEnv]
+        simpa using walLoopEnv_zero haData hs1 hs2 htmp
+      have hloop := unrolledLoop_halts (p := p) (K := .seq .skip K) (e₀ := e₀)
+        (m := m) hblk hbound halign hdata h64 (hpos64 h64) hend hsa hsb
+      rw [hstart] at hloop
+      have hskip : SStep ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed
+          (bytes.length / 64), m, p, .void, .skip, .seq .skip K⟩
+          (.step ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed
+            (bytes.length / 64), m, p, .void, .skip, K⟩) :=
+        SStep.skipStep SResume.seq
+      refine ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed (bytes.length / 64),
+        SRun.trans (SRun.stepAny hstep) (SRun.trans (SRun.stepAny hseq)
+          (SRun.trans (SRun.stepAny hite) (SRun.trans hloop (SRun.stepAny hskip)))),
+        ?_, ?_, ?_, ?_⟩
+      · rw [walUnrolledEnv_aData]; simp [hdiv64]
+      · rw [walUnrolledEnv_s1, htake64]; simp [orderOfSelector]
+      · rw [walUnrolledEnv_s2, htake64]; simp [orderOfSelector]
+      · rw [walUnrolledEnv_other e₀ aBlock aOff bytes .little seed (bytes.length / 64) (y := "aOut") (by decide) (by decide) (by decide) (by decide)]
+    · -- ordinary arm
+      have hct : Sealean.C.Source.evalCond e₀ m unrollCond = .ok false := by
+        rw [hs]; simp [h64]
+      have hstep : SStep ⟨e₀, m, p, .void, orderIte, K⟩
+          (.step ⟨e₀, m, p, .void,
+            .seq (.ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody))
+              .skip, K⟩) :=
+        SStep.iteFalse hc
+      have hseq : SStep ⟨e₀, m, p, .void,
+          .seq (.ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody)) .skip, K⟩
+          (.step ⟨e₀, m, p, .void,
+            .ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody),
+            .seq .skip K⟩) := SStep.seqStep
+      have hite : SStep ⟨e₀, m, p, .void,
+          .ite unrollCond (doWhileBlock unrolledBody) (doWhileBlock pairBody), .seq .skip K⟩
+          (.step ⟨e₀, m, p, .void, doWhileBlock pairBody, .seq .skip K⟩) :=
+        SStep.iteFalse hct
+      have hstart : walLoopEnv e₀ aBlock aOff bytes .little seed 0 = e₀ :=
+        walLoopEnv_zero haData hs1 hs2 htmp
+      have hloop := plainLoop_halts (p := p) (K := .seq .skip K) (e₀ := e₀)
+        (m := m) hblk hbound halign hdata hmod8 hpos8 hend hsa hsb
+      rw [hstart] at hloop
+      have hskip : SStep ⟨walLoopEnv e₀ aBlock aOff bytes .little seed
+          (bytes.length / 8), m, p, .void, .skip, .seq .skip K⟩
+          (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed
+            (bytes.length / 8), m, p, .void, .skip, K⟩) :=
+        SStep.skipStep SResume.seq
+      refine ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (bytes.length / 8),
+        SRun.trans (SRun.stepAny hstep) (SRun.trans (SRun.stepAny hseq)
+          (SRun.trans (SRun.stepAny hite) (SRun.trans hloop (SRun.stepAny hskip)))),
+        ?_, ?_, ?_, ?_⟩
+      · rw [walLoopEnv_aData]; simp [hdiv8]
+      · rw [walLoopEnv_s1, htake8]; simp [orderOfSelector]
+      · rw [walLoopEnv_s2, htake8]; simp [orderOfSelector]
+      · rw [walLoopEnv_other e₀ aBlock aOff bytes .little seed (bytes.length / 8) (y := "aOut") (by decide) (by decide) (by decide) (by decide)]
+  · have hnc : e₀ "nativeCksum" = some (.int 0) := by simpa [hn] using hnative
+    have hc : Sealean.C.Source.evalCond e₀ m swapCond = .ok true := by
+      rw [evalCond_swapCond hnc]; rfl
+    have hstep : SStep ⟨e₀, m, p, .void, orderIte, K⟩
+        (.step ⟨e₀, m, p, .void, doWhileBlock swapBody, K⟩) :=
+      SStep.iteTrue hc
+    have hstart : walSwapEnv e₀ aBlock aOff bytes .big seed 0 = e₀ :=
+      walSwapEnv_zero haData hs1 hs2
+    have hloop := swapLoop_halts (p := p) (K := K) (e₀ := e₀) (m := m)
+      hblk hbound halign hdata hmod8 hpos8 hend hsa hsb
+    rw [hstart] at hloop
+    refine ⟨walSwapEnv e₀ aBlock aOff bytes .big seed (bytes.length / 8),
+      SRun.trans (SRun.stepAny hstep) hloop, ?_, ?_, ?_, ?_⟩
+    · rw [walSwapEnv_aData]; simp [hdiv8]
+    · rw [walSwapEnv_s1, htake8]; simp [orderOfSelector, hn]
+    · rw [walSwapEnv_s2, htake8]; simp [orderOfSelector, hn]
+    · rw [walSwapEnv_other e₀ aBlock aOff bytes .big seed (bytes.length / 8) (y := "aOut") (by decide) (by decide) (by decide)]
+
+/-! ## Composing the tail -/
+
+theorem walSRun_trans {s s' : SState} {o : SOutcome}
+    (h : SRun s (.step s')) (ht : SRun s' o) : SRun s o := by
+  obtain ⟨n, hn⟩ := h
+  obtain ⟨m, hm⟩ := ht
+  exact ⟨n + m, SRunN_append hn hm⟩
+
+theorem walRetTailCompose (tail : SStmt) (hret : RetTail tail)
+    (native : Bool) (aBlock : Block) (aOff : Nat) (nByte : Nat)
+    (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) (m0 : Mem)
+    {env : Env} {mF : Mem}
+    (hrun : SRun
+      ⟨Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+          [.int (if native then 1 else 0), .ptr aBlock aOff,
+           .int (nByte : Int), aIn, .ptr aOutBlock aOutOff],
+        m0, walChecksumProgWithTail tail, .void, walCanonPrefix tail, .stop⟩
+      (.step ⟨env, mF, walChecksumProgWithTail tail, .void, tail, .stop⟩)) :
+    SRun
+      (Sealean.C.Source.initState
+        { walChecksumEmittedFunc with body := walCanonPrefix tail }
+        (walChecksumProgWithTail tail)
+        [.int (if native then 1 else 0), .ptr aBlock aOff,
+         .int (nByte : Int), aIn, .ptr aOutBlock aOutOff] m0)
+      (.ret .undef mF) ∧
+    AllMaximalSourceRunsReturn (walChecksumProgWithTail tail) "walChecksumBytes"
+      [.int (if native then 1 else 0), .ptr aBlock aOff,
+       .int (nByte : Int), aIn, .ptr aOutBlock aOutOff] m0 ⟨.undef, mF⟩ := by
+  let f : SFunc := { walChecksumEmittedFunc with body := walCanonPrefix tail }
+  let args : List Val :=
+    [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+     .ptr aOutBlock aOutOff]
+  have hinit : Sealean.C.Source.initState f (walChecksumProgWithTail tail) args m0 =
+      ⟨Sealean.C.Source.bindParams walChecksumEmittedFunc.params args,
+        m0, walChecksumProgWithTail tail, .void, walCanonPrefix tail, .stop⟩ := by
+    simp [Sealean.C.Source.initState, f, walChecksumEmittedFunc_shape.2.1]
+  have hrunInit : SRun (Sealean.C.Source.initState f (walChecksumProgWithTail tail) args m0)
+      (.ret .undef mF) := by
+    rw [hinit]
+    exact walSRun_trans hrun (hret env mF (walChecksumProgWithTail tail))
+  have hrunRet := hrunInit
+  obtain ⟨n, hn⟩ := hrunRet
+  have hhalts : SHaltsTo
+      (Sealean.C.Source.initState f (walChecksumProgWithTail tail) args m0)
+      (.ret .undef mF) := SHaltsTo.ret hn
+  refine ⟨hrunInit, f, ?_, hhalts, ?_, ?_, ?_⟩
+  · exact walChecksumProgWithTail_lookup tail
+  · intro v' m' h'
+    have heq := SHaltsTo_deterministic hhalts h'
+    cases heq
+    exact ⟨rfl, rfl⟩
+  · intro fl h'
+    have heq := SHaltsTo_deterministic hhalts h'
+    cases heq
+  · intro hd
+    exact SDiverges_not_halts hd hhalts
+
+
+
+/-! ## The tail-parameterized assembly -/
+
+/-- The checksum computation through the two output stores, closed by any
+returning tail. Its premises are exactly the admission of the call; the tail
+hypothesis is internal and is discharged for the emitted body's own tail. -/
+theorem walChecksum_correct_of_tail
+    (tail : SStmt) (hret : RetTail tail)
+    (native : Bool) (aBlock : Block) (aOff : Offset)
+    (nByte : Nat) (bytes : Bytes) (aIn : Val) (seed : Checksum)
+    (aOutBlock : Block) (aOutOff : Offset) (m : Mem)
+    (h : WalChecksumAdmitted native aBlock aOff nByte bytes aIn seed
+           aOutBlock aOutOff m) :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn (walChecksumProgWithTail tail) "walChecksumBytes"
+        [.int (if native then 1 else 0), .ptr aBlock aOff,
+         .int (nByte : Int), aIn, .ptr aOutBlock aOutOff] m ⟨.undef, m'⟩ ∧
+      m'.load .u32 aOutBlock aOutOff =
+        .ok (.int ((extend (orderOfSelector native) seed bytes).a : Int)) ∧
+      m'.load .u32 aOutBlock (aOutOff + 4) =
+        .ok (.int ((extend (orderOfSelector native) seed bytes).b : Int)) ∧
+      OutsideOutputFrame m m' aOutBlock aOutOff := by
+  obtain ⟨hlen, hblen, halign, hinb, hcells, hseed, houtalign, houtin, houtw, hdisj⟩ := h
+  obtain ⟨hlen8, hlenmax, hlenmod8⟩ := hlen
+  have hnb : nByte < 2 ^ 31 := by omega
+  obtain ⟨blk, hblk, hbound⟩ := wal_inBounds hinb
+  have hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0) := by
+    intro i hi
+    have hi' : i < nByte := by rw [← hblen]; exact hi
+    have hlt : aOff + i < blk.size :=
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hi' aOff) hbound
+    have hc := hcells i hi'
+    unfold Mem.cell? at hc
+    rw [hblk] at hc
+    dsimp only at hc
+    rw [if_pos hlt] at hc
+    exact Option.some.inj hc
+  have hmod8 : bytes.length % 8 = 0 := by omega
+  have hpos8 : 1 ≤ bytes.length / 8 :=
+    (Nat.le_div_iff_mul_le (by decide : 0 < 8)).2 (by omega)
+  have hpos64 : bytes.length % 64 = 0 → 1 ≤ bytes.length / 64 := by
+    intro h64
+    refine (Nat.le_div_iff_mul_le (by decide : 0 < 64)).2 ?_
+    have hd : 64 ∣ bytes.length := Nat.dvd_of_mod_eq_zero h64
+    have := Nat.div_mul_cancel hd
+    omega
+  let args : List Val :=
+    [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+     .ptr aOutBlock aOutOff]
+  let env0 : Env := Sealean.C.Source.bindParams walChecksumEmittedFunc.params args
+  have hbp := bindParams_walChecksum native aBlock aOff nByte aIn aOutBlock aOutOff
+  have ha0 : env0 "a" = some (.ptr aBlock aOff) := by
+    simpa [env0, args] using hbp.2.1
+  have hn0 : env0 "nByte" = some (.int (nByte : Int)) := by
+    simpa [env0, args] using hbp.2.2.1
+  have haIn0 : env0 "aIn" = some aIn := by
+    simpa [env0, args] using hbp.2.2.2.1
+  have haOut0 : env0 "aOut" = some (.ptr aOutBlock aOutOff) := by
+    simpa [env0, args] using hbp.2.2.2.2
+  have hnat0 : env0 "nativeCksum" = some (.int (if native then 1 else 0)) := by
+    simpa [env0, args] using hbp.1
+  -- the declarations
+  have hdecl : SRun
+      ⟨env0, m, walChecksumProgWithTail tail, .void, walCanonPrefix tail, .stop⟩
+      (.step ⟨walDeclEnv env0 aBlock aOff nByte, m,
+        walChecksumProgWithTail tail, .void, walDeclRest, .seq tail .stop⟩) :=
+    ⟨11, walDeclRun (p := walChecksumProgWithTail tail) (K := .stop) (tail := tail)
+      (env := env0) (m := m) (aBlock := aBlock) (aOff := aOff) (nByte := nByte)
+      (blk := blk) ha0 hn0 hblk hbound hnb⟩
+  have hdecl' : SRun
+      ⟨env0, m, walChecksumProgWithTail tail, .void, walCanonPrefix tail, .stop⟩
+      (.step ⟨walDeclEnv env0 aBlock aOff bytes.length, m,
+        walChecksumProgWithTail tail, .void, walDeclRest, .seq tail .stop⟩) := by
+    have he : walDeclEnv env0 aBlock aOff nByte = walDeclEnv env0 aBlock aOff bytes.length := by
+      rw [hblen]
+    rw [← he]
+    exact hdecl
+  -- the seed branch
+  have hstage : ∃ e : Env,
+      SRun ⟨walDeclEnv env0 aBlock aOff bytes.length, m, walChecksumProgWithTail tail,
+          .void, seedIte, .seq walOrderBlock (.seq tail .stop)⟩
+        (.step ⟨e, m, walChecksumProgWithTail tail, .void, .skip,
+          .seq walOrderBlock (.seq tail .stop)⟩) ∧
+      e "s1" = some (.int (seed.a : Int)) ∧ e "s2" = some (.int (seed.b : Int)) ∧
+      e "aData" = (walDeclEnv env0 aBlock aOff bytes.length) "aData" ∧
+      e "aEnd" = (walDeclEnv env0 aBlock aOff bytes.length) "aEnd" ∧
+      e "tmp" = (walDeclEnv env0 aBlock aOff bytes.length) "tmp" ∧
+      e "aOut" = (walDeclEnv env0 aBlock aOff bytes.length) "aOut" ∧
+      e "nByte" = (walDeclEnv env0 aBlock aOff bytes.length) "nByte" ∧
+      e "nativeCksum" = (walDeclEnv env0 aBlock aOff bytes.length) "nativeCksum" ∧
+      seed.a < 2 ^ 32 ∧ seed.b < 2 ^ 32 := by
+    have hdeclAIn : (walDeclEnv env0 aBlock aOff bytes.length) "aIn" = some aIn := by
+      rw [walDeclEnv_other env0 aBlock aOff bytes.length (y := "aIn")
+        (by decide) (by decide) (by decide) (by decide) (by decide)]
+      exact haIn0
+    cases aIn with
+    | ptr sb so =>
+      by_cases hsb : sb = 0
+      · subst hsb
+        by_cases hso : so = 0
+        · subst hso
+          have hs : seed = ⟨0, 0⟩ := hseed
+          obtain ⟨e, hr, hs1, hs2, hd, he, ht, ho, hn, hc, hsa, hsb'⟩ :=
+            walSeedStageNull (p := walChecksumProgWithTail tail)
+              (K := .seq walOrderBlock (.seq tail .stop))
+              (env := walDeclEnv env0 aBlock aOff bytes.length) (m := m) hdeclAIn hs
+          exact ⟨e, hr, hs1, hs2, hd, he, ht, ho, hn, hc, hsa, hsb'⟩
+        · simp [hso] at hseed
+      · simp [hsb] at hseed
+        obtain ⟨-, hload0, hload1⟩ := hseed
+        obtain ⟨e, hr, hs1, hs2, hd, he, ht, ho, hn, hc, hsa, hsb'⟩ :=
+          walSeedStageLive (p := walChecksumProgWithTail tail)
+            (K := .seq walOrderBlock (.seq tail .stop))
+            (env := walDeclEnv env0 aBlock aOff bytes.length) (m := m)
+            (seed := seed) (sb := sb) (so := so) hdeclAIn hsb hload0 hload1
+        exact ⟨e, hr, hs1, hs2, hd, he, ht, ho, hn, hc, hsa, hsb'⟩
+    | int x => exact absurd hseed (by simp)
+    | undef => exact absurd hseed (by simp)
+  obtain ⟨eSeed, hseedRun, hs1, hs2, hd, he, ht, ho, hn, hc, hsa, hsb⟩ := hstage
+  have haDataE : eSeed "aData" = some (.ptr aBlock aOff) := by
+    rw [hd]; exact walDeclEnv_aData env0 aBlock aOff bytes.length
+  have haEndE : eSeed "aEnd" = some (.ptr aBlock (aOff + bytes.length)) := by
+    rw [he]; exact walDeclEnv_aEnd env0 aBlock aOff bytes.length
+  have htmpE : eSeed "tmp" = some .undef := by
+    rw [ht]; exact walDeclEnv_tmp env0 aBlock aOff bytes.length
+  have haOutE : eSeed "aOut" = some (.ptr aOutBlock aOutOff) := by
+    rw [ho]
+    exact (walDeclEnv_other env0 aBlock aOff bytes.length (y := "aOut")
+      (by decide) (by decide) (by decide) (by decide) (by decide)).trans haOut0
+  have hnByteE : eSeed "nByte" = some (.int (bytes.length : Int)) := by
+    rw [hn]
+    have htmp := (walDeclEnv_other env0 aBlock aOff bytes.length (y := "nByte")
+      (by decide) (by decide) (by decide) (by decide) (by decide)).trans hn0
+    simpa [hblen] using htmp
+  have hnatE : eSeed "nativeCksum" = some (.int (if native then 1 else 0)) := by
+    rw [hc]
+    exact (walDeclEnv_other env0 aBlock aOff bytes.length (y := "nativeCksum")
+      (by decide) (by decide) (by decide) (by decide) (by decide)).trans hnat0
+  -- the loop path
+  obtain ⟨eLoop, horderRun, hoData, hoS1, hoS2, hoOut⟩ :=
+    walOrderRun (p := walChecksumProgWithTail tail)
+      (K := .seq walOutBlock (.seq tail .stop)) (e₀ := eSeed) (m := m) native
+      hblk (by omega) halign hdata hmod8 hpos8 hpos64 hnByteE (by omega) haDataE haEndE htmpE
+      hs1 hs2 hnatE hsa hsb
+  -- the two output stores
+  obtain ⟨m2, houtRun, hload0, hload1, hframe⟩ :=
+    wal_outRun (p := walChecksumProgWithTail tail) (K := .seq tail .stop)
+      (env := eLoop) (m := m) (aOutBlock := aOutBlock) (aOutOff := aOutOff)
+      (a := ((extend (orderOfSelector native) seed bytes).a : Int))
+      (bv := ((extend (orderOfSelector native) seed bytes).b : Int))
+      (hoOut.trans haOutE) hoS1 hoS2 (Int.natCast_nonneg _) (by exact_mod_cast extend_a_lt (orderOfSelector native) hsa bytes)
+      (Int.natCast_nonneg _) (by exact_mod_cast extend_b_lt (orderOfSelector native) hsb bytes) houtalign houtin houtw
+  -- compose: declarations, seed, loop, stores, tail
+  have hseq1 : SStep ⟨walDeclEnv env0 aBlock aOff bytes.length, m,
+      walChecksumProgWithTail tail, .void, walDeclRest, .seq tail .stop⟩
+      (.step ⟨walDeclEnv env0 aBlock aOff bytes.length, m, walChecksumProgWithTail tail,
+        .void, seedIte, .seq walOrderBlock (.seq tail .stop)⟩) := SStep.seqStep
+  have hskip1 : SStep ⟨eSeed, m, walChecksumProgWithTail tail, .void, .skip,
+      .seq walOrderBlock (.seq tail .stop)⟩
+      (.step ⟨eSeed, m, walChecksumProgWithTail tail, .void, walOrderBlock,
+        .seq tail .stop⟩) := SStep.skipStep SResume.seq
+  have hseq2 : SStep ⟨eSeed, m, walChecksumProgWithTail tail, .void, walOrderBlock,
+      .seq tail .stop⟩
+      (.step ⟨eSeed, m, walChecksumProgWithTail tail, .void, orderIte,
+        .seq walOutBlock (.seq tail .stop)⟩) := SStep.seqStep
+  have hskip2 : SStep ⟨eLoop, m, walChecksumProgWithTail tail, .void, .skip,
+      .seq walOutBlock (.seq tail .stop)⟩
+      (.step ⟨eLoop, m, walChecksumProgWithTail tail, .void, walOutBlock,
+        .seq tail .stop⟩) := SStep.skipStep SResume.seq
+  have hskip3 : SStep ⟨eLoop, m2, walChecksumProgWithTail tail, .void, .skip,
+      .seq tail .stop⟩
+      (.step ⟨eLoop, m2, walChecksumProgWithTail tail, .void, tail, .stop⟩) :=
+    SStep.skipStep SResume.seq
+  have hrunAll : SRun
+      ⟨env0, m, walChecksumProgWithTail tail, .void, walCanonPrefix tail, .stop⟩
+      (.step ⟨eLoop, m2, walChecksumProgWithTail tail, .void, tail, .stop⟩) :=
+    SRun.trans hdecl' (SRun.trans (SRun.stepAny hseq1)
+      (SRun.trans hseedRun (SRun.trans (SRun.stepAny hskip1)
+        (SRun.trans (SRun.stepAny hseq2)
+          (SRun.trans horderRun (SRun.trans (SRun.stepAny hskip2)
+            (SRun.trans houtRun (SRun.stepAny hskip3))))))))
+  have hcomp := walRetTailCompose tail hret native aBlock aOff nByte aIn aOutBlock aOutOff m
+    (env := eLoop) (mF := m2) hrunAll
+  obtain ⟨-, hall⟩ := hcomp
+  exact ⟨m2, hall, hload0, hload1, hframe⟩
 
 end Sealean.Sqlite.Wal
