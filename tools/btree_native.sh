@@ -293,10 +293,14 @@ else
   exact_lookahead_status=$?
 fi
 cat "$tmp/exact-lookahead.out"
-if [ "$exact_lookahead_status" -ne 0 ] &&
-   grep -Fq 'heap-buffer-overflow' "$tmp/exact-lookahead.err" &&
+lookahead_asan=0
+if grep -Fq 'heap-buffer-overflow' "$tmp/exact-lookahead.err" &&
    grep -Fq 'READ of size 1' "$tmp/exact-lookahead.err" &&
    grep -Fq '512-byte region' "$tmp/exact-lookahead.err"; then
+  lookahead_asan=1
+  printf 'btree: asan exact-lookahead heap-buffer-overflow READ of size 1 512-byte region\n'
+fi
+if [ "$exact_lookahead_status" -ne 0 ] && [ "$lookahead_asan" -eq 1 ]; then
   pass_row B10_lookahead_exact_asan
 else
   fail_row B10_lookahead_exact_asan \

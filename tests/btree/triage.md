@@ -63,6 +63,7 @@ PASS B8_lookahead_pager
 btree: bounds maxLeaf 477 minLeaf 39 maxLocal 102 minLocal 39
 btree: case exact-good ok
 PASS B9_exact_good_control
+btree: asan exact-lookahead heap-buffer-overflow READ of size 1 512-byte region
 PASS B10_lookahead_exact_asan
 FAIL B8_lookahead_pager: the mutated projection accepts the lookahead page
 PASS B11_negative
@@ -71,7 +72,10 @@ btree: 11 passed, 0 failed
 
 The `FAIL B8_lookahead_pager` line is the mutant's row; the control binary passed
 every row, and the mutation (`if( pc+sz>usableSize ){` to
-`if( pc+sz>usableSize+8 ){`) changed only the lookahead verdict.
+`if( pc+sz>usableSize+8 ){`) changed only the lookahead verdict. The route prints
+`btree: asan exact-lookahead heap-buffer-overflow READ of size 1 512-byte region`
+after `PASS B9_exact_good_control` and before `PASS B10_lookahead_exact_asan`,
+summarising the exact-lookahead sanitizer report.
 
 ## Observed sanitizer report
 
@@ -187,7 +191,10 @@ the `PgHdr1` sits immediately after the page image, with
 (`src/pcache1.c:485-488`). The lookahead therefore stays inside the pager's
 allocation: the varint terminates at `aData[pageSize]` and the extent is 6, so
 `508 + 6 > 512` rejects. Under an exact 512-byte allocation the same read is a
-heap-buffer-overflow, as the report above shows for `cellSizePtrTableLeaf`.
+heap-buffer-overflow, which the route reports after `PASS B9_exact_good_control`
+and before `PASS B10_lookahead_exact_asan` as
+`btree: asan exact-lookahead heap-buffer-overflow READ of size 1 512-byte region`,
+as the report above shows for `cellSizePtrTableLeaf`.
 
 The exact-size shape is not the pager's allocation. This is an access-level
 finding about the model's understated read set and its `hlen`, which does not
