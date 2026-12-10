@@ -4284,4 +4284,37 @@ theorem walChecksum_correct_of_tail
   obtain ⟨-, hall⟩ := hcomp
   exact ⟨m2, hall, hload0, hload1, hframe⟩
 
+/-! ## The checksum source theorem -/
+
+/-- The emitted body's tail is the reader's implicit `return;`. -/
+theorem walBodyTail_eq : walBodyTail = .ret none := by decide
+
+/-- **The checksum source theorem.** Every admitted call of the emitted
+`walChecksumProg` function has one final heap, reached by every maximal run
+without a fault or divergence; the two output words are the specification fold;
+and every cell outside the eight output bytes is the caller's initial one. -/
+theorem walChecksum_correct
+    (native : Bool) (aBlock : Block) (aOff : Offset)
+    (nByte : Nat) (bytes : Bytes) (aIn : Val) (seed : Checksum)
+    (aOutBlock : Block) (aOutOff : Offset) (m : Mem)
+    (h : WalChecksumAdmitted native aBlock aOff nByte bytes aIn seed
+           aOutBlock aOutOff m) :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walChecksumProg "walChecksumBytes"
+        [.int (if native then 1 else 0), .ptr aBlock aOff,
+         .int (nByte : Int), aIn, .ptr aOutBlock aOutOff] m ⟨.undef, m'⟩ ∧
+      m'.load .u32 aOutBlock aOutOff =
+        .ok (.int ((extend (orderOfSelector native) seed bytes).a : Int)) ∧
+      m'.load .u32 aOutBlock (aOutOff + 4) =
+        .ok (.int ((extend (orderOfSelector native) seed bytes).b : Int)) ∧
+      OutsideOutputFrame m m' aOutBlock aOutOff := by
+  have htail : RetTail walBodyTail := by
+    rw [walBodyTail_eq]
+    exact retTail_retNone
+  obtain ⟨m', hall, h1, h2, h3⟩ :=
+    walChecksum_correct_of_tail walBodyTail htail native aBlock aOff nByte bytes aIn
+      seed aOutBlock aOutOff m h
+  refine ⟨m', ?_, h1, h2, h3⟩
+  rwa [walChecksumProgWithTail_eq] at hall
+
 end Sealean.Sqlite.Wal
