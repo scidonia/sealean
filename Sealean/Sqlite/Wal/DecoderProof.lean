@@ -3880,4 +3880,95 @@ theorem walDecodeFrame_early_pageSizeZero (P : WalDecoderPointers)
     (fun j hj => wal_cell_blocks_eq (hblocks P.frameBlock hframeNe)),
     (fun j hj => wal_cell_blocks_eq (hblocks P.dataBlock hdataNe))⟩
 
+/-! ## The selector stage -/
+
+/-- `base->f` on a non-variable base. -/
+theorem evalExpr_fieldLoad_of {env : Env} {m : Mem} {base : SExpr}
+    {b : Block} {o off : Nat} {fname : String} {t' : STy} {c : Chunk} {v : Val}
+    (h : Sealean.C.Source.evalExpr env m base = .ok (.ptr b o))
+    (hc : Chunk.ofTy? t'.target = some c)
+    (hload : m.load c b (o + off) = .ok v) :
+    Sealean.C.Source.evalExpr env m (.fieldLoad base fname off t') = .ok v := by
+  show (match Sealean.C.Source.evalExpr env m base with
+    | Except.error f => Except.error f
+    | Except.ok v => match v with
+        | Val.ptr b' o' => match Chunk.ofTy? t'.target with
+            | none => Except.error .badChunk
+            | some c' => m.load c' b' (o' + off)
+        | _ => Except.error .undefinedValue) = .ok v
+  rw [h]
+  dsimp only
+  rw [hc]
+  exact hload
+
+/-- The `u8`-to-`int` conversion is the identity on a byte value. -/
+theorem castVal_u8_int_self {a : Int} (h0 : 0 ≤ a) (h1 : a < 256) :
+    castVal .u8 .int (.int a) = .ok (.int a) := by
+  have h : Val.normalize 32 (Val.normalize 8 a) = a := by
+    simp only [Val.normalize]
+    rw [Int.emod_eq_of_lt h0 (by omega), Int.emod_eq_of_lt h0 (by omega)]
+  show Except.ok (Val.int (Val.normalize 32 (Val.normalize 8 a))) = Except.ok (Val.int a)
+  rw [h]
+
+/-- `pWal->hdr.bigEndCksum` loads the selector byte at `walOff + 85`. -/
+theorem walEval_bigEnd {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m : Mem} {env : Env}
+    (h : WalDecoderAdmitted P order previous f m)
+    (hpWal : env "pWal" = some (.ptr P.walBlock P.walOff)) :
+    Sealean.C.Source.evalExpr env m walBigEnd =
+      .ok (.int (if order = .little then 0 else 1)) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbigEnd, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := h
+  have h1 : Sealean.C.Source.evalExpr env m walHdrPtr =
+      .ok (.ptr P.walBlock (P.walOff + 72)) := walEval_hdrPtr hpWal
+  unfold walBigEnd
+  refine evalExpr_fieldLoad_of (b := P.walBlock) (o := P.walOff + 72)
+    (off := 13) h1 (by decide) ?_
+  simpa [Nat.add_assoc] using hbigEnd
+
+/-- The selector assignment's condition value. -/
+theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m : Mem} {env : Env}
+    (h : WalDecoderAdmitted P order previous f m)
+    (hpWal : env "pWal" = some (.ptr P.walBlock P.walOff)) :
+    Sealean.C.Source.evalExpr env m (.cmp .eq walBigEnd (.num 0 .int)) =
+      .ok (.int (if order = .little then 1 else 0)) := by
+  have hbyte := walEval_bigEnd h hpWal
+  cases order with
+  | little =>
+      have hc : castVal .u8 .int (.int 0) = .ok (.int 0) :=
+        castVal_u8_int_self (by decide) (by decide)
+      simp [Sealean.C.Source.evalExpr, hbyte, hc, castVal_int_zero, Val.compare,
+        STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+        STy.isIntegral, STy.isSigned, SExpr.ty]
+  | big =>
+      have hc : castVal .u8 .int (.int 1) = .ok (.int 1) :=
+        castVal_u8_int_self (by decide) (by decide)
+      simp [Sealean.C.Source.evalExpr, hbyte, hc, castVal_int_zero, Val.compare,
+        STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+        STy.isIntegral, STy.isSigned, SExpr.ty]
+
+/-- The selector assignment: `nativeCksum` becomes `(bigEndCksum == 0)`, i.e.
+one exactly for the little-endian magic. -/
+theorem walDec_nativeRun {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {p : Program}
+    {K : SCont}
+    (hAdm : WalDecoderAdmitted P order previous f m)
+    (hpWal : env "pWal" = some (.ptr P.walBlock P.walOff)) :
+    SRunN ⟨env, m, p, .int, walDecBodyPostPageSize, K⟩ 2
+      (.step ⟨Env.update env "nativeCksum"
+          (.int (if order = .little then 1 else 0)),
+        m, p, .int, walDecBodyPostSelector, K⟩) := by
+  have he := walEval_nativeCond hAdm hpWal
+  have hc : castVal (.cmp .eq walBigEnd (.num 0 .int)).ty .int
+      (.int (if order = .little then 1 else 0)) =
+      .ok (.int (if order = .little then 1 else 0)) :=
+    castVal_int_self (signedValue_small (by cases order <;> decide)
+      (by cases order <;> decide)) (by cases order <;> decide)
+      (by cases order <;> decide)
+  exact SRunN.step SStep.seqStep
+    (SRunN.step (SStep.assignLocal (v := .int (if order = .little then 1 else 0))
+      (v' := .int (if order = .little then 1 else 0)) he hc SResume.seq)
+      (SRunN.zero _))
+
 end Sealean.Sqlite.Wal
