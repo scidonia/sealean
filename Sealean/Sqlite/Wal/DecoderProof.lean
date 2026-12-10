@@ -3711,7 +3711,7 @@ theorem walDecodeFrame_early_pageZero (P : WalDecoderPointers) (order : ByteOrde
     (m := m) (p := walDecoderProg) (K := .stop) hpWal
   have hsalt := walDec_saltRun_continue (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-    (p := walDecoderProg) (K := .stop) hadm (walDecEnv_pWal hpWal)
+    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
     (walDecEnv_aFrame haFrame) hsalt
   obtain ⟨m₁, n₁, hrun, hnext, hnew, hblocks⟩ :=
     walDec_pgnoRun (env := walDecEnv
@@ -3804,7 +3804,7 @@ theorem walDecodeFrame_early_pageSizeZero (P : WalDecoderPointers)
     (m := m) (p := walDecoderProg) (K := .stop) hpWal
   have hsaltRun := walDec_saltRun_continue (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-    (p := walDecoderProg) (K := .stop) hadm (walDecEnv_pWal hpWal)
+    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
     (walDecEnv_aFrame haFrame) hsalt
   obtain ⟨m₁, n₁, hrun, hnext, hnew, hblocks⟩ :=
     walDec_pgnoRun (env := walDecEnv
@@ -5965,12 +5965,12 @@ theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
     (m := m) (p := walDecoderProg) (K := .stop) hpWal
   have hsaltRun := walDec_saltRun_continue (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-    (p := walDecoderProg) (K := .stop) hadm (walDecEnv_pWal hpWal)
+    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
     (walDecEnv_aFrame haFrame) hsalt
   obtain ⟨m₁, n₁, hrun1, hnext1, hnew1, hblocks1⟩ :=
     walDec_pgnoRun (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-      (K := .stop) hadm (walDecEnv_aFrame haFrame)
+      (K := .stop) h (walDecEnv_aFrame haFrame)
   have hu1 : walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
       (WalDecoderArgs P)) P f "pgno" =
       some (.int ((beWordAt f.hdr 0 : Nat) : Int)) := by
@@ -6531,9 +6531,15 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
   have hmeta := SRunN_oldMeta hrunAll (OldMeta.refl m)
   have hcellsPre3 : WalDecCellsPres P m m₃ true :=
     WalDecCellsPres.trans hpresPre hcellsPre hcellsPresOk
+  have hpresPre3 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₃.blocks b = some blk' := by
+    intro b blk hb
+    obtain ⟨b2, hb2⟩ := hpresPre b blk hb
+    obtain ⟨b3, hb3⟩ := hpresOk b b2 hb2
+    exact ⟨b3, hb3⟩
   refine ⟨m₄, SHaltsTo.ret hrunAll, houtPi4, houtPn4, hloadA4, hloadB4, hnextTot,
     ?_, hframeFinal, hpageFinal⟩
-  refine ⟨WalDecCellsPres.trans hpres4 hcellsPre3 hcellsPres4, ?_, hfresh4_4,
+  refine ⟨WalDecCellsPres.trans hpresPre3 hcellsPre3 hcellsPres4, ?_, hfresh4_4,
     ?_, ?_⟩
   · intro b blk hb
     exact hmeta.2 b blk hb (hlive b blk hb)
