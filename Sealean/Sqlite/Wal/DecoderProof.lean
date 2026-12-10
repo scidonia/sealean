@@ -1,0 +1,740 @@
+/-
+The pinned SQLite WAL frame decoder as a source program, its canonical body and
+the admission under which its source theorem is stated.
+
+`Sealean/Sqlite/Wal/Decoder.lean` emits `walDecoderProg` from the pinned
+`c/sqlite/wal_pin.c` with a trusted reader. This module ties the emitted
+decoder body to a term written out of the shared source constructors, names the
+helper and checksum entries of the emitted program, and fixes the admission,
+the caller frame and the call-free program-transfer vocabulary the correctness
+proof uses. The statement of the decoder theorem and its proof live here too;
+the emitted term is never assumed, only related to the canonical surface by a
+kernel-checked equality.
+-/
+
+import Sealean.Sqlite.Wal.Decoder
+import Sealean.Sqlite.Wal.Checksum
+import Sealean.Sqlite.Wal.Spec
+import Sealean.C.Source.Compose
+import Sealean.C.Source.Theorem
+
+namespace Sealean.Sqlite.Wal
+
+open Sealean
+open Sealean.C.Source
+
+set_option maxRecDepth 1000000
+set_option maxHeartbeats 4000000
+
+/-! ## The canonical decoder body -/
+
+/-- The pinned type of the WAL context pointer. -/
+def walPWalTy : STy := .ptr (.struct "Wal" 144 8)
+
+/-- `&pWal->hdr`. -/
+def walHdrPtr : SExpr :=
+  .addrOfField (.var "pWal" walPWalTy) "hdr" 72 (.ptr (.struct "WalIndexHdr" 48 4))
+
+/-- `pWal->hdr.aFrameCksum`, the rolling pair. -/
+def walCksumPtr : SExpr := .decay walHdrPtr "aFrameCksum" 24 (.ptr .u32)
+
+/-- `&pWal->hdr.aSalt`, the WAL header's eight salt bytes. -/
+def walSaltAddr : SExpr := .addrOfField walHdrPtr "aSalt" 32 (.ptr (.array .u32 2))
+
+/-- `pWal->szPage`, the page size the decoder is handed. -/
+def walSzPage : SExpr := .fieldLoad (.var "pWal" walPWalTy) "szPage" 56 .u32
+
+/-- `pWal->hdr.bigEndCksum`, the checksum order selector. -/
+def walBigEnd : SExpr := .fieldLoad walHdrPtr "bigEndCksum" 13 .u8
+
+/-- `&aFrame[k]`. -/
+def walFrameByte (k : Nat) : SExpr :=
+  .addrOfIndex (.var "aFrame" (.ptr .u8)) (.num k .int) (.ptr .u8)
+
+/-- `aCksum[k]`, a word of the rolling pair. -/
+def walAcksumWord (k : Nat) : SExpr :=
+  .index (.var "aCksum" (.ptr .u32)) (.num k .int) .u32
+
+/-- The three hoisted temporaries the reader prepends. -/
+def walDecTmpDecls (rest : SStmt) : SStmt :=
+  .seq (.decl "tmp" .u32 (.undef .u32))
+    (.seq (.decl "tmp2" .u32 (.undef .u32))
+      (.seq (.decl "tmp3" .u32 (.undef .u32)) rest))
+
+/-- `int nativeCksum;` -/
+def walDecNativeDecl : SStmt := .decl "nativeCksum" .int (.undef .int)
+
+/-- `uint32_t *aCksum = pWal->hdr.aFrameCksum;` -/
+def walDecCksumDecl : SStmt := .decl "aCksum" (.ptr .u32) walCksumPtr
+
+/-- `uint32_t pgno;` -/
+def walDecPgnoDecl : SStmt := .decl "pgno" .u32 (.undef .u32)
+
+/-- The salt guard: a mismatch returns zero before the checksum. -/
+def walDecSaltIf : SStmt :=
+  .ite (.cmp .ne (.memcmp walSaltAddr (walFrameByte 8) 8) (.num 0 .int))
+    (.ret (some (.num 0 .int))) .skip
+
+/-- `pgno = sqlite3Get4byte(&aFrame[0]);` -/
+def walDecPgnoCall : SStmt :=
+  .call "sqlite3Get4byte" [walFrameByte 0] (some ("pgno", .u32))
+
+/-- The page-number guard. -/
+def walDecPgnoIf : SStmt :=
+  .ite (.cmp .eq (.var "pgno" .u32) (.num 0 .int))
+    (.ret (some (.num 0 .int))) .skip
+
+/-- The page-size guard. -/
+def walDecPageSizeIf : SStmt :=
+  .ite (.un .not walSzPage .int) (.ret (some (.num 0 .int))) .skip
+
+/-- `nativeCksum = (pWal->hdr.bigEndCksum == 0);` -/
+def walDecNativeAssign : SStmt :=
+  .assign (.var "nativeCksum" .int) (.cmp .eq walBigEnd (.num 0 .int))
+
+/-- The first in-place checksum call, over the frame header's first eight bytes. -/
+def walDecCksumCall1 : SStmt :=
+  .call "walChecksumBytes"
+    [.var "nativeCksum" .int, .var "aFrame" (.ptr .u8), .num 8 .int,
+     .var "aCksum" (.ptr .u32), .var "aCksum" (.ptr .u32)] none
+
+/-- The second in-place checksum call, over the page. -/
+def walDecCksumCall2 : SStmt :=
+  .call "walChecksumBytes"
+    [.var "nativeCksum" .int, .var "aData" (.ptr .u8), walSzPage,
+     .var "aCksum" (.ptr .u32), .var "aCksum" (.ptr .u32)] none
+
+/-- The stored-pair comparison, with the reader's `||` lowering. -/
+def walDecMismatchRest : SStmt :=
+  .seq (.call "sqlite3Get4byte" [walFrameByte 16] (some ("tmp2", .u32)))
+    (.ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
+      (.ret (some (.num 0 .int)))
+      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
+        (.ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
+          (.ret (some (.num 0 .int))) .skip)))
+
+/-- `*piPage = pgno;` -/
+def walDecPiPageStore : SStmt :=
+  .assign (.index (.var "piPage" (.ptr .u32)) (.num 0 .int) .u32) (.var "pgno" .u32)
+
+/-- `*pnTruncate = sqlite3Get4byte(&aFrame[4]);` -/
+def walDecTruncCall : SStmt :=
+  .seq (.call "sqlite3Get4byte" [walFrameByte 4] (some ("tmp3", .u32)))
+    (.assign (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
+      (.var "tmp3" .u32))
+
+/-- `return 1;` -/
+def walDecReturn1 : SStmt := .ret (some (.num 1 .int))
+
+/-- The canonical emitted decoder body: the three hoisted temporaries, the
+declarations, the guards, the two in-place checksum calls, the stored-pair
+comparison and the two output stores. -/
+def walDecodeCanonBody : SStmt :=
+  walDecTmpDecls
+   (.seq walDecNativeDecl
+    (.seq walDecCksumDecl
+     (.seq walDecPgnoDecl
+      (.seq walDecSaltIf
+       (.seq walDecPgnoCall
+        (.seq walDecPgnoIf
+         (.seq walDecPageSizeIf
+          (.seq walDecNativeAssign
+           (.seq walDecCksumCall1
+            (.seq walDecCksumCall2
+             (.seq walDecMismatchRest
+              (.seq walDecPiPageStore
+               (.seq walDecTruncCall walDecReturn1)))))))))))))
+
+/-- The emitted decoder body is the canonical term. -/
+theorem walDecoderBody_eq_canon : walDecoderBody = walDecodeCanonBody := by
+  decide
+
+/-! ## The emitted program's entries -/
+
+/-- The emitted `walDecodeFrame` definition. -/
+noncomputable def walDecoderEmittedFunc : SFunc where
+  name := "walDecodeFrame"
+  ret := .int
+  params := [("pWal", .ptr (.struct "Wal" 144 8)), ("piPage", .ptr .u32),
+             ("pnTruncate", .ptr .u32), ("aData", .ptr .u8),
+             ("aFrame", .ptr .u8)]
+  body := walDecodeCanonBody
+
+/-- The emitted `sqlite3Get4byte` definition. -/
+def walGet4byteFunc : SFunc where
+  name := "sqlite3Get4byte"
+  ret := .u32
+  params := [("p", .ptr .u8)]
+  body := expectedGet4byteBody
+
+/-- The decoder entry of `walDecoderProg` is the emitted definition. -/
+theorem walDecoderProg_lookup :
+    walDecoderProg.lookup "walDecodeFrame" = some walDecoderEmittedFunc := by
+  decide
+
+/-- The helper entry of `walDecoderProg`. -/
+theorem walDecoderProg_lookup_get4byte :
+    walDecoderProg.lookup "sqlite3Get4byte" = some walGet4byteFunc := by
+  decide
+
+/-- The checksum entry of `walDecoderProg` is G's emitted function. -/
+theorem walChecksumDecoder_lookup :
+    walDecoderProg.lookup "walChecksumBytes" = some walChecksumEmittedFunc := by
+  decide
+
+/-- The decoder entry's body, return type and parameters. -/
+theorem walDecoderEmittedFunc_shape :
+    walDecoderEmittedFunc.body = walDecodeCanonBody ∧
+      walDecoderEmittedFunc.ret = .int ∧
+      walDecoderEmittedFunc.params =
+        [("pWal", .ptr (.struct "Wal" 144 8)), ("piPage", .ptr .u32),
+         ("pnTruncate", .ptr .u32), ("aData", .ptr .u8),
+         ("aFrame", .ptr .u8)] :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- The helper entry's body is E's emitted helper body. -/
+theorem walGet4byteFunc_body : walGet4byteFunc.body = walHelperBody := by
+  unfold walGet4byteFunc
+  exact walHelperBody_eq.symm
+
+/-- The helper entry's parameters and return type. -/
+theorem walGet4byteFunc_params :
+    walGet4byteFunc.params = [("p", .ptr .u8)] ∧ walGet4byteFunc.ret = .u32 :=
+  ⟨rfl, rfl⟩
+
+/-! ## Argument pointers and the admission -/
+
+/-- The five argument pointers of a decoder call, with the offsets the theorem
+names. -/
+structure WalDecoderPointers where
+  walBlock : Block
+  walOff : Offset
+  piPageBlock : Block
+  piPageOff : Offset
+  pnTruncBlock : Block
+  pnTruncOff : Offset
+  dataBlock : Block
+  dataOff : Offset
+  frameBlock : Block
+  frameOff : Offset
+
+/-- The argument values of a decoder call. -/
+def WalDecoderArgs (P : WalDecoderPointers) : List Val :=
+  [.ptr P.walBlock P.walOff, .ptr P.piPageBlock P.piPageOff,
+   .ptr P.pnTruncBlock P.pnTruncOff, .ptr P.dataBlock P.dataOff,
+   .ptr P.frameBlock P.frameOff]
+
+/-- Two byte ranges are disjoint; an empty range is disjoint from everything. -/
+def DisjointRanges (b : Block) (o n : Offset) (b' : Block) (o' n' : Offset) : Prop :=
+  n = 0 ∨ n' = 0 ∨ b ≠ b' ∨ o + n ≤ o' ∨ o' + n' ≤ o
+
+/-- The admitted recovery call. Every field is a read, a write permission, a
+bound, an alignment, a heap invariant, or a tie between the caller's memory and
+B's `Frame`; none is part of the conclusion. -/
+def WalDecoderAdmitted (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem) : Prop :=
+  let wh := decodeWalHeader f.wal
+  24 ≤ f.wal.length ∧
+  orderOfMagic wh.magic = some order ∧
+  f.hdr.length = 24 ∧
+  (f.page.length = wh.pageSize ∨ wh.pageSize = 0) ∧
+  (wh.pageSize = 0 ∨ HelperLength wh.pageSize) ∧
+  m.blocks m.next = none ∧
+  (∀ (b : Block) (blk : Alloc), m.blocks b = some blk → b < m.next) ∧
+  P.walBlock ≠ 0 ∧ P.piPageBlock ≠ 0 ∧ P.pnTruncBlock ≠ 0 ∧
+  P.dataBlock ≠ 0 ∧ P.frameBlock ≠ 0 ∧
+  m.inBounds P.walBlock P.walOff 144 = true ∧
+  P.walOff % 4 = 0 ∧
+  m.load .u32 P.walBlock (P.walOff + 56) = .ok (.int (wh.pageSize : Int)) ∧
+  m.load .u8 P.walBlock (P.walOff + 85) =
+    .ok (.int (if order = .little then 0 else 1)) ∧
+  (∀ j, j < 8 → m.cell? P.walBlock (P.walOff + 104 + j) =
+    some (.byte ((walSaltBytes f).getD j 0))) ∧
+  m.load .u32 P.walBlock (P.walOff + 96) = .ok (.int (previous.a : Int)) ∧
+  m.load .u32 P.walBlock (P.walOff + 100) = .ok (.int (previous.b : Int)) ∧
+  previous.a < 2 ^ 32 ∧ previous.b < 2 ^ 32 ∧
+  m.writable P.walBlock (P.walOff + 96) 8 = true ∧
+  m.inBounds P.frameBlock P.frameOff 24 = true ∧
+  P.frameOff % 4 = 0 ∧
+  (∀ j, j < 24 → m.cell? P.frameBlock (P.frameOff + j) =
+    some (.byte (f.hdr.getD j 0))) ∧
+  m.inBounds P.dataBlock P.dataOff f.page.length = true ∧
+  P.dataOff % 4 = 0 ∧
+  (∀ j, j < f.page.length → m.cell? P.dataBlock (P.dataOff + j) =
+    some (.byte (f.page.getD j 0))) ∧
+  m.inBounds P.piPageBlock P.piPageOff 4 = true ∧
+  m.writable P.piPageBlock P.piPageOff 4 = true ∧
+  P.piPageOff % 4 = 0 ∧
+  m.inBounds P.pnTruncBlock P.pnTruncOff 4 = true ∧
+  m.writable P.pnTruncBlock P.pnTruncOff 4 = true ∧
+  P.pnTruncOff % 4 = 0 ∧
+  DisjointRanges P.piPageBlock P.piPageOff 4 P.pnTruncBlock P.pnTruncOff 4 ∧
+  DisjointRanges P.piPageBlock P.piPageOff 4 P.walBlock P.walOff 144 ∧
+  DisjointRanges P.pnTruncBlock P.pnTruncOff 4 P.walBlock P.walOff 144 ∧
+  DisjointRanges P.piPageBlock P.piPageOff 4 P.frameBlock P.frameOff 24 ∧
+  DisjointRanges P.pnTruncBlock P.pnTruncOff 4 P.frameBlock P.frameOff 24 ∧
+  DisjointRanges P.piPageBlock P.piPageOff 4 P.dataBlock P.dataOff f.page.length ∧
+  DisjointRanges P.pnTruncBlock P.pnTruncOff 4 P.dataBlock P.dataOff f.page.length ∧
+  DisjointRanges P.walBlock P.walOff 144 P.frameBlock P.frameOff 24 ∧
+  DisjointRanges P.walBlock P.walOff 144 P.dataBlock P.dataOff f.page.length
+
+/-- The caller's frame after one decoder exit. Fresh blocks are the four-byte
+helper cells; the frame constrains only blocks live before the call. -/
+def WalDecoderFrame (P : WalDecoderPointers) (m m' : Mem) (checksumRan : Bool) : Prop :=
+  (∀ (b : Block) (j : Offset) (blk : Alloc), m.blocks b = some blk →
+    (b ≠ P.piPageBlock ∨ j < P.piPageOff ∨ P.piPageOff + 4 ≤ j) →
+    (b ≠ P.pnTruncBlock ∨ j < P.pnTruncOff ∨ P.pnTruncOff + 4 ≤ j) →
+    (checksumRan = false ∨ b ≠ P.walBlock ∨
+      j < P.walOff + 96 ∨ P.walOff + 104 ≤ j) →
+    m'.cell? b j = m.cell? b j) ∧
+  (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+    ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
+      blk'.writable = blk.writable) ∧
+  (∀ (b : Block) (blk : Alloc), m.blocks b = none → m'.blocks b = some blk →
+    blk.size = 4) ∧
+  m.next ≤ m'.next ∧ m'.next ≤ m.next + 4
+
+/-! ## A witness memory -/
+
+/-- The four little-endian bytes of `512`, the witness page size. -/
+def walWitnessPageSizeBytes : Bytes := [0, 2, 0, 0]
+
+/-- The witness `Wal` context: 144 bytes with the page size, the
+little-endian selector, the zero previous pair and the salt bytes in place. -/
+def walWitnessWalAlloc : Alloc where
+  size := 144
+  data := fun j =>
+    if j = 85 then .byte 0
+    else if 56 ≤ j ∧ j < 60 then .byte (walWitnessPageSizeBytes.getD (j - 56) 0)
+    else if 96 ≤ j ∧ j < 104 then .byte 0
+    else if 104 ≤ j ∧ j < 112 then .byte ((walSaltBytes witnessFrame).getD (j - 104) 0)
+    else .undef
+  writable := fun _ => true
+
+/-- The witness frame buffer: the 24-byte header followed directly by the
+512-byte page. -/
+def walWitnessFrameAlloc : Alloc where
+  size := witnessFrame.hdr.length + witnessFrame.page.length
+  data := fun j => .byte ((witnessFrame.hdr ++ witnessFrame.page).getD j 0)
+  writable := fun _ => true
+
+/-- The witness output block: eight readable, writable `0xaa` bytes. -/
+def walWitnessOutAlloc : Alloc where
+  size := 8
+  data := fun _ => .byte 0xaa
+  writable := fun _ => true
+
+/-- The witness heap: the `Wal` context in block 1, the header and page in
+block 2, the output sentinels in block 3, and the next identity at 4. -/
+def walWitnessMem : Mem where
+  blocks := fun b =>
+    if b = 1 then some walWitnessWalAlloc
+    else if b = 2 then some walWitnessFrameAlloc
+    else if b = 3 then some walWitnessOutAlloc
+    else none
+  next := 4
+
+/-- The witness argument pointers. -/
+def walWitnessPointers : WalDecoderPointers where
+  walBlock := 1
+  walOff := 0
+  piPageBlock := 3
+  piPageOff := 0
+  pnTruncBlock := 3
+  pnTruncOff := 4
+  dataBlock := 2
+  dataOff := 24
+  frameBlock := 2
+  frameOff := 0
+
+/-- A byte at position `j` of `xs ++ ys` agrees with `xs` inside `xs`. -/
+theorem walGetD_append_left {α : Type} (xs ys : List α) (d : α) (j : Nat)
+    (hj : j < xs.length) : (xs ++ ys).getD j d = xs.getD j d := by
+  induction xs generalizing j with
+  | nil => simp at hj
+  | cons x xs ih =>
+      cases j with
+      | zero => simp
+      | succ j =>
+          simp only [List.length_cons] at hj
+          exact ih j (Nat.lt_of_succ_lt_succ hj)
+
+/-- A byte at position `xs.length + j` of `xs ++ ys` agrees with `ys`. -/
+theorem walGetD_append_right {α : Type} (xs ys : List α) (d : α) (j : Nat)
+    (hj : j < ys.length) :
+    (xs ++ ys).getD (xs.length + j) d = ys.getD j d := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+      have hlen : (x :: xs).length + j = (xs.length + j) + 1 := by
+        simp only [List.length_cons]
+        omega
+      rw [hlen]
+      exact ih
+
+/-- The witness memory's live blocks are exactly 1, 2 and 3. -/
+theorem walWitnessMem_blocks_cases {b : Block} {blk : Alloc}
+    (h : walWitnessMem.blocks b = some blk) : b = 1 ∨ b = 2 ∨ b = 3 := by
+  by_cases h1 : b = 1
+  · exact Or.inl h1
+  by_cases h2 : b = 2
+  · exact Or.inr (Or.inl h2)
+  by_cases h3 : b = 3
+  · exact Or.inr (Or.inr h3)
+  · simp [walWitnessMem, h1, h2, h3] at h
+
+/-- A cell of the witness frame buffer at an in-range byte. -/
+theorem walWitnessMem_frame_cell {j : Nat}
+    (hj : j < witnessFrame.hdr.length + witnessFrame.page.length) :
+    walWitnessMem.cell? 2 j =
+      some (.byte ((witnessFrame.hdr ++ witnessFrame.page).getD j 0)) := by
+  simp [Mem.cell?, walWitnessMem, walWitnessFrameAlloc]
+  exact hj
+
+/-- The admission is inhabited on the accepted little-endian witness frame. -/
+theorem walDecoderAdmitted_witness :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFrame walWitnessMem := by
+  have hlt : ∀ (b : Block) (blk : Alloc), walWitnessMem.blocks b = some blk → b < 4 := by
+    intro b blk h
+    rcases walWitnessMem_blocks_cases h with h1 | h2 | h3
+    · subst h1; decide
+    · subst h2; decide
+    · subst h3; decide
+  have hsalt : ∀ j, j < 8 →
+      walWitnessMem.cell? 1 (0 + 104 + j) =
+        some (.byte ((walSaltBytes witnessFrame).getD j 0)) := by
+    have hall : ∀ k : Fin 8,
+        walWitnessMem.cell? 1 (0 + 104 + k.val) =
+          some (.byte ((walSaltBytes witnessFrame).getD k.val 0)) := by decide
+    intro j hj
+    simpa using hall ⟨j, hj⟩
+  have hhdr : ∀ j, j < 24 →
+      walWitnessMem.cell? 2 (0 + j) =
+        some (.byte (witnessFrame.hdr.getD j 0)) := by
+    intro j hj
+    have hj' : (0 : Nat) + j < witnessFrame.hdr.length + witnessFrame.page.length := by
+      have hp : witnessFrame.page.length = 512 := by decide
+      have hd : witnessFrame.hdr.length = 24 := by decide
+      rw [hd, hp]
+      simpa using Nat.lt_trans hj (by decide : (24 : Nat) < 24 + 512)
+    have hcell : walWitnessMem.cell? 2 (0 + j) =
+        some (.byte ((witnessFrame.hdr ++ witnessFrame.page).getD (0 + j) 0)) :=
+      walWitnessMem_frame_cell hj'
+    rw [hcell]
+    have hjlen : j < witnessFrame.hdr.length := by
+      have hd : witnessFrame.hdr.length = 24 := by decide
+      rw [hd]
+      exact hj
+    have hget := walGetD_append_left witnessFrame.hdr witnessFrame.page (0 : UInt8) j hjlen
+    simpa using congrArg (fun v => some (MemVal.byte v)) hget
+  have hpage : ∀ j, j < witnessFrame.page.length →
+      walWitnessMem.cell? 2 (24 + j) =
+        some (.byte (witnessFrame.page.getD j 0)) := by
+    intro j hj
+    have hj' : 24 + j < witnessFrame.hdr.length + witnessFrame.page.length := by
+      have hd : witnessFrame.hdr.length = 24 := by decide
+      have hp : witnessFrame.page.length = 512 := by decide
+      rw [hd, hp]
+      exact Nat.add_lt_add_left hj 24
+    have hcell : walWitnessMem.cell? 2 (24 + j) =
+        some (.byte ((witnessFrame.hdr ++ witnessFrame.page).getD (24 + j) 0)) :=
+      walWitnessMem_frame_cell hj'
+    rw [hcell]
+    have hd : witnessFrame.hdr.length = 24 := by decide
+    have hget := walGetD_append_right witnessFrame.hdr witnessFrame.page (0 : UInt8) j hj
+    rw [← hd]
+    simpa using congrArg (fun v => some (MemVal.byte v)) hget
+  refine ⟨by decide, by decide, by decide, by decide, by decide, rfl, hlt,
+    by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+    rfl, rfl, hsalt, rfl, rfl, by decide, by decide, by decide, by decide,
+    by decide, hhdr, by decide, by decide, hpage, by decide, by decide,
+    by decide, by decide, by decide, by decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide⟩
+
+/-! ## Syntactic call freedom -/
+
+end Sealean.Sqlite.Wal
+
+namespace Sealean.C.Source
+
+/-- A statement makes no source-function call. -/
+def SStmt.callFree : SStmt → Bool
+  | .call _ _ _ => false
+  | .seq a b => a.callFree && b.callFree
+  | .ite _ t e => t.callFree && e.callFree
+  | .loop _ body => body.callFree
+  | .decl _ _ _ => true
+  | .declCell _ _ => true
+  | .assign _ _ => true
+  | .ret _ => true
+  | .externCall _ _ _ => true
+  | .skip => true
+
+/-- A continuation makes no source-function call. -/
+def SCont.callFree : SCont → Bool
+  | .stop => true
+  | .seq b k => b.callFree && k.callFree
+  | .loop _ body k => body.callFree && k.callFree
+  | .frame _ _ _ k => k.callFree
+
+/-- A machine state makes no source-function call. -/
+def SState.callFree (s : SState) : Bool := s.stmt.callFree && s.k.callFree
+
+/-- Replace a step outcome's program, leaving a return or fault unchanged. -/
+def SOutcome.reprog (p : Program) : SOutcome → SOutcome
+  | .step s => .step { s with prog := p }
+  | .ret v m => .ret v m
+  | .fault f => .fault f
+
+end Sealean.C.Source
+
+namespace Sealean.Sqlite.Wal
+
+open Sealean
+open Sealean.C.Source
+
+/-- Resuming a continuation changes only the program field of a step state. -/
+theorem sResumeFun_reprog (env : Env) (m : Mem) (rt : STy) (c : SCont)
+    (p p' : Program) :
+    sResumeFun env m p' rt c = SOutcome.reprog p' (sResumeFun env m p rt c) := by
+  induction c with
+  | stop => rfl
+  | seq b k ih => rfl
+  | loop cond body k ih =>
+      simp only [sResumeFun]
+      split
+      · rfl
+      · exact ih
+      · rfl
+  | frame env' dest rt' k ih => rfl
+
+/-- Returning into a continuation changes only the program field of a step
+state. -/
+theorem sResumeRetFun_reprog (env : Env) (m : Mem) (rt : STy) (c : SCont)
+    (v : Val) (p p' : Program) :
+    sResumeRetFun env m p' rt c v =
+      SOutcome.reprog p' (sResumeRetFun env m p rt c v) := by
+  induction c generalizing v with
+  | stop => rfl
+  | seq b k ih => exact ih v
+  | loop cond body k ih => exact ih v
+  | frame env' dest rt' k ih =>
+      cases dest with
+      | none =>
+          simp only [sResumeRetFun]
+          exact sResumeFun_reprog env' m rt' k p p'
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          simp only [sResumeRetFun]
+          split
+          · exact sResumeFun_reprog _ m rt' k p p'
+          · rfl
+
+/-- A resumption survives a program change. -/
+theorem SResume_prog_irrel {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {c : SCont} {o : SOutcome} (h : SResume env m p rt c o) (p' : Program) :
+    SResume env m p' rt c (SOutcome.reprog p' o) := by
+  rw [SResume_iff_sResumeFun] at h ⊢
+  rw [sResumeFun_reprog, h]
+
+/-- A return resumption survives a program change. -/
+theorem SResumeRet_prog_irrel {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {c : SCont} {v : Val} {o : SOutcome}
+    (h : SResumeRet env m p rt c v o) (p' : Program) :
+    SResumeRet env m p' rt c v (SOutcome.reprog p' o) := by
+  rw [SResumeRet_iff_sResumeRetFun] at h ⊢
+  rw [sResumeRetFun_reprog, h]
+
+/-- A resumption from a call-free continuation reaches a call-free state. -/
+theorem SResume_callFree_step {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {c : SCont} {o : SOutcome} (h : SResume env m p rt c o) :
+    c.callFree = true → ∀ {s' : SState}, o = .step s' → SState.callFree s' = true := by
+  rw [SResume_iff_sResumeFun] at h
+  revert h
+  induction c with
+  | stop =>
+      intro h _ s' hs
+      rw [← h] at hs
+      cases hs
+  | seq b k ih =>
+      intro h hcf s' hs
+      rw [← h] at hs
+      cases hs
+      simpa [SState.callFree, SCont.callFree] using hcf
+  | loop cond body k ih =>
+      intro h hcf s' hs
+      simp only [sResumeFun] at h
+      split at h
+      · rw [← h] at hs
+        cases hs
+        simp only [SCont.callFree, Bool.and_eq_true] at hcf
+        simp [SState.callFree, SCont.callFree, hcf.1, hcf.2]
+      · have hcf' : k.callFree = true := by
+          have h := hcf
+          simp only [SCont.callFree, Bool.and_eq_true] at h
+          exact h.2
+        exact ih h hcf' hs
+      · rw [← h] at hs
+        cases hs
+  | frame env' dest rt' k ih =>
+      intro h _ s' hs
+      rw [← h] at hs
+      cases hs
+
+/-- A return resumption from a call-free continuation reaches a call-free
+state. -/
+theorem SResumeRet_callFree_step {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {c : SCont} {v : Val} {o : SOutcome} (h : SResumeRet env m p rt c v o) :
+    c.callFree = true → ∀ {s' : SState}, o = .step s' → SState.callFree s' = true := by
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  revert h
+  induction c with
+  | stop =>
+      intro h _ s' hs
+      rw [← h] at hs
+      cases hs
+  | seq b k ih =>
+      intro h hcf s' hs
+      have hcf' : k.callFree = true := by
+        have h := hcf
+        simp only [SCont.callFree, Bool.and_eq_true] at h
+        exact h.2
+      exact ih h hcf' hs
+  | loop cond body k ih =>
+      intro h hcf s' hs
+      have hcf' : k.callFree = true := by
+        have h := hcf
+        simp only [SCont.callFree, Bool.and_eq_true] at h
+        exact h.2
+      exact ih h hcf' hs
+  | frame env' dest rt' k ih =>
+      cases dest with
+      | none =>
+          intro h hcf s' hs
+          simp only [sResumeRetFun] at h
+          exact SResume_callFree_step
+            ((Sealean.C.Source.SResume_iff_sResumeFun env' m p rt' k _).2 h) hcf hs
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          intro h hcf s' hs
+          simp only [sResumeRetFun] at h
+          split at h
+          · exact SResume_callFree_step
+              ((Sealean.C.Source.SResume_iff_sResumeFun _ m p rt' k _).2 h) hcf hs
+          · rw [← h] at hs
+            cases hs
+
+/-- A step from a call-free state survives a program change. -/
+theorem SStep_prog_irrel {s : SState} {o : SOutcome}
+    (hcf : SState.callFree s = true) (h : SStep s o) (p' : Program) :
+    SStep { s with prog := p' } (SOutcome.reprog p' o) := by
+  cases h with
+  | skipStep hres =>
+      exact SStep.skipStep (SResume_prog_irrel hres p')
+  | seqStep => exact SStep.seqStep
+  | declOk he hc hres =>
+      exact SStep.declOk he hc (SResume_prog_irrel hres p')
+  | declFault he => exact SStep.declFault he
+  | declCastFault he hc => exact SStep.declCastFault he hc
+  | declCell ha hres =>
+      exact SStep.declCell ha (SResume_prog_irrel hres p')
+  | assignLocal he hc hres =>
+      exact SStep.assignLocal he hc (SResume_prog_irrel hres p')
+  | assignLocalFault he => exact SStep.assignLocalFault he
+  | assignLocalCastFault he hc => exact SStep.assignLocalCastFault he hc
+  | assignHeap he hs hres =>
+      exact SStep.assignHeap he hs (SResume_prog_irrel hres p')
+  | assignHeapEvalFault he => exact SStep.assignHeapEvalFault he
+  | assignHeapStoreFault he hs => exact SStep.assignHeapStoreFault he hs
+  | iteTrue hc => exact SStep.iteTrue hc
+  | iteFalse hc => exact SStep.iteFalse hc
+  | iteFault hc => exact SStep.iteFault hc
+  | loopEnter hres =>
+      exact SStep.loopEnter (SResume_prog_irrel hres p')
+  | retNone hrt hres =>
+      exact SStep.retNone hrt (SResumeRet_prog_irrel hres p')
+  | retSome he hc hres =>
+      exact SStep.retSome he hc (SResumeRet_prog_irrel hres p')
+  | retFault he => exact SStep.retFault he
+  | retCastFault he hc => exact SStep.retCastFault he hc
+  | call hfn hargs =>
+      exact False.elim (by simpa [SState.callFree, SStmt.callFree] using hcf)
+  | callFault hfn hargs =>
+      exact False.elim (by simpa [SState.callFree, SStmt.callFree] using hcf)
+  | callUnresolved hfn =>
+      exact False.elim (by simpa [SState.callFree, SStmt.callFree] using hcf)
+  | externOk hsig hx hb hres =>
+      exact SStep.externOk hsig hx hb (SResume_prog_irrel hres p')
+  | externCallFault hsig hx => exact SStep.externCallFault hsig hx
+  | externDestCastFault hsig hx hb => exact SStep.externDestCastFault hsig hx hb
+  | externUnresolved hsig => exact SStep.externUnresolved hsig
+
+/-- A continuing step from a call-free state reaches a call-free state. -/
+theorem SStep_callFree_step {s s' : SState}
+    (hcf : SState.callFree s = true) (h : SStep s (.step s')) :
+    SState.callFree s' = true := by
+  cases h with
+  | skipStep hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | seqStep =>
+      simp only [SState.callFree, SStmt.callFree, SCont.callFree,
+        Bool.and_eq_true] at hcf ⊢
+      simp_all
+  | declOk he hc hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | declCell ha hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | assignLocal he hc hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | assignHeap he hs hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | iteTrue hc =>
+      simp only [SState.callFree, SStmt.callFree, SCont.callFree,
+        Bool.and_eq_true] at hcf ⊢
+      simp_all
+  | iteFalse hc =>
+      simp only [SState.callFree, SStmt.callFree, SCont.callFree,
+        Bool.and_eq_true] at hcf ⊢
+      simp_all
+  | loopEnter hres =>
+      exact SResume_callFree_step hres hcf rfl
+  | call hfn hargs =>
+      exact False.elim (by simpa [SState.callFree, SStmt.callFree] using hcf)
+  | retNone hrt hres =>
+      exact SResumeRet_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | retSome he hc hres =>
+      exact SResumeRet_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | externOk hsig hx hb hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+
+/-- A finite run from a call-free state survives a program change. -/
+theorem SRunN_prog_irrel {s : SState} {n : Nat} {o : SOutcome}
+    (hcf : SState.callFree s = true) (h : SRunN s n o) (p' : Program) :
+    SRunN { s with prog := p' } n (SOutcome.reprog p' o) := by
+  revert hcf
+  induction h with
+  | zero s0 => intro _; exact SRunN.zero _
+  | ret hstep => intro hcf; exact SRunN.ret (SStep_prog_irrel hcf hstep p')
+  | fault hstep => intro hcf; exact SRunN.fault (SStep_prog_irrel hcf hstep p')
+  | step hstep _ ih =>
+      intro hcf
+      exact SRunN.step (SStep_prog_irrel hcf hstep p')
+        (ih (SStep_callFree_step hcf hstep))
+
+end Sealean.Sqlite.Wal
