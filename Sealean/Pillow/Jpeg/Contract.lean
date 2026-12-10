@@ -149,8 +149,6 @@ theorem guardFires_iff_nat (xsize bytes components : Nat) (outputWidth : UInt32)
     (hx : xsize ≤ intMax) (hb : bytes ≤ intMax) (hc : components ≤ intMax) :
     guardFires xsize bytes outputWidth components ↔
       outputWidth.toNat > xsize ∨ components * outputWidth.toNat > bytes := by
-  have _ := hx
-  have _ := hb
   unfold guardFires
   rw [sizeTProduct_eq components outputWidth hc]
 
