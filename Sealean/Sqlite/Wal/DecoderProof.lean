@@ -6834,9 +6834,6 @@ theorem witnessBadB_ne :
 /-- The late-rejection witness pair differs from the initial pair. -/
 theorem witnessChecksum_ne_zero : witnessChecksum ≠ (⟨0, 0⟩ : Checksum) := by decide
 
-/-- The big-endian late-rejection witness pair differs from the initial pair. -/
-theorem witnessChecksumBig_ne_zero : witnessChecksumBig ≠ (⟨0, 0⟩ : Checksum) := by decide
-
 /-! ## The seven witness admissions -/
 
 theorem walDecoderAdmitted_witnessFrame :
@@ -7022,13 +7019,14 @@ theorem walDecodeFrame_witness_mismatchA :
       m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
       m'.load .u32 1 96 = .ok (.int (witnessChecksum.a : Int)) ∧
       m'.load .u32 1 100 = .ok (.int (witnessChecksum.b : Int)) ∧
-      m'.next = 6 := by
+      m'.next = 6 ∧
+      witnessChecksum ≠ (⟨0, 0⟩ : Checksum) := by
   obtain ⟨m', hhalts, houtPi, houtPn, hloadA, hloadB, hnext, -, -, -⟩ :=
     walDecodeFrame_mismatchA walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadA
       (walWitnessMemFor witnessFrameBadA 0 walWitnessPageSizeBytes)
       walDecoderAdmitted_witnessBadA witnessBadA_guards witnessBadA_ne
   refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
-    ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, witnessChecksum_ne_zero⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
   · simpa [walWitnessPointers, witnessBadA_candidate] using hloadA
@@ -7047,13 +7045,14 @@ theorem walDecodeFrame_witness_mismatchB :
       m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
       m'.load .u32 1 96 = .ok (.int (witnessChecksum.a : Int)) ∧
       m'.load .u32 1 100 = .ok (.int (witnessChecksum.b : Int)) ∧
-      m'.next = 7 := by
+      m'.next = 7 ∧
+      witnessChecksum ≠ (⟨0, 0⟩ : Checksum) := by
   obtain ⟨m', hhalts, houtPi, houtPn, hloadA, hloadB, hnext, -, -, -⟩ :=
     walDecodeFrame_mismatchB walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadB
       (walWitnessMemFor witnessFrameBadB 0 walWitnessPageSizeBytes)
       walDecoderAdmitted_witnessBadB witnessBadB_guards witnessBadB_a witnessBadB_ne
   refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
-    ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, witnessChecksum_ne_zero⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
   · simpa [walWitnessPointers, witnessBadB_candidate] using hloadA
