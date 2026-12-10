@@ -35,7 +35,11 @@ bash tools/cerberus_oracle/build.sh \
     --tarball ARCHIVE.tar --check-only --nixpkgs /path/to/nixpkgs
 ```
 
-Produce the fixtures, or verify the tracked ones without writing:
+Produce the fixtures, or verify the tracked ones without writing. Both
+commands need the pinned `gcc` on `PATH`: the driver spawns the cpp vector's
+`gcc`, so `run.sh` requires it and exits 2 naming it when absent instead of
+falling back to a host compiler. The build's toolchain is the closure
+`build.sh` resolves from `--nixpkgs`; the validator needs no toolchain.
 
 ```sh
 bash tools/cerberus_oracle/run.sh \
