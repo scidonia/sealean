@@ -4517,12 +4517,13 @@ theorem WalDecoderAdmitted.alloc {P : WalDecoderPointers} {order : ByteOrder}
     (hblocks : ∀ b : Block, b ≠ m.next → m'.blocks b = m.blocks b)
     (hnew : m'.blocks m.next = some blk) (hsize : blk.size = 4) :
     WalDecoderAdmitted P order previous f m' := by
+  have hadm : WalDecoderAdmitted P order previous f m := h
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
     hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
     hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
     hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
     hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
-    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hadm
   have hBne : ∀ (b : Block) (o n : Nat), m.inBounds b o n = true → b ≠ m.next := by
     intro b o n hb
     obtain ⟨blk0, hblk0, -⟩ := wal_inBounds hb
@@ -5946,12 +5947,13 @@ theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
         ∃ blk', m₂.blocks b = some blk') ∧
       WalDecCellsPres P m m₂ true ∧
       Fresh4 m m₂ := by
+  have hadm : WalDecoderAdmitted P order previous f m := h
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
     hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
     hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
     hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
     hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
-    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hadm
   obtain ⟨hsalt, hpageNo, hpageSize⟩ := guardsHold_parts hguard
   obtain ⟨hpWal, hpiPage0, hpnTrunc0, haData, haFrame, -⟩ := bindParams_walDecoder P
   have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
@@ -5963,12 +5965,12 @@ theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
     (m := m) (p := walDecoderProg) (K := .stop) hpWal
   have hsaltRun := walDec_saltRun_continue (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
+    (p := walDecoderProg) (K := .stop) hadm (walDecEnv_pWal hpWal)
     (walDecEnv_aFrame haFrame) hsalt
   obtain ⟨m₁, n₁, hrun1, hnext1, hnew1, hblocks1⟩ :=
     walDec_pgnoRun (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-      (K := .stop) h (walDecEnv_aFrame haFrame)
+      (K := .stop) hadm (walDecEnv_aFrame haFrame)
   have hu1 : walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
       (WalDecoderArgs P)) P f "pgno" =
       some (.int ((beWordAt f.hdr 0 : Nat) : Int)) := by
@@ -6159,12 +6161,13 @@ theorem walDecodeFrame_mismatchA (P : WalDecoderPointers) (order : ByteOrder)
         m.cell? P.frameBlock (P.frameOff + j)) ∧
       (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
         m.cell? P.dataBlock (P.dataOff + j)) := by
+  have hadm : WalDecoderAdmitted P order previous f m := h
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
     hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
     hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
     hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
     hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
-    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hadm
   have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
       ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
         m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
@@ -6198,7 +6201,6 @@ theorem walDecodeFrame_mismatchA (P : WalDecoderPointers) (order : ByteOrder)
       (hblocksM P.pnTruncBlock hpnNe2)).trans houtPn
   have hnextTot : m'.next = m.next + 2 := by
     rw [hnextM, hnext2, hnext1]
-    rfl
   obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
   have hframeLt : P.frameBlock < m.next := hlive P.frameBlock frblk hfrblk
   have hframeNe2 : P.frameBlock ≠ m₂.next := by
@@ -6258,12 +6260,13 @@ theorem walDecodeFrame_mismatchB (P : WalDecoderPointers) (order : ByteOrder)
         m.cell? P.frameBlock (P.frameOff + j)) ∧
       (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
         m.cell? P.dataBlock (P.dataOff + j)) := by
+  have hadm : WalDecoderAdmitted P order previous f m := h
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
     hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
     hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
     hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
     hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
-    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hadm
   have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
       ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
         m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
@@ -6301,7 +6304,6 @@ theorem walDecodeFrame_mismatchB (P : WalDecoderPointers) (order : ByteOrder)
       (hblocksM P.pnTruncBlock hpnNe1 hpnNe1')).trans houtPn
   have hnextTot : m'.next = m.next + 3 := by
     rw [hnextM, hnext2, hnext1]
-    rfl
   obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
   have hframeLt : P.frameBlock < m.next := hlive P.frameBlock frblk hfrblk
   have hframeLt2 : P.frameBlock < m₂.next := by
@@ -6362,12 +6364,13 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
         m.cell? P.frameBlock (P.frameOff + j)) ∧
       (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
         m.cell? P.dataBlock (P.dataOff + j)) := by
+  have hadm : WalDecoderAdmitted P order previous f m := h
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
     hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
     hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
     hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
     hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
-    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hadm
   have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
       ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
         m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
@@ -6430,8 +6433,7 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
       · subst hb1; exact Nat.lt_succ_self _
       · have hb2 : m₂.blocks b = some blk := by
           rw [← hblocksOk b hb0 hb1]; exact hb
-        exact Nat.lt_of_lt_of_le (hlive2 b blk hb2)
-          (Nat.add_le_add_left (by decide : 1 ≤ 2) m₂.next)
+        exact Nat.lt_of_lt_of_le (hlive2 b blk hb2) (Nat.le_add_right m₂.next 2)
   -- transport the admission's output and context facts
   have hmeta3 : OldMeta m m₃ := by
     have hrun3 : SRunN (initState walDecoderEmittedFunc walDecoderProg
@@ -6508,7 +6510,6 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
       hdisjPnWal haFrame3 hpiPage3 hpnTrunc3 hpgno3
   have hnextTot : m₄.next = m.next + 4 := by
     rw [hnext4, hnextOk, hnext2, hnext1]
-    rfl
   have hframeFinal : ∀ j, j < 24 → m₄.cell? P.frameBlock (P.frameOff + j) =
       m.cell? P.frameBlock (P.frameOff + j) := by
     intro j hj
@@ -6532,7 +6533,7 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
     WalDecCellsPres.trans hpresPre hcellsPre hcellsPresOk
   refine ⟨m₄, SHaltsTo.ret hrunAll, houtPi4, houtPn4, hloadA4, hloadB4, hnextTot,
     ?_, hframeFinal, hpageFinal⟩
-  refine ⟨WalDecCellsPres.trans hpresOk hcellsPre3 hcellsPres4, ?_, hfresh4_4,
+  refine ⟨WalDecCellsPres.trans hpres4 hcellsPre3 hcellsPres4, ?_, hfresh4_4,
     ?_, ?_⟩
   · intro b blk hb
     exact hmeta.2 b blk hb (hlive b blk hb)
