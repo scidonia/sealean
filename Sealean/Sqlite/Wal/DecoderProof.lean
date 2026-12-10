@@ -1567,14 +1567,6 @@ def OldMeta (m0 m : Mem) : Prop := m0.next ≤ m.next ∧ OldBlocks m0 m
 theorem OldMeta.refl (m : Mem) : OldMeta m m :=
   ⟨Nat.le_refl _, fun _ _ h _ => ⟨_, h, rfl, rfl⟩⟩
 
-theorem OldMeta.trans {m0 m1 m2 : Mem} (h1 : OldMeta m0 m1) (h2 : OldMeta m1 m2) :
-    OldMeta m0 m2 := by
-  refine ⟨Nat.le_trans h1.1 h2.1, ?_⟩
-  intro b blk hb hlt
-  obtain ⟨blk1, h1b, hs1, hw1⟩ := h1.2 b blk hb hlt
-  obtain ⟨blk2, h2b, hs2, hw2⟩ := h2.2 b blk1 h1b (Nat.lt_of_lt_of_le hlt h1.1)
-  exact ⟨blk2, h2b, hs2.trans hs1, hw2.trans hw1⟩
-
 /-- A step outcome preserves the old blocks' metadata. -/
 def OldMetaOut (m0 : Mem) : SOutcome → Prop
   | .step s' => OldMeta m0 s'.mem
@@ -3827,25 +3819,6 @@ theorem walDecodeFrame_early_pageSizeZero (P : WalDecoderPointers)
     (fun j hj => wal_cell_blocks_eq (hblocks P.dataBlock hdataNe))⟩
 
 /-! ## The selector stage -/
-
-/-- `base->f` on a non-variable base. -/
-theorem evalExpr_fieldLoad_of {env : Env} {m : Mem} {base : SExpr}
-    {b : Block} {o off : Nat} {fname : String} {t' : STy} {c : Chunk} {v : Val}
-    (h : Sealean.C.Source.evalExpr env m base = .ok (.ptr b o))
-    (hc : Chunk.ofTy? t'.target = some c)
-    (hload : m.load c b (o + off) = .ok v) :
-    Sealean.C.Source.evalExpr env m (.fieldLoad base fname off t') = .ok v := by
-  show (match Sealean.C.Source.evalExpr env m base with
-    | Except.error f => Except.error f
-    | Except.ok v => match v with
-        | Val.ptr b' o' => match Chunk.ofTy? t'.target with
-            | none => Except.error Fault.badChunk
-            | some c' => m.load c' b' (o' + off)
-        | _ => Except.error Fault.undefinedValue) = .ok v
-  rw [h]
-  dsimp only
-  rw [hc]
-  exact hload
 
 /-- The `u8`-to-`int` conversion is the identity on a byte value. -/
 theorem castVal_u8_int_self {a : Int} (h0 : 0 ≤ a) (h1 : a < 256) :
