@@ -2341,7 +2341,7 @@ theorem copyBytes_heapSame {m : Mem} {src dst : Block × Offset} {n : Nat}
   | zero =>
       unfold copyBytes at h
       cases h
-      exact HeapSame.refl m
+      exact HeapSame.refl _
   | succ n ih =>
       unfold copyBytes at h
       split at h
@@ -2393,29 +2393,57 @@ theorem storeLValue_heapSame {env : Env} {m : Mem} {lv : SLValue} {src : STy}
       · cases h
       · exact store_heapSame h
 
+/-- A return resumption's continuing outcome keeps the heap it started from. -/
+theorem sResumeRetFun_mem_step (env : Env) (m : Mem) (p : Program) (rt : STy) :
+    ∀ (k : SCont) (v : Val) {s' : SState},
+      sResumeRetFun env m p rt k v = .step s' → s'.mem = m := by
+  intro k
+  induction k with
+  | stop =>
+      intro v s' h
+      cases h
+  | seq b k ih =>
+      intro v s' h
+      exact ih v h
+  | loop c body k ih =>
+      intro v s' h
+      exact ih v h
+  | frame env' dest rt' k ih =>
+      intro v s' h
+      simp only [sResumeRetFun] at h
+      cases dest with
+      | none => exact sResumeFun_mem env' m p rt' k h
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          split at h
+          · exact sResumeFun_mem (Env.update env' x _) m p rt' k h
+          · cases h
+
 /-- A resumption keeps the next identity and the live blocks. -/
 theorem SResume_heapSame {env : Env} {m : Mem} {p : Program} {rt : STy}
     {k : SCont} {o : SOutcome} (h : SResume env m p rt k o) :
     HeapOutSame m o := by
-  induction h with
-  | stop => exact trivial
-  | seq => exact HeapSame.refl m
-  | loopTrue hc => exact HeapSame.refl m
-  | loopFalse hc hk ih => exact ih
-  | loopFault hc => exact trivial
-  | frame => exact trivial
+  rw [SResume_iff_sResumeFun] at h
+  cases o with
+  | step s' =>
+      rw [sResumeFun_mem env m p rt k h]
+      exact HeapSame.refl m
+  | ret v m' => exact False.elim (sResumeFun_not_ret env m p rt k h)
+  | fault f => exact trivial
 
 /-- A return resumption keeps the next identity and the live blocks. -/
 theorem SResumeRet_heapSame {env : Env} {m : Mem} {p : Program} {rt : STy}
     {k : SCont} {v : Val} {o : SOutcome}
     (h : SResumeRet env m p rt k v o) : HeapOutSame m o := by
-  induction h with
-  | stop v => exact HeapSame.refl m
-  | seq hk ih => exact ih
-  | loop hk ih => exact ih
-  | frameSome hc hk => exact SResume_heapSame hk
-  | frameCastFault hc => exact trivial
-  | frameNone hk => exact SResume_heapSame hk
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  cases o with
+  | step s' =>
+      rw [sResumeRetFun_mem_step env m p rt k v h]
+      exact HeapSame.refl m
+  | ret v' m' =>
+      rw [sResumeRetFun_mem_ret env m p rt k v h]
+      exact HeapSame.refl m
+  | fault f => exact trivial
 
 /-- A step from a state that allocates no cell keeps the next identity and the
 live blocks. -/
@@ -2599,10 +2627,7 @@ theorem SRunN_heapSame {s : SState} {n : Nat} {o : SOutcome}
       have hs := SStep_heapSame hcell hstep
       have hcall' := SStep_callFree_step hcall hstep
       have hcell' := SStep_cellFree_step hcall hcell hstep
-      cases o with
-      | step s'' => exact hs.trans (ih hcall' hcell')
-      | ret v m' => exact hs.trans (ih hcall' hcell')
-      | fault f => exact trivial
+      exact hs.heapOut (ih hcall' hcell')
 
 
 /-- One decoder checksum call: the emitted void body runs at the caller's
@@ -2665,7 +2690,7 @@ theorem walChecksumDecoder_call
   | externOk hsig hx hb hres => exact False.elim (SResume_not_ret hres)
   | retNone hrt hres =>
       have hm' := SResumeRet_mem_ret hres rfl
-      rw [hm'] at hres h1 h2 h3
+      rw [hm'] at hres h1 h2 h3 hheap
       simp only [Sealean.C.Source.initState, body] at hrunSep
       rw [← walChecksumEmittedFunc_shape.1] at hrunSep
       have hprog := SRunN_progOut hrunSep
@@ -2680,7 +2705,7 @@ theorem walChecksumDecoder_call
   | retSome he hc hres =>
       have hm' := SResumeRet_mem_ret hres rfl
       have hv : (Val.undef : Val) = _ := SResumeRet_ret_value hres rfl
-      rw [hm'] at hres h1 h2 h3
+      rw [hm'] at hres h1 h2 h3 hheap
       rw [← hv] at hc hres
       simp only [Sealean.C.Source.initState, body] at hrunSep
       rw [← walChecksumEmittedFunc_shape.1] at hrunSep
