@@ -517,7 +517,8 @@ theorem memcpy_guarded_no_write_outside {m m' : Mem} {v : Val}
       · cases hexec
       · rename_i m'' hcpy
         cases hexec
-        have hnat : ((n.toNat : Int)).toNat = n.toNat := by simp
+        have hnat : (max n 0).toNat = n.toNat := by
+          rw [← Int.ofNat_toNat n, Int.toNat_natCast]
         simpa [ExactExtent, hnat] using copyBytes_frame hcpy
   exact exactExtent_capacity hframe hcap
 
