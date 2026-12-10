@@ -3923,7 +3923,7 @@ theorem walEval_bigEnd {P : WalDecoderPointers} {order : ByteOrder}
       .ok (.ptr P.walBlock (P.walOff + 72)) := walEval_hdrPtr hpWal
   unfold walBigEnd
   refine evalExpr_fieldLoad_of (b := P.walBlock) (o := P.walOff + 72)
-    (off := 13) h1 (by decide) ?_
+    (off := 13) (c := .u8) h1 (by decide) ?_
   simpa [Nat.add_assoc] using hbigEnd
 
 /-- The selector assignment's condition value. -/
@@ -3960,7 +3960,7 @@ theorem walDec_nativeRun {P : WalDecoderPointers} {order : ByteOrder}
           (.int (if order = .little then 1 else 0)),
         m, p, .int, walDecBodyPostSelector, K⟩) := by
   have he := walEval_nativeCond hAdm hpWal
-  have hc : castVal (.cmp .eq walBigEnd (.num 0 .int)).ty .int
+  have hc : castVal .int .int
       (.int (if order = .little then 1 else 0)) =
       .ok (.int (if order = .little then 1 else 0)) :=
     castVal_int_self (signedValue_small (by cases order <;> decide)
