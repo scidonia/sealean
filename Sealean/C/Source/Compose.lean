@@ -187,6 +187,9 @@ def sStepFun (s : SState) : Option SOutcome :=
           | .ok v' => some (sResumeFun (Env.update s.env x v') s.mem s.prog s.retTy s.k)
           | .error f => some (.fault f)
       | .error f => some (.fault f)
+  | .declCell x t =>
+      let r := Mem.alloc s.mem (STy.sizeOf t)
+      some (sResumeFun (Env.update s.env x (.ptr r.2 0)) r.1 s.prog s.retTy s.k)
   | .assign lv e =>
       match lv with
       | .var x t =>
@@ -229,6 +232,16 @@ def sStepFun (s : SState) : Option SOutcome :=
               fn.body, .frame s.env dest s.retTy s.k⟩)
           | .error f => some (.fault f)
       | none => some (.fault .unboundVariable)
+  | .externCall name args dest =>
+      match libSig name with
+      | none => some (.fault .unboundVariable)
+      | some (ps, ret) =>
+          match externCallExec s.env s.mem name args with
+          | .error f => some (.fault f)
+          | .ok (m', r) =>
+              match externBind s.env dest ret r with
+              | .error f => some (.fault f)
+              | .ok env' => some (sResumeFun env' m' s.prog s.retTy s.k)
 
 /-- The function is the graph of the step relation. -/
 theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
@@ -263,6 +276,14 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
                 rw [← h]
                 exact SStep.declOk he hc
                   ((SResume_iff_sResumeFun (Env.update env x v') m p retTy k _).2 rfl)
+    | declCell x t =>
+        simp only [sStepFun] at h
+        cases hr : Mem.alloc m (STy.sizeOf t) with
+        | mk m' b =>
+            simp only [hr, Option.some.injEq] at h
+            rw [← h]
+            exact SStep.declCell hr
+              ((SResume_iff_sResumeFun (Env.update env x (.ptr b 0)) m' p retTy k _).2 rfl)
     | assign lv e =>
         cases lv with
         | var x t =>
@@ -370,6 +391,34 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
                 simp only [hf, ha, Option.some.injEq] at h
                 rw [← h]
                 exact SStep.call hf ha
+    | externCall name args dest =>
+        simp only [sStepFun] at h
+        cases hs : libSig name with
+        | none =>
+            simp only [hs, Option.some.injEq] at h
+            rw [← h]
+            exact SStep.externUnresolved hs
+        | some psret =>
+            obtain ⟨ps, ret⟩ := psret
+            simp only [hs] at h
+            cases hx : externCallExec env m name args with
+            | error f =>
+                simp only [hx, Option.some.injEq] at h
+                rw [← h]
+                exact SStep.externCallFault hs hx
+            | ok mrv =>
+                obtain ⟨m', r⟩ := mrv
+                simp only [hx] at h
+                cases hb : externBind env dest ret r with
+                | error f =>
+                    simp only [hb, Option.some.injEq] at h
+                    rw [← h]
+                    exact SStep.externDestCastFault hs hx hb
+                | ok env' =>
+                    simp only [hb, Option.some.injEq] at h
+                    rw [← h]
+                    exact SStep.externOk hs hx hb
+                      ((SResume_iff_sResumeFun env' m' p retTy k _).2 rfl)
   constructor
   · intro hstep
     cases hstep with
@@ -385,6 +434,9 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
         simp only [sStepFun, he]
     | declCastFault he hc =>
         simp only [sStepFun, he, hc]
+    | declCell ha hres =>
+        simp only [sStepFun, ha, Option.some.injEq]
+        exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
     | assignLocal he hc hres =>
         simp only [sStepFun, he, hc, Option.some.injEq]
         exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
@@ -426,6 +478,15 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
         simp only [sStepFun, hf, ha]
     | callUnresolved hf =>
         simp only [sStepFun, hf]
+    | externOk hsig hx hb hres =>
+        simp only [sStepFun, hsig, hx, hb, Option.some.injEq]
+        exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
+    | externCallFault hsig hx =>
+        simp only [sStepFun, hsig, hx]
+    | externDestCastFault hsig hx hb =>
+        simp only [sStepFun, hsig, hx, hb]
+    | externUnresolved hsig =>
+        simp only [sStepFun, hsig]
   · exact hsome s o
 
 /-- Stuck is exactly the absence of a step. -/
@@ -452,6 +513,9 @@ theorem sStepFun_none_iff (s : SState) :
             cases hc : castVal e.ty t v with
             | error f => simp only [he, hc] at h; cases h
             | ok v' => simp only [he, hc] at h; cases h
+    | declCell x t =>
+        simp only [sStepFun] at h
+        simp at h
     | assign lv e =>
         cases lv with
         | var x t =>
@@ -503,6 +567,21 @@ theorem sStepFun_none_iff (s : SState) :
             cases ha : evalArgs env m args (fn.params.map (·.2)) with
             | error f => simp only [hf, ha] at h; cases h
             | ok vs => simp only [hf, ha] at h; cases h
+    | externCall name args dest =>
+        simp only [sStepFun] at h
+        cases hs : libSig name with
+        | none => simp only [hs] at h; cases h
+        | some psret =>
+            obtain ⟨ps, ret⟩ := psret
+            simp only [hs] at h
+            cases hx : externCallExec env m name args with
+            | error f => simp only [hx] at h; cases h
+            | ok mrv =>
+                obtain ⟨m', r⟩ := mrv
+                simp only [hx] at h
+                cases hb : externBind env dest ret r with
+                | error f => simp only [hb] at h; cases h
+                | ok env' => simp only [hb] at h; cases h
   constructor
   · intro h hx
     obtain ⟨env, m, p, retTy, stmt, k⟩ := s
@@ -1225,6 +1304,8 @@ theorem SStep_plug_step (k : SCont) {s s' : SState} (h : SStep s (.step s')) :
   | seqStep => exact SStep.seqStep
   | declOk he hc hres =>
       exact SStep.declOk he hc (SResume_plug_step k _ _ _ _ _ hres _ rfl)
+  | declCell ha hres =>
+      exact SStep.declCell ha (SResume_plug_step k _ _ _ _ _ hres _ rfl)
   | assignLocal he hc hres =>
       exact SStep.assignLocal he hc (SResume_plug_step k _ _ _ _ _ hres _ rfl)
   | assignHeap he hs hres =>
@@ -1238,6 +1319,8 @@ theorem SStep_plug_step (k : SCont) {s s' : SState} (h : SStep s (.step s')) :
   | retSome he hc hres =>
       exact SStep.retSome he hc (SResumeRet_plug_step k _ _ _ _ _ _ hres _ rfl)
   | call hfn hargs => exact SStep.call hfn hargs
+  | externOk hsig hx hb hres =>
+      exact SStep.externOk hsig hx hb (SResume_plug_step k _ _ _ _ _ hres _ rfl)
 
 /-- A run ending at a `return` state survives the plugging of its continuation,
 with the return's own continuation plugged too. -/
@@ -1408,6 +1491,7 @@ plain `jsonLexPre` does not prepare the tape header words the postcondition
 asks for. -/
 def SourceHelperRuns (p : Program) : Prop :=
   (∀ (args : List Val) (m : Mem) (k : SCont), jsonLexPreTape args m →
+    k.cellFree = true →
     ∃ (f : SFunc) (v : Val) (m' : Mem) (db tb : Block) (do' to' : Offset)
       (n cap : Nat),
       args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
@@ -2020,7 +2104,7 @@ theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val)
   have hlexPreTape : jsonLexPreTape args m :=
     ⟨hlexPre, db, tb, do', to', n, cap, hargs, htape⟩
   obtain ⟨fLex, vLex, mLex, dbL, tbL, doL, toL, nL, capL, hargsL, hlookup, hpost,
-    htapeL, hbody⟩ := hhelp.1 args m .stop hlexPreTape
+    htapeL, hbody⟩ := hhelp.1 args m .stop hlexPreTape (by decide)
   obtain ⟨db', tb', do'', to'', n', cap', bs', hargsP, hnP, hbytesP, hvP, hrecP,
     hframeP⟩ : jsonLexPost args m vLex mLex := hpost
   have hL : (([.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] : List Val) =

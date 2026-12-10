@@ -614,7 +614,11 @@ private def parseChecksum (src : String) : Except String Program := do
     .error "the checksum body already declares the hoisted temporary tmp"
   else pure ()
   let (list, used) ← hoistStmt env parsedBody
-  let body := seqOf (if used then .declUninit "tmp" .u32 :: list else list)
+  -- C's `static void` helper falls off the end of the body; `SResume.stop`
+  -- faults, so the reader emits the implicit `return;` as an explicit `ret
+  -- none` on the body's right spine.
+  let inner := seqOf (if used then .declUninit "tmp" .u32 :: list else list)
+  let body := .seq inner (.ret none)
   inferProgram [{ name := "walChecksumBytes", ret := .void, params, body }]
 
 /-! ## Elaboration: the two emitted programs and the mutation control -/
@@ -665,6 +669,21 @@ noncomputable def walChecksumBody : SStmt := bodyOf walChecksumProg "walChecksum
 noncomputable def walChecksumMutantBody : SStmt :=
   bodyOf walChecksumMutantProg "walChecksumBytes"
 
+/-- Whether a statement's right spine ends in a value-less `return`. A `void`
+body whose last statement is not such a return faults `fellOffEnd` at the body
+boundary, so the reader's fall-off normalization is observable here. -/
+def endsWithRetNone : SStmt → Bool
+  | .ret none => true
+  | .seq _ b => endsWithRetNone b
+  | _ => false
+
+/-- The emitted checksum body ends in the explicit `ret none` that C's
+fall-off-the-end of a `void` function means. -/
+theorem walChecksum_retNone : endsWithRetNone walChecksumBody = true := by decide
+
+/-- The control: a body that does not end in a return is rejected. -/
+theorem endsWithRetNone_skip : endsWithRetNone .skip = false := by decide
+
 /-- The ordinary native pair, as the reader lowers it: the first load uses the
 old cursor, the cursor then advances, the accumulator updates, and the second
 load uses the new cursor before the second accumulator update. -/
@@ -703,6 +722,11 @@ def exprHasShift : SExpr → Bool
   | .cond c a b _ => exprHasShift c || exprHasShift a || exprHasShift b
   | .cast a _ => exprHasShift a
   | .addrOfIndex a i _ => exprHasShift a || exprHasShift i
+  | .fieldLoad base _ _ _ => exprHasShift base
+  | .addrOfField base _ _ _ => exprHasShift base
+  | .decay base _ _ _ => exprHasShift base
+  | .memcmp a b _ => exprHasShift a || exprHasShift b
+  | .bswap32 a => exprHasShift a
 
 /-- Whether an expression contains a bitwise-and node, one of the operators in
 the pinned `BYTESWAP32` expansion. -/
@@ -717,6 +741,11 @@ def exprHasBand : SExpr → Bool
   | .shift _ a b _ => exprHasBand a || exprHasBand b
   | .cast a _ => exprHasBand a
   | .addrOfIndex a i _ => exprHasBand a || exprHasBand i
+  | .fieldLoad base _ _ _ => exprHasBand base
+  | .addrOfField base _ _ _ => exprHasBand base
+  | .decay base _ _ _ => exprHasBand base
+  | .memcmp a b _ => exprHasBand a || exprHasBand b
+  | .bswap32 a => exprHasBand a
 
 /-- A `BYTESWAP32` expansion: the pinned macro's masks and shifts. -/
 def isByteswap (e : SExpr) : Bool := exprHasBand e && exprHasShift e
@@ -887,6 +916,15 @@ private def walExprEqb : SExpr → SExpr → Bool
   | .cast a t, .cast a' t' => walExprEqb a a' && (t == t')
   | .addrOfIndex a i t, .addrOfIndex a' i' t' =>
       walExprEqb a a' && walExprEqb i i' && (t == t')
+  | .fieldLoad base fname off t, .fieldLoad base' fname' off' t' =>
+      walExprEqb base base' && (fname == fname') && (off == off') && (t == t')
+  | .addrOfField base fname off t, .addrOfField base' fname' off' t' =>
+      walExprEqb base base' && (fname == fname') && (off == off') && (t == t')
+  | .decay base fname off t, .decay base' fname' off' t' =>
+      walExprEqb base base' && (fname == fname') && (off == off') && (t == t')
+  | .memcmp a b n, .memcmp a' b' n' =>
+      walExprEqb a a' && walExprEqb b b' && (n == n')
+  | .bswap32 a, .bswap32 a' => walExprEqb a a'
   | .undef t, .undef t' => (t == t')
   | _, _ => false
 
@@ -901,6 +939,7 @@ private def walStmtEqb : SStmt → SStmt → Bool
   | .skip, .skip => true
   | .seq a b, .seq a' b' => walStmtEqb a a' && walStmtEqb b b'
   | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && walExprEqb e e'
+  | .declCell x t, .declCell x' t' => (x == x') && (t == t')
   | .assign lv e, .assign lv' e' => walLValueEqb lv lv' && walExprEqb e e'
   | .ite c t e, .ite c' t' e' =>
       walExprEqb c c' && walStmtEqb t t' && walStmtEqb e e'
@@ -912,6 +951,14 @@ private def walStmtEqb : SStmt → SStmt → Bool
        | _, _ => false)
   | .call f args dest, .call f' args' dest' =>
       (f == f') &&
+        (args.length == args'.length) &&
+        (args.zipWith (fun a b => walExprEqb a b) args').all (fun b => b) &&
+        (match dest, dest' with
+         | none, none => true
+         | some (x, t), some (x', t') => (x == x') && (t == t')
+         | _, _ => false)
+  | .externCall name args dest, .externCall name' args' dest' =>
+      (name == name') &&
         (args.length == args'.length) &&
         (args.zipWith (fun a b => walExprEqb a b) args').all (fun b => b) &&
         (match dest, dest' with
@@ -1185,6 +1232,8 @@ theorem walLowering_facts :
 /-! ## Axiom census -/
 
 #print axioms walChecksum_typed_check
+#print axioms walChecksum_retNone
+#print axioms endsWithRetNone_skip
 #print axioms walChecksum_census
 #print axioms walChecksum_mutation_sensitive
 #print axioms walChecksum_census_negative

@@ -182,6 +182,85 @@ theorem promotionB_sound {t u : STy} (h : promotionB t u = true) : Promote t u :
   · rw [if_neg hlt]
     exact Promote.wide t hlt
 
+/-! ## The layout registry and the library signature table -/
+
+/-- A struct field in the front end's layout projection: its name, its byte
+offset and its type. -/
+abbrev Field := String × Nat × STy
+
+/-- The accessed fields of `struct WalIndexHdr`, with the offsets of the pinned
+size/offset table. This is the accessed-field projection only: the complete
+table stays in `docs/planning/wal-source-pin.md` §2. -/
+def walIndexHdrFields : List Field :=
+  [("bigEndCksum", 13, .u8),
+   ("aFrameCksum", 24, .array .u32 2),
+   ("aSalt", 32, .array .u32 2)]
+
+/-- The accessed fields of `struct Wal`. -/
+def walFields : List Field :=
+  [("hdr", 72, .struct "WalIndexHdr" 48 4),
+   ("szPage", 56, .u32)]
+
+/-- The front-end layout registry: a struct's name to its size, alignment and
+accessed fields. The complete size/offset table is the pinned one; this table
+carries the fields the admitted bodies access. A name outside the table has no
+known layout and no field rule applies. -/
+def structInfo : String → Option (Nat × Nat × List Field)
+  | "Wal" => some (144, 8, walFields)
+  | "WalIndexHdr" => some (48, 4, walIndexHdrFields)
+  | _ => none
+
+/-- The registry entry for a field of a struct: its byte offset and type. -/
+def fieldOf? (fs : List Field) (fname : String) : Option (Nat × STy) :=
+  match fs.find? (fun f => f.1 = fname) with
+  | some (_, off, t) => some (off, t)
+  | none => none
+
+/-- A struct layout is consistent: every field's offset plus its size is within
+the struct's size, every offset meets the field's alignment, and the struct's
+size is a multiple of its alignment. An array field's size is its element size
+times its length (`STy.sizeOf`). -/
+def layoutOK (size : Nat) (align : Nat) (fs : List Field) : Bool :=
+  (align > 0 && size % align = 0) &&
+    fs.all (fun f =>
+      decide (f.2.1 + STy.sizeOf f.2.2 ≤ size) &&
+        decide (f.2.1 % STy.alignOf f.2.2 = 0))
+
+/-- A library parameter's kind: an object pointer (any pointer type) or a size
+value (any integral type). -/
+inductive LibParam where
+  | objPtr
+  | size
+deriving Repr, DecidableEq
+
+/-- The library functions the source layer binds, as their parameter kinds and
+result type. `memcpy` is the only entry at this slice; a name outside the table
+is untyped. -/
+def libSig : String → Option (List LibParam × STy)
+  | "memcpy" => some ([.objPtr, .objPtr, .size], .void)
+  | _ => none
+
+/-- A library argument is assignable to a parameter kind: an object pointer
+value to an object pointer parameter, an integer value to a size parameter. -/
+inductive LibAssignable : LibParam → STy → Prop where
+  /-- An object pointer converts to an object pointer parameter. -/
+  | objPtr {t : STy} (h : t.isPointer = true) : LibAssignable .objPtr t
+  /-- An integral type converts to a size parameter. -/
+  | size {t : STy} (h : t.isIntegral = true) : LibAssignable .size t
+
+/-- The decision procedure for `LibAssignable`. -/
+def libAssignable (p : LibParam) (t : STy) : Bool :=
+  match p with
+  | .objPtr => t.isPointer
+  | .size => t.isIntegral
+
+/-- The decision procedure accepts only assignable pairs. -/
+theorem libAssignable_sound {p : LibParam} {t : STy} (h : libAssignable p t = true) :
+    LibAssignable p t := by
+  cases p <;> simp only [libAssignable] at h
+  · exact LibAssignable.objPtr h
+  · exact LibAssignable.size h
+
 /-! ## The typing judgment -/
 
 /-- Expression typing: the annotated expression `e` has type `t`. Every rule
@@ -244,6 +323,43 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
   | addrOfIndex {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
       (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
       ExprTyping Γ (.addrOfIndex a i (.ptr τ)) (.ptr τ)
+  /-- A field load: the base is a pointer to a struct whose layout the registry
+  records, and the field's offset and type are that entry's. -/
+  | fieldLoad {base : SExpr} {fname : String} {off : Nat} {t : STy}
+      {sname : String} {size : Nat} {align : Nat} {fields : List Field}
+      (hb : ExprTyping Γ base base.ty)
+      (hp : base.ty = .ptr (.struct sname size align))
+      (hs : structInfo sname = some (size, align, fields))
+      (hf : fieldOf? fields fname = some (off, t)) :
+      ExprTyping Γ (.fieldLoad base fname off t) t
+  /-- The address of a field: the same registry entry, at the pointer type to
+  the field's type. -/
+  | addrOfField {base : SExpr} {fname : String} {off : Nat} {t : STy} {ft : STy}
+      {sname : String} {size : Nat} {align : Nat} {fields : List Field}
+      (hb : ExprTyping Γ base base.ty)
+      (hp : base.ty = .ptr (.struct sname size align))
+      (hs : structInfo sname = some (size, align, fields))
+      (hf : fieldOf? fields fname = some (off, ft))
+      (ht : t = .ptr ft) :
+      ExprTyping Γ (.addrOfField base fname off t) t
+  /-- The explicit decay of an array field: the registry entry's type is an
+  array, and the node's type is the pointer to its element type. -/
+  | decay {base : SExpr} {fname : String} {off : Nat} {t : STy} {τ : STy} {n : Nat}
+      {sname : String} {size : Nat} {align : Nat} {fields : List Field}
+      (hb : ExprTyping Γ base base.ty)
+      (hp : base.ty = .ptr (.struct sname size align))
+      (hs : structInfo sname = some (size, align, fields))
+      (hf : fieldOf? fields fname = some (off, .array τ n))
+      (ht : t = .ptr τ) :
+      ExprTyping Γ (.decay base fname off t) t
+  /-- The library byte comparison: two object pointers, an `int` result. -/
+  | memcmp {a b : SExpr} {n : Nat} (ha : ExprTyping Γ a a.ty)
+      (hb : ExprTyping Γ b b.ty) (hpa : a.ty.isPointer = true)
+      (hpb : b.ty.isPointer = true) :
+      ExprTyping Γ (.memcmp a b n) .int
+  /-- The byte-reversal builtin: a `uint32_t` operand, a `uint32_t` result. -/
+  | bswap32 {a : SExpr} (ha : ExprTyping Γ a a.ty) (hu : a.ty = .u32) :
+      ExprTyping Γ (.bswap32 a) .u32
   /-- An undefined value has the type it is annotated with. -/
   | undef {t : STy} : ExprTyping Γ (.undef t) t
 
@@ -267,6 +383,16 @@ inductive ArgsTyping (Γ : EnvT) : List SExpr → List (String × STy) → Prop 
       (ha : ExprTyping Γ a a.ty) (hp : Assignable a.ty p.2)
       (h : ArgsTyping Γ as ps) : ArgsTyping Γ (a :: as) (p :: ps)
 
+/-- Library argument typing: an argument list against a library parameter-kind
+list, one pair at a time. -/
+inductive LibArgsTyping (Γ : EnvT) : List SExpr → List LibParam → Prop where
+  /-- An empty library call. -/
+  | nil : LibArgsTyping Γ [] []
+  /-- One argument against one parameter kind, then the rest. -/
+  | cons {a : SExpr} {as : List SExpr} {p : LibParam} {ps : List LibParam}
+      (ha : ExprTyping Γ a a.ty) (hp : LibAssignable p a.ty)
+      (h : LibArgsTyping Γ as ps) : LibArgsTyping Γ (a :: as) (p :: ps)
+
 /-- Statement typing: `s` is well typed in `Γ` and leaves the environment
 `Γ'`. Declarations extend it; every other statement leaves it unchanged, and a
 branch typed in `Γ` leaves it unchanged too, which is what excludes a
@@ -280,6 +406,10 @@ inductive StmtTyping (p : Program) (rt : STy) : EnvT → SStmt → EnvT → Prop
   /-- A declaration binds a fresh local of the declared type. -/
   | decl {Γ : EnvT} {x : VarName} {t : STy} {e : SExpr} (he : ExprTyping Γ e e.ty)
       (ha : Assignable e.ty t) : StmtTyping p rt Γ (.decl x t e) ((x, t) :: Γ)
+  /-- An addressable local: the declaration allocates a cell of the declared
+  type, so the name denotes the cell's address at the pointer type. -/
+  | declCell {Γ : EnvT} {x : VarName} {t : STy} (hsz : 0 < STy.sizeOf t) :
+      StmtTyping p rt Γ (.declCell x t) ((x, .ptr t) :: Γ)
   /-- An assignment: assignable right-hand side to the target's type. -/
   | assign {Γ : EnvT} {lv : SLValue} {e : SExpr} (hl : LValueTyping Γ lv lv.ty)
       (he : ExprTyping Γ e e.ty) (ha : Assignable e.ty lv.ty) :
@@ -307,6 +437,17 @@ inductive StmtTyping (p : Program) (rt : STy) : EnvT → SStmt → EnvT → Prop
       (hfn : p.lookup f = some fn) (hargs : ArgsTyping Γ args fn.params)
       (hx : lookupLocal Γ x = some t) (ha : Assignable fn.ret t) :
       StmtTyping p rt Γ (.call f args (some (x, t))) Γ
+  /-- A library call whose result is discarded. -/
+  | externNone {Γ : EnvT} {name : String} {args : List SExpr}
+      {ps : List LibParam} {ret : STy}
+      (hsig : libSig name = some (ps, ret)) (hargs : LibArgsTyping Γ args ps) :
+      StmtTyping p rt Γ (.externCall name args none) Γ
+  /-- A library call whose result is bound to a local of an assignable type. -/
+  | externSome {Γ : EnvT} {name : String} {args : List SExpr}
+      {ps : List LibParam} {ret : STy} {x : VarName} {t : STy}
+      (hsig : libSig name = some (ps, ret)) (hargs : LibArgsTyping Γ args ps)
+      (hx : lookupLocal Γ x = some t) (ha : Assignable ret t) :
+      StmtTyping p rt Γ (.externCall name args (some (x, t))) Γ
 
 /-- Function typing: the body types from the parameter environment. -/
 inductive FuncTyping (p : Program) : SFunc → Prop where
@@ -320,6 +461,148 @@ inductive ProgramTyping (p : Program) : Prop where
   | mk (h : ∀ f, f ∈ p.funcs → FuncTyping p f) : ProgramTyping p
 
 /-! ## The decision procedure -/
+
+/-- The registry check for a field load: the base type is a pointer to a struct
+whose recorded size and alignment agree with the type's and whose accessed-field
+entry for `fname` is `(off, t)`. -/
+def fieldCheck (baseTy : STy) (fname : String) (off : Nat) (t : STy) : Bool :=
+  match baseTy with
+  | .ptr s =>
+      match s with
+      | .struct sname size align =>
+          match structInfo sname with
+          | some (size', align', fields) =>
+              decide (size' = size) &&
+                (decide (align' = align) &&
+                  decide (fieldOf? fields fname = some (off, t)))
+          | none => false
+      | _ => false
+  | _ => false
+
+/-- The registry check for a field address: the entry is `(off, ft)` and the
+node's type is the pointer to `ft`. -/
+def addrFieldCheck (baseTy : STy) (fname : String) (off : Nat) (t : STy) : Bool :=
+  match baseTy with
+  | .ptr s =>
+      match s with
+      | .struct sname size align =>
+          match structInfo sname with
+          | some (size', align', fields) =>
+              decide (size' = size) &&
+                (decide (align' = align) &&
+                  match fieldOf? fields fname with
+                  | some (off', ft) => decide (off' = off ∧ t = .ptr ft)
+                  | none => false)
+          | none => false
+      | _ => false
+  | _ => false
+
+/-- The registry check for an array-field decay: the entry is
+`(off, .array τ n)` and the node's type is the pointer to `τ`. -/
+def decayCheck (baseTy : STy) (fname : String) (off : Nat) (t : STy) : Bool :=
+  match baseTy with
+  | .ptr s =>
+      match s with
+      | .struct sname size align =>
+          match structInfo sname with
+          | some (size', align', fields) =>
+              decide (size' = size) &&
+                (decide (align' = align) &&
+                  match fieldOf? fields fname with
+                  | some (off', .array τ _) => decide (off' = off ∧ t = .ptr τ)
+                  | _ => false)
+          | none => false
+      | _ => false
+  | _ => false
+
+/-- The field-load check accepts only a registry entry at the node's offset and
+type. -/
+theorem fieldCheck_sound {baseTy : STy} {fname : String} {off : Nat} {t : STy}
+    (h : fieldCheck baseTy fname off t = true) :
+    ∃ (sname : String) (size align : Nat) (fields : List Field),
+      baseTy = .ptr (.struct sname size align) ∧
+        structInfo sname = some (size, align, fields) ∧
+        fieldOf? fields fname = some (off, t) := by
+  unfold fieldCheck at h
+  split at h
+  · rename_i s
+    split at h
+    · rename_i sname size align
+      cases hs : structInfo sname with
+      | none => simp [hs] at h
+      | some info =>
+          obtain ⟨size', align', fields⟩ := info
+          simp only [hs, Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨he1, he2, hf⟩ := h
+          rw [he1, he2] at hs
+          exact ⟨sname, size, align, fields, rfl, hs, hf⟩
+    · simp at h
+  · simp at h
+
+/-- The field-address check accepts only a registry entry whose type is the
+pointed-to type. -/
+theorem addrFieldCheck_sound {baseTy : STy} {fname : String} {off : Nat} {t : STy}
+    (h : addrFieldCheck baseTy fname off t = true) :
+    ∃ (sname : String) (size align : Nat) (fields : List Field) (ft : STy),
+      baseTy = .ptr (.struct sname size align) ∧
+        structInfo sname = some (size, align, fields) ∧
+        fieldOf? fields fname = some (off, ft) ∧ t = .ptr ft := by
+  unfold addrFieldCheck at h
+  split at h
+  · rename_i s
+    split at h
+    · rename_i sname size align
+      cases hs : structInfo sname with
+      | none => simp [hs] at h
+      | some info =>
+          obtain ⟨size', align', fields⟩ := info
+          simp only [hs, Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨he1, he2, hf⟩ := h
+          rw [he1, he2] at hs
+          cases hfo : fieldOf? fields fname with
+          | none => simp [hfo] at hf
+          | some entry =>
+              obtain ⟨off', ft⟩ := entry
+              simp only [hfo, decide_eq_true_eq] at hf
+              obtain ⟨hoff, hptr⟩ := hf
+              rw [hoff] at hfo
+              exact ⟨sname, size, align, fields, ft, rfl, hs, hfo, hptr⟩
+    · simp at h
+  · simp at h
+
+/-- The decay check accepts only an array entry whose element type is the
+pointed-to type. -/
+theorem decayCheck_sound {baseTy : STy} {fname : String} {off : Nat} {t : STy}
+    (h : decayCheck baseTy fname off t = true) :
+    ∃ (sname : String) (size align : Nat) (fields : List Field) (τ : STy) (n : Nat),
+      baseTy = .ptr (.struct sname size align) ∧
+        structInfo sname = some (size, align, fields) ∧
+        fieldOf? fields fname = some (off, .array τ n) ∧ t = .ptr τ := by
+  unfold decayCheck at h
+  split at h
+  · rename_i s
+    split at h
+    · rename_i sname size align
+      cases hs : structInfo sname with
+      | none => simp [hs] at h
+      | some info =>
+          obtain ⟨size', align', fields⟩ := info
+          simp only [hs, Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨he1, he2, hf⟩ := h
+          rw [he1, he2] at hs
+          cases hfo : fieldOf? fields fname with
+          | none => simp [hfo] at hf
+          | some entry =>
+              obtain ⟨off', ft⟩ := entry
+              cases ft with
+              | array τ n =>
+                  simp only [hfo, decide_eq_true_eq] at hf
+                  obtain ⟨hoff, hptr⟩ := hf
+                  rw [hoff] at hfo
+                  exact ⟨sname, size, align, fields, τ, n, rfl, hs, hfo, hptr⟩
+              | _ => simp [hfo] at hf
+    · simp at h
+  · simp at h
 
 /-- Expression checking: the node's annotation and the annotations below it
 satisfy the judgment. -/
@@ -353,7 +636,19 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
   | .cast a t => checkExpr Γ a && castable a.ty t
   | .addrOfIndex a i t =>
       checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = t) && (t.isPointer && i.ty.isIntegral)))
+  | .fieldLoad base fname off t => checkExpr Γ base && fieldCheck base.ty fname off t
+  | .addrOfField base fname off t => checkExpr Γ base && addrFieldCheck base.ty fname off t
+  | .decay base fname off t => checkExpr Γ base && decayCheck base.ty fname off t
+  | .memcmp a b _ =>
+      checkExpr Γ a && (checkExpr Γ b && (a.ty.isPointer && b.ty.isPointer))
+  | .bswap32 a => checkExpr Γ a && decide (a.ty = .u32)
   | .undef _ => true
+
+/-- Library argument checking. -/
+def checkLibArgs (Γ : EnvT) : List SExpr → List LibParam → Bool
+  | [], [] => true
+  | a :: as, p :: ps => checkExpr Γ a && (libAssignable p a.ty && checkLibArgs Γ as ps)
+  | _, _ => false
 
 /-- Lvalue checking. -/
 def checkLValue (Γ : EnvT) : SLValue → Bool
@@ -376,6 +671,8 @@ def checkStmt (p : Program) (rt : STy) (Γ : EnvT) : SStmt → Option EnvT
       | some Γ₁ => checkStmt p rt Γ₁ b
   | .decl x t e =>
       if checkExpr Γ e && assignable e.ty t then some ((x, t) :: Γ) else none
+  | .declCell x t =>
+      if decide (0 < STy.sizeOf t) then some ((x, .ptr t) :: Γ) else none
   | .assign lv e =>
       if (checkLValue Γ lv && checkExpr Γ e) && assignable e.ty lv.ty then some Γ
       else none
@@ -400,6 +697,17 @@ def checkStmt (p : Program) (rt : STy) (Γ : EnvT) : SStmt → Option EnvT
             | none => some Γ
             | some (x, t) =>
                 if decide (lookupLocal Γ x = some t) && assignable fn.ret t then some Γ
+                else none
+          else none
+  | .externCall name args dest =>
+      match libSig name with
+      | none => none
+      | some (ps, ret) =>
+          if checkLibArgs Γ args ps then
+            match dest with
+            | none => some Γ
+            | some (x, t) =>
+                if decide (lookupLocal Γ x = some t) && assignable ret t then some Γ
                 else none
           else none
 
@@ -484,9 +792,34 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
       | u64 => simp [STy.isPointer] at htp
       | int => simp [STy.isPointer] at htp
       | long => simp [STy.isPointer] at htp
+      | array _ _ => simp [STy.isPointer] at htp
+      | struct _ _ _ => simp [STy.isPointer] at htp
       | ptr τ =>
           exact ExprTyping.addrOfIndex (checkExpr_sound Γ a ha) (checkExpr_sound Γ i hi)
             hat hki
+  | .fieldLoad base fname off t, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨hb, hf⟩ := h
+      obtain ⟨sname, size, align, fields, hty, hs, hfo⟩ := fieldCheck_sound hf
+      exact ExprTyping.fieldLoad (checkExpr_sound Γ base hb) hty hs hfo
+  | .addrOfField base fname off t, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨hb, hf⟩ := h
+      obtain ⟨sname, size, align, fields, ft, hty, hs, hfo, ht⟩ := addrFieldCheck_sound hf
+      exact ExprTyping.addrOfField (checkExpr_sound Γ base hb) hty hs hfo ht
+  | .decay base fname off t, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨hb, hf⟩ := h
+      obtain ⟨sname, size, align, fields, τ, n, hty, hs, hfo, ht⟩ := decayCheck_sound hf
+      exact ExprTyping.decay (checkExpr_sound Γ base hb) hty hs hfo ht
+  | .memcmp a b n, h => by
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hb, hpa, hpb⟩ := h
+      exact ExprTyping.memcmp (checkExpr_sound Γ a ha) (checkExpr_sound Γ b hb) hpa hpb
+  | .bswap32 a, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨ha, hu⟩ := h
+      exact ExprTyping.bswap32 (checkExpr_sound Γ a ha) hu
   | .undef t, _ => ExprTyping.undef
 
 /-- The lvalue checker accepts only typed lvalues. -/
@@ -517,6 +850,23 @@ theorem checkArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List (String
           exact ArgsTyping.cons (checkExpr_sound Γ a ha) (assignable_sound hp)
             (checkArgs_sound Γ as ps hrest)
 
+/-- The library argument checker accepts only typed library argument lists. -/
+theorem checkLibArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List LibParam),
+    checkLibArgs Γ args ps = true → LibArgsTyping Γ args ps
+  | [], ps => by
+      cases ps with
+      | nil => intro _; exact LibArgsTyping.nil
+      | cons p ps => intro h; simp [checkLibArgs] at h
+  | a :: as, ps => by
+      cases ps with
+      | nil => intro h; simp [checkLibArgs] at h
+      | cons p ps =>
+          intro h
+          simp only [checkLibArgs, Bool.and_eq_true] at h
+          obtain ⟨ha, hp, hrest⟩ := h
+          exact LibArgsTyping.cons (checkExpr_sound Γ a ha) (libAssignable_sound hp)
+            (checkLibArgs_sound Γ as ps hrest)
+
 /-- The statement checker accepts only typed statements. -/
 theorem checkStmt_sound (p : Program) (rt : STy) :
     ∀ (s : SStmt) (Γ : EnvT) (Γ' : EnvT),
@@ -546,6 +896,15 @@ theorem checkStmt_sound (p : Program) (rt : STy) :
         simp only [Option.some.injEq] at h
         cases h
         exact StmtTyping.decl (checkExpr_sound Γ e hc'.1) (assignable_sound hc'.2)
+      · simp_all
+  | declCell x t =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hsz
+        simp only [Option.some.injEq] at h
+        cases h
+        exact StmtTyping.declCell (of_decide_eq_true hsz)
       · simp_all
   | assign lv e =>
       intro Γ Γ' h
@@ -638,6 +997,40 @@ theorem checkStmt_sound (p : Program) (rt : STy) :
                   cases h
                   exact StmtTyping.callSome hlookup
                     (checkArgs_sound Γ args fn.params hc) hd'.1
+                    (assignable_sound hd'.2)
+                · simp_all
+          · simp_all
+  | externCall name args dest =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      cases hsig : libSig name with
+      | none => simp [hsig] at h
+      | some psret =>
+          obtain ⟨ps, ret⟩ := psret
+          simp only [hsig] at h
+          split at h
+          · rename_i hc
+            revert h
+            cases dest with
+            | none =>
+                intro h
+                simp only [Option.some.injEq] at h
+                cases h
+                exact StmtTyping.externNone hsig
+                  (checkLibArgs_sound Γ args ps hc)
+            | some xt =>
+                intro h
+                obtain ⟨x, t⟩ := xt
+                simp only at h
+                split at h
+                · rename_i hd
+                  have hd' : (decide (lookupLocal Γ x = some t) &&
+                      assignable ret t) = true := hd
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hd'
+                  simp only [Option.some.injEq] at h
+                  cases h
+                  exact StmtTyping.externSome hsig
+                    (checkLibArgs_sound Γ args ps hc) hd'.1
                     (assignable_sound hd'.2)
                 · simp_all
           · simp_all
@@ -865,9 +1258,14 @@ def inferProgram (fs : List UFunc) : Except String Program := do
 #print axioms assignable_sound
 #print axioms castable_sound
 #print axioms promotionB_sound
+#print axioms libAssignable_sound
+#print axioms fieldCheck_sound
+#print axioms addrFieldCheck_sound
+#print axioms decayCheck_sound
 #print axioms checkExpr_sound
 #print axioms checkLValue_sound
 #print axioms checkArgs_sound
+#print axioms checkLibArgs_sound
 #print axioms checkStmt_sound
 #print axioms checkProgram_sound
 

@@ -95,6 +95,8 @@ theorem frag_chunk_ofTy_scalar :
     | int => exact ⟨.i32, rfl⟩
     | long => exact ⟨.i64, rfl⟩
     | ptr _ => simp [STy.isIntegral] at h
+    | array _ _ => simp [STy.isIntegral] at h
+    | struct _ _ _ => simp [STy.isIntegral] at h
   · intro t h
     cases t with
     | void => simp [STy.isPointer] at h
@@ -104,6 +106,8 @@ theorem frag_chunk_ofTy_scalar :
     | int => simp [STy.isPointer] at h
     | long => simp [STy.isPointer] at h
     | ptr _ => exact ⟨.ptr, rfl⟩
+    | array _ _ => simp [STy.isPointer] at h
+    | struct _ _ _ => simp [STy.isPointer] at h
 
 example : Chunk.ofTy? STy.u64.target = some .u64 := rfl
 
@@ -121,6 +125,8 @@ theorem frag_chunk_facts {t : STy} {c : Chunk}
   | int => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
   | long => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
   | ptr _ => simp [STy.target, Chunk.ofTy?] at h; cases h; simp [STy.target]
+  | array _ _ => simp [STy.target, Chunk.ofTy?] at h
+  | struct _ _ _ => simp [STy.target, Chunk.ofTy?] at h
 
 example : Chunk.u64.size = Ty.sizeOf STy.u64.target := rfl
 
@@ -150,6 +156,8 @@ theorem frag_promote_facts :
     | int => exact Promote.wide _ (by decide)
     | long => exact Promote.wide _ (by decide)
     | ptr _ => simp [STy.isIntegral] at h
+    | array _ _ => simp [STy.isIntegral] at h
+    | struct _ _ _ => simp [STy.isIntegral] at h
   · intro t h
     cases t with
     | void => simp [STy.isIntegral] at h
@@ -159,6 +167,8 @@ theorem frag_promote_facts :
     | int => exact Assignable.integral rfl rfl
     | long => exact Assignable.integral rfl rfl
     | ptr _ => simp [STy.isIntegral] at h
+    | array _ _ => simp [STy.isIntegral] at h
+    | struct _ _ _ => simp [STy.isIntegral] at h
 
 example : STy.u8.promote = STy.int := rfl
 

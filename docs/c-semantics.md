@@ -107,14 +107,46 @@ its range.
 
 The source layer (`Sealean/C/Source/Syntax.lean`) narrows this vocabulary to
 the C types a checked translation unit uses. Its `STy` has `void`, `u8`, `u32`,
-`u64`, `int`, `long` and one pointer level; `u32` targets `Ty.u32` with rank 32,
-unsigned and integral, so it promotes to itself and converts to `long` or `u64`
-in the usual arithmetic conversions. A decimal literal is typed by value as
+`u64`, `int`, `long`, one pointer level, and the two aggregate types a struct
+field or a fixed-length array needs:
+
+- `array t n` is `n` objects of type `t`. Its target type is `Ty.array`, its
+  size is `STy.sizeOf t * n` and its alignment is `STy.alignOf t`.
+- `struct name size align` is a named struct with the size and alignment its
+  declaration recorded. Its target is `Ty.struct`, and its size and alignment
+  are the recorded ones.
+
+`STy.sizeOf` and `STy.alignOf` are the target's layout functions applied to the
+type's target type. Neither aggregate is integral or a pointer, so neither
+promotes, takes part in the usual arithmetic conversions, or has a scalar
+chunk; the kernel checks that a chunk exists only for the scalar types.
+
+The struct's *fields* are not part of the inductive: `STy.struct` carries no
+field table, so the type stays a plain algebraic type with decidable equality.
+The field table is the front-end layout registry
+`structInfo : String → Option (Nat × Nat × List (String × Nat × STy))` in
+`Sealean/C/Source/Typing.lean`, keyed by the struct's name and holding the
+*accessed-field projection* of the pinned size/offset table in
+`docs/planning/wal-source-pin.md` §2 — the fields the admitted bodies access,
+not the complete table. It records `Wal` (size 144, align 8; `hdr` at 72 as a
+`WalIndexHdr`, `szPage` at 56 as `u32`) and `WalIndexHdr` (size 48, align 4;
+`bigEndCksum` at 13 as `u8`, `aFrameCksum` at 24 and `aSalt` at 32 as
+`u32[2]`). `fieldOf?` is the lookup by struct and field name, and `layoutOK`
+decides the registry's consistency: each field's offset plus its size is within
+the struct's size, each offset meets the field's alignment, and the struct's
+size is a multiple of its alignment. Every field-access rule below compares its
+node's `(fname, off, t)` against that entry, so the offset is the recorded one
+and not a number the reader chose.
+
+A decimal literal is typed by value as
 `int`, then `long` (`STy.numTy`); an unsuffixed hexadecimal literal follows C11
 6.4.4.1 and takes the first of `int`, `unsigned int` (`u32`), `long`,
 `unsigned long` (`u64`) that represents it (`STy.hexNumTy`). This is why
 `0xFF000000` is `u32`, so a hexadecimal literal does not widen the checksum's
-`&` and `<<` to 64 bits.
+`&` and `<<` to 64 bits. `u32` still targets `Ty.u32` with rank 32, unsigned
+and integral, so it promotes to itself and converts to `long` or `u64` in the
+usual arithmetic conversions; the new aggregate constructors add no rank and no
+conversion.
 
 ## 4. Memory
 
@@ -152,6 +184,42 @@ Alignment is a property of the offset inside the block (`o % c.align = 0`), not
 of a physical address, because blocks are abstract. That is enough for
 `uint8_t *` kernels and for contracts that quantify over block/offset pairs; a
 concrete ABI belongs to a later correspondence item, not to the semantics.
+
+An address-taken local is a heap cell. `SStmt.declCell x t` allocates
+`STy.sizeOf t` fresh, undefined, writable bytes with `Mem.alloc` and binds `x`
+to the cell's base address at the pointer type `.ptr t`; the name therefore
+denotes the address, and a read or a write of the stored object is the indexed
+lvalue `x[0]` at type `t`. The cell is aligned at offset 0 of its own block, so
+every scalar access through it meets the chunk's alignment. The cell is a
+fresh block allocated at the declaration and is not released by the model: a
+caller observes the new block and an advanced `Mem.next`, while every block of
+the initial heap is unchanged. A contract over a caller that invokes such a
+function states that fresh-block effect. A local whose address is never taken
+stays a register (`decl`), and `&x` on it still faults `addressOfLocal`.
+
+The source layer's library operations are byte-level and defined over
+`Mem.load .u8` and `Mem.store .u8`, so each byte's initialization and write
+permission is observed:
+
+- `loadBytes m b o n` reads `n` bytes left to right and stops at the first
+  fault (a dead block, an out-of-bounds range, or an uninitialized byte).
+- `copyBytes m src dst n` copies `n` bytes one at a time. The source byte is
+  loaded first, then stored at the destination, so an uninitialized source byte
+  is a fault even when the destination would have been writable. A fault after
+  some bytes have been copied reports the fault and no partial copy: the
+  caller's outcome is a fault, not the half-written heap.
+- `bytesEqual m a b n` reads all `n` bytes of each range and compares them; a
+  fault on either side is the comparison's fault.
+- `bswap32Word x` is the pinned `BYTESWAP32` arithmetic on the canonical
+  32-bit word: the four masked bytes exchanged, little-endian storage giving
+  C's byte reversal of the `uint32_t`.
+
+`memcpy`'s destination range must be in bounds and writable and its source
+range initialized; the destination need not be disjoint from the source, and
+the semantics performs the copy byte by byte, so an overlapping copy has the
+byte-by-byte result rather than the `memmove` result. C leaves overlapping
+`memcpy` undefined, so no contract may rely on either behaviour; the model's
+choice names the outcome instead of leaving it indeterminate.
 
 The fault vocabulary is the observable "this C program is undefined here" set:
 
@@ -215,6 +283,28 @@ expression forms it has:
   `Val.compare`.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
+- `fieldLoad base fname off t`, a struct field's value. The base's type is
+  `.ptr (.struct sname size align)`, the registry entry for `sname` matches the
+  type's size and alignment, and `fieldOf? fields fname = some (off, t)`. It
+  evaluates the base once and loads the chunk of `t` at `(b, o + off)`; a
+  non-pointer base faults `undefinedValue` and a type with no scalar chunk
+  faults `badChunk`.
+- `addrOfField base fname off t`, the field's address `&base->fname`. The same
+  registry premises hold and the node's type is `.ptr ft` where `(off, ft)` is
+  the entry. It evaluates the base and forms the address `.ptr b (o + off)`
+  with no load.
+- `decay base fname off t`, the explicit array-to-pointer decay of a field.
+  The registry entry is `(off, .array τ n)` and the node's type is `.ptr τ`; the
+  value is the same address as `addrOfField`, so the conversion is visible in
+  the term rather than implicit.
+- `memcmp a b n`, the byte comparison of two pointer operands over `n` bytes.
+  Both operands are object pointers; the value is `.int 0` when every byte of
+  the two ranges is equal and `.int 1` otherwise, with the byte-read faults of
+  section 4. C's negative/positive sign convention is not modelled, and the
+  admitted C bodies compare the result against zero only.
+- `bswap32 a`, the compiler builtin `__builtin_bswap32` on a `uint32_t`
+  operand; the value is `bswap32Word` of the operand's canonical word, an
+  undefined operand faults `undefinedValue`.
 
 The `cmp` node itself is unchanged: it converts both operands to the common
 operand type and applies `Val.compare`. Pointer ordering is therefore a
@@ -263,6 +353,39 @@ statement form nor `SStmt` gains a constructor:
   `inferExpr`. The reader lowers `lv += *p++ + rest` to a load of `p[0]`, the
   pointer store `p = &p[1]`, and the `+=` at `lv`, in that order, so the load's
   address, the cursor increment and the updated accumulator are all preserved.
+
+Two typed statement forms are not lowered from the untyped surface, because the
+source text they come from is a declaration and a call the reader resolves
+directly:
+
+- `declCell x t` is the addressable-local promotion. The declaration allocates
+  a cell of the declared type and binds the name to its address (section 4).
+  The reader promotes a local to a cell when the body takes its address, emits
+  the reads and writes of the object as `x[0]` and `&x` as the pointer `x`, and
+  leaves a local whose address is never taken a register. The promoted name
+  has type `.ptr t`, so the typing judgment sees the address type and the
+  reads and writes are the existing indexed lvalue at offset 0; `SStmt` needs
+  no dereference lvalue and the core relation is unchanged.
+- `externCall name args dest` is a library call statement. Its typing uses the
+  front end's signature table `libSig`: at this slice `memcpy` is the only
+  entry, with two object-pointer parameters and a `u64` size parameter,
+  returning `void`. An object-pointer argument must have a pointer type and a
+  size argument an integral type (`LibAssignable`); a call to a name outside
+  the table is untyped. Execution evaluates the arguments left to right with
+  those conversions, runs the library transition (`externExec`: byte copy for
+  `memcpy`), binds the result into the destination when the call names one,
+  and resumes. The step relation has one rule per outcome: success, an argument
+  or transition fault, a destination conversion fault, and a name outside the
+  table (which faults `unboundVariable`).
+
+A `void` function whose body falls off its end is a `return;` in C, but the
+statement relation's body boundary faults `fellOffEnd`; the relation is not
+changed to admit fall-off. The reader therefore emits the implicit
+`return;` as an explicit `ret none` on the emitted body's right spine, which
+is what `walChecksumBody` ends in. This is a reader lowering over the pinned
+body, not a change to the model's `stop` semantics: a body that reaches `stop`
+without such a return still faults, and the emitted term's terminal statement
+is kernel-visible (`endsWithRetNone walChecksumBody = true`).
 
 A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
 (the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
@@ -492,12 +615,15 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
 | Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one block by offset and faults across blocks |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
-| Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
+| Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
-| Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing |
+| Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
-| Structs, arrays | fields and array types | `array` size; `struct` size/alignment; field lvalues carry a front-end offset, element addresses are scaled by the element size |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (only `memcpy` at this slice); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
+| Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
+| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset table is the pinned pin, not model data |
+| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
@@ -550,6 +676,35 @@ semantics it borrows is the same one a compiler would target.
   the emitted term.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
+- The source layer's library and builtin contracts are its trust ledger: each
+  is an assumption about the C library or compiler, recorded here rather than
+  proved, and a contract that rests on one inherits it.
+  - `memcpy` (`externCall "memcpy"`, `externExec`): libc copies `n` bytes
+    byte-wise from the source to the destination. The model's obligation is
+    that the source range is initialized and the destination range is in
+    bounds and writable; it performs the copy one `u8` load and store at a
+    time, in increasing offset order. C leaves overlapping ranges undefined,
+    and the model's byte order is the analogue of the libc one-pass copy, so no
+    contract may depend on the overlap behaviour.
+  - `memcmp` (`SExpr.memcmp`): libc compares two byte ranges. The model reads
+    all `n` bytes of each and yields `0` exactly when the ranges are equal and
+    `1` otherwise; it does not model C's negative/positive sign convention,
+    which the admitted bodies never observe (they compare against zero).
+  - `__builtin_bswap32` / `BYTESWAP32` (`SExpr.bswap32`): the compiler's
+    byte-reversal of a canonical 32-bit word, with the pinned macro's four
+    masked bytes exchanged. The model's `bswap32Word` is that arithmetic, and
+    the load feeding it is the little-endian `u32` load of the promoted cell.
+  - The promoted cell (`SStmt.declCell`): an address-taken local's effective
+    type is the declared type and its alignment is the type's (`alignOf`), at
+    offset 0 of its own block, so a `u32` read through it is an aligned
+    little-endian `u32` load. The reader promotes a local only when the body
+    takes its address; the pinned helper's `x` in `memcpy(&x,p,4)` is the
+    cell.
+  - The reader's branch selection: `sqlite3Get4byte` is emitted from the
+    `SQLITE_BYTEORDER==1234 && GCC_VERSION>=4003000` branch (the
+    `memcpy`-then-`__builtin_bswap32` form), which is the selected pinned
+    configuration; the reader is trusted machinery, and the kernel checks the
+    emitted term rather than that the branch was chosen correctly.
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
@@ -581,9 +736,19 @@ semantics it borrows is the same one a compiler would target.
    the call rule and its frame continuation are in place.
    Allocation and release are extern kernels with freshness, extent and release
    contracts (section 4); allocation is total, with no out-of-memory outcome.
-4. Compute a struct layout function and derive field offsets from it; field
-   lvalues and element addressing are in place.
-5. Extend the C front end beyond the shipped translation unit: a parser and
+4. The struct layout is delivered as the front end's accessed-field registry:
+   `structInfo` holds the pinned `Wal`/`WalIndexHdr` entries, every field rule
+   checks its node against the entry, and `layoutOK` checks the registry's
+   consistency. What remains open is a complete layout function for arbitrary
+   structs, deriving the full size/offset table from declarations instead of
+   holding the accessed projection; the complete pinned table stays in
+   `docs/planning/wal-source-pin.md` §2.
+5. Addressable locals are closed: a local whose address is taken is promoted by
+   the reader to a cell (`declCell`), and its reads, writes and address are the
+   indexed lvalue at 0 and the cell pointer, so `&x` no longer restricts the
+   admitted subset to register-only locals. The register-local `&x` fault
+   remains for a local the reader did not promote.
+6. Extend the C front end beyond the shipped translation unit: a parser and
    elaborator for the admitted surface that carries source spans and attaches
    adjacent Lean contracts to functions. The shipped JSON parser is already
    elaborated: the five required definitions `json_parse`, `json_lex`,
@@ -593,7 +758,7 @@ semantics it borrows is the same one a compiler would target.
    module-specific reader that emits its body and a mutation control; a reader
    for that unit that carries source spans and attaches adjacent contracts is
    not yet built. The general front end and contract attachment remain open.
-6. Extend the frame rule to access confinement. The preservation half is
+7. Extend the frame rule to access confinement. The preservation half is
    delivered (`store_frame`, section 7); what remains is a postcondition that
    states exactly which footprint was written and a trace or effect projection
    for out-of-footprint access.

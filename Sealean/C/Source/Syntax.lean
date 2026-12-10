@@ -43,7 +43,11 @@ import Sealean.Core.Val
 namespace Sealean.C.Source
 
 /-- The C types of the admitted source subset: the exact-width integer types,
-`int`, `long`, `void`, and one pointer level. -/
+`int`, `long`, `void`, one pointer level, and the aggregate types a struct
+field or a fixed-length array needs. `struct` carries the size and alignment
+the front end computed; the field table is the front-end layout registry
+`Sealean.C.Source.structInfo`, keyed by the struct's name, so the inductive
+stays a plain algebraic type with decidable equality. -/
 inductive STy where
   | void
   | u8
@@ -52,6 +56,10 @@ inductive STy where
   | int
   | long
   | ptr (t : STy)
+  /-- A fixed-length array of `n` objects of type `t`. -/
+  | array (t : STy) (n : Nat)
+  /-- A named struct with its size and alignment. -/
+  | struct (name : String) (size : Nat) (align : Nat)
 deriving Repr, DecidableEq, BEq, Inhabited
 
 namespace STy
@@ -65,10 +73,21 @@ def target : STy → Ty
   | .int => .i32
   | .long => .i64
   | .ptr t => .ptr t.target
+  | .array t n => .array t.target n
+  | .struct name size align => .struct name size align
+
+/-- The size in bytes the target's layout gives the type. An array's size is
+its element's size times its length, a struct's is the size its declaration
+recorded. -/
+def sizeOf (t : STy) : Nat := Ty.sizeOf t.target
+
+/-- The alignment in bytes the target's layout gives the type. An array has its
+element's alignment, a struct the alignment its declaration recorded. -/
+def alignOf (t : STy) : Nat := Ty.alignOf t.target
 
 /-- Integer conversion rank: `u8` below `int`, `int` below `u64`/`long`, which
-share the 64-bit rank. A pointer has the width of `long`; `void` is outside the
-integer ranks. -/
+share the 64-bit rank. A pointer has the width of `long`; `void`, arrays and
+structs are outside the integer ranks. -/
 def rank : STy → Nat
   | .void => 0
   | .u8 => 8
@@ -77,6 +96,8 @@ def rank : STy → Nat
   | .u64 => 64
   | .long => 64
   | .ptr _ => 64
+  | .array _ _ => 0
+  | .struct _ _ _ => 0
 
 /-- Whether the type is signed. -/
 def isSigned : STy → Bool
@@ -221,6 +242,23 @@ inductive SExpr where
   | cast (a : SExpr) (t : STy)
   /-- The address of an indexed lvalue, `&a[i]`, at the pointer type `t`. -/
   | addrOfIndex (a i : SExpr) (t : STy)
+  /-- A field load: the value of the field `fname` of the struct `base` points
+  to, read at byte offset `off` at type `t`. The offset and type are the ones
+  the front-end layout registry records for the field. -/
+  | fieldLoad (base : SExpr) (fname : String) (off : Nat) (t : STy)
+  /-- The address of a field: `&base->fname`, at the pointer type `t`. It forms
+  `base + off` and performs no load. -/
+  | addrOfField (base : SExpr) (fname : String) (off : Nat) (t : STy)
+  /-- The explicit array-to-pointer decay of a struct field: the address of the
+  array field `fname` at `base + off`, at the pointer type `t` to the element
+  type. -/
+  | decay (base : SExpr) (fname : String) (off : Nat) (t : STy)
+  /-- The library byte comparison `memcmp(a, b, n)`: `0` when the two byte
+  ranges are equal, `1` otherwise. The C sign convention is not modelled. -/
+  | memcmp (a b : SExpr) (n : Nat)
+  /-- The compiler builtin `__builtin_bswap32` on a `uint32_t`: the byte-reversed
+  word, as the pinned `BYTESWAP32` macro computes it. -/
+  | bswap32 (a : SExpr)
   /-- An undefined value at type `t`, which an uninitialised declaration
   binds. -/
   | undef (t : STy)
@@ -244,6 +282,11 @@ def ty : SExpr → STy
   | .shift _ _ _ t => t
   | .cast _ t => t
   | .addrOfIndex _ _ t => t
+  | .fieldLoad _ _ _ t => t
+  | .addrOfField _ _ _ t => t
+  | .decay _ _ _ t => t
+  | .memcmp _ _ _ => .int
+  | .bswap32 _ => .u32
   | .undef t => t
 
 end SExpr
@@ -278,16 +321,25 @@ declared type of the local it binds, which the execution needs in order to
 apply the assignment conversion the typing judgment records. `loop` is a
 `while` statement; `SStmt.doWhile` is the exact derived form of `do`/`while`.
 `ite` always has both branches, with `skip` for a missing `else`, which is
-exact because a declaration may not occur in a branch. -/
+exact because a declaration may not occur in a branch. `declCell` is the
+promotion of an address-taken local to a heap cell: the declaration allocates
+`STy.sizeOf t` bytes and binds the name to the cell's address, at type
+`.ptr t`. `externCall` is a library call statement, naming a function of the
+front end's `libSig` table rather than a source function of the program. -/
 inductive SStmt where
   | skip
   | seq (a b : SStmt)
   | decl (x : VarName) (t : STy) (init : SExpr)
+  /-- An addressable local: allocate a cell of type `t` and bind `x` to its
+  address. -/
+  | declCell (x : VarName) (t : STy)
   | assign (lv : SLValue) (rhs : SExpr)
   | ite (c : SExpr) (t e : SStmt)
   | loop (c : SExpr) (body : SStmt)
   | ret (e : Option SExpr)
   | call (f : String) (args : List SExpr) (dest : Option (VarName × STy))
+  /-- A library call, with the destination of its result when it has one. -/
+  | externCall (name : String) (args : List SExpr) (dest : Option (VarName × STy))
 deriving Repr, DecidableEq
 
 namespace SStmt
@@ -296,23 +348,29 @@ namespace SStmt
 branch. -/
 def declNames : SStmt → List String
   | .decl x _ _ => [x]
+  | .declCell x _ => [x]
   | .seq a b => a.declNames ++ b.declNames
   | .ite _ t e => t.declNames ++ e.declNames
   | .loop _ body => body.declNames
   | _ => []
 
-/-- Every call the statement makes, as its callee and argument count. -/
+/-- Every source-function call the statement makes, as its callee and argument
+count. A library call (`externCall`) names a `libSig` entry, not a function of
+the program, so it contributes no site here; its arity is the typing
+judgment's. -/
 def callSites : SStmt → List (String × Nat)
   | .seq a b => a.callSites ++ b.callSites
   | .ite _ t e => t.callSites ++ e.callSites
   | .loop _ body => body.callSites
   | .call f args _ => [(f, args.length)]
+  | .externCall _ _ _ => []
   | _ => []
 
 /-- The local names a body declares at its top level, which is a `seq` chain up
 to the first statement that is not a sequence. -/
 def topDeclNames : SStmt → List String
   | .decl x _ _ => [x]
+  | .declCell x _ => [x]
   | .seq a b => a.topDeclNames ++ b.topDeclNames
   | _ => []
 
