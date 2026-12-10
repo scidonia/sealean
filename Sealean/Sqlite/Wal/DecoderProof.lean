@@ -5410,7 +5410,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       .ok (P.piPageBlock, P.piPageOff) :=
     walEvalAddr_index_zero hpiPage hblkPi hszPi
   have hePi : Sealean.C.Source.evalExpr env m (.var "pgno" .u32) =
-      .ok (.int (walPageNo f)) := walEvalVar hpgno
+      .ok (.int (walPageNo f)) := walEvalVar (m := m) hpgno
   have hstorePi : Sealean.C.Source.storeLValue env m
       (.index (.var "piPage" (.ptr .u32)) (.num 0 .int) .u32)
       (SLValue.var "pgno" STy.u32).ty (.int (walPageNo f)) =
@@ -5519,7 +5519,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       .ok (.int (walDbSize f)) := by
     have hu : (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int))) "tmp3" =
         some (.int ((beWordAt f.hdr 4 : Nat) : Int)) := by simp [Env.update]
-    have h := walEvalVar (env := Env.update env "tmp3"
+    have h := walEvalVar (m := m₂) (env := Env.update env "tmp3"
       (.int ((beWordAt f.hdr 4 : Nat) : Int))) (x := "tmp3") (t := .u32) hu
     simpa [walDbSize, decodeFrameHeader] using h
   have hpnTrunc' : (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)))
@@ -5658,7 +5658,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
         rcases hdisjPiPn with h0 | h0 | h0 | h0 | h0
         · exact absurd h0 (by decide)
         · exact absurd h0 (by decide)
-        · exact absurd hb.symm h0
+        · exact absurd hb h0
         · exact Or.inl h0
         · exact Or.inr h0
       · exact Or.inl hb
