@@ -6905,10 +6905,10 @@ theorem walDecodeFrame_witness_accept :
       walDecoderAdmitted_witnessFrame witnessFrame_guards heq
   refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
     ?_, ?_, ?_, ?_, ?_⟩
-  · simpa [witnessFrame_pageNo] using houtPi
-  · simpa [witnessFrame_dbSize] using houtPn
-  · simpa [witnessFrame_candidate] using hw96
-  · simpa [witnessFrame_candidate] using hw100
+  · simpa [walWitnessPointers, witnessFrame_pageNo] using houtPi
+  · simpa [walWitnessPointers, witnessFrame_dbSize] using houtPn
+  · simpa [walWitnessPointers, witnessFrame_candidate] using hw96
+  · simpa [walWitnessPointers, witnessFrame_candidate] using hw100
   · rw [hnext]; decide
 
 /-- The accepted big-endian witness with a zero database size. -/
@@ -6931,10 +6931,10 @@ theorem walDecodeFrame_witness_acceptBig :
       walDecoderAdmitted_witnessFrameBig witnessFrameBig_guards heq
   refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
     ?_, ?_, ?_, ?_, ?_⟩
-  · simpa [witnessFrameBig_pageNo] using houtPi
-  · simpa [witnessFrameBig_dbSize] using houtPn
-  · simpa [witnessFrameBig_candidate] using hw96
-  · simpa [witnessFrameBig_candidate] using hw100
+  · simpa [walWitnessPointers, witnessFrameBig_pageNo] using houtPi
+  · simpa [walWitnessPointers, witnessFrameBig_dbSize] using houtPn
+  · simpa [walWitnessPointers, witnessFrameBig_candidate] using hw96
+  · simpa [walWitnessPointers, witnessFrameBig_candidate] using hw100
   · rw [hnext]; decide
 
 /-- The salt-guard rejection: nothing is written, the rolling pair is the
@@ -6957,8 +6957,8 @@ theorem walDecodeFrame_witness_earlySalt :
     ?_, ?_, ?_, ?_, ?_⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
-  · simpa using hw96
-  · simpa using hw100
+  · simpa [walWitnessPointers] using hw96
+  · simpa [walWitnessPointers] using hw100
   · rw [hnext]; decide
 
 /-- The zero-page-number rejection: the offset-zero helper ran, the outputs and
@@ -6981,8 +6981,8 @@ theorem walDecodeFrame_witness_pageZero :
     ?_, ?_, ?_, ?_, ?_⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
-  · simpa using hw96
-  · simpa using hw100
+  · simpa [walWitnessPointers] using hw96
+  · simpa [walWitnessPointers] using hw100
   · rw [hnext]; decide
 
 /-- The zero-page-size rejection: the offset-zero helper ran and the guard
@@ -7006,8 +7006,8 @@ theorem walDecodeFrame_witness_pageSizeZero :
     ?_, ?_, ?_, ?_, ?_⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
-  · simpa using hw96
-  · simpa using hw100
+  · simpa [walWitnessPointers] using hw96
+  · simpa [walWitnessPointers] using hw100
   · rw [hnext]; decide
 
 /-- The checksum-word-A rejection: both output words are untouched, the
@@ -7031,8 +7031,8 @@ theorem walDecodeFrame_witness_mismatchA :
     ?_, ?_, ?_, ?_, ?_⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
-  · simpa [witnessBadA_candidate] using hloadA
-  · simpa [witnessBadA_candidate] using hloadB
+  · simpa [walWitnessPointers, witnessBadA_candidate] using hloadA
+  · simpa [walWitnessPointers, witnessBadA_candidate] using hloadB
   · rw [hnext]; decide
 
 /-- The checksum-word-B rejection: both helper calls ran, so the heap grows by
@@ -7056,8 +7056,8 @@ theorem walDecodeFrame_witness_mismatchB :
     ?_, ?_, ?_, ?_, ?_⟩
   · exact houtPi.trans (walWitnessOut_load0 _ _ _)
   · exact houtPn.trans (walWitnessOut_load4 _ _ _)
-  · simpa [witnessBadB_candidate] using hloadA
-  · simpa [witnessBadB_candidate] using hloadB
+  · simpa [walWitnessPointers, witnessBadB_candidate] using hloadA
+  · simpa [walWitnessPointers, witnessBadB_candidate] using hloadB
   · rw [hnext]; decide
 
 end Sealean.Sqlite.Wal
