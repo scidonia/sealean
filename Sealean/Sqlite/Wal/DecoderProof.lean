@@ -2874,7 +2874,7 @@ theorem walEvalArgs_cksum2 {P : WalDecoderPointers} {order : ByteOrder}
   cases order <;>
     simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, hnative, hpWal,
       haData, haCksum, he, hcast, walCastPtrPtr, castVal_int_zero, castVal_int_one,
-      SExpr.ty]
+      SExpr.ty, walSzPage]
 
 /-- The degenerate frame: the heap is unchanged and the checksum did not run. -/
 theorem WalDecoderFrame.refl (P : WalDecoderPointers) (m : Mem) :
@@ -3127,6 +3127,10 @@ theorem walDec_cksumCall1 {P : WalDecoderPointers} {order : ByteOrder}
   have hord : orderOfSelector (order = .little) = order :=
     orderOfSelector_eq_self order
   have hargs := walEvalArgs_cksum1 (m := m) hnative haFrame haCksum
+  have hpars : walChecksumEmittedFunc.params.map (·.2) =
+      [.int, .ptr .u8, .int, .ptr .u32, .ptr .u32] := by
+    rw [walChecksumEmittedFunc_shape.2.2]
+    rfl
   have hargs' : Sealean.C.Source.evalArgs env m
       [.var "nativeCksum" .int, .var "aFrame" (.ptr .u8), .num 8 .int,
        .var "aCksum" (.ptr .u32), .var "aCksum" (.ptr .u32)]
@@ -3134,7 +3138,7 @@ theorem walDec_cksumCall1 {P : WalDecoderPointers} {order : ByteOrder}
       .ok [.int (if decide (order = .little) = true then 1 else 0),
         .ptr P.frameBlock P.frameOff, .int 8,
         .ptr P.walBlock (P.walOff + 96), .ptr P.walBlock (P.walOff + 96)] := by
-    rw [walChecksumEmittedFunc_shape.2.2]
+    rw [hpars]
     simpa only [decide_eq_true_eq] using hargs
   exact walChecksumDecoder_call P.frameBlock P.frameOff 8 (f.hdr.take 8)
     (.ptr P.walBlock (P.walOff + 96)) previous P.walBlock (P.walOff + 96)
@@ -3186,6 +3190,10 @@ theorem walDec_cksumCall2 {P : WalDecoderPointers} {order : ByteOrder}
     (extend order previous (f.hdr.take 8)) hAdmKeep hsz hmeta hseed0 hseed1 hframe
   have hord := orderOfSelector_eq_self order
   have hargs := walEvalArgs_cksum2 (m := m₁) hnative hpWal haData haCksum hsizPage hpgLt
+  have hpars : walChecksumEmittedFunc.params.map (·.2) =
+      [.int, .ptr .u8, .int, .ptr .u32, .ptr .u32] := by
+    rw [walChecksumEmittedFunc_shape.2.2]
+    rfl
   have hargs' : Sealean.C.Source.evalArgs env m₁
       [.var "nativeCksum" .int, .var "aData" (.ptr .u8), walSzPage,
        .var "aCksum" (.ptr .u32), .var "aCksum" (.ptr .u32)]
@@ -3193,7 +3201,7 @@ theorem walDec_cksumCall2 {P : WalDecoderPointers} {order : ByteOrder}
       .ok [.int (if decide (order = .little) = true then 1 else 0), .ptr P.dataBlock P.dataOff,
         .int ((decodeWalHeader f.wal).pageSize : Int),
         .ptr P.walBlock (P.walOff + 96), .ptr P.walBlock (P.walOff + 96)] := by
-    rw [walChecksumEmittedFunc_shape.2.2]
+    rw [hpars]
     simpa only [decide_eq_true_eq] using hargs
   exact walChecksumDecoder_call P.dataBlock P.dataOff
     (decodeWalHeader f.wal).pageSize f.page
@@ -3232,7 +3240,7 @@ theorem walDec_cksumPair {P : WalDecoderPointers} {order : ByteOrder}
     walDec_cksumCall1 (rest := .seq walDecCksumCall2 rest) (K := K)
       hAdmKeep hnative haFrame haCksum
   have hrun₁' : SRunN ⟨env, m, walDecoderProg, retTy,
-      .seq walDecCksumCall1 (.seq walDecCksumCall2 rest), K⟩ (n₁ + 1)
+      .seq walDecCksumCall1 (.seq walDecCksumCall2 rest), K⟩ (1 + n₁)
       (.step ⟨env, m₁, walDecoderProg, retTy,
         .seq walDecCksumCall2 rest, K⟩) :=
     sRunN_append (SRunN.step SStep.seqStep (SRunN.zero _)) hrun₁
@@ -3242,7 +3250,7 @@ theorem walDec_cksumPair {P : WalDecoderPointers} {order : ByteOrder}
     walDec_cksumCall2 (rest := rest) (K := K)
       hAdmKeep hsz hmeta hcell₁a hcell₁b hframe₁ hsizPage
       hnative hpWal haData haCksum
-  refine ⟨m₂, (n₁ + 1) + (1 + n₂), ?_, ?_, ?_,
+  refine ⟨m₂, (1 + n₁) + (1 + n₂), ?_, ?_, ?_,
     OutsideOutputFrame.trans hframe₁ hframe₂⟩
   · exact sRunN_append hrun₁'
       (sRunN_append (SRunN.step SStep.seqStep (SRunN.zero _)) hrun₂)
@@ -3350,7 +3358,7 @@ theorem walDecodeFrame_early_pageZero (P : WalDecoderPointers) (order : ByteOrde
     simp [Env.update]
   have htest := walDec_pgnoTest_zero (m := m₁) (p := walDecoderProg) (env := Env.update (walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-      "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int))) (p := walDecoderProg) hu hpg
+      "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int))) hu hpg
   have hpiNe : P.piPageBlock ≠ m.next := by
     obtain ⟨blk, hblk, -⟩ := wal_inBounds hpiInb
     exact Nat.ne_of_lt (hlive P.piPageBlock blk hblk)
@@ -3443,7 +3451,7 @@ theorem walDecodeFrame_early_pageSizeZero (P : WalDecoderPointers)
     simp [Env.update]
   have htest1 := walDec_pgnoTest_nonzero (m := m₁) (p := walDecoderProg) (env := Env.update (walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-      "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int))) (p := walDecoderProg)
+      "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int)))
       (K := .stop) hu hpg
   have hwalNe : P.walBlock ≠ m.next := by
     obtain ⟨blk, hblk, -⟩ := wal_inBounds hwalInb
