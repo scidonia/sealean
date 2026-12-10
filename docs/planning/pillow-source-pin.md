@@ -761,8 +761,13 @@ the same stream format.
   involved in this pin.
 - No correspondence from these C sources or this ABI to compiler output or
   machine code.
-- No Pillow runtime behaviour, no ASan result and no decoder execution as a
-  delivered check. Those belong to the native harness item.
+- No Pillow runtime behaviour and no ASan result is claimed by this pin or
+  produced by any of its checks. Those measurements are recorded in
+  `tests/pillow/README.md` and produced by `tools/pillow_native.sh --check`,
+  which builds the pinned trees under AddressSanitizer and checks their
+  identity and the two witness fixtures in thirteen report lines; they are
+  observations of those fixtures and those builds, not theorems. The Lean
+  record of the guard case is `docs/pillow-jpeg.md`.
 - No proof of libjpeg-turbo. The decompression contract of section 9 is an
   assumption recorded as an inventory, not a theorem.
 - The layout table is one compiler's observation for one target profile, not a

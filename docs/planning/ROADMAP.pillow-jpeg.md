@@ -18,6 +18,13 @@ outside phase 1; the slice is the geometry guard and the read loop.
 Base: the WAL-era source semantics at `d7f6dde` (u32/u64, casts, aggregate
 fields, addressable locals, extern calls, the cell-free frame layer).
 
+P3's measured result qualifies the 13.0.0 leg: at the default draft request the
+13.0.0 decoder rejects the SOF3 stream in its geometry guard (no sanitizer
+report), and the clean 1200x1100 decode is the leg whose draft asks for the full
+size. `tests/pillow/README.md` records the four legs and the thirteen check
+lines, and `docs/planning/pillow-source-pin.md` section 10 records the 600/1200
+arithmetic the guard applies.
+
 ```json
 {
   "version": 2,
@@ -118,7 +125,7 @@ fields, addressable locals, extern calls, the cell-free frame layer).
     {
       "id": "P3",
       "title": "Native ASan witness",
-      "outcome": "A tracked native harness builds Pillow 12.3.0 and 13.0.0 against libjpeg-turbo 3.1.4 (or the advisory's pinned containers) and shows the SOF3 image overflowing the row buffer on 12.3.0 and decoding cleanly on 13.0.0, with both source identities recorded.",
+      "outcome": "A tracked native harness builds Pillow 12.3.0 and 13.0.0 against libjpeg-turbo 3.1.4 (or the advisory's pinned containers) and shows the SOF3 image overflowing the row buffer on 12.3.0 and, on 13.0.0, the geometry guard rejecting the drafted 1/2-scale request while the same stream decodes cleanly when the draft asks for the full size, with both source identities recorded.",
       "dependsOn": [
         "P0"
       ],
