@@ -365,9 +365,11 @@ concurrency, allocator behaviour, or exploit-freedom.
 The Lean statement module `Sealean/Sqlite/Btree/Safety.lean` states the
 adversarial input domain and the decode-safety property. Its boundary:
 
-- The pager is trusted to have supplied a buffer of at least `pageSize` bytes
-  and the recorded `pageSize`/`usableSize`; those are the `Page` fields the
-  module admits.
+- The pager is trusted for the allocation it reports: at least `pageSize +
+  slack` bytes, with `slack` the recorded overrun (`8 + sizeof(MemPage)` = 144
+  in the probe, a lower bound for the pcache line's
+  `ROUND8(sizeof(PgHdr1)) + szExtra`), and the recorded `pageSize`/`usableSize`.
+  Those are the `Page` fields the module admits.
 - `maxLocal`, `minLocal`, `maxLeaf` and `minLeaf` are derived from
   `usableSize` by the pinned formulas at `src/btree.c:3474-3477`.
 - `struct sqlite3` is a one-field model of the connection's `flags` word,
@@ -378,26 +380,40 @@ adversarial input domain and the decode-safety property. Its boundary:
 - The checked configuration is the one that sets `SQLITE_CellSizeCk`
   (`SQLITE_ENABLE_OVERSIZE_CELL_CHECK`). The unchecked configuration, where
   `btreeCellSizeCheck` never runs, is outside the claim.
+- The model's `getVarintGo` is the pinned reader's big-endian base-128 walk,
+  lazy over at most nine positions with `readByte` bounded by `bytes.length`,
+  and the two leaf kinds apply the pinned four-byte `nSize` clamp.
 - The universal property is proved in `Sealean/Sqlite/Btree/SafetyProof.lean`
   as `decodeSafetyClaim`: for every page in the admitted `Page` domain,
-  `DecodeReadSafe p ∧ AdmissionSafe p`. The read half is an admitted-extent
-  invariant following from the admission half and `Page.hminUse`, which
-  supplies `usable ≥ 5` for the two header extents `(0, 1)` and `(3, 2)`; its
-  `reads` log is the two page-header extents and each admitted cell's extent.
-  The access-level question — a cell-size varint at a pointer up to
-  `usable - 4` reading past `usable`, and any read on a page the check
-  rejects — is tested by the native route and contract
+  `DecodeReadSafe p ∧ AdmissionSafe p`. The read half is `ReadFitsAlloc`
+  against `bytes.length` over `Decoded.reads`: the two header extents `(0, 1)`
+  and `(3, 2)`, the pointer array `(cellOffset, 2 * nCell)`, each admitted cell
+  extent and each admitted cell's varint extents; admission stays against
+  `usable`. The sixteen declared theorems are `decode_cells_fit`,
+  `decode_nCell_le_mxCell`, `decode_extents_fit`, `admissionSafe`,
+  `decode_readSafe`, `decodeSafetyClaim`, `decodeSafetyClaim_goodPage`,
+  `getVarint_page8100_page8001`, `page8100_oversize`, `page8001_admitted`,
+  `floorPage_admitted`, `nineBytePage_admitted`, `pagerLookahead_rejected`,
+  `lookaheadPage_rejected`, `interiorCell_nSize_ge_five` and
+  `interiorPage_admitted`. The native route and contract
   (`tools/btree_native.sh`, `tests/btree/native_witness_contract.sh`, record
-  `tests/btree/triage.md`): the pager-shaped allocation is clean, and the
-  exact 512-byte allocation reports the AddressSanitizer `heap-buffer-overflow`
-  in `cellSizePtrTableLeaf`.
-- Three model gaps remain open, and none is a C bug: the model's
-  `decodeVarintAux`/`getVarint` is little-endian base-128 where
-  `sqlite3GetVarint` is big-endian; the nine-byte varint lookahead is not
-  recorded in `Decoded.reads` and `Page.hlen` states only
-  `pageSize ≤ bytes.length`; and the model omits the pinned parse functions'
-  four-byte `nSize` clamp. `docs/safety.md` is their record, together with the
-  model-fidelity revision they require.
+  `tests/btree/triage.md`) report `11 passed, 0 failed` without a source tree
+  and `12 passed, 0 failed` with `--source`; the contract reports `2 passed, 0
+  failed`, and the source pin reports `22 passed, 0 failed`. The pager-shaped
+  allocation (`slack = 144`) is clean; on the exact 512-byte allocation
+  (`slack = 0`) the probe reports the AddressSanitizer
+  `heap-buffer-overflow` in `cellSizePtrTableLeaf` at offset 512, and
+  `varintReadExtent (508, 5)` ends at 513 — the model refuses the varint where
+  C reads.
+- The bounded items are limits of the claim, and none is a C bug: the non-leaf
+  pointer bound (the model's `ptr + 4 ≤ usable` for every kind; an interior
+  cell's `nSize ≥ 5` makes the size guard refuse the pointer, so the admitted
+  set is unchanged and `interiorPage_admitted` matches `interior-child ok`);
+  the payload varint's 32-bit truncation (`btree_pin.c:386`, with no cell-size
+  correspondence claimed); the size-only scan's ninth-byte skip (bounded by the
+  cell extent on an admitted cell); the mmap page path (outside the stated
+  buffer contract); and `payloadOff`, which is not the reader's `pPayload` and
+  which no theorem uses.
 - `get2byteAligned`'s selected branch loads a `u16` through a cast at a
   possibly unaligned address. The model reads two bytes and does not
   reproduce that alignment-dependent form.
