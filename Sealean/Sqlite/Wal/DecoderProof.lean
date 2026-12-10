@@ -1030,7 +1030,10 @@ theorem walGet4byte_body_run
       env' "x" = some (.ptr m.next 0) ∧
       m'.next = m.next + 1 ∧
       (∀ j, j < 4 → m'.cell? m.next j = some (.byte (bytes4.getD j 0))) ∧
-      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') := by
+      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') ∧
+      m'.blocks m.next = some
+        (walCopyBlock (bytes4.getD 0 0) (bytes4.getD 1 0)
+          (bytes4.getD 2 0) (bytes4.getD 3 0)) := by
   let env0 : Env := Sealean.C.Source.bindParams walGet4byteFunc.params [.ptr b o]
   have hp : env0 "p" = some (.ptr b o) := by
     simp [env0, walGet4byteFunc, Sealean.C.Source.bindParams]
@@ -1085,7 +1088,7 @@ theorem walGet4byte_body_run
       (.step ⟨env1, m2, p, .u32,
         .ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))), k⟩) :=
     SStep.externOk (ps := [.objPtr, .objPtr, .size]) (ret := .void) rfl hargs rfl SResume.seq
-  refine ⟨m2, env1, ?_, hx1, hnext, hcells, hblocks⟩
+  refine ⟨m2, env1, ?_, hx1, hnext, hcells, hblocks, hblk⟩
   rw [walHelperBody_eq]
   exact SRunN.step hstep1 (SRunN.step hstep2 (SRunN.step hstep3
     (SRunN.step hstep4 (SRunN.zero _))))
@@ -1424,7 +1427,8 @@ theorem walGet4byte_call
           walDecoderProg, retTy, rest, K⟩) ∧
       m'.next = m.next + 1 ∧
       (∀ j, j < 4 → m'.cell? m.next j = some (.byte (f.hdr.getD (k + j) 0))) ∧
-      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') := by
+      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') ∧
+      (∃ blk : Alloc, m'.blocks m.next = some blk ∧ blk.size = 4) := by
   obtain ⟨_, _, _, _, _, hfresh, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     hframeInb, _, hframeCells, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     _, _⟩ := hadm
@@ -1462,7 +1466,7 @@ theorem walGet4byte_call
       simpa [Mem.cell?, hfrblk, if_pos hoff] using hcell
     rw [Nat.add_assoc, hlist j hj]
     exact Option.some.inj hcell'
-  obtain ⟨m', env', hrun, hx, hnext, hcells, hblocks⟩ :=
+  obtain ⟨m', env', hrun, hx, hnext, hcells, hblocks, hblk⟩ :=
     walGet4byte_body_run walDecoderProg P.frameBlock (P.frameOff + k)
       [f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
         f.hdr.getD (k + 3) 0]
@@ -1572,7 +1576,7 @@ theorem walGet4byte_call
     have := hcells j hj
     rw [hlist j hj] at this
     exact this
-  exact ⟨m', n, hn, hnext, hcells', hblocks⟩
+  exact ⟨m', n, hn, hnext, hcells', hblocks, ⟨_, hblk, walCopyBlock_size _ _ _ _⟩⟩
 
 /-! ## Block metadata across a run -/
 
