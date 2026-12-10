@@ -6,7 +6,7 @@
 # Usage: bash c/pillow/pin_contract.sh --pillow-12 DIR --pillow-13 DIR \
 #            --libjpeg DIR --libjpeg-build DIR [--cc CC] [--python-include DIR]
 #
-# Seven independent assertions, one PASS/FAIL line each, a final
+# Nine independent assertions, one PASS/FAIL line each, a final
 # "N passed, M failed" line, and exit 0 iff every assertion passed. Exit 2
 # is reserved for the harness's own usage or setup errors. Every temporary
 # tree and repository copy lives under mktemp -d and is removed on exit;
@@ -37,9 +37,10 @@ usage: bash c/pillow/pin_contract.sh --pillow-12 DIR --pillow-13 DIR \
                         (default: python3-config --includes)
 
 Prints PASS <id> <detail> or FAIL <id> <detail> for each of pins,
-projection, map, manifest, guard-discrimination, layout and sensitivity,
-then "N passed, M failed". Exits 0 iff all seven passed, 1 when an
-assertion failed, and 2 only for its own usage or setup errors.
+projection, map, manifest, guard-discrimination, layout, sensitivity,
+witness and fixtures, then "N passed, M failed". Exits 0 iff all nine
+passed, 1 when an assertion failed, and 2 only for its own usage or setup
+errors.
 EOF
 }
 
@@ -198,6 +199,7 @@ append_byte() {
 CHECK_ARGS=(--check)
 [ -n "$CC" ] && CHECK_ARGS+=(--cc "$CC")
 [ -n "$PYINC" ] && CHECK_ARGS+=(--python-include "$PYINC")
+CCB=${CC:-cc}
 
 RC=0
 route() {
@@ -212,6 +214,17 @@ has_line() { grep -Eq -- "$2" "$1"; }
 pinned_digest() {
   awk -F'\t' -v r="$1" -v p="$2" \
     '$1 == "pinned" && $2 == r && $3 == p { print $4; exit }' "$PINS"
+}
+
+fixture_digest() {
+  awk -F'\t' -v p="$1" \
+    '$1 == "fixture" && $3 == p { print $4; exit }' "$PINS"
+}
+
+file_digest() {
+  local sum
+  sum=$(sha256sum -- "$1") || return 1
+  printf '%s\n' "${sum%%[[:space:]]*}"
 }
 
 # pins: an appended byte in a pinned 13.0.0 file yields exit 1 and the FAIL
@@ -561,6 +574,178 @@ check_sensitivity() {
   fi
 }
 
+# witness: one Huffman value in the generator's DHT changed makes the
+# advertised route fail its witness comparison, while the same defective
+# generator stays deterministic across two plain emits and one emit under a
+# different locale and a zone far from UTC. The pristine control reproduces
+# the committed fixture and the recorded digest.
+check_witness() {
+  local repo repo_bad gen bin e1 e2 e3 h want rc_ctrl w_re err=
+
+  want=75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151
+  w_re="^FAIL witness generator: (sha256 mismatch \\(expected $want, found [0-9a-f]{64}\\)|emitted bytes differ from c/pillow/witness/sof3_1200x1100\\.jpg)\$"
+
+  repo=$(repo_copy)
+  route "$TMP/witness-control.log" "$P12" "$P13" "$LJ" "$LJB" "$repo"
+  rc_ctrl=$RC
+  [ "$rc_ctrl" -eq 0 ] ||
+    err="pristine control exited $rc_ctrl, expected 0"
+  has_line "$TMP/witness-control.log" '^PASS witness generator$' ||
+    err="${err:+$err; }no PASS witness generator line"
+
+  gen=$repo/c/pillow/make_sof3_witness.c
+  bin=$TMP/witness-control.bin
+  e1=$TMP/witness-control-1.jpg
+  e2=$TMP/witness-control-2.jpg
+  e3=$TMP/witness-control-3.jpg
+  if [ ! -f "$gen" ]; then
+    err="${err:+$err; }c/pillow/make_sof3_witness.c is absent"
+  elif ! "$CCB" -std=c11 -Wall -Wextra -Werror -o "$bin" "$gen" \
+      2>"$TMP/witness-control.build.err"; then
+    err="${err:+$err; }the committed generator does not compile: $(head -n 1 -- "$TMP/witness-control.build.err")"
+  elif ! "$bin" --emit "$e1" || ! "$bin" --emit "$e2" ||
+      ! LC_ALL=C.UTF-8 TZ=Pacific/Kiritimati "$bin" --emit "$e3"; then
+    err="${err:+$err; }the committed generator did not emit"
+  else
+    cmp -s "$e1" "$e2" ||
+      err="${err:+$err; }the committed generator's two plain emits differ"
+    cmp -s "$e1" "$e3" ||
+      err="${err:+$err; }the committed generator's locale emit differs"
+    h=$(file_digest "$e1")
+    [ "$h" = "$want" ] ||
+      err="${err:+$err; }the committed generator's digest is ${h:-unknown}, expected $want"
+    cmp -s "$e1" "$repo/c/pillow/witness/sof3_1200x1100.jpg" ||
+      err="${err:+$err; }the committed generator does not reproduce c/pillow/witness/sof3_1200x1100.jpg"
+  fi
+
+  repo_bad=$(repo_copy)
+  gen=$repo_bad/c/pillow/make_sof3_witness.c
+  [ -f "$gen" ] ||
+    die_setup "cannot construct the witness defect: $gen is absent"
+  grep -Fq 'dht[1 + (HUFF_CODE_LEN - 1)] = HUFF_SYMBOLS;' "$gen" ||
+    die_setup "cannot construct the witness defect: $gen lacks the Huffman code-count assignment"
+  sed -i 's/dht\[1 + (HUFF_CODE_LEN - 1)\] = HUFF_SYMBOLS;/dht[1 + (HUFF_CODE_LEN - 1)] = (unsigned char)(HUFF_SYMBOLS - 1);/' \
+    "$gen" || die_setup "cannot rewrite the Huffman code-count assignment of $gen"
+  grep -Fq 'dht[1 + (HUFF_CODE_LEN - 1)] = (unsigned char)(HUFF_SYMBOLS - 1);' "$gen" ||
+    die_setup "the Huffman code-count assignment of $gen did not change"
+
+  bin=$TMP/witness-defect.bin
+  e1=$TMP/witness-defect-1.jpg
+  e2=$TMP/witness-defect-2.jpg
+  e3=$TMP/witness-defect-3.jpg
+  "$CCB" -std=c11 -Wall -Wextra -Werror -o "$bin" "$gen" \
+    2>"$TMP/witness-defect.build.err" ||
+    die_setup "cannot compile the defective generator: $(head -n 1 -- "$TMP/witness-defect.build.err")"
+  "$bin" --emit "$e1" ||
+    die_setup "the defective generator could not emit"
+  "$bin" --emit "$e2" ||
+    die_setup "the defective generator could not emit a second time"
+  LC_ALL=C.UTF-8 TZ=Pacific/Kiritimati "$bin" --emit "$e3" ||
+    die_setup "the defective generator could not emit under LC_ALL=C.UTF-8 TZ=Pacific/Kiritimati"
+
+  cmp -s "$e1" "$e2" ||
+    err="${err:+$err; }the defective generator's two plain emits differ"
+  cmp -s "$e1" "$e3" ||
+    err="${err:+$err; }the defective generator's locale emit differs"
+  h=$(file_digest "$e1")
+  [ "$h" != "$want" ] ||
+    err="${err:+$err; }the defective generator still reproduces the recorded digest"
+  cmp -s "$e1" "$repo_bad/c/pillow/witness/sof3_1200x1100.jpg" &&
+    err="${err:+$err; }the defective generator still reproduces the committed witness"
+
+  route "$TMP/witness-defect.log" "$P12" "$P13" "$LJ" "$LJB" "$repo_bad"
+
+  [ "$RC" -eq 1 ] ||
+    err="${err:+$err; }defective generator exited $RC, expected 1"
+  has_line "$TMP/witness-defect.log" "$w_re" ||
+    err="${err:+$err; }no FAIL witness generator digest or bytes mismatch line"
+  has_line "$TMP/witness-defect.log" '^PASS witness generator$' &&
+    err="${err:+$err; }a witness generator PASS line was printed for the defective generator"
+  has_line "$TMP/witness-defect.log" '^PASS fixture witness markers$' ||
+    err="${err:+$err; }the witness fixture classification flipped with the generator"
+  has_line "$TMP/witness-defect.log" '^PASS fixture baseline markers$' ||
+    err="${err:+$err; }the baseline fixture classification flipped with the generator"
+  [ "$(grep -c '^FAIL ' "$TMP/witness-defect.log")" -eq 1 ] ||
+    err="${err:+$err; }more than the witness generator check failed"
+
+  if [ -n "$err" ]; then
+    fail witness "$err"
+  else
+    pass witness "control reproduces $want; one Huffman value changed exits 1 with FAIL witness generator naming the digest mismatch, emits deterministic, fixture classifications unaffected"
+  fi
+}
+
+# fixtures: replacing the baseline fixture bytes with the witness bytes and
+# refreshing that copy's pins row makes the digest check pass while the
+# classification fails, naming the absent SOF0 markers.
+check_fixtures() {
+  local repo repo_bad pinsf win bas h_w h_b want_w want_b base_re err=
+
+  win=$ROOT/c/pillow/witness/sof3_1200x1100.jpg
+  bas=$ROOT/c/pillow/witness/baseline_dct_1200x1100.jpg
+  [ -f "$win" ] || { fail fixtures "c/pillow/witness/sof3_1200x1100.jpg is absent"; return; }
+  [ -f "$bas" ] || { fail fixtures "c/pillow/witness/baseline_dct_1200x1100.jpg is absent"; return; }
+
+  repo=$(repo_copy)
+  route "$TMP/fixtures-control.log" "$P12" "$P13" "$LJ" "$LJB" "$repo"
+
+  [ "$RC" -eq 0 ] ||
+    err="pristine control exited $RC, expected 0"
+  has_line "$TMP/fixtures-control.log" '^PASS fixture witness markers$' ||
+    err="${err:+$err; }no PASS fixture witness markers line"
+  has_line "$TMP/fixtures-control.log" '^PASS fixture baseline markers$' ||
+    err="${err:+$err; }no PASS fixture baseline markers line"
+
+  want_w=$(fixture_digest c/pillow/witness/sof3_1200x1100.jpg)
+  want_b=$(fixture_digest c/pillow/witness/baseline_dct_1200x1100.jpg)
+  h_w=$(file_digest "$win")
+  h_b=$(file_digest "$bas")
+  [ -n "$want_w" ] && [ "$h_w" = "$want_w" ] ||
+    err="${err:+$err; }c/pillow/witness/sof3_1200x1100.jpg digest ${h_w:-unknown} is not its pins.tsv row"
+  [ -n "$want_b" ] && [ "$h_b" = "$want_b" ] ||
+    err="${err:+$err; }c/pillow/witness/baseline_dct_1200x1100.jpg digest ${h_b:-unknown} is not its pins.tsv row"
+
+  repo_bad=$(repo_copy)
+  cp -- "$repo_bad/c/pillow/witness/sof3_1200x1100.jpg" \
+    "$repo_bad/c/pillow/witness/baseline_dct_1200x1100.jpg" ||
+    die_setup "cannot substitute the baseline fixture bytes"
+  h_b=$(file_digest "$repo_bad/c/pillow/witness/baseline_dct_1200x1100.jpg")
+  [ "$h_b" = "$want_w" ] ||
+    die_setup "the substituted baseline fixture does not carry the witness bytes"
+
+  pinsf=$repo_bad/c/pillow/pins.tsv
+  [ -f "$pinsf" ] || die_setup "cannot construct the fixture defect: $pinsf is absent"
+  awk -F'\t' -v p="c/pillow/witness/baseline_dct_1200x1100.jpg" -v h="$h_b" \
+    'BEGIN { OFS = "\t" } $1 == "fixture" && $3 == p { $4 = h } { print }' \
+    "$pinsf" >"$pinsf.new" && mv -- "$pinsf.new" "$pinsf" ||
+    die_setup "cannot rewrite $pinsf"
+  [ "$(awk -F'\t' -v p="c/pillow/witness/baseline_dct_1200x1100.jpg" \
+      '$1 == "fixture" && $3 == p { print $4; exit }' "$pinsf")" = "$h_b" ] ||
+    die_setup "the substituted baseline digest was not written to $pinsf"
+
+  route "$TMP/fixtures-defect.log" "$P12" "$P13" "$LJ" "$LJB" "$repo_bad"
+
+  base_re="^FAIL fixture baseline markers: expected 'SOF0 P=8 1200x1100 components=1 Ss=0 Se=63', found 'SOF3 P=8 1200x1100 components=1 Ss=1 Se=0'\$"
+
+  [ "$RC" -eq 1 ] ||
+    err="${err:+$err; }substituted fixture exited $RC, expected 1"
+  has_line "$TMP/fixtures-defect.log" "$base_re" ||
+    err="${err:+$err; }no FAIL fixture baseline markers line naming the SOF0 classification"
+  has_line "$TMP/fixtures-defect.log" \
+    '^PASS fixture c/pillow/witness/baseline_dct_1200x1100\.jpg$' ||
+    err="${err:+$err; }the substituted fixture's digest check did not pass, so classification was not isolated"
+  has_line "$TMP/fixtures-defect.log" '^PASS fixture witness markers$' ||
+    err="${err:+$err; }the witness fixture classification flipped with the baseline"
+  [ "$(grep -c '^FAIL ' "$TMP/fixtures-defect.log")" -eq 1 ] ||
+    err="${err:+$err; }more than the fixture baseline markers check failed"
+
+  if [ -n "$err" ]; then
+    fail fixtures "$err"
+  else
+    pass fixtures "control classifies SOF3 and SOF0 with both digests equal to their pins rows; witness bytes under the baseline name exit 1 with FAIL fixture baseline markers naming SOF0"
+  fi
+}
+
 check_pins
 check_projection
 check_map
@@ -568,6 +753,8 @@ check_manifest
 check_guard
 check_layout
 check_sensitivity
+check_witness
+check_fixtures
 
 printf '%d passed, %d failed\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
