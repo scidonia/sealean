@@ -5991,6 +5991,7 @@ theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
   have htest2 := walDec_pageSizeTest_nonzero (m := m₁) (p := walDecoderProg)
     (env := walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
       (WalDecoderArgs P)) P f) (K := .stop) hpWal1 hszLoad1 hpageSize
+  have hnew1' := hnew1
   obtain ⟨blk1, hblk1, hsz1⟩ := hnew1
   have hAdm1 : WalDecoderAdmitted P order previous f m₁ :=
     WalDecoderAdmitted.alloc h hnext1 hblocks1 hblk1 hsz1
@@ -6139,7 +6140,7 @@ theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
   refine ⟨walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
       (WalDecoderArgs P)) P f order, m₁, m₂,
     (13 + (2 + (n₁ + (3 + (3 + (2 + n₂)))))), ?_, haFrame2, haCksum2, haData2,
-    hpiPageEnv, hpnTruncEnv, hpgnoEnv, hnext1, hblocks1, hnew1, hlive1, hnext2,
+    hpiPageEnv, hpnTruncEnv, hpgnoEnv, hnext1, hblocks1, hnew1', hlive1, hnext2,
     hpres2, hout, hmeta1, hcandA, hcandB,
     houtPi, houtPn, hlive2, hfresh2, hframeInb2, hframeCells2, hpageCells2,
     hframeCellsM2, hpageCellsM2, hpresPre, hcells, hfresh4⟩
