@@ -16,6 +16,9 @@ import Sealean.Sqlite.Wal.DecoderProof
 
 namespace Sealean.Sqlite.Wal
 
+open Sealean
+open Sealean.C.Source
+
 /-! ## Definitions -/
 
 /-- The bytes a frame contributes to the rolling checksum: the first eight
@@ -369,5 +372,281 @@ theorem committed_pages_decomposition (fs : List Frame) :
   calc pages fs
       = pages (committedFrames fs ++ trail) := congrArg pages hsplit
     _ = pages (committedFrames fs) ++ pages trail := pages_append _ _
+
+/-! ## The recovery layout -/
+
+/-- A recovery call reads a frame's 24-byte header at `frameOff` and its page
+directly after it in the same allocation. -/
+def RecoveryLayout (P : WalDecoderPointers) : Prop :=
+  P.dataBlock = P.frameBlock ∧ P.dataOff = P.frameOff + 24
+
+/-! ## The rejection reasons -/
+
+theorem acceptedBy_false_cases (order : ByteOrder) (previous : Checksum)
+    (f : Frame) (h : acceptedBy order previous f = false) :
+    walSaltBytes f ≠ frameSaltBytes f ∨
+    (walSaltBytes f = frameSaltBytes f ∧
+      (decodeFrameHeader f.hdr).pageNo = 0) ∨
+    (walSaltBytes f = frameSaltBytes f ∧
+      (decodeFrameHeader f.hdr).pageNo ≠ 0 ∧
+      (decodeWalHeader f.wal).pageSize = 0) ∨
+    (guardsHold f = true ∧
+      (candidate order previous f).a ≠ (decodeFrameHeader f.hdr).checksum.a) ∨
+    (guardsHold f = true ∧
+      (candidate order previous f).a = (decodeFrameHeader f.hdr).checksum.a ∧
+      (candidate order previous f).b ≠ (decodeFrameHeader f.hdr).checksum.b) := by
+  by_cases hsalt : walSaltBytes f = frameSaltBytes f
+  · by_cases hpg : (decodeFrameHeader f.hdr).pageNo = 0
+    · exact Or.inr (Or.inl ⟨hsalt, hpg⟩)
+    · by_cases hsize : (decodeWalHeader f.wal).pageSize = 0
+      · exact Or.inr (Or.inr (Or.inl ⟨hsalt, hpg, hsize⟩))
+      · have hg : guardsHold f = true := guardsHold_eq_true_of_parts hsalt hpg hsize
+        have hbeq :
+            (candidate order previous f == (decodeFrameHeader f.hdr).checksum) = false := by
+          have hh := h
+          unfold acceptedBy at hh
+          rw [hg] at hh
+          simpa using hh
+        by_cases ha :
+            (candidate order previous f).a = (decodeFrameHeader f.hdr).checksum.a
+        · refine Or.inr (Or.inr (Or.inr (Or.inr ⟨hg, ha, ?_⟩)))
+          intro hb
+          have heq : candidate order previous f = (decodeFrameHeader f.hdr).checksum :=
+            checksum_ext ha hb
+          rw [checksum_beq_eq_true heq] at hbeq
+          simp at hbeq
+        · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hg, ha⟩)))
+  · exact Or.inl hsalt
+
+/-! ## The decoder rows at the recovery layout -/
+
+theorem scan_accept_row (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m)
+    (hlayout : RecoveryLayout P)
+    (haccepted : acceptedBy order previous f = true) :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs P) m ⟨.int 1, m'⟩ ∧
+      m'.load .u32 P.piPageBlock P.piPageOff =
+        .ok (.int ((decodeFrameHeader f.hdr).pageNo : Int)) ∧
+      m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+        .ok (.int ((decodeFrameHeader f.hdr).dbSize : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      WalDecoderFrame P m m' true ∧
+      (∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length →
+        m'.cell? P.frameBlock (P.frameOff + 24 + j) =
+          m.cell? P.frameBlock (P.frameOff + 24 + j)) := by
+  obtain ⟨hdb, hdo⟩ := hlayout
+  have hmagic : orderOfMagic (decodeWalHeader f.wal).magic = some order := h.2.1
+  have hacc : accepts previous f = true := by
+    rw [accepts_eq_acceptedBy_of_magic (previous := previous) (f := f)
+      (order := order) hmagic]
+    exact haccepted
+  have hg : guardsHold f = true := by
+    have hh := haccepted
+    unfold acceptedBy at hh
+    exact (Bool.and_eq_true_iff.mp hh).1
+  obtain ⟨m', r, hrun, hr, -, -, hout, -, hcand, -, hframe, hfr, hdat⟩ :=
+    walDecodeFrame_correct P order previous f m h
+  have hr1 : r = 1 := by
+    rw [hr, hacc]
+    rfl
+  refine ⟨m', ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hr1] at hrun
+    exact hrun
+  · exact (hout hacc).1
+  · exact (hout hacc).2
+  · exact (hcand hg).1
+  · exact (hcand hg).2
+  · simpa [hg] using hframe
+  · exact hfr
+  · simpa [hdb, hdo] using hdat
+
+theorem scan_reject_row (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m)
+    (hlayout : RecoveryLayout P)
+    (hrejected : acceptedBy order previous f = false) :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs P) m ⟨.int 0, m'⟩ ∧
+      m'.load .u32 P.piPageBlock P.piPageOff =
+        m.load .u32 P.piPageBlock P.piPageOff ∧
+      m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+        m.load .u32 P.pnTruncBlock P.pnTruncOff ∧
+      (guardsHold f = false →
+        m'.load .u32 P.walBlock (P.walOff + 96) =
+          .ok (.int (previous.a : Int)) ∧
+        m'.load .u32 P.walBlock (P.walOff + 100) =
+          .ok (.int (previous.b : Int))) ∧
+      (guardsHold f = true →
+        m'.load .u32 P.walBlock (P.walOff + 96) =
+          .ok (.int ((candidate order previous f).a : Int)) ∧
+        m'.load .u32 P.walBlock (P.walOff + 100) =
+          .ok (.int ((candidate order previous f).b : Int)) ∧
+        (candidate order previous f) ≠ (decodeFrameHeader f.hdr).checksum) ∧
+      WalDecoderFrame P m m' (guardsHold f) ∧
+      (∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length →
+        m'.cell? P.frameBlock (P.frameOff + 24 + j) =
+          m.cell? P.frameBlock (P.frameOff + 24 + j)) := by
+  obtain ⟨hdb, hdo⟩ := hlayout
+  have hmagic : orderOfMagic (decodeWalHeader f.wal).magic = some order := h.2.1
+  have hacc : accepts previous f = false := by
+    rw [accepts_eq_acceptedBy_of_magic (previous := previous) (f := f)
+      (order := order) hmagic]
+    exact hrejected
+  obtain ⟨m', r, hrun, hr, -, -, -, hpres, hcand, hprev, hframe, hfr, hdat⟩ :=
+    walDecodeFrame_correct P order previous f m h
+  have hr0 : r = 0 := by
+    rw [hr, hacc]
+    rfl
+  refine ⟨m', ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hr0] at hrun
+    exact hrun
+  · exact (hpres hacc).1
+  · exact (hpres hacc).2
+  · exact hprev
+  · intro hg
+    have hne : candidate order previous f ≠ (decodeFrameHeader f.hdr).checksum := by
+      intro heq
+      have hbeq :
+          (candidate order previous f == (decodeFrameHeader f.hdr).checksum) = false := by
+        have hh := hrejected
+        unfold acceptedBy at hh
+        rw [hg] at hh
+        simpa using hh
+      rw [checksum_beq_eq_true heq] at hbeq
+      simp at hbeq
+    exact ⟨(hcand hg).1, (hcand hg).2, hne⟩
+  · exact hframe
+  · exact hfr
+  · simpa [hdb, hdo] using hdat
+
+/-! ## The header-seeded multi-frame witness -/
+
+/-- The witness scan's starting pair: the first 24 WAL bytes from zero. -/
+def p3WitnessSeed : Checksum := headerSeed .little witnessWal
+
+/-- A witness frame whose stored pair is the candidate at `prev` of the raw
+page/database-size header and the witness page. -/
+def p3SealFrame (n db : Nat) (prev : Checksum) : Frame :=
+  let raw : Frame :=
+    ⟨witnessWal, frameHeader n db 0x11223344 0x55667788 ⟨0, 0⟩, witnessPage⟩
+  let c := candidate .little prev raw
+  ⟨witnessWal, frameHeader n db 0x11223344 0x55667788 c, witnessPage⟩
+
+/-- The first accepted witness frame: page 1, a non-commit frame. -/
+def p3WitnessFrame1 : Frame := p3SealFrame 1 0 p3WitnessSeed
+
+/-- The pair after the first accepted frame. -/
+def p3WitnessChecksum1 : Checksum := candidate .little p3WitnessSeed p3WitnessFrame1
+
+/-- The second accepted witness frame: page 2, database size 2. -/
+def p3WitnessFrame2 : Frame := p3SealFrame 2 2 p3WitnessChecksum1
+
+/-- The pair after the second accepted frame. -/
+def p3WitnessChecksum2 : Checksum := candidate .little p3WitnessChecksum1 p3WitnessFrame2
+
+/-- The raw header of the late rejected frame: page 3, database size 0. -/
+def p3WitnessFrameBadRaw : Frame :=
+  ⟨witnessWal, frameHeader 3 0 0x11223344 0x55667788 ⟨0, 0⟩, witnessPage⟩
+
+/-- The candidate pair of the late rejected frame. -/
+def p3WitnessCandidateBad : Checksum :=
+  candidate .little p3WitnessChecksum2 p3WitnessFrameBadRaw
+
+/-- The late rejected frame: its stored second checksum word differs from its
+candidate at the last accepted pair. -/
+def p3WitnessFrameBad : Frame :=
+  ⟨witnessWal, frameHeader 3 0 0x11223344 0x55667788
+    ⟨p3WitnessCandidateBad.a, p3WitnessCandidateBad.b + 1⟩, witnessPage⟩
+
+/-- Scanning the three witness frames from the header seed. -/
+def p3WitnessScan : Scan :=
+  scan .little p3WitnessSeed [p3WitnessFrame1, p3WitnessFrame2, p3WitnessFrameBad]
+
+/-! ## The concrete recovery layout -/
+
+theorem scan_recovery_layout_witness :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩
+      witnessFrame walWitnessMem ∧
+    RecoveryLayout walWitnessPointers ∧
+    walWitnessPointers.piPageBlock = walWitnessPointers.pnTruncBlock ∧
+    walWitnessPointers.piPageOff = 0 ∧
+    walWitnessPointers.pnTruncOff = 4 ∧
+    walWitnessPointers.piPageOff ≠ walWitnessPointers.pnTruncOff := by
+  exact ⟨walDecoderAdmitted_witness, ⟨rfl, rfl⟩, rfl, rfl, rfl, by decide⟩
+
+/-! ## The closed multi-frame example -/
+
+set_option maxRecDepth 1000000 in
+set_option maxHeartbeats 4000000 in
+theorem scan_multi_frame_late_reject_witness :
+    p3WitnessScan.frames.length = 2 ∧
+    p3WitnessScan.frames.map
+      (fun f => (decodeFrameHeader f.hdr).pageNo) = [1, 2] ∧
+    p3WitnessScan.frames.map
+      (fun f => (decodeFrameHeader f.hdr).dbSize) = [0, 2] ∧
+    p3WitnessScan.checksum = p3WitnessChecksum2 ∧
+    p3WitnessChecksum1 ≠ ⟨0, 0⟩ ∧
+    p3WitnessChecksum2 ≠ ⟨0, 0⟩ ∧
+    acceptedBy .little p3WitnessChecksum2 p3WitnessFrameBad = false ∧
+    p3WitnessCandidateBad ≠ p3WitnessChecksum2 ∧
+    p3WitnessCandidateBad ≠
+      (decodeFrameHeader p3WitnessFrameBad.hdr).checksum ∧
+    pages p3WitnessScan.frames = [witnessPage, witnessPage] ∧
+    (committedFrames p3WitnessScan.frames).map
+      (fun f => (decodeFrameHeader f.hdr).pageNo) = [1, 2] := by
+  decide
+
+/-! ## The committed prefix of a list ending at a commit -/
+
+/-- A list whose last frame is a commit frame is entirely committed: the
+trailing non-commit run the cut removes is empty. -/
+theorem committedFrames_eq_self_of_last_commit (fs : List Frame) {f : Frame}
+    (h : fs.getLast? = some f) (hc : isCommitFrame f = true) :
+    committedFrames fs = fs := by
+  have hp : ¬ (fun g => !isCommitFrame g) f := by
+    simp [hc]
+  have hhead : fs.reverse.head? = some f := by
+    simpa using h
+  obtain ⟨rest, hrest⟩ : ∃ rest, fs.reverse = f :: rest := by
+    cases hrev : fs.reverse with
+    | nil =>
+        rw [hrev] at hhead
+        simp at hhead
+    | cons g gs =>
+        rw [hrev] at hhead
+        have hgf : g = f := Option.some.inj hhead
+        subst hgf
+        exact ⟨gs, rfl⟩
+  have hfs : fs = rest.reverse ++ [f] := by
+    calc fs = fs.reverse.reverse := (List.reverse_reverse fs).symm
+      _ = (f :: rest).reverse := by rw [hrest]
+      _ = rest.reverse ++ [f] := List.reverse_cons
+  unfold committedFrames
+  rw [hrest, List.dropWhile_cons_of_neg (p := fun g => !isCommitFrame g) hp,
+    List.reverse_cons]
+  exact hfs.symm
+
+/-- When the accepted prefix ends at a commit frame, its pages are exactly the
+pages of the committed prefix. -/
+theorem committed_pages_of_last_commit (order : ByteOrder) (previous : Checksum)
+    (fs : List Frame) {f : Frame}
+    (hlast : (scan order previous fs).frames.getLast? = some f)
+    (hcommit : isCommitFrame f = true) :
+    pages (scan order previous fs).frames =
+      pages (committedFrames (scan order previous fs).frames) := by
+  have h := committedFrames_eq_self_of_last_commit (scan order previous fs).frames
+    hlast hcommit
+  rw [h]
 
 end Sealean.Sqlite.Wal

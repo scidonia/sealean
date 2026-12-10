@@ -13,6 +13,7 @@ import Sealean
 import Sealean.C.Source.Public
 import Sealean.Sqlite.Wal.Checksum
 import Sealean.Sqlite.Wal.DecoderProof
+import Sealean.Sqlite.Wal.Prefix
 
 namespace Sealean.Checks
 
@@ -771,5 +772,32 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.acceptedBy_eq_true
 #print axioms Sealean.Sqlite.Wal.acceptedBy_eq_false_of_guard
 #print axioms Sealean.Sqlite.Wal.acceptedBy_eq_false_of_ne
+
+/-! ## P3: the accepted-prefix scan -/
+
+#print axioms Sealean.Sqlite.Wal.scan_nil
+#print axioms Sealean.Sqlite.Wal.scan_cons_true
+#print axioms Sealean.Sqlite.Wal.scan_cons_false
+#print axioms Sealean.Sqlite.Wal.scan_frames_prefix
+#print axioms Sealean.Sqlite.Wal.scan_take_frames
+#print axioms Sealean.Sqlite.Wal.scan_stop
+#print axioms Sealean.Sqlite.Wal.scan_append
+#print axioms Sealean.Sqlite.Wal.scan_checksum_fold
+#print axioms Sealean.Sqlite.Wal.scan_header_fold
+#print axioms Sealean.Sqlite.Wal.scan_observe_accepted
+#print axioms Sealean.Sqlite.Wal.pages_append
+#print axioms Sealean.Sqlite.Wal.scan_pages_prefix
+#print axioms Sealean.Sqlite.Wal.isCommitFrame_true_iff_dbSize
+#print axioms Sealean.Sqlite.Wal.committedFrames_suffix_noncommit
+#print axioms Sealean.Sqlite.Wal.committedFrames_last_commit
+#print axioms Sealean.Sqlite.Wal.committedFrames_snoc_noncommit
+#print axioms Sealean.Sqlite.Wal.committedFrames_snoc_commit
+#print axioms Sealean.Sqlite.Wal.committed_pages_decomposition
+#print axioms Sealean.Sqlite.Wal.acceptedBy_false_cases
+#print axioms Sealean.Sqlite.Wal.scan_accept_row
+#print axioms Sealean.Sqlite.Wal.scan_reject_row
+#print axioms Sealean.Sqlite.Wal.scan_recovery_layout_witness
+#print axioms Sealean.Sqlite.Wal.scan_multi_frame_late_reject_witness
+#print axioms Sealean.Sqlite.Wal.committed_pages_of_last_commit
 
 end Sealean.Checks
