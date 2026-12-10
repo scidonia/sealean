@@ -279,9 +279,9 @@ The probe drives the real projected `btreeInitPage` / `btreeCellSizeCheck`
 path on a 520-byte backing array with `pageSize = usableSize = 512` (the extra
 eight bytes keep the probe inside its own object). Harness initialisation, in
 this order and before any decode case: `memset(page, 0, sizeof page)`;
-`bt.pageSize = 512`, `bt.usableSize = 512`, `bt.maxLocal = 100`,
-`bt.minLocal = 10`, `bt.maxLeaf = 100`, `bt.minLeaf = 10`,
-`bt.max1bytePayload = 100`, `bt.db = &db`; `mp.pBt = &bt`, `mp.aData = page`,
+`bt.pageSize = 512`, `bt.usableSize = 512`, `bt.maxLocal = 102`,
+`bt.minLocal = 39`, `bt.maxLeaf = 477`, `bt.minLeaf = 39`,
+`bt.max1bytePayload = 102`, `bt.db = &db`; `mp.pBt = &bt`, `mp.aData = page`,
 `mp.pgno = 2`, `mp.hdrOffset = 0`, `mp.isInit = 0`.
 
 The checked configuration's flag word is set before the pointer and
@@ -307,9 +307,10 @@ decode cell-pointer-unchecked ok
 `bad-flag` and `ncell-overflow` are rejected by `decodeFlags` and the
 `MX_CELL` check before the cell-size check runs. `cell-pointer-below-first`
 and `cell-pointer-above-last` fail the pointer bounds. `cell-size-overruns`
-places a 127-byte payload varint at 505; with `maxLeaf = 100` the pinned
-overflow split stores 10 local bytes, so the computed size is 16 and
-`505 + 16 > 512`, which fails the size bound. `interior-child` exercises the
+places a 127-byte payload varint at 505; with the probe's `maxLeaf = 477` and
+`maxLocal = 102` bounds, the pinned overflow split's local run plus the cell
+header and overflow pointer overruns the 512-byte page, which fails the size
+bound. `interior-child` exercises the
 four-byte child pointer and the leaf-adjusted last-cell bound.
 
 ## 7. Commands and the contract
