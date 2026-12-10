@@ -386,7 +386,7 @@ adversarial input domain and the decode-safety property. Its boundary:
   `reads` log is the two page-header extents and each admitted cell's extent.
   The access-level question — a cell-size varint at a pointer up to
   `usable - 4` reading past `usable`, and any read on a page the check
-  rejects — is tested by the delivered native route and contract
+  rejects — is tested by the native route and contract
   (`tools/btree_native.sh`, `tests/btree/native_witness_contract.sh`, record
   `tests/btree/triage.md`): the pager-shaped allocation is clean, and the
   exact 512-byte allocation reports the AddressSanitizer `heap-buffer-overflow`

@@ -6,13 +6,13 @@ statements rest on, and what is deliberately not claimed.
 
 ## Scope and claim
 
-The claim is **model-level**: for every call admitted by a contract, the
-model's memory safety, undefined-behaviour freedom and policy conformance hold
-under the model's admissions and the named trust boundaries below. Policy
-conformance is the postcondition the contract itself states; these laws add no
-policy of their own. The
-statements are about the elaborated Lean terms and the hand-written btree
-model, not about a deployed system.
+The claim is **model-level memory safety, UB-freedom and policy conformance**
+under the model's admissions and the named trust boundaries below: for a
+contract whose stated postcondition is its safety and policy predicate, every
+admitted call reaches a terminating return satisfying it and no modeled fault
+occurs. Policy conformance is the postcondition the contract itself states;
+these laws add no policy of their own. The statements are about the elaborated
+Lean terms and the hand-written btree model, not about a deployed system.
 
 The following are outside the claim and are not asserted anywhere in this
 repository:
@@ -105,13 +105,15 @@ The libc `memcpy` instance is `externExec_memcpy_frame`, with
 
 ## The btree case
 
-The pinned bytes are SQLite 3.55.0's `src/btree.c`, sha256
+The pinned bytes are SQLite 3.55.0's `src/btree.c` (the pin is
+`docs/planning/btree-source-pin.md`), sha256
 `76b6da9171883bf875c56db93cf373d14611dcb4b36c092f14f994c375a3164f`, projected
 into `c/sqlite-btree/btree_pin.c`, sha256
 `212c22468ad34f5ff8e4bdb730073651f42c64c010a2ecdcb7635a1488edd11e`. The
 recorded target is x86-64 LP64 little-endian with `NDEBUG` and
-`SQLITE_BYTEORDER=1234`, in the checked configuration that defines
-`SQLITE_ENABLE_OVERSIZE_CELL_CHECK`.
+`SQLITE_BYTEORDER=1234`, in the checked configuration whose connection flag
+word sets `SQLITE_CellSizeCk` (the recorded build defines
+`SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the probe sets the flag word directly).
 
 The model domain is `Page`: `512 ≤ pageSize ≤ 65536`, `480 ≤ usable ≤
 pageSize`, and `pageSize ≤ bytes.length`. A page's kind is one of the four
@@ -131,12 +133,14 @@ The result comprises twelve theorems: `decode_cells_fit`,
 `decode_readSafe`, `decodeSafetyClaim`, `decodeSafetyClaim_goodPage`,
 `lookaheadPage_rejected`, `page8100_admitted`, `page8001_oversize`,
 `floorPage_admitted` and `varint_little_endian_witness`. The axiom receipt is
-the `#print axioms` block in `Sealean/Checks.lean`; the gate allows only
-`propext`, `Classical.choice` and `Quot.sound`, with no `sorryAx`.
+the `#print axioms` block in `Sealean/Checks.lean`; the axiom check
+`bash tests/checks/axioms.sh` allows only `propext`, `Classical.choice` and
+`Quot.sound`, with no `sorryAx`.
 
-The native evidence is the route `bash tools/btree_native.sh --source DIR
-[--cc CC] [--negative]` and its behavior contract `bash
-tests/btree/native_witness_contract.sh [--cc CC]`. The route uses `--source`
+The native evidence (recorded in `tests/btree/triage.md`) is the route
+`bash tools/btree_native.sh --source DIR [--cc CC] [--negative]` and its
+behavior contract `bash tests/btree/native_witness_contract.sh [--cc CC]`. The
+route uses `--source`
 only for the source-pin half and compiles the tracked projection for the decode
 cases; its pass total is 10 without either flag, 11 with exactly one, and 12
 with both. The behavior contract drives the no-source `--negative` run and pins
@@ -165,9 +169,10 @@ the mmap page path is outside the stated buffer contract.
    (`508 + 6 > 512`). This is the model's understated read log and `hlen`, not
    a C bug.
 3. **Four-byte clamp.** The pinned parse functions clamp `nSize` to at least
-   four (`src/btree.c:1368,1407`); `floorPage` has model extent 2 and reader
-   extent 4. The pointer guard already gives `pc ≤ usable - 4`, so no admission
-   changes.
+   four (`src/btree.c:1368,1407`, projected at
+   `c/sqlite-btree/btree_pin.c:440,479`); `floorPage` has model extent 2 and
+   reader extent 4. The pointer guard already gives `pc ≤ usable - 4`, so no
+   admission changes.
 
 The selected `get2byteAligned` form is an aligned two-byte load; the model reads
 two bytes. The pin records that alignment-dependent form rather than claiming a
@@ -189,7 +194,8 @@ correspondence.
   `SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the unchecked configuration is outside
   the claim.
 - libc `memcpy` and libjpeg `jpeg_read_scanlines` are the named extern trust
-  entries, with overlapping `memcpy` ranges left undefined. The source layer's
+  entries; C leaves overlapping `memcpy` ranges undefined, so no contract may
+  rely on the model's byte-by-byte outcome. The source layer's
   remaining library contracts (`memcmp`, `__builtin_bswap32` and the promoted
   cell) are the trust ledger in `docs/c-semantics.md` section 9.
 - The target is x86-64 LP64 little-endian with the recorded compiler and
