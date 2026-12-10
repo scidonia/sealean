@@ -58,7 +58,7 @@ the guard and shows the write stays inside `Footprint.range 1 4 4`;
 `copyBytes_frame` proves, by induction on the byte count, that a successful
 `copyBytes` leaves every location outside the destination range unchanged; the
 composition lemmas it uses are `range_succ_same`, `agreesOutside_union` and
-`agreesOutside_trans`. `writes_within_capacity` places every write of a
+`agreesOutside_same`. `writes_within_capacity` places every write of a
 sequence inside the sequence's buffer range, and `copyBytes_within_capacity`
 widens the destination range from the byte count to the capacity.
 
@@ -138,8 +138,10 @@ The native evidence is the route `bash tools/btree_native.sh --source DIR
 [--cc CC] [--negative]` and its behavior contract `bash
 tests/btree/native_witness_contract.sh [--cc CC]`. The route uses `--source`
 only for the source-pin half and compiles the tracked projection for the decode
-cases; it reports `11 passed, 0 failed`. The contract asserts the route's rows
-H1-H2 and reports `2 passed, 0 failed`. The pager-shaped allocation
+cases; without `--source` it reports `11 passed, 0 failed`, and supplying
+`--source` adds the `B0_source_pin` row for `12 passed, 0 failed`. The
+contract asserts the route's rows H1-H2 and reports `2 passed, 0 failed`. The
+pager-shaped allocation
 (`malloc(512 + 8 + sizeof(MemPage))`) is clean. The exact 512-byte allocation
 reports an AddressSanitizer `heap-buffer-overflow`, `READ of size 1`, in
 `cellSizePtrTableLeaf`; no C bug appears under the pager-shaped allocation, and
