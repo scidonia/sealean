@@ -12,6 +12,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 import Sealean
 import Sealean.C.Source.Public
 import Sealean.Sqlite.Wal.Checksum
+import Sealean.Sqlite.Wal.DecoderProof
 
 namespace Sealean.Checks
 
@@ -687,5 +688,88 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.walBodyTail_eq
 #print axioms Sealean.Sqlite.Wal.walChecksum_correct_of_tail
 #print axioms Sealean.Sqlite.Wal.walChecksum_correct
+
+/-! ## SQLite WAL decoder (P2) -/
+
+#print axioms Sealean.Sqlite.Wal.walDecoderBody_eq_canon
+#print axioms Sealean.Sqlite.Wal.walDecoderProg_lookup
+#print axioms Sealean.Sqlite.Wal.walDecoderEmittedFunc_shape
+#print axioms Sealean.Sqlite.Wal.bindParams_walDecoder
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witness
+#print axioms Sealean.Sqlite.Wal.SResume_prog_irrel
+#print axioms Sealean.Sqlite.Wal.SResumeRet_prog_irrel
+#print axioms Sealean.Sqlite.Wal.SStep_prog_irrel
+#print axioms Sealean.Sqlite.Wal.SStep_callFree_step
+#print axioms Sealean.Sqlite.Wal.SRunN_prog_irrel
+#print axioms Sealean.Sqlite.Wal.SRunN_split_last
+#print axioms Sealean.Sqlite.Wal.SRunN_plug_step_retNone
+#print axioms Sealean.Sqlite.Wal.sStep_call_retNone
+#print axioms Sealean.Sqlite.Wal.walCopyBytes4
+#print axioms Sealean.Sqlite.Wal.walCopyBlock_size
+#print axioms Sealean.Sqlite.Wal.walCopyBlock_data
+#print axioms Sealean.Sqlite.Wal.bswap32Word_leWord4
+#print axioms Sealean.Sqlite.Wal.beWord_eq_take4
+#print axioms Sealean.Sqlite.Wal.leWord_leBytes4
+#print axioms Sealean.Sqlite.Wal.walLoadBytes_cells
+#print axioms Sealean.Sqlite.Wal.walBytesEqual_of_cells
+#print axioms Sealean.Sqlite.Wal.walBytesEqual_eq_false_of_ne
+#print axioms Sealean.Sqlite.Wal.walEval_decay
+#print axioms Sealean.Sqlite.Wal.walEval_addrOfField
+#print axioms Sealean.Sqlite.Wal.walEval_fieldLoad
+#print axioms Sealean.Sqlite.Wal.walEval_memcmp
+#print axioms Sealean.Sqlite.Wal.walEval_addrOfIndex
+#print axioms Sealean.Sqlite.Wal.walGet4byte_body_run
+#print axioms Sealean.Sqlite.Wal.walGet4byte_call
+#print axioms Sealean.Sqlite.Wal.walChecksumDecoder_call
+#print axioms Sealean.Sqlite.Wal.walDec_cksumPair
+#print axioms Sealean.Sqlite.Wal.walDec_declRun
+#print axioms Sealean.Sqlite.Wal.walDec_saltRun_continue
+#print axioms Sealean.Sqlite.Wal.walDec_saltRun_reject
+#print axioms Sealean.Sqlite.Wal.walDec_pgnoRun
+#print axioms Sealean.Sqlite.Wal.walDec_pgnoTest_zero
+#print axioms Sealean.Sqlite.Wal.walDec_pgnoTest_nonzero
+#print axioms Sealean.Sqlite.Wal.walDec_pageSizeTest_zero
+#print axioms Sealean.Sqlite.Wal.walDec_pageSizeTest_nonzero
+#print axioms Sealean.Sqlite.Wal.walDec_nativeRun
+#print axioms Sealean.Sqlite.Wal.walDec_mismatchRunA
+#print axioms Sealean.Sqlite.Wal.walDec_mismatchRunB
+#print axioms Sealean.Sqlite.Wal.walDec_mismatchRunOk
+#print axioms Sealean.Sqlite.Wal.walDec_acceptRun
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_early_salt
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_early_pageZero
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_early_pageSizeZero
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_mismatchA
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_mismatchB
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_accept
+#print axioms Sealean.Sqlite.Wal.walDecoderFrame_one
+#print axioms Sealean.Sqlite.Wal.walAllMaximal_of_halts
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_correct
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_accept
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_acceptBig
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_earlySalt
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_pageZero
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_pageSizeZero
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_mismatchA
+#print axioms Sealean.Sqlite.Wal.walDecodeFrame_witness_mismatchB
+#print axioms Sealean.Sqlite.Wal.walWitnessMemFor_witness
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessFor
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessFrame
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessFrameBig
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessBadSalt
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessPageZero
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessNoPageSize
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessBadA
+#print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessBadB
+#print axioms Sealean.Sqlite.Wal.checksum_ext
+#print axioms Sealean.Sqlite.Wal.checksum_beq_eq_true
+#print axioms Sealean.Sqlite.Wal.checksum_eq_of_beq
+#print axioms Sealean.Sqlite.Wal.accepts_eq_acceptedBy_of_magic
+#print axioms Sealean.Sqlite.Wal.guardsHold_eq_false_of_salt
+#print axioms Sealean.Sqlite.Wal.guardsHold_eq_false_of_pageNo
+#print axioms Sealean.Sqlite.Wal.guardsHold_eq_false_of_pageSize
+#print axioms Sealean.Sqlite.Wal.guardsHold_eq_true_of_parts
+#print axioms Sealean.Sqlite.Wal.acceptedBy_eq_true
+#print axioms Sealean.Sqlite.Wal.acceptedBy_eq_false_of_guard
+#print axioms Sealean.Sqlite.Wal.acceptedBy_eq_false_of_ne
 
 end Sealean.Checks
