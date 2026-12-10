@@ -1685,4 +1685,1068 @@ theorem swapStep_pair_big :
   · rw [swapEnvAfter_s2, extend_pair_big]
     decide
 
+/-! ## Reachability and the do-while chain -/
+
+/-- Two finite runs compose. -/
+theorem SRun.trans {s s' : SState} {o : SOutcome}
+    (h : SRun s (.step s')) (ht : SRun s' o) : SRun s o := by
+  obtain ⟨n, hn⟩ := h
+  obtain ⟨m, hm⟩ := ht
+  exact ⟨n + m, SRunN_append hn hm⟩
+
+/-- A single step of any outcome is a finite run. -/
+theorem SRun.stepAny {s : SState} {o : SOutcome} (h : SStep s o) : SRun s o := by
+  cases o with
+  | step s' => exact ⟨1, SRunN.step h (SRunN.zero s')⟩
+  | ret v m => exact ⟨1, SRunN.ret h⟩
+  | fault f => exact ⟨1, SRunN.fault h⟩
+
+/-- The do-while chain: `body` runs `total` times, the test after each run
+except the last is true, and the last test leaves the loop. -/
+theorem doWhileChain {body : SStmt} {cond : SExpr} {EnvAt : Nat → Env} {K : SCont}
+    {m : Mem} {p : Program} {rt : STy} {total : Nat} {oexit : SOutcome}
+    (htotal : 1 ≤ total)
+    (hbody : ∀ (j : Nat) (K' : SCont), j < total →
+      SRun ⟨EnvAt j, m, p, rt, body, K'⟩
+        (.step ⟨EnvAt (j + 1), m, p, rt, .skip, K'⟩))
+    (hguard : ∀ j, 0 < j → j < total → Sealean.C.Source.evalCond (EnvAt j) m cond = .ok true)
+    (hexit : Sealean.C.Source.evalCond (EnvAt total) m cond = .ok false)
+    (hresume : SResume (EnvAt total) m p rt K oexit) :
+    SRun ⟨EnvAt 0, m, p, rt, .seq body (.loop cond body), K⟩ oexit := by
+  have aux : ∀ N j, total - 1 - j = N → 1 ≤ j → j ≤ total - 1 →
+      SRun ⟨EnvAt j, m, p, rt, body, .loop cond body K⟩ oexit := by
+    intro N
+    induction N with
+    | zero =>
+        intro j hN hj hle
+        have hje : j + 1 = total := by omega
+        rw [← hje] at hexit hresume
+        exact SRun.trans (hbody j (.loop cond body K) (by omega))
+          (SRun.stepAny (SStep.skipStep (SResume.loopFalse hexit hresume)))
+    | succ n ih =>
+        intro j hN hj hle
+        have hlt : j + 1 < total := by omega
+        have hrun := hbody j (.loop cond body K) (by omega)
+        have hstep : SStep ⟨EnvAt (j + 1), m, p, rt, .skip, .loop cond body K⟩
+            (.step ⟨EnvAt (j + 1), m, p, rt, body, .loop cond body K⟩) :=
+          SStep.skipStep (SResume.loopTrue (hguard (j + 1) (by omega) hlt))
+        have hnext : SRun ⟨EnvAt (j + 1), m, p, rt, body, .loop cond body K⟩ oexit :=
+          ih (j + 1) (by omega) (by omega) (by omega)
+        exact SRun.trans hrun (SRun.trans (SRun.stepAny hstep) hnext)
+  have hfirst : SRun ⟨EnvAt 0, m, p, rt, body, .seq (.loop cond body) K⟩
+      (.step ⟨EnvAt 1, m, p, rt, .loop cond body, K⟩) := by
+    have hrun := hbody 0 (.seq (.loop cond body) K) (by omega)
+    exact SRun.trans hrun (SRun.stepAny (SStep.skipStep SResume.seq))
+  have hfrom : SRun ⟨EnvAt 1, m, p, rt, .loop cond body, K⟩ oexit := by
+    by_cases hone : total = 1
+    · have hone' : (1 : Nat) = total := by omega
+      rw [← hone'] at hexit hresume
+      exact SRun.stepAny (SStep.loopEnter (SResume.loopFalse hexit hresume))
+    · have htwo : 2 ≤ total := by omega
+      have hstep : SStep ⟨EnvAt 1, m, p, rt, .loop cond body, K⟩
+          (.step ⟨EnvAt 1, m, p, rt, body, .loop cond body K⟩) :=
+        SStep.loopEnter (SResume.loopTrue (hguard 1 (by omega) (by omega)))
+      exact SRun.trans (SRun.stepAny hstep)
+        (aux (total - 2) 1 (by omega) (by omega) (by omega))
+  exact SRun.trans ⟨1, SRunN.step SStep.seqStep (SRunN.zero _)⟩
+    (SRun.trans hfirst hfrom)
+
+/-! ## The fold keeps both words canonical -/
+
+/-- The first word of the fold stays below `2^32` when the seed's does. -/
+theorem extend_a_lt (order : ByteOrder) {seed : Checksum} (h : seed.a < 2 ^ 32)
+    (bs : Bytes) : (extend order seed bs).a < 2 ^ 32 := by
+  have aux : ∀ (n : Nat) (seed : Checksum) (bs : Bytes), bs.length = n →
+      seed.a < 2 ^ 32 → (extend order seed bs).a < 2 ^ 32 := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+        intro seed bs hlen ha
+        match bs with
+        | [] => exact ha
+        | [_] => exact step_a_lt order seed _
+        | [_, _] => exact step_a_lt order seed _
+        | [_, _, _] => exact step_a_lt order seed _
+        | [_, _, _, _] => exact step_a_lt order seed _
+        | [_, _, _, _, _] => exact step_a_lt order seed _
+        | [_, _, _, _, _, _] => exact step_a_lt order seed _
+        | [_, _, _, _, _, _, _] => exact step_a_lt order seed _
+        | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
+            have hlt : rest.length < n := by
+              rw [← hlen]
+              simp only [List.length_cons]
+              omega
+            have hst : (step order seed [b0, b1, b2, b3, b4, b5, b6, b7]).a < 2 ^ 32 :=
+              step_a_lt order seed _
+            have hrec := ih rest.length hlt (step order seed [b0, b1, b2, b3, b4, b5, b6, b7])
+              rest rfl hst
+            simpa [extend] using hrec
+  exact aux bs.length seed bs rfl h
+
+/-- The second word of the fold stays below `2^32` when the seed's does. -/
+theorem extend_b_lt (order : ByteOrder) {seed : Checksum} (h : seed.b < 2 ^ 32)
+    (bs : Bytes) : (extend order seed bs).b < 2 ^ 32 := by
+  have aux : ∀ (n : Nat) (seed : Checksum) (bs : Bytes), bs.length = n →
+      seed.b < 2 ^ 32 → (extend order seed bs).b < 2 ^ 32 := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+        intro seed bs hlen hb
+        match bs with
+        | [] => exact hb
+        | [_] => exact step_b_lt order seed _
+        | [_, _] => exact step_b_lt order seed _
+        | [_, _, _] => exact step_b_lt order seed _
+        | [_, _, _, _] => exact step_b_lt order seed _
+        | [_, _, _, _, _] => exact step_b_lt order seed _
+        | [_, _, _, _, _, _] => exact step_b_lt order seed _
+        | [_, _, _, _, _, _, _] => exact step_b_lt order seed _
+        | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
+            have hlt : rest.length < n := by
+              rw [← hlen]
+              simp only [List.length_cons]
+              omega
+            have hst : (step order seed [b0, b1, b2, b3, b4, b5, b6, b7]).b < 2 ^ 32 :=
+              step_b_lt order seed _
+            have hrec := ih rest.length hlt (step order seed [b0, b1, b2, b3, b4, b5, b6, b7])
+              rest rfl hst
+            simpa [extend] using hrec
+  exact aux bs.length seed bs rfl h
+
+/-! ## The pair-index loop invariant -/
+
+/-- A fold over exactly one eight-byte group is one step. -/
+theorem extend_group (order : ByteOrder) (seed : Checksum) {g : Bytes} (hg : g.length = 8) :
+    extend order seed g = step order seed g := by
+  rw [extend_eq_step order seed (by rw [hg]; decide)]
+  have htake : g.take 8 = g := by rw [← hg]; exact List.take_length
+  have hdrop : g.drop 8 = [] := List.drop_eq_nil_of_le (by rw [hg]; decide)
+  rw [htake, hdrop, extend_nil]
+
+/-- An `if` guarded by a zero test on a nonzero index takes its else branch. -/
+theorem ite_zero_val (k : Nat) (h : k ≠ 0) (v : Val) :
+    (if k = 0 then (Val.undef : Val) else v) = v := by
+  by_cases hk : k = 0
+  · exact absurd hk h
+  · rw [if_neg hk]
+
+/-- The environment at pair index `k` of the ordinary native loop: the cursor
+is `8*k` bytes in, both accumulators hold the fold over the consumed prefix,
+and `tmp` holds the second word of the group the previous iteration read
+(undefined before the first iteration). -/
+def walLoopEnv (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) : Env :=
+  let s := extend order seed (bytes.take (8 * k))
+  Env.update
+    (Env.update
+      (Env.update
+        (Env.update e₀ "aData" (.ptr aBlock (aOff + 8 * k)))
+        "s1" (.int (s.a : Int)))
+      "s2" (.int (s.b : Int)))
+    "tmp" (if k = 0 then .undef
+      else .int ((groupWords order (List.take 8 (bytes.drop (8 * (k - 1))))).2 : Int))
+
+theorem walLoopEnv_aData (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walLoopEnv e₀ aBlock aOff bytes order seed k "aData" =
+      some (.ptr aBlock (aOff + 8 * k)) := by
+  unfold walLoopEnv
+  rw [env_update_ne (by decide : "tmp" ≠ "aData"),
+    env_update_ne (by decide : "s2" ≠ "aData"),
+    env_update_ne (by decide : "s1" ≠ "aData"), env_update_same]
+
+theorem walLoopEnv_s1 (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walLoopEnv e₀ aBlock aOff bytes order seed k "s1" =
+      some (.int ((extend order seed (bytes.take (8 * k))).a : Int)) := by
+  unfold walLoopEnv
+  rw [env_update_ne (by decide : "tmp" ≠ "s1"),
+    env_update_ne (by decide : "s2" ≠ "s1"), env_update_same]
+
+theorem walLoopEnv_s2 (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walLoopEnv e₀ aBlock aOff bytes order seed k "s2" =
+      some (.int ((extend order seed (bytes.take (8 * k))).b : Int)) := by
+  unfold walLoopEnv
+  rw [env_update_ne (by decide : "tmp" ≠ "s2"), env_update_same]
+
+theorem walLoopEnv_tmp (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walLoopEnv e₀ aBlock aOff bytes order seed k "tmp" =
+      some (if k = 0 then .undef
+        else .int ((groupWords order (List.take 8 (bytes.drop (8 * (k - 1))))).2 : Int)) := by
+  unfold walLoopEnv
+  rw [env_update_same]
+
+theorem walLoopEnv_other (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) {y : VarName}
+    (h1 : y ≠ "tmp") (h2 : y ≠ "aData") (h3 : y ≠ "s1") (h4 : y ≠ "s2") :
+    walLoopEnv e₀ aBlock aOff bytes order seed k y = e₀ y := by
+  unfold walLoopEnv
+  rw [env_update_ne (fun hh : "tmp" = y => h1 hh.symm),
+    env_update_ne (fun hh : "s2" = y => h4 hh.symm),
+    env_update_ne (fun hh : "s1" = y => h3 hh.symm),
+    env_update_ne (fun hh : "aData" = y => h2 hh.symm)]
+
+/-- The environment at pair index `k` of the swapped loop: the cursor and the
+fold as in `walLoopEnv`, but `tmp` is whatever `e₀` had, because the swapped
+body never assigns it. -/
+def walSwapEnv (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) : Env :=
+  let s := extend order seed (bytes.take (8 * k))
+  Env.update
+    (Env.update
+      (Env.update e₀ "aData" (.ptr aBlock (aOff + 8 * k)))
+      "s1" (.int (s.a : Int)))
+    "s2" (.int (s.b : Int))
+
+theorem walSwapEnv_aData (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walSwapEnv e₀ aBlock aOff bytes order seed k "aData" =
+      some (.ptr aBlock (aOff + 8 * k)) := by
+  unfold walSwapEnv
+  rw [env_update_ne (by decide : "s2" ≠ "aData"),
+    env_update_ne (by decide : "s1" ≠ "aData"), env_update_same]
+
+theorem walSwapEnv_s1 (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walSwapEnv e₀ aBlock aOff bytes order seed k "s1" =
+      some (.int ((extend order seed (bytes.take (8 * k))).a : Int)) := by
+  unfold walSwapEnv
+  rw [env_update_ne (by decide : "s2" ≠ "s1"), env_update_same]
+
+theorem walSwapEnv_s2 (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) :
+    walSwapEnv e₀ aBlock aOff bytes order seed k "s2" =
+      some (.int ((extend order seed (bytes.take (8 * k))).b : Int)) := by
+  unfold walSwapEnv
+  rw [env_update_same]
+
+theorem walSwapEnv_other (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat) {y : VarName}
+    (h1 : y ≠ "s1") (h2 : y ≠ "s2") (h3 : y ≠ "aData") :
+    walSwapEnv e₀ aBlock aOff bytes order seed k y = e₀ y := by
+  unfold walSwapEnv
+  rw [env_update_ne (fun hh : "s2" = y => h2 hh.symm),
+    env_update_ne (fun hh : "s1" = y => h1 hh.symm),
+    env_update_ne (fun hh : "aData" = y => h3 hh.symm)]
+
+/-- The environment at group index `j` of the 64-byte unrolled loop: eight pair
+groups per iteration. -/
+def walUnrolledEnv (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (j : Nat) : Env :=
+  walLoopEnv e₀ aBlock aOff bytes order seed (8 * j)
+
+theorem walUnrolledEnv_aData (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (j : Nat) :
+    walUnrolledEnv e₀ aBlock aOff bytes order seed j "aData" =
+      some (.ptr aBlock (aOff + 64 * j)) := by
+  rw [walUnrolledEnv, walLoopEnv_aData, show 8 * (8 * j) = 64 * j by omega]
+
+theorem walUnrolledEnv_s1 (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (j : Nat) :
+    walUnrolledEnv e₀ aBlock aOff bytes order seed j "s1" =
+      some (.int ((extend order seed (bytes.take (64 * j))).a : Int)) := by
+  rw [walUnrolledEnv, walLoopEnv_s1, show 8 * (8 * j) = 64 * j by omega]
+
+theorem walUnrolledEnv_s2 (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (j : Nat) :
+    walUnrolledEnv e₀ aBlock aOff bytes order seed j "s2" =
+      some (.int ((extend order seed (bytes.take (64 * j))).b : Int)) := by
+  rw [walUnrolledEnv, walLoopEnv_s2, show 8 * (8 * j) = 64 * j by omega]
+
+theorem walUnrolledEnv_other (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (j : Nat) {y : VarName}
+    (h1 : y ≠ "tmp") (h2 : y ≠ "aData") (h3 : y ≠ "s1") (h4 : y ≠ "s2") :
+    walUnrolledEnv e₀ aBlock aOff bytes order seed j y = e₀ y := by
+  rw [walUnrolledEnv]
+  exact walLoopEnv_other e₀ aBlock aOff bytes order seed (8 * j) h1 h2 h3 h4
+
+/-! ## The accumulator bridge -/
+
+theorem natCast_mod_two_pow (x : Nat) :
+    ((x % 2 ^ 32 : Nat) : Int) = (x : Int) % 2 ^ 32 := by
+  rw [Int.natCast_emod]
+  rfl
+
+/-- The integer sum of one group step's two words is the cast of the word-level
+value, once the three components are associated. -/
+theorem natCast_add3 (a b c : Nat) :
+    (((a + b + c : Nat)) : Int) = (a : Int) + (b : Int) + (c : Int) := by
+  rw [Int.natCast_add, Int.natCast_add]
+
+theorem step_a_int (order : ByteOrder) (s : Checksum) (g : Bytes) :
+    (((s.a : Int) + ((groupWords order g).1 : Int) + (s.b : Int)) % 2 ^ 32) =
+      ((step order s g).a : Int) := by
+  unfold step
+  rw [natCast_mod_two_pow, natCast_add3]
+
+theorem step_b_int (order : ByteOrder) (s : Checksum) (g : Bytes) :
+    (((s.b : Int) + ((groupWords order g).2 : Int) +
+        (((s.a : Int) + ((groupWords order g).1 : Int) + (s.b : Int)) % 2 ^ 32)) % 2 ^ 32) =
+      ((step order s g).b : Int) := by
+  unfold step
+  rw [natCast_mod_two_pow, natCast_add3, natCast_mod_two_pow, natCast_add3]
+
+/-! ## One pair step at the invariant -/
+
+theorem plainEnvAfter_walLoopEnv (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (seed : Checksum) {j : Nat} (hj : 8 * j + 8 ≤ bytes.length) :
+    plainEnvAfter (walLoopEnv e₀ aBlock aOff bytes .little seed j) aBlock aOff bytes
+        .little (extend .little seed (bytes.take (8 * j))) j =
+      walLoopEnv e₀ aBlock aOff bytes .little seed (j + 1) := by
+  have hle : 8 * j ≤ bytes.length := by omega
+  have hg : (List.take 8 (bytes.drop (8 * j))).length = 8 := by
+    rw [List.length_take, Nat.min_eq_left]
+    simp [List.length_drop]
+    omega
+  have hstep : extend .little seed (bytes.take (8 * (j + 1))) =
+      step .little (extend .little seed (bytes.take (8 * j)))
+        (List.take 8 (bytes.drop (8 * j))) := by
+    rw [show 8 * (j + 1) = 8 * j + 8 by omega, extend_take_step hle]
+    exact extend_group .little _ hg
+  funext y
+  by_cases hy0 : y = "aData"
+  · subst hy0
+    rw [plainEnvAfter_aData, walLoopEnv_aData]
+  · by_cases hy1 : y = "s1"
+    · subst hy1
+      rw [plainEnvAfter_s1, walLoopEnv_s1]
+      refine congrArg (fun z : Int => some (Val.int z)) ?_
+      rw [hstep]
+      exact step_a_int .little _ _
+    · by_cases hy2 : y = "s2"
+      · subst hy2
+        rw [plainEnvAfter_s2, walLoopEnv_s2]
+        refine congrArg (fun z : Int => some (Val.int z)) ?_
+        rw [hstep]
+        exact step_b_int .little _ _
+      · by_cases hy3 : y = "tmp"
+        · subst hy3
+          rw [plainEnvAfter_tmp, walLoopEnv_tmp,
+            show (j + 1) - 1 = j by omega,
+            ite_zero_val (j + 1) (by omega) _]
+        · rw [plainEnvAfter_other _ _ _ _ _ _ _ hy3 hy0 hy1 hy2]
+          exact (walLoopEnv_other e₀ aBlock aOff bytes .little seed j hy3 hy0 hy1 hy2).trans
+            (walLoopEnv_other e₀ aBlock aOff bytes .little seed (j + 1) hy3 hy0 hy1 hy2).symm
+
+theorem swapEnvAfter_walSwapEnv (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (seed : Checksum) {j : Nat} (hj : 8 * j + 8 ≤ bytes.length) :
+    swapEnvAfter (walSwapEnv e₀ aBlock aOff bytes .big seed j) aBlock aOff bytes
+        .big (extend .big seed (bytes.take (8 * j))) j =
+      walSwapEnv e₀ aBlock aOff bytes .big seed (j + 1) := by
+  have hle : 8 * j ≤ bytes.length := by omega
+  have hg : (List.take 8 (bytes.drop (8 * j))).length = 8 := by
+    rw [List.length_take, Nat.min_eq_left]
+    simp [List.length_drop]
+    omega
+  have hstep : extend .big seed (bytes.take (8 * (j + 1))) =
+      step .big (extend .big seed (bytes.take (8 * j)))
+        (List.take 8 (bytes.drop (8 * j))) := by
+    rw [show 8 * (j + 1) = 8 * j + 8 by omega, extend_take_step hle]
+    exact extend_group .big _ hg
+  funext y
+  by_cases hy0 : y = "aData"
+  · subst hy0
+    rw [swapEnvAfter_aData, walSwapEnv_aData]
+  · by_cases hy1 : y = "s1"
+    · subst hy1
+      rw [swapEnvAfter_s1, walSwapEnv_s1]
+      refine congrArg (fun z : Int => some (Val.int z)) ?_
+      rw [hstep]
+      exact step_a_int .big _ _
+    · by_cases hy2 : y = "s2"
+      · subst hy2
+        rw [swapEnvAfter_s2, walSwapEnv_s2]
+        refine congrArg (fun z : Int => some (Val.int z)) ?_
+        rw [hstep]
+        exact step_b_int .big _ _
+      · rw [swapEnvAfter_other _ _ _ _ _ _ _ hy1 hy2 hy0]
+        exact (walSwapEnv_other e₀ aBlock aOff bytes .big seed j hy1 hy2 hy0).trans
+          (walSwapEnv_other e₀ aBlock aOff bytes .big seed (j + 1) hy1 hy2 hy0).symm
+
+/-! ## One six-statement pair pass under an arbitrary tail -/
+
+/-- The emitted pair body with an arbitrary following statement `rest`: the
+six assignments run and leave the cursor and the accumulators as one group
+step, at the same heap. The committed `plainStep` is the case `rest = .skip`. -/
+theorem pairPrefixStep {p : Program} {rt : STy} {env : Env} {K : SCont} {rest : SStmt}
+    {m : Mem} {aBlock : Block} {blk : Alloc} {aOff : Nat}
+    {bytes : Bytes} {order : ByteOrder} {s : Checksum} {j : Nat}
+    (hblk : m.blocks aBlock = some blk)
+    (hbound : aOff + 8 * j + 8 ≤ blk.size)
+    (h0 : m.load .u32 aBlock (aOff + 8 * j) =
+            .ok (.int (leWord (List.take 8 (bytes.drop (8 * j))))))
+    (h1 : m.load .u32 aBlock (aOff + 8 * j + 4) =
+            .ok (.int (leWord (List.drop 4 (List.take 8 (bytes.drop (8 * j)))))))
+    (hdata : env "aData" = some (.ptr aBlock (aOff + 8 * j)))
+    (hs1 : env "s1" = some (.int (s.a : Int)))
+    (hs2 : env "s2" = some (.int (s.b : Int)))
+    (ha : (s.a : Int) < 2 ^ 32) (hb : (s.b : Int) < 2 ^ 32)
+    (horder : order = .little) :
+    SRunN ⟨env, m, p, rt, pairPrefix rest, K⟩ 12
+      (.step ⟨plainEnvAfter env aBlock aOff bytes order s j, m, p, rt, rest, K⟩) := by
+  subst horder
+  let g : Bytes := List.take 8 (bytes.drop (8 * j))
+  let w0 : Int := ((groupWords .little g).1 : Int)
+  let w1 : Int := ((groupWords .little g).2 : Int)
+  let a1 : Int := ((s.a : Int) + w0 + (s.b : Int)) % 2 ^ 32
+  let b1 : Int := ((s.b : Int) + w1 + a1) % 2 ^ 32
+  let e1 : Env := Env.update env "tmp" (.int w0)
+  let e2 : Env := Env.update e1 "aData" (.ptr aBlock (aOff + 8 * j + 4))
+  let e3 : Env := Env.update e2 "s1" (.int a1)
+  let e4 : Env := Env.update e3 "tmp" (.int w1)
+  let e5 : Env := Env.update e4 "aData" (.ptr aBlock (aOff + 8 * (j + 1)))
+  let e6 : Env := Env.update e5 "s2" (.int b1)
+  let r1 : SStmt := .seq pairInc (.seq pairS1 (.seq pairLoad (.seq pairInc (.seq pairS2 rest))))
+  let r2 : SStmt := .seq pairS1 (.seq pairLoad (.seq pairInc (.seq pairS2 rest)))
+  let r3 : SStmt := .seq pairLoad (.seq pairInc (.seq pairS2 rest))
+  let r4 : SStmt := .seq pairInc (.seq pairS2 rest)
+  let r5 : SStmt := .seq pairS2 rest
+  have hw0n : 0 ≤ w0 := by
+    show (0 : Int) ≤ ((groupWords .little g).1 : Int)
+    exact Int.natCast_nonneg _
+  have hw0l : w0 < 2 ^ 32 := by
+    show ((groupWords .little g).1 : Int) < (2 : Int) ^ 32
+    exact int_of_nat_lt_pow (leWord_lt g)
+  have hw1n : 0 ≤ w1 := by
+    show (0 : Int) ≤ ((groupWords .little g).2 : Int)
+    exact Int.natCast_nonneg _
+  have hw1l : w1 < 2 ^ 32 := by
+    show ((groupWords .little g).2 : Int) < (2 : Int) ^ 32
+    exact int_of_nat_lt_pow (leWord_lt (List.drop 4 g))
+  have ha1n : 0 ≤ a1 := by
+    show 0 ≤ ((s.a : Int) + w0 + (s.b : Int)) % 2 ^ 32
+    exact Int.emod_nonneg _ (by decide)
+  have ha1l : a1 < 2 ^ 32 := by
+    show ((s.a : Int) + w0 + (s.b : Int)) % 2 ^ 32 < 2 ^ 32
+    exact Int.emod_lt_of_pos _ (by decide)
+  have hb1n : 0 ≤ b1 := by
+    show 0 ≤ ((s.b : Int) + w1 + a1) % 2 ^ 32
+    exact Int.emod_nonneg _ (by decide)
+  have hb1l : b1 < 2 ^ 32 := by
+    show ((s.b : Int) + w1 + a1) % 2 ^ 32 < 2 ^ 32
+    exact Int.emod_lt_of_pos _ (by decide)
+  have hle4 : aOff + 8 * j ≤ blk.size :=
+    Nat.le_trans (Nat.le_add_right (aOff + 8 * j) 8) hbound
+  have hi4 : aOff + 8 * j + 4 ≤ blk.size :=
+    Nat.le_trans (Nat.add_le_add_left (by decide : 4 ≤ 8) (aOff + 8 * j)) hbound
+  have ho4 : (aOff + 8 * j + 4) + 4 ≤ blk.size := by
+    rw [show (aOff + 8 * j + 4) + 4 = aOff + 8 * j + 8 by
+      rw [Nat.add_assoc, Nat.add_assoc]]
+    exact hbound
+  have e1s1 : e1 "s1" = some (.int (s.a : Int)) := by
+    show (Env.update env "tmp" (.int w0)) "s1" = some (.int (s.a : Int))
+    rw [env_update_ne (by decide : "tmp" ≠ "s1")]
+    exact hs1
+  have e2s1 : e2 "s1" = some (.int (s.a : Int)) := by
+    show (Env.update e1 "aData" (.ptr aBlock (aOff + 8 * j + 4))) "s1" = some (.int (s.a : Int))
+    rw [env_update_ne (by decide : "aData" ≠ "s1")]
+    exact e1s1
+  have e2s2 : e2 "s2" = some (.int (s.b : Int)) := by
+    show (Env.update e1 "aData" (.ptr aBlock (aOff + 8 * j + 4))) "s2" = some (.int (s.b : Int))
+    rw [env_update_ne (by decide : "aData" ≠ "s2")]
+    show (Env.update env "tmp" (.int w0)) "s2" = some (.int (s.b : Int))
+    rw [env_update_ne (by decide : "tmp" ≠ "s2")]
+    exact hs2
+  have e2tmp : e2 "tmp" = some (.int w0) := by
+    show (Env.update e1 "aData" (.ptr aBlock (aOff + 8 * j + 4))) "tmp" = some (.int w0)
+    rw [env_update_ne (by decide : "aData" ≠ "tmp")]
+    show (Env.update env "tmp" (.int w0)) "tmp" = some (.int w0)
+    rw [env_update_same]
+  have e2ad : e2 "aData" = some (.ptr aBlock (aOff + 8 * j + 4)) := by
+    show (Env.update e1 "aData" (.ptr aBlock (aOff + 8 * j + 4))) "aData"
+      = some (.ptr aBlock (aOff + 8 * j + 4))
+    rw [env_update_same]
+  have e3ad : e3 "aData" = some (.ptr aBlock (aOff + 8 * j + 4)) := by
+    show (Env.update e2 "s1" (.int a1)) "aData" = some (.ptr aBlock (aOff + 8 * j + 4))
+    rw [env_update_ne (by decide : "s1" ≠ "aData")]
+    exact e2ad
+  have e3s1 : e3 "s1" = some (.int a1) := by
+    show (Env.update e2 "s1" (.int a1)) "s1" = some (.int a1)
+    rw [env_update_same]
+  have e3s2 : e3 "s2" = some (.int (s.b : Int)) := by
+    show (Env.update e2 "s1" (.int a1)) "s2" = some (.int (s.b : Int))
+    rw [env_update_ne (by decide : "s1" ≠ "s2")]
+    exact e2s2
+  have e4tmp : e4 "tmp" = some (.int w1) := by
+    show (Env.update e3 "tmp" (.int w1)) "tmp" = some (.int w1)
+    rw [env_update_same]
+  have e4ad : e4 "aData" = some (.ptr aBlock (aOff + 8 * j + 4)) := by
+    show (Env.update e3 "tmp" (.int w1)) "aData" = some (.ptr aBlock (aOff + 8 * j + 4))
+    rw [env_update_ne (by decide : "tmp" ≠ "aData")]
+    exact e3ad
+  have e4s1 : e4 "s1" = some (.int a1) := by
+    show (Env.update e3 "tmp" (.int w1)) "s1" = some (.int a1)
+    rw [env_update_ne (by decide : "tmp" ≠ "s1")]
+    exact e3s1
+  have e4s2 : e4 "s2" = some (.int (s.b : Int)) := by
+    show (Env.update e3 "tmp" (.int w1)) "s2" = some (.int (s.b : Int))
+    rw [env_update_ne (by decide : "tmp" ≠ "s2")]
+    exact e3s2
+  have e5ad : e5 "aData" = some (.ptr aBlock (aOff + 8 * (j + 1))) := by
+    show (Env.update e4 "aData" (.ptr aBlock (aOff + 8 * (j + 1)))) "aData"
+      = some (.ptr aBlock (aOff + 8 * (j + 1)))
+    rw [env_update_same]
+  have e5s1 : e5 "s1" = some (.int a1) := by
+    show (Env.update e4 "aData" (.ptr aBlock (aOff + 8 * (j + 1)))) "s1" = some (.int a1)
+    rw [env_update_ne (by decide : "aData" ≠ "s1")]
+    exact e4s1
+  have e5s2 : e5 "s2" = some (.int (s.b : Int)) := by
+    show (Env.update e4 "aData" (.ptr aBlock (aOff + 8 * (j + 1)))) "s2"
+      = some (.int (s.b : Int))
+    rw [env_update_ne (by decide : "aData" ≠ "s2")]
+    exact e4s2
+  have e5tmp : e5 "tmp" = some (.int w1) := by
+    show (Env.update e4 "aData" (.ptr aBlock (aOff + 8 * (j + 1)))) "tmp" = some (.int w1)
+    rw [env_update_ne (by decide : "aData" ≠ "tmp")]
+    exact e4tmp
+  have e2tmpEval : Sealean.C.Source.evalExpr e2 m (.var "tmp" .u32) = .ok (.int w0) := by
+    simp [Sealean.C.Source.evalExpr, e2tmp]
+  have e5tmpEval : Sealean.C.Source.evalExpr e5 m (.var "tmp" .u32) = .ok (.int w1) := by
+    simp [Sealean.C.Source.evalExpr, e5tmp]
+  have hload0 : Sealean.C.Source.evalExpr env m dataWord0 = .ok (.int w0) :=
+    pairLoad0Eval (L := w0) hblk hle4 hdata h0
+  have hinc0 : Sealean.C.Source.evalExpr env m
+      (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32))
+      = .ok (.ptr aBlock (aOff + 8 * j + 4)) :=
+    pairIncEval hblk hi4 hdata
+  have hs1e2 : Sealean.C.Source.evalExpr e2 m
+      (.arith .add (.var "s1" .u32)
+        (.arith .add (.var "tmp" .u32) (.var "s2" .u32) .u32) .u32) = .ok (.int a1) :=
+    evalExpr_s1_add e2s1 e2s2 e2tmpEval rfl (Int.natCast_nonneg _) ha
+      (Int.natCast_nonneg _) hb hw0n hw0l
+  have hload1 : Sealean.C.Source.evalExpr e3 m dataWord0 = .ok (.int w1) :=
+    pairLoad0Eval (L := w1) hblk hi4 e3ad h1
+  have hinc1 : Sealean.C.Source.evalExpr e4 m
+      (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32))
+      = .ok (.ptr aBlock (aOff + 8 * (j + 1))) := by
+    rw [pairIncEval hblk ho4 e4ad]
+    rw [show (aOff + 8 * j + 4) + 4 = aOff + 8 * (j + 1) by omega]
+  have hs2e5 : Sealean.C.Source.evalExpr e5 m
+      (.arith .add (.var "s2" .u32)
+        (.arith .add (.var "tmp" .u32) (.var "s1" .u32) .u32) .u32) = .ok (.int b1) :=
+    evalExpr_s2_add e5s2 e5s1 e5tmpEval rfl (Int.natCast_nonneg _) hb ha1n ha1l
+      hw1n hw1l
+  have hc0 : castVal .u32 .u32 (.int w0) = .ok (.int w0) := castVal_u32_self hw0n hw0l
+  have hc1 : castVal .u32 .u32 (.int w1) = .ok (.int w1) := castVal_u32_self hw1n hw1l
+  have hcA : castVal .u32 .u32 (.int a1) = .ok (.int a1) := by
+    rw [castVal_u32_mod, Int.emod_eq_of_lt ha1n ha1l]
+  have hcB : castVal .u32 .u32 (.int b1) = .ok (.int b1) := by
+    rw [castVal_u32_mod, Int.emod_eq_of_lt hb1n hb1l]
+  have st1 : SStep ⟨env, m, p, rt, pairPrefix rest, K⟩
+      (.step ⟨env, m, p, rt, pairLoad, .seq r1 K⟩) := SStep.seqStep
+  have st2 : SStep ⟨env, m, p, rt, pairLoad, .seq r1 K⟩
+      (.step ⟨e1, m, p, rt, r1, K⟩) :=
+    SStep.assignLocal (v := .int w0) (v' := .int w0) hload0 hc0 SResume.seq
+  have st3 : SStep ⟨e1, m, p, rt, r1, K⟩
+      (.step ⟨e1, m, p, rt, pairInc, .seq r2 K⟩) := SStep.seqStep
+  have st4 : SStep ⟨e1, m, p, rt, pairInc, .seq r2 K⟩
+      (.step ⟨e2, m, p, rt, r2, K⟩) :=
+    SStep.assignLocal (v := .ptr aBlock (aOff + 8 * j + 4))
+      (v' := .ptr aBlock (aOff + 8 * j + 4)) hinc0 rfl SResume.seq
+  have st5 : SStep ⟨e2, m, p, rt, r2, K⟩
+      (.step ⟨e2, m, p, rt, pairS1, .seq r3 K⟩) := SStep.seqStep
+  have st6 : SStep ⟨e2, m, p, rt, pairS1, .seq r3 K⟩
+      (.step ⟨e3, m, p, rt, r3, K⟩) :=
+    SStep.assignLocal (v := .int a1) (v' := .int a1) hs1e2 hcA SResume.seq
+  have st7 : SStep ⟨e3, m, p, rt, r3, K⟩
+      (.step ⟨e3, m, p, rt, pairLoad, .seq r4 K⟩) := SStep.seqStep
+  have st8 : SStep ⟨e3, m, p, rt, pairLoad, .seq r4 K⟩
+      (.step ⟨e4, m, p, rt, r4, K⟩) :=
+    SStep.assignLocal (v := .int w1) (v' := .int w1) hload1 hc1 SResume.seq
+  have st9 : SStep ⟨e4, m, p, rt, r4, K⟩
+      (.step ⟨e4, m, p, rt, pairInc, .seq r5 K⟩) := SStep.seqStep
+  have st10 : SStep ⟨e4, m, p, rt, pairInc, .seq r5 K⟩
+      (.step ⟨e5, m, p, rt, r5, K⟩) :=
+    SStep.assignLocal (v := .ptr aBlock (aOff + 8 * (j + 1)))
+      (v' := .ptr aBlock (aOff + 8 * (j + 1))) hinc1 rfl SResume.seq
+  have st11 : SStep ⟨e5, m, p, rt, r5, K⟩
+      (.step ⟨e5, m, p, rt, pairS2, .seq rest K⟩) := SStep.seqStep
+  have st12 : SStep ⟨e5, m, p, rt, pairS2, .seq rest K⟩
+      (.step ⟨e6, m, p, rt, rest, K⟩) :=
+    SStep.assignLocal (v := .int b1) (v' := .int b1) hs2e5 hcB SResume.seq
+  exact SRunN.step st1 (SRunN.step st2 (SRunN.step st3 (SRunN.step st4
+    (SRunN.step st5 (SRunN.step st6 (SRunN.step st7 (SRunN.step st8
+    (SRunN.step st9 (SRunN.step st10 (SRunN.step st11 (SRunN.step st12
+    (SRunN.zero ⟨e6, m, p, rt, rest, K⟩))))))))))))
+
+
+theorem plainStepAt {p : Program} {rt : STy} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum} {j : Nat}
+    (hblk : m.blocks aBlock = some blk)
+    (hj : j < bytes.length / 8)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 8 = 0)
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walLoopEnv e₀ aBlock aOff bytes .little seed j, m, p, rt, pairBody, K⟩
+      (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (j + 1), m, p, rt, .skip, K⟩) := by
+  have hj8 : 8 * j + 8 ≤ bytes.length := by
+    have hle : j + 1 ≤ bytes.length / 8 := hj
+    have hmul : (j + 1) * 8 ≤ bytes.length :=
+      (Nat.le_div_iff_mul_le (by decide : 0 < 8)).1 hle
+    omega
+  have hload := plainLoads hblk halign hdata hbound j hj8
+  have henv := plainEnvAfter_walLoopEnv e₀ aBlock aOff bytes seed hj8
+  have ha : ((extend .little seed (bytes.take (8 * j))).a : Int) < 2 ^ 32 :=
+    int_of_nat_lt_pow (extend_a_lt .little hsa _)
+  have hb : ((extend .little seed (bytes.take (8 * j))).b : Int) < 2 ^ 32 :=
+    int_of_nat_lt_pow (extend_b_lt .little hsb _)
+  have hstep := plainStep (p := p) (rt := rt) (K := K) (m := m) (aBlock := aBlock)
+    (blk := blk) (aOff := aOff) (bytes := bytes) (order := .little)
+    (s := extend .little seed (bytes.take (8 * j))) (j := j)
+    hblk (by omega) hload.1 hload.2
+    (walLoopEnv_aData e₀ aBlock aOff bytes .little seed j)
+    (walLoopEnv_s1 e₀ aBlock aOff bytes .little seed j)
+    (walLoopEnv_s2 e₀ aBlock aOff bytes .little seed j)
+    ha hb rfl
+  exact ⟨12, by simpa [henv] using hstep⟩
+
+theorem swapStepAt {p : Program} {rt : STy} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum} {j : Nat}
+    (hblk : m.blocks aBlock = some blk)
+    (hj : j < bytes.length / 8)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 8 = 0)
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walSwapEnv e₀ aBlock aOff bytes .big seed j, m, p, rt, swapBody, K⟩
+      (.step ⟨walSwapEnv e₀ aBlock aOff bytes .big seed (j + 1), m, p, rt, .skip, K⟩) := by
+  have hj8 : 8 * j + 8 ≤ bytes.length := by
+    have hle : j + 1 ≤ bytes.length / 8 := hj
+    have hmul : (j + 1) * 8 ≤ bytes.length :=
+      (Nat.le_div_iff_mul_le (by decide : 0 < 8)).1 hle
+    omega
+  have hload := plainLoads hblk halign hdata hbound j hj8
+  have henv := swapEnvAfter_walSwapEnv e₀ aBlock aOff bytes seed hj8
+  have ha : ((extend .big seed (bytes.take (8 * j))).a : Int) < 2 ^ 32 :=
+    int_of_nat_lt_pow (extend_a_lt .big hsa _)
+  have hb : ((extend .big seed (bytes.take (8 * j))).b : Int) < 2 ^ 32 :=
+    int_of_nat_lt_pow (extend_b_lt .big hsb _)
+  have hstep := swapStep (p := p) (rt := rt) (K := K) (m := m) (aBlock := aBlock)
+    (blk := blk) (aOff := aOff) (bytes := bytes) (order := .big)
+    (s := extend .big seed (bytes.take (8 * j))) (j := j)
+    hblk (by omega) hload.1 hload.2
+    (walSwapEnv_aData e₀ aBlock aOff bytes .big seed j)
+    (walSwapEnv_s1 e₀ aBlock aOff bytes .big seed j)
+    (walSwapEnv_s2 e₀ aBlock aOff bytes .big seed j)
+    ha hb rfl
+  exact ⟨6, by simpa [henv] using hstep⟩
+
+/-! ## The one-past-end pointer at every index -/
+
+theorem walLoopEnv_aEnd (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat)
+    (h : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length))) :
+    walLoopEnv e₀ aBlock aOff bytes order seed k "aEnd" =
+      some (.ptr aBlock (aOff + bytes.length)) := by
+  rw [walLoopEnv_other (y := "aEnd") _ _ _ _ _ _ _ (by decide) (by decide) (by decide)
+    (by decide)]
+  exact h
+
+theorem walSwapEnv_aEnd (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (k : Nat)
+    (h : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length))) :
+    walSwapEnv e₀ aBlock aOff bytes order seed k "aEnd" =
+      some (.ptr aBlock (aOff + bytes.length)) := by
+  rw [walSwapEnv_other (y := "aEnd") _ _ _ _ _ _ _ (by decide) (by decide) (by decide)]
+  exact h
+
+theorem walUnrolledEnv_aEnd (e₀ : Env) (aBlock : Block) (aOff : Nat) (bytes : Bytes)
+    (order : ByteOrder) (seed : Checksum) (j : Nat)
+    (h : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length))) :
+    walUnrolledEnv e₀ aBlock aOff bytes order seed j "aEnd" =
+      some (.ptr aBlock (aOff + bytes.length)) := by
+  rw [walUnrolledEnv]
+  exact walLoopEnv_aEnd e₀ aBlock aOff bytes order seed (8 * j) h
+
+/-! ## One pair pass with its tail, and the unrolled body's runs -/
+
+theorem pairPrefixStepAt {p : Program} {rt : STy} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum} {j : Nat}
+    (rest : SStmt)
+    (hblk : m.blocks aBlock = some blk)
+    (hj : j < bytes.length / 8)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 8 = 0)
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walLoopEnv e₀ aBlock aOff bytes .little seed j, m, p, rt, pairPrefix rest, K⟩
+      (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (j + 1), m, p, rt, rest, K⟩) := by
+  have hj8 : 8 * j + 8 ≤ bytes.length := by
+    have hle : j + 1 ≤ bytes.length / 8 := hj
+    have hmul : (j + 1) * 8 ≤ bytes.length :=
+      (Nat.le_div_iff_mul_le (by decide : 0 < 8)).1 hle
+    omega
+  have hload := plainLoads hblk halign hdata hbound j hj8
+  have henv := plainEnvAfter_walLoopEnv e₀ aBlock aOff bytes seed hj8
+  have ha : ((extend .little seed (bytes.take (8 * j))).a : Int) < 2 ^ 32 :=
+    int_of_nat_lt_pow (extend_a_lt .little hsa _)
+  have hb : ((extend .little seed (bytes.take (8 * j))).b : Int) < 2 ^ 32 :=
+    int_of_nat_lt_pow (extend_b_lt .little hsb _)
+  have hstep := pairPrefixStep (p := p) (rt := rt) (K := K) (rest := rest) (m := m)
+    (aBlock := aBlock) (blk := blk) (aOff := aOff) (bytes := bytes) (order := .little)
+    (s := extend .little seed (bytes.take (8 * j))) (j := j)
+    hblk (by omega) hload.1 hload.2
+    (walLoopEnv_aData e₀ aBlock aOff bytes .little seed j)
+    (walLoopEnv_s1 e₀ aBlock aOff bytes .little seed j)
+    (walLoopEnv_s2 e₀ aBlock aOff bytes .little seed j)
+    ha hb rfl
+  exact ⟨12, by simpa [henv] using hstep⟩
+
+/-- The unrolled body's remaining statements after `n` pairs. -/
+def unrolledRest : Nat → SStmt
+  | 0 => .skip
+  | n + 1 => pairPrefix (unrolledRest n)
+
+theorem unrolledRest_zero : unrolledRest 0 = .skip := rfl
+
+theorem unrolledRest_succ (n : Nat) : unrolledRest (n + 1) = pairPrefix (unrolledRest n) := rfl
+
+theorem unrolledRest_eight : unrolledRest 8 = unrolledBody := by decide
+
+/-- `n` consecutive pair passes from pair index `k` run the remaining unrolled
+statements to the end. -/
+theorem unrolledRest_run {p : Program} {rt : STy} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum}
+    {k : Nat} (n : Nat)
+    (hblk : m.blocks aBlock = some blk)
+    (hk : k + n ≤ bytes.length / 8)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 8 = 0)
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walLoopEnv e₀ aBlock aOff bytes .little seed k, m, p, rt, unrolledRest n, K⟩
+      (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (k + n), m, p, rt, .skip, K⟩) := by
+  have aux : ∀ (n : Nat) (k : Nat), k + n ≤ bytes.length / 8 →
+      SRun ⟨walLoopEnv e₀ aBlock aOff bytes .little seed k, m, p, rt, unrolledRest n, K⟩
+        (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (k + n), m, p, rt, .skip, K⟩) := by
+    intro n
+    induction n with
+    | zero =>
+        intro k _
+        rw [unrolledRest_zero]
+        exact SRun.zero _
+    | succ n ih =>
+        intro k hk
+        rw [unrolledRest_succ]
+        have hkn : k < bytes.length / 8 := by omega
+        have hk' : (k + 1) + n ≤ bytes.length / 8 := by omega
+        have hfirst := pairPrefixStepAt (aOff := aOff) (bytes := bytes) (seed := seed)
+          (e₀ := e₀) (m := m) (p := p) (K := K) (rt := rt) (j := k) (unrolledRest n)
+          hblk hkn hbound halign hdata hmod hsa hsb
+        have hnext := ih (k + 1) hk'
+        have hsum : k + 1 + n = k + (n + 1) := by omega
+        rw [hsum] at hnext
+        exact SRun.trans hfirst hnext
+  exact aux n k hk
+
+/-! ## The three loop lemmas -/
+
+theorem plainLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum}
+    (hblk : m.blocks aBlock = some blk)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 8 = 0)
+    (hpos : 1 ≤ bytes.length / 8)
+    (hend : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length)))
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walLoopEnv e₀ aBlock aOff bytes .little seed 0, m, p, .void,
+          doWhileBlock pairBody, K⟩
+      (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (bytes.length / 8),
+          m, p, .void, .skip, K⟩) := by
+  have hlen : bytes.length = 8 * (bytes.length / 8) := by
+    have hd : 8 ∣ bytes.length := Nat.dvd_of_mod_eq_zero hmod
+    have h := Nat.div_mul_cancel hd
+    omega
+  have hguard : ∀ j, 0 < j → j < bytes.length / 8 →
+      Sealean.C.Source.evalCond (walLoopEnv e₀ aBlock aOff bytes .little seed j) m loopCond
+        = .ok true := by
+    intro j _ hj
+    have h8 : 8 * j < bytes.length := by
+      have hle : j + 1 ≤ bytes.length / 8 := hj
+      have hmul : (j + 1) * 8 ≤ bytes.length :=
+        (Nat.le_div_iff_mul_le (by decide : 0 < 8)).1 hle
+      omega
+    change Sealean.C.Source.evalCond (walLoopEnv e₀ aBlock aOff bytes .little seed j) m
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok true
+    rw [evalCond_ptrCmp_lt (walLoopEnv_aData e₀ aBlock aOff bytes .little seed j)
+      (walLoopEnv_aEnd e₀ aBlock aOff bytes .little seed j hend)]
+    have hd : decide (aOff + 8 * j < aOff + bytes.length) = true := by
+      by_cases h : aOff + 8 * j < aOff + bytes.length
+      · simp [h]
+      · omega
+    rw [hd]
+  have hexit : Sealean.C.Source.evalCond
+      (walLoopEnv e₀ aBlock aOff bytes .little seed (bytes.length / 8)) m loopCond
+        = .ok false := by
+    change Sealean.C.Source.evalCond
+      (walLoopEnv e₀ aBlock aOff bytes .little seed (bytes.length / 8)) m
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok false
+    rw [evalCond_ptrCmp_lt
+      (walLoopEnv_aData e₀ aBlock aOff bytes .little seed (bytes.length / 8))
+      (walLoopEnv_aEnd e₀ aBlock aOff bytes .little seed (bytes.length / 8) hend)]
+    have hd : decide (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) = false := by
+      have h : ¬ (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) := by omega
+      simp [h]
+    rw [hd]
+  have hstart : SRun ⟨walLoopEnv e₀ aBlock aOff bytes .little seed 0, m, p, .void,
+      doWhileBlock pairBody, K⟩
+      (.step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed 0, m, p, .void,
+        doWhile pairBody, .seq .skip K⟩) :=
+    SRun.stepAny SStep.seqStep
+  refine SRun.trans hstart (doWhileChain (body := pairBody) (cond := loopCond)
+    (EnvAt := walLoopEnv e₀ aBlock aOff bytes .little seed)
+    (K := .seq .skip K) (m := m) (p := p) (rt := .void) (total := bytes.length / 8)
+    (oexit := .step ⟨walLoopEnv e₀ aBlock aOff bytes .little seed (bytes.length / 8),
+      m, p, .void, .skip, K⟩) hpos ?_ hguard hexit SResume.seq)
+  intro j K' hj
+  exact plainStepAt hblk hj hbound halign hdata hmod hsa hsb
+
+theorem swapLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum}
+    (hblk : m.blocks aBlock = some blk)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 8 = 0)
+    (hpos : 1 ≤ bytes.length / 8)
+    (hend : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length)))
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walSwapEnv e₀ aBlock aOff bytes .big seed 0, m, p, .void,
+          doWhileBlock swapBody, K⟩
+      (.step ⟨walSwapEnv e₀ aBlock aOff bytes .big seed (bytes.length / 8),
+          m, p, .void, .skip, K⟩) := by
+  have hlen : bytes.length = 8 * (bytes.length / 8) := by
+    have hd : 8 ∣ bytes.length := Nat.dvd_of_mod_eq_zero hmod
+    have h := Nat.div_mul_cancel hd
+    omega
+  have hguard : ∀ j, 0 < j → j < bytes.length / 8 →
+      Sealean.C.Source.evalCond (walSwapEnv e₀ aBlock aOff bytes .big seed j) m loopCond
+        = .ok true := by
+    intro j _ hj
+    have h8 : 8 * j < bytes.length := by
+      have hle : j + 1 ≤ bytes.length / 8 := hj
+      have hmul : (j + 1) * 8 ≤ bytes.length :=
+        (Nat.le_div_iff_mul_le (by decide : 0 < 8)).1 hle
+      omega
+    change Sealean.C.Source.evalCond (walSwapEnv e₀ aBlock aOff bytes .big seed j) m
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok true
+    rw [evalCond_ptrCmp_lt (walSwapEnv_aData e₀ aBlock aOff bytes .big seed j)
+      (walSwapEnv_aEnd e₀ aBlock aOff bytes .big seed j hend)]
+    have hd : decide (aOff + 8 * j < aOff + bytes.length) = true := by
+      by_cases h : aOff + 8 * j < aOff + bytes.length
+      · simp [h]
+      · omega
+    rw [hd]
+  have hexit : Sealean.C.Source.evalCond
+      (walSwapEnv e₀ aBlock aOff bytes .big seed (bytes.length / 8)) m loopCond
+        = .ok false := by
+    change Sealean.C.Source.evalCond
+      (walSwapEnv e₀ aBlock aOff bytes .big seed (bytes.length / 8)) m
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok false
+    rw [evalCond_ptrCmp_lt
+      (walSwapEnv_aData e₀ aBlock aOff bytes .big seed (bytes.length / 8))
+      (walSwapEnv_aEnd e₀ aBlock aOff bytes .big seed (bytes.length / 8) hend)]
+    have hd : decide (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) = false := by
+      have h : ¬ (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) := by omega
+      simp [h]
+    rw [hd]
+  have hstart : SRun ⟨walSwapEnv e₀ aBlock aOff bytes .big seed 0, m, p, .void,
+      doWhileBlock swapBody, K⟩
+      (.step ⟨walSwapEnv e₀ aBlock aOff bytes .big seed 0, m, p, .void,
+        doWhile swapBody, .seq .skip K⟩) :=
+    SRun.stepAny SStep.seqStep
+  refine SRun.trans hstart (doWhileChain (body := swapBody) (cond := loopCond)
+    (EnvAt := walSwapEnv e₀ aBlock aOff bytes .big seed)
+    (K := .seq .skip K) (m := m) (p := p) (rt := .void) (total := bytes.length / 8)
+    (oexit := .step ⟨walSwapEnv e₀ aBlock aOff bytes .big seed (bytes.length / 8),
+      m, p, .void, .skip, K⟩) hpos ?_ hguard hexit SResume.seq)
+  intro j K' hj
+  exact swapStepAt hblk hj hbound halign hdata hmod hsa hsb
+
+theorem unrolledLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
+    {aBlock : Block} {blk : Alloc} {aOff : Nat} {bytes : Bytes} {seed : Checksum}
+    (hblk : m.blocks aBlock = some blk)
+    (hbound : aOff + bytes.length ≤ blk.size)
+    (halign : aOff % 4 = 0)
+    (hdata : ∀ i, i < bytes.length → blk.data (aOff + i) = .byte (bytes.getD i 0))
+    (hmod : bytes.length % 64 = 0)
+    (hpos : 1 ≤ bytes.length / 64)
+    (hend : e₀ "aEnd" = some (.ptr aBlock (aOff + bytes.length)))
+    (hsa : seed.a < 2 ^ 32) (hsb : seed.b < 2 ^ 32) :
+    SRun ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed 0, m, p, .void,
+          doWhileBlock unrolledBody, K⟩
+      (.step ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed (bytes.length / 64),
+          m, p, .void, .skip, K⟩) := by
+  have hlen64 : bytes.length = 64 * (bytes.length / 64) := by
+    have hd : 64 ∣ bytes.length := Nat.dvd_of_mod_eq_zero hmod
+    have h := Nat.div_mul_cancel hd
+    omega
+  have hlen : bytes.length = 8 * (bytes.length / 8) := by
+    have hd : 8 ∣ bytes.length := Nat.dvd_of_mod_eq_zero (by omega)
+    have h := Nat.div_mul_cancel hd
+    omega
+  have hbody : ∀ (j : Nat) (K' : SCont), j < bytes.length / 64 →
+      SRun ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed j, m, p, .void,
+          unrolledBody, K'⟩
+        (.step ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed (j + 1), m, p, .void,
+          .skip, K'⟩) := by
+    intro j K' hj
+    have hk : 8 * j + 8 ≤ bytes.length / 8 := by
+      refine (Nat.le_div_iff_mul_le (by decide : 0 < 8)).2 ?_
+      have hle : j + 1 ≤ bytes.length / 64 := hj
+      have hmul : 64 * (j + 1) ≤ bytes.length := by
+        rw [hlen64]
+        exact Nat.mul_le_mul_left 64 hle
+      omega
+    have hrun := unrolledRest_run (k := 8 * j) (n := 8) (K := K')
+      (e₀ := e₀) (aBlock := aBlock) (aOff := aOff) (bytes := bytes) (seed := seed)
+      (m := m) (p := p) (rt := .void) hblk hk hbound halign hdata (by omega) hsa hsb
+    rw [unrolledRest_eight] at hrun
+    simpa [walUnrolledEnv, show 8 * j + 8 = 8 * (j + 1) by omega] using hrun
+  have hguard : ∀ j, 0 < j → j < bytes.length / 64 →
+      Sealean.C.Source.evalCond (walUnrolledEnv e₀ aBlock aOff bytes .little seed j) m loopCond
+        = .ok true := by
+    intro j _ hj
+    have h64 : 64 * j < bytes.length := by
+      have hle : j + 1 ≤ bytes.length / 64 := hj
+      have hmul : (j + 1) * 64 ≤ bytes.length :=
+        (Nat.le_div_iff_mul_le (by decide : 0 < 64)).1 hle
+      omega
+    change Sealean.C.Source.evalCond (walUnrolledEnv e₀ aBlock aOff bytes .little seed j) m
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok true
+    rw [evalCond_ptrCmp_lt (walUnrolledEnv_aData e₀ aBlock aOff bytes .little seed j)
+      (walUnrolledEnv_aEnd e₀ aBlock aOff bytes .little seed j hend)]
+    have hd : decide (aOff + 64 * j < aOff + bytes.length) = true := by
+      by_cases h : aOff + 64 * j < aOff + bytes.length
+      · simp [h]
+      · omega
+    rw [hd]
+  have hexit : Sealean.C.Source.evalCond
+      (walUnrolledEnv e₀ aBlock aOff bytes .little seed (bytes.length / 64)) m loopCond
+        = .ok false := by
+    change Sealean.C.Source.evalCond
+      (walUnrolledEnv e₀ aBlock aOff bytes .little seed (bytes.length / 64)) m
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok false
+    rw [evalCond_ptrCmp_lt
+      (walUnrolledEnv_aData e₀ aBlock aOff bytes .little seed (bytes.length / 64))
+      (walUnrolledEnv_aEnd e₀ aBlock aOff bytes .little seed (bytes.length / 64) hend)]
+    have hd : decide (aOff + 64 * (bytes.length / 64) < aOff + bytes.length) = false := by
+      have h : ¬ (aOff + 64 * (bytes.length / 64) < aOff + bytes.length) := by omega
+      simp [h]
+    rw [hd]
+  have hstart : SRun ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed 0, m, p, .void,
+      doWhileBlock unrolledBody, K⟩
+      (.step ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed 0, m, p, .void,
+        doWhile unrolledBody, .seq .skip K⟩) :=
+    SRun.stepAny SStep.seqStep
+  refine SRun.trans hstart (doWhileChain (body := unrolledBody) (cond := loopCond)
+    (EnvAt := walUnrolledEnv e₀ aBlock aOff bytes .little seed)
+    (K := .seq .skip K) (m := m) (p := p) (rt := .void) (total := bytes.length / 64)
+    (oexit := .step ⟨walUnrolledEnv e₀ aBlock aOff bytes .little seed (bytes.length / 64),
+      m, p, .void, .skip, K⟩) hpos hbody hguard hexit SResume.seq)
+
+
+/-! ## Concrete loop evidence -/
+
+/-- The caller's environment at the loop head of the one-group witness: the
+cursor at the block's start, the one-past-end pointer bound, both accumulators
+zero, and `tmp` undefined. -/
+def walPairLoopEnv : Env :=
+  Env.update (Env.update (Env.update (Env.update (Env.update (fun _ => none)
+    "aData" (.ptr 1 0)) "aEnd" (.ptr 1 8)) "s1" (.int 0)) "s2" (.int 0)) "tmp" .undef
+
+/-- The caller's environment at the loop head of the 64-byte witness. -/
+def wal64LoopEnv : Env :=
+  Env.update (Env.update (Env.update (Env.update (Env.update (fun _ => none)
+    "aData" (.ptr 1 0)) "aEnd" (.ptr 1 64)) "s1" (.int 0)) "s2" (.int 0)) "tmp" .undef
+
+/-- The little-endian fold of the 64-byte witness. -/
+theorem extend_64_little :
+    extend .little ⟨0, 0⟩ wal64Bytes = ⟨0x4e0bc984, 0xd4b3926c⟩ := by
+  decide
+
+/-- One iteration of the ordinary native pair loop on the one-group witness:
+the loop runs once, exits at the one-past-end cursor, and leaves the fold's
+pair in the accumulators. -/
+theorem plainLoop_pair :
+    SRun ⟨walLoopEnv walPairLoopEnv 1 0 walPairBytes .little ⟨0, 0⟩ 0,
+        walNullMem, walChecksumProg, .void, doWhileBlock pairBody, .stop⟩
+      (.step ⟨walLoopEnv walPairLoopEnv 1 0 walPairBytes .little ⟨0, 0⟩
+          (walPairBytes.length / 8), walNullMem, walChecksumProg, .void, .skip, .stop⟩) ∧
+      (walLoopEnv walPairLoopEnv 1 0 walPairBytes .little ⟨0, 0⟩
+          (walPairBytes.length / 8)) "s1" = some (.int (0x03020100 : Int)) ∧
+      (walLoopEnv walPairLoopEnv 1 0 walPairBytes .little ⟨0, 0⟩
+          (walPairBytes.length / 8)) "s2" = some (.int (0x0A080604 : Int)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · refine plainLoop_halts (blk := bytesAlloc walPairBytes) rfl (by decide) (by decide)
+      ?_ (by decide) (by decide) ?_ (by decide) (by decide)
+    · intro i _
+      simp [bytesAlloc]
+    · simp [walPairLoopEnv, Env.update, walPairBytes]
+  · have htake : walPairBytes.take (8 * (walPairBytes.length / 8)) = walPairBytes := by
+      decide
+    simp [walLoopEnv_s1, htake, extend_pair_little]
+  · have htake : walPairBytes.take (8 * (walPairBytes.length / 8)) = walPairBytes := by
+      decide
+    simp [walLoopEnv_s2, htake, extend_pair_little]
+
+/-- One iteration of the swapped loop on the one-group witness, with the
+big-endian fold in the accumulators. -/
+theorem swapLoop_pair :
+    SRun ⟨walSwapEnv walPairLoopEnv 1 0 walPairBytes .big ⟨0, 0⟩ 0,
+        walNullMem, walChecksumProg, .void, doWhileBlock swapBody, .stop⟩
+      (.step ⟨walSwapEnv walPairLoopEnv 1 0 walPairBytes .big ⟨0, 0⟩
+          (walPairBytes.length / 8), walNullMem, walChecksumProg, .void, .skip, .stop⟩) ∧
+      (walSwapEnv walPairLoopEnv 1 0 walPairBytes .big ⟨0, 0⟩
+          (walPairBytes.length / 8)) "s1" = some (.int (0x00010203 : Int)) ∧
+      (walSwapEnv walPairLoopEnv 1 0 walPairBytes .big ⟨0, 0⟩
+          (walPairBytes.length / 8)) "s2" = some (.int (0x0406080A : Int)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · refine swapLoop_halts (blk := bytesAlloc walPairBytes) rfl (by decide) (by decide)
+      ?_ (by decide) (by decide) ?_ (by decide) (by decide)
+    · intro i _
+      simp [bytesAlloc]
+    · simp [walPairLoopEnv, Env.update, walPairBytes]
+  · have htake : walPairBytes.take (8 * (walPairBytes.length / 8)) = walPairBytes := by
+      decide
+    simp [walSwapEnv_s1, htake, extend_pair_big]
+  · have htake : walPairBytes.take (8 * (walPairBytes.length / 8)) = walPairBytes := by
+      decide
+    simp [walSwapEnv_s2, htake, extend_pair_big]
+
+/-- One iteration of the 64-byte unrolled loop on its witness: eight pair
+passes in one loop iteration, exiting at the one-past-end cursor with the
+fold's pair in the accumulators. -/
+theorem unrolledLoop_64 :
+    SRun ⟨walUnrolledEnv wal64LoopEnv 1 0 wal64Bytes .little ⟨0, 0⟩ 0,
+        walUnrolledMem, walChecksumProg, .void, doWhileBlock unrolledBody, .stop⟩
+      (.step ⟨walUnrolledEnv wal64LoopEnv 1 0 wal64Bytes .little ⟨0, 0⟩
+          (wal64Bytes.length / 64), walUnrolledMem, walChecksumProg, .void, .skip,
+          .stop⟩) ∧
+      (walUnrolledEnv wal64LoopEnv 1 0 wal64Bytes .little ⟨0, 0⟩
+          (wal64Bytes.length / 64)) "s1" = some (.int (0x4e0bc984 : Int)) ∧
+      (walUnrolledEnv wal64LoopEnv 1 0 wal64Bytes .little ⟨0, 0⟩
+          (wal64Bytes.length / 64)) "s2" = some (.int (0xd4b3926c : Int)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · refine unrolledLoop_halts (blk := bytesAlloc wal64Bytes) rfl (by decide) (by decide)
+      ?_ (by decide) (by decide) ?_ (by decide) (by decide)
+    · intro i _
+      simp [bytesAlloc]
+    · simp [wal64LoopEnv, Env.update, wal64Bytes, walPairBytes]
+  · have htake : wal64Bytes.take (64 * (wal64Bytes.length / 64)) = wal64Bytes := by
+      decide
+    simp [walUnrolledEnv_s1, htake, extend_64_little]
+  · have htake : wal64Bytes.take (64 * (wal64Bytes.length / 64)) = wal64Bytes := by
+      decide
+    simp [walUnrolledEnv_s2, htake, extend_64_little]
+
 end Sealean.Sqlite.Wal
