@@ -4283,8 +4283,9 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
                   | _, Except.error f => Except.error f) = _
     rw [show (walAcksumWord 0).ty = .u32 from rfl,
         show (SExpr.var "tmp2" STy.u32).ty = .u32 from rfl,
-        show STy.usualConversion .u32 .u32 = some .u32 from rfl,
-        heL, heR, hcL, hcR]
+        show STy.usualConversion .u32 .u32 = some .u32 from rfl]
+    dsimp only
+    rw [heL, heR, hcL, hcR]
     rfl
   rw [Sealean.C.Source.evalCond, hgoal]
   simp only [Val.truthy]
@@ -4312,7 +4313,7 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
       .ok (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
   have hcandB' : m.load .u32 P.walBlock (P.walOff + 96 + 4) =
       .ok (.int (candB : Int)) := by
-    have hoff : P.walOff + 96 + 4 = P.walOff + 100 := by omega
+    have hoff : P.walOff + 96 + 4 = P.walOff + 100 := by rw [Nat.add_assoc]
     rw [hoff]; exact hcandB
   have heL : Sealean.C.Source.evalExpr env m (walAcksumWord 1) =
       .ok (.int (candB : Int)) :=
@@ -4350,8 +4351,9 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
                   | _, Except.error f => Except.error f) = _
     rw [show (walAcksumWord 1).ty = .u32 from rfl,
         show (SExpr.var "tmp" STy.u32).ty = .u32 from rfl,
-        show STy.usualConversion .u32 .u32 = some .u32 from rfl,
-        heL, heR, hcL, hcR]
+        show STy.usualConversion .u32 .u32 = some .u32 from rfl]
+    dsimp only
+    rw [heL, heR, hcL, hcR]
     rfl
   rw [Sealean.C.Source.evalCond, hgoal]
   simp only [Val.truthy]
