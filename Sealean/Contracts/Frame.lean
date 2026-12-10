@@ -526,43 +526,6 @@ theorem externCallExec_inBounds {env : Env} {m : Mem} {name : String}
 
 /-! ## Statement and continuation provenance -/
 
-/-- A statement declares no addressable-local cell. A promotion is the only
-source statement form whose step allocates, so this is the syntactic condition
-under which a step leaves the heap's block set and extents alone. -/
-def SStmt.cellFree : SStmt → Bool
-  | .skip => true
-  | .seq a b => a.cellFree && b.cellFree
-  | .decl _ _ _ => true
-  | .declCell _ _ => false
-  | .assign _ _ => true
-  | .ite _ t e => t.cellFree && e.cellFree
-  | .loop _ body => body.cellFree
-  | .ret _ => true
-  | .call _ _ _ => true
-  | .externCall _ _ _ => true
-
-/-- Every statement a continuation can execute declares no cell. -/
-def SCont.cellFree : SCont → Bool
-  | .stop => true
-  | .seq b k => b.cellFree && k.cellFree
-  | .loop _ body k => body.cellFree && k.cellFree
-  | .frame _ _ _ k => k.cellFree
-
-/-- The current statement and every statement the continuation can execute
-declare no cell. -/
-def SState.cellFree (s : SState) : Bool := s.stmt.cellFree && s.k.cellFree
-
-/-- Every function body of the program declares no cell. -/
-def Program.cellFree (p : Program) : Bool := p.funcs.all (fun f => f.body.cellFree)
-
-/-- A cell-free program's callee body is cell free. -/
-theorem program_cellFree_body {p : Program} (hp : p.cellFree = true)
-    {f : String} {g : SFunc} (hg : p.lookup f = some g) : g.body.cellFree = true := by
-  unfold Program.cellFree at hp
-  rw [List.all_eq_true] at hp
-  unfold Program.lookup at hg
-  exact hp g (List.mem_of_find?_eq_some hg)
-
 /-- A continuing resumption's only heap effect is the statements it runs, so a
 cell-free continuation reaches a cell-free continuing state. -/
 private theorem sResume_cellFree {env : Env} {m : Mem} {p : Program} {rt : STy} :

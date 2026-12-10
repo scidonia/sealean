@@ -306,6 +306,15 @@ expression forms it has:
   operand; the value is `bswap32Word` of the operand's canonical word, an
   undefined operand faults `undefinedValue`.
 
+Forming a field address is not checked against the heap. `addrOfField` and
+`decay` evaluate their base and add the field's byte offset, so a pointer into
+a dead block or past the allocation's end can be formed; the liveness,
+in-bounds and alignment checks are the ones the load or store performs when the
+address is used (`invalidPointer`, `outOfBounds`, `misaligned`,
+`uninitializedRead`). `addrOfIndex` is the exception among the address
+formations: it scales the index and adds it with `Mem.ptrAdd`, which checks that
+the block is live and the result is at most one past the end.
+
 The `cmp` node itself is unchanged: it converts both operands to the common
 operand type and applies `Val.compare`. Pointer ordering is therefore a
 separate node rather than a change to the comparison rule, and the established
@@ -408,8 +417,10 @@ node:
   the kernel checks (`hasShortCircuitCall`), not a side condition on a reader
   rule. A `memcmp(...) != 0` condition stays a pure `memcmp` node inside a
   `cmp`, with no hoisting. A condition that contains a program call and has a
-  non-`skip` `else` branch is refused, because the nested `if` would give the
-  call a path that bypasses the else.
+  non-`skip` `else` branch is refused. The refusal is conservative: lowering the
+  call with its nested `if` would duplicate the else branch and bind the call on
+  each path, a statement shape the reader does not emit, so it refuses rather
+  than choosing a duplication.
 - `*p` is the existing index-0 lvalue: `*piPage = pgno` is
   `piPage[0] = pgno`, and `*pnTruncate = sqlite3Get4byte(&aFrame[4])` is a call
   to a `u32` temporary followed by `pnTruncate[0] = tmp`. No dereference lvalue
@@ -717,7 +728,10 @@ semantics it borrows is the same one a compiler would target.
   6 describes (refusing a pin without it), parses the selected statements and
   the `walDecodeFrame` body into typed terms, and emits `walHelperProg`,
   `walDecoderPairProg` and the full `walDecoderProg` — the checksum function,
-  the helper and the decoder. The kernel checks that term:
+  the helper and the decoder. The reader omits the pinned `assert(...)`
+  statements; the recorded build defines `NDEBUG`
+  (`docs/planning/wal-source-pin.md` §2), which compiles `assert` out, so the
+  omission is faithful to that configuration. The kernel checks that term:
   `walDecoder_typed_check` typechecks it, `walDecoder_census` names the pinned
   field reads, the index-0 stores, the salt comparison, the short-circuit guard,
   the helper calls at their frame offsets and the five-argument checksum calls,
@@ -823,7 +837,7 @@ semantics it borrows is the same one a compiler would target.
    delivered (`store_frame`, section 7); what remains is a postcondition that
    states exactly which footprint was written and a trace or effect projection
    for out-of-footprint access.
-7. If a compiler claim is ever wanted, add a translation-validation bridge to
+8. If a compiler claim is ever wanted, add a translation-validation bridge to
    CompCert's Clight rather than a new code generator. That is a separate
    scope decision, not an extension of this document.
 

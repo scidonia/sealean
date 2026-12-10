@@ -114,9 +114,10 @@ def loadBytes (m : Mem) (b : Block) (o : Offset) : Nat → Except Fault (List Va
           | .error f => .error f
           | .ok vs => .ok (v :: vs)
 
-/-- Copy `n` bytes from `src` to `dst`, one `u8` load and store at a time. The
-first fault leaves the heap as the copy reached it, and the caller reports the
-fault rather than a partial copy. -/
+/-- Copy `n` bytes from `src` to `dst`, one `u8` load and store at a time. A
+fault returns only the fault: the heap the copy reached so far is not carried
+out of the function, so a failed copy leaves the caller's heap unchanged and no
+partial copy is observable. -/
 def copyBytes (m : Mem) (src dst : Block × Offset) : Nat → Except Fault Mem
   | 0 => .ok m
   | n + 1 =>
@@ -140,7 +141,10 @@ def bytesEqual (m : Mem) (a b : Block × Offset) (n : Nat) : Except Fault Bool :
 
 /-- A library call's abstract transition. `memcpy` copies its third argument's
 byte count from the second argument to the first and returns `void`; a name or
-argument shape outside the table faults. -/
+argument shape outside the table faults. The negative-count branch is
+defensive: a size argument is converted to `u64` before the call, so a
+well-typed call never reaches it, and a malformed term faults rather than
+copying a negative count. -/
 def externExec (name : String) (m : Mem) (vs : List Val) : Except Fault (Mem × Val) :=
   match name, vs with
   | "memcpy", [.ptr db doff, .ptr sb soff, .int n] =>
@@ -371,9 +375,11 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
   | .undef _ => .ok .undef
 
 /-- Evaluate a library call's argument list against its parameter kinds, left
-to right. An object-pointer parameter passes a pointer value through; a size
-parameter converts the integral argument to `u64`. A first fault stops the
-list. -/
+to right. An object-pointer parameter passes a pointer value through, and
+`Val.undef` as well: an uninitialised pointer argument is passed as `undef` and
+faults only when a use of it needs a concrete value. A size parameter converts
+the integral argument to `u64`, and a non-integral value there faults. A first
+fault stops the list. -/
 def evalLibArgs (env : Env) (m : Mem) : List SExpr → List LibParam → Except Fault (List Val)
   | [], [] => .ok []
   | a :: as, p :: ps =>
@@ -487,6 +493,13 @@ inductive SCont where
   /-- A call boundary. -/
   | frame (env : Env) (dest : Option (VarName × STy)) (retTy : STy) (k : SCont)
 
+/-- Every statement a continuation can execute declares no cell. -/
+def SCont.cellFree : SCont → Bool
+  | .stop => true
+  | .seq b k => b.cellFree && k.cellFree
+  | .loop _ body k => body.cellFree && k.cellFree
+  | .frame _ _ _ k => k.cellFree
+
 /-- A machine state: the visible locals, the heap, the program a call
 resolves its callee in, the return type of the function whose body is running,
 the statement being executed, and the continuation. -/
@@ -497,6 +510,10 @@ structure SState where
   retTy : STy
   stmt : SStmt
   k : SCont
+
+/-- The current statement and every statement the continuation can execute
+declare no cell. -/
+def SState.cellFree (s : SState) : Bool := s.stmt.cellFree && s.k.cellFree
 
 /-- The result of one step or a finished execution. -/
 inductive SOutcome where

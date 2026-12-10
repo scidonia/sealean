@@ -16,7 +16,8 @@ The reader is trusted machinery: the kernel checks the emitted term, not that
 parsing preserves C meaning. It refuses a pin without the selected branch, a
 branch whose statements are not exactly `u32 x;`, `memcpy(&x,p,4);`,
 `return __builtin_bswap32(x);`, an unrecognised construct, an address-taken
-local other than a declared local, and an effectful condition with an `else`.
+local other than a declared local, and an effectful condition with a non-`skip`
+`else`.
 It re-emits the program from a one-line mutated copy of the pinned bytes
 (`&aFrame[8]` to `&aFrame[16]` in the salt comparison); a no-op replacement or a
 structurally identical program fails the build.
@@ -343,10 +344,6 @@ private partial def parseEq (c : Ctx) (toks : List Tok) :
     Except String (PExpr × List Tok) :=
   parseCmp c [("==", .eq), ("!=", .ne)] toks
 
-private partial def parseRel (c : Ctx) (toks : List Tok) :
-    Except String (PExpr × List Tok) :=
-  parseCmp c [("<", .lt), ("<=", .le), (">", .gt), (">=", .ge)] toks
-
 private partial def parseCmp (c : Ctx) (ops : List (String × SCmpOp)) (toks : List Tok) :
     Except String (PExpr × List Tok) := do
   let (lhs, rest) ← parseUnary c toks
@@ -479,14 +476,22 @@ def seqOf : List SStmt → SStmt
   | [s] => s
   | s :: rest => .seq s (seqOf rest)
 
-/-- The hoisted call temporaries and the next name to hand out. -/
+/-- The hoisted call temporaries, the names the function already declares, and
+the next temporary name to hand out. -/
 private structure Ps where
   temps : List (String × STy) := []
+  declared : List String := []
   nextTmp : Nat := 1
 
-private def freshTemp (ps : Ps) (t : STy) : String × Ps :=
+/-- A fresh temporary name, refused when the function already declares it so a
+hoisted call cannot capture a declared local (the checksum reader refuses the
+same collision). -/
+private def freshTemp (ps : Ps) (t : STy) : Except String (String × Ps) :=
   let nm := if ps.nextTmp = 1 then "tmp" else "tmp" ++ toString ps.nextTmp
-  (nm, { ps with temps := ps.temps ++ [(nm, t)], nextTmp := ps.nextTmp + 1 })
+  if ps.declared.contains nm then
+    .error s!"the body already declares the hoisted temporary '{nm}'"
+  else
+    .ok (nm, { ps with temps := ps.temps ++ [(nm, t)], nextTmp := ps.nextTmp + 1 })
 
 private def desLValue : Des → Except String SLValue
   | .var x t => .ok (.var x t)
@@ -499,22 +504,23 @@ private def lowerOperand (pe : PExpr) (ps : Ps) :
     Except String (SExpr × List SStmt × Ps) :=
   match pe with
   | .pure e => .ok (e, [], ps)
-  | .call f args t =>
-      let (nm, ps) := freshTemp ps t
+  | .call f args t => do
+      let (nm, ps) ← freshTemp ps t
       .ok (.var nm t, [.call f args (some (nm, t))], ps)
   | _ => .error "an effectful operand is admitted only as a program call"
 
 /-- Lower a condition to statements that run its effects in order and then
 branch. `lor` keeps its short-circuit: the right operand runs only on the left
 operand's false branch. A condition containing a program call is refused with a
-non-`skip` else branch, because the nested `if` gives the call a means to
-bypass the else. -/
+non-`skip` else branch. The refusal is conservative: the nested `if` would
+duplicate the else branch and bind the call on each path, a shape the reader
+does not emit. -/
 private partial def condExec (pe : PExpr) (kt kf : SStmt) (ps : Ps) :
     Except String (SStmt × Ps) :=
   match pe with
   | .pure e => .ok (.ite e kt kf, ps)
-  | .call f args t =>
-      let (nm, ps) := freshTemp ps t
+  | .call f args t => do
+      let (nm, ps) ← freshTemp ps t
       .ok (.seq (.call f args (some (nm, t))) (.ite (.var nm t) kt kf), ps)
   | .cmp op a b => do
       let (a', sa, ps) ← lowerOperand a ps
@@ -639,14 +645,17 @@ private partial def parseDeclStmt (c : Ctx) (ps : Ps) :
             let e' ← pureOf e "an initializer"
             let rest''' ← expect ";" rest''
             let c' := { c with locs := c.locs ++ [(x, t)] }
-            .ok (.decl x t e', c', ps, rest''')
+            let ps' := { ps with declared := ps.declared ++ [x] }
+            .ok (.decl x t e', c', ps', rest''')
       | .sym ";" :: rest' =>
           if promoted then
             let c' := { c with locs := c.locs ++ [(x, .ptr t)], promoted := c.promoted ++ [(x, t)] }
-            .ok (.declCell x t, c', ps, rest')
+            let ps' := { ps with declared := ps.declared ++ [x] }
+            .ok (.declCell x t, c', ps', rest')
           else
             let c' := { c with locs := c.locs ++ [(x, t)] }
-            .ok (.decl x t (.undef t), c', ps, rest')
+            let ps' := { ps with declared := ps.declared ++ [x] }
+            .ok (.decl x t (.undef t), c', ps', rest')
       | _ => .error "expected '=' or ';' in a declaration"
 
 private partial def parseAssignStmt (c : Ctx) (ps : Ps) :
@@ -669,8 +678,8 @@ private partial def parseAssignStmt (c : Ctx) (ps : Ps) :
       | .call f args t =>
           match d with
           | .var x tx => .ok (.call f args (some (x, tx)), c, ps, rest)
-          | _ =>
-              let (nm, ps) := freshTemp ps t
+          | _ => do
+              let (nm, ps) ← freshTemp ps t
               .ok (.seq (.call f args (some (nm, t))) (.assign lv (.var nm t)),
                    c, ps, rest)
       | _ => do
@@ -739,7 +748,7 @@ private def parseGet4byte (src : String) : Except String SFunc := do
   let bodyToks0 ← tokenize (joinLines blockLines).toList
   let bodyToks := bodyToks0 ++ [.sym "}"]
   let c : Ctx := { locs := params, promoted := [], addrNames := collectAddrNames bodyToks }
-  let ps : Ps := {}
+  let ps : Ps := { declared := params.map (·.1) }
   let (ss, _, ps, rest) ← parseStmts c ps true [] bodyToks
   unless rest.isEmpty do .error "unexpected tokens after the selected sqlite3Get4byte branch"
   unless ps.temps.isEmpty do .error "the sqlite3Get4byte branch has an expression call"
@@ -763,99 +772,13 @@ private def parseWalDecodeFrame (src : String) : Except String SFunc := do
   let (params, rest) ← parseParamsAux [] toks
   let rest ← expect "{" rest
   let c : Ctx := { locs := params, promoted := [], addrNames := collectAddrNames rest }
-  let ps : Ps := {}
+  let ps : Ps := { declared := params.map (·.1) }
   let (ss, _, ps, _) ← parseStmts c ps true [] rest
+  unless ps.temps.all (fun p => !ps.declared.contains p.1) do
+    .error "a hoisted temporary collides with a declared local"
   let temps := ps.temps.map (fun p => SStmt.decl p.1 p.2 (.undef p.2))
   .ok { name := "walDecodeFrame", ret := .int, params := params,
         body := seqOf (temps ++ ss) }
-
-/-! ## Structural equality of the emitted terms
-
-The equality has an arm for every constructor of `SExpr`, `SLValue` and
-`SStmt`: a reader that produces a new node must be compared field by field,
-never through a wildcard that makes two different programs compare equal or
-makes a comparison of new nodes vacuously false. -/
-
-def walSExprEqb : SExpr → SExpr → Bool
-  | .num n t, .num m u => (n == m) && (t == u)
-  | .hexNum n t, .hexNum m u => (n == m) && (t == u)
-  | .var x t, .var y u => (x == y) && (t == u)
-  | .index a i t, .index a' i' t' =>
-      walSExprEqb a a' && walSExprEqb i i' && (t == t')
-  | .un o a t, .un o' a' t' => (o == o') && walSExprEqb a a' && (t == t')
-  | .arith o a b t, .arith o' a' b' t' =>
-      (o == o') && walSExprEqb a a' && walSExprEqb b b' && (t == t')
-  | .cmp o a b, .cmp o' a' b' => (o == o') && walSExprEqb a a' && walSExprEqb b b'
-  | .ptrCmp o a b, .ptrCmp o' a' b' =>
-      (o == o') && walSExprEqb a a' && walSExprEqb b b'
-  | .land a b, .land a' b' => walSExprEqb a a' && walSExprEqb b b'
-  | .lor a b, .lor a' b' => walSExprEqb a a' && walSExprEqb b b'
-  | .cond c a b t, .cond c' a' b' t' =>
-      walSExprEqb c c' && walSExprEqb a a' && walSExprEqb b b' && (t == t')
-  | .shift o a b t, .shift o' a' b' t' =>
-      (o == o') && walSExprEqb a a' && walSExprEqb b b' && (t == t')
-  | .cast a t, .cast a' t' => walSExprEqb a a' && (t == t')
-  | .addrOfIndex a i t, .addrOfIndex a' i' t' =>
-      walSExprEqb a a' && walSExprEqb i i' && (t == t')
-  | .fieldLoad base fname off t, .fieldLoad base' fname' off' t' =>
-      walSExprEqb base base' && (fname == fname') && (off == off') && (t == t')
-  | .addrOfField base fname off t, .addrOfField base' fname' off' t' =>
-      walSExprEqb base base' && (fname == fname') && (off == off') && (t == t')
-  | .decay base fname off t, .decay base' fname' off' t' =>
-      walSExprEqb base base' && (fname == fname') && (off == off') && (t == t')
-  | .memcmp a b n, .memcmp a' b' n' =>
-      walSExprEqb a a' && walSExprEqb b b' && (n == n')
-  | .bswap32 a, .bswap32 a' => walSExprEqb a a'
-  | .undef t, .undef t' => (t == t')
-  | _, _ => false
-
-def walLValueEqb : SLValue → SLValue → Bool
-  | .var x t, .var y u => (x == y) && (t == u)
-  | .index a i t, .index a' i' t' =>
-      walSExprEqb a a' && walSExprEqb i i' && (t == t')
-  | _, _ => false
-
-def walStmtEqb : SStmt → SStmt → Bool
-  | .skip, .skip => true
-  | .seq a b, .seq a' b' => walStmtEqb a a' && walStmtEqb b b'
-  | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && walSExprEqb e e'
-  | .declCell x t, .declCell x' t' => (x == x') && (t == t')
-  | .assign lv e, .assign lv' e' => walLValueEqb lv lv' && walSExprEqb e e'
-  | .ite c t e, .ite c' t' e' =>
-      walSExprEqb c c' && walStmtEqb t t' && walStmtEqb e e'
-  | .loop c body, .loop c' body' => walSExprEqb c c' && walStmtEqb body body'
-  | .ret e, .ret e' =>
-      match e, e' with
-      | none, none => true
-      | some a, some b => walSExprEqb a b
-      | _, _ => false
-  | .call f args dest, .call f' args' dest' =>
-      (f == f') && walArgsEqb args args' && walDestEqb dest dest'
-  | .externCall name args dest, .externCall name' args' dest' =>
-      (name == name') && walArgsEqb args args' && walDestEqb dest dest'
-  | _, _ => false
-
-where
-  walArgsEqb : List SExpr → List SExpr → Bool
-    | [], [] => true
-    | a :: as, b :: bs => walSExprEqb a b && walArgsEqb as bs
-    | _, _ => false
-
-  walDestEqb : Option (String × STy) → Option (String × STy) → Bool
-    | none, none => true
-    | some (x, t), some (x', t') => (x == x') && (t == t')
-    | _, _ => false
-
-def walFuncEqb (a b : SFunc) : Bool :=
-  (a.name == b.name) && (a.ret == b.ret) &&
-    (a.params.length == b.params.length) &&
-    (a.params.zipWith (fun p q => (p.1 == q.1) && (p.2 == q.2)) b.params).all
-      (fun c => c) &&
-    walStmtEqb a.body b.body
-
-def walProgramEqbFull (p q : Program) : Bool :=
-  (p.funcs.length == q.funcs.length) &&
-    (p.funcs.zipWith walFuncEqb q.funcs).all (fun c => c)
 
 /-! ## Elaboration: the emitted programs and the mutation control -/
 
@@ -892,7 +815,7 @@ elab "walDecoderProgram " "(" src:term ")" : command => do
   let helperProg : Program := { funcs := [helper] }
   let pairProg : Program := { funcs := [helper, dec] }
   let pairMut : Program := { funcs := [helperMut, decMut] }
-  if walProgramEqbFull pairProg pairMut then
+  if walProgramEqb pairProg pairMut then
     throwError "walDecoderProgram: the salt-offset mutation did not change the emitted program"
   addProgramDef "walHelperProg" helperProg
   addProgramDef "walDecoderPairProg" pairProg
@@ -1137,7 +1060,7 @@ theorem walDecoder_census :
 /-- The one-line salt-offset mutation changes the emitted program, and the
 census discriminates the pinned offset from the mutant's at both offsets. -/
 theorem walDecoder_mutation_sensitive :
-    walProgramEqbFull walDecoderProg walDecoderMutantProg = false ∧
+    walProgramEqb walDecoderProg walDecoderMutantProg = false ∧
       hasMemcmpSaltAt walDecoderBody 8 = true ∧
       hasMemcmpSaltAt walDecoderBody 16 = false ∧
       hasMemcmpSaltAt walDecoderMutantBody 8 = false ∧
@@ -1154,7 +1077,7 @@ theorem walDecoder_census_negative :
       hasShortCircuitCall .skip "sqlite3Get4byte" = false ∧
       hasArrayFieldAddr .skip "aSalt" 32 = false ∧
       hasDeclCell .skip "x" .u32 = false ∧
-      walProgramEqbFull walDecoderProg walDecoderProg = true :=
+      walProgramEqb walDecoderProg walDecoderProg = true :=
   ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
 
 /-! ## A concrete helper run -/
