@@ -57,10 +57,12 @@ classification is SOF0 P=8 1200x1100 with `Ss=0`
 ## 2. Which geometry and guard path is covered
 
 `Sealean/Pillow/Jpeg/Contract.lean` holds the model and its 26 theorems (`:87-275`). The
-definitions are `rowBytes` (`(bits * xsize + 7) / 8`), `RowBuffer` (a positive sample width
-with `bytes = rowBytes bits xsize`), `allocOverflow` (the `INT_MAX` test), `sizeTProduct`
-(the `(size_t)output_components * output_width` product), `guardFires` (`output_width > xsize`
-or `components * output_width > bytes`) and the `ScanlineRead` record (`:39-60`), whose
+definitions are `rowBytes` (`(bits * xsize + 7) / 8`), `RowBuffer` (a positive sample bit
+width with `bytes = rowBytes bits xsize`), `allocOverflow` (the `INT_MAX` test),
+`sizeTProduct` (the `(size_t)output_components * output_width` product), `guardFires`
+(`output_width > xsize` or the 64-bit `sizeTProduct components outputWidth > bytes`
+comparison, equal to the raw product under the stated `≤ intMax` admission) and the
+`ScanlineRead` record (`:39-60`), whose
 `written = width * components` is the named libjpeg boundary, together with `GuardedRead` and
 `readRow` (`:62-85`). The 26 theorems are the arithmetic bridge (`rowBytes_le_iff`,
 `allocOverflow_iff_int`, `rowBytes_mul_le_intMax`, `rowBytes_le_intMax`), the `size_t`
@@ -101,9 +103,10 @@ the 4-step read state and the failed fit. `sof3_read_error`
 (`Sealean/Pillow/Jpeg/Contract.lean:257`) is the modelled 13.0.0 step that takes the `.broken`
 row instead of reading.
 
-The universal theorems admit `xsize`, `bytes` and `components` at most `intMax` and the
-struct registry entries at both codec-state layouts; the witness theorems instantiate them at
-the two heaps. Those admissions are part of each theorem's statement, not implicit
+The universal theorems admit the three `intMax` bounds and take the loads at the recorded
+codec-state offsets; the registry entries behind those offsets are checked by
+`jpegStructRegistry`, and the witness theorems instantiate the universal results at the two
+heaps. Those bounds and loads are part of each theorem's statement, not implicit
 assumptions.
 
 ## 3. What is claimed and what is trusted
