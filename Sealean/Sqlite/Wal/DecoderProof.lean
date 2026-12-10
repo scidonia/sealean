@@ -4038,8 +4038,18 @@ theorem walStoredU32_cell_other {m : Mem} {blk : Alloc} {b : Block}
       · exact absurd rfl h
       · omega
       · omega
-    unfold walStoredU32 Mem.cell?
-    rw [hblk, if_pos rfl, writeRange_size, writeRange_out _ _ _ hnot]
+    by_cases hj : j < blk.size
+    · have h1 : (walStoredU32 m blk b o w).cell? b j =
+          some ((blk.writeRange o (Chunk.encode .u32 (.int w))).data j) := by
+        simp [Mem.cell?, walStoredU32, hblk, hj, writeRange_size]
+      have h2 : m.cell? b j = some (blk.data j) := by
+        simp [Mem.cell?, hblk, hj]
+      rw [h1, h2, writeRange_out _ _ _ hnot]
+    · have h1 : (walStoredU32 m blk b o w).cell? b j = none := by
+        simp [Mem.cell?, walStoredU32, hblk, hj, writeRange_size]
+      have h2 : m.cell? b j = none := by
+        simp [Mem.cell?, hblk, hj]
+      rw [h1, h2]
   · have hb' : (walStoredU32 m blk b o w).blocks b' = m.blocks b' := by
       simp [walStoredU32, hb]
     exact wal_cell_blocks_eq hb'
@@ -4070,15 +4080,19 @@ theorem DisjointRanges.not_mem_left {b o n b' o' n' : Nat}
     (h : DisjointRanges b o n b' o' n') {j : Offset}
     (hj : o ≤ j ∧ j < o + n) :
     b ≠ b' ∨ j < o' ∨ o' + n' ≤ j := by
-  unfold DisjointRanges at h
-  rcases h with h | h | h | h | h
-  · omega
-  · by_cases hjo : j < o'
-    · exact Or.inr (Or.inl hjo)
+  by_cases hbb : b = b'
+  · subst hbb
+    unfold DisjointRanges at h
+    rcases h with h0 | h0 | h0 | h0 | h0
+    · subst h0; exfalso; omega
+    · subst h0
+      by_cases hjo : j < o'
+      · exact Or.inr (Or.inl hjo)
+      · exact Or.inr (Or.inr (by omega))
+    · exact absurd rfl h0
+    · exact Or.inr (Or.inl (by omega))
     · exact Or.inr (Or.inr (by omega))
-  · exact Or.inl h
-  · exact Or.inr (Or.inl (by omega))
-  · exact Or.inr (Or.inr (by omega))
+  · exact Or.inl hbb
 
 /-- A `DisjointRanges` fact excludes a point of its second range from the
 first. -/
@@ -4086,15 +4100,19 @@ theorem DisjointRanges.not_mem_right {b o n b' o' n' : Nat}
     (h : DisjointRanges b o n b' o' n') {j : Offset}
     (hj : o' ≤ j ∧ j < o' + n') :
     b ≠ b' ∨ j < o ∨ o + n ≤ j := by
-  unfold DisjointRanges at h
-  rcases h with h | h | h | h | h
-  · by_cases hjo : j < o
-    · exact Or.inr (Or.inl hjo)
+  by_cases hbb : b = b'
+  · subst hbb
+    unfold DisjointRanges at h
+    rcases h with h0 | h0 | h0 | h0 | h0
+    · subst h0
+      by_cases hjo : j < o
+      · exact Or.inr (Or.inl hjo)
+      · exact Or.inr (Or.inr (by omega))
+    · subst h0; exfalso; omega
+    · exact absurd rfl h0
     · exact Or.inr (Or.inr (by omega))
-  · omega
-  · exact Or.inl h
-  · exact Or.inr (Or.inr (by omega))
-  · exact Or.inr (Or.inl (by omega))
+    · exact Or.inr (Or.inl (by omega))
+  · exact Or.inl hbb
 
 /-- A store preserves the live-block set. -/
 theorem store_blocks_live {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
@@ -4104,7 +4122,7 @@ theorem store_blocks_live {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
   intro b'
   rw [hblocks]
   by_cases hbb : b' = b
-  · subst hbb; simp
+  · subst hbb; simp [hblk]
   · simp [hbb]
 
 /-- Every block live in `m` but not in `m0` is a four-byte cell. -/
@@ -4138,10 +4156,11 @@ theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
   intro b blk hnone hsome
   have hne : m.blocks b ≠ none := by
     intro hmn
-    rw [← hpres b] at hmn
-    exact hmn hsome
+    have h' := (hpres b).mpr hmn
+    rw [hsome] at h'
+    cases h'
   obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists.mp hne
-  exact h b blk' hnone hsome'
+  exact h b blk' hnone hsome'.symm
 
 theorem Fresh4.trans {m0 m1 m2 : Mem} (h1 : Fresh4 m0 m1) (h2 : Fresh4 m1 m2) :
     Fresh4 m0 m2 := by
@@ -4149,7 +4168,7 @@ theorem Fresh4.trans {m0 m1 m2 : Mem} (h1 : Fresh4 m0 m1) (h2 : Fresh4 m1 m2) :
   by_cases hm1 : m1.blocks b = none
   · exact h2 b blk hm1 hsome
   · obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists.mp hm1
-    exact h1 b blk' hnone hsome'
+    exact h1 b blk' hnone hsome'.symm
 
 /-- The guards' three consequences. -/
 theorem guardsHold_parts {f : Frame} (h : guardsHold f = true) :
@@ -4160,29 +4179,34 @@ theorem guardsHold_parts {f : Frame} (h : guardsHold f = true) :
   rw [Bool.and_eq_true, Bool.and_eq_true] at h
   exact ⟨beq_iff_eq.mp h.1.1, bne_iff_ne.mp h.1.2, bne_iff_ne.mp h.2⟩
 
-/-- `aCksum[k]` reads the `u32` at `walOff + 96 + 4k`. -/
-theorem walEval_acksWord {env : Env} {m : Mem} {b : Block} {o : Offset}
-    {k : Nat} {v : Int}
-    (hx : env "aCksum" = some (.ptr b o)) (hk : k < 2 ^ 31)
-    (hload : m.load .u32 b (o + 4 * k) = .ok (.int v)) :
-    Sealean.C.Source.evalExpr env m (walAcksumWord k) = .ok (.int v) := by
+/-- `aCksum[0]` reads the `u32` at the pointer. -/
+theorem walEval_acksWord_zero {env : Env} {m : Mem} {b : Block} {o : Offset}
+    {v : Int}
+    (hx : env "aCksum" = some (.ptr b o))
+    (hload : m.load .u32 b o = .ok (.int v)) :
+    Sealean.C.Source.evalExpr env m (walAcksumWord 0) = .ok (.int v) := by
   obtain ⟨blk, hblk, hb⟩ := wal_load_blocks hload
-  have hbsize : o + 4 * k + 4 ≤ blk.size := by
-    have := hb
-    rw [Chunk.size_u32] at this
-    exact this
-  have hptr : m.ptrAdd (.ptr b o) ((k : Int) * 4) = .ok (.ptr b (o + 4 * k)) := by
-    have hmul : (k : Int) * 4 = ((4 * k : Nat) : Int) := by omega
-    rw [hmul]
-    exact ptrAdd_nat hblk (by omega)
-  have hdisp : ((SExpr.num k STy.int).ty.target.interpret (k : Int) *
-      ↑STy.u32.target.sizeOf) = ((k : Int) * 4) := by
-    have hint : Ty.interpret .i32 (k : Int) = (k : Int) := tyInterpret_i32_natCast k hk
-    have hsz : (Ty.sizeOf Ty.u32 : Int) = 4 := rfl
-    show Ty.interpret .i32 (k : Int) * (Ty.sizeOf Ty.u32 : Int) = (k : Int) * 4
-    rw [hint, hsz]
+  have ho : o ≤ blk.size := by
+    have := hb; rw [Chunk.size_u32] at this; omega
   simp only [walAcksumWord, Sealean.C.Source.evalExpr, hx]
-  rw [hdisp, hptr]
+  rw [show ((SExpr.num 0 STy.int).ty.target.interpret ((0 : Nat) : Int) *
+      ↑STy.u32.target.sizeOf) = (0 : Int) by decide]
+  rw [ptrAdd_zero hblk ho]
+  simp [Chunk.ofTy?, STy.target, hload]
+
+/-- `aCksum[1]` reads the `u32` one element past the pointer. -/
+theorem walEval_acksWord_one {env : Env} {m : Mem} {b : Block} {o : Offset}
+    {v : Int}
+    (hx : env "aCksum" = some (.ptr b o))
+    (hload : m.load .u32 b (o + 4) = .ok (.int v)) :
+    Sealean.C.Source.evalExpr env m (walAcksumWord 1) = .ok (.int v) := by
+  obtain ⟨blk, hblk, hb⟩ := wal_load_blocks hload
+  have ho : o + 4 ≤ blk.size := by
+    have := hb; rw [Chunk.size_u32] at this; omega
+  simp only [walAcksumWord, Sealean.C.Source.evalExpr, hx]
+  rw [show ((SExpr.num 1 STy.int).ty.target.interpret ((1 : Nat) : Int) *
+      ↑STy.u32.target.sizeOf) = (4 : Int) by decide]
+  rw [ptrAdd_nat hblk ho]
   simp [Chunk.ofTy?, STy.target, hload]
 
 /-- The store address `*p = v` at index zero. -/
@@ -4218,7 +4242,7 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
       .ok (candA ≠ (decodeFrameHeader f.hdr).checksum.a) := by
   have heL : Sealean.C.Source.evalExpr env m (walAcksumWord 0) =
       .ok (.int (candA : Int)) :=
-    walEval_acksWord haCksum (by decide) hcandA
+    walEval_acksWord_zero haCksum hcandA
   have heR : Sealean.C.Source.evalExpr env m (.var "tmp2" .u32) =
       .ok (.int ((beWordAt f.hdr 16 : Nat) : Int)) := walEvalVar htmp2
   have hcL : castVal .u32 .u32 (.int (candA : Int)) = .ok (.int (candA : Int)) :=
@@ -4257,13 +4281,13 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
     Sealean.C.Source.evalCond env m
       (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) =
       .ok (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
-  have hcandB' : m.load .u32 P.walBlock (P.walOff + 96 + 4 * 1) =
+  have hcandB' : m.load .u32 P.walBlock (P.walOff + 96 + 4) =
       .ok (.int (candB : Int)) := by
-    have hoff : P.walOff + 96 + 4 * 1 = P.walOff + 100 := by omega
+    have hoff : P.walOff + 96 + 4 = P.walOff + 100 := by omega
     rw [hoff]; exact hcandB
   have heL : Sealean.C.Source.evalExpr env m (walAcksumWord 1) =
       .ok (.int (candB : Int)) :=
-    walEval_acksWord haCksum (by decide) hcandB'
+    walEval_acksWord_one haCksum hcandB'
   have heR : Sealean.C.Source.evalExpr env m (.var "tmp" .u32) =
       .ok (.int ((beWordAt f.hdr 20 : Nat) : Int)) := walEvalVar htmp
   have hcL : castVal .u32 .u32 (.int (candB : Int)) = .ok (.int (candB : Int)) :=
@@ -4292,55 +4316,6 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
   rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl]
   exact not_congr Int.ofNat_inj
 
-/-- Both words of `extend` are 32-bit, on a nonempty input. -/
-theorem extend_a_lt {order : ByteOrder} {seed : Checksum} {bs : Bytes}
-    (h : bs ≠ []) : (extend order seed bs).a < 2 ^ 32 := by
-  match bs with
-  | [] => exact absurd rfl h
-  | [b0] => exact step_a_lt order seed [b0]
-  | [b0, b1] => exact step_a_lt order seed [b0, b1]
-  | [b0, b1, b2] => exact step_a_lt order seed [b0, b1, b2]
-  | [b0, b1, b2, b3] => exact step_a_lt order seed [b0, b1, b2, b3]
-  | [b0, b1, b2, b3, b4] => exact step_a_lt order seed [b0, b1, b2, b3, b4]
-  | [b0, b1, b2, b3, b4, b5] => exact step_a_lt order seed [b0, b1, b2, b3, b4, b5]
-  | [b0, b1, b2, b3, b4, b5, b6] =>
-      exact step_a_lt order seed [b0, b1, b2, b3, b4, b5, b6]
-  | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
-      have h8 : 8 ≤ (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest).length := by
-        simp
-      rw [extend_eq_step order seed h8]
-      by_cases hrest : rest = []
-      · subst hrest
-        simpa using step_a_lt order seed [b0, b1, b2, b3, b4, b5, b6, b7]
-      · simpa using
-          extend_a_lt (order := order)
-            (seed := step order seed [b0, b1, b2, b3, b4, b5, b6, b7])
-            (bs := rest) hrest
-
-theorem extend_b_lt {order : ByteOrder} {seed : Checksum} {bs : Bytes}
-    (h : bs ≠ []) : (extend order seed bs).b < 2 ^ 32 := by
-  match bs with
-  | [] => exact absurd rfl h
-  | [b0] => exact step_b_lt order seed [b0]
-  | [b0, b1] => exact step_b_lt order seed [b0, b1]
-  | [b0, b1, b2] => exact step_b_lt order seed [b0, b1, b2]
-  | [b0, b1, b2, b3] => exact step_b_lt order seed [b0, b1, b2, b3]
-  | [b0, b1, b2, b3, b4] => exact step_b_lt order seed [b0, b1, b2, b3, b4]
-  | [b0, b1, b2, b3, b4, b5] => exact step_b_lt order seed [b0, b1, b2, b3, b4, b5]
-  | [b0, b1, b2, b3, b4, b5, b6] =>
-      exact step_b_lt order seed [b0, b1, b2, b3, b4, b5, b6]
-  | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
-      have h8 : 8 ≤ (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest).length := by
-        simp
-      rw [extend_eq_step order seed h8]
-      by_cases hrest : rest = []
-      · subst hrest
-        simpa using step_b_lt order seed [b0, b1, b2, b3, b4, b5, b6, b7]
-      · simpa using
-          extend_b_lt (order := order)
-            (seed := step order seed [b0, b1, b2, b3, b4, b5, b6, b7])
-            (bs := rest) hrest
-
 /-- A `u32` load inside a block reads the same after a `u32` store at a
 disjoint range of the same block, and is untouched at another block. -/
 theorem walStoredU32_load_other {m : Mem} {blk : Alloc} {b : Block}
@@ -4351,12 +4326,12 @@ theorem walStoredU32_load_other {m : Mem} {blk : Alloc} {b : Block}
     (walStoredU32 m blk b o w).load .u32 b' o' = m.load .u32 b' o' := by
   by_cases hb : b' = b
   · subst hb
+    have hbnd : o' + 4 ≤ blk.size := hbound.resolve_left (by intro hh; exact hh rfl)
+    have hal : o' % 4 = 0 := halign.resolve_left (by intro hh; exact hh rfl)
     rcases h with h | h | h
     · exact absurd rfl h
-    · exact wal_load_stored_out hblk (Or.inl hbound) (Or.inl halign)
-        (Or.inl h)
-    · exact wal_load_stored_out hblk (Or.inl hbound) (Or.inl halign)
-        (Or.inr h)
+    · exact wal_load_stored_out hblk hbnd hal (Or.inl h)
+    · exact wal_load_stored_out hblk hbnd hal (Or.inr h)
   · have hbb : (walStoredU32 m blk b o w).blocks b' = m.blocks b' := by
       simp [walStoredU32, hb]
     exact wal_load_blocks_eq hbb
