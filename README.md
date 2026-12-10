@@ -83,10 +83,11 @@ pointer-array, cell and varint extents in `Decoded.reads` against the allocation
 and applies the pinned four-byte leaf cell-size clamp. The three base model gaps
 (varint byte order, the unlogged lookahead/read set, and the missing clamp) are
 closed; the residual boundary is model-level: the model is not a projection of
-the C bytes, the exact 512-byte ASan read is identified by the recorded attempted
-extent rather than performed, the mmap page path is outside the stated buffer
-contract, and no cell-size correspondence is claimed for payload varints of
-`2 ^ 32` or more. The native route
+the C bytes, the faulting read in the exact-512 ASan report is stated by the
+recorded attempted extent, which the model refuses rather than performs, the
+mmap page path is outside the stated buffer contract, and no cell-size
+correspondence is claimed for payload varints of `2 ^ 32` or more.
+The native route
 `bash tools/btree_native.sh --source DIR [--cc CC] [--negative]` and its
 contract `bash tests/btree/native_witness_contract.sh` observe the compiled
 projection's access behaviour under two allocation shapes; that is an
