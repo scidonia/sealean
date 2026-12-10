@@ -232,6 +232,13 @@ permission is observed:
   32-bit word: the four masked bytes exchanged, little-endian storage giving
   C's byte reversal of the `uint32_t`.
 
+A successful `copyBytes m src dst n` therefore writes only inside the
+destination range: `Contracts.copyBytes_frame` states that a run reaching
+`.ok m'` changes no byte outside `Footprint.range dst.1 dst.2 n`, and
+`Contracts.copyBytes_within_capacity` widens that to any capacity with
+`n ≤ capacity`; `Contracts.writes_within_capacity` is the generic write-sequence
+induction those facts rest on.
+
 `memcpy`'s destination range must be in bounds and writable and its source
 range initialized; the destination need not be disjoint from the source, and
 the semantics performs the copy byte by byte, so an overlapping copy has the
@@ -678,6 +685,76 @@ the one-state form the existing loop proofs use, and it carries the induction:
 `satisfiesTotal_of_triple`, `seq_rule`, `assignHeap_rule`, `retNone_rule` and
 `store_frame`.
 
+### Safety laws
+
+`Sealean/Contracts/Safety.lean` states the safety laws a contract uses over the
+contract layer. They are model-level facts about `Mem`, under the admissions and
+trust boundaries of section 9; none of them is a claim about a compiler, a
+binary, an ABI, or attacker reachability.
+
+A write extent (`WriteExtent`) is a block, an offset, the number of bytes
+actually written, and the buffer capacity; `WriteExtent.Within` is
+`written ≤ capacity`. `writeAdmitted written capacity` is the computable guard
+`decide (written ≤ capacity)`, and `guardedWrite w exec m` is `Except`-valued:
+a failing guard returns `.error .outOfBounds` before `exec` runs, and a passing
+guard invokes `exec m` (`guardedWrite_admits`, `guardedWrite_refuses`,
+`guardedWrite_refuses_not_ok`, `writeAdmitted_iff`). The composed extent law is
+`guardedWrite_within`: an extern whose result agrees with the initial heap
+outside the written range, called successfully through the guard, changes no
+byte outside the capacity footprint. Its unguarded core is
+`exactExtent_capacity` and its record form is `WriteExtent.frame`; the
+`guardedWrite_within` conclusion is `agreesOutside` at
+`Footprint.range block off capacity`.
+
+The loop law is `writes_within_capacity`: when every write of a sequence lies in
+one block, starts at or after `base`, and ends by `base + capacity`, every
+location of every write's footprint lies in `Footprint.range b base capacity`.
+`copyBytes_frame` is its real instance over the byte-wise copy — a successful
+`copyBytes m src dst n` changes no byte outside `Footprint.range dst.1 dst.2 n`
+— proved by induction on the byte count with `range_succ_same` splitting off the
+first byte and `agreesOutside_union` joining the frame; `copyBytes_within_capacity`
+widens the extent to any capacity `n ≤ capacity`.
+
+Disjoint-frame composition is stated over heap predicates: `Framed P fp` says
+two heaps that agree outside `fp` cannot disagree on `P`, `Framed.preserved`
+moves a framed predicate across the agreement, `framed_union` composes two
+framed predicates over the union footprint, and `frame_cells_preserved` reads a
+cell of one footprint as unchanged when the write is confined to a disjoint
+one. The agreement relation itself is reflexive and transitive where needed
+(`agreesOutside_same`, `agreesOutside_trans`, `agreesOutside_union`,
+`agreesOutside_mono`).
+
+The length arithmetic is overflow-checked. `byteLength_le_iff` is the
+`ceil(bits * width / 8) ≤ capacity` guard in `Nat` arithmetic,
+`mul_le_of_le_div` turns `a ≤ max / b` into `a * b ≤ max`, and its 64-bit form
+`u64_mul_le_of_le_div` bounds the `size_t` product when the mathematical product
+fits below `2 ^ 64`. `sizeTMulChecked` is the checked product (`none` when it
+does not fit) with `sizeTMulChecked_sound`, `sizeTMulChecked_some`,
+`sizeTMulChecked_none` and `sizeT_mul_toNat` pinning it, and `alloc_extent_le`
+carries an allocation's requested size into the same capacity vocabulary.
+
+The no-fault link is `satisfiesTotal_faultFree`: total correctness already
+excludes faults through determinism, since a returning run and a faulting run
+cannot both exist. `verified_safety` packages the consequence a caller uses:
+every admitted call of a totally correct function returns a heap satisfying any
+safety predicate implied by the postcondition, and no run of it faults.
+`stage1Compose_safety` is the concrete instance for the composed two-call
+function.
+
+Two instances close the law over the shipped externs. `memcpy` is
+`memcpy_guarded_no_write_outside`: a checked count `n.toNat ≤ capacity` plus a
+successful call through `guardedWrite` changes no byte outside
+`Footprint.range db doff capacity`, with `externExec_memcpy_frame` and
+`memcpy_within_capacity` stating the unguarded extent. The Pillow
+`ScanlineRead` instance is `scanline_guarded_no_write_outside`: a passing
+geometry guard gives `written ≤ bytes` by `guard_pass_scanline_fits`, and given
+the exact-extent write the `jpeg_read_scanlines` call is trusted to perform, a
+successful guarded write changes no byte outside the row-buffer capacity
+`Footprint.range block off bytes`. That exact-extent premise is the libjpeg
+trust entry of section 9, not a proved fact; the theorem is conditional on it.
+`scanline_guard_admits` is the admitted instance and `sof3_scanline_rejected`
+the pinned refusal.
+
 ## 8. Deliberate differences from CompCert and C
 
 | Aspect | CompCert / C | Sealean |
@@ -811,7 +888,15 @@ semantics it borrows is the same one a compiler would target.
     bounds and writable; it performs the copy one `u8` load and store at a
     time, in increasing offset order. C leaves overlapping ranges undefined,
     and the model's byte order is the analogue of the libc one-pass copy, so no
-    contract may depend on the overlap behaviour.
+    contract may depend on the overlap behaviour. The guarded write's extent is
+    proved inside the destination capacity:
+    `Contracts.memcpy_guarded_no_write_outside` states that a checked count
+    `n.toNat ≤ capacity` plus a successful call through `guardedWrite` changes
+    no byte outside `Footprint.range db doff capacity`, with
+    `Contracts.externExec_memcpy_frame` and `Contracts.memcpy_within_capacity`
+    the unguarded extent. The source-range initialization and
+    destination-range in-bounds and writability obligations, and the overlap
+    caveat above, remain this entry's trust assumptions.
   - `jpeg_read_scanlines` (`externCall "jpeg_read_scanlines"`): libjpeg's
     scanline read; a successful call returns `1` and writes
     `output_width * output_components` bytes at `state->buffer`. This is the
@@ -819,7 +904,13 @@ semantics it borrows is the same one a compiler would target.
     The model does not execute the call (`externExec` has no entry): the
     emitted slice's run stops at the read statement, and no step of the call
     succeeds — a step into it faults, `undefinedValue` once its arguments
-    evaluate (section 6). The write extent is P1's `ScanlineRead`.
+    evaluate (section 6). The write extent is P1's `ScanlineRead`; the extent
+    itself is the trust assumption recorded here, and
+    `Contracts.scanline_guarded_no_write_outside` is the conditional law that
+    consumes it: a passing geometry guard and a successful exact-extent read
+    change no byte outside the row-buffer capacity
+    `Footprint.range block off bytes`. The law's exact-extent premise is this
+    trust entry, not a proved fact.
   - `jpeg_destroy_decompress` (`externCall "jpeg_destroy_decompress"`): libjpeg
     releases the decompression context; the model does not execute it
     (`externExec` has no entry). The P2 slice's executed error row is the

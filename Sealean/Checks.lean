@@ -15,6 +15,7 @@ import Sealean.Pillow.Jpeg.GuardProof
 import Sealean.Sqlite.Wal.Checksum
 import Sealean.Sqlite.Wal.DecoderProof
 import Sealean.Sqlite.Wal.Prefix
+import Sealean.Contracts.Safety
 
 namespace Sealean.Checks
 
@@ -866,5 +867,48 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Pillow.Jpeg.jpegPatched_guard_passes_reaches_read
 #print axioms Sealean.Pillow.Jpeg.pass_patched_reaches_read
 #print axioms Sealean.Pillow.Jpeg.sof3_vulnerable_overrun
+
+/-! ## Safety laws -/
+
+#guard Contracts.writeAdmitted 1 4 == true
+#guard Contracts.writeAdmitted 1200 600 == false
+#guard Contracts.sizeTMulChecked 1200 1 == some 1200
+#guard Contracts.byteLength 8 600 == 600
+
+#print axioms Contracts.WriteExtent.frame
+#print axioms Contracts.guardedWrite_admits
+#print axioms Contracts.guardedWrite_refuses
+#print axioms Contracts.guardedWrite_refuses_not_ok
+#print axioms Contracts.guardedWrite_within
+#print axioms Contracts.exactExtent_capacity
+#print axioms Contracts.range_succ_same
+#print axioms Contracts.writes_within_capacity
+#print axioms Contracts.writes_within_capacity_witness
+#print axioms Contracts.agreesOutside_union
+#print axioms Contracts.copyBytes_frame
+#print axioms Contracts.copyBytes_within_capacity
+#print axioms Contracts.framed_union
+#print axioms Contracts.frame_cells_preserved
+#print axioms Contracts.byteLength_le_iff
+#print axioms Contracts.mul_le_of_le_div
+#print axioms Contracts.u64_mul_le_of_le_div
+#print axioms Contracts.sizeT_mul_toNat
+#print axioms Contracts.sizeTMulChecked_sound
+#print axioms Contracts.alloc_extent_le
+#print axioms Contracts.satisfiesTotal_faultFree
+#print axioms Contracts.verified_safety
+#print axioms Contracts.stage1Compose_safety
+#print axioms Contracts.scanline_guard_admits
+#print axioms Contracts.scanline_guarded_no_write_outside
+#print axioms Contracts.sof3_scanline_rejected
+#print axioms Contracts.externExec_memcpy_frame
+#print axioms Contracts.memcpy_within_capacity
+#print axioms Contracts.memcpy_guarded_no_write_outside
+#print axioms Contracts.safety_store_within
+#print axioms Contracts.copyBytes_frame_witness
+#print axioms Contracts.memcpy_example
+#print axioms Contracts.safety_guard_rejects
+#print axioms Contracts.safety_guard_rejects_no_ok
+#print axioms Contracts.sizeT_overflow_rejected
 
 end Sealean.Checks
