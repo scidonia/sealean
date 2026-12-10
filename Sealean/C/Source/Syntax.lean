@@ -2,28 +2,36 @@
 The independent C source syntax of the admitted subset, with the declared C
 type of every expression and lvalue.
 
-This is the source language of `c/json_parser.c`, not the core statement form:
-a local carries the type it was declared with, a comparison is an `int`-valued
-expression, and a call is a statement that names its callee, so "no summary
-step is reached" is a syntactic property of the relation over this syntax.
+This is the source language of the admitted translation units, not the core
+statement form: a local carries the type it was declared with, a comparison is
+an `int`-valued expression, and a call is a statement that names its callee, so
+"no summary step is reached" is a syntactic property of the relation over this
+syntax.
+
 Nothing here reads the front end or the elaborated model; the only shared
 vocabulary is the value, memory, type and fault layer (`Sealean.Val`,
 `Sealean.Mem`, `Sealean.Ty`, `Sealean.Fault`).
 
 The admitted subset is what the translation units use: `void`, `uint8_t`,
-`uint32_t`, `uint64_t`, `int`, `long` and one pointer level; decimal and
-hexadecimal literals, the hexadecimal form taking C's unsuffixed constant
-order (`int`, `unsigned int`, `long`, `unsigned long`); variables; indexing;
-casts between integral types or between object pointers; address-of an indexed
-lvalue; calls as statements; `+ - * / %`; `& | ^`; `<< >>`; `== != < <= > >=`,
-with relational ordering admitted on two identical pointer types; `&&`, `||`;
-the conditional expression; unary `!` and `-`; declarations with or without an
-initializer; assignment and the `+=` compound assignment; `if`/`else if`/`else`,
-`while`, `do`/`while`, compound statements, and `return` with or without a
-value. A local is declared at the top level of a function body only, the shape
-the shipped translation units have. A post-increment pointer dereference is an
-untyped reader form only: it is lowered to a load and a pointer store before
-typing, and never reaches the typed syntax.
+`uint32_t`, `uint64_t`, `int`, `long` and one pointer level, plus the aggregate
+types (`struct` at the size and alignment its declaration recorded, and
+fixed-length arrays); decimal and hexadecimal literals, the hexadecimal form
+taking C's unsuffixed constant order (`int`, `unsigned int`, `long`,
+`unsigned long`); variables; indexing; casts between integral types or between
+object pointers; address-of an indexed lvalue; struct field loads
+(`fieldLoad`), struct field addresses (`addrOfField`) and array-field decay
+(`decay`); calls as statements, and library calls as the `externCall` statement
+over the front-end signature table (`memcpy` at this slice), with `memcmp` and
+`__builtin_bswap32` as pure expression nodes; `+ - * / %`; `& | ^`; `<< >>`;
+`== != < <= > >=`, with relational ordering admitted on two identical pointer
+types; `&&`, `||`; the conditional expression; unary `!` and `-`;
+declarations with or without an initializer; assignment and the `+=` compound
+assignment; `if`/`else if`/`else`, `while`, `do`/`while`, compound statements,
+and `return` with or without a value. A local is declared at the top level of a
+function body only, the shape the shipped translation units have. A
+post-increment pointer dereference is an untyped reader form only: it is
+lowered to a load and a pointer store before typing, and never reaches the
+typed syntax.
 
 Bodies and compound statements are right-nested `seq` chains, with `skip` for
 the empty statement, which is the shape the core statement form (`Sealean.Stmt`)

@@ -168,10 +168,10 @@ def externBind (env : Env) (dest : Option (VarName × STy)) (ret : STy) (v : Val
       | .ok v' => .ok (Env.update env x v')
 
 /-- Relational comparison of two pointer values in the same block, by offset.
-Two live pointers are comparable only when they point into one array object;
-this model has no arrays at the source layer, so a different block faults
-`undefinedValue`. A non-pointer operand also faults. Equality and inequality
-keep `Val.compare`'s pointer comparison. -/
+Two live pointers are comparable only when they point into the same block; the
+source layer's `ptrCmp` admits this as ordering inside one array object, and a
+different block faults `undefinedValue`. A non-pointer operand also faults.
+Equality and inequality keep `Val.compare`'s pointer comparison. -/
 def pointerOrder (op : SCmpOp) (a b : Val) : Except Fault Val :=
   match op, a, b with
   | .lt, .ptr ba oa, .ptr bb ob =>

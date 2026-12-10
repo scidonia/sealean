@@ -961,14 +961,22 @@ where
     | .call g _ _, f => g == f
     | _, _ => false
 
+/-- The expression mentions the local `x`. -/
+def mentionsVar (x : String) : SExpr → Bool :=
+  exprAny (fun e => match e with
+    | .var y _ => y == x
+    | _ => false)
+
+/-- An expression that is exactly `&aFrame[off]`. -/
+def isFrameAddr (a : SExpr) (off : Nat) : Bool :=
+  match a with
+  | .addrOfIndex (.var y (.ptr .u8)) (.num k _) (.ptr .u8) => (y == "aFrame") && (k == off)
+  | _ => false
+
 /-- A `sqlite3Get4byte` call whose argument is `&aFrame[off]`. -/
 def hasCallAtFrameOffset (s : SStmt) (f : String) (off : Nat) : Bool :=
   anySubStmt (fun st => match st with
-    | .call g [a] _ =>
-        (g == f) && (match a with
-          | .addrOfIndex (.var y (.ptr .u8)) (.num k _) (.ptr .u8) =>
-              (y == "aFrame") && (k == off)
-          | _ => false)
+    | .call g [a] _ => (g == f) && isFrameAddr a off
     | _ => false) s
 
 /-- The declaration of the cell `x` at type `t`. -/
@@ -993,6 +1001,30 @@ def hasBswapIndex0 (s : SStmt) (x : String) : Bool :=
 def hasCallArity (s : SStmt) (f : String) (n : Nat) : Bool :=
   anySubStmt (fun st => match st with
     | .call g args _ => (g == f) && (args.length == n)
+    | _ => false) s
+
+/-- A `memcmp` over `n` bytes compared against zero: a `.cmp` node with `.ne`
+or `.eq` whose operands are the `memcmp` and a `0` literal, in either order.
+This is the relation `memcmp(...) != 0`, not just the presence of a `memcmp`
+node. -/
+def hasMemcmpZeroAt (s : SStmt) (n : Nat) : Bool :=
+  anyExprInStmt (fun e => match e with
+    | .cmp .ne (.memcmp _ _ k) (.num 0 _) => k == n
+    | .cmp .ne (.num 0 _) (.memcmp _ _ k) => k == n
+    | .cmp .eq (.memcmp _ _ k) (.num 0 _) => k == n
+    | .cmp .eq (.num 0 _) (.memcmp _ _ k) => k == n
+    | _ => false) s
+
+/-- The hoisted short-circuit guard: the first call's destination is the local
+the first test mentions, the true branch leaves the statement, and the second
+call (whose destination the second test mentions) is inside the false branch.
+Both calls pass `&aFrame[o]` for the given offsets. -/
+def hasHoistedShortCircuitAt (s : SStmt) (f : String) (o₁ o₂ : Nat) : Bool :=
+  anySubStmt (fun st => match st with
+    | .seq (.call g [a₁] (some (x, _)))
+        (.ite c₁ _ (.seq (.call h [a₂] (some (y, _))) (.ite c₂ _ _))) =>
+        (g == f) && (h == f) && isFrameAddr a₁ o₁ && isFrameAddr a₂ o₂ &&
+          mentionsVar x c₁ && mentionsVar y c₂
     | _ => false) s
 
 /-! ## The layout, emission and typing theorems -/
@@ -1053,9 +1085,12 @@ theorem walDecoder_census :
       hasCallAtFrameOffset walDecoderBody "sqlite3Get4byte" 16 = true ∧
       hasCallAtFrameOffset walDecoderBody "sqlite3Get4byte" 20 = true ∧
       hasCallAtFrameOffset walDecoderBody "sqlite3Get4byte" 4 = true ∧
-      hasCallArity walDecoderBody "walChecksumBytes" 5 = true :=
+      hasCallArity walDecoderBody "walChecksumBytes" 5 = true ∧
+      hasMemcmpZeroAt walDecoderBody 8 = true ∧
+      hasHoistedShortCircuitAt walDecoderBody "sqlite3Get4byte" 16 20 = true :=
   ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide,
-   by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+   by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+   by decide, by decide⟩
 
 /-- The one-line salt-offset mutation changes the emitted program, and the
 census discriminates the pinned offset from the mutant's at both offsets. -/
@@ -1079,6 +1114,19 @@ theorem walDecoder_census_negative :
       hasDeclCell .skip "x" .u32 = false ∧
       walProgramEqb walDecoderProg walDecoderProg = true :=
   ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+
+/-- The comparison and short-circuit walkers reject the near-misses: a bare
+`memcmp` used as a condition, a `memcmp` compared against a nonzero literal,
+and a call/`if` pair that is not the hoisted guard (no destination, no
+`&aFrame` argument, no test mentioning the bound temporary). -/
+theorem walDecoder_walkers_discriminate :
+    hasMemcmpZeroAt (.ite (.memcmp (.num 0 .int) (.num 0 .int) 8) .skip .skip) 8 = false ∧
+      hasMemcmpZeroAt (.ite (.cmp .ne (.memcmp (.num 0 .int) (.num 0 .int) 8)
+        (.num 1 .int)) .skip .skip) 8 = false ∧
+      hasHoistedShortCircuitAt
+        (.seq (.call "f" [] none) (.ite (.num 1 .int) .skip (.call "f" [] none)))
+        "f" 16 20 = false :=
+  ⟨by decide, by decide, by decide⟩
 
 /-! ## A concrete helper run -/
 
@@ -1155,6 +1203,7 @@ theorem walGet4byte_run :
 #print axioms walDecoder_census
 #print axioms walDecoder_mutation_sensitive
 #print axioms walDecoder_census_negative
+#print axioms walDecoder_walkers_discriminate
 #print axioms walGet4byte_run
 
 end Sealean.Sqlite.Wal
