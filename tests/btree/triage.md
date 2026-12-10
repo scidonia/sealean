@@ -4,10 +4,10 @@ The model column of this record is fixed by kernel theorems in
 `Sealean/Sqlite/Btree/SafetyProof.lean`; the C column is the pinned projection
 `c/sqlite-btree/btree_pin.c` compiled by `tests/btree/native_probe.c` and driven
 by `tools/btree_native.sh`. The base revision is
-`f989a9d6d86d40d49147a9aff82bab2ef7e2f211`. The measured tree is the tip
-`fd2015fad3ffb2e02a45b1928466f778b9693d85` above it: its four C-side paths are
-byte-identical to the base, and the intervening commits change only the Lean
-model, its fixture theorems and its checks. The projection digest under test is
+`f989a9d6d86d40d49147a9aff82bab2ef7e2f211`. The native rows were measured at
+`fd2015fad3ffb2e02a45b1928466f778b9693d85`: its four C-side paths are
+byte-identical to the base, and the later commits change only the Lean model,
+this record and the two pages. The projection digest under test is
 `212c22468ad34f5ff8e4bdb730073651f42c64c010a2ecdcb7635a1488edd11e`.
 
 ## Invocation
@@ -330,7 +330,8 @@ None is a C bug, and the C side is unchanged.
   (`c/sqlite-btree/btree_pin.c:734,737`). The model admits the pointer
   `usable - 4` on an interior page. The admitted set does not grow: both
   interior kinds return a size of at least five (`interiorCell_nSize_ge_five`),
-  so such a pointer fails the size guard anyway, and the admitted
+  so such a pointer fails the size guard anyway (on an exact allocation the
+  key-varint read at `usable` fails first), and the admitted
   five-byte interior cell is the reader's `interior-child ok` shape
   (`interiorPage_admitted`). If a later change lets an interior cell size fall
   below five, the bound must be added or the claim restated.

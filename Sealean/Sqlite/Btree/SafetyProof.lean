@@ -230,14 +230,14 @@ def nineBytePage : Page :=
 def interiorPage : Page :=
   mkPage512 [(0, 5), (4, 1), (12, 1), (13, 248), (508, 0)]
 
-/-! ## FC-1 — big-endian varint on the two-byte flip pages -/
+/-! ## Big-endian varint on the two-byte flip pages -/
 
 theorem getVarint_page8100_page8001 :
     getVarint page8100 400 = some (128, 2) ∧
       getVarint page8001 400 = some (1, 2) := by
   constructor <;> rfl
 
-/-! ## FC-2 — the size guard and the four-byte clamp -/
+/-! ## The size guard and the four-byte clamp -/
 
 theorem page8100_oversize :
     decode page8100 = .error .oversizeCell := by
@@ -261,7 +261,7 @@ theorem floorPage_admitted :
             reads := [(0, 1), (3, 2), (8, 2), (504, 4), (504, 1), (505, 1)] } := by
   rfl
 
-/-! ## FC-3 — a nine-byte varint whose read extent is recorded -/
+/-! ## A nine-byte varint whose read extent is recorded -/
 
 theorem nineBytePage_admitted :
     decode nineBytePage =
@@ -272,7 +272,7 @@ theorem nineBytePage_admitted :
             reads := [(0, 1), (3, 2), (8, 2), (200, 10), (200, 9), (209, 1)] } := by
   rfl
 
-/-! ## FC-4 — the pager-shaped lookahead page -/
+/-! ## The pager-shaped lookahead page -/
 
 theorem pagerLookahead_rejected :
     getVarint pagerLookaheadPage 508 = some (0, 5) ∧
@@ -282,7 +282,7 @@ theorem pagerLookahead_rejected :
       pagerLookaheadPage.pageSize < 508 + 5 := by
   refine ⟨rfl, rfl, rfl, by decide, by decide⟩
 
-/-! ## FC-5 — the exact-512 lookahead page -/
+/-! ## The exact-512 lookahead page -/
 
 theorem lookaheadPage_rejected :
     getVarint lookaheadPage 508 = none ∧
@@ -291,7 +291,7 @@ theorem lookaheadPage_rejected :
       lookaheadPage.bytes.length < 508 + 5 := by
   refine ⟨rfl, rfl, rfl, by decide⟩
 
-/-! ## FC-7 — the interior pointer bound -/
+/-! ## The interior pointer bound -/
 
 theorem interiorCell_nSize_ge_five {p : Page} {kind : PageKind}
     {cell maxLocal minLocal : Nat} {info : CellInfo}

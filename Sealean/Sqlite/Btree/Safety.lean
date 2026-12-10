@@ -450,7 +450,7 @@ def DecodeReadSafe (p : Page) : Prop :=
 
 /-- Every admitted cell's extent fits the usable area, and the admitted cell
 count does not exceed `MX_CELL`. The four-byte floor keeps a leaf cell at least
-four bytes, and an admitted interior cell is at least five (FC-7). -/
+four bytes, and an admitted interior cell is at least five. -/
 def AdmissionSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d →
     (∀ c ∈ d.state.cells, ReadFits c.off c.size p.usable) ∧

@@ -212,7 +212,8 @@ none is a C bug, and the C side is unchanged.
 - **The non-leaf pointer bound.** The model keeps `ptr + 4 ≤ usable` for every
   kind; C bounds an interior pointer by one less than a leaf pointer. At
   `ptr = usable - 4` an interior cell has `nSize ≥ 5`
-  (`interiorCell_nSize_ge_five`), so the size guard refuses the pointer and the
+  (`interiorCell_nSize_ge_five`), so the size guard refuses the pointer (on an
+  exact allocation the key-varint read at `usable` fails first) and the
   admitted set is unchanged; `interiorPage_admitted` records the reader's
   `interior-child ok` shape at extent 5. If a later change lets an interior
   cell size fall below five, the extra bound must be added or the claim
