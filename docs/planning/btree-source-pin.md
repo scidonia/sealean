@@ -382,9 +382,11 @@ adversarial input domain and the decode-safety property. Its boundary:
   `reads` log is the two page-header extents and each admitted cell's extent;
   `getVarint`'s nine-byte lookahead and the pointer-array reads are not logged,
   so the half is an admitted-extent invariant and follows from the admission
-  half. The access-level question — a cell-size varint at a pointer up to
-  `usable - 4` reading past `usable`, and any read on a page the check rejects
-  — is the successor item's native check, not an assumption made here.
+  half and `Page.hminUse`, which supplies `usable ≥ 5` for the two header
+  extents `(0,1)` and `(3,2)`. The access-level question — a cell-size varint
+  at a pointer up to `usable - 4` reading past `usable`, and any read on a
+  page the check rejects — is the successor item's native check, not an
+  assumption made here.
 - `get2byteAligned`'s selected branch loads a `u16` through a cast at a
   possibly unaligned address. The model reads two bytes and does not
   reproduce that alignment-dependent form.
