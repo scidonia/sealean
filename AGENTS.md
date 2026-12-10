@@ -16,6 +16,20 @@ nix dev shell; `lake build` is the whole build.
   `CC` selects the compiler and defaults to `cc`, and the harness needs a C
   compiler on `PATH`. `--negative` rebuilds a temporary copy whose count store
   is `tape[1] = 0;` and requires the harness to reject it.
+- WAL source, pin-contract and native checks (conditional): they need a pinned
+  SQLite 3.55.0 source tree, and the pin contract also needs a configured build
+  directory. When a tree is supplied, run
+  `bash tools/wal_source_pin.sh --check --source DIR [--build DIR]`,
+  `bash c/sqlite/pin_contract.sh --source DIR --build DIR`, and
+  `bash tools/wal_native.sh --source DIR [--tarball PATH] [--cc CC] [--negative]`.
+  The native check compiles `tests/wal/native_reference.c` against the tracked
+  projection after checking its byte-identical regeneration; `--negative` mutates
+  the swapped-loop accumulator line in a temporary copy and requires the
+  harness to fail at `cksum-be-56-wrap-b`. `wal_source_pin.sh --check` without
+  `--build` skips the four generated-header digests and reports them as skipped,
+  never as passed.
+  The scripts never fetch the tree, and none of these checks is part of
+  `lake build`.
 
 ## Allowed axioms
 

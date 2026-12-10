@@ -282,10 +282,11 @@ expression forms it has:
   promotion.
 - `ptrCmp op a b`, a relational comparison (`<`, `<=`, `>`, `>=`) of two
   identical pointer types. Its typing rule requires a relational operator
-  (`SCmpOp.isRelational`); evaluation requires both values to be pointers in one
-  block and compares their offsets, and a different block faults
-  `undefinedValue`. Equality and inequality of pointers stay in `cmp` and use
-  `Val.compare`.
+  (`SCmpOp.isRelational`); evaluation requires both values to be pointers to
+  the same live block, with both offsets in `[0, size]` (one past the end
+  included). It compares their offsets; a dead block, an offset outside the
+  allocation's extent, or a different block faults `undefinedValue`. Equality
+  and inequality of pointers stay in `cmp` and use `Val.compare`.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
 - `fieldLoad base fname off t`, a struct field's value. The base's type is
@@ -667,7 +668,7 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two same-block pointers by offset and faults across blocks; the block is the model's comparison unit and liveness is not checked, an approximation of C's same-array-object rule |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one live block only when both offsets lie in the allocation's extent (`[0, size]`, one past included), and a dead block, an out-of-extent offset, or a cross-block pair faults; the block is the model's object unit, an approximation of C's same-array-object rule |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
@@ -706,8 +707,14 @@ semantics it borrows is the same one a compiler would target.
   types with their field-load, field-address and array-decay nodes, and the
   library statement `externCall` with the `memcmp` and `bswap32` expressions)
   extend the checked subset; a translation unit that uses them is read by its
-  own trusted reader, and the kernel still checks only the emitted term. The
-  WAL checksum unit is the first such translation unit:
+  own trusted reader. The kernel checks the emitted term's typing and shape
+  controls, and for the WAL units it also checks execution theorems over the
+  term — `walChecksum_correct`, `walDecodeFrame_correct`, and the decoder rows
+  `scan_accept_row` and `scan_reject_row` over the prefix scan in
+  `Sealean/Sqlite/Wal/Prefix.lean` — which are claims about the emitted term
+  under the stated admissions, not about the C source's meaning. The scan's own
+  equations and fold laws are properties of the format model, not of an
+  execution. The WAL checksum unit is the first such translation unit:
   `Sealean/Sqlite/Wal/Program.lean` reads the pinned `c/sqlite/wal_pin.c` at
   elaboration time, strips comments, tokenizes, locates the unique
   `static void walChecksumBytes` definition,
@@ -763,6 +770,20 @@ semantics it borrows is the same one a compiler would target.
   not track the included file.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
+- Pointer order in these theorems is the source layer's `pointerOrder`
+  (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
+  offset only when both offsets lie in the allocation's extent (`[0, size]`,
+  one past included), and faults `undefinedValue` for a dead block, an
+  out-of-extent offset, or a cross-block pair. `walChecksum_correct` is sound
+  on its admitted domain because each compared pair lies in one bounded
+  admitted block, whose admission and loop invariants supply liveness and both
+  offsets' in-extent facts. `walDecodeFrame_correct` does not use pointer
+  ordering, so it makes no such claim. It approximates C's
+  same-live-array-object rule by taking the block as the object unit. The
+  trusted-reader boundary is explicit: the kernel checks the emitted term and
+  the execution theorems over it, not that elaboration preserves C meaning; the
+  projection is textual and the selected preprocessor branches are those
+  recorded in the pin.
 - The source layer's library and builtin contracts are its trust ledger: each
   is an assumption about the C library or compiler, recorded here rather than
   proved, and a contract that rests on one inherits it.

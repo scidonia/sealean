@@ -19,11 +19,36 @@ The pinned SQLite WAL checksum body is the second translation unit bound to a
 kernel-checked Lean term: `Sealean/Sqlite/Wal/Program.lean` reads
 `c/sqlite/wal_pin.c` at elaboration time, and the kernel checks the emitted
 `walChecksumBytes` term's typing, a census of its loop, seed and output shapes,
-and a mutation control. The pinned WAL decoder and its `sqlite3Get4byte` helper
-are the third: `Sealean/Sqlite/Wal/Decoder.lean` reads the same pin, and the
-kernel checks the emitted `walDecoderProg` term's typing, a census of the
-decoder body's field reads, stores and guard shapes with a near-miss control, a
-concrete run of the helper, and a salt-offset mutation control.
+and a mutation control; `walChecksum_correct` then proves that every admitted
+call of that term has one final heap reached by every maximal run without fault
+or divergence, with the two output words equal to the format's eight-byte-group
+fold and every cell outside the eight output bytes unchanged. The pinned WAL
+decoder and its `sqlite3Get4byte` helper are the third:
+`Sealean/Sqlite/Wal/Decoder.lean` reads the same pin, and the kernel checks the
+emitted `walDecoderProg` term's typing, a census of the decoder body's field
+reads, stores and guard shapes with a near-miss control, a concrete run of the
+helper, and a salt-offset mutation control; `walDecodeFrame_correct` proves its
+exit table — return 1 exactly for an accepted frame and 0 otherwise, the
+big-endian page number and database size written on acceptance and the outputs
+unchanged on rejection, the salt, nonzero page number and nonzero page size
+guards, the stored words compared against the running checksum candidate, and
+the rolling pair left at that candidate after a guard-passing mismatch
+(`guardsHold f = true`) but at the previous pair after an early guard failure.
+Every exit row is under `WalDecoderAdmitted`.
+
+The accepted-prefix results in `Sealean/Sqlite/Wal/Prefix.lean` (C1-C24) fold
+acceptance at a caller-supplied order through a caller-supplied finite frame
+list, stop at the first rejection, and agree with the format fold when the
+24-byte WAL header is present and every returned frame's contribution is a
+whole number of eight-byte groups; the decoder rows there take
+`WalDecoderAdmitted` and `RecoveryLayout P` per call, so no heap is threaded
+across calls and no recovery loop, filesystem I/O, index update, transaction
+application or commit handling is modelled. Acceptance means agreement with the
+format recurrence, not authenticity. The execution claims
+(`walChecksum_correct`, `walDecodeFrame_correct` and the C20/C21 decoder rows)
+are about the emitted terms under their stated admissions, while the scan's
+equations and fold laws are format-model properties; neither is a claim about
+the C source's meaning or compiled code. `docs/sqlite-wal.md` is the full record;
 `docs/c-semantics.md` section 9 states what those readers refuse and where their
 trust boundaries lie.
 
