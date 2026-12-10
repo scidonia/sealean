@@ -6556,4 +6556,306 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
   · rw [hnextTot]; exact Nat.le_add_right _ _
   · rw [hnextTot]; exact Nat.add_le_add_left (by decide : 4 ≤ 4) m.next
 
+/-! ## Witness heaps for the exit rows -/
+
+/-- The `Wal` context of a witness heap: 144 bytes carrying the page-size
+bytes, the selector byte, the zero previous pair and the frame's salt. -/
+def walWitnessWalAllocFor (f : Frame) (selector : UInt8) (psBytes : Bytes) : Alloc where
+  size := 144
+  data := fun j =>
+    if j = 85 then .byte selector
+    else if 56 ≤ j ∧ j < 60 then .byte (psBytes.getD (j - 56) 0)
+    else if 96 ≤ j ∧ j < 104 then .byte 0
+    else if 104 ≤ j ∧ j < 112 then .byte ((walSaltBytes f).getD (j - 104) 0)
+    else .undef
+  writable := fun _ => true
+
+/-- The frame buffer of a witness heap: the frame header followed directly by
+the page. -/
+def walWitnessFrameAllocFor (f : Frame) : Alloc where
+  size := f.hdr.length + f.page.length
+  data := fun j => .byte ((f.hdr ++ f.page).getD j 0)
+  writable := fun _ => true
+
+/-- A witness heap for `f`: the `Wal` context in block 1, the header and page
+in block 2, the `0xaa` output block in block 3, and the next identity at 4. -/
+def walWitnessMemFor (f : Frame) (selector : UInt8) (psBytes : Bytes) : Mem where
+  blocks := fun b =>
+    if b = 1 then some (walWitnessWalAllocFor f selector psBytes)
+    else if b = 2 then some (walWitnessFrameAllocFor f)
+    else if b = 3 then some walWitnessOutAlloc
+    else none
+  next := 4
+
+/-- The committed witness heap is the parameterized one at the accepted
+little-endian frame. -/
+theorem walWitnessMemFor_witness :
+    walWitnessMemFor witnessFrame 0 walWitnessPageSizeBytes = walWitnessMem := rfl
+
+/-- The live blocks of a witness heap are exactly 1, 2 and 3. -/
+theorem walWitnessMemFor_blocks_cases {f : Frame} {selector : UInt8}
+    {psBytes : Bytes} {b : Block} {blk : Alloc}
+    (h : (walWitnessMemFor f selector psBytes).blocks b = some blk) :
+    b = 1 ∨ b = 2 ∨ b = 3 := by
+  by_cases h1 : b = 1
+  · exact Or.inl h1
+  by_cases h2 : b = 2
+  · exact Or.inr (Or.inl h2)
+  by_cases h3 : b = 3
+  · exact Or.inr (Or.inr h3)
+  · simp [walWitnessMemFor, h1, h2, h3] at h
+
+/-- The `0xaa` output block's word at offset zero. -/
+theorem walWitnessOut_load0 (f : Frame) (selector : UInt8) (psBytes : Bytes) :
+    (walWitnessMemFor f selector psBytes).load .u32 3 0 =
+      .ok (.int (0xAAAAAAAA : Int)) := by
+  decide
+
+/-- The `0xaa` output block's word at offset four. -/
+theorem walWitnessOut_load4 (f : Frame) (selector : UInt8) (psBytes : Bytes) :
+    (walWitnessMemFor f selector psBytes).load .u32 3 4 =
+      .ok (.int (0xAAAAAAAA : Int)) := by
+  decide
+
+/-- Admission on a witness heap whose byte-level facts are supplied. -/
+theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
+    (psBytes : Bytes) (order : ByteOrder)
+    (hmagic : orderOfMagic (decodeWalHeader f.wal).magic = some order)
+    (hselector : selector = (if order = .little then 0 else 1))
+    (hpsWord : leWord [psBytes.getD 0 0, psBytes.getD 1 0,
+      psBytes.getD 2 0, psBytes.getD 3 0] = (decodeWalHeader f.wal).pageSize)
+    (hwalLen : 24 ≤ f.wal.length)
+    (hhdrLen : f.hdr.length = 24)
+    (hpageEq : f.page.length = (decodeWalHeader f.wal).pageSize ∨
+      (decodeWalHeader f.wal).pageSize = 0)
+    (hpageHelper : (decodeWalHeader f.wal).pageSize = 0 ∨
+      HelperLength (decodeWalHeader f.wal).pageSize) :
+    WalDecoderAdmitted walWitnessPointers order ⟨0, 0⟩ f
+      (walWitnessMemFor f selector psBytes) := by
+  have hnext : (walWitnessMemFor f selector psBytes).blocks 4 = none := by
+    simp [walWitnessMemFor]
+  have hlt : ∀ (b : Block) (blk : Alloc),
+      (walWitnessMemFor f selector psBytes).blocks b = some blk → b < 4 := by
+    intro b blk hb
+    rcases walWitnessMemFor_blocks_cases hb with h1 | h2 | h3
+    · subst h1; decide
+    · subst h2; decide
+    · subst h3; decide
+  have hsalt : ∀ j, j < 8 →
+      (walWitnessMemFor f selector psBytes).cell? 1 (0 + 104 + j) =
+        some (.byte ((walSaltBytes f).getD j 0)) := by
+    intro j hj
+    have hsize : j < 144 := by omega
+    have hne : 104 + j ≠ 85 := by omega
+    have hnot1 : ¬ (56 ≤ 104 + j ∧ 104 + j < 60) := by omega
+    have hnot2 : ¬ (96 ≤ 104 + j ∧ 104 + j < 104) := by omega
+    have hin : 104 ≤ 104 + j ∧ 104 + j < 112 := by omega
+    have hsub : 104 + j - 104 = j := by omega
+    simp [Mem.cell?, walWitnessMemFor, walWitnessWalAllocFor, hsize, hne,
+      hnot1, hnot2, hin, hsub]
+  have hsz : (walWitnessMemFor f selector psBytes).load .u32 1 (0 + 56) =
+      .ok (.int ((decodeWalHeader f.wal).pageSize : Int)) := by
+    have hblk : (walWitnessMemFor f selector psBytes).blocks 1 =
+        some (walWitnessWalAllocFor f selector psBytes) := by simp [walWitnessMemFor]
+    have hle := load_u32_eq_leWord (m := walWitnessMemFor f selector psBytes)
+      (b := 1) (blk := walWitnessWalAllocFor f selector psBytes) (o := 0 + 56)
+      (d := fun i => psBytes.getD i 0) hblk
+      (by decide) (by decide)
+      (by
+        intro i hi
+        have hne : (0 + 56) + i ≠ 85 := by omega
+        have hin : 56 ≤ (0 + 56) + i ∧ (0 + 56) + i < 60 := by omega
+        have hsub : (0 + 56) + i - 56 = i := by omega
+        simp [walWitnessWalAllocFor, hne, hin, hsub])
+    rw [hle, hpsWord]
+  have hbig : (walWitnessMemFor f selector psBytes).load .u8 1 (0 + 85) =
+      .ok (.int (if order = .little then 0 else 1)) := by
+    have hblk : (walWitnessMemFor f selector psBytes).blocks 1 =
+        some (walWitnessWalAllocFor f selector psBytes) := by simp [walWitnessMemFor]
+    have hload := load_u8_byte (m := walWitnessMemFor f selector psBytes) (b := 1)
+      (o := 0 + 85) (blk := walWitnessWalAllocFor f selector psBytes) (v := selector)
+      hblk (by decide) (by simp [walWitnessWalAllocFor])
+    rw [hload, hselector]
+    cases order <;> rfl
+  have hframeInb : (walWitnessMemFor f selector psBytes).inBounds 2 0 24 = true := by
+    have hle : 24 ≤ f.hdr.length + f.page.length := by rw [hhdrLen]; omega
+    simp [Mem.inBounds, walWitnessMemFor, walWitnessFrameAllocFor, hle]
+  have hframeCells : ∀ j, j < 24 →
+      (walWitnessMemFor f selector psBytes).cell? 2 (0 + j) =
+        some (.byte (f.hdr.getD j 0)) := by
+    intro j hj
+    have hjlen : j < f.hdr.length := by rw [hhdrLen]; exact hj
+    have hsize : j < f.hdr.length + f.page.length := by omega
+    have hcell : (walWitnessMemFor f selector psBytes).cell? 2 (0 + j) =
+        some (.byte ((f.hdr ++ f.page).getD (0 + j) 0)) := by
+      simp [Mem.cell?, walWitnessMemFor, walWitnessFrameAllocFor, hsize]
+    rw [hcell]
+    have hget := walGetD_append_left f.hdr f.page (0 : UInt8) j hjlen
+    simpa using congrArg (fun v => some (MemVal.byte v)) hget
+  have hdataInb : (walWitnessMemFor f selector psBytes).inBounds 2 24 f.page.length = true := by
+    have hle : 24 + f.page.length ≤ f.hdr.length + f.page.length := by rw [hhdrLen]
+    simp [Mem.inBounds, walWitnessMemFor, walWitnessFrameAllocFor, hle]
+  have hdataCells : ∀ j, j < f.page.length →
+      (walWitnessMemFor f selector psBytes).cell? 2 (24 + j) =
+        some (.byte (f.page.getD j 0)) := by
+    intro j hj
+    have hsize : 24 + j < f.hdr.length + f.page.length := by rw [hhdrLen]; omega
+    have hcell : (walWitnessMemFor f selector psBytes).cell? 2 (24 + j) =
+        some (.byte ((f.hdr ++ f.page).getD (24 + j) 0)) := by
+      simp [Mem.cell?, walWitnessMemFor, walWitnessFrameAllocFor, hsize]
+    rw [hcell]
+    have hget := walGetD_append_right f.hdr f.page (0 : UInt8) j hj
+    rw [← hhdrLen] at hget
+    simpa using congrArg (fun v => some (MemVal.byte v)) hget
+  refine ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hnext, hlt,
+    by decide, by decide, by decide, by decide, by decide, by decide,
+    rfl, hsz, hbig, hsalt, rfl, rfl, by decide, by decide,
+    by decide, hframeInb, rfl, hframeCells, hdataInb, rfl, hdataCells,
+    by decide, by decide, by decide, by decide, by decide, by decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide,
+    by unfold DisjointRanges; decide⟩
+
+/-! ## The exit-row witnesses' concrete facts -/
+
+theorem witnessFrame_pageNo : (decodeFrameHeader witnessFrame.hdr).pageNo = 1 := by decide
+
+theorem witnessFrame_dbSize : (decodeFrameHeader witnessFrame.hdr).dbSize = 0 := by decide
+
+theorem witnessFrame_stored :
+    (decodeFrameHeader witnessFrame.hdr).checksum = witnessChecksum := by decide
+
+theorem witnessFrame_candidate :
+    candidate .little ⟨0, 0⟩ witnessFrame = witnessChecksum := by decide
+
+theorem witnessFrame_guards : guardsHold witnessFrame = true := by decide
+
+theorem witnessFrameBig_pageNo : (decodeFrameHeader witnessFrameBig.hdr).pageNo = 1 := by
+  decide
+
+theorem witnessFrameBig_dbSize : (decodeFrameHeader witnessFrameBig.hdr).dbSize = 0 := by
+  decide
+
+theorem witnessFrameBig_stored :
+    (decodeFrameHeader witnessFrameBig.hdr).checksum = witnessChecksumBig := by decide
+
+theorem witnessFrameBig_candidate :
+    candidate .big ⟨0, 0⟩ witnessFrameBig = witnessChecksumBig := by decide
+
+theorem witnessFrameBig_guards : guardsHold witnessFrameBig = true := by decide
+
+theorem witnessBadSalt_salt_ne :
+    walSaltBytes witnessFrameBadSalt ≠ frameSaltBytes witnessFrameBadSalt := by decide
+
+theorem witnessPageZero_salt :
+    walSaltBytes witnessFramePageZero = frameSaltBytes witnessFramePageZero := by decide
+
+theorem witnessPageZero_pageNo :
+    (decodeFrameHeader witnessFramePageZero.hdr).pageNo = 0 := by decide
+
+theorem witnessNoPageSize_salt :
+    walSaltBytes witnessFrameNoPageSize = frameSaltBytes witnessFrameNoPageSize := by decide
+
+theorem witnessNoPageSize_pageNo :
+    (decodeFrameHeader witnessFrameNoPageSize.hdr).pageNo ≠ 0 := by decide
+
+theorem witnessNoPageSize_size :
+    (decodeWalHeader witnessFrameNoPageSize.wal).pageSize = 0 := by decide
+
+theorem witnessBadA_guards : guardsHold witnessFrameBadA = true := by decide
+
+theorem witnessBadA_bytes :
+    witnessFrameBadA.hdr.take 8 ++ witnessFrameBadA.page =
+      witnessFrame.hdr.take 8 ++ witnessFrame.page := by decide
+
+theorem witnessBadA_candidate :
+    candidate .little ⟨0, 0⟩ witnessFrameBadA = witnessChecksum := by
+  unfold candidate
+  rw [witnessBadA_bytes, witnessFrame_candidate]
+
+theorem witnessBadA_ne :
+    (candidate .little ⟨0, 0⟩ witnessFrameBadA).a ≠
+      (decodeFrameHeader witnessFrameBadA.hdr).checksum.a := by
+  rw [witnessBadA_candidate]
+  decide
+
+theorem witnessBadB_guards : guardsHold witnessFrameBadB = true := by decide
+
+theorem witnessBadB_bytes :
+    witnessFrameBadB.hdr.take 8 ++ witnessFrameBadB.page =
+      witnessFrame.hdr.take 8 ++ witnessFrame.page := by decide
+
+theorem witnessBadB_candidate :
+    candidate .little ⟨0, 0⟩ witnessFrameBadB = witnessChecksum := by
+  unfold candidate
+  rw [witnessBadB_bytes, witnessFrame_candidate]
+
+theorem witnessBadB_a :
+    (candidate .little ⟨0, 0⟩ witnessFrameBadB).a =
+      (decodeFrameHeader witnessFrameBadB.hdr).checksum.a := by
+  rw [witnessBadB_candidate]
+  decide
+
+theorem witnessBadB_ne :
+    (candidate .little ⟨0, 0⟩ witnessFrameBadB).b ≠
+      (decodeFrameHeader witnessFrameBadB.hdr).checksum.b := by
+  rw [witnessBadB_candidate]
+  decide
+
+/-- The late-rejection witness pair differs from the initial pair. -/
+theorem witnessChecksum_ne_zero : witnessChecksum ≠ (⟨0, 0⟩ : Checksum) := by decide
+
+/-- The big-endian late-rejection witness pair differs from the initial pair. -/
+theorem witnessChecksumBig_ne_zero : witnessChecksumBig ≠ (⟨0, 0⟩ : Checksum) := by decide
+
+/-! ## The seven witness admissions -/
+
+theorem walDecoderAdmitted_witnessFrame :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFrame
+      (walWitnessMemFor witnessFrame 0 walWitnessPageSizeBytes) :=
+  walDecoderAdmitted_witnessFor witnessFrame 0 walWitnessPageSizeBytes .little
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem walDecoderAdmitted_witnessFrameBig :
+    WalDecoderAdmitted walWitnessPointers .big ⟨0, 0⟩ witnessFrameBig
+      (walWitnessMemFor witnessFrameBig 1 walWitnessPageSizeBytes) :=
+  walDecoderAdmitted_witnessFor witnessFrameBig 1 walWitnessPageSizeBytes .big
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem walDecoderAdmitted_witnessBadSalt :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadSalt
+      (walWitnessMemFor witnessFrameBadSalt 0 walWitnessPageSizeBytes) :=
+  walDecoderAdmitted_witnessFor witnessFrameBadSalt 0 walWitnessPageSizeBytes .little
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem walDecoderAdmitted_witnessPageZero :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFramePageZero
+      (walWitnessMemFor witnessFramePageZero 0 walWitnessPageSizeBytes) :=
+  walDecoderAdmitted_witnessFor witnessFramePageZero 0 walWitnessPageSizeBytes .little
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem walDecoderAdmitted_witnessNoPageSize :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFrameNoPageSize
+      (walWitnessMemFor witnessFrameNoPageSize 0 [0, 0, 0, 0]) :=
+  walDecoderAdmitted_witnessFor witnessFrameNoPageSize 0 [0, 0, 0, 0] .little
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem walDecoderAdmitted_witnessBadA :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadA
+      (walWitnessMemFor witnessFrameBadA 0 walWitnessPageSizeBytes) :=
+  walDecoderAdmitted_witnessFor witnessFrameBadA 0 walWitnessPageSizeBytes .little
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem walDecoderAdmitted_witnessBadB :
+    WalDecoderAdmitted walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadB
+      (walWitnessMemFor witnessFrameBadB 0 walWitnessPageSizeBytes) :=
+  walDecoderAdmitted_witnessFor witnessFrameBadB 0 walWitnessPageSizeBytes .little
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
 end Sealean.Sqlite.Wal
