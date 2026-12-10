@@ -5871,7 +5871,8 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       (walPnStoreMem m₂ P blkPn (walDbSize f)).cell? P.dataBlock (P.dataOff + j) =
         m.cell? P.dataBlock (P.dataOff + j) :=
     fun j hj => (hdataPn j hj).trans ((hdataGet j hj).trans (hdataPi j hj))
-  refine ⟨walPnStoreMem m₂ P blkPn (walDbSize f), _, ?_, hnext3,
+  refine ⟨walPnStoreMem m₂ P blkPn (walDbSize f),
+    (2 + (2 + (n4 + (1 + 1)))), ?_, hnext3,
     ⟨fblk, hfblk3, hfsz⟩, ?_, hcells, hfresh4,
     (hpi_m3.trans hpi_m2).trans hpi_m1, hpn_m3,
     (hwal96_m3.trans hwal96_m2).trans hwal96_pi,
