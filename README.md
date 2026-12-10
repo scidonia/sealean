@@ -19,8 +19,13 @@ The pinned SQLite WAL checksum body is the second translation unit bound to a
 kernel-checked Lean term: `Sealean/Sqlite/Wal/Program.lean` reads
 `c/sqlite/wal_pin.c` at elaboration time, and the kernel checks the emitted
 `walChecksumBytes` term's typing, a census of its loop, seed and output shapes,
-and a mutation control. `docs/c-semantics.md` section 9 states what that reader
-refuses and where its trust boundary lies.
+and a mutation control. The pinned WAL decoder and its `sqlite3Get4byte` helper
+are the third: `Sealean/Sqlite/Wal/Decoder.lean` reads the same pin, and the
+kernel checks the emitted `walDecoderProg` term's typing, a census of the
+decoder body's field reads, stores and guard shapes with a near-miss control, a
+concrete run of the helper, and a salt-offset mutation control.
+`docs/c-semantics.md` section 9 states what those readers refuse and where their
+trust boundaries lie.
 
 The semantic core is taken from the C target of verified compilation — CompCert's
 Clight and memory model, which is what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)

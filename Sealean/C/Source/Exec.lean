@@ -93,11 +93,85 @@ def castVal (src dst : STy) (v : Val) : Except Fault Val :=
   | .undef => .ok .undef
   | _ => Val.cast src.target dst.target v
 
+/-! ## Byte-level library operations -/
+
+/-- The pinned `BYTESWAP32` result on the canonical 32-bit word: the bytes of
+`x` in reverse order, with the masks and shifts of the macro. -/
+def bswap32Word (x : Int) : Int :=
+  let w := Val.normalize 32 x
+  (w % 256) * 2 ^ 24 + ((w / 256) % 256) * 2 ^ 16 +
+    ((w / 65536) % 256) * 2 ^ 8 + ((w / 16777216) % 256)
+
+/-- Read `n` bytes as `u8` values, left to right. A dead block, an
+out-of-bounds range or an uninitialized byte faults as the byte load does. -/
+def loadBytes (m : Mem) (b : Block) (o : Offset) : Nat → Except Fault (List Val)
+  | 0 => .ok []
+  | n + 1 =>
+      match m.load .u8 b o with
+      | .error f => .error f
+      | .ok v =>
+          match loadBytes m b (o + 1) n with
+          | .error f => .error f
+          | .ok vs => .ok (v :: vs)
+
+/-- Copy `n` bytes from `src` to `dst`, one `u8` load and store at a time. A
+fault returns only the fault: the heap the copy reached so far is not carried
+out of the function, so a failed copy leaves the caller's heap unchanged and no
+partial copy is observable. -/
+def copyBytes (m : Mem) (src dst : Block × Offset) : Nat → Except Fault Mem
+  | 0 => .ok m
+  | n + 1 =>
+      match m.load .u8 src.1 src.2 with
+      | .error f => .error f
+      | .ok v =>
+          match m.store .u8 dst.1 dst.2 v with
+          | .error f => .error f
+          | .ok m' =>
+              copyBytes m' (src.1, src.2 + 1) (dst.1, dst.2 + 1) n
+
+/-- Whether the two byte ranges are equal, reading all `n` bytes of each. A
+fault on either side is the comparison's fault. -/
+def bytesEqual (m : Mem) (a b : Block × Offset) (n : Nat) : Except Fault Bool :=
+  match loadBytes m a.1 a.2 n with
+  | .error f => .error f
+  | .ok xs =>
+      match loadBytes m b.1 b.2 n with
+      | .error f => .error f
+      | .ok ys => .ok (xs = ys)
+
+/-- A library call's abstract transition. `memcpy` copies its third argument's
+byte count from the second argument to the first and returns `void`; a name or
+argument shape outside the table faults. The negative-count branch is
+defensive: a size argument is converted to `u64` before the call, so a
+well-typed call never reaches it, and a malformed term faults rather than
+copying a negative count. -/
+def externExec (name : String) (m : Mem) (vs : List Val) : Except Fault (Mem × Val) :=
+  match name, vs with
+  | "memcpy", [.ptr db doff, .ptr sb soff, .int n] =>
+      if n < 0 then .error .undefinedValue
+      else
+        match copyBytes m (sb, soff) (db, doff) n.toNat with
+        | .error f => .error f
+        | .ok m' => .ok (m', .undef)
+  | _, _ => .error .undefinedValue
+
+/-- Bind a library call's result to its destination, converting to the
+destination's declared type. A call without a destination leaves the
+environment unchanged. -/
+def externBind (env : Env) (dest : Option (VarName × STy)) (ret : STy) (v : Val) :
+    Except Fault Env :=
+  match dest with
+  | none => .ok env
+  | some (x, t) =>
+      match castVal ret t v with
+      | .error f => .error f
+      | .ok v' => .ok (Env.update env x v')
+
 /-- Relational comparison of two pointer values in the same block, by offset.
-Two live pointers are comparable only when they point into one array object;
-this model has no arrays at the source layer, so a different block faults
-`undefinedValue`. A non-pointer operand also faults. Equality and inequality
-keep `Val.compare`'s pointer comparison. -/
+The source layer's `ptrCmp` orders two live pointers in one block by offset and
+faults `undefinedValue` across blocks; the block is the model's comparison
+unit, an approximation of C's same-array-object rule. A non-pointer operand
+also faults. Equality and inequality keep `Val.compare`'s pointer comparison. -/
 def pointerOrder (op : SCmpOp) (a b : Val) : Except Fault Val :=
   match op, a, b with
   | .lt, .ptr ba oa, .ptr bb ob =>
@@ -253,7 +327,88 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
                       | .error f => .error f
                   | _, _ => .error .undefinedValue
               | _ => .error .undefinedValue
+  | .fieldLoad base _ off t =>
+      match evalExpr env m base with
+      | .error f => .error f
+      | .ok v =>
+          match v with
+          | .ptr b o =>
+              match Chunk.ofTy? t.target with
+              | none => .error .badChunk
+              | some c => m.load c b (o + off)
+          | _ => .error .undefinedValue
+  | .addrOfField base _ off _ =>
+      match evalExpr env m base with
+      | .error f => .error f
+      | .ok v =>
+          match v with
+          | .ptr b o => .ok (.ptr b (o + off))
+          | _ => .error .undefinedValue
+  | .decay base _ off _ =>
+      match evalExpr env m base with
+      | .error f => .error f
+      | .ok v =>
+          match v with
+          | .ptr b o => .ok (.ptr b (o + off))
+          | _ => .error .undefinedValue
+  | .memcmp a b n =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok va =>
+          match evalExpr env m b with
+          | .error f => .error f
+          | .ok vb =>
+              match va, vb with
+              | .ptr ba oa, .ptr bb ob =>
+                  match bytesEqual m (ba, oa) (bb, ob) n with
+                  | .error f => .error f
+                  | .ok true => .ok (.int 0)
+                  | .ok false => .ok (.int 1)
+              | _, _ => .error .undefinedValue
+  | .bswap32 a =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok v =>
+          match v with
+          | .int x => .ok (.int (bswap32Word x))
+          | _ => .error .undefinedValue
   | .undef _ => .ok .undef
+
+/-- Evaluate a library call's argument list against its parameter kinds, left
+to right. An object-pointer parameter passes a pointer value through, and
+`Val.undef` as well: an uninitialised pointer argument is passed as `undef` and
+faults only when a use of it needs a concrete value. A size parameter converts
+the integral argument to `u64`, and a non-integral value there faults. A first
+fault stops the list. -/
+def evalLibArgs (env : Env) (m : Mem) : List SExpr → List LibParam → Except Fault (List Val)
+  | [], [] => .ok []
+  | a :: as, p :: ps =>
+      match evalExpr env m a with
+      | .error f => .error f
+      | .ok v =>
+          match p with
+          | .objPtr =>
+              match v with
+              | .ptr _ _ => evalLibArgs env m as ps >>= fun vs => .ok (v :: vs)
+              | .undef => evalLibArgs env m as ps >>= fun vs => .ok (v :: vs)
+              | _ => .error .undefinedValue
+          | .size =>
+              match castVal a.ty .u64 v with
+              | .error f => .error f
+              | .ok v' => evalLibArgs env m as ps >>= fun vs => .ok (v' :: vs)
+  | _, _ => .ok []
+
+/-- A library call's heap outcome: the argument list evaluated against the
+library's parameter kinds, then the library's transition. The result type the
+signature names is bound by the caller. -/
+def externCallExec (env : Env) (m : Mem) (name : String) (args : List SExpr) :
+    Except Fault (Mem × Val) :=
+  match libSig name with
+  | none => .error .unboundVariable
+  | some (ps, _) =>
+      match evalLibArgs env m args ps with
+      | .error f => .error f
+      | .ok vs => externExec name m vs
 
 /-- Evaluate an lvalue to the address it names. A local is a register and has
 no address, so it faults `addressOfLocal`; an index is scaled pointer
@@ -338,6 +493,13 @@ inductive SCont where
   /-- A call boundary. -/
   | frame (env : Env) (dest : Option (VarName × STy)) (retTy : STy) (k : SCont)
 
+/-- Every statement a continuation can execute declares no cell. -/
+def SCont.cellFree : SCont → Bool
+  | .stop => true
+  | .seq b k => b.cellFree && k.cellFree
+  | .loop _ body k => body.cellFree && k.cellFree
+  | .frame _ _ _ k => k.cellFree
+
 /-- A machine state: the visible locals, the heap, the program a call
 resolves its callee in, the return type of the function whose body is running,
 the statement being executed, and the continuation. -/
@@ -348,6 +510,10 @@ structure SState where
   retTy : STy
   stmt : SStmt
   k : SCont
+
+/-- The current statement and every statement the continuation can execute
+declare no cell. -/
+def SState.cellFree (s : SState) : Bool := s.stmt.cellFree && s.k.cellFree
 
 /-- The result of one step or a finished execution. -/
 inductive SOutcome where
@@ -389,6 +555,13 @@ inductive SStep : SState → SOutcome → Prop where
       {x : VarName} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
       (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .error f) :
       SStep ⟨env, m, p, retTy, .decl x t e, k⟩ (.fault f)
+  /-- An addressable local allocates a cell of its declared type and binds the
+  name to the cell's address, at the pointer type. -/
+  | declCell {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {m' : Mem} {b : Block} {k : SCont} {o : SOutcome}
+      (ha : m.alloc (STy.sizeOf t) = (m', b))
+      (h : SResume (Env.update env x (.ptr b 0)) m' p retTy k o) :
+      SStep ⟨env, m, p, retTy, .declCell x t, k⟩ o
   /-- A local assignment converts the right-hand side to the local's type and
   updates the environment. -/
   | assignLocal {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
@@ -486,6 +659,39 @@ inductive SStep : SState → SOutcome → Prop where
       {fname : String} {args : List SExpr} {dest : Option (VarName × STy)}
       {k : SCont} (hfn : p.lookup fname = none) :
       SStep ⟨env, m, p, retTy, .call fname args dest, k⟩
+        (.fault .unboundVariable)
+  /-- A library call succeeds: its arguments evaluate and its transition
+  produces the new heap, and the destination, when named, binds the result
+  converted to its declared type before the continuation resumes. -/
+  | externOk {env : Env} {m : Mem} {p : Program} {retTy : STy} {name : String}
+      {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {m' : Mem} {r : Val} {env' : Env}
+      {k : SCont} {o : SOutcome}
+      (hsig : libSig name = some (ps, ret))
+      (hx : externCallExec env m name args = .ok (m', r))
+      (hb : externBind env dest ret r = .ok env')
+      (h : SResume env' m' p retTy k o) :
+      SStep ⟨env, m, p, retTy, .externCall name args dest, k⟩ o
+  /-- A library call's argument evaluation or transition faulted. -/
+  | externCallFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {k : SCont} {f : Fault}
+      (hsig : libSig name = some (ps, ret))
+      (hx : externCallExec env m name args = .error f) :
+      SStep ⟨env, m, p, retTy, .externCall name args dest, k⟩ (.fault f)
+  /-- A library call's result has no conversion to the destination's type. -/
+  | externDestCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {m' : Mem} {r : Val} {k : SCont} {f : Fault}
+      (hsig : libSig name = some (ps, ret))
+      (hx : externCallExec env m name args = .ok (m', r))
+      (hb : externBind env dest ret r = .error f) :
+      SStep ⟨env, m, p, retTy, .externCall name args dest, k⟩ (.fault f)
+  /-- A library call to a name outside the signature table faults. -/
+  | externUnresolved {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {dest : Option (VarName × STy)}
+      {k : SCont} (hsig : libSig name = none) :
+      SStep ⟨env, m, p, retTy, .externCall name args dest, k⟩
         (.fault .unboundVariable)
 
 /-- What happens when a statement finishes. -/

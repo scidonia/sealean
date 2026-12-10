@@ -769,6 +769,15 @@ private def SExpr.eqb : SExpr → SExpr → Bool
   | .cast a t, .cast a' t' => SExpr.eqb a a' && (t == t')
   | .addrOfIndex a i t, .addrOfIndex a' i' t' =>
       SExpr.eqb a a' && SExpr.eqb i i' && (t == t')
+  | .fieldLoad base fname off t, .fieldLoad base' fname' off' t' =>
+      SExpr.eqb base base' && (fname == fname') && (off == off') && (t == t')
+  | .addrOfField base fname off t, .addrOfField base' fname' off' t' =>
+      SExpr.eqb base base' && (fname == fname') && (off == off') && (t == t')
+  | .decay base fname off t, .decay base' fname' off' t' =>
+      SExpr.eqb base base' && (fname == fname') && (off == off') && (t == t')
+  | .memcmp a b n, .memcmp a' b' n' =>
+      SExpr.eqb a a' && SExpr.eqb b b' && (n == n')
+  | .bswap32 a, .bswap32 a' => SExpr.eqb a a'
   | .undef t, .undef t' => (t == t')
   | _, _ => false
 
@@ -783,6 +792,7 @@ private def SStmt.eqb : SStmt → SStmt → Bool
   | .skip, .skip => true
   | .seq a b, .seq a' b' => SStmt.eqb a a' && SStmt.eqb b b'
   | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && SExpr.eqb e e'
+  | .declCell x t, .declCell x' t' => (x == x') && (t == t')
   | .assign lv e, .assign lv' e' => SLValue.eqb lv lv' && SExpr.eqb e e'
   | .ite c t e, .ite c' t' e' =>
       SExpr.eqb c c' && SStmt.eqb t t' && SStmt.eqb e e'
@@ -794,6 +804,14 @@ private def SStmt.eqb : SStmt → SStmt → Bool
        | _, _ => false)
   | .call f args dest, .call f' args' dest' =>
       (f == f') &&
+        (args.length == args'.length) &&
+        (args.zipWith (fun a b => SExpr.eqb a b) args').all (fun b => b) &&
+        (match dest, dest' with
+         | none, none => true
+         | some (x, t), some (x', t') => (x == x') && (t == t')
+         | _, _ => false)
+  | .externCall name args dest, .externCall name' args' dest' =>
+      (name == name') &&
         (args.length == args'.length) &&
         (args.zipWith (fun a b => SExpr.eqb a b) args').all (fun b => b) &&
         (match dest, dest' with
@@ -830,6 +848,9 @@ private def emitSTy : STy → Lean.Expr
   | .int => mkConst ``STy.int
   | .long => mkConst ``STy.long
   | .ptr t => mkApp (mkConst ``STy.ptr) (emitSTy t)
+  | .array t n => mkApp2 (mkConst ``STy.array) (emitSTy t) (mkNatLit n)
+  | .struct name size align =>
+      mkApp3 (mkConst ``STy.struct) (mkStrLit name) (mkNatLit size) (mkNatLit align)
 
 private def emitUnOp : SUnOp → Lean.Expr
   | .not => mkConst ``SUnOp.not
@@ -893,6 +914,18 @@ private def emitExpr : SExpr → Lean.Expr
   | .cast a t => mkApp2 (mkConst ``SExpr.cast) (emitExpr a) (emitSTy t)
   | .addrOfIndex a i t =>
       mkApp3 (mkConst ``SExpr.addrOfIndex) (emitExpr a) (emitExpr i) (emitSTy t)
+  | .fieldLoad base fname off t =>
+      mkApp4 (mkConst ``SExpr.fieldLoad) (emitExpr base) (mkStrLit fname)
+        (mkNatLit off) (emitSTy t)
+  | .addrOfField base fname off t =>
+      mkApp4 (mkConst ``SExpr.addrOfField) (emitExpr base) (mkStrLit fname)
+        (mkNatLit off) (emitSTy t)
+  | .decay base fname off t =>
+      mkApp4 (mkConst ``SExpr.decay) (emitExpr base) (mkStrLit fname)
+        (mkNatLit off) (emitSTy t)
+  | .memcmp a b n =>
+      mkApp3 (mkConst ``SExpr.memcmp) (emitExpr a) (emitExpr b) (mkNatLit n)
+  | .bswap32 a => mkApp (mkConst ``SExpr.bswap32) (emitExpr a)
   | .undef t => mkApp (mkConst ``SExpr.undef) (emitSTy t)
 
 private def emitLValue : SLValue → Lean.Expr
@@ -911,12 +944,16 @@ private def emitStmt : SStmt → Lean.Expr
   | .seq a b => mkApp2 (mkConst ``SStmt.seq) (emitStmt a) (emitStmt b)
   | .decl x t e => mkApp3 (mkConst ``SStmt.decl) (mkStrLit x) (emitSTy t)
       (emitExpr e)
+  | .declCell x t => mkApp2 (mkConst ``SStmt.declCell) (mkStrLit x) (emitSTy t)
   | .assign lv rhs => mkApp2 (mkConst ``SStmt.assign) (emitLValue lv) (emitExpr rhs)
   | .ite c t e => mkApp3 (mkConst ``SStmt.ite) (emitExpr c) (emitStmt t) (emitStmt e)
   | .loop c body => mkApp2 (mkConst ``SStmt.loop) (emitExpr c) (emitStmt body)
   | .ret e => mkApp (mkConst ``SStmt.ret) (emitOptExpr e)
   | .call f args dest =>
       mkApp3 (mkConst ``SStmt.call) (mkStrLit f)
+        (emitList (mkConst ``SExpr) (args.map emitExpr)) (emitDest dest)
+  | .externCall name args dest =>
+      mkApp3 (mkConst ``SStmt.externCall) (mkStrLit name)
         (emitList (mkConst ``SExpr) (args.map emitExpr)) (emitDest dest)
 
 private def emitParams (ps : List (String × STy)) : Lean.Expr :=
@@ -1055,6 +1092,11 @@ def exprHasNum (n : Nat) : SExpr → Bool
   | .shift _ a b _ => exprHasNum n a || exprHasNum n b
   | .cast a _ => exprHasNum n a
   | .addrOfIndex a i _ => exprHasNum n a || exprHasNum n i
+  | .fieldLoad base _ _ _ => exprHasNum n base
+  | .addrOfField base _ _ _ => exprHasNum n base
+  | .decay base _ _ _ => exprHasNum n base
+  | .memcmp a b k => exprHasNum n a || exprHasNum n b || (k == n)
+  | .bswap32 a => exprHasNum n a
   | .undef _ => false
 
 /-- `s` contains an assignment into `arr` whose right-hand side mentions the
@@ -1121,6 +1163,11 @@ def exprHasCmpNum (n : Nat) : SExpr → Bool
   | .shift _ a b _ => exprHasCmpNum n a || exprHasCmpNum n b
   | .cast a _ => exprHasCmpNum n a
   | .addrOfIndex a i _ => exprHasCmpNum n a || exprHasCmpNum n i
+  | .fieldLoad base _ _ _ => exprHasCmpNum n base
+  | .addrOfField base _ _ _ => exprHasCmpNum n base
+  | .decay base _ _ _ => exprHasCmpNum n base
+  | .memcmp a b _ => exprHasCmpNum n a || exprHasCmpNum n b
+  | .bswap32 a => exprHasCmpNum n a
   | .undef _ => false
 
 /-- `s` contains a conditional whose test mentions `n`. -/
@@ -1263,6 +1310,91 @@ failure fails the build: a comment-only edit of the translation unit must leave
 the emitted program equal to `shippedProgram`, and replacing the entry's
 conditional header store must change the emitted program or make the reader
 refuse it. `programEqb` is the structural comparison they use. -/
+
+/-! ## The layout registry and the new source forms -/
+
+/-- The pinned `struct Wal` entry of the registry. -/
+example : structInfo "Wal" = some (144, 8, walFields) := by decide
+
+/-- The pinned `struct WalIndexHdr` entry of the registry. -/
+example : structInfo "WalIndexHdr" = some (48, 4, walIndexHdrFields) := by decide
+
+/-- Both pinned layouts are internally consistent. -/
+example : layoutOK 144 8 walFields = true ∧ layoutOK 48 4 walIndexHdrFields = true := by
+  decide
+
+/-- The accessed fields of the pin are the registry's. -/
+example :
+    fieldOf? walFields "hdr" = some (72, .struct "WalIndexHdr" 48 4) ∧
+      fieldOf? walFields "szPage" = some (56, .u32) ∧
+      fieldOf? walIndexHdrFields "aFrameCksum" = some (24, .array .u32 2) ∧
+      fieldOf? walIndexHdrFields "aSalt" = some (32, .array .u32 2) := by
+  decide
+
+/-- A field load of `pWal->szPage` checks against the registry. -/
+example :
+    checkExpr [("pWal", .ptr (.struct "Wal" 144 8))]
+      (.fieldLoad (.var "pWal" (.ptr (.struct "Wal" 144 8))) "szPage" 56 .u32) = true := by
+  decide
+
+/-- The same load at an offset the registry does not record is rejected. -/
+example :
+    checkExpr [("pWal", .ptr (.struct "Wal" 144 8))]
+      (.fieldLoad (.var "pWal" (.ptr (.struct "Wal" 144 8))) "szPage" 60 .u32) = false := by
+  decide
+
+/-- The array-field decay of `pWal->hdr.aFrameCksum` is a pointer to `u32`. -/
+example :
+    checkExpr [("pWal", .ptr (.struct "Wal" 144 8))]
+      (.decay
+        (.addrOfField (.var "pWal" (.ptr (.struct "Wal" 144 8))) "hdr" 72
+          (.ptr (.struct "WalIndexHdr" 48 4)))
+        "aFrameCksum" 24 (.ptr .int)) = false := by
+  decide
+
+/-- The same decay at the element type the registry records checks. -/
+example :
+    checkExpr [("pWal", .ptr (.struct "Wal" 144 8))]
+      (.decay
+        (.addrOfField (.var "pWal" (.ptr (.struct "Wal" 144 8))) "hdr" 72
+          (.ptr (.struct "WalIndexHdr" 48 4)))
+        "aFrameCksum" 24 (.ptr .u32)) = true := by
+  decide
+
+/-- The salt comparison compares the decayed salt field with a frame offset. -/
+example :
+    checkExpr
+      [("pWal", .ptr (.struct "Wal" 144 8)), ("aFrame", .ptr .u8)]
+      (.memcmp
+        (.decay
+          (.addrOfField (.var "pWal" (.ptr (.struct "Wal" 144 8))) "hdr" 72
+            (.ptr (.struct "WalIndexHdr" 48 4)))
+          "aSalt" 32 (.ptr .u32))
+        (.addrOfIndex (.var "aFrame" (.ptr .u8)) (.num 8 .int) (.ptr .u8)) 8) = true := by
+  decide
+
+/-- The byte-reversal builtin is a `u32` on a `u32`. -/
+example : checkExpr [("x", .u32)] (.bswap32 (.var "x" .u32)) = true := by decide
+
+/-- An addressable local declares a cell and binds the name to its address. -/
+example :
+    checkStmt { funcs := [] } .void [] (SStmt.declCell "x" .u32) =
+      some [("x", .ptr .u32)] := by
+  decide
+
+/-- `memcpy` is typed through the library signature table. -/
+example :
+    checkStmt { funcs := [] } .void [("p", .ptr .u8), ("x", .ptr .u32)]
+      (SStmt.externCall "memcpy"
+        [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none) =
+      some [("p", .ptr .u8), ("x", .ptr .u32)] := by
+  decide
+
+/-- A name outside the library table is untyped. -/
+example :
+    checkStmt { funcs := [] } .void [("p", .ptr .u8)]
+      (SStmt.externCall "memmove" [.var "p" (.ptr .u8)] none) = none := by
+  decide
 
 /-! ## Axiom census -/
 

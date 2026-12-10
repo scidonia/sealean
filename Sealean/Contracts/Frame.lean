@@ -416,23 +416,344 @@ theorem storeLValue_inBounds {env : Env} {m : Mem} {lv : SLValue} {src : STy}
               rw [hk] at h
               exact Mem.store_inBounds_of_ok h b o len
 
-/-- One continuing source step preserves write permission. -/
-theorem SStep_writable {s s' : SState} (h : SStep s (.step s')) :
+/-- Byte copying never changes a byte's write permission. -/
+theorem copyBytes_writable {n : Nat} {m m' : Mem} {src dst : Block × Offset}
+    (h : copyBytes m src dst n = .ok m') :
+    ∀ (b : Block) (o len : Nat),
+      m'.writable b o len = m.writable b o len := by
+  induction n generalizing m src dst with
+  | zero =>
+      intro b o len
+      simp only [copyBytes, Except.ok.injEq] at h
+      subst h
+      rfl
+  | succ k ih =>
+      intro b o len
+      simp only [copyBytes] at h
+      split at h
+      · cases h
+      · rename_i v hv
+        split at h
+        · cases h
+        · rename_i m'' hs
+          exact (ih h b o len).trans (Mem.store_writable_of_ok hs b o len)
+
+/-- Byte copying never changes a range's in-bounds predicate. -/
+theorem copyBytes_inBounds {n : Nat} {m m' : Mem} {src dst : Block × Offset}
+    (h : copyBytes m src dst n = .ok m') :
+    ∀ (b : Block) (o len : Nat),
+      m'.inBounds b o len = m.inBounds b o len := by
+  induction n generalizing m src dst with
+  | zero =>
+      intro b o len
+      simp only [copyBytes, Except.ok.injEq] at h
+      subst h
+      rfl
+  | succ k ih =>
+      intro b o len
+      simp only [copyBytes] at h
+      split at h
+      · cases h
+      · rename_i v hv
+        split at h
+        · cases h
+        · rename_i m'' hs
+          exact (ih h b o len).trans (Mem.store_inBounds_of_ok hs b o len)
+
+/-- A library transition never changes a byte's write permission. -/
+theorem externExec_writable {name : String} {m m' : Mem} {v : Val} {vs : List Val}
+    (h : externExec name m vs = .ok (m', v)) :
+    ∀ (b : Block) (o len : Nat),
+      m'.writable b o len = m.writable b o len := by
+  intro b o len
+  unfold externExec at h
+  split at h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i m'' hcpy
+        cases h
+        exact copyBytes_writable hcpy b o len
+  · cases h
+
+/-- A library transition never changes a range's in-bounds predicate. -/
+theorem externExec_inBounds {name : String} {m m' : Mem} {v : Val} {vs : List Val}
+    (h : externExec name m vs = .ok (m', v)) :
+    ∀ (b : Block) (o len : Nat),
+      m'.inBounds b o len = m.inBounds b o len := by
+  intro b o len
+  unfold externExec at h
+  split at h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i m'' hcpy
+        cases h
+        exact copyBytes_inBounds hcpy b o len
+  · cases h
+
+/-- A library call's heap outcome never changes a byte's write permission. -/
+theorem externCallExec_writable {env : Env} {m : Mem} {name : String}
+    {args : List SExpr} {m' : Mem} {r : Val}
+    (h : externCallExec env m name args = .ok (m', r)) :
+    ∀ (b : Block) (o len : Nat),
+      m'.writable b o len = m.writable b o len := by
+  intro b o len
+  unfold externCallExec at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i vs hargs
+      exact externExec_writable h b o len
+
+/-- A library call's heap outcome never changes a range's in-bounds predicate. -/
+theorem externCallExec_inBounds {env : Env} {m : Mem} {name : String}
+    {args : List SExpr} {m' : Mem} {r : Val}
+    (h : externCallExec env m name args = .ok (m', r)) :
+    ∀ (b : Block) (o len : Nat),
+      m'.inBounds b o len = m.inBounds b o len := by
+  intro b o len
+  unfold externCallExec at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i vs hargs
+      exact externExec_inBounds h b o len
+
+/-! ## Statement and continuation provenance -/
+
+/-- A continuing resumption's only heap effect is the statements it runs, so a
+cell-free continuation reaches a cell-free continuing state. -/
+private theorem sResume_cellFree {env : Env} {m : Mem} {p : Program} {rt : STy} :
+    ∀ (k : SCont), k.cellFree = true → ∀ {o : SOutcome}, SResume env m p rt k o →
+      ∀ {s' : SState}, o = .step s' → s'.cellFree = true := by
+  intro k
+  induction k with
+  | stop =>
+      intro hk o h s' he
+      cases h with
+      | stop => cases he
+  | seq b k ih =>
+      intro hk o h s' he
+      simp only [SCont.cellFree, Bool.and_eq_true] at hk
+      cases h with
+      | seq =>
+          cases he
+          simp [SState.cellFree, SCont.cellFree, hk.1, hk.2]
+  | loop c body k ih =>
+      intro hk o h s' he
+      simp only [SCont.cellFree, Bool.and_eq_true] at hk
+      cases h with
+      | loopTrue hc =>
+          cases he
+          simp [SState.cellFree, SCont.cellFree, SStmt.cellFree, hk.1, hk.2]
+      | loopFalse hc hres => exact ih hk.2 hres he
+      | loopFault hc => cases he
+  | frame env' dest rt' k ih =>
+      intro hk o h s' he
+      simp only [SCont.cellFree] at hk
+      cases h with
+      | frame => cases he
+
+/-- A returning resumption's continuing successor keeps the provenance. -/
+private theorem sResumeRet_cellFree {env : Env} {m : Mem} {p : Program} {rt : STy} :
+    ∀ (k : SCont), k.cellFree = true → ∀ (v : Val) {o : SOutcome},
+      SResumeRet env m p rt k v o →
+      ∀ {s' : SState}, o = .step s' → s'.cellFree = true := by
+  intro k
+  induction k with
+  | stop =>
+      intro hk v o h s' he
+      cases h with
+      | stop => cases he
+  | seq b k ih =>
+      intro hk v o h s' he
+      simp only [SCont.cellFree, Bool.and_eq_true] at hk
+      cases h with
+      | seq hres => exact ih hk.2 v hres he
+  | loop c body k ih =>
+      intro hk v o h s' he
+      simp only [SCont.cellFree, Bool.and_eq_true] at hk
+      cases h with
+      | loop hres => exact ih hk.2 v hres he
+  | frame env' dest rt' k ih =>
+      intro hk v o h s' he
+      simp only [SCont.cellFree] at hk
+      cases h with
+      | frameSome hc hres => exact sResume_cellFree k hk hres he
+      | frameCastFault hc => cases he
+      | frameNone hres => exact sResume_cellFree k hk hres he
+
+/-- One step keeps the provenance: from a cell-free state of a cell-free
+program, a continuing step reaches a cell-free state. -/
+private theorem sStep_cellFree {s : SState} {o : SOutcome} (h : SStep s o)
+    (hs : s.cellFree = true) (hp : s.prog.cellFree = true) :
+    ∀ {s' : SState}, o = .step s' → s'.cellFree = true := by
+  intro s' he
+  have hs' : s.stmt.cellFree = true ∧ s.k.cellFree = true := by
+    simpa only [SState.cellFree, Bool.and_eq_true] using hs
+  obtain ⟨hstmt, hk⟩ := hs'
+  cases h with
+  | skipStep hres => exact sResume_cellFree _ hk hres he
+  | seqStep =>
+      cases he
+      simp only [SStmt.cellFree, Bool.and_eq_true] at hstmt
+      simp [SState.cellFree, SCont.cellFree, hstmt.1, hstmt.2, hk]
+  | declOk he' hc hres => exact sResume_cellFree _ hk hres he
+  | declFault he' => cases he
+  | declCastFault he' hc => cases he
+  | declCell ha hres =>
+      simp only [SStmt.cellFree] at hstmt
+      cases hstmt
+  | assignLocal he' hc hres => exact sResume_cellFree _ hk hres he
+  | assignLocalFault he' => cases he
+  | assignLocalCastFault he' hc => cases he
+  | assignHeap he' hstore hres => exact sResume_cellFree _ hk hres he
+  | assignHeapEvalFault he' => cases he
+  | assignHeapStoreFault he' hstore => cases he
+  | iteTrue hc =>
+      cases he
+      simp only [SStmt.cellFree, Bool.and_eq_true] at hstmt
+      simp [SState.cellFree, hstmt.1, hk]
+  | iteFalse hc =>
+      cases he
+      simp only [SStmt.cellFree, Bool.and_eq_true] at hstmt
+      simp [SState.cellFree, hstmt.2, hk]
+  | iteFault hc => cases he
+  | loopEnter hres =>
+      exact sResume_cellFree _
+        (by
+          simp only [SCont.cellFree, SStmt.cellFree] at hstmt ⊢
+          simp [hstmt, hk])
+        hres he
+  | retNone hrt hres => exact sResumeRet_cellFree _ hk _ hres he
+  | retSome he' hc hres => exact sResumeRet_cellFree _ hk _ hres he
+  | retFault he' => cases he
+  | retCastFault he' hc => cases he
+  | call hfn hargs =>
+      cases he
+      have hbody := program_cellFree_body hp hfn
+      simp [SState.cellFree, SCont.cellFree, hbody, hk]
+  | callFault hfn hargs => cases he
+  | callUnresolved hfn => cases he
+  | externOk hsig hx hb hres => exact sResume_cellFree _ hk hres he
+  | externCallFault hsig hx => cases he
+  | externDestCastFault hsig hx hb => cases he
+  | externUnresolved hsig => cases he
+
+/-- A continuing resumption's successor runs in the resumption's program. -/
+private theorem sResume_step_prog {env : Env} {m : Mem} {p : Program} {rt : STy} :
+    ∀ (k : SCont) {o : SOutcome}, SResume env m p rt k o →
+      ∀ {s' : SState}, o = .step s' → s'.prog = p := by
+  intro k
+  induction k with
+  | stop =>
+      intro o h s' he
+      cases h with
+      | stop => cases he
+  | seq b k ih =>
+      intro o h s' he
+      cases h with
+      | seq => cases he; rfl
+  | loop c body k ih =>
+      intro o h s' he
+      cases h with
+      | loopTrue hc => cases he; rfl
+      | loopFalse hc hres => exact ih hres he
+      | loopFault hc => cases he
+  | frame env' dest rt' k ih =>
+      intro o h s' he
+      cases h with
+      | frame => cases he
+
+/-- A returning resumption's continuing successor runs in its program. -/
+private theorem sResumeRet_step_prog {env : Env} {m : Mem} {p : Program} {rt : STy} :
+    ∀ (k : SCont) (v : Val) {o : SOutcome}, SResumeRet env m p rt k v o →
+      ∀ {s' : SState}, o = .step s' → s'.prog = p := by
+  intro k
+  induction k with
+  | stop =>
+      intro v o h s' he
+      cases h with
+      | stop => cases he
+  | seq b k ih =>
+      intro v o h s' he
+      cases h with
+      | seq hres => exact ih v hres he
+  | loop c body k ih =>
+      intro v o h s' he
+      cases h with
+      | loop hres => exact ih v hres he
+  | frame env' dest rt' k ih =>
+      intro v o h s' he
+      cases h with
+      | frameSome hc hres => exact sResume_step_prog _ hres he
+      | frameCastFault hc => cases he
+      | frameNone hres => exact sResume_step_prog _ hres he
+
+/-- One step keeps the program: every rule runs its successor in the same
+program. -/
+private theorem sStep_prog {s : SState} {o : SOutcome} (h : SStep s o) :
+    ∀ {s' : SState}, o = .step s' → s'.prog = s.prog := by
+  intro s' he
+  cases h with
+  | skipStep hres => exact sResume_step_prog _ hres he
+  | seqStep => cases he; rfl
+  | declOk he' hc hres => exact sResume_step_prog _ hres he
+  | declFault he' => cases he
+  | declCastFault he' hc => cases he
+  | declCell ha hres => exact sResume_step_prog _ hres he
+  | assignLocal he' hc hres => exact sResume_step_prog _ hres he
+  | assignLocalFault he' => cases he
+  | assignLocalCastFault he' hc => cases he
+  | assignHeap he' hstore hres => exact sResume_step_prog _ hres he
+  | assignHeapEvalFault he' => cases he
+  | assignHeapStoreFault he' hstore => cases he
+  | iteTrue hc => cases he; rfl
+  | iteFalse hc => cases he; rfl
+  | iteFault hc => cases he
+  | loopEnter hres => exact sResume_step_prog _ hres he
+  | retNone hrt hres => exact sResumeRet_step_prog _ _ hres he
+  | retSome he' hc hres => exact sResumeRet_step_prog _ _ hres he
+  | retFault he' => cases he
+  | retCastFault he' hc => cases he
+  | call hfn hargs => cases he; rfl
+  | callFault hfn hargs => cases he
+  | callUnresolved hfn => cases he
+  | externOk hsig hx hb hres => exact sResume_step_prog _ hres he
+  | externCallFault hsig hx => cases he
+  | externDestCastFault hsig hx hb => cases he
+  | externUnresolved hsig => cases he
+
+/-- One continuing source step preserves write permission, provided the step's
+statement declares no cell. -/
+theorem SStep_writable {s s' : SState} (h : SStep s (.step s'))
+    (hs : s.cellFree = true) :
     ∀ (b : Block) (o len : Nat),
       s'.mem.writable b o len = s.mem.writable b o len := by
   intro b o len
+  have hs' : s.stmt.cellFree = true ∧ s.k.cellFree = true := by
+    simpa only [SState.cellFree, Bool.and_eq_true] using hs
+  have hstmt := hs'.1
   cases h with
   | skipStep hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
   | seqStep => rfl
   | declOk he hc hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | declCell ha hres =>
+      simp only [SStmt.cellFree] at hstmt
+      cases hstmt
   | assignLocal he hc hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
-  | assignHeap he hs hres =>
+  | assignHeap he hstore hres =>
       have h1 : s'.mem = _ := sResume_step_mem_private _ hres rfl
       rw [h1]
-      exact storeLValue_writable hs b o len
+      exact storeLValue_writable hstore b o len
   | iteTrue hc => rfl
   | iteFalse hc => rfl
   | loopEnter hres =>
@@ -442,24 +763,36 @@ theorem SStep_writable {s s' : SState} (h : SStep s (.step s')) :
   | retSome he hc hres =>
       exact (sResumeRet_step_mem_private _ _ hres rfl) ▸ rfl
   | call hfn hargs => rfl
+  | externOk hsig hx hb hres =>
+      have h1 : s'.mem = _ := sResume_step_mem_private _ hres rfl
+      rw [h1]
+      exact externCallExec_writable hx b o len
 
-/-- One continuing source step preserves every range's in-bounds predicate. -/
-theorem SStep_inBounds {s s' : SState} (h : SStep s (.step s')) :
+/-- One continuing source step preserves every range's in-bounds predicate,
+provided the step's statement declares no cell. -/
+theorem SStep_inBounds {s s' : SState} (h : SStep s (.step s'))
+    (hs : s.cellFree = true) :
     ∀ (b : Block) (o len : Nat),
       s'.mem.inBounds b o len = s.mem.inBounds b o len := by
   intro b o len
+  have hs' : s.stmt.cellFree = true ∧ s.k.cellFree = true := by
+    simpa only [SState.cellFree, Bool.and_eq_true] using hs
+  have hstmt := hs'.1
   cases h with
   | skipStep hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
   | seqStep => rfl
   | declOk he hc hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
+  | declCell ha hres =>
+      simp only [SStmt.cellFree] at hstmt
+      cases hstmt
   | assignLocal he hc hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
-  | assignHeap he hs hres =>
+  | assignHeap he hstore hres =>
       have h1 : s'.mem = _ := sResume_step_mem_private _ hres rfl
       rw [h1]
-      exact storeLValue_inBounds hs b o len
+      exact storeLValue_inBounds hstore b o len
   | iteTrue hc => rfl
   | iteFalse hc => rfl
   | loopEnter hres =>
@@ -469,40 +802,75 @@ theorem SStep_inBounds {s s' : SState} (h : SStep s (.step s')) :
   | retSome he hc hres =>
       exact (sResumeRet_step_mem_private _ _ hres rfl) ▸ rfl
   | call hfn hargs => rfl
+  | externOk hsig hx hb hres =>
+      have h1 : s'.mem = _ := sResume_step_mem_private _ hres rfl
+      rw [h1]
+      exact externCallExec_inBounds hx b o len
 
-/-- A finite source run to a state preserves write permission. -/
+/-- The run-level writable preservation: a cell-free run of a cell-free
+program keeps every block's write permission. -/
+private theorem SRunN_writable_aux {n : Nat} {s : SState} {o : SOutcome}
+    (h : SRunN s n o) :
+    s.cellFree = true → s.prog.cellFree = true →
+    ∀ {s' : SState}, o = .step s' →
+    ∀ (b : Block) (o' len : Nat),
+      s'.mem.writable b o' len = s.mem.writable b o' len := by
+  induction h with
+  | zero s0 =>
+      intro hs hp s' he b o' len
+      cases he
+      rfl
+  | ret hstep =>
+      intro hs hp s' he b o' len
+      cases he
+  | fault hstep =>
+      intro hs hp s' he b o' len
+      cases he
+  | step hstep ht ih =>
+      intro hs hp s' he b o' len
+      exact (ih (sStep_cellFree hstep hs hp rfl)
+        (by rw [sStep_prog hstep rfl]; exact hp) he b o' len).trans
+        (SStep_writable hstep hs b o' len)
+
+/-- A finite source run to a state preserves write permission, provided the run
+is cell free and its program is. -/
 theorem SRunN_writable {n : Nat} {s s' : SState}
-    (h : SRunN s n (.step s')) :
+    (h : SRunN s n (.step s')) (hs : s.cellFree = true) (hp : s.prog.cellFree = true) :
     ∀ (b : Block) (o len : Nat),
-      s'.mem.writable b o len = s.mem.writable b o len := by
-  revert s s'
-  induction n with
-  | zero =>
-      intro s s' h b o len
-      cases h
-      rfl
-  | succ k ih =>
-      intro s s' h b o len
-      cases h with
-      | step hstep ht =>
-          exact (ih ht b o len).trans (SStep_writable hstep b o len)
+      s'.mem.writable b o len = s.mem.writable b o len :=
+  SRunN_writable_aux h hs hp rfl
 
-/-- A finite source run to a state preserves every range's in-bounds predicate. -/
-theorem SRunN_inBounds {n : Nat} {s s' : SState}
-    (h : SRunN s n (.step s')) :
-    ∀ (b : Block) (o len : Nat),
-      s'.mem.inBounds b o len = s.mem.inBounds b o len := by
-  revert s s'
-  induction n with
-  | zero =>
-      intro s s' h b o len
-      cases h
+/-- The run-level in-bounds preservation. -/
+private theorem SRunN_inBounds_aux {n : Nat} {s : SState} {o : SOutcome}
+    (h : SRunN s n o) :
+    s.cellFree = true → s.prog.cellFree = true →
+    ∀ {s' : SState}, o = .step s' →
+    ∀ (b : Block) (o' len : Nat),
+      s'.mem.inBounds b o' len = s.mem.inBounds b o' len := by
+  induction h with
+  | zero s0 =>
+      intro hs hp s' he b o' len
+      cases he
       rfl
-  | succ k ih =>
-      intro s s' h b o len
-      cases h with
-      | step hstep ht =>
-          exact (ih ht b o len).trans (SStep_inBounds hstep b o len)
+  | ret hstep =>
+      intro hs hp s' he b o' len
+      cases he
+  | fault hstep =>
+      intro hs hp s' he b o' len
+      cases he
+  | step hstep ht ih =>
+      intro hs hp s' he b o' len
+      exact (ih (sStep_cellFree hstep hs hp rfl)
+        (by rw [sStep_prog hstep rfl]; exact hp) he b o' len).trans
+        (SStep_inBounds hstep hs b o' len)
+
+/-- A finite source run to a state preserves every range's in-bounds predicate,
+provided the run is cell free and its program is. -/
+theorem SRunN_inBounds {n : Nat} {s s' : SState}
+    (h : SRunN s n (.step s')) (hs : s.cellFree = true) (hp : s.prog.cellFree = true) :
+    ∀ (b : Block) (o len : Nat),
+      s'.mem.inBounds b o len = s.mem.inBounds b o len :=
+  SRunN_inBounds_aux h hs hp rfl
 
 /-- A return step reports the heap it started from. -/
 private theorem sStep_ret_mem_private {s : SState} {v : Val} {m' : Mem}
@@ -510,62 +878,80 @@ private theorem sStep_ret_mem_private {s : SState} {v : Val} {m' : Mem}
   cases h with
   | skipStep hres => exact absurd rfl (no_ret_resume _ hres v m')
   | declOk he hc hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | declCell ha hres => exact absurd rfl (no_ret_resume _ hres v m')
   | assignLocal he hc hres => exact absurd rfl (no_ret_resume _ hres v m')
   | assignHeap he hs hres => exact absurd rfl (no_ret_resume _ hres v m')
   | loopEnter hres => exact absurd rfl (no_ret_resume _ hres v m')
   | retNone hrt hres => exact sResumeRet_ret_mem_private _ _ hres rfl
   | retSome he hc hres => exact sResumeRet_ret_mem_private _ _ hres rfl
+  | externOk hsig hx hb hres => exact absurd rfl (no_ret_resume _ hres v m')
 
-/-- A finite source run to a return preserves write permission. -/
+/-- A finite cell-free source run to a return preserves write permission. -/
 private theorem sRunN_ret_writable_private {s : SState} {n : Nat} {o : SOutcome}
     (h : SRunN s n o) :
+    s.cellFree = true → s.prog.cellFree = true →
     ∀ {v : Val} {m' : Mem}, o = .ret v m' →
       ∀ (b : Block) (o' len : Nat),
         m'.writable b o' len = s.mem.writable b o' len := by
   induction h with
-  | zero => intro v m' he; cases he
+  | zero =>
+      intro hs hp v m' he
+      cases he
   | ret hstep =>
-      intro v m' he b o' len
+      intro hs hp v m' he b o' len
       cases he
       rw [sStep_ret_mem_private hstep]
-  | fault hstep => intro v m' he; cases he
+  | fault hstep =>
+      intro hs hp v m' he
+      cases he
   | step hstep ht ih =>
-      intro v m' he b o' len
-      exact (ih he b o' len).trans (SStep_writable hstep b o' len)
+      intro hs hp v m' he b o' len
+      exact (ih (sStep_cellFree hstep hs hp rfl)
+        (by rw [sStep_prog hstep rfl]; exact hp) he b o' len).trans
+        (SStep_writable hstep hs b o' len)
 
-/-- A finite source run to a return preserves every range's in-bounds predicate. -/
+/-- A finite cell-free source run to a return preserves every range's in-bounds
+predicate. -/
 private theorem sRunN_ret_inBounds_private {s : SState} {n : Nat} {o : SOutcome}
     (h : SRunN s n o) :
+    s.cellFree = true → s.prog.cellFree = true →
     ∀ {v : Val} {m' : Mem}, o = .ret v m' →
       ∀ (b : Block) (o' len : Nat),
         m'.inBounds b o' len = s.mem.inBounds b o' len := by
   induction h with
-  | zero => intro v m' he; cases he
+  | zero =>
+      intro hs hp v m' he
+      cases he
   | ret hstep =>
-      intro v m' he b o' len
+      intro hs hp v m' he b o' len
       cases he
       rw [sStep_ret_mem_private hstep]
-  | fault hstep => intro v m' he; cases he
+  | fault hstep =>
+      intro hs hp v m' he
+      cases he
   | step hstep ht ih =>
-      intro v m' he b o' len
-      exact (ih he b o' len).trans (SStep_inBounds hstep b o' len)
+      intro hs hp v m' he b o' len
+      exact (ih (sStep_cellFree hstep hs hp rfl)
+        (by rw [sStep_prog hstep rfl]; exact hp) he b o' len).trans
+        (SStep_inBounds hstep hs b o' len)
 
-/-- A source halt at a return preserves write permission. -/
+/-- A cell-free source halt at a return preserves write permission. -/
 theorem SHaltsTo_writable {s : SState} {v : Val} {m' : Mem}
-    (h : SHaltsTo s (.ret v m')) :
+    (h : SHaltsTo s (.ret v m')) (hs : s.cellFree = true) (hp : s.prog.cellFree = true) :
     ∀ (b : Block) (o len : Nat),
       m'.writable b o len = s.mem.writable b o len := by
   intro b o len
   cases h with
-  | ret hrun => exact sRunN_ret_writable_private hrun rfl b o len
+  | ret hrun => exact sRunN_ret_writable_private hrun hs hp rfl b o len
 
-/-- A source halt at a return preserves every range's in-bounds predicate. -/
+/-- A cell-free source halt at a return preserves every range's in-bounds
+predicate. -/
 theorem SHaltsTo_inBounds {s : SState} {v : Val} {m' : Mem}
-    (h : SHaltsTo s (.ret v m')) :
+    (h : SHaltsTo s (.ret v m')) (hs : s.cellFree = true) (hp : s.prog.cellFree = true) :
     ∀ (b : Block) (o len : Nat),
       m'.inBounds b o len = s.mem.inBounds b o len := by
   intro b o len
   cases h with
-  | ret hrun => exact sRunN_ret_inBounds_private hrun rfl b o len
+  | ret hrun => exact sRunN_ret_inBounds_private hrun hs hp rfl b o len
 
 end Sealean.C.Source
