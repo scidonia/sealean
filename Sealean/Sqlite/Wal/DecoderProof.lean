@@ -3940,13 +3940,13 @@ theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
         castVal_u8_int_self (by decide) (by decide)
       simp [Sealean.C.Source.evalExpr, hbyte, hc, castVal_int_zero, Val.compare,
         STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
-        STy.isIntegral, STy.isSigned, SExpr.ty]
+        STy.isIntegral, STy.isSigned, SExpr.ty, walBigEnd]
   | big =>
       have hc : castVal .u8 .int (.int 1) = .ok (.int 1) :=
         castVal_u8_int_self (by decide) (by decide)
       simp [Sealean.C.Source.evalExpr, hbyte, hc, castVal_int_zero, Val.compare,
         STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
-        STy.isIntegral, STy.isSigned, SExpr.ty]
+        STy.isIntegral, STy.isSigned, SExpr.ty, walBigEnd]
 
 /-- The selector assignment: `nativeCksum` becomes `(bigEndCksum == 0)`, i.e.
 one exactly for the little-endian magic. -/
