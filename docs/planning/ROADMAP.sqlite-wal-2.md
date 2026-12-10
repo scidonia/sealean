@@ -228,6 +228,55 @@ trust ledger.
           ]
         }
       ]
+    },
+    {
+      "revision": 8,
+      "source": "#proposal",
+      "reason": "The decoder extends the reader-facing source-language inventory, so E's wiki stage owns README.md and docs/c-json-parser.md as shared reader-facing surfaces",
+      "changes": [
+        {
+          "item": "E",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/Proofs/Hoare.lean",
+            "Sealean/Examples/ParserSlice.lean",
+            "Sealean/C/Source/HelperRuns.lean",
+            "Sealean/C/Source/Public.lean",
+            "Sealean/C/Source/Theorem.lean"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/Proofs/Hoare.lean",
+            "Sealean/Examples/ParserSlice.lean",
+            "Sealean/C/Source/HelperRuns.lean",
+            "Sealean/C/Source/Public.lean",
+            "Sealean/C/Source/Theorem.lean",
+            "README.md",
+            "docs/c-json-parser.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/sqlite-wal",
@@ -288,7 +337,9 @@ trust ledger.
         "Sealean/Examples/ParserSlice.lean",
         "Sealean/C/Source/HelperRuns.lean",
         "Sealean/C/Source/Public.lean",
-        "Sealean/C/Source/Theorem.lean"
+        "Sealean/C/Source/Theorem.lean",
+        "README.md",
+        "docs/c-json-parser.md"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
