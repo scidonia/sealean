@@ -55,6 +55,35 @@ a proof is the conditional safety result.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "the scope-decision record moved to docs/planning/ROADMAP.md at e942db4; S4's root ROADMAP.md path does not exist, so the scope note belongs to the real tracked file",
+      "changes": [
+        {
+          "item": "S4",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "README.md",
+            "AGENTS.md",
+            "ROADMAP.md",
+            "docs/safety.md",
+            "docs/planning/btree-source-pin.md",
+            "Sealean/Sqlite/Btree/Safety.lean"
+          ],
+          "to": [
+            "README.md",
+            "AGENTS.md",
+            "docs/safety.md",
+            "docs/planning/btree-source-pin.md",
+            "Sealean/Sqlite/Btree/Safety.lean",
+            "docs/planning/ROADMAP.md"
+          ],
+          "basis": "boundary"
+        }
+      ]
     }
   ],
   "collector": "dag/safety-laws",
@@ -140,10 +169,10 @@ a proof is the conditional safety result.
       "ownedPaths": [
         "README.md",
         "AGENTS.md",
-        "ROADMAP.md",
         "docs/safety.md",
         "docs/planning/btree-source-pin.md",
-        "Sealean/Sqlite/Btree/Safety.lean"
+        "Sealean/Sqlite/Btree/Safety.lean",
+        "docs/planning/ROADMAP.md"
       ],
       "profile": "Focused",
       "workflow": "build-first",
