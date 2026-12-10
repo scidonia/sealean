@@ -297,12 +297,15 @@ the five-field form with typed fields, and file names under `repo/` or
 `prefix/`.
 
 SeaLean at this revision has no Cabs import. `docs/planning/ROADMAP.c-work.md`
-item C3 builds `Sealean/C/Frontend/Cabs.lean`, `Lexer.lean` and `Parser.lean`
-and the construct-by-construct differential against these fixtures; the fixtures
-exist for that differential. This route does not compile the fork's importer:
-that build needs the fork's `lean_frontend` and the unavailable `lem-lean`
-backend. The bridge establishes the schema, the bytes and the path, not a
-Lean-side parse.
+item C3 depends on C2 and consumes these same fixtures; it builds
+`Sealean/C/Frontend/Cabs.lean`, `Lexer.lean` and `Parser.lean` and the
+construct-by-construct differential against them. Not fed through a compiled importer in this item; C3's differential is where executable consumption lands.
+The fork's `CabsImport` is not compiled here: it needs a generated `Cabs`
+module from the fork's pinned `lem-lean` backend, which is unavailable offline,
+and the roadmap's rule that C3 construct the real Cabs types rather than a
+parallel AST refuses a hand-transcribed stub. The bridge establishes the
+schema, the bytes and the path, not a Lean-side parse; the importer anchors
+above are read from the pinned source, not observed through a build.
 
 ## 7. Trust boundary and non-gate status
 
