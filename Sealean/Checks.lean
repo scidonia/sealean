@@ -16,6 +16,7 @@ import Sealean.Sqlite.Wal.Checksum
 import Sealean.Sqlite.Wal.DecoderProof
 import Sealean.Sqlite.Wal.Prefix
 import Sealean.Contracts.Safety
+import Sealean.Sqlite.Btree.SafetyProof
 
 namespace Sealean.Checks
 
@@ -914,5 +915,25 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Contracts.safety_guard_rejects
 #print axioms Contracts.safety_guard_rejects_no_ok
 #print axioms Contracts.sizeT_overflow_rejected
+
+/-! ## Btree safety -/
+
+#guard Sealean.Sqlite.Btree.maxLeafOf 512 == 477
+#guard Sealean.Sqlite.Btree.minLeafOf 512 == 39
+#guard Sealean.Sqlite.Btree.maxLocalOf 512 == 102
+#guard Sealean.Sqlite.Btree.minLocalOf 512 == 39
+
+#print axioms Sealean.Sqlite.Btree.decode_cells_fit
+#print axioms Sealean.Sqlite.Btree.decode_nCell_le_mxCell
+#print axioms Sealean.Sqlite.Btree.admissionSafe
+#print axioms Sealean.Sqlite.Btree.decode_extents_fit
+#print axioms Sealean.Sqlite.Btree.decode_readSafe
+#print axioms Sealean.Sqlite.Btree.decodeSafetyClaim
+#print axioms Sealean.Sqlite.Btree.decodeSafetyClaim_goodPage
+#print axioms Sealean.Sqlite.Btree.lookaheadPage_rejected
+#print axioms Sealean.Sqlite.Btree.page8100_admitted
+#print axioms Sealean.Sqlite.Btree.page8001_oversize
+#print axioms Sealean.Sqlite.Btree.floorPage_admitted
+#print axioms Sealean.Sqlite.Btree.varint_little_endian_witness
 
 end Sealean.Checks
