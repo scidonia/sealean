@@ -816,12 +816,15 @@ semantics it borrows is the same one a compiler would target.
     scanline read; a successful call returns `1` and writes
     `output_width * output_components` bytes at `state->buffer`. This is the
     named trust boundary of `docs/planning/pillow-source-pin.md` §9 item 2.
-    The model does not execute the call (`externExec` has no entry), so a run
-    reaches it and stops; the write extent is P1's `ScanlineRead`.
+    The model does not execute the call (`externExec` has no entry): the
+    emitted slice's run stops at the read statement, and no step of the call
+    succeeds — a step into it faults, `undefinedValue` once its arguments
+    evaluate (section 6). The write extent is P1's `ScanlineRead`.
   - `jpeg_destroy_decompress` (`externCall "jpeg_destroy_decompress"`): libjpeg
     releases the decompression context; the model does not execute it
     (`externExec` has no entry). The P2 slice's executed error row is the
-    return, and the pinned call is projected and typed separately as
+    return, and the reader requires the pinned destroy call between the guard
+    and `state->state++;` without emitting it; it has its own typed statement,
     `jpegDestroyStmt`.
   - `memcmp` (`SExpr.memcmp`): libc compares two byte ranges. The model reads
     all `n` bytes of each and yields `0` exactly when the ranges are equal and
@@ -850,7 +853,7 @@ semantics it borrows is the same one a compiler would target.
   `Sealean/Pillow/Jpeg/GuardProof.lean` emits the 13.0.0 slice's geometry guard
   and `jpeg_read_scanlines` call and the 12.3.0 slice's unguarded read over the
   pinned spans, types both, and checks execution theorems over the emitted
-  terms. The emitted 13.0.0 guard returns the i32 word for `-1` on a firing
+  terms. The emitted 13.0.0 slice returns the i32 word for `-1` on a firing
   geometry (`jpegPatched_guard_fires_returns_error`,
   `sof3_patched_returns_error`) and reaches the read on a passing one
   (`jpegPatched_guard_passes_reaches_read`, `pass_patched_reaches_read`), while
