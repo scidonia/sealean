@@ -758,8 +758,9 @@ the exact-extent write the `jpeg_read_scanlines` call is trusted to perform, a
 successful guarded write changes no byte outside the row-buffer capacity
 `Footprint.range block off bytes`. That exact-extent premise is the libjpeg
 trust entry of section 9, not a proved fact; the theorem is conditional on it.
-`scanline_guard_admits` is the admitted instance and `sof3_scanline_rejected`
-the pinned refusal.
+`scanline_guard_admits` is the admitted instance, `scanline_pass_witness` the
+passing-geometry instance of the law at a 600-byte row buffer of width 600 and
+one component, and `sof3_scanline_rejected` the pinned refusal.
 
 ## 8. Deliberate differences from CompCert and C
 
