@@ -4387,9 +4387,9 @@ theorem walStoredU32_pres {m : Mem} {blk : Alloc} {b : Block} {o : Offset} {w : 
   · intro b' blk' hb'
     by_cases hbb : b' = b
     · subst hbb
-      rw [hblocks]; simp only [if_pos rfl]
-      exact ⟨blk.writeRange o (Chunk.encode .u32 (.int w)), rfl,
-        by rw [Alloc.writeRange_size]⟩
+      have hbk : blk' = blk := Option.some.inj (hb'.symm.trans hblk)
+      refine ⟨blk.writeRange o (Chunk.encode .u32 (.int w)), rfl, ?_⟩
+      rw [Alloc.writeRange_size, hbk]
     · rw [hblocks]; simp only [if_neg hbb]
       exact ⟨blk', hb', rfl⟩
 
@@ -5055,7 +5055,7 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
     WalDecCellsPres.fresh hblocks20
       (fun b blk hb => by
         intro heq
-        rw [heq, hfresh1] at hb
+        rw [heq, hnextPi, hfresh1] at hb
         cases hb)
   have hpres1 : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
       ∃ blk', m₁.blocks b = some blk' := by
@@ -5413,7 +5413,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       .ok (.int (walPageNo f)) := walEvalVar hpgno
   have hstorePi : Sealean.C.Source.storeLValue env m
       (.index (.var "piPage" (.ptr .u32)) (.num 0 .int) .u32)
-      (.var "pgno" .u32).ty (.int (walPageNo f)) =
+      (SLValue.var "pgno" STy.u32).ty (.int (walPageNo f)) =
       .ok (walPiStoreMem m P blkPi (walPageNo f)) := by
     simp only [Sealean.C.Source.storeLValue, hcastPi, haddrPi, SLValue.ty, SExpr.ty,
       STy.target, Chunk.ofTy?]
@@ -5511,9 +5511,9 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
       from hblocks4 P.pnTruncBlock hpnNe1]
     unfold Mem.writable at hpnWr1
     exact hpnWr1
-  obtain ⟨blkPn2, hblkPn2, hcanPn2⟩ := wal_writable hwrPn2
-  have hblkPnEq : blkPn2 = blkPn := Option.some.inj (hblkPn2.symm.trans hblkPn2)
-  rw [hblkPnEq] at hcanPn2
+  obtain ⟨blkPnW, hblkPnW, hcanPnW⟩ := wal_writable hwrPn2
+  have hblkPnEq : blkPnW = blkPn := Option.some.inj (hblkPnW.symm.trans hblkPn2)
+  rw [hblkPnEq] at hcanPnW
   have hePn : Sealean.C.Source.evalExpr (Env.update env "tmp3"
       (.int ((beWordAt f.hdr 4 : Nat) : Int))) m₂ (.var "tmp3" .u32) =
       .ok (.int (walDbSize f)) := by
@@ -5534,11 +5534,11 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
   have hstorePn : Sealean.C.Source.storeLValue
       (Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int))) m₂
       (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
-      (.var "tmp3" .u32).ty (.int (walDbSize f)) =
+      (SLValue.var "tmp3" STy.u32).ty (.int (walDbSize f)) =
       .ok (walPnStoreMem m₂ P blkPn (walDbSize f)) := by
     simp only [Sealean.C.Source.storeLValue, hcastPn, haddrPn, SLValue.ty, SExpr.ty,
       STy.target, Chunk.ofTy?]
-    exact wal_store_u32 hblkPn2 hszPn hpnAl hcanPn2
+    exact wal_store_u32 hblkPn2 hszPn hpnAl hcanPnW
   have hstepPn : SRunN ⟨Env.update env "tmp3" (.int ((beWordAt f.hdr 4 : Nat) : Int)),
       m₂, walDecoderProg, .int,
       .assign (.index (.var "pnTruncate" (.ptr .u32)) (.num 0 .int) .u32)
@@ -5587,7 +5587,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
     intro b blk hb
     have hbne : b ≠ (walPiStoreMem m P blkPi (walPageNo f)).next := by
       intro heq
-      rw [heq, hfresh1] at hb
+      rw [heq, hnextPi, hfresh1] at hb
       cases hb
     exact ⟨blk, by rw [hblocks4 b hbne]; exact hb⟩
   have hpres3 : ∀ (b : Block) (blk : Alloc), m₂.blocks b = some blk →
@@ -5607,7 +5607,7 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
     WalDecCellsPres.fresh hblocks4
       (fun b blk hb => by
         intro heq
-        rw [heq, hfresh1] at hb
+        rw [heq, hnextPi, hfresh1] at hb
         cases hb)
   have hcellsC : WalDecCellsPres P m₂ (walPnStoreMem m₂ P blkPn (walDbSize f)) true :=
     WalDecCellsPres.pnTruncStore hblkPn2 rfl
