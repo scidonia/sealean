@@ -16,6 +16,9 @@ native bodies are the hoisted `*aData++` lowering of the reader.
 
 import Sealean.Sqlite.Wal.Program
 import Sealean.Sqlite.Wal.Spec
+import Sealean.C.Source.Compose
+import Sealean.C.Source.Fragment
+import Sealean.C.Source.Theorem
 
 namespace Sealean.Sqlite.Wal
 
@@ -199,6 +202,266 @@ noncomputable def walBodyTail : SStmt :=
 /-- The kernel-checked tie: the emitted body is the canonical prefix closed by
 the tail the emitted term actually carries. -/
 theorem walChecksumBody_eq_prefix : walChecksumBody = walCanonPrefix walBodyTail := by
+  decide
+
+/-- The one-line mutation of the pinned body is not the same construction. -/
+theorem walChecksumMutantBody_ne_prefix :
+    walChecksumMutantBody ≠ walCanonPrefix walBodyTail := by
+  decide
+
+/-! ## The emitted definition and the tail-parameterized program -/
+
+/-- The serialized order the `nativeCksum` selector chooses on the pinned
+little-endian host: nonzero means native (little-endian) input, zero means the
+byteswapped (big-endian) loop. -/
+def orderOfSelector (native : Bool) : ByteOrder :=
+  if native then .little else .big
+
+/-- The emitted `walChecksumBytes` definition: parameters, return type and body
+taken from the emitted program. -/
+noncomputable def walChecksumEmittedFunc : SFunc :=
+  (walChecksumProg.lookup "walChecksumBytes").getD
+    { name := "walChecksumBytes", ret := .void, params := [], body := .skip }
+
+/-- The emitted checksum program with the body closed by `tail`. -/
+noncomputable def walChecksumProgWithTail (tail : SStmt) : Program :=
+  { funcs := [{ walChecksumEmittedFunc with body := walCanonPrefix tail }] }
+
+theorem walChecksumProg_lookup :
+    walChecksumProg.lookup "walChecksumBytes" = some walChecksumEmittedFunc := by
+  decide
+
+theorem walChecksumEmittedFunc_shape :
+    walChecksumEmittedFunc.body = walCanonPrefix walBodyTail ∧
+      walChecksumEmittedFunc.ret = .void ∧
+      walChecksumEmittedFunc.params =
+        [("nativeCksum", .int), ("a", .ptr .u8), ("nByte", .int),
+         ("aIn", .ptr .u32), ("aOut", .ptr .u32)] := by
+  decide
+
+/-- Closing the canonical prefix with the emitted tail reconstructs the emitted
+program. -/
+theorem walChecksumProgWithTail_eq :
+    walChecksumProgWithTail walBodyTail = walChecksumProg := by
+  decide
+
+/-! ## Reachability -/
+
+/-- Some finite number of steps reaches the outcome. -/
+def SRun (s : SState) (o : SOutcome) : Prop := ∃ n, SRunN s n o
+
+theorem SRun.zero (s : SState) : SRun s (.step s) := ⟨0, SRunN.zero s⟩
+
+theorem SRun.step {s s' : SState} {o : SOutcome}
+    (h : SStep s (.step s')) (ht : SRun s' o) : SRun s o := by
+  obtain ⟨n, hn⟩ := ht
+  exact ⟨n + 1, SRunN.step h hn⟩
+
+theorem SRun.ret {s : SState} {v : Val} {m : Mem} (h : SStep s (.ret v m)) :
+    SRun s (.ret v m) := ⟨1, SRunN.ret h⟩
+
+/-- Two finite runs compose: the general form keeps the first run's outcome a
+variable so the derivation can be recursed on. -/
+theorem SRunN_append_gen {s : SState} {o₁ : SOutcome} {n : Nat}
+    {s' : SState} {m : Nat} {o : SOutcome}
+    (h : SRunN s n o₁) (ho : o₁ = .step s') (ht : SRunN s' m o) :
+    SRunN s (n + m) o := by
+  revert ht
+  revert ho
+  induction h with
+  | zero s0 =>
+      intro ho ht
+      cases ho
+      simpa using ht
+  | ret hstep => intro ho ht; cases ho
+  | fault hstep => intro ho ht; cases ho
+  | step hstep _ ih =>
+      intro ho ht
+      simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using
+        SRunN.step hstep (ih ho ht)
+
+/-- Two finite runs compose. -/
+theorem SRunN_append {s s' : SState} {o : SOutcome} {n m : Nat}
+    (h : SRunN s n (.step s')) (ht : SRunN s' m o) : SRunN s (n + m) o :=
+  SRunN_append_gen h rfl ht
+
+/-- A tail that returns `.undef` at the unchanged heap from the body's terminal
+continuation. A hypothesis of the internal assembly lemma only. -/
+def RetTail (tail : SStmt) : Prop :=
+  ∀ (env : Env) (m : Mem) (p : Program),
+    SRun ⟨env, m, p, .void, tail, .stop⟩ (.ret .undef m)
+
+theorem retTail_retNone : RetTail (.ret none) := by
+  intro env m p
+  exact ⟨1, SRunN.ret (SStep.retNone rfl (SResumeRet.stop .undef))⟩
+
+theorem retTail_seq_retNone (rest : SStmt) : RetTail (.seq (.ret none) rest) := by
+  intro env m p
+  exact ⟨2, SRunN.step SStep.seqStep
+    (SRunN.ret (SStep.retNone rfl (SResumeRet.seq (SResumeRet.stop .undef))))⟩
+
+/-! ## Admission and the output frame -/
+
+/-- One admitted call of the pinned checksum helper. `native` is the selector
+argument; `bytes` is the caller's content, exactly `nByte` bytes; `seed` is the
+initial rolling pair; `aIn` is the C seed argument (null, a live seed pointer,
+or exactly the output pointer for aliasing). -/
+def WalChecksumAdmitted
+    (native : Bool) (aBlock : Block) (aOff : Offset)
+    (nByte : Nat) (bytes : Bytes) (aIn : Val) (seed : Checksum)
+    (aOutBlock : Block) (aOutOff : Offset) (m : Mem) : Prop :=
+  HelperLength nByte ∧
+  bytes.length = nByte ∧
+  aOff % 4 = 0 ∧
+  m.inBounds aBlock aOff nByte = true ∧
+  (∀ j, j < nByte → m.cell? aBlock (aOff + j) = some (.byte (bytes.getD j 0))) ∧
+  (match aIn with
+   | .ptr 0 0 => seed = ⟨0, 0⟩
+   | .ptr sb so =>
+       sb ≠ 0 ∧ so % 4 = 0 ∧
+       m.load .u32 sb so = .ok (.int (seed.a : Int)) ∧
+       m.load .u32 sb (so + 4) = .ok (.int (seed.b : Int))
+   | _ => False) ∧
+  aOutOff % 4 = 0 ∧
+  m.inBounds aOutBlock aOutOff 8 = true ∧
+  m.writable aOutBlock aOutOff 8 = true ∧
+  (aBlock = aOutBlock → aOff + nByte ≤ aOutOff ∨ aOutOff + 8 ≤ aOff)
+
+/-- Final-memory frame: every cell outside the eight-byte output is unchanged.
+Transient writes outside the output are not claimed. -/
+def OutsideOutputFrame (m m' : Mem) (b : Block) (o : Offset) : Prop :=
+  ∀ (b' : Block) (j : Offset),
+    (b' ≠ b ∨ j < o ∨ o + 8 ≤ j) → m'.cell? b' j = m.cell? b' j
+
+/-! ## Admission witnesses -/
+
+/-- A block holding exactly a byte run, wholly writable. -/
+def bytesAlloc (bs : Bytes) : Alloc :=
+  { size := bs.length, data := fun j => .byte (bs.getD j 0), writable := fun _ => true }
+
+/-- A block holding two little-endian u32 words at offsets 0 and 4. -/
+def seedAlloc (w0 w1 : UInt8) : Alloc :=
+  { size := 8
+    data := fun j =>
+      match j with
+      | 0 => .byte w0
+      | 1 => .byte 0
+      | 2 => .byte 0
+      | 3 => .byte 0
+      | 4 => .byte w1
+      | 5 => .byte 0
+      | 6 => .byte 0
+      | 7 => .byte 0
+      | _ => .undef
+    writable := fun _ => true }
+
+/-- The null-seed witness heap: block 1 holds one checksum group, block 2 is
+the eight-byte output. -/
+def walNullMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some (bytesAlloc walPairBytes)
+      else if b = 2 then some (Alloc.fresh 8)
+      else none
+    next := 3 }
+
+/-- The separate-seed witness heap: block 1 input, block 2 output, block 3 the
+two seed words. -/
+def walSeedMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some (bytesAlloc walPairBytes)
+      else if b = 2 then some (Alloc.fresh 8)
+      else if b = 3 then some (seedAlloc 0x11 0x22)
+      else none
+    next := 4 }
+
+/-- The aliasing witness heap: the output block 2 carries the seed words, and
+the seed argument is exactly the output pointer. -/
+def walAliasMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some (bytesAlloc walPairBytes)
+      else if b = 2 then some (seedAlloc 0x11 0x22)
+      else none
+    next := 3 }
+
+/-- Eight copies of the one-group witness: 64 bytes, the unrolled arm. -/
+def wal64Bytes : Bytes :=
+  walPairBytes ++ walPairBytes ++ walPairBytes ++ walPairBytes ++
+    walPairBytes ++ walPairBytes ++ walPairBytes ++ walPairBytes
+
+/-- The unrolled-arm witness heap: a 64-byte input block and the output. -/
+def walUnrolledMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some (bytesAlloc wal64Bytes)
+      else if b = 2 then some (Alloc.fresh 8)
+      else none
+    next := 3 }
+
+/-- A block holding a byte run serves its cells at offset zero. -/
+theorem bytesAlloc_cell_zero (bs : Bytes) (b : Block) (m : Mem)
+    (hblk : m.blocks b = some (bytesAlloc bs)) :
+    ∀ j, j < bs.length → m.cell? b j = some (.byte (bs.getD j 0)) := by
+  intro j hj
+  simp [Mem.cell?, hblk, bytesAlloc, hj]
+
+theorem walChecksumAdmitted_null :
+    WalChecksumAdmitted true 1 0 8 walPairBytes (.ptr 0 0) ⟨0, 0⟩ 2 0
+      walNullMem := by
+  refine ⟨by decide, rfl, by decide, by decide, ?_, rfl, by decide, by decide,
+    by decide, ?_⟩
+  · intro j hj
+    have hlen : j < walPairBytes.length := by simpa [walPairBytes] using hj
+    simpa using bytesAlloc_cell_zero walPairBytes 1 walNullMem (by simp [walNullMem]) j hlen
+  · intro h
+    exact absurd h (by decide)
+
+theorem walChecksumAdmitted_swap :
+    WalChecksumAdmitted false 1 0 8 walPairBytes (.ptr 0 0) ⟨0, 0⟩ 2 0
+      walNullMem :=
+  walChecksumAdmitted_null
+
+theorem walChecksumAdmitted_seed :
+    WalChecksumAdmitted true 1 0 8 walPairBytes (.ptr 3 0) ⟨0x11, 0x22⟩ 2 0
+      walSeedMem := by
+  refine ⟨by decide, rfl, by decide, by decide, ?_, ?_, by decide, by decide,
+    by decide, ?_⟩
+  · intro j hj
+    have hlen : j < walPairBytes.length := by simpa [walPairBytes] using hj
+    simpa using bytesAlloc_cell_zero walPairBytes 1 walSeedMem (by simp [walSeedMem]) j hlen
+  · refine ⟨by decide, by decide, rfl, rfl⟩
+  · intro h
+    exact absurd h (by decide)
+
+theorem walChecksumAdmitted_alias :
+    WalChecksumAdmitted false 1 0 8 walPairBytes (.ptr 2 0) ⟨0x11, 0x22⟩ 2 0
+      walAliasMem := by
+  refine ⟨by decide, rfl, by decide, by decide, ?_, ?_, by decide, by decide,
+    by decide, ?_⟩
+  · intro j hj
+    have hlen : j < walPairBytes.length := by simpa [walPairBytes] using hj
+    simpa using bytesAlloc_cell_zero walPairBytes 1 walAliasMem (by simp [walAliasMem]) j hlen
+  · refine ⟨by decide, by decide, rfl, rfl⟩
+  · intro h
+    exact absurd h (by decide)
+
+theorem walChecksumAdmitted_unrolled :
+    WalChecksumAdmitted true 1 0 64 wal64Bytes (.ptr 0 0) ⟨0, 0⟩ 2 0
+      walUnrolledMem := by
+  refine ⟨by decide, by decide, by decide, by decide, ?_, rfl, by decide,
+    by decide, by decide, ?_⟩
+  · intro j hj
+    have hlen : j < wal64Bytes.length := by simpa [wal64Bytes, walPairBytes] using hj
+    simpa using bytesAlloc_cell_zero wal64Bytes 1 walUnrolledMem (by simp [walUnrolledMem]) j hlen
+  · intro h
+    exact absurd h (by decide)
+
+/-- The little-endian fold of the one-group witness. -/
+theorem extend_pair_little :
+    extend .little ⟨0, 0⟩ walPairBytes = ⟨0x03020100, 0x0A080604⟩ := by
+  decide
+
+/-- The big-endian fold of the one-group witness. -/
+theorem extend_pair_big :
+    extend .big ⟨0, 0⟩ walPairBytes = ⟨0x00010203, 0x0406080A⟩ := by
   decide
 
 end Sealean.Sqlite.Wal
