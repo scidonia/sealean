@@ -197,7 +197,7 @@ theorem guard_fires_error (xsize bytes : Nat) (outputWidth : UInt32)
       (readRow xsize bytes outputWidth components).ret = -1 := by
   have h : readRow xsize bytes outputWidth components = .broken := by
     unfold readRow
-    exact if_pos hg
+    exact ite_eq_left hg
   constructor
   · exact h
   · rw [h]
@@ -208,7 +208,7 @@ theorem readRow_scanline (xsize bytes : Nat) (outputWidth : UInt32)
     readRow xsize bytes outputWidth components =
       .scanline (ScanlineRead.success outputWidth.toNat components) := by
   unfold readRow
-  exact if_neg hg
+  exact ite_eq_right hg
 
 /-- The `draft()`-scaled SOF3 geometry: 8 bits per sample, 600 pixels wide,
 600 bytes allocated, libjpeg reporting 1200 pixels and one component. The
@@ -256,7 +256,7 @@ theorem sof3_overrun_bytes :
 theorem sof3_read_error :
     readRow sof3Xsize sof3Bytes sof3OutputWidth sof3Components = .broken := by
   unfold readRow
-  exact if_pos sof3_guard_fires
+  exact ite_eq_left sof3_guard_fires
 
 /-- The passing geometry witness: a 600-pixel-wide row at 8 bits, 600 bytes
 allocated, with libjpeg reporting the same 600 pixels and one component. -/
