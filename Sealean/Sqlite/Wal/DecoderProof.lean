@@ -2561,23 +2561,6 @@ theorem getD_drop {α : Type} (d : α) :
       rw [List.drop_succ_cons, getD_drop d rest n j]
       rw [show n + 1 + j = (n + j) + 1 by omega, List.getD_cons_succ]
 
-/-- The identity `int`-to-`int` conversion of zero. -/
-theorem castVal_int_zero : castVal .int .int (.int 0) = .ok (.int 0) :=
-  castVal_int_self (signedValue_small (by decide) (by decide)) (by decide) (by decide)
-
-/-- The identity `int`-to-`int` conversion of one. -/
-theorem castVal_int_one : castVal .int .int (.int 1) = .ok (.int 1) :=
-  castVal_int_self (signedValue_small (by decide) (by decide)) (by decide) (by decide)
-
-/-- The identity `int`-to-`int` conversion of eight. -/
-theorem castVal_int_eight : castVal .int .int (.int 8) = .ok (.int 8) :=
-  castVal_int_self (signedValue_small (by decide) (by decide)) (by decide) (by decide)
-
-/-- The conversion of the literal zero to the unsigned comparison type. -/
-theorem castVal_int_u32_zero : castVal .int .u32 (.int 0) = .ok (.int 0) := by
-  simp [castVal, Val.cast, STy.target, Ty.isInteger, Ty.isPointer, Ty.isSigned,
-    Ty.interpret, Val.signedValue, Val.normalize, Ty.bitWidth]
-
 /-- The WAL header's eight salt bytes are eight bytes. -/
 theorem walSaltBytes_length {f : Frame} (h : 24 ≤ f.wal.length) :
     (walSaltBytes f).length = 8 := by
@@ -2601,6 +2584,23 @@ theorem signedValue_small {a : Int} (h0 : 0 ≤ a) (h1 : a < 2 ^ 31) :
   unfold Val.signedValue Val.normalize
   rw [Int.emod_eq_of_lt h0 (by omega)]
   rw [if_pos h1]
+
+/-- The identity `int`-to-`int` conversion of zero. -/
+theorem castVal_int_zero : castVal .int .int (.int 0) = .ok (.int 0) :=
+  castVal_int_self (signedValue_small (by decide) (by decide)) (by decide) (by decide)
+
+/-- The identity `int`-to-`int` conversion of one. -/
+theorem castVal_int_one : castVal .int .int (.int 1) = .ok (.int 1) :=
+  castVal_int_self (signedValue_small (by decide) (by decide)) (by decide) (by decide)
+
+/-- The identity `int`-to-`int` conversion of eight. -/
+theorem castVal_int_eight : castVal .int .int (.int 8) = .ok (.int 8) :=
+  castVal_int_self (signedValue_small (by decide) (by decide)) (by decide) (by decide)
+
+/-- The conversion of the literal zero to the unsigned comparison type. -/
+theorem castVal_int_u32_zero : castVal .int .u32 (.int 0) = .ok (.int 0) := by
+  simp [castVal, Val.cast, STy.target, Ty.isInteger, Ty.isPointer, Ty.isSigned,
+    Ty.interpret, Val.signedValue, Val.normalize, Ty.bitWidth]
 
 /-- The `u32`-to-`int` conversion is the identity on an in-range word. -/
 theorem castVal_u32_int_self {a : Int} (h0 : 0 ≤ a) (h1 : a < 2 ^ 32) :
@@ -2712,8 +2712,11 @@ theorem walEval_saltCond_false {P : WalDecoderPointers} {order : ByteOrder}
     (ys := frameSaltBytes f) (walSaltBytes_length hwalLen)
     (frameSaltBytes_length hhdrLen) hsaltCells
     (fun i hi => by
-      have hcell := hframeCells (8 + i) (by omega)
-      rw [show P.frameOff + (8 + i) = P.frameOff + 8 + i by omega] at hcell
+      have h8i : 8 + i < 24 := by
+        have h1 : 8 + i < 8 + 8 := Nat.add_lt_add_left hi 8
+        exact Nat.lt_of_lt_of_le h1 (by decide)
+      have hcell := hframeCells (8 + i) h8i
+      rw [← Nat.add_assoc] at hcell
       rw [frameSaltBytes_getD hi]
       exact hcell)
   have hbeq : bytesEqual m (P.walBlock, P.walOff + 104)
@@ -2721,7 +2724,8 @@ theorem walEval_saltCond_false {P : WalDecoderPointers} {order : ByteOrder}
     simpa [hsalt] using hbeq0
   simp [walDecSaltCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, ha, hb,
     hbeq, castVal_int_zero, castVal_int_one, Val.compare, Val.truthy, cmpOpToVal,
-    STy.usualConversion, STy.usualArith, STy.promote]
+    SExpr.ty, STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+    STy.isIntegral, STy.isSigned, STy.isPointer]
 
 /-- The salt guard's condition is true when the salt byte lists differ. -/
 theorem walEval_saltCond_true {P : WalDecoderPointers} {order : ByteOrder}
@@ -2746,13 +2750,17 @@ theorem walEval_saltCond_true {P : WalDecoderPointers} {order : ByteOrder}
     (ys := frameSaltBytes f) (walSaltBytes_length hwalLen)
     (frameSaltBytes_length hhdrLen) hsaltCells
     (fun i hi => by
-      have hcell := hframeCells (8 + i) (by omega)
-      rw [show P.frameOff + (8 + i) = P.frameOff + 8 + i by omega] at hcell
+      have h8i : 8 + i < 24 := by
+        have h1 : 8 + i < 8 + 8 := Nat.add_lt_add_left hi 8
+        exact Nat.lt_of_lt_of_le h1 (by decide)
+      have hcell := hframeCells (8 + i) h8i
+      rw [← Nat.add_assoc] at hcell
       rw [frameSaltBytes_getD hi]
       exact hcell) hne
   simp [walDecSaltCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, ha, hb,
     hbeq, castVal_int_zero, castVal_int_one, Val.compare, Val.truthy, cmpOpToVal,
-    STy.usualConversion, STy.usualArith, STy.promote]
+    SExpr.ty, STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+    STy.isIntegral, STy.isSigned, STy.isPointer]
 
 /-- The page-number guard's condition at a bound page number. -/
 theorem evalCond_pgno {env : Env} {m : Mem} {v : Int}
@@ -2764,10 +2772,12 @@ theorem evalCond_pgno {env : Env} {m : Mem} {v : Int}
   · subst h
     simp [walDecPgnoCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, hu,
       hcast, castVal_int_u32_zero, Val.compare, Val.truthy, cmpOpToVal,
-      STy.usualConversion, STy.usualArith, STy.promote]
+      SExpr.ty, STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+      STy.isIntegral, STy.isSigned, STy.isPointer]
   · simp [walDecPgnoCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, hu,
       hcast, castVal_int_u32_zero, Val.compare, Val.truthy, cmpOpToVal,
-      STy.usualConversion, STy.usualArith, STy.promote, h]
+      SExpr.ty, STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
+      STy.isIntegral, STy.isSigned, STy.isPointer, h]
 
 /-- The page-number guard is true exactly at a zero page number. -/
 theorem walEval_pgnoCond {f : Frame} {m : Mem} {env : Env}
@@ -2793,11 +2803,11 @@ theorem evalCond_pageSize {env : Env} {m : Mem} {n : Nat}
   by_cases h : n = 0
   · subst h
     simp [walDecPageSizeCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, he,
-      Val.unary, Val.truthy]
+      Val.unary, Val.truthy, SExpr.ty, STy.rank, STy.isIntegral, STy.isSigned]
   · have hzi : ((n : Int)) ≠ 0 := by
       intro hh; exact h (Int.ofNat_inj.mp hh)
     simp [walDecPageSizeCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, he,
-      Val.unary, Val.truthy, h, hzi]
+      Val.unary, Val.truthy, SExpr.ty, STy.rank, STy.isIntegral, STy.isSigned, h, hzi]
 
 /-- The page-size guard is true exactly at a zero page size. -/
 theorem walEval_pageSizeCond {P : WalDecoderPointers} {f : Frame} {m : Mem}
@@ -2812,7 +2822,7 @@ theorem walEval_pageSizeCond {P : WalDecoderPointers} {f : Frame} {m : Mem}
     unfold walSzPage
     exact walEval_fieldLoad env m P.walBlock P.walOff 56 "pWal" walPWalTy "szPage"
       .u32 (c := .u32) (v := .int ((decodeWalHeader f.wal).pageSize : Int))
-      (by decide) hpWal hload
+      hpWal (by decide) hload
   exact evalCond_pageSize he
 
 /-- The first checksum call's argument list evaluates at the decoder's frame. -/
@@ -2828,11 +2838,8 @@ theorem walEvalArgs_cksum1 {P : WalDecoderPointers} {order : ByteOrder}
       .ok [.int (if order = .little then 1 else 0),
         .ptr P.frameBlock P.frameOff, .int 8,
         .ptr P.walBlock (P.walOff + 96), .ptr P.walBlock (P.walOff + 96)] := by
-  cases h : (order = .little)
-  · simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, h, hnative,
-      haFrame, haCksum, walCastPtrPtr, castVal_int_zero, castVal_int_one,
-      castVal_int_eight]
-  · simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, h, hnative,
+  cases order <;>
+    simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, hnative,
       haFrame, haCksum, walCastPtrPtr, castVal_int_zero, castVal_int_one,
       castVal_int_eight]
 
@@ -2859,15 +2866,13 @@ theorem walEvalArgs_cksum2 {P : WalDecoderPointers} {order : ByteOrder}
     unfold walSzPage
     exact walEval_fieldLoad env m P.walBlock P.walOff 56 "pWal" walPWalTy "szPage"
       .u32 (c := .u32) (v := .int ((decodeWalHeader f.wal).pageSize : Int))
-      (by decide) hpWal hload
+      hpWal (by decide) hload
   have hpgLt32 : ((decodeWalHeader f.wal).pageSize : Int) < 2 ^ 32 := by omega
   have hcast : castVal .u32 .int (.int ((decodeWalHeader f.wal).pageSize : Int)) =
       .ok (.int ((decodeWalHeader f.wal).pageSize : Int)) :=
     castVal_u32_int_self (Int.natCast_nonneg _) hpgLt32
-  cases h : (order = .little)
-  · simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, h, hnative, hpWal,
-      haData, haCksum, he, hcast, walCastPtrPtr, castVal_int_zero, castVal_int_one]
-  · simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, h, hnative, hpWal,
+  cases order <;>
+    simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, hnative, hpWal,
       haData, haCksum, he, hcast, walCastPtrPtr, castVal_int_zero, castVal_int_one]
 
 /-- The degenerate frame: the heap is unchanged and the checksum did not run. -/
@@ -2877,7 +2882,7 @@ theorem WalDecoderFrame.refl (P : WalDecoderPointers) (m : Mem) :
   · intro b j blk _ _ _ _; rfl
   · intro b blk hb; exact ⟨blk, hb, rfl, rfl⟩
   · intro b blk hnone hsome; rw [hnone] at hsome; cases hsome
-  · exact ⟨Nat.le_refl _, by omega⟩
+  · exact ⟨Nat.le_refl _, Nat.le_add_right _ _⟩
 
 /-- The frame after one four-byte helper allocation. -/
 theorem walDecoderFrame_one {P : WalDecoderPointers} {m m' : Mem}
@@ -2905,7 +2910,7 @@ theorem walDecoderFrame_one {P : WalDecoderPointers} {m m' : Mem}
     · rw [hblocks b hb, hnone] at hsome
       cases hsome
   · rw [hnext]
-    exact ⟨Nat.le_succ _, by omega⟩
+    exact ⟨Nat.le_succ _, Nat.add_le_add_left (by decide : 1 ≤ 4) m.next⟩
 
 /-! ## The declaration stage -/
 
@@ -3019,14 +3024,13 @@ theorem walDec_saltRun_reject {P : WalDecoderPointers} {order : ByteOrder}
 `walGet4byte_call` at `k = 0`, `x = "pgno"`, and exposes the fresh four-byte
 block and the untouched live blocks. -/
 theorem walDec_pgnoRun {P : WalDecoderPointers} {order : ByteOrder}
-    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {p : Program}
-    {K : SCont}
+    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {K : SCont}
     (hAdm : WalDecoderAdmitted P order previous f m)
     (haFrame : env "aFrame" = some (.ptr P.frameBlock P.frameOff)) :
     ∃ (m₁ : Mem) (n : Nat),
-      SRunN ⟨env, m, p, .int, walDecBodyPostSalt, K⟩ n
+      SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostSalt, K⟩ n
         (.step ⟨Env.update env "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int)),
-          m₁, p, .int, walDecBodyPostPgnoCall, K⟩) ∧
+          m₁, walDecoderProg, .int, walDecBodyPostPgnoCall, K⟩) ∧
       m₁.next = m.next + 1 ∧
       (∃ blk : Alloc, m₁.blocks m.next = some blk ∧ blk.size = 4) ∧
       (∀ b' : Block, b' ≠ m.next → m₁.blocks b' = m.blocks b') := by
@@ -3125,7 +3129,10 @@ theorem walDec_cksumCall1 {P : WalDecoderPointers} {order : ByteOrder}
   have hargs' : Sealean.C.Source.evalArgs env m
       [.var "nativeCksum" .int, .var "aFrame" (.ptr .u8), .num 8 .int,
        .var "aCksum" (.ptr .u32), .var "aCksum" (.ptr .u32)]
-      (walChecksumEmittedFunc.params.map (·.2)) = _ := by
+      (walChecksumEmittedFunc.params.map (·.2)) =
+      .ok [.int (if order = .little then 1 else 0),
+        .ptr P.frameBlock P.frameOff, .int 8,
+        .ptr P.walBlock (P.walOff + 96), .ptr P.walBlock (P.walOff + 96)] := by
     rw [walChecksumEmittedFunc_shape.2.2]; exact hargs
   exact walChecksumDecoder_call P.frameBlock P.frameOff 8 (f.hdr.take 8)
     (.ptr P.walBlock (P.walOff + 96)) previous P.walBlock (P.walOff + 96)
@@ -3180,8 +3187,11 @@ theorem walDec_cksumCall2 {P : WalDecoderPointers} {order : ByteOrder}
   have hargs' : Sealean.C.Source.evalArgs env m₁
       [.var "nativeCksum" .int, .var "aData" (.ptr .u8), walSzPage,
        .var "aCksum" (.ptr .u32), .var "aCksum" (.ptr .u32)]
-      (walChecksumEmittedFunc.params.map (·.2)) = _ := by
-    rw [walChecksumEmittedFunc_shape.2.2]; exact hargs
+      (walChecksumEmittedFunc.params.map (·.2)) =
+      .ok [.int (if order = .little then 1 else 0), .ptr P.dataBlock P.dataOff,
+        .int ((decodeWalHeader f.wal).pageSize : Int),
+        .ptr P.walBlock (P.walOff + 96), .ptr P.walBlock (P.walOff + 96)] := by
+    rw [walChecksumEmittedFunc.shape.2.2]; exact hargs
   exact walChecksumDecoder_call P.dataBlock P.dataOff
     (decodeWalHeader f.wal).pageSize f.page
     (.ptr P.walBlock (P.walOff + 96)) (extend order previous (f.hdr.take 8))
@@ -3326,7 +3336,7 @@ theorem walDecodeFrame_early_pageZero (P : WalDecoderPointers) (order : ByteOrde
   obtain ⟨m₁, n₁, hrun, hnext, hnew, hblocks⟩ :=
     walDec_pgnoRun (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-      (p := walDecoderProg) (K := .stop) hadm (walDecEnv_aFrame haFrame)
+      (K := .stop) hadm (walDecEnv_aFrame haFrame)
   have hu : (Env.update (walDecEnv
         (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
         "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int))) "pgno" =
@@ -3410,7 +3420,7 @@ theorem walDecodeFrame_early_pageSizeZero (P : WalDecoderPointers)
   obtain ⟨m₁, n₁, hrun, hnext, hnew, hblocks⟩ :=
     walDec_pgnoRun (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-      (p := walDecoderProg) (K := .stop) hadm (walDecEnv_aFrame haFrame)
+      (K := .stop) hadm (walDecEnv_aFrame haFrame)
   have hu : (Env.update (walDecEnv
         (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
         "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int))) "pgno" =
