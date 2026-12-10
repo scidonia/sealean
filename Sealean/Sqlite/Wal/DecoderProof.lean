@@ -6556,6 +6556,9 @@ theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
   · rw [hnextTot]; exact Nat.le_add_right _ _
   · rw [hnextTot]; exact Nat.add_le_add_left (by decide : 4 ≤ 4) m.next
 
+set_option maxRecDepth 1000000
+set_option maxHeartbeats 4000000
+
 /-! ## Witness heaps for the exit rows -/
 
 /-- The `Wal` context of a witness heap: 144 bytes carrying the page-size
@@ -6777,7 +6780,8 @@ theorem witnessBadA_bytes :
 theorem witnessBadA_candidate :
     candidate .little ⟨0, 0⟩ witnessFrameBadA = witnessChecksum := by
   unfold candidate
-  rw [witnessBadA_bytes, witnessFrame_candidate]
+  rw [witnessBadA_bytes]
+  exact witnessFrame_candidate
 
 theorem witnessBadA_ne :
     (candidate .little ⟨0, 0⟩ witnessFrameBadA).a ≠
@@ -6794,7 +6798,8 @@ theorem witnessBadB_bytes :
 theorem witnessBadB_candidate :
     candidate .little ⟨0, 0⟩ witnessFrameBadB = witnessChecksum := by
   unfold candidate
-  rw [witnessBadB_bytes, witnessFrame_candidate]
+  rw [witnessBadB_bytes]
+  exact witnessFrame_candidate
 
 theorem witnessBadB_a :
     (candidate .little ⟨0, 0⟩ witnessFrameBadB).a =
