@@ -120,7 +120,7 @@ per-file pins and the tree digest, applies the five transforms inside
 backend/driver/main.exe`, and records the resulting binary. The supplied
 archive or checkout is never mutated. `--check-only` performs the same
 verification without patching or building, extracts to a temporary directory
-outside the repository, and writes nothing.
+outside the repository, and writes nothing to the repository itself.
 
 Each step prints one `PASS <row>` or `FAIL <row>: <detail>` line, and the run
 ends with `<n> passed, 0 failed`. The row set is `versions`; `pins`; one
@@ -202,9 +202,9 @@ its include of the pinned projection resolves inside the stage.
 it: `repo -> --repo` and `prefix/lib/cerberus-lib/runtime -> --runtime`. It
 then runs the driver from the staging directory with
 `CERB_INSTALL_PREFIX=prefix` on the unit path `repo/<unit>`. Everything the
-exporter records is therefore relative to the stage: source files appear as
-`repo/...` and runtime headers as `./prefix/...`. No absolute path and no
-checkout location reaches a fixture.
+exporter records is therefore relative to the stage: paths name `repo/...` or
+`prefix/...`, sometimes with one leading `./`, and no absolute path or checkout
+location reaches a fixture.
 
 The compact fixture is the driver's stdout with each line's leading whitespace
 removed, the remaining lines joined, and exactly one trailing newline. The
@@ -220,8 +220,9 @@ copy of the repository produce byte-identical fixtures, which is the path
 independence the staging layout buys. `--keep-stage` keeps the staging
 directory and prints its path; otherwise it is removed on exit.
 
-Every path in the six fixtures is under `repo/` or `./prefix/`. The validator's
-`paths` row strips one leading `./` and rejects any other prefix.
+Every path in the six fixtures is under `repo/` or `prefix/` after at most one
+leading `./`. The validator's `paths` row strips that one `./` and rejects any
+other prefix.
 
 ## 5. Fixtures and the manifest
 
@@ -269,7 +270,7 @@ no driver binary, no toolchain and no network. Its rows, in order, are:
 Observed on the tracked fixtures: `6 passed, 0 failed` without `--negative` and
 `7 passed, 0 failed` with it, exit 0 in both cases; the negative run prints the
 mutated copy's `FAIL digest` line before its passing `negative` row. The
-validator writes nothing.
+validator writes nothing to the repository or the fixture directory.
 
 ## 6. The CabsImport consumption path
 
@@ -446,7 +447,7 @@ could change the fixtures while every pin still matched.
 
 Validate the tracked fixtures and the recipe with no toolchain at all; the
 check is offline and read-only, needs no OCaml and no driver binary, and writes
-nothing:
+nothing to the repository or fixture directory:
 
 ```sh
 bash tools/cerberus_oracle/check.sh --dir tests/oracle/cabs
