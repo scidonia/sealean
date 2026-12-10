@@ -6675,7 +6675,8 @@ theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
         intro i hi
         have hne : (0 + 56) + i ≠ 85 := by
           intro h
-          exact absurd (h ▸ Nat.le_add_right 56 i) (by decide : ¬ 56 ≤ 85)
+          have hlt : (0 + 56) + i < 60 := by simpa using Nat.add_lt_add_left hi 56
+          exact absurd (h ▸ hlt) (by decide : ¬ (85 : Nat) < 60)
         have hin : 56 ≤ (0 + 56) + i ∧ (0 + 56) + i < 60 :=
           ⟨Nat.le_add_right 56 i, by simpa using Nat.add_lt_add_left hi 56⟩
         have hsub : (0 + 56) + i - 56 = i := Nat.add_sub_cancel_left 56 i
@@ -6732,7 +6733,7 @@ theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
     rfl, hsz, hbig, hsalt, rfl, rfl, by decide, by decide,
     rfl, hframeInb, rfl, hframeCells, hdataInb, rfl, hdataCells,
     rfl, rfl, by decide, rfl, rfl, by decide,
-    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inr (Or.inl (by decide)))),
     by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
     by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
     by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
