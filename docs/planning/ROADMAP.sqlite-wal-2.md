@@ -148,6 +148,43 @@ trust ledger.
           ]
         }
       ]
+    },
+    {
+      "revision": 6,
+      "source": "#proposal",
+      "reason": "declCell and externOk make the universal Frame writable/inBounds and returning-memory theorems false; the statements must carry their true non-allocating/non-extern hypotheses, and the two consumers need the premise discharged, so E owns Frame and those consumer sites",
+      "changes": [
+        {
+          "item": "E",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "Sealean/C/Source/Compose.lean"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/Proofs/Hoare.lean",
+            "Sealean/Examples/ParserSlice.lean"
+          ]
+        }
+      ]
     }
   ],
   "collector": "dag/sqlite-wal",
@@ -202,7 +239,10 @@ trust ledger.
         "docs/c-semantics.md",
         "Sealean/C/Source/Fragment.lean",
         "Sealean/Sqlite/Wal/Program.lean",
-        "Sealean/C/Source/Compose.lean"
+        "Sealean/C/Source/Compose.lean",
+        "Sealean/Contracts/Frame.lean",
+        "Sealean/Proofs/Hoare.lean",
+        "Sealean/Examples/ParserSlice.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
