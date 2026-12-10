@@ -1014,4 +1014,79 @@ theorem walCopyBytes4
     rw [walStoreByte_blocks_other (blk := walFresh4) (o := 0) (v := b0) hb']
     simp [l0, Mem.alloc, hb']
   · simpa using hblk4
+theorem walGet4byte_body_run
+    (p : Program) (b : Block) (o : Nat) (bytes4 : Bytes) (m : Mem) (k : SCont)
+    (blk : Alloc)
+    (hlen : bytes4.length = 4)
+    (hlive : m.blocks b = some blk)
+    (hfresh : m.blocks m.next = none)
+    (hb : o + 4 ≤ blk.size)
+    (hdata : ∀ j, j < 4 → blk.data (o + j) = .byte (bytes4.getD j 0)) :
+    ∃ (m' : Mem) (env' : Env),
+      SRunN ⟨Sealean.C.Source.bindParams walGet4byteFunc.params [.ptr b o], m, p,
+        .u32, walHelperBody, k⟩ 4
+        (.step ⟨env', m', p, .u32,
+          .ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))), k⟩) ∧
+      env' "x" = some (.ptr m.next 0) ∧
+      m'.next = m.next + 1 ∧
+      (∀ j, j < 4 → m'.cell? m.next j = some (.byte (bytes4.getD j 0))) ∧
+      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') := by
+  let env0 : Env := Sealean.C.Source.bindParams walGet4byteFunc.params [.ptr b o]
+  have hp : env0 "p" = some (.ptr b o) := by
+    simp [env0, walGet4byteFunc, Sealean.C.Source.bindParams]
+  have hx0 : env0 "x" = none := by
+    simp [env0, walGet4byteFunc, Sealean.C.Source.bindParams]
+  let env1 : Env := Env.update env0 "x" (.ptr m.next 0)
+  have hp1 : env1 "p" = some (.ptr b o) := by
+    simp [env1, Env.update, hp]
+  have hx1 : env1 "x" = some (.ptr m.next 0) := by
+    simp [env1, Env.update]
+  obtain ⟨m2, hcopy, hnext, hcells, hblocks, hblk⟩ :=
+    walCopyBytes4 m b o blk bytes4 hlen hlive hb hdata hfresh
+  have hev : Sealean.C.Source.evalLibArgs env1 (m.alloc 4).1
+      [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int]
+      [.objPtr, .objPtr, .size] = .ok [.ptr m.next 0, .ptr b o, .int 4] := rfl
+  have hargs : Sealean.C.Source.externCallExec env1 (m.alloc 4).1 "memcpy"
+      [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] = .ok (m2, .undef) := by
+    unfold Sealean.C.Source.externCallExec
+    simp only [libSig, hev, Sealean.C.Source.externExec]
+    have htoNat : Int.toNat 4 = 4 := rfl
+    rw [htoNat]
+    rw [if_neg (by decide : ¬ (4 : Int) < 0)]
+    rw [hcopy]
+  have hstep1 : SStep ⟨env0, m, p, .u32, expectedGet4byteBody, k⟩
+      (.step ⟨env0, m, p, .u32, .declCell "x" .u32,
+        .seq (.seq (.externCall "memcpy"
+          [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none)
+          (.ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))))) k⟩) :=
+    SStep.seqStep
+  have hstep2 : SStep ⟨env0, m, p, .u32, .declCell "x" .u32,
+      .seq (.seq (.externCall "memcpy"
+        [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none)
+        (.ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))))) k⟩
+      (.step ⟨env1, (m.alloc 4).1, p, .u32,
+        .seq (.externCall "memcpy"
+          [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none)
+          (.ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32)))), k⟩) :=
+    SStep.declCell (m' := (m.alloc 4).1) (b := m.next) rfl SResume.seq
+  have hstep3 : SStep ⟨env1, (m.alloc 4).1, p, .u32,
+      .seq (.externCall "memcpy"
+        [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none)
+        (.ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32)))), k⟩
+      (.step ⟨env1, (m.alloc 4).1, p, .u32,
+        .externCall "memcpy"
+          [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none,
+        .seq (.ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32)))) k⟩) :=
+    SStep.seqStep
+  have hstep4 : SStep ⟨env1, (m.alloc 4).1, p, .u32,
+      .externCall "memcpy"
+        [.var "x" (.ptr .u32), .var "p" (.ptr .u8), .num 4 .int] none,
+      .seq (.ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32)))) k⟩
+      (.step ⟨env1, m2, p, .u32,
+        .ret (some (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))), k⟩) :=
+    SStep.externOk (ps := [.objPtr, .objPtr, .size]) (ret := .void) rfl hargs rfl SResume.seq
+  refine ⟨m2, env1, ?_, hx1, hnext, hcells, hblocks⟩
+  rw [walHelperBody_eq]
+  exact SRunN.step hstep1 (SRunN.step hstep2 (SRunN.step hstep3
+    (SRunN.step hstep4 (SRunN.zero _))))
 end Sealean.Sqlite.Wal
