@@ -30,6 +30,18 @@ nix dev shell; `lake build` is the whole build.
   never as passed.
   The scripts never fetch the tree, and none of these checks is part of
   `lake build`.
+- Pillow native check (conditional): it needs the pinned Pillow 12.3.0 and
+  13.0.0 and libjpeg-turbo 3.1.4 source trees named by
+  `docs/planning/pillow-source-pin.md` sections 1-2, plus cmake, a C compiler,
+  GNU make, `pkg-config`, and a Python whose headers, `setuptools` and
+  `pybind11` are importable. When the trees are supplied, run
+  `bash tools/pillow_native.sh --check --pillow-12 DIR --pillow-13 DIR --libjpeg DIR [--work DIR]`;
+  it checks the five pinned identity groups before building, builds
+  libjpeg-turbo and both Pillow trees under AddressSanitizer, prints one
+  `PASS`/`FAIL` line per check and ends with `13 passed, 0 failed`, and
+  `bash tests/pillow/native_witness_contract.sh --pillow-12 DIR --pillow-13 DIR --libjpeg DIR`
+  asserts its eight outcomes A1-A8. Neither script fetches a tree, and neither
+  check is part of `lake build`.
 
 ## Allowed axioms
 

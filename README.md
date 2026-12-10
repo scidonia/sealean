@@ -52,6 +52,22 @@ the C source's meaning or compiled code. `docs/sqlite-wal.md` is the full record
 `docs/c-semantics.md` section 9 states what those readers refuse and where their
 trust boundaries lie.
 
+The Pillow JPEG decoder case is the fourth kernel-checked unit:
+`Sealean/Pillow/Jpeg/Contract.lean` states the row-buffer relation
+`bytes = (bits * xsize + 7) / 8`, the allocation overflow test, the 13.0.0
+geometry guard and the libjpeg scanline read; `Sealean/Pillow/Jpeg/GuardProof.lean`
+emits the guard and one read from the pinned `c/pillow/jpegdecode_13.c` and the
+unguarded 12.3.0 read from `c/pillow/jpegdecode_12.c` at elaboration time, types
+both slices, and proves that a firing guard returns the i32 word for `-1` before
+any read and a passing guard reaches a read whose assumed
+`output_width * output_components` extent fits the row buffer, while the 12.3.0
+form is refuted at the SOF3 witness by a 600-byte buffer and a 1200-byte write.
+libjpeg's output geometry and write extent are the named trust boundary, and
+`docs/pillow-jpeg.md` is the full record. The slice is the guard and one read,
+not the decode loop, and the native AddressSanitizer result recorded in
+`tests/pillow/README.md` is an observation of two pinned fixtures and two pinned
+builds rather than a theorem.
+
 The semantic core is modelled on CompCert's Clight and memory model, the C
 target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
 emits C in). That is the semantic lineage, not a build step: this repository
