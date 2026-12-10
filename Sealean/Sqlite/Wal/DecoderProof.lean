@@ -6611,14 +6611,12 @@ theorem walWitnessMemFor_blocks_cases {f : Frame} {selector : UInt8}
 /-- The `0xaa` output block's word at offset zero. -/
 theorem walWitnessOut_load0 (f : Frame) (selector : UInt8) (psBytes : Bytes) :
     (walWitnessMemFor f selector psBytes).load .u32 3 0 =
-      .ok (.int (0xAAAAAAAA : Int)) := by
-  decide
+      .ok (.int (0xAAAAAAAA : Int)) := rfl
 
 /-- The `0xaa` output block's word at offset four. -/
 theorem walWitnessOut_load4 (f : Frame) (selector : UInt8) (psBytes : Bytes) :
     (walWitnessMemFor f selector psBytes).load .u32 3 4 =
-      .ok (.int (0xAAAAAAAA : Int)) := by
-  decide
+      .ok (.int (0xAAAAAAAA : Int)) := rfl
 
 /-- Admission on a witness heap whose byte-level facts are supplied. -/
 theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
@@ -6648,12 +6646,21 @@ theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
       (walWitnessMemFor f selector psBytes).cell? 1 (0 + 104 + j) =
         some (.byte ((walSaltBytes f).getD j 0)) := by
     intro j hj
-    have hsize : j < 144 := by omega
-    have hne : 104 + j ≠ 85 := by omega
-    have hnot1 : ¬ (56 ≤ 104 + j ∧ 104 + j < 60) := by omega
-    have hnot2 : ¬ (96 ≤ 104 + j ∧ 104 + j < 104) := by omega
-    have hin : 104 ≤ 104 + j ∧ 104 + j < 112 := by omega
-    have hsub : 104 + j - 104 = j := by omega
+    have hsize : 104 + j < 144 := by
+      have h := Nat.add_lt_add_left hj 104
+      exact Nat.lt_trans (by simpa using h) (by decide : 112 < 144)
+    have hne : 104 + j ≠ 85 := by
+      intro h
+      exact absurd (h ▸ Nat.le_add_right 104 j) (by decide : ¬ 104 ≤ 85)
+    have hnot1 : ¬ (56 ≤ 104 + j ∧ 104 + j < 60) := by
+      intro h
+      exact absurd (Nat.lt_of_le_of_lt (Nat.le_add_right 104 j) h.2)
+        (by decide : ¬ 104 < 60)
+    have hnot2 : ¬ (96 ≤ 104 + j ∧ 104 + j < 104) :=
+      fun h => Nat.not_lt.mpr (Nat.le_add_right 104 j) h.2
+    have hin : 104 ≤ 104 + j ∧ 104 + j < 112 :=
+      ⟨Nat.le_add_right 104 j, by simpa using Nat.add_lt_add_left hj 104⟩
+    have hsub : 104 + j - 104 = j := Nat.add_sub_cancel_left 104 j
     simp [Mem.cell?, walWitnessMemFor, walWitnessWalAllocFor, hsize, hne,
       hnot1, hnot2, hin, hsub]
   have hsz : (walWitnessMemFor f selector psBytes).load .u32 1 (0 + 56) =
@@ -6663,12 +6670,15 @@ theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
     have hle := load_u32_eq_leWord (m := walWitnessMemFor f selector psBytes)
       (b := 1) (blk := walWitnessWalAllocFor f selector psBytes) (o := 0 + 56)
       (d := fun i => psBytes.getD i 0) hblk
-      (by decide) (by decide)
+      (by show (0 + 56) + 4 ≤ 144; decide) (by decide)
       (by
         intro i hi
-        have hne : (0 + 56) + i ≠ 85 := by omega
-        have hin : 56 ≤ (0 + 56) + i ∧ (0 + 56) + i < 60 := by omega
-        have hsub : (0 + 56) + i - 56 = i := by omega
+        have hne : (0 + 56) + i ≠ 85 := by
+          intro h
+          exact absurd (h ▸ Nat.le_add_right 56 i) (by decide : ¬ 56 ≤ 85)
+        have hin : 56 ≤ (0 + 56) + i ∧ (0 + 56) + i < 60 :=
+          ⟨Nat.le_add_right 56 i, by simpa using Nat.add_lt_add_left hi 56⟩
+        have hsub : (0 + 56) + i - 56 = i := Nat.add_sub_cancel_left 56 i
         simp [walWitnessWalAllocFor, hne, hin, hsub])
     rw [hle, hpsWord]
   have hbig : (walWitnessMemFor f selector psBytes).load .u8 1 (0 + 85) =
@@ -6677,18 +6687,21 @@ theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
         some (walWitnessWalAllocFor f selector psBytes) := by simp [walWitnessMemFor]
     have hload := load_u8_byte (m := walWitnessMemFor f selector psBytes) (b := 1)
       (o := 0 + 85) (blk := walWitnessWalAllocFor f selector psBytes) (v := selector)
-      hblk (by decide) (by simp [walWitnessWalAllocFor])
+      hblk (by show (0 + 85) < 144; decide) (by simp [walWitnessWalAllocFor])
     rw [hload, hselector]
     cases order <;> rfl
   have hframeInb : (walWitnessMemFor f selector psBytes).inBounds 2 0 24 = true := by
-    have hle : 24 ≤ f.hdr.length + f.page.length := by rw [hhdrLen]; omega
+    have hle : 24 ≤ f.hdr.length + f.page.length := by
+      rw [hhdrLen]
+      exact Nat.le_add_right 24 f.page.length
     simp [Mem.inBounds, walWitnessMemFor, walWitnessFrameAllocFor, hle]
   have hframeCells : ∀ j, j < 24 →
       (walWitnessMemFor f selector psBytes).cell? 2 (0 + j) =
         some (.byte (f.hdr.getD j 0)) := by
     intro j hj
     have hjlen : j < f.hdr.length := by rw [hhdrLen]; exact hj
-    have hsize : j < f.hdr.length + f.page.length := by omega
+    have hsize : j < f.hdr.length + f.page.length :=
+      Nat.lt_of_lt_of_le hjlen (Nat.le_add_right f.hdr.length f.page.length)
     have hcell : (walWitnessMemFor f selector psBytes).cell? 2 (0 + j) =
         some (.byte ((f.hdr ++ f.page).getD (0 + j) 0)) := by
       simp [Mem.cell?, walWitnessMemFor, walWitnessFrameAllocFor, hsize]
@@ -6696,34 +6709,38 @@ theorem walDecoderAdmitted_witnessFor (f : Frame) (selector : UInt8)
     have hget := walGetD_append_left f.hdr f.page (0 : UInt8) j hjlen
     simpa using congrArg (fun v => some (MemVal.byte v)) hget
   have hdataInb : (walWitnessMemFor f selector psBytes).inBounds 2 24 f.page.length = true := by
-    have hle : 24 + f.page.length ≤ f.hdr.length + f.page.length := by rw [hhdrLen]
+    have hle : 24 + f.page.length ≤ f.hdr.length + f.page.length := by
+      rw [hhdrLen]
+      exact Nat.le_refl _
     simp [Mem.inBounds, walWitnessMemFor, walWitnessFrameAllocFor, hle]
   have hdataCells : ∀ j, j < f.page.length →
       (walWitnessMemFor f selector psBytes).cell? 2 (24 + j) =
         some (.byte (f.page.getD j 0)) := by
     intro j hj
-    have hsize : 24 + j < f.hdr.length + f.page.length := by rw [hhdrLen]; omega
+    have hsize : 24 + j < f.hdr.length + f.page.length := by
+      rw [hhdrLen]
+      exact Nat.add_lt_add_left hj 24
     have hcell : (walWitnessMemFor f selector psBytes).cell? 2 (24 + j) =
         some (.byte ((f.hdr ++ f.page).getD (24 + j) 0)) := by
       simp [Mem.cell?, walWitnessMemFor, walWitnessFrameAllocFor, hsize]
     rw [hcell]
     have hget := walGetD_append_right f.hdr f.page (0 : UInt8) j hj
-    rw [← hhdrLen] at hget
+    rw [hhdrLen] at hget
     simpa using congrArg (fun v => some (MemVal.byte v)) hget
   refine ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hnext, hlt,
-    by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide, by decide, by decide, by decide, rfl,
     rfl, hsz, hbig, hsalt, rfl, rfl, by decide, by decide,
-    by decide, hframeInb, rfl, hframeCells, hdataInb, rfl, hdataCells,
-    by decide, by decide, by decide, by decide, by decide, by decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide,
-    by unfold DisjointRanges; decide⟩
+    rfl, hframeInb, rfl, hframeCells, hdataInb, rfl, hdataCells,
+    rfl, rfl, by decide, rfl, rfl, by decide,
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide))),
+    by unfold DisjointRanges; exact Or.inr (Or.inr (Or.inl (by decide)))⟩
 
 /-! ## The exit-row witnesses' concrete facts -/
 
