@@ -1016,9 +1016,9 @@ def hasMemcmpZeroAt (s : SStmt) (n : Nat) : Bool :=
     | _ => false) s
 
 /-- The hoisted short-circuit guard: the first call's destination is the local
-the first test mentions, the true branch leaves the statement, and the second
-call (whose destination the second test mentions) is inside the false branch.
-Both calls pass `&aFrame[o]` for the given offsets. -/
+the first test mentions, and the second call (whose destination the second test
+mentions) is inside the false branch. Both calls pass `&aFrame[o]` for the
+given offsets. The branch bodies themselves are not constrained. -/
 def hasHoistedShortCircuitAt (s : SStmt) (f : String) (o₁ o₂ : Nat) : Bool :=
   anySubStmt (fun st => match st with
     | .seq (.call g [a₁] (some (x, _)))
