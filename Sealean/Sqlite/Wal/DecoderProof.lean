@@ -1896,4 +1896,185 @@ theorem SRunN_oldMeta {s : SState} {n : Nat} {o : SOutcome} (h : SRunN s n o)
   | fault hstep => exact SStep_oldMeta hstep hm
   | step hstep _ ih => exact ih (SStep_oldMeta hstep hm)
 
+/-! ## The decoder's checksum admissions -/
+
+/-- The `getD` of a `take` is the original list's byte. -/
+theorem getD_take_of_lt (xs : Bytes) :
+    ∀ (n j : Nat), j < n → (xs.take n).getD j 0 = xs.getD j 0
+  | 0, j, hj => absurd hj (Nat.not_lt_zero j)
+  | n + 1, j, hj => by
+      cases xs with
+      | nil => simp
+      | cons b rest =>
+          cases j with
+          | zero => rfl
+          | succ j =>
+              rw [List.take_succ_cons, List.getD_cons_succ, List.getD_cons_succ]
+              exact getD_take_of_lt rest n j (Nat.lt_of_succ_lt_succ hj)
+
+/-- A range in a live block is in bounds. -/
+theorem inBounds_of_le {m : Mem} {b : Block} {o n : Nat} {blk : Alloc}
+    (hblk : m.blocks b = some blk) (h : o + n ≤ blk.size) :
+    m.inBounds b o n = true := by
+  simp [Mem.inBounds, hblk, h]
+
+/-- A writable block range is a writable memory range. -/
+theorem writable_of_canWrite {m : Mem} {b : Block} {o n : Nat} {blk : Alloc}
+    (hblk : m.blocks b = some blk) (h : blk.canWrite o n = true) :
+    m.writable b o n = true := by
+  simp [Mem.writable, hblk, h]
+
+/-- The rolling pair is four-byte aligned when the context is. -/
+theorem walRollingAlign {P : WalDecoderPointers} (h : P.walOff % 4 = 0) :
+    (P.walOff + 96) % 4 = 0 := by
+  rw [Nat.add_mod, h]
+
+/-- A live seed pointer satisfies the checksum helper's seed case. -/
+theorem walSeed_live {sb : Block} {so : Offset} {seed : Checksum} {m : Mem}
+    (hb : sb ≠ 0) (hal : so % 4 = 0)
+    (h0 : m.load .u32 sb so = .ok (.int (seed.a : Int)))
+    (h1 : m.load .u32 sb (so + 4) = .ok (.int (seed.b : Int))) :
+    (match (Val.ptr sb so : Val) with
+     | .ptr 0 0 => seed = ⟨0, 0⟩
+     | .ptr sb' so' => sb' ≠ 0 ∧ so' % 4 = 0 ∧
+         m.load .u32 sb' so' = .ok (.int (seed.a : Int)) ∧
+         m.load .u32 sb' (so' + 4) = .ok (.int (seed.b : Int))
+     | _ => False) := by
+  cases sb with
+  | zero => exact absurd rfl hb
+  | succ n => exact ⟨by simp, hal, h0, h1⟩
+
+/-- The frame header's first eight bytes are clear of the rolling pair. -/
+theorem walFrame_outside_output {P : WalDecoderPointers}
+    (hd : DisjointRanges P.walBlock P.walOff 144 P.frameBlock P.frameOff 24)
+    (ho : P.frameBlock = P.walBlock) :
+    P.frameOff + 8 ≤ P.walOff + 96 ∨ P.walOff + 96 + 8 ≤ P.frameOff := by
+  unfold DisjointRanges at hd
+  rcases hd with h | h | h | h | h
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd ho.symm h
+  · right
+    show P.walOff + 104 ≤ P.frameOff
+    exact Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h
+  · left
+    exact Nat.le_trans (Nat.add_le_add_left (by decide : 8 ≤ 24) P.frameOff)
+      (Nat.le_trans h (Nat.le_add_right P.walOff 96))
+
+/-- The page is clear of the rolling pair. -/
+theorem walPage_outside_output {P : WalDecoderPointers} {f : Frame}
+    (hd : DisjointRanges P.walBlock P.walOff 144 P.dataBlock P.dataOff f.page.length)
+    (ho : P.dataBlock = P.walBlock) (hpos : 0 < f.page.length) :
+    P.dataOff + f.page.length ≤ P.walOff + 96 ∨
+      P.walOff + 96 + 8 ≤ P.dataOff := by
+  unfold DisjointRanges at hd
+  rcases hd with h | h | h | h | h
+  · exact absurd h (by decide)
+  · exact absurd h (Nat.ne_of_gt hpos)
+  · exact absurd ho.symm h
+  · right
+    show P.walOff + 104 ≤ P.dataOff
+    exact Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h
+  · left
+    exact Nat.le_trans h (Nat.le_add_right P.walOff 96)
+
+/-- A page cell is outside the rolling pair. -/
+theorem walPage_cell_outside {P : WalDecoderPointers} {f : Frame}
+    (hd : DisjointRanges P.walBlock P.walOff 144 P.dataBlock P.dataOff f.page.length)
+    (hpos : 0 < f.page.length) (j : Nat) (hj : j < f.page.length) :
+    P.dataBlock ≠ P.walBlock ∨ P.dataOff + j < P.walOff + 96 ∨
+      P.walOff + 96 + 8 ≤ P.dataOff + j := by
+  unfold DisjointRanges at hd
+  rcases hd with h | h | h | h | h
+  · exact absurd h (by decide)
+  · exact absurd (h ▸ hj) (Nat.not_lt_zero j)
+  · exact Or.inl (Ne.symm h)
+  · right; right
+    show P.walOff + 104 ≤ P.dataOff + j
+    exact Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff)
+      (Nat.le_trans h (Nat.le_add_right P.dataOff j))
+  · right; left
+    exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hj P.dataOff)
+      (Nat.le_trans h (Nat.le_add_right P.walOff 96))
+
+/-- The decoder's first checksum call is admitted: the frame header's first
+eight bytes against the rolling pair in place. -/
+theorem walChecksumAdmitted_hdr (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m) :
+    WalChecksumAdmitted (order = .little) P.frameBlock P.frameOff 8
+      (f.hdr.take 8) (.ptr P.walBlock (P.walOff + 96)) previous
+      P.walBlock (P.walOff + 96) m := by
+  obtain ⟨_, _, hhdrLen, _, _, _, hlive, hwalNe, _, _, _, _, hwalInb, hwalAl, _, _, _,
+    hprevA, hprevB, _, _, hwalWr, hframeInb, hframeAl, hframeCells, hdataInb, hdataAl,
+    hdataCells, _, _, _, _, _, _, _, _, _, _, _, _, _, hwf, hwd⟩ := h
+  obtain ⟨walblk, hwalblk, hwalsize⟩ := wal_inBounds hwalInb
+  obtain ⟨frblk, hfrblk, hfrsize⟩ := wal_inBounds hframeInb
+  have hal96 : (P.walOff + 96) % 4 = 0 := walRollingAlign hwalAl
+  refine ⟨⟨by decide, by decide, by decide⟩, ?_, hframeAl, ?_, ?_, ?_, hal96,
+    ?_, hwalWr, ?_⟩
+  · rw [List.length_take, hhdrLen]
+    decide
+  · exact inBounds_of_le hfrblk
+      (Nat.le_trans (Nat.add_le_add_left (by decide : 8 ≤ 24) P.frameOff) hfrsize)
+  · intro j hj
+    rw [getD_take_of_lt f.hdr 8 j hj]
+    exact hframeCells j (Nat.lt_trans hj (by decide : 8 < 24))
+  · exact walSeed_live hwalNe hal96 hprevA (by simpa using hprevB)
+  · exact inBounds_of_le hwalblk
+      (Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) hwalsize)
+  · intro ho
+    exact walFrame_outside_output hwf ho
+
+/-- The decoder's second checksum call is admitted: the page against the
+rolling pair, whose seed the first call left in place. -/
+theorem walChecksumAdmitted_page (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m m₁ : Mem) (seed : Checksum)
+    (h : WalDecoderAdmitted P order previous f m)
+    (hsz : (decodeWalHeader f.wal).pageSize ≠ 0)
+    (hmeta : OldMeta m m₁)
+    (hload0 : m₁.load .u32 P.walBlock (P.walOff + 96) = .ok (.int (seed.a : Int)))
+    (hload1 : m₁.load .u32 P.walBlock (P.walOff + 100) = .ok (.int (seed.b : Int)))
+    (hframe : OutsideOutputFrame m m₁ P.walBlock (P.walOff + 96)) :
+    WalChecksumAdmitted (order = .little) P.dataBlock P.dataOff
+      (decodeWalHeader f.wal).pageSize f.page
+      (.ptr P.walBlock (P.walOff + 96)) seed P.walBlock (P.walOff + 96) m₁ := by
+  obtain ⟨_, _, _, hpageEq, hpageHelper, _, hlive, hwalNe, _, _, _, _, hwalInb, hwalAl,
+    _, _, _, _, _, _, _, hwalWr, _, _, _, hdataInb, hdataAl, hdataCells, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, hwf, hwd⟩ := h
+  obtain ⟨walblk, hwalblk, hwalsize⟩ := wal_inBounds hwalInb
+  obtain ⟨datablk, hdatablk, hdatasize⟩ := wal_inBounds hdataInb
+  have hpageLen : f.page.length = (decodeWalHeader f.wal).pageSize := by
+    rcases hpageEq with heq | hzero
+    · exact heq
+    · exact absurd hzero hsz
+  have hpos : 0 < f.page.length := by
+    rw [hpageLen]; exact Nat.pos_of_ne_zero hsz
+  have hhelper : HelperLength (decodeWalHeader f.wal).pageSize := by
+    rcases hpageHelper with hzero | hh
+    · exact absurd hzero hsz
+    · exact hh
+  obtain ⟨dblk, hdblk, hdsize, hdw⟩ :=
+    hmeta.2 P.dataBlock datablk hdatablk (hlive P.dataBlock datablk hdatablk)
+  obtain ⟨wblk, hwblk, hwsize, hww⟩ :=
+    hmeta.2 P.walBlock walblk hwalblk (hlive P.walBlock walblk hwalblk)
+  have hal96 : (P.walOff + 96) % 4 = 0 := walRollingAlign hwalAl
+  have houtInb : m₁.inBounds P.walBlock (P.walOff + 96) 8 = true :=
+    inBounds_of_le hwblk (by
+      rw [hwsize]
+      exact Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) hwalsize)
+  have hwalCan : walblk.canWrite (P.walOff + 96) 8 = true := by
+    simpa [Mem.writable, hwalblk] using hwalWr
+  have houtWr : m₁.writable P.walBlock (P.walOff + 96) 8 = true :=
+    writable_of_canWrite hwblk (by simpa [Alloc.canWrite, hww] using hwalCan)
+  refine ⟨hhelper, hpageLen, hdataAl, ?_, ?_, ?_, hal96, houtInb, houtWr, ?_⟩
+  · exact inBounds_of_le hdblk (by rw [hdsize, ← hpageLen]; exact hdatasize)
+  · intro j hj
+    rw [hframe P.dataBlock (P.dataOff + j)
+      (walPage_cell_outside hwd hpos j (by rw [hpageLen]; exact hj))]
+    exact hdataCells j (by rw [hpageLen]; exact hj)
+  · exact walSeed_live hwalNe hal96 hload0 (by simpa using hload1)
+  · intro ho
+    simpa [← hpageLen] using walPage_outside_output hwd ho hpos
+
 end Sealean.Sqlite.Wal
