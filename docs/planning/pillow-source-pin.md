@@ -6,16 +6,17 @@ x86-64 little-endian LP64 libjpeg-turbo build, the verbatim decoder
 projections and their line mapping, the commands that regenerate and check all
 of it, the licence position, the libjpeg decompression contract the projected
 code relies on, and the limits of the claim. The tracked artifacts are
-`c/pillow/pins.tsv`, the six projections `c/pillow/jpegdecode_13.c`,
+`c/pillow/pins.tsv`, the seven projections `c/pillow/jpegdecode_13.c`,
 `c/pillow/jpegdecode_12.c`, `c/pillow/decode_setimage_13.c`,
-`c/pillow/decode_setimage_12.c`, `c/pillow/jpeg_state.h` and
+`c/pillow/decode_setimage_12.c`, `c/pillow/jpeg_state.h`,
+`c/pillow/imaging_codec_state.h` and
 `c/pillow/libjpeg_contract.c`, their map `c/pillow/source-map.tsv`,
 `c/pillow/layout_probe.c`, `c/pillow/make_sof3_witness.c`, the two fixtures
 under `c/pillow/witness/`, and `tools/pillow_source_pin.sh`; the behavior
 contract is `c/pillow/pin_contract.sh`.
 
 No Pillow or libjpeg-turbo tree, tarball or generated header is committed.
-The only upstream bytes in the repository are the 1071 projected records,
+The only upstream bytes in the repository are the 1088 projected records,
 their line mapping, the two witness fixtures and the generator; the trees are
 fetched, not redistributed.
 
@@ -244,6 +245,14 @@ The representation facts that matter here:
   `image_width`/`image_height`/`num_components` at 48/52/56 and
   `data_precision` at 296.
 
+The codec-state field declarations the probe and the projected `decode.c`
+block read are projected as `imaging_codec_state.h`: `ImagingCodecState` at
+`Imaging.h:597`, `ImagingShuffler` at 694 and `struct
+ImagingCodecStateInstance` at 714–728, projection lines 1, 2 and 3–17. The
+probe compiles that same pinned Pillow 13.0.0 `src/libImaging/Imaging.h`, the
+file whose digest the `pillow130` `pins.tsv` row binds, so the projected
+declarations and the asserted offsets describe the same bytes.
+
 The probe is compiled with `-Wno-ignored-qualifiers`; the exact line without
 it fails on four pre-existing `const`-qualified return types in Pillow's
 `Mode.h` (`34`, `36`, `223`, `225`), none of them in the probe. The suppression
@@ -251,7 +260,7 @@ is the only one on that line.
 
 ## 3. Projection
 
-The six projections are verbatim, ordered selections of source records. The
+The seven projections are verbatim, ordered selections of source records. The
 span table below is the single authority for slicing. It is embedded in
 `tools/pillow_source_pin.sh`; `c/pillow/source-map.tsv` is generated from it
 and is never the input to slicing.
@@ -283,6 +292,9 @@ and is never the input to slicing.
 | decode_setimage_12 | pillow123 | src/decode.c | 1 | 28 | 28 | 1–28 | file header and PIL notice |
 | decode_setimage_12 | pillow123 | src/decode.c | 213 | 234 | 22 | 29–50 | state binding, tile extent, allocation |
 | jpeg_state | pillow130 | src/libImaging/Jpeg.h | 1 | 52 | 52 | 1–52 | header, `JPEGERROR`, `JPEGSOURCE`, `JPEGSTATE` |
+| imaging_codec_state | pillow130 | src/libImaging/Imaging.h | 597 | 597 | 1 | 1 | `ImagingCodecState` typedef |
+| imaging_codec_state | pillow130 | src/libImaging/Imaging.h | 694 | 694 | 1 | 2 | `ImagingShuffler` typedef |
+| imaging_codec_state | pillow130 | src/libImaging/Imaging.h | 714 | 728 | 15 | 3–17 | `struct ImagingCodecStateInstance` |
 | libjpeg_contract | libjpeg | src/jmorecfg.h | 1 | 18 | 18 | 1–18 | IJG notice |
 | libjpeg_contract | libjpeg | src/jmorecfg.h | 156 | 156 | 1 | 19 | `JDIMENSION` typedef |
 | libjpeg_contract | libjpeg | src/jmorecfg.h | 265 | 266 | 2 | 20–21 | `D_LOSSLESS_SUPPORTED` |
@@ -302,8 +314,9 @@ jpegdecode_12      22+1+1+8+1+45+13+158+15+1 = 265
 decode_setimage_13 28+29                     =  57
 decode_setimage_12 28+22                     =  50
 jpeg_state         52                        =  52
+imaging_codec_state 1+1+15                   =  17
 libjpeg_contract   18+1+2+19+250+20+9+15+6+32 = 372
-total                                        = 1071
+total                                        = 1088
 ```
 
 Byte rules:
@@ -336,6 +349,10 @@ What each projection is:
 - `jpeg_state` — Pillow 13.0.0 `src/libImaging/Jpeg.h` lines 1–52: the
   `JPEGERROR` and `JPEGSOURCE` types and `JPEGSTATE`, with the
   `struct jpeg_decompress_struct cinfo` member.
+- `imaging_codec_state` — Pillow 13.0.0 `src/libImaging/Imaging.h` lines 597,
+  694 and 714–728: the `ImagingCodecState` and `ImagingShuffler` typedefs and
+  `struct ImagingCodecStateInstance`, the codec-state fields the projected
+  `decode.c` block writes and the shuffler call reads.
 - `libjpeg_contract` — the libjpeg-turbo notices, the `JDIMENSION` typedef,
   `D_LOSSLESS_SUPPORTED`, `struct jpeg_decompress_struct`,
   `jpeg_calc_output_dimensions`' lossless reset, and `start_pass_lossless`.
@@ -368,6 +385,13 @@ expression, 46 = `calloc`.
 jpeg_decompress_struct cinfo;`, 48 = `JPEGERROR error;`, 50 = `JPEGSOURCE
 source;`, 52 = `} JPEGSTATE;`.
 
+`imaging_codec_state` (`out = source − 711` for the struct): 1 =
+`ImagingCodecState` typedef, 2 = `ImagingShuffler` typedef, 3 = `struct
+ImagingCodecStateInstance {`, 4 = `count`, 5 = `state`, 6 = `errcode`, 7 =
+`x, y`, 8 = `ystep`, 9 = `xsize, ysize, xoff, yoff`, 10 = `shuffle`, 11 =
+`bits, bytes`, 12 = the `planes` comment, 13 = `planes`, 14 = `buffer`, 15 =
+`context`, 16 = `fd`, 17 = `};`.
+
 `libjpeg_contract`: 19 = `JDIMENSION`, 20–21 = lossless define, 41–290 =
 `struct jpeg_decompress_struct`, 52/53/54 = image width/height/components,
 62 = `out_color_space`, 64 = `scale_num, scale_denom`, 91/92 = output
@@ -377,7 +401,7 @@ width/height, 93/94 = out_color/output components, 125 = `output_scanline`,
 
 ## 4. Mapping format
 
-`c/pillow/source-map.tsv` is tab-separated: one header row and exactly 1071
+`c/pillow/source-map.tsv` is tab-separated: one header row and exactly 1088
 data rows, one per projection record:
 
 ```text
@@ -392,7 +416,7 @@ row's source binding unique.
 Five invariants hold, and `tools/pillow_source_pin.sh --check` asserts each on
 parsed columns:
 
-1. The data rows number 1071. Projections appear as contiguous blocks in the
+1. The data rows number 1088. Projections appear as contiguous blocks in the
    fixed order of section 3; within each block `out_line` is `1..N` dense and
    ascending, where `N` is that projection's record count.
 2. Each span appears as exactly one contiguous block of rows. Within a block
@@ -410,7 +434,9 @@ A reader can check the relation by hand on three rows. Row 1 is
 `jpegdecode_13	1	pillow130	src/libImaging/JpegDecode.c	1	22	1`:
 projection line 1 is source line 1, the opening `/*` of the PIL notice. Row
 541 is `decode_setimage_13	1	pillow130	src/decode.c	1	28	1`: the first line
-of the second Pillow 13 projection, again source line 1. Row 1071 is
+of the second Pillow 13 projection, again source line 1. Row 700 is
+`imaging_codec_state	1	pillow130	src/libImaging/Imaging.h	597	597	597`:
+the codec-state declaration set's first line. Row 1088 is
 `libjpeg_contract	372	libjpeg	src/jdlossls.c	241	272	272`: the last
 projection line is source line 272, the closing brace of `start_pass_lossless`
 and the final byte of the projection apart from its terminating LF. Any middle
@@ -461,7 +487,7 @@ LJB=$WORK/libjpeg-build
 cmake -S "$LJ" -B "$LJB" \
   -DCMAKE_BUILD_TYPE=Release -DENABLE_SHARED=OFF -DWITH_SIMD=OFF
 
-# 3. Regenerate the manifest, the six projections and the map.
+# 3. Regenerate the manifest, the seven projections and the map.
 cd "$REPO"
 bash tools/pillow_source_pin.sh --manifest \
   --pillow-12 "$P12" --pillow-13 "$P13" --libjpeg "$LJ" --libjpeg-build "$LJB" \
@@ -476,6 +502,8 @@ bash tools/pillow_source_pin.sh --pillow-12 "$P12" --print-projection decode_set
   > c/pillow/decode_setimage_12.c
 bash tools/pillow_source_pin.sh --pillow-13 "$P13" --print-projection jpeg_state \
   > c/pillow/jpeg_state.h
+bash tools/pillow_source_pin.sh --pillow-13 "$P13" --print-projection imaging_codec_state \
+  > c/pillow/imaging_codec_state.h
 bash tools/pillow_source_pin.sh --libjpeg "$LJ" --print-projection libjpeg_contract \
   > c/pillow/libjpeg_contract.c
 bash tools/pillow_source_pin.sh --print-map > c/pillow/source-map.tsv
@@ -505,7 +533,7 @@ bash c/pillow/pin_contract.sh \
   --pillow-12 "$P12" --pillow-13 "$P13" --libjpeg "$LJ" --libjpeg-build "$LJB"
 ```
 
-Expected results: `--check` ends with `43 passed, 0 failed, 0 skipped` and
+Expected results: `--check` ends with `44 passed, 0 failed, 0 skipped` and
 exits 0; the probe prints the 51 rows of section 2 and exits 0; the emitted
 witness is byte-identical to the committed fixture and has sha256
 `75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151`; the
@@ -799,6 +827,10 @@ P1–P3 consume these recorded facts and must not re-derive them:
   `output_height` 140, `out_color_components` 144, `output_components` 148,
   `rec_outbuf_height` 152, `output_scanline` 168, `data_precision` 296.
   `JPEGSTATE`: `cinfo` 16, `error` 648, `source` 1016.
+- **Codec-state declarations.** `imaging_codec_state.h` 1 = `ImagingCodecState`
+  (`Imaging.h:597`), 2 = `ImagingShuffler` (694), and 3–17 = `struct
+  ImagingCodecStateInstance` (714–728), the declaration set behind the field
+  offsets above.
 - **Witness sizes and digests.** The SOF3 witness is 876,354 bytes, sha256
   `75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151`, SOF3
   P=8 1200×1100 1 component `Ss=1`; the baseline control is 15,855 bytes,
@@ -806,7 +838,7 @@ P1–P3 consume these recorded facts and must not re-derive them:
   SOF0 P=8 1200×1100 1 component `Ss=0`; the allocation is 600 bytes and the
   libjpeg row write is 1200 bytes, 600 past.
 - **Identity.** The three tarball digests, the 21 pinned source digests, the
-  `jconfig.h` digest and the 1071-row map are the pin's identity. A later item
+  `jconfig.h` digest and the 1088-row map are the pin's identity. A later item
   that needs them reads `c/pillow/pins.tsv` and `c/pillow/source-map.tsv`
   rather than re-fetching or re-measuring. A changed upstream tree is a new
   pin, not a silent update.

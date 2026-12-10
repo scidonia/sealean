@@ -26,6 +26,7 @@ PROJECTIONS=(
   decode_setimage_13
   decode_setimage_12
   jpeg_state
+  imaging_codec_state
   libjpeg_contract
 )
 
@@ -52,7 +53,7 @@ usage: pillow_source_pin.sh --help
                         the layout probe
 
 Projection names: jpegdecode_13 jpegdecode_12 decode_setimage_13
-decode_setimage_12 jpeg_state libjpeg_contract
+decode_setimage_12 jpeg_state imaging_codec_state libjpeg_contract
 EOF
 }
 
@@ -95,6 +96,9 @@ decode_setimage_13	pillow130	src/decode.c	215	243
 decode_setimage_12	pillow123	src/decode.c	1	28
 decode_setimage_12	pillow123	src/decode.c	213	234
 jpeg_state	pillow130	src/libImaging/Jpeg.h	1	52
+imaging_codec_state	pillow130	src/libImaging/Imaging.h	597	597
+imaging_codec_state	pillow130	src/libImaging/Imaging.h	694	694
+imaging_codec_state	pillow130	src/libImaging/Imaging.h	714	728
 libjpeg_contract	libjpeg	src/jmorecfg.h	1	18
 libjpeg_contract	libjpeg	src/jmorecfg.h	156	156
 libjpeg_contract	libjpeg	src/jmorecfg.h	265	266
@@ -266,6 +270,7 @@ projection_file() {
     decode_setimage_13) printf '%s\n' c/pillow/decode_setimage_13.c ;;
     decode_setimage_12) printf '%s\n' c/pillow/decode_setimage_12.c ;;
     jpeg_state) printf '%s\n' c/pillow/jpeg_state.h ;;
+    imaging_codec_state) printf '%s\n' c/pillow/imaging_codec_state.h ;;
     libjpeg_contract) printf '%s\n' c/pillow/libjpeg_contract.c ;;
     *) return 1 ;;
   esac
