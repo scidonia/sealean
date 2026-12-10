@@ -774,12 +774,12 @@ semantics it borrows is the same one a compiler would target.
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,
   one past included), and faults `undefinedValue` for a dead block, an
-  out-of-extent offset, or a cross-block pair. `walChecksum_correct` and
-  `walDecodeFrame_correct` are sound on their admitted domains because each
-  compared pair lies in one bounded admitted block, whose admission and loop
-  invariants supply liveness and both offsets' in-extent facts. It
-  approximates C's same-live-array-object rule by taking the block as the
-  object unit. The
+  out-of-extent offset, or a cross-block pair. `walChecksum_correct` is sound
+  on its admitted domain because each compared pair lies in one bounded
+  admitted block, whose admission and loop invariants supply liveness and both
+  offsets' in-extent facts. `walDecodeFrame_correct` does not use pointer
+  ordering, so it makes no such claim. It approximates C's
+  same-live-array-object rule by taking the block as the object unit. The
   trusted-reader boundary is explicit: the kernel checks the emitted term and
   the execution theorems over it, not that elaboration preserves C meaning; the
   projection is textual and the selected preprocessor branches are those

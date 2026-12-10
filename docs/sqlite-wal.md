@@ -221,10 +221,10 @@ fail at `cksum-be-56-wrap-b`. None of these commands is part of `lake build`.
 - `pointerOrder` in `Sealean/C/Source/Exec.lean` orders two pointers in one live
   block by offset only when both offsets lie in the allocation's extent (`[0,
   size]`, one past included), and faults `undefinedValue` for a dead block, an
-  out-of-extent offset, or a cross-block pair. P1 and P2 are sound on their
-  admitted domains because each compared pair lies in one bounded admitted
-  block: the admission and loop invariants supply liveness and both offsets'
-  in-extent facts.
+  out-of-extent offset, or a cross-block pair. P1 is sound on its admitted
+  domain because each compared pair lies in one bounded admitted block: the
+  admission and loop invariants supply liveness and both offsets' in-extent
+  facts. P2 does not compare pointers.
 - The libc and builtin contracts behind `memcpy`, `memcmp` and `__builtin_bswap32`, and the recorded
   ABI layout, are assumptions rather than proved facts.
 - The native harness corroborates the emitted terms against stock compilation of the projection. It
