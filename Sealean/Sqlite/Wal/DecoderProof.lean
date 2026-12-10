@@ -849,4 +849,153 @@ theorem walAllMaximal_of_halts {p : Program} {entry : String} {f : SFunc}
   · intro hd
     exact SDiverges_not_halts hd h
 
+def walFresh4 : Alloc := Alloc.fresh 4
+def walByteStage (blk : Alloc) (o : Nat) (v : UInt8) : Alloc := blk.writeRange o [.byte v]
+def walCopyBlock (b0 b1 b2 b3 : UInt8) : Alloc :=
+  walByteStage (walByteStage (walByteStage (walByteStage walFresh4 0 b0) 1 b1) 2 b2) 3 b3
+def walStoreByte (m : Mem) (b : Block) (blk : Alloc) (o : Nat) (v : UInt8) : Mem :=
+  { m with blocks := fun x => if x = b then some (walByteStage blk o v) else m.blocks x }
+theorem walCopyBlock_size (b0 b1 b2 b3 : UInt8) : (walCopyBlock b0 b1 b2 b3).size = 4 := rfl
+theorem walCopyBlock_data0 (b0 b1 b2 b3 : UInt8) : (walCopyBlock b0 b1 b2 b3).data 0 = .byte b0 := rfl
+theorem walCopyBlock_data1 (b0 b1 b2 b3 : UInt8) : (walCopyBlock b0 b1 b2 b3).data 1 = .byte b1 := rfl
+theorem walCopyBlock_data2 (b0 b1 b2 b3 : UInt8) : (walCopyBlock b0 b1 b2 b3).data 2 = .byte b2 := rfl
+theorem walCopyBlock_data3 (b0 b1 b2 b3 : UInt8) : (walCopyBlock b0 b1 b2 b3).data 3 = .byte b3 := rfl
+theorem walStoreByte_blocks_self (m b blk o v) :
+    (walStoreByte m b blk o v).blocks b = some (walByteStage blk o v) := by
+  simp [walStoreByte]
+theorem walStoreByte_blocks_other {m b blk o v b'} (hne : b' ≠ b) :
+    (walStoreByte m b blk o v).blocks b' = m.blocks b' := by
+  simp [walStoreByte, hne]
+theorem int_natCast_lt_256 (v : UInt8) : ((v.toNat : Int)) < (256 : Int) := by
+  have h := Int.ofNat_lt.mpr v.toNat_lt
+  simpa using h
+theorem encode_u8_byte (v : UInt8) :
+    Chunk.encode .u8 (.int (v.toNat : Int)) = [.byte v] := by
+  have hmod : ((v.toNat : Int) % 256) = (v.toNat : Int) :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) (int_natCast_lt_256 v)
+  simp [Chunk.encode, Chunk.encodeInt, Chunk.size_u8, hmod, UInt8.ofNat_toNat]
+theorem load_u8_byte {m : Mem} {b : Block} {o : Nat} {blk : Alloc} {v : UInt8}
+    (hblk : m.blocks b = some blk) (ho : o < blk.size)
+    (hdata : blk.data o = .byte v) :
+    m.load .u8 b o = .ok (.int (v.toNat : Int)) := by
+  have hnot : ¬ blk.size < o + 1 := by omega
+  have hmod : o % 1 = 0 := Nat.mod_one o
+  simp [Mem.load, hblk, hnot, hmod, hdata, Chunk.size_u8, Chunk.decode,
+    Chunk.decodeBytes, Chunk.interpret, Val.normalize]
+  exact Int.emod_eq_of_lt (Int.natCast_nonneg _) (int_natCast_lt_256 v)
+theorem store_u8_byte {m : Mem} {b : Block} {o : Nat} {blk : Alloc} {v : UInt8}
+    (hblk : m.blocks b = some blk) (ho : o + 1 ≤ blk.size)
+    (hw : blk.canWrite o 1 = true) :
+    m.store .u8 b o (.int (v.toNat : Int)) = .ok (walStoreByte m b blk o v) := by
+  have hnot : ¬ blk.size < o + 1 := by omega
+  have hmod : o % 1 = 0 := Nat.mod_one o
+  have hcan : blk.canWrite o 1 = true := hw
+  simp [Mem.store, walStoreByte, walByteStage, hblk, hnot, hmod, hcan,
+    Chunk.size_u8, encode_u8_byte]
+
+theorem walCopyBlock_data (b0 b1 b2 b3 : UInt8) :
+    ∀ j, j < 4 → (walCopyBlock b0 b1 b2 b3).data j =
+      .byte ([b0, b1, b2, b3].getD j 0) := by
+  intro j hj
+  by_cases h0 : j = 0
+  · subst h0; exact walCopyBlock_data0 b0 b1 b2 b3
+  by_cases h1 : j = 1
+  · subst h1; exact walCopyBlock_data1 b0 b1 b2 b3
+  by_cases h2 : j = 2
+  · subst h2; exact walCopyBlock_data2 b0 b1 b2 b3
+  by_cases h3 : j = 3
+  · subst h3; exact walCopyBlock_data3 b0 b1 b2 b3
+  · exfalso; omega
+
+theorem walCopyBytes4
+    (m : Mem) (sb : Block) (so : Nat) (blk : Alloc) (bytes4 : Bytes)
+    (hlen : bytes4.length = 4)
+    (hlive : m.blocks sb = some blk)
+    (hb : so + 4 ≤ blk.size)
+    (hdata : ∀ j, j < 4 → blk.data (so + j) = .byte (bytes4.getD j 0))
+    (hfresh : m.blocks m.next = none) :
+    ∃ m2 : Mem,
+      copyBytes (m.alloc 4).1 (sb, so) (m.next, 0) 4 = .ok m2 ∧
+      m2.next = m.next + 1 ∧
+      (∀ j, j < 4 → m2.cell? m.next j = some (.byte (bytes4.getD j 0))) ∧
+      (∀ b', b' ≠ m.next → m2.blocks b' = m.blocks b') ∧
+      m2.blocks m.next = some (walCopyBlock (bytes4.getD 0 0) (bytes4.getD 1 0)
+        (bytes4.getD 2 0) (bytes4.getD 3 0)) := by
+  have h4 : ∃ b0 b1 b2 b3, bytes4 = [b0, b1, b2, b3] := by
+    match bytes4, hlen with
+    | [b0, b1, b2, b3], _ => exact ⟨b0, b1, b2, b3, rfl⟩
+    | [], h => simp at h
+    | [_], h => simp at h
+    | [_, _], h => simp at h
+    | [_, _, _], h => simp at h
+    | _ :: _ :: _ :: _ :: _ :: _, h => simp at h
+  obtain ⟨b0, b1, b2, b3, rfl⟩ := h4
+  have hne : sb ≠ m.next := by
+    intro h; rw [h, hfresh] at hlive; cases hlive
+  have hl0 : (m.alloc 4).1.blocks sb = some blk := by
+    simp [Mem.alloc, hne, hlive]
+  have hd0 : (m.alloc 4).1.blocks m.next = some walFresh4 := by
+    simp [Mem.alloc, walFresh4]
+  let l0 : Mem := (m.alloc 4).1
+  let blk1 := walByteStage walFresh4 0 b0
+  let l1 : Mem := walStoreByte l0 m.next walFresh4 0 b0
+  let blk2 := walByteStage blk1 1 b1
+  let l2 : Mem := walStoreByte l1 m.next blk1 1 b1
+  let blk3 := walByteStage blk2 2 b2
+  let l3 : Mem := walStoreByte l2 m.next blk2 2 b2
+  let blk4 := walByteStage blk3 3 b3
+  let l4 : Mem := walStoreByte l3 m.next blk3 3 b3
+  have hs0 : l0.blocks sb = some blk := hl0
+  have hs1 : l1.blocks sb = some blk := by
+    rw [walStoreByte_blocks_other (blk := walFresh4) (o := 0) (v := b0) hne]; exact hs0
+  have hs2 : l2.blocks sb = some blk := by
+    rw [walStoreByte_blocks_other (blk := blk1) (o := 1) (v := b1) hne]; exact hs1
+  have hs3 : l3.blocks sb = some blk := by
+    rw [walStoreByte_blocks_other (blk := blk2) (o := 2) (v := b2) hne]; exact hs2
+  have hload0 : l0.load .u8 sb so = .ok (.int (b0.toNat : Int)) :=
+    load_u8_byte hs0 (by omega) (by simpa using hdata 0 (by decide))
+  have hload1 : l1.load .u8 sb (so + 1) = .ok (.int (b1.toNat : Int)) :=
+    load_u8_byte hs1 (by omega) (by simpa using hdata 1 (by decide))
+  have hload2 : l2.load .u8 sb (so + 2) = .ok (.int (b2.toNat : Int)) :=
+    load_u8_byte hs2 (by omega) (by simpa using hdata 2 (by decide))
+  have hload3 : l3.load .u8 sb (so + 3) = .ok (.int (b3.toNat : Int)) :=
+    load_u8_byte hs3 (by omega) (by simpa using hdata 3 (by decide))
+  have hcanFresh : walFresh4.canWrite 0 1 = true := by decide
+  have hcan1 : blk1.canWrite 1 1 = true := rfl
+  have hcan2 : blk2.canWrite 2 1 = true := rfl
+  have hcan3 : blk3.canWrite 3 1 = true := rfl
+  have hsz1 : blk1.size = 4 := rfl
+  have hsz2 : blk2.size = 4 := rfl
+  have hsz3 : blk3.size = 4 := rfl
+  have hst0 : l0.store .u8 m.next 0 (.int (b0.toNat : Int)) = .ok l1 :=
+    store_u8_byte hd0 (by decide) hcanFresh
+  have hst1 : l1.store .u8 m.next 1 (.int (b1.toNat : Int)) = .ok l2 :=
+    store_u8_byte (walStoreByte_blocks_self l0 m.next walFresh4 0 b0) (by rw [hsz1]; decide) hcan1
+  have hst2 : l2.store .u8 m.next 2 (.int (b2.toNat : Int)) = .ok l3 :=
+    store_u8_byte (walStoreByte_blocks_self l1 m.next blk1 1 b1) (by rw [hsz2]; decide) hcan2
+  have hst3 : l3.store .u8 m.next 3 (.int (b3.toNat : Int)) = .ok l4 :=
+    store_u8_byte (walStoreByte_blocks_self l2 m.next blk2 2 b2) (by rw [hsz3]; decide) hcan3
+  have hcopy : copyBytes (m.alloc 4).1 (sb, so) (m.next, 0) 4 = .ok l4 := by
+    simp only [l0, l1, l2, l3, l4, copyBytes, hload0, hst0, hload1, hst1,
+      hload2, hst2, hload3, hst3]
+  have hblk4 : l4.blocks m.next = some (walCopyBlock b0 b1 b2 b3) := by
+    simp [l4, l3, l2, l1, l0, blk4, blk3, blk2, blk1, walStoreByte, walCopyBlock]
+  refine ⟨l4, hcopy, ?_, ?_, ?_, ?_⟩
+  · simp [l4, l3, l2, l1, l0, walStoreByte, Mem.alloc]
+  · intro j hj
+    have hcell := walCopyBlock_data b0 b1 b2 b3 j hj
+    have hj4 : j < (walCopyBlock b0 b1 b2 b3).size := by
+      rw [walCopyBlock_size]; exact hj
+    unfold Mem.cell?
+    rw [hblk4]
+    dsimp only
+    rw [if_pos hj4]
+    rw [hcell]
+  · intro b' hb'
+    rw [walStoreByte_blocks_other (blk := blk3) (o := 3) (v := b3) hb']
+    rw [walStoreByte_blocks_other (blk := blk2) (o := 2) (v := b2) hb']
+    rw [walStoreByte_blocks_other (blk := blk1) (o := 1) (v := b1) hb']
+    rw [walStoreByte_blocks_other (blk := walFresh4) (o := 0) (v := b0) hb']
+    simp [l0, Mem.alloc, hb']
+  · simpa using hblk4
 end Sealean.Sqlite.Wal
