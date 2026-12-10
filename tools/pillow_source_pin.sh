@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Generate and verify the pinned Pillow JPEG decoder projections, the
-# libjpeg-turbo decompression contract excerpts and the decompression layout.
+# libjpeg-turbo decompression contract excerpts, the decompression layout and
+# the SOF3 witness material.
 #
 # The ordered span table below is the authority for slicing. Every projection,
 # the source map and the digest manifest are regenerated from it; the
@@ -14,6 +15,10 @@ export LC_ALL=C
 export TZ=UTC
 
 PROG=pillow_source_pin.sh
+
+# The SOF3 witness is a function of the generator's constants; its digest is
+# the recorded output of the generator this one reproduces.
+WITNESS_SHA256=75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151
 
 PROJECTIONS=(
   jpegdecode_13
@@ -135,6 +140,15 @@ EOF
 generated_files() {
   cat <<'EOF'
 libjpeg-build	jconfig.h
+EOF
+}
+
+# Committed fixture closure in manifest order: root, path. Fixture bytes are
+# read under the repository root.
+fixture_files() {
+  cat <<'EOF'
+repo	c/pillow/witness/sof3_1200x1100.jpg
+repo	c/pillow/witness/baseline_dct_1200x1100.jpg
 EOF
 }
 
@@ -432,6 +446,13 @@ emit_manifest() {
     h=$(digest_of "$d/$path") || die_setup "cannot hash $d/$path"
     printf 'generated\t%s\t%s\t%s\n' "$root" "$path" "$h"
   done < <(generated_files)
+  while IFS=$'\t' read -r root path; do
+    [ -n "$root" ] || continue
+    d=$(root_dir "$root")
+    [ -n "$d" ] || die_setup "no directory supplied for root $root"
+    h=$(digest_of "$d/$path") || die_setup "cannot hash $d/$path"
+    printf 'fixture\t%s\t%s\t%s\n' "$root" "$path" "$h"
+  done < <(fixture_files)
 }
 
 run_check() {
@@ -506,6 +527,10 @@ run_check() {
       [ -n "$root" ] || continue
       xrole+=(generated); xroot+=("$root"); xpath+=("$path")
     done < <(generated_files)
+    while IFS=$'\t' read -r root path; do
+      [ -n "$root" ] || continue
+      xrole+=(fixture); xroot+=("$root"); xpath+=("$path")
+    done < <(fixture_files)
 
     if [ "$rows" -ne "${#xrole[@]}" ]; then
       manifest_ok=0
@@ -605,6 +630,41 @@ run_check() {
   done
   if [ "$any_gen" -eq 0 ] && [ "$manifest_ok" -eq 1 ]; then
     fail_c "generated digests: no generated rows in the manifest"
+  fi
+
+  # --- fixture digests -------------------------------------------------
+  local any_fix=0
+  for i in "${!mrole[@]}"; do
+    [ "${mrole[$i]}" = fixture ] || continue
+    any_fix=1
+    r=${mroot[$i]}
+    p=${mpath[$i]}
+    want=${mdigest[$i]}
+    if ! flag=$(root_flag "$r"); then
+      fail_c "fixture $p: unknown root $r"
+      continue
+    fi
+    dir=$(root_dir "$r")
+    if [ -z "$dir" ]; then
+      fail_c "fixture $p: no directory for root $r"
+      continue
+    fi
+    if [ ! -f "$dir/$p" ]; then
+      fail_c "fixture $p: missing under $dir"
+      continue
+    fi
+    if ! h=$(digest_of "$dir/$p"); then
+      fail_c "fixture $p: cannot hash"
+      continue
+    fi
+    if [ "$h" = "$want" ]; then
+      pass_c "fixture $p"
+    else
+      fail_c "fixture $p: sha256 mismatch (expected $want, found $h)"
+    fi
+  done
+  if [ "$any_fix" -eq 0 ] && [ "$manifest_ok" -eq 1 ]; then
+    fail_c "fixture digests: no fixture rows in the manifest"
   fi
 
   # --- projection regeneration ----------------------------------------
@@ -937,6 +997,87 @@ run_check() {
       fail_c "projection re-derived from the checked-in map: $red_detail"
     fi
   fi
+
+  # --- witness generator ----------------------------------------------
+  # The generator must reproduce the committed witness exactly. Three emits
+  # are compared byte for byte: two under the harness's own locale and zone,
+  # and one under a different locale and a zone far from UTC, so a dependence
+  # on either would show as a difference rather than as a coincidence.
+  local gen_src=$ROOT/c/pillow/make_sof3_witness.c
+  local gen_bin=$tmpd/make_sof3_witness
+  local witness=$ROOT/c/pillow/witness/sof3_1200x1100.jpg
+  local baseline=$ROOT/c/pillow/witness/baseline_dct_1200x1100.jpg
+  local gen_err=
+  command -v "$CC" >/dev/null 2>&1 || die_setup "C compiler not found: $CC"
+  if [ ! -f "$gen_src" ]; then
+    gen_err="c/pillow/make_sof3_witness.c is absent"
+  elif ! "$CC" -std=c11 -Wall -Wextra -Werror -o "$gen_bin" "$gen_src" \
+      2>"$tmpd/witness.build.err"; then
+    gen_err="compile failed: $(head -n 1 -- "$tmpd/witness.build.err")"
+  fi
+
+  if [ -n "$gen_err" ]; then
+    fail_c "witness generator: $gen_err"
+  else
+    local emit_a=$tmpd/witness-1.jpg emit_b=$tmpd/witness-2.jpg
+    local emit_c=$tmpd/witness-3.jpg
+    local w_err= w_h=
+    if ! "$gen_bin" --emit "$emit_a"; then
+      w_err="the first emit failed"
+    elif ! "$gen_bin" --emit "$emit_b"; then
+      w_err="the second emit failed"
+    elif ! LC_ALL=C.UTF-8 TZ=Pacific/Kiritimati "$gen_bin" --emit "$emit_c"; then
+      w_err="the emit under LC_ALL=C.UTF-8 TZ=Pacific/Kiritimati failed"
+    elif ! cmp -s "$emit_a" "$emit_b"; then
+      w_err="the first and second emits differ"
+    elif ! cmp -s "$emit_a" "$emit_c"; then
+      w_err="the emit under LC_ALL=C.UTF-8 TZ=Pacific/Kiritimati differs"
+    elif ! w_h=$(digest_of "$emit_a"); then
+      w_err="cannot hash the emitted bytes"
+    elif [ "$w_h" != "$WITNESS_SHA256" ]; then
+      w_err="sha256 mismatch (expected $WITNESS_SHA256, found $w_h)"
+    elif [ ! -f "$witness" ]; then
+      w_err="c/pillow/witness/sof3_1200x1100.jpg is absent"
+    elif ! cmp -s "$emit_a" "$witness"; then
+      w_err="emitted bytes differ from c/pillow/witness/sof3_1200x1100.jpg"
+    fi
+    if [ -n "$w_err" ]; then
+      fail_c "witness generator: $w_err"
+    else
+      pass_c "witness generator"
+    fi
+  fi
+
+  # --- fixture markers -------------------------------------------------
+  # The witness must classify as lossless SOF3 with predictor 1, and the
+  # baseline control as DCT SOF0 with Ss=0 and Se=63.
+  local -a marker_name=(witness baseline)
+  local -a marker_path=("$witness" "$baseline")
+  local -a marker_want=(
+    "SOF3 P=8 1200x1100 components=1 Ss=1 Se=0"
+    "SOF0 P=8 1200x1100 components=1 Ss=0 Se=63"
+  )
+  local mi= m_got=
+  for mi in 0 1; do
+    if [ -n "$gen_err" ]; then
+      fail_c "fixture ${marker_name[$mi]} markers: $gen_err"
+      continue
+    fi
+    if [ ! -f "${marker_path[$mi]}" ]; then
+      fail_c "fixture ${marker_name[$mi]} markers: ${marker_path[$mi]#"$ROOT"/} is absent"
+      continue
+    fi
+    if ! m_got=$("$gen_bin" --describe "${marker_path[$mi]}" \
+        2>"$tmpd/markers.$mi.err"); then
+      fail_c "fixture ${marker_name[$mi]} markers: --describe failed: $(head -n 1 -- "$tmpd/markers.$mi.err")"
+      continue
+    fi
+    if [ "$m_got" = "${marker_want[$mi]}" ]; then
+      pass_c "fixture ${marker_name[$mi]} markers"
+    else
+      fail_c "fixture ${marker_name[$mi]} markers: expected '${marker_want[$mi]}', found '$m_got'"
+    fi
+  done
 
   # --- layout probe ----------------------------------------------------
   # Both views compile the tracked probe against the pinned headers. The
