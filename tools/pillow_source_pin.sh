@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Generate and verify the pinned Pillow JPEG decoder projections and the
-# libjpeg-turbo decompression contract excerpts.
+# Generate and verify the pinned Pillow JPEG decoder projections, the
+# libjpeg-turbo decompression contract excerpts and the decompression layout.
 #
 # The ordered span table below is the authority for slicing. Every projection,
 # the source map and the digest manifest are regenerated from it; the
@@ -43,7 +43,8 @@ usage: pillow_source_pin.sh --help
   --print-projection NAME
                         write one projection to stdout
   --print-map           write c/pillow/source-map.tsv to stdout
-  --check               verify digests, regeneration and the map invariants
+  --check               verify digests, regeneration, the map invariants and
+                        the layout probe
 
 Projection names: jpegdecode_13 jpegdecode_12 decode_setimage_13
 decode_setimage_12 jpeg_state libjpeg_contract
@@ -135,6 +136,91 @@ generated_files() {
   cat <<'EOF'
 libjpeg-build	jconfig.h
 EOF
+}
+
+# The recorded layout of the pinned profile, in the probe's fixed order:
+# kind, name, value. The probe asserts the same facts at compile time; the
+# layout checks compare its printed rows with this table.
+layout_expected() {
+  cat <<'EOF'
+size	JDIMENSION	4
+size	boolean	4
+size	JSAMPLE	1
+type	JPEGSTATE.size	1080
+type	JPEGSTATE.align	8
+field	JPEGSTATE.jpegmode	0
+field	JPEGSTATE.rawmode	4
+field	JPEGSTATE.draft	8
+field	JPEGSTATE.scale	12
+field	JPEGSTATE.cinfo	16
+field	JPEGSTATE.error	648
+field	JPEGSTATE.source	1016
+type	ImagingCodecStateInstance.size	88
+field	ImagingCodecStateInstance.count	0
+field	ImagingCodecStateInstance.state	4
+field	ImagingCodecStateInstance.errcode	8
+field	ImagingCodecStateInstance.y	16
+field	ImagingCodecStateInstance.xsize	24
+field	ImagingCodecStateInstance.ysize	28
+field	ImagingCodecStateInstance.xoff	32
+field	ImagingCodecStateInstance.yoff	36
+field	ImagingCodecStateInstance.shuffle	40
+field	ImagingCodecStateInstance.bits	48
+field	ImagingCodecStateInstance.bytes	52
+field	ImagingCodecStateInstance.planes	56
+field	ImagingCodecStateInstance.buffer	64
+field	ImagingCodecStateInstance.context	72
+type	jpeg_decompress_struct.size	632
+type	jpeg_decompress_struct.align	8
+macro	JPEG_LIB_VERSION	62
+macro	LIBJPEG_TURBO_VERSION	3.1.4
+macro	LIBJPEG_TURBO_VERSION_NUMBER	3001004
+enum	JCS_GRAYSCALE	1
+enum	JCS_RGB	2
+enum	JCS_YCbCr	3
+enum	JCS_CMYK	4
+enum	JCS_YCCK	5
+field	jpeg_decompress_struct.image_width	48
+field	jpeg_decompress_struct.image_height	52
+field	jpeg_decompress_struct.num_components	56
+field	jpeg_decompress_struct.jpeg_color_space	60
+field	jpeg_decompress_struct.out_color_space	64
+field	jpeg_decompress_struct.scale_num	68
+field	jpeg_decompress_struct.scale_denom	72
+field	jpeg_decompress_struct.output_width	136
+field	jpeg_decompress_struct.output_height	140
+field	jpeg_decompress_struct.out_color_components	144
+field	jpeg_decompress_struct.output_components	148
+field	jpeg_decompress_struct.rec_outbuf_height	152
+field	jpeg_decompress_struct.output_scanline	168
+field	jpeg_decompress_struct.data_precision	296
+EOF
+}
+
+# Print the first row at which the probe's output differs from the expected
+# table, naming the fact; print nothing when every row matches.
+layout_first_diff() {
+  awk -F '\t' '
+    NR == FNR {
+      n = FNR
+      ekind[n] = $1; ename[n] = $2; eval[n] = $3
+      next
+    }
+    {
+      if (FNR > n) {
+        printf "row %d is unexpected: %s\n", FNR, $0
+        exit
+      }
+      if ($1 != ekind[FNR] || $2 != ename[FNR] || $3 != eval[FNR]) {
+        printf "row %d %s.%s is %s, expected %s\n", FNR, ekind[FNR], ename[FNR], $3, eval[FNR]
+        exit
+      }
+    }
+    END {
+      if (FNR < n)
+        printf "row %d %s.%s is missing, expected %s\n", FNR + 1, ekind[FNR + 1], ename[FNR + 1], eval[FNR + 1]
+    }
+  ' "$1" "$2"
 }
 
 root_flag() {
@@ -849,6 +935,97 @@ run_check() {
       pass_c "projection re-derived from the checked-in map"
     else
       fail_c "projection re-derived from the checked-in map: $red_detail"
+    fi
+  fi
+
+  # --- layout probe ----------------------------------------------------
+  # Both views compile the tracked probe against the pinned headers. The
+  # consumer view reads the library as a user of jpeglib.h; the internal view
+  # adds -DJPEG_INTERNAL_OPTIONS, under which jmorecfg.h defines
+  # D_LOSSLESS_SUPPORTED, and its rows must equal the consumer view's.
+  local pyinc= layout_reason=
+  local -a pyflags=()
+  if [ -n "$PYINC" ]; then
+    pyinc=$PYINC
+    pyflags=(-I"$PYINC")
+  elif command -v python3-config >/dev/null 2>&1; then
+    pyinc=$(python3-config --includes 2>/dev/null) || pyinc=
+    if [ -n "$pyinc" ]; then
+      read -r -a pyflags <<<"$pyinc"
+    fi
+  fi
+
+  if [ -z "$P13" ]; then
+    layout_reason="(no --pillow-13)"
+  elif [ -z "$LJ" ]; then
+    layout_reason="(no --libjpeg)"
+  elif [ -z "$LJB" ]; then
+    layout_reason="(no --libjpeg-build)"
+  elif [ -z "$pyinc" ]; then
+    layout_reason="(no --python-include or python3-config --includes)"
+  fi
+
+  if [ -n "$layout_reason" ]; then
+    skip_c "layout probe $layout_reason"
+    skip_c "layout probe (internal view) $layout_reason"
+  else
+    command -v "$CC" >/dev/null 2>&1 ||
+      die_setup "C compiler not found: $CC"
+    local probe=$ROOT/c/pillow/layout_probe.c
+    if [ ! -f "$probe" ]; then
+      fail_c "layout probe: c/pillow/layout_probe.c is absent"
+      fail_c "layout probe (internal view): c/pillow/layout_probe.c is absent"
+    else
+      layout_expected > "$tmpd/layout.expected"
+
+      local build_rc=0 probe_rc=0 consumer_ok=0
+      "$CC" -std=c11 -Wall -Wextra -Werror -Wno-ignored-qualifiers \
+        -I "$ROOT/c/pillow" -I "$P13/src/libImaging" -I "$LJ/src" \
+        -I "$LJB" "${pyflags[@]}" -o "$tmpd/layout_probe" "$probe" \
+        2>"$tmpd/layout.consumer.err"
+      build_rc=$?
+      if [ "$build_rc" -ne 0 ]; then
+        fail_c "layout probe: compile failed: $(head -n 1 -- "$tmpd/layout.consumer.err")"
+      else
+        "$tmpd/layout_probe" >"$tmpd/layout.consumer" \
+          2>"$tmpd/layout.consumer.run.err"
+        probe_rc=$?
+        if [ "$probe_rc" -ne 0 ]; then
+          fail_c "layout probe: probe exited $probe_rc"
+        elif ! cmp -s "$tmpd/layout.expected" "$tmpd/layout.consumer"; then
+          fail_c "layout probe: $(layout_first_diff "$tmpd/layout.expected" "$tmpd/layout.consumer")"
+        else
+          consumer_ok=1
+          pass_c "layout probe"
+        fi
+      fi
+
+      "$CC" -std=c11 -Wall -Wextra -Werror -Wno-ignored-qualifiers \
+        -DJPEG_INTERNAL_OPTIONS \
+        -I "$ROOT/c/pillow" -I "$P13/src/libImaging" -I "$LJ/src" \
+        -I "$LJB" "${pyflags[@]}" -o "$tmpd/layout_probe_internal" "$probe" \
+        2>"$tmpd/layout.internal.err"
+      build_rc=$?
+      if [ "$build_rc" -ne 0 ]; then
+        fail_c "layout probe (internal view): compile failed: $(head -n 1 -- "$tmpd/layout.internal.err")"
+      else
+        "$tmpd/layout_probe_internal" >"$tmpd/layout.internal" \
+          2>"$tmpd/layout.internal.run.err"
+        probe_rc=$?
+        if [ "$probe_rc" -ne 0 ]; then
+          fail_c "layout probe (internal view): probe exited $probe_rc"
+        elif [ "$consumer_ok" -eq 1 ]; then
+          if cmp -s "$tmpd/layout.consumer" "$tmpd/layout.internal"; then
+            pass_c "layout probe (internal view)"
+          else
+            fail_c "layout probe (internal view): rows differ from the consumer view: $(layout_first_diff "$tmpd/layout.consumer" "$tmpd/layout.internal")"
+          fi
+        elif cmp -s "$tmpd/layout.expected" "$tmpd/layout.internal"; then
+          pass_c "layout probe (internal view)"
+        else
+          fail_c "layout probe (internal view): $(layout_first_diff "$tmpd/layout.expected" "$tmpd/layout.internal")"
+        fi
+      fi
     fi
   fi
 
