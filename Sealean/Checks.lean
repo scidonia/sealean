@@ -11,6 +11,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 
 import Sealean
 import Sealean.C.Source.Public
+import Sealean.Pillow.Jpeg.GuardProof
 import Sealean.Sqlite.Wal.Checksum
 import Sealean.Sqlite.Wal.DecoderProof
 import Sealean.Sqlite.Wal.Prefix
@@ -842,5 +843,28 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.scan_recovery_layout_witness
 #print axioms Sealean.Sqlite.Wal.scan_multi_frame_late_reject_witness
 #print axioms Sealean.Sqlite.Wal.committed_pages_of_last_commit
+
+/-! ## Pillow JPEG geometry guard (P2) -/
+
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_typed_check
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_typed
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_body_eq
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_lookup
+#print axioms Sealean.Pillow.Jpeg.jpegVulnerable_typed_check
+#print axioms Sealean.Pillow.Jpeg.jpegVulnerable_typed
+#print axioms Sealean.Pillow.Jpeg.jpegVulnerable_body_eq
+#print axioms Sealean.Pillow.Jpeg.jpegVulnerable_no_guard
+#print axioms Sealean.Pillow.Jpeg.jpegTyped_not_check
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_mutation_sensitive
+#print axioms Sealean.Pillow.Jpeg.jpegVulnerable_mutation_sensitive
+#print axioms Sealean.Pillow.Jpeg.jpegStructRegistry
+#print axioms Sealean.Pillow.Jpeg.jpegDestroyCall_typed
+#print axioms Sealean.Pillow.Jpeg.jpegGuardCond_eval
+#print axioms Sealean.Pillow.Jpeg.jpegErrorValue_signed
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_guard_fires_returns_error
+#print axioms Sealean.Pillow.Jpeg.sof3_patched_returns_error
+#print axioms Sealean.Pillow.Jpeg.jpegPatched_guard_passes_reaches_read
+#print axioms Sealean.Pillow.Jpeg.pass_patched_reaches_read
+#print axioms Sealean.Pillow.Jpeg.sof3_vulnerable_overrun
 
 end Sealean.Checks
