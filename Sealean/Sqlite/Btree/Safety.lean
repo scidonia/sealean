@@ -5,11 +5,10 @@ The adversarial input domain and the decode-safety statement for SQLite
 `docs/planning/btree-source-pin.md` pins the page header, cell pointer,
 cell-size, payload and record serial-type spans this module describes. The
 page bytes are the adversary's bytes: the caller supplies a page buffer of an
-admitted size and every field below is decoded from it. Nothing here is a
-proof of the universal property. The module defines the domain, the checked
-primitives and the property, and proves the guard/limit lemmas and a few
-concrete instances. The universal statement is `DecodeSafetyClaim`, which a
-successor item proves or refutes; the module contains no unproved proof term.
+admitted size and every field below is decoded from it. The universal statement
+`DecodeSafetyClaim` is proved in `Sealean/Sqlite/Btree/SafetyProof.lean` as
+`decodeSafetyClaim`; this module defines the domain, the checked primitives and
+the property, and proves the guard/limit lemmas and a few concrete instances.
 
 The model is a level statement about the pinned C decoder after its checks.
 It makes no claim about a compiled binary or ABI, a particular allocator,
@@ -28,8 +27,9 @@ where `btreeCellSizeCheck` never runs is outside the claim.
 `Decoded.reads` records the two page-header extents and every admitted cell's
 extent; `getVarint`'s eager nine-byte lookahead and the pointer-array reads are
 not logged, so `DecodeReadSafe` is an admitted-extent invariant and the
-access-level over-read is the successor's native-check target. The cell-size
-arithmetic omits the pinned parse functions' four-byte clamp
+access-level over-read is recorded by the native check in
+`tests/btree/triage.md`. The cell-size arithmetic omits the pinned parse
+functions' four-byte clamp
 (`if( pInfo->nSize<4 ) pInfo->nSize = 4;`, `src/btree.c:1368,1407`), so an
 admitted model size below four is not a C cell extent.
 -/
@@ -412,11 +412,12 @@ def AdmissionSafe (p : Page) : Prop :=
     (∀ c ∈ d.state.cells, ReadFits c.off c.size p.usable) ∧
     d.state.nCell ≤ mxCell p.pageSize
 
-/-- The universal claim, stated rather than proved: every admitted page is
-read-safe and admission-safe. The read half is an admitted-extent invariant and
-follows from the admission half and `Page.hminUse`; the access-level over-read
-— a cell-size varint just below `usable` reading past it, and any read on a
-page the check rejects — is the successor item's native-check target. -/
+/-- The universal claim, proved in `Sealean/Sqlite/Btree/SafetyProof.lean` as
+`decodeSafetyClaim`: every admitted page is read-safe and admission-safe. The
+read half is an admitted-extent invariant and follows from the admission half
+and `Page.hminUse`; the access-level over-read — a cell-size varint just below
+`usable` reading past it, and any read on a page the check rejects — is the
+native check's target (`tests/btree/triage.md`). -/
 def DecodeSafetyClaim : Prop := ∀ p : Page, DecodeReadSafe p ∧ AdmissionSafe p
 
 /-! ## Guard and limit lemmas -/

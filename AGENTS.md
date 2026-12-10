@@ -42,6 +42,15 @@ nix dev shell; `lake build` is the whole build.
   `bash tests/pillow/native_witness_contract.sh --pillow-12 DIR --pillow-13 DIR --libjpeg DIR`
   asserts its eight outcomes A1-A8. Neither script fetches a tree, and neither
   check is part of `lake build`.
+- Btree decoder native check (conditional): it needs the pinned SQLite 3.55.0
+  source tree named by `docs/planning/btree-source-pin.md` section 1 for its
+  `--source` half. When a tree is supplied, run
+  `bash tools/btree_native.sh --source DIR [--cc CC] [--negative]`; it compiles the tracked projection under
+  AddressSanitizer and UndefinedBehaviorSanitizer and ends with
+  `11 passed, 0 failed`. Its behavior contract is
+  `bash tests/btree/native_witness_contract.sh [--cc CC]`, which asserts the
+  route's rows H1-H2 and ends with `2 passed, 0 failed`. The script never
+  fetches the tree, and the check is not part of `lake build`.
 
 ## Allowed axioms
 

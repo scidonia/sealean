@@ -68,6 +68,26 @@ not the decode loop, and the native AddressSanitizer result recorded in
 `tests/pillow/README.md` is an observation of two pinned fixtures and two pinned
 builds rather than a theorem.
 
+The SQLite btree page/record decoder model is the fifth kernel-checked unit,
+after the JSON parser, the WAL checksum, the WAL decoder and the Pillow case.
+`Sealean/Sqlite/Btree/SafetyProof.lean` proves
+`decodeSafetyClaim : DecodeSafetyClaim`, for every page in the admitted `Page`
+domain (`512 ≤ pageSize ≤ 65536`, `480 ≤ usable ≤ pageSize`, `pageSize ≤
+bytes.length`), through the twelve theorems `decode_cells_fit`,
+`decode_nCell_le_mxCell`, `admissionSafe`, `decode_extents_fit`,
+`decode_readSafe`, `decodeSafetyClaim`, `decodeSafetyClaim_goodPage`,
+`lookaheadPage_rejected`, `page8100_admitted`, `page8001_oversize`,
+`floorPage_admitted` and `varint_little_endian_witness`. The caveat is
+model-level: the model is not a projection of the C bytes, and its varint byte
+order, unlogged nine-byte lookahead and missing four-byte cell-size clamp are
+model gaps. The native route
+`bash tools/btree_native.sh --source DIR [--cc CC] [--negative]` and its
+contract `bash tests/btree/native_witness_contract.sh` observe the compiled
+projection's access behaviour under two allocation shapes; that is an
+access-level observation, not a claim about a binary or an exploit.
+[docs/safety.md](docs/safety.md) is the full record of the laws, the btree
+result and the claim boundary.
+
 The semantic core is modelled on CompCert's Clight and memory model, the C
 target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
 emits C in). That is the semantic lineage, not a build step: this repository
