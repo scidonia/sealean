@@ -27,6 +27,7 @@ PROJECTIONS=(
   decode_setimage_12
   jpeg_state
   imaging_codec_state
+  imaging_codec_state_12
   libjpeg_contract
 )
 
@@ -53,7 +54,8 @@ usage: pillow_source_pin.sh --help
                         the layout probe
 
 Projection names: jpegdecode_13 jpegdecode_12 decode_setimage_13
-decode_setimage_12 jpeg_state imaging_codec_state libjpeg_contract
+decode_setimage_12 jpeg_state imaging_codec_state imaging_codec_state_12
+libjpeg_contract
 EOF
 }
 
@@ -99,6 +101,9 @@ jpeg_state	pillow130	src/libImaging/Jpeg.h	1	52
 imaging_codec_state	pillow130	src/libImaging/Imaging.h	597	597
 imaging_codec_state	pillow130	src/libImaging/Imaging.h	694	694
 imaging_codec_state	pillow130	src/libImaging/Imaging.h	714	728
+imaging_codec_state_12	pillow123	src/libImaging/Imaging.h	597	597
+imaging_codec_state_12	pillow123	src/libImaging/Imaging.h	694	694
+imaging_codec_state_12	pillow123	src/libImaging/Imaging.h	714	726
 libjpeg_contract	libjpeg	src/jmorecfg.h	1	18
 libjpeg_contract	libjpeg	src/jmorecfg.h	156	156
 libjpeg_contract	libjpeg	src/jmorecfg.h	265	266
@@ -215,6 +220,30 @@ field	jpeg_decompress_struct.data_precision	296
 EOF
 }
 
+# The recorded 12.3.0 codec-state layout, in the second probe's fixed order.
+# The probe asserts the same facts at compile time; the layout check compares
+# its printed rows with this table.
+layout_expected_12() {
+  cat <<'EOF'
+type	ImagingCodecStateInstance.size	80
+type	ImagingCodecStateInstance.align	8
+field	ImagingCodecStateInstance.count	0
+field	ImagingCodecStateInstance.state	4
+field	ImagingCodecStateInstance.errcode	8
+field	ImagingCodecStateInstance.y	16
+field	ImagingCodecStateInstance.xsize	24
+field	ImagingCodecStateInstance.ysize	28
+field	ImagingCodecStateInstance.xoff	32
+field	ImagingCodecStateInstance.yoff	36
+field	ImagingCodecStateInstance.shuffle	40
+field	ImagingCodecStateInstance.bits	48
+field	ImagingCodecStateInstance.bytes	52
+field	ImagingCodecStateInstance.buffer	56
+field	ImagingCodecStateInstance.context	64
+field	ImagingCodecStateInstance.fd	72
+EOF
+}
+
 # Print the first row at which the probe's output differs from the expected
 # table, naming the fact; print nothing when every row matches.
 layout_first_diff() {
@@ -271,6 +300,7 @@ projection_file() {
     decode_setimage_12) printf '%s\n' c/pillow/decode_setimage_12.c ;;
     jpeg_state) printf '%s\n' c/pillow/jpeg_state.h ;;
     imaging_codec_state) printf '%s\n' c/pillow/imaging_codec_state.h ;;
+    imaging_codec_state_12) printf '%s\n' c/pillow/imaging_codec_state_12.h ;;
     libjpeg_contract) printf '%s\n' c/pillow/libjpeg_contract.c ;;
     *) return 1 ;;
   esac
@@ -1170,6 +1200,50 @@ run_check() {
           pass_c "layout probe (internal view)"
         else
           fail_c "layout probe (internal view): $(layout_first_diff "$tmpd/layout.expected" "$tmpd/layout.internal")"
+        fi
+      fi
+    fi
+  fi
+
+  # --- layout probe (12.3.0) -------------------------------------------
+  # The 12.3.0 codec state is Pillow's own struct and has no libjpeg view, so
+  # one probe compiles the pinned 12.3.0 Imaging.h and its 16 printed rows
+  # must equal the recorded table.
+  local p12_reason=
+  if [ -z "$P12" ]; then
+    p12_reason="(no --pillow-12)"
+  elif [ -z "$pyinc" ]; then
+    p12_reason="(no --python-include or python3-config --includes)"
+  fi
+
+  if [ -n "$p12_reason" ]; then
+    skip_c "layout probe (12.3.0) $p12_reason"
+  else
+    command -v "$CC" >/dev/null 2>&1 ||
+      die_setup "C compiler not found: $CC"
+    local probe12=$ROOT/c/pillow/layout_probe_12.c
+    if [ ! -f "$probe12" ]; then
+      fail_c "layout probe (12.3.0): c/pillow/layout_probe_12.c is absent"
+    else
+      layout_expected_12 > "$tmpd/layout12.expected"
+      build_rc=0 probe_rc=0
+      "$CC" -std=c11 -Wall -Wextra -Werror -Wno-ignored-qualifiers \
+        -I "$ROOT/c/pillow" -I "$P12/src/libImaging" "${pyflags[@]}" \
+        -o "$tmpd/layout_probe_12" "$probe12" \
+        2>"$tmpd/layout12.err"
+      build_rc=$?
+      if [ "$build_rc" -ne 0 ]; then
+        fail_c "layout probe (12.3.0): compile failed: $(head -n 1 -- "$tmpd/layout12.err")"
+      else
+        "$tmpd/layout_probe_12" >"$tmpd/layout12.out" \
+          2>"$tmpd/layout12.run.err"
+        probe_rc=$?
+        if [ "$probe_rc" -ne 0 ]; then
+          fail_c "layout probe (12.3.0): probe exited $probe_rc"
+        elif ! cmp -s "$tmpd/layout12.expected" "$tmpd/layout12.out"; then
+          fail_c "layout probe (12.3.0): $(layout_first_diff "$tmpd/layout12.expected" "$tmpd/layout12.out")"
+        else
+          pass_c "layout probe (12.3.0)"
         fi
       fi
     fi
