@@ -1379,6 +1379,18 @@ theorem walEval_memcmp (env : Env) (m : Mem) (a b : SExpr) (n : Nat)
   rw [he]
   cases eq <;> rfl
 
+/-- The integer interpretation of a small nonnegative index is the index. -/
+theorem tyInterpret_i32_natCast (k : Nat) (hk : k < 2 ^ 31) :
+    Ty.interpret .i32 (k : Int) = (k : Int) := by
+  unfold Ty.interpret
+  simp only [Ty.isSigned, if_true]
+  unfold Val.signedValue Val.normalize
+  have h0 : (0 : Int) ≤ (k : Int) := Int.natCast_nonneg k
+  have h32 : (2 : Int) ^ Ty.i32.bitWidth = ((2 ^ 32 : Nat) : Int) := by decide
+  have h31 : (2 : Int) ^ (Ty.i32.bitWidth - 1) = ((2 ^ 31 : Nat) : Int) := by decide
+  rw [Int.emod_eq_of_lt h0 (by rw [h32]; exact Int.ofNat_lt.mpr (by omega : k < 2 ^ 32))]
+  rw [if_pos (by rw [h31]; exact Int.ofNat_lt.mpr hk)]
+
 /-- `&x[k]` at a byte element evaluates to the pointer past `k` bytes. -/
 theorem walEval_addrOfIndex (env : Env) (m : Mem) (blk : Alloc) (b : Block) (o k : Nat)
     (x : VarName) (t : STy)
@@ -1387,19 +1399,179 @@ theorem walEval_addrOfIndex (env : Env) (m : Mem) (blk : Alloc) (b : Block) (o k
     Sealean.C.Source.evalExpr env m (.addrOfIndex (.var x t) (.num k .int) (.ptr .u8))
       = .ok (.ptr b (o + k)) := by
   apply evalExpr_addrOfIndex_var (ha := walEvalVar h) (hi := rfl)
-  have hint : Ty.interpret .i32 (k : Int) = (k : Int) := by
-    unfold Ty.interpret
-    simp only [Ty.isSigned, if_true]
-    unfold Val.signedValue Val.normalize
-    have h0 : (0 : Int) ≤ (k : Int) := Int.natCast_nonneg k
-    have h32 : (2 : Int) ^ Ty.i32.bitWidth = ((2 ^ 32 : Nat) : Int) := by decide
-    have h31 : (2 : Int) ^ (Ty.i32.bitWidth - 1) = ((2 ^ 31 : Nat) : Int) := by decide
-    rw [Int.emod_eq_of_lt h0 (by rw [h32]; exact Int.ofNat_lt.mpr (by omega : k < 2 ^ 32))]
-    rw [if_pos (by rw [h31]; exact Int.ofNat_lt.mpr hk)]
+  have hint : Ty.interpret .i32 (k : Int) = (k : Int) := tyInterpret_i32_natCast k hk
   have hsz : (Ty.sizeOf Ty.u8 : Int) = 1 := rfl
   change m.ptrAdd (.ptr b o) (Ty.interpret .i32 (k : Int) * (Ty.sizeOf Ty.u8 : Int))
     = .ok (.ptr b (o + k))
   rw [hint, hsz, Int.mul_one]
   exact ptrAdd_nat hblk hb
+
+/-- The emitted helper call at one four-byte frame-header window: for any four
+initialized bytes at a live pointer the helper body runs to its byteswap
+return, allocates exactly one fresh four-byte cell, and the call binds the
+destination to the big-endian word there. -/
+theorem walGet4byte_call
+    (P : WalDecoderPointers) (order : ByteOrder) (previous : Checksum)
+    (f : Frame) (m : Mem) (k : Nat) (x : VarName)
+    (rest : SStmt) (K : SCont) (env : Env) (retTy : STy)
+    (hadm : WalDecoderAdmitted P order previous f m)
+    (hk : k + 4 ≤ 24)
+    (henv : env "aFrame" = some (.ptr P.frameBlock P.frameOff)) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, retTy,
+          .call "sqlite3Get4byte" [walFrameByte k] (some (x, .u32)), .seq rest K⟩ n
+        (.step ⟨Env.update env x (.int ((beWordAt f.hdr k : Nat) : Int)), m',
+          walDecoderProg, retTy, rest, K⟩) ∧
+      m'.next = m.next + 1 ∧
+      (∀ j, j < 4 → m'.cell? m.next j = some (.byte (f.hdr.getD (k + j) 0))) ∧
+      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') := by
+  obtain ⟨_, _, _, _, _, hfresh, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    hframeInb, _, hframeCells, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _⟩ := hadm
+  obtain ⟨frblk, hfrblk, hfrsize⟩ := wal_inBounds hframeInb
+  have hb : (P.frameOff + k) + 4 ≤ frblk.size := by
+    rw [Nat.add_assoc]
+    exact Nat.le_trans (Nat.add_le_add_left hk P.frameOff) hfrsize
+  have hlist : ∀ j, j < 4 →
+      [f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
+        f.hdr.getD (k + 3) 0].getD j 0 = f.hdr.getD (k + j) 0 := by
+    intro j hj
+    cases j with
+    | zero => rfl
+    | succ j =>
+        cases j with
+        | zero => rfl
+        | succ j =>
+            cases j with
+            | zero => rfl
+            | succ j =>
+                cases j with
+                | zero => rfl
+                | succ j => exfalso; omega
+  have hdata : ∀ j, j < 4 → frblk.data (P.frameOff + k + j) =
+      .byte ([f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
+        f.hdr.getD (k + 3) 0].getD j 0) := by
+    intro j hj
+    have hkj : k + j < 24 :=
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hj k) hk
+    have hoff : P.frameOff + (k + j) < frblk.size :=
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hkj P.frameOff) hfrsize
+    have hcell := hframeCells (k + j) hkj
+    have hcell' : some (frblk.data (P.frameOff + (k + j))) =
+        some (.byte (f.hdr.getD (k + j) 0)) := by
+      simpa [Mem.cell?, hfrblk, if_pos hoff] using hcell
+    rw [Nat.add_assoc, hlist j hj]
+    exact Option.some.inj hcell'
+  obtain ⟨m', env', hrun, hx, hnext, hcells, hblocks⟩ :=
+    walGet4byte_body_run walDecoderProg P.frameBlock (P.frameOff + k)
+      [f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
+        f.hdr.getD (k + 3) 0]
+      m (.frame env (some (x, .u32)) retTy (.seq rest K))
+      frblk (by simp) hfrblk hfresh hb hdata
+  have hargs : Sealean.C.Source.evalArgs env m [walFrameByte k] [.ptr .u8] =
+      .ok [.ptr P.frameBlock (P.frameOff + k)] := by
+    have hptr : m.ptrAdd (.ptr P.frameBlock P.frameOff)
+        (Ty.interpret (SExpr.num k .int).ty.target (k : Int) *
+          (Ty.sizeOf STy.u8.target : Int))
+        = .ok (.ptr P.frameBlock (P.frameOff + k)) := by
+      have hint : Ty.interpret .i32 (k : Int) = (k : Int) :=
+        tyInterpret_i32_natCast k (by omega)
+      have hsz : (Ty.sizeOf Ty.u8 : Int) = 1 := rfl
+      change m.ptrAdd (.ptr P.frameBlock P.frameOff)
+        (Ty.interpret .i32 (k : Int) * (Ty.sizeOf Ty.u8 : Int))
+        = .ok (.ptr P.frameBlock (P.frameOff + k))
+      rw [hint, hsz, Int.mul_one]
+      exact ptrAdd_nat hfrblk (Nat.le_trans (Nat.le_add_right (P.frameOff + k) 4) hb)
+    have hframe : Sealean.C.Source.evalExpr env m (walFrameByte k) =
+        .ok (.ptr P.frameBlock (P.frameOff + k)) := by
+      unfold walFrameByte
+      exact evalExpr_addrOfIndex_var (ha := walEvalVar henv) (hi := rfl) hptr
+    show (match Sealean.C.Source.evalExpr env m (walFrameByte k) with
+      | Except.error f => Except.error f
+      | Except.ok v => match castVal (walFrameByte k).ty (.ptr .u8) v with
+          | Except.error f => Except.error f
+          | Except.ok v' => match Sealean.C.Source.evalArgs env m [] [] with
+              | Except.error f => Except.error f
+              | Except.ok vs => Except.ok (v' :: vs)) = _
+    rw [hframe]
+    dsimp only [walFrameByte, SExpr.ty]
+    rw [walCastPtrPtr]
+    rfl
+  -- the helper body binds `x` to the fresh cell and returns the byteswap
+  obtain ⟨cblk, hcblk, hclt, hcd0⟩ := walCell_byte_block (hcells 0 (by decide))
+  have hcsize : 4 ≤ cblk.size := by
+    have h3 := hcells 3 (by decide)
+    by_cases hlt3 : 3 < cblk.size
+    · omega
+    · have : m'.cell? m.next 3 = none := by simp [Mem.cell?, hcblk, if_neg hlt3]
+      rw [this] at h3
+      cases h3
+  have hcd : ∀ j, j < 4 → cblk.data j =
+      .byte (f.hdr.getD (k + j) 0) := by
+    intro j hj
+    have hcell := hcells j hj
+    by_cases hltj : j < cblk.size
+    · have hsome : some (cblk.data j) = some (.byte (f.hdr.getD (k + j) 0)) := by
+        have hraw : cblk.data j = .byte ([f.hdr.getD k 0, f.hdr.getD (k + 1) 0,
+            f.hdr.getD (k + 2) 0, f.hdr.getD (k + 3) 0].getD j 0) :=
+          Option.some.inj (by simpa [Mem.cell?, hcblk, if_pos hltj] using hcell)
+        rw [hraw, hlist j hj]
+      exact Option.some.inj hsome
+    · exfalso
+      have : m'.cell? m.next j = none := by simp [Mem.cell?, hcblk, if_neg hltj]
+      rw [this] at hcell
+      cases hcell
+  have hload : m'.load .u32 m.next 0 =
+      .ok (.int (leWord [f.hdr.getD k 0, f.hdr.getD (k + 1) 0,
+        f.hdr.getD (k + 2) 0, f.hdr.getD (k + 3) 0])) :=
+    load_u32_eq_leWord hcblk (Nat.zero_add 4 ▸ hcsize) (by decide) (fun i hi => by
+      simpa using hcd i hi)
+  have hidx : Sealean.C.Source.evalExpr env' m'
+      (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32) =
+      .ok (.int (leWord [f.hdr.getD k 0, f.hdr.getD (k + 1) 0,
+        f.hdr.getD (k + 2) 0, f.hdr.getD (k + 3) 0])) := by
+    simp only [Sealean.C.Source.evalExpr, hx]
+    rw [show ((SExpr.num 0 STy.int).ty.target.interpret ((0 : Nat) : Int) *
+        ↑STy.u32.target.sizeOf) = (0 : Int) by decide]
+    rw [ptrAdd_zero hcblk (Nat.zero_le _)]
+    simp [Chunk.ofTy?, STy.target, hload]
+  have he : Sealean.C.Source.evalExpr env' m'
+      (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32)) =
+      .ok (.int ((beWordAt f.hdr k : Nat) : Int)) := by
+    show (match Sealean.C.Source.evalExpr env' m'
+        (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32) with
+      | Except.error f => Except.error f
+      | Except.ok v => match v with
+          | Val.int xx => Except.ok (Val.int (bswap32Word xx))
+          | _ => Except.error .undefinedValue) = Except.ok (Val.int ((beWordAt f.hdr k : Nat) : Int))
+    rw [hidx]
+    dsimp only
+    rw [bswap32Word_leWord4]
+    unfold beWordAt
+    rw [beWord_take4_drop f.hdr k]
+  have hW : 0 ≤ ((beWordAt f.hdr k : Nat) : Int) := Int.natCast_nonneg _
+  have hWlt : ((beWordAt f.hdr k : Nat) : Int) < 2 ^ 32 := by
+    have := beWord_lt (f.hdr.drop k)
+    unfold beWordAt
+    exact Int.ofNat_lt.mpr this
+  obtain ⟨n, hn⟩ := sStep_call_body_run_some
+    (p := walDecoderProg) (fname := "sqlite3Get4byte") (f := walGet4byteFunc)
+    (argsText := [walFrameByte k]) (env := env) (m := m) (retTy := retTy)
+    (x := x) (t := .u32) (rest := rest) (k := K)
+    (vs := [.ptr P.frameBlock (P.frameOff + k)]) (n := 4)
+    (e := .bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))
+    (env' := env') (kw := .frame env (some (x, .u32)) retTy (.seq rest K))
+    (v := Val.int ((beWordAt f.hdr k : Nat) : Int))
+    (vRet := Val.int ((beWordAt f.hdr k : Nat) : Int))
+    (v' := Val.int ((beWordAt f.hdr k : Nat) : Int)) (m' := m')
+    walDecoderProg_lookup_get4byte hargs hrun (fun h => h) he
+    (castVal_u32_self hW hWlt) (castVal_u32_self hW hWlt)
+  have hcells' : ∀ j, j < 4 → m'.cell? m.next j =
+      some (.byte (f.hdr.getD (k + j) 0)) := by
+    intro j hj
+    have := hcells j hj
+    rw [hlist j hj] at this
+    exact this
+  exact ⟨m', n, hn, hnext, hcells', hblocks⟩
 
 end Sealean.Sqlite.Wal
