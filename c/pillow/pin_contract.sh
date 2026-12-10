@@ -4,9 +4,9 @@
 # source map and the digest manifest.
 #
 # Usage: bash c/pillow/pin_contract.sh --pillow-12 DIR --pillow-13 DIR \
-#            --libjpeg DIR --libjpeg-build DIR [--cc CC]
+#            --libjpeg DIR --libjpeg-build DIR [--cc CC] [--python-include DIR]
 #
-# Six independent assertions, one PASS/FAIL line each, a final
+# Seven independent assertions, one PASS/FAIL line each, a final
 # "N passed, M failed" line, and exit 0 iff every assertion passed. Exit 2
 # is reserved for the harness's own usage or setup errors. Every temporary
 # tree and repository copy lives under mktemp -d and is removed on exit;
@@ -26,18 +26,20 @@ PROG=pin_contract.sh
 usage() {
   cat <<'EOF'
 usage: bash c/pillow/pin_contract.sh --pillow-12 DIR --pillow-13 DIR \
-           --libjpeg DIR --libjpeg-build DIR [--cc CC]
+           --libjpeg DIR --libjpeg-build DIR [--cc CC] [--python-include DIR]
 
   --pillow-12 DIR       Pillow 12.3.0 source tree
   --pillow-13 DIR       Pillow 13.0.0 source tree
   --libjpeg DIR         libjpeg-turbo 3.1.4 source tree
   --libjpeg-build DIR   configured libjpeg-turbo build directory
   --cc CC               C compiler passed to the checker (default: cc)
+  --python-include DIR  Python include directory passed to the checker
+                        (default: python3-config --includes)
 
 Prints PASS <id> <detail> or FAIL <id> <detail> for each of pins,
-projection, map, manifest, guard-discrimination and sensitivity, then
-"N passed, M failed". Exits 0 iff all six passed, 1 when an assertion
-failed, and 2 only for its own usage or setup errors.
+projection, map, manifest, guard-discrimination, layout and sensitivity,
+then "N passed, M failed". Exits 0 iff all seven passed, 1 when an
+assertion failed, and 2 only for its own usage or setup errors.
 EOF
 }
 
@@ -57,6 +59,7 @@ P13=
 LJ=
 LJB=
 CC=
+PYINC=
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -89,6 +92,11 @@ while [ $# -gt 0 ]; do
       CC=$2
       shift 2
       ;;
+    --python-include)
+      [ $# -ge 2 ] || die_usage "missing value for --python-include"
+      PYINC=$2
+      shift 2
+      ;;
     --)
       shift
       [ $# -eq 0 ] || die_usage "unexpected argument: $1"
@@ -111,6 +119,8 @@ done
 [ -d "$P13" ] || die_usage "Pillow 13.0.0 directory not found: $P13"
 [ -d "$LJ" ] || die_usage "libjpeg-turbo directory not found: $LJ"
 [ -d "$LJB" ] || die_usage "libjpeg-turbo build directory not found: $LJB"
+[ -z "$PYINC" ] || [ -d "$PYINC" ] ||
+  die_usage "Python include directory not found: $PYINC"
 
 P12=$(CDPATH= cd -- "$P12" && pwd -P) ||
   die_usage "cannot resolve --pillow-12: $P12"
@@ -130,14 +140,6 @@ CHECK=$ROOT/tools/pillow_source_pin.sh
 PINS=$ROOT/c/pillow/pins.tsv
 MAP=$ROOT/c/pillow/source-map.tsv
 PROJ_DIR=$ROOT/c/pillow
-PROJECTION_FILES=(
-  jpegdecode_13.c
-  jpegdecode_12.c
-  decode_setimage_13.c
-  decode_setimage_12.c
-  jpeg_state.h
-  libjpeg_contract.c
-)
 
 TMP=$(mktemp -d) || die_setup "cannot create a temporary directory"
 cleanup() { rm -rf -- "$TMP"; }
@@ -154,17 +156,19 @@ make_dir() {
   printf '%s\n' "$TMP/d$tmp_n"
 }
 
-# A throwaway repository root carrying the S1 artifact set the checker reads
-# under --root. Missing artifacts are left missing so the checker reports
-# them; only a copy failure is a harness error.
+# A throwaway repository root carrying every delivered artifact the checker
+# reads under --root: the whole c/pillow directory (projections, map, pins,
+# layout probe and any later witness or generator file) and the checker
+# itself under tools/. Missing artifacts are left missing so the checker
+# reports them; only a copy failure is a harness error.
 repo_copy() {
-  local dir f
+  local dir
   dir=$(make_dir)
-  mkdir -p -- "$dir/c/pillow" || die_setup "cannot create $dir/c/pillow"
-  for f in pins.tsv source-map.tsv "${PROJECTION_FILES[@]}"; do
-    [ -f "$ROOT/c/pillow/$f" ] || continue
-    cp -- "$ROOT/c/pillow/$f" "$dir/c/pillow/$f" ||
-      die_setup "cannot copy c/pillow/$f"
+  mkdir -p -- "$dir/c" "$dir/tools" || die_setup "cannot create $dir"
+  for f in c/pillow tools/pillow_source_pin.sh; do
+    [ -e "$ROOT/$f" ] || continue
+    cp -R -- "$ROOT/$f" "$(dirname -- "$dir/$f")/" ||
+      die_setup "cannot copy $f"
   done
   printf '%s\n' "$dir"
 }
@@ -193,6 +197,7 @@ append_byte() {
 
 CHECK_ARGS=(--check)
 [ -n "$CC" ] && CHECK_ARGS+=(--cc "$CC")
+[ -n "$PYINC" ] && CHECK_ARGS+=(--python-include "$PYINC")
 
 RC=0
 route() {
@@ -434,6 +439,84 @@ EOF
   fi
 }
 
+# layout: the advertised route compiles the tracked probe in both views and
+# requires the 51 recorded rows. A throwaway probe whose printed
+# output_width row reads 132 exits 1 with the FAIL line naming
+# field.jpeg_decompress_struct.output_width, and a repository copy without
+# c/pillow/layout_probe.c exits 1 with the checker's two absent-file FAIL
+# lines; neither may print a layout PASS line.
+check_layout() {
+  local repo repo_bad repo_noprobe probe line err=
+
+  if [ -z "$PYINC" ] &&
+      { ! command -v python3-config >/dev/null 2>&1 ||
+        [ -z "$(python3-config --includes 2>/dev/null)" ]; }; then
+    die_setup "no Python include directory: pass --python-include DIR or provide python3-config --includes"
+  fi
+
+  repo=$(repo_copy)
+  route "$TMP/layout-control.log" "$P12" "$P13" "$LJ" "$LJB" "$repo"
+
+  [ "$RC" -eq 0 ] ||
+    err="pristine control exited $RC, expected 0"
+  has_line "$TMP/layout-control.log" '^PASS layout probe$' ||
+    err="${err:+$err; }no PASS layout probe line"
+  has_line "$TMP/layout-control.log" '^PASS layout probe \(internal view\)$' ||
+    err="${err:+$err; }no PASS layout probe (internal view) line"
+
+  repo_bad=$(repo_copy)
+  probe=$repo_bad/c/pillow/layout_probe.c
+  [ -f "$probe" ] ||
+    { fail layout "c/pillow/layout_probe.c is absent from the repository copy"; return; }
+  line=$(grep -nF 'printf("field\tjpeg_decompress_struct.output_width\t%zu\n",' \
+      "$probe" | cut -d: -f1)
+  [ -n "$line" ] ||
+    die_setup "cannot construct the layout defect: $probe has no printed output_width row"
+  sed -n "$((line + 1))p" "$probe" |
+      grep -Fq 'offsetof(struct jpeg_decompress_struct, output_width)' ||
+    die_setup "cannot construct the layout defect: the printed output_width row of $probe is not where expected"
+  sed -i "$((line + 1))s/.*/         (size_t)132);/" "$probe" ||
+    die_setup "cannot rewrite the printed output_width row of $probe"
+
+  route "$TMP/layout-defect.log" "$P12" "$P13" "$LJ" "$LJB" "$repo_bad"
+
+  [ "$RC" -eq 1 ] ||
+    err="${err:+$err; }defective probe exited $RC, expected 1"
+  has_line "$TMP/layout-defect.log" \
+    '^FAIL layout probe: row [0-9]+ field\.jpeg_decompress_struct\.output_width is 132, expected 136$' ||
+    err="${err:+$err; }no FAIL line naming field.jpeg_decompress_struct.output_width"
+  has_line "$TMP/layout-defect.log" '^PASS layout probe$' &&
+    err="${err:+$err; }a layout PASS line was printed for the defective probe"
+  has_line "$TMP/layout-defect.log" '^PASS layout probe \(internal view\)$' &&
+    err="${err:+$err; }an internal-view layout PASS line was printed for the defective probe"
+
+  repo_noprobe=$(repo_copy)
+  probe=$repo_noprobe/c/pillow/layout_probe.c
+  rm -f -- "$probe" || die_setup "cannot remove $probe"
+  [ ! -e "$probe" ] || die_setup "$probe still exists"
+
+  route "$TMP/layout-absent.log" "$P12" "$P13" "$LJ" "$LJB" "$repo_noprobe"
+
+  [ "$RC" -eq 1 ] ||
+    err="${err:+$err; }absent probe exited $RC, expected 1"
+  has_line "$TMP/layout-absent.log" \
+    '^FAIL layout probe: c/pillow/layout_probe\.c is absent$' ||
+    err="${err:+$err; }no FAIL layout probe line naming the absent c/pillow/layout_probe.c"
+  has_line "$TMP/layout-absent.log" \
+    '^FAIL layout probe \(internal view\): c/pillow/layout_probe\.c is absent$' ||
+    err="${err:+$err; }no FAIL layout probe (internal view) line naming the absent c/pillow/layout_probe.c"
+  has_line "$TMP/layout-absent.log" '^PASS layout probe$' &&
+    err="${err:+$err; }a layout PASS line was printed for the absent probe"
+  has_line "$TMP/layout-absent.log" '^PASS layout probe \(internal view\)$' &&
+    err="${err:+$err; }an internal-view layout PASS line was printed for the absent probe"
+
+  if [ -n "$err" ]; then
+    fail layout "$err"
+  else
+    pass layout "control exits 0 with PASS layout probe and PASS layout probe (internal view); printed output_width 132 exits 1 with FAIL naming field.jpeg_decompress_struct.output_width; absent c/pillow/layout_probe.c exits 1 with FAIL layout probe and FAIL layout probe (internal view)"
+  fi
+}
+
 # sensitivity: --check exits 0 on the controls, and a one-byte change to
 # either the tracked projection or the pinned 13.0.0 source is named.
 check_sensitivity() {
@@ -483,6 +566,7 @@ check_projection
 check_map
 check_manifest
 check_guard
+check_layout
 check_sensitivity
 
 printf '%d passed, %d failed\n' "$PASSED" "$FAILED"
