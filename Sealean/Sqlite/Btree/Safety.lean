@@ -24,9 +24,13 @@ that the projected record path calls, `sqlite3VdbeSerialGet` and
 `sqlite3VdbeMemSetNull`, are declared rather than projected, so the byte
 reads inside them are outside this statement. The checked configuration is
 the one with `SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the unchecked configuration
-where `btreeCellSizeCheck` never runs is outside the claim.
+where `btreeCellSizeCheck` never runs is outside the claim. The cell-size
+arithmetic omits the pinned parse functions' four-byte clamp
+(`if( pInfo->nSize<4 ) pInfo->nSize = 4;`, `src/btree.c:1368,1407`), so an
+admitted model size below four is not a C cell extent.
 -/
 
+import Init.Data.List.Lemmas
 import Init.Data.Nat.Lemmas
 import Sealean.Contracts.Safety
 
@@ -57,17 +61,17 @@ def ReadFits (off len usable : Nat) : Prop := off + len ≤ usable
 /-- The raw byte carrier of the reference model. The callers' admitted-extent
 guards are what keep a decoded read in bounds. -/
 def byteNat (p : Page) (off : Nat) : Nat :=
-  match p.bytes.get? off with
+  match p.bytes[off]? with
   | some b => b.toNat
   | none => 0
 
 /-- A checked byte read: `none` exactly when `off` is outside the page image. -/
 def readByte (p : Page) (off : Nat) : Option UInt8 :=
-  if off < p.pageSize then p.bytes.get? off else none
+  if off < p.pageSize then p.bytes[off]? else none
 
 theorem byteNat_lt (p : Page) (off : Nat) : byteNat p off < 256 := by
   unfold byteNat
-  cases h : p.bytes.get? off with
+  cases h : p.bytes[off]? with
   | none => decide
   | some b => exact b.toNat_lt
 
@@ -231,6 +235,27 @@ def localPayload (nPayload minLocal maxLocal usable : Nat) : Nat :=
     let surplus := minLocal + (nPayload - minLocal) % (usable - 4)
     if surplus ≤ maxLocal then surplus else minLocal
 
+/-- The local payload never exceeds the payload, for any `minLocal ≤ maxLocal`
+and a usable size above four. -/
+theorem localPayload_le {nPayload minLocal maxLocal usable : Nat}
+    (hmm : minLocal ≤ maxLocal) (huse : 4 < usable) :
+    localPayload nPayload minLocal maxLocal usable ≤ nPayload := by
+  unfold localPayload
+  split
+  · omega
+  · split
+    · omega
+    · dsimp only
+      split
+      · have hmod :
+            (nPayload - minLocal) % (usable - 4) ≤ nPayload - minLocal :=
+          Nat.mod_le _ _
+        have hle : minLocal ≤ nPayload := by omega
+        have hsum : minLocal + (nPayload - minLocal) = nPayload :=
+          Nat.add_sub_of_le hle
+        omega
+      · omega
+
 /-- The varint part of a cell: the key or payload varints and the cell's
 computed size. This is the unchecked arithmetic; `validateCell` is the only
 route to an admitted `CellInfo`. -/
@@ -271,11 +296,11 @@ def computeCell (p : Page) (kind : PageKind) (cell maxLocal minLocal : Nat) :
           .ok { nKey := nPayload, payloadOff := cell + 4 + n1, nPayload := nPayload,
                 nLocal := nLocal, nSize := nSize }
 
-/-- The cell-size guard: the cell is at least four bytes, below 65536, and
-ends by the usable size. -/
+/-- The cell-size guard: the cell is below 65536 and ends by the usable
+size. It imposes no lower bound: the pinned parser's four-byte clamp is a
+parse-time step this model omits. -/
 def validateCell (p : Page) (cell : Nat) (info : CellInfo) : Except Corrupt CellInfo :=
-  if info.nSize < 4 then .error .oversizeCell
-  else if info.nSize < 65536 then
+  if info.nSize < 65536 then
     if cell + info.nSize ≤ p.usable then .ok info else .error .oversizeCell
   else .error .oversizeCell
 
@@ -365,11 +390,12 @@ def decode (p : Page) : Except Corrupt Decoded :=
 def DecodeReadSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d → ∀ r ∈ d.reads, ReadFits r.1 r.2 p.usable
 
-/-- Every admitted cell's extent fits and is at least four bytes, and the
-admitted cell count does not exceed `MX_CELL`. -/
+/-- Every admitted cell's extent fits and the admitted cell count does not
+exceed `MX_CELL`. No lower bound on a cell's size is claimed: the pinned
+parser's four-byte clamp is a parse-time step this model omits. -/
 def AdmissionSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d →
-    (∀ c ∈ d.state.cells, ReadFits c.off c.size p.usable ∧ 4 ≤ c.size) ∧
+    (∀ c ∈ d.state.cells, ReadFits c.off c.size p.usable) ∧
     d.state.nCell ≤ mxCell p.pageSize
 
 /-- The universal claim, stated rather than proved: every admitted page is
@@ -553,22 +579,18 @@ theorem two_nCell_checked {pageSize nCell : Nat} (hpage : pageSize ≤ 65536)
 
 theorem validateCell_ok {p : Page} {cell : Nat} {info c : CellInfo}
     (h : validateCell p cell info = .ok c) :
-    c = info ∧ 4 ≤ info.nSize ∧ info.nSize < 65536 ∧ cell + info.nSize ≤ p.usable := by
+    c = info ∧ info.nSize < 65536 ∧ cell + info.nSize ≤ p.usable := by
   unfold validateCell at h
-  by_cases h4 : info.nSize < 4
-  · rw [if_pos h4] at h
-    cases h
-  · rw [if_neg h4] at h
-    by_cases hbig : info.nSize < 65536
-    · rw [if_pos hbig] at h
-      by_cases hfit : cell + info.nSize ≤ p.usable
-      · rw [if_pos hfit] at h
-        cases h
-        exact ⟨rfl, by omega, hbig, hfit⟩
-      · rw [if_neg hfit] at h
-        cases h
-    · rw [if_neg hbig] at h
+  by_cases hbig : info.nSize < 65536
+  · rw [if_pos hbig] at h
+    by_cases hfit : cell + info.nSize ≤ p.usable
+    · rw [if_pos hfit] at h
       cases h
+      exact ⟨rfl, hbig, hfit⟩
+    · rw [if_neg hfit] at h
+      cases h
+  · rw [if_neg hbig] at h
+    cases h
 
 theorem parseCell_ok {p : Page} {kind : PageKind} {cell maxLocal minLocal : Nat}
     {c : CellInfo} (h : parseCell p kind cell maxLocal minLocal = .ok c) :
@@ -583,19 +605,11 @@ theorem parseCell_ok {p : Page} {kind : PageKind} {cell maxLocal minLocal : Nat}
       simp only [hc] at h
       exact ⟨info, rfl, h⟩
 
-theorem parseCell_nSize_ge_4 {p : Page} {kind : PageKind} {cell maxLocal minLocal : Nat}
-    {c : CellInfo} (h : parseCell p kind cell maxLocal minLocal = .ok c) :
-    4 ≤ c.nSize := by
-  obtain ⟨info, _, hv⟩ := parseCell_ok h
-  obtain ⟨hceq, hge, _, _⟩ := validateCell_ok hv
-  rw [hceq]
-  exact hge
-
 theorem parseCell_nSize_lt {p : Page} {kind : PageKind} {cell maxLocal minLocal : Nat}
     {c : CellInfo} (h : parseCell p kind cell maxLocal minLocal = .ok c) :
     c.nSize < 65536 := by
   obtain ⟨info, _, hv⟩ := parseCell_ok h
-  obtain ⟨hceq, _, hlt, _⟩ := validateCell_ok hv
+  obtain ⟨hceq, hlt, _⟩ := validateCell_ok hv
   rw [hceq]
   exact hlt
 
@@ -603,9 +617,79 @@ theorem parseCell_admission {p : Page} {kind : PageKind} {cell maxLocal minLocal
     {c : CellInfo} (h : parseCell p kind cell maxLocal minLocal = .ok c) :
     ReadFits cell c.nSize p.usable := by
   obtain ⟨info, _, hv⟩ := parseCell_ok h
-  obtain ⟨hceq, _, _, hfit⟩ := validateCell_ok hv
+  obtain ⟨hceq, _, hfit⟩ := validateCell_ok hv
   rw [hceq]
   exact hfit
+
+/-- A parsed cell's local payload never exceeds its payload. -/
+theorem parseCell_local_le_payload {p : Page} {kind : PageKind}
+    {cell maxLocal minLocal : Nat} {c : CellInfo}
+    (hminmax : minLocal ≤ maxLocal)
+    (h : parseCell p kind cell maxLocal minLocal = .ok c) :
+    c.nLocal ≤ c.nPayload := by
+  obtain ⟨info, hcomp, hv⟩ := parseCell_ok h
+  obtain ⟨hceq, _, _⟩ := validateCell_ok hv
+  rw [hceq]
+  have huse : 4 < p.usable := by
+    have h := p.hminUse
+    omega
+  cases kind
+  · simp only [computeCell] at hcomp
+    cases h1 : getVarint p cell with
+    | none =>
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+    | some pv =>
+        obtain ⟨nPayload, n1⟩ := pv
+        simp only [h1] at hcomp
+        cases h2 : getVarint p (cell + n1) with
+        | none =>
+            simp only [h2] at hcomp
+            dsimp only at hcomp
+            cases hcomp
+        | some pv2 =>
+            obtain ⟨nKey, n2⟩ := pv2
+            simp only [h2] at hcomp
+            dsimp only at hcomp
+            cases hcomp
+            exact localPayload_le hminmax huse
+  · simp only [computeCell] at hcomp
+    cases h1 : getVarint p (cell + 4) with
+    | none =>
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+    | some pv =>
+        obtain ⟨nKey, n1⟩ := pv
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+        exact Nat.zero_le _
+  · simp only [computeCell] at hcomp
+    cases h1 : getVarint p cell with
+    | none =>
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+    | some pv =>
+        obtain ⟨nPayload, n1⟩ := pv
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+        exact localPayload_le hminmax huse
+  · simp only [computeCell] at hcomp
+    cases h1 : getVarint p (cell + 4) with
+    | none =>
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+    | some pv =>
+        obtain ⟨nPayload, n1⟩ := pv
+        simp only [h1] at hcomp
+        dsimp only at hcomp
+        cases hcomp
+        exact localPayload_le hminmax huse
 
 theorem buildCells_admission_aux (p : Page) (kind : PageKind)
     (cellOffset nCell maxLocal minLocal : Nat) :
@@ -751,7 +835,7 @@ def mkPage512 (es : List (Nat × UInt8)) : Page :=
     huse := by decide
     hlen := by
       rw [putAll_length]
-      simp [blankPage] }
+      decide }
 
 /-- A 512-byte leaf-table page with one four-byte cell at 504: flag `0x0D`,
 one cell, pointer 504, payload length 2, key 0, two payload bytes. -/
@@ -776,13 +860,13 @@ def goodDecoded : Decoded :=
     reads := [(0, 1), (3, 2), (504, 4)] }
 
 theorem goodPage_admitted : ∃ d, decode goodPage = .ok d :=
-  ⟨goodDecoded, by decide⟩
+  ⟨goodDecoded, by rfl⟩
 
-theorem badFlagPage_rejected : decode badFlagPage = .error .badFlags := by decide
+theorem badFlagPage_rejected : decode badFlagPage = .error .badFlags := by rfl
 
 theorem badPointerPage_rejected : decode badPointerPage = .error .badCellPointer := by
-  decide
+  rfl
 
-theorem oversizePage_rejected : decode oversizePage = .error .oversizeCell := by decide
+theorem oversizePage_rejected : decode oversizePage = .error .oversizeCell := by rfl
 
 end Sealean.Sqlite.Btree
