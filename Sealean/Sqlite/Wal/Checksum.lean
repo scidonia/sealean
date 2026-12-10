@@ -5,8 +5,9 @@ The canonical form of the emitted SQLite WAL checksum body.
 `c/sqlite/wal_pin.c` with a trusted reader. This module ties the emitted body
 to a term written out of the shared source constructors, so the correctness
 proof reasons over a small named surface and the kernel still checks that the
-surface is the emitted program: `walChecksumBody_eq_canon` is a `decide`d
-equality between the emitted body and the term below.
+surface is the emitted program: `walChecksumBody_eq_prefix` is a `decide`d
+equality between the emitted body and the same construction closed by the
+statement the body actually carries after its two output stores.
 
 The shape is the reader's: the hoisted `tmp` declaration first, the four
 declarations, the seed branch, the three-loop branch, and the two output
@@ -184,9 +185,6 @@ def walCanonPrefix (tail : SStmt) : SStmt :=
                   (.cast (.addrOfIndex (.var "a" (.ptr .u8))
                     (.var "nByte" .int) (.ptr .u8)) (.ptr .u32)))
             (.seq seedIte (.seq orderIte (.seq out0 (.seq out1 tail))))))))
-
-/-- The canonical body with the closing `skip` the reader emits today. -/
-def walCanonBody : SStmt := walCanonPrefix .skip
 
 /-- The statement after the second output store in the emitted body. -/
 noncomputable def walBodyTail : SStmt :=
@@ -414,6 +412,8 @@ theorem walChecksumAdmitted_null :
   · intro h
     exact absurd h (by decide)
 
+/-- The swapped selector admits the same call; the swapped loop's own
+reachability is established by its loop lemma. -/
 theorem walChecksumAdmitted_swap :
     WalChecksumAdmitted false 1 0 8 walPairBytes (.ptr 0 0) ⟨0, 0⟩ 2 0
       walNullMem :=
@@ -908,7 +908,7 @@ theorem evalCond_ptrCmp_lt {env : Env} {m : Mem} {aBlock : Block} {o1 o2 : Offse
   · simp [h]
 
 theorem extend_take_step {order : ByteOrder} {seed : Checksum} {bs : Bytes} {k : Nat}
-    (hle : 8 * k ≤ bs.length) (hlen : 8 ≤ bs.length - 8 * k) :
+    (hle : 8 * k ≤ bs.length) :
     extend order seed (bs.take (8 * k + 8)) =
       extend order (extend order seed (bs.take (8 * k)))
         (List.take 8 (bs.drop (8 * k))) := by
