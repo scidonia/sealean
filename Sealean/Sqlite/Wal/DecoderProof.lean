@@ -3945,7 +3945,7 @@ theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
         (.cmp .eq (.fieldLoad walHdrPtr "bigEndCksum" 13 .u8) (.num 0 .int)) =
         .ok (.int 1)
       simp [Sealean.C.Source.evalExpr, h1, hbigEnd, Chunk.ofTy?, STy.target,
-        Nat.add_assoc, hc, castVal_int_zero, Val.compare,
+        Nat.add_assoc, hc, castVal_int_zero, Val.compare, cmpOpToVal,
         STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
         STy.isIntegral, STy.isSigned, SExpr.ty]
   | big =>
@@ -3955,7 +3955,7 @@ theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
         (.cmp .eq (.fieldLoad walHdrPtr "bigEndCksum" 13 .u8) (.num 0 .int)) =
         .ok (.int 0)
       simp [Sealean.C.Source.evalExpr, h1, hbigEnd, Chunk.ofTy?, STy.target,
-        Nat.add_assoc, hc, castVal_int_zero, Val.compare,
+        Nat.add_assoc, hc, castVal_int_zero, Val.compare, cmpOpToVal,
         STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
         STy.isIntegral, STy.isSigned, SExpr.ty]
 
