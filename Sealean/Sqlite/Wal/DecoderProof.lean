@@ -4238,8 +4238,8 @@ theorem walEvalAddr_index_zero {env : Env} {m : Mem} {blk : Alloc}
   rw [ite_eq_left ho]
 
 /-- The stored pair's word-A condition. -/
-theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
-    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {candA : Nat}
+theorem walEval_mismatchCondA {P : WalDecoderPointers}
+    {f : Frame} {m : Mem} {env : Env} {candA : Nat}
     (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
     (hcandA : m.load .u32 P.walBlock (P.walOff + 96) = .ok (.int (candA : Int)))
     (htmp2 : env "tmp2" = some (.int ((beWordAt f.hdr 16 : Nat) : Int)))
@@ -4301,8 +4301,8 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
     simp [hX, hY]
 
 /-- The stored pair's word-B condition. -/
-theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
-    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {candB : Nat}
+theorem walEval_mismatchCondB {P : WalDecoderPointers}
+    {f : Frame} {m : Mem} {env : Env} {candB : Nat}
     (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
     (hcandB : m.load .u32 P.walBlock (P.walOff + 100) = .ok (.int (candB : Int)))
     (htmp : env "tmp" = some (.int ((beWordAt f.hdr 20 : Nat) : Int)))
@@ -4732,11 +4732,11 @@ theorem walGet4byte_call_frame
 
 /-! The stored-pair comparison's two conditional tails. -/
 
-def walDecMismatchRest2 : SStmt :=
+abbrev walDecMismatchRest2 : SStmt :=
   .ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
     (.ret (some (.num 0 .int))) .skip
 
-def walDecMismatchRest1 : SStmt :=
+abbrev walDecMismatchRest1 : SStmt :=
   .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
     (.ret (some (.num 0 .int)))
     (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
