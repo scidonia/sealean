@@ -4032,12 +4032,15 @@ theorem walStoredU32_cell_other {m : Mem} {blk : Alloc} {b : Block}
     rw [Sealean.C.Source.Fragment.frag_chunk_encode_length .u32 (.int w)]
     rw [Chunk.size_u32]
   by_cases hb : b' = b
-  · have hblk2 : m.blocks b = some blk := by rw [← hb]; exact hblk
+  · have hblk2 : m.blocks b = some blk := hblk
     have hnot : ¬ (o ≤ j ∧ j < o + (Chunk.encode .u32 (.int w)).length) := by
       rcases h with h | h | h
       · exact absurd hb h
-      · intro hc; omega
-      · intro hc; omega
+      · intro hc
+        exact absurd hc.1 (Nat.not_le.mpr h)
+      · intro hc
+        have hlt : j < o + 4 := by rw [hlen] at hc; exact hc.2
+        exact absurd hlt (Nat.not_lt.mpr h)
     by_cases hj : j < blk.size
     · have h1 : (walStoredU32 m blk b o w).cell? b' j =
           some ((blk.writeRange o (Chunk.encode .u32 (.int w))).data j) := by
@@ -4155,7 +4158,9 @@ theorem Fresh4.alloc {m0 m m' : Mem} {id : Block} {blk : Alloc}
     exact h b blk' hnone hsome
 
 theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
-    (hpres : ∀ b : Block, m'.blocks b = none ↔ m.blocks b = none) :
+    (hpres : ∀ b : Block, m'.blocks b = none ↔ m.blocks b = none)
+    (hsize : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size) :
     Fresh4 m0 m' := by
   intro b blk hnone hsome
   have hne : m.blocks b ≠ none := by
@@ -4164,6 +4169,10 @@ theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
     rw [hsome] at h'
     cases h'
   obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists'.mp hne
+  obtain ⟨blk'', hsome'', hsz''⟩ := hsize b blk' hsome'
+  rw [hsome''] at hsome
+  have hblk : blk = blk'' := Option.some.inj hsome
+  rw [hblk, hsz'']
   exact h b blk' hnone hsome'
 
 /-- The guards' three consequences. -/
@@ -4258,22 +4267,22 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
       (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) =
       .ok (.int (if decide ((candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int))
         then 1 else 0)) := by
-    show (match STy.usualConversion (walAcksumWord 0).ty (.var "tmp2" .u32).ty with
-      | none => .error .undefinedValue
+    show (match STy.usualConversion (walAcksumWord 0).ty (SExpr.var "tmp2" STy.u32).ty with
+      | none => Except.error .undefinedValue
       | some tc =>
           match Sealean.C.Source.evalExpr env m (walAcksumWord 0) with
-          | .error f => .error f
-          | .ok va =>
-              match Sealean.C.Source.evalExpr env m (.var "tmp2" .u32) with
-              | .error f => .error f
-              | .ok vb =>
+          | Except.error f => Except.error f
+          | Except.ok va =>
+              match Sealean.C.Source.evalExpr env m (SExpr.var "tmp2" STy.u32) with
+              | Except.error f => Except.error f
+              | Except.ok vb =>
                   match castVal (walAcksumWord 0).ty tc va,
-                      castVal (.var "tmp2" .u32).ty tc vb with
-                  | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal .ne) va' vb'
-                  | .error f, _ => .error f
-                  | _, .error f => .error f) = _
+                      castVal (SExpr.var "tmp2" STy.u32).ty tc vb with
+                  | Except.ok va', Except.ok vb' => Val.compare tc.target (cmpOpToVal SCmpOp.ne) va' vb'
+                  | Except.error f, _ => Except.error f
+                  | _, .error f => Except.error f) = _
     rw [show (walAcksumWord 0).ty = .u32 from rfl,
-        show (.var "tmp2" .u32).ty = .u32 from rfl,
+        show (SExpr.var "tmp2" STy.u32).ty = .u32 from rfl,
         show STy.usualConversion .u32 .u32 = some .u32 from rfl,
         heL, heR, hcL, hcR]
     rfl
@@ -4282,24 +4291,18 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
   congr 1
   rw [decide_eq_decide]
   by_cases hX : (candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int)
-  · have hif : (if decide ((candA : Int) ≠
-        ((beWordAt f.hdr 16 : Nat) : Int)) then 1 else 0) = (1 : Nat) := by
-      simp [hX]
-    have hY : candA ≠ (decodeFrameHeader f.hdr).checksum.a := by
+  · have hY : candA ≠ (decodeFrameHeader f.hdr).checksum.a := by
       intro hc
-      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.a =
-        beWordAt f.hdr 16 from rfl] at hc; exact hc)
-    rw [hif]
-    simp [hY]
-  · have hif : (if decide ((candA : Int) ≠
-        ((beWordAt f.hdr 16 : Nat) : Int)) then 1 else 0) = (0 : Nat) := by
-      simp [hX]
-    have hY : ¬ (candA ≠ (decodeFrameHeader f.hdr).checksum.a) := by
+      apply hX
+      rw [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl] at hc
+      exact Int.ofNat_inj.mpr hc
+    simp [hX, hY]
+  · have hY : ¬ (candA ≠ (decodeFrameHeader f.hdr).checksum.a) := by
       intro hc
-      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.a =
-        beWordAt f.hdr 16 from rfl] at hc; exact hc)
-    rw [hif]
-    simp [hY]
+      apply hX
+      rw [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl] at hc
+      exact Int.ofNat_inj.mpr hc
+    simp [hX, hY]
 
 /-- The stored pair's word-B condition. -/
 theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
@@ -4335,22 +4338,22 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
       (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) =
       .ok (.int (if decide ((candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int))
         then 1 else 0)) := by
-    show (match STy.usualConversion (walAcksumWord 1).ty (.var "tmp" .u32).ty with
-      | none => .error .undefinedValue
+    show (match STy.usualConversion (walAcksumWord 1).ty (SExpr.var "tmp" STy.u32).ty with
+      | none => Except.error .undefinedValue
       | some tc =>
           match Sealean.C.Source.evalExpr env m (walAcksumWord 1) with
-          | .error f => .error f
-          | .ok va =>
-              match Sealean.C.Source.evalExpr env m (.var "tmp" .u32) with
-              | .error f => .error f
-              | .ok vb =>
+          | Except.error f => Except.error f
+          | Except.ok va =>
+              match Sealean.C.Source.evalExpr env m (SExpr.var "tmp" STy.u32) with
+              | Except.error f => Except.error f
+              | Except.ok vb =>
                   match castVal (walAcksumWord 1).ty tc va,
-                      castVal (.var "tmp" .u32).ty tc vb with
-                  | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal .ne) va' vb'
-                  | .error f, _ => .error f
-                  | _, .error f => .error f) = _
+                      castVal (SExpr.var "tmp" STy.u32).ty tc vb with
+                  | Except.ok va', Except.ok vb' => Val.compare tc.target (cmpOpToVal SCmpOp.ne) va' vb'
+                  | Except.error f, _ => Except.error f
+                  | _, .error f => Except.error f) = _
     rw [show (walAcksumWord 1).ty = .u32 from rfl,
-        show (.var "tmp" .u32).ty = .u32 from rfl,
+        show (SExpr.var "tmp" STy.u32).ty = .u32 from rfl,
         show STy.usualConversion .u32 .u32 = some .u32 from rfl,
         heL, heR, hcL, hcR]
     rfl
@@ -4359,24 +4362,18 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
   congr 1
   rw [decide_eq_decide]
   by_cases hX : (candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int)
-  · have hif : (if decide ((candB : Int) ≠
-        ((beWordAt f.hdr 20 : Nat) : Int)) then 1 else 0) = (1 : Nat) := by
-      simp [hX]
-    have hY : candB ≠ (decodeFrameHeader f.hdr).checksum.b := by
+  · have hY : candB ≠ (decodeFrameHeader f.hdr).checksum.b := by
       intro hc
-      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.b =
-        beWordAt f.hdr 20 from rfl] at hc; exact hc)
-    rw [hif]
-    simp [hY]
-  · have hif : (if decide ((candB : Int) ≠
-        ((beWordAt f.hdr 20 : Nat) : Int)) then 1 else 0) = (0 : Nat) := by
-      simp [hX]
-    have hY : ¬ (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
+      apply hX
+      rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl] at hc
+      exact Int.ofNat_inj.mpr hc
+    simp [hX, hY]
+  · have hY : ¬ (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
       intro hc
-      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.b =
-        beWordAt f.hdr 20 from rfl] at hc; exact hc)
-    rw [hif]
-    simp [hY]
+      apply hX
+      rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl] at hc
+      exact Int.ofNat_inj.mpr hc
+    simp [hX, hY]
 
 /-- A `u32` load inside a block reads the same after a `u32` store at a
 disjoint range of the same block, and is untouched at another block. -/
