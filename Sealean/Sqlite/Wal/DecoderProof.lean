@@ -224,6 +224,22 @@ def WalDecoderArgs (P : WalDecoderPointers) : List Val :=
    .ptr P.pnTruncBlock P.pnTruncOff, .ptr P.dataBlock P.dataOff,
    .ptr P.frameBlock P.frameOff]
 
+/-- The five argument values bind the decoder's parameter names, and no other
+parameter name is bound. -/
+theorem bindParams_walDecoder (P : WalDecoderPointers) :
+    (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) "pWal" =
+        some (.ptr P.walBlock P.walOff) ∧
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) "piPage" =
+        some (.ptr P.piPageBlock P.piPageOff) ∧
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) "pnTruncate" =
+        some (.ptr P.pnTruncBlock P.pnTruncOff) ∧
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) "aData" =
+        some (.ptr P.dataBlock P.dataOff) ∧
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) "aFrame" =
+        some (.ptr P.frameBlock P.frameOff) ∧
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) "aCksum" = none := by
+  simp [walDecoderEmittedFunc, WalDecoderArgs, Sealean.C.Source.bindParams]
+
 /-- Two byte ranges are disjoint; an empty range is disjoint from everything. -/
 def DisjointRanges (b : Block) (o n : Offset) (b' : Block) (o' n' : Offset) : Prop :=
   n = 0 ∨ n' = 0 ∨ b ≠ b' ∨ o + n ≤ o' ∨ o' + n' ≤ o
