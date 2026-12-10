@@ -894,4 +894,27 @@ theorem byteswap32_eval {env : Env} {m : Mem} {x : SExpr} {L : Int}
   simp only [Int.toNat_natCast, Int.emod_emod]
   rw [walBswapInt]
 
+
+/-! ## The loop guard and the fold step -/
+
+theorem evalCond_ptrCmp_lt {env : Env} {m : Mem} {aBlock : Block} {o1 o2 : Offset}
+    (h1 : env "aData" = some (.ptr aBlock o1))
+    (h2 : env "aEnd" = some (.ptr aBlock o2)) :
+    Sealean.C.Source.evalCond env m (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32)))
+      = .ok (decide (o1 < o2)) := by
+  simp only [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h1, h2, pointerOrder, Val.truthy]
+  by_cases h : o1 < o2
+  · simp [h]
+  · simp [h]
+
+theorem extend_take_step {order : ByteOrder} {seed : Checksum} {bs : Bytes} {k : Nat}
+    (hle : 8 * k ≤ bs.length) (hlen : 8 ≤ bs.length - 8 * k) :
+    extend order seed (bs.take (8 * k + 8)) =
+      extend order (extend order seed (bs.take (8 * k)))
+        (List.take 8 (bs.drop (8 * k))) := by
+  rw [show 8 * k + 8 = 8 * k + 8 by rfl, List.take_add]
+  rw [extend_append]
+  rw [List.length_take, Nat.min_eq_left hle]
+  omega
+
 end Sealean.Sqlite.Wal
