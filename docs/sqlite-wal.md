@@ -218,10 +218,13 @@ fail at `cksum-be-56-wrap-b`. None of these commands is part of `lake build`.
 - The readers are trusted: the kernel checks the emitted term's typing and shape controls and the
   execution theorems over it, not that elaboration preserves C meaning. The projection is a textual
   slice, and the selected preprocessor branches are those recorded in the pin.
-- `pointerOrder` in `Sealean/C/Source/Exec.lean` orders two same-block pointers by offset and faults
-  `undefinedValue` across blocks, but it does not check that the block is live. It approximates C's
-  same-live-array-object rule. P1 and P2 are sound on their admitted domains because each compared
-  pair lies in one bounded admitted block.
+- `pointerOrder` in `Sealean/C/Source/Exec.lean` orders two pointers in one live
+  block by offset only when both offsets lie in the allocation's extent (`[0,
+  size]`, one past included), and faults `undefinedValue` for a dead block, an
+  out-of-extent offset, or a cross-block pair. P1 and P2 are sound on their
+  admitted domains because each compared pair lies in one bounded admitted
+  block: the admission and loop invariants supply liveness and both offsets'
+  in-extent facts.
 - The libc and builtin contracts behind `memcpy`, `memcmp` and `__builtin_bswap32`, and the recorded
   ABI layout, are assumptions rather than proved facts.
 - The native harness corroborates the emitted terms against stock compilation of the projection. It
