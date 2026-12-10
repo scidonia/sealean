@@ -5885,4 +5885,658 @@ theorem walDec_acceptRun {P : WalDecoderPointers} {f : Frame} {m m0 : Mem}
     obtain ⟨blk3, hb3⟩ := hpres3 b blk2 hb2
     exact ⟨blk3, hb3⟩
 
+
+/-! ## The late rows -/
+
+/-- The environment after the page-number binding. -/
+abbrev walDecEqnEnv (env : Env) (P : WalDecoderPointers) (f : Frame) : Env :=
+  Env.update (walDecEnv env P) "pgno" (.int ((beWordAt f.hdr 0 : Nat) : Int))
+
+/-- The environment at the checksum pair. -/
+abbrev walDecLateEnv (env : Env) (P : WalDecoderPointers) (f : Frame)
+    (order : ByteOrder) : Env :=
+  Env.update (walDecEqnEnv env P f) "nativeCksum"
+    (.int (if order = .little then 1 else 0))
+
+/-- The common prefix of the three late rows: declarations, guards, the
+page-number helper call, the selector and the checksum pair, with the facts
+the stored-pair stages need. -/
+theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m : Mem}
+    (h : WalDecoderAdmitted P order previous f m)
+    (hguard : guardsHold f = true) :
+    ∃ (env : Env) (m₁ m₂ : Mem) (n : Nat),
+      SRunN ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
+          m, walDecoderProg, .int, walDecDeclChain, .stop⟩ n
+        (.step ⟨env, m₂, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩) ∧
+      env "aFrame" = some (.ptr P.frameBlock P.frameOff) ∧
+      env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)) ∧
+      env "aData" = some (.ptr P.dataBlock P.dataOff) ∧
+      env "piPage" = some (.ptr P.piPageBlock P.piPageOff) ∧
+      env "pnTruncate" = some (.ptr P.pnTruncBlock P.pnTruncOff) ∧
+      env "pgno" = some (.int ((beWordAt f.hdr 0 : Nat) : Int)) ∧
+      m₁.next = m.next + 1 ∧
+      (∀ b : Block, b ≠ m.next → m₁.blocks b = m.blocks b) ∧
+      (∃ blk : Alloc, m₁.blocks m.next = some blk ∧ blk.size = 4) ∧
+      (∀ (b : Block) (blk : Alloc), m₁.blocks b = some blk → b < m₁.next) ∧
+      m₂.next = m₁.next ∧
+      (∀ b : Block, m₂.blocks b = none ↔ m₁.blocks b = none) ∧
+      OutsideOutputFrame m₁ m₂ P.walBlock (P.walOff + 96) ∧
+      OldMeta m₁ m₂ ∧
+      m₂.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m₂.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      m₂.load .u32 P.piPageBlock P.piPageOff =
+        m.load .u32 P.piPageBlock P.piPageOff ∧
+      m₂.load .u32 P.pnTruncBlock P.pnTruncOff =
+        m.load .u32 P.pnTruncBlock P.pnTruncOff ∧
+      (∀ (b : Block) (blk : Alloc), m₂.blocks b = some blk → b < m₂.next) ∧
+      m₂.blocks m₂.next = none ∧
+      m₂.inBounds P.frameBlock P.frameOff 24 = true ∧
+      (∀ j, j < 24 → m₂.cell? P.frameBlock (P.frameOff + j) =
+        some (.byte (f.hdr.getD j 0))) ∧
+      (∀ j, j < f.page.length → m₂.cell? P.dataBlock (P.dataOff + j) =
+        some (.byte (f.page.getD j 0))) ∧
+      (∀ j, j < 24 → m₂.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length → m₂.cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j)) ∧
+      (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+        ∃ blk', m₂.blocks b = some blk') ∧
+      WalDecCellsPres P m m₂ true ∧
+      Fresh4 m m₂ := by
+  obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
+    hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
+    hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
+    hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
+    hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+  obtain ⟨hsalt, hpageNo, hpageSize⟩ := guardsHold_parts hguard
+  obtain ⟨hpWal, hpiPage0, hpnTrunc0, haData, haFrame, -⟩ := bindParams_walDecoder P
+  have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
+      ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
+        m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
+    simp [Sealean.C.Source.initState, walDecoderEmittedFunc, walDecodeCanonBody_eq_chain]
+  have hdecl := walDec_declRun (P := P)
+    (env := Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P))
+    (m := m) (p := walDecoderProg) (K := .stop) hpWal
+  have hsaltRun := walDec_saltRun_continue (env := walDecEnv
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
+    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
+    (walDecEnv_aFrame haFrame) hsalt
+  obtain ⟨m₁, n₁, hrun1, hnext1, hnew1, hblocks1⟩ :=
+    walDec_pgnoRun (env := walDecEnv
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
+      (K := .stop) h (walDecEnv_aFrame haFrame)
+  have hu1 : walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f "pgno" =
+      some (.int ((beWordAt f.hdr 0 : Nat) : Int)) := by
+    simp [walDecEqnEnv, Env.update]
+  have htest1 := walDec_pgnoTest_nonzero (m := m₁) (p := walDecoderProg)
+    (env := walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f) (K := .stop) hu1 hpageNo
+  obtain ⟨wblk, hwblk, -⟩ := wal_inBounds hwalInb
+  have hwalNe : P.walBlock ≠ m.next := Nat.ne_of_lt (hlive P.walBlock wblk hwblk)
+  have hszLoad1 : m₁.load .u32 P.walBlock (P.walOff + 56) =
+      .ok (.int ((decodeWalHeader f.wal).pageSize : Int)) := by
+    rw [wal_load_blocks_eq (c := .u32) (o := P.walOff + 56)
+      (hblocks1 P.walBlock hwalNe)]
+    exact hszLoad
+  have hpWal1 : walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f "pWal" = some (.ptr P.walBlock P.walOff) := by
+    simp [walDecEqnEnv, Env.update, walDecEnv_pWal hpWal]
+  have htest2 := walDec_pageSizeTest_nonzero (m := m₁) (p := walDecoderProg)
+    (env := walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f) (K := .stop) hpWal1 hszLoad1 hpageSize
+  have hnative := walDec_nativeRun (env := walDecEqnEnv
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P f)
+    (m := m₁) (p := walDecoderProg) (K := .stop) h hpWal1
+  obtain ⟨blk1, hblk1, hsz1⟩ := hnew1
+  have hAdm1 : WalDecoderAdmitted P order previous f m₁ :=
+    WalDecoderAdmitted.alloc h hnext1 hblocks1 hblk1 hsz1
+  have hpWal2 : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "pWal" =
+      some (.ptr P.walBlock P.walOff) := by
+    simp [walDecLateEnv, walDecEqnEnv, Env.update, walDecEnv_pWal hpWal]
+  have haFrame2 : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "aFrame" =
+      some (.ptr P.frameBlock P.frameOff) := by
+    simp [walDecLateEnv, walDecEqnEnv, Env.update, walDecEnv_aFrame haFrame]
+  have haCksum2 : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "aCksum" =
+      some (.ptr P.walBlock (P.walOff + 96)) := by
+    simp [walDecLateEnv, walDecEqnEnv, Env.update, walDecEnv_aCksum]
+  have haData2 : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "aData" =
+      some (.ptr P.dataBlock P.dataOff) := by
+    simp [walDecLateEnv, walDecEqnEnv, Env.update, walDecEnv_aData haData]
+  have hpiPageEnv : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "piPage" =
+      some (.ptr P.piPageBlock P.piPageOff) := by
+    simp [walDecLateEnv, walDecEqnEnv, walDecEnv, Env.update, hpiPage0]
+  have hpnTruncEnv : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "pnTruncate" =
+      some (.ptr P.pnTruncBlock P.pnTruncOff) := by
+    simp [walDecLateEnv, walDecEqnEnv, walDecEnv, Env.update, hpnTrunc0]
+  have hpgnoEnv : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "pgno" =
+      some (.int ((beWordAt f.hdr 0 : Nat) : Int)) := by
+    simp [walDecLateEnv, walDecEqnEnv, Env.update]
+  have hnative2 : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order "nativeCksum" =
+      some (.int (if order = .little then 1 else 0)) := by
+    simp [walDecLateEnv, Env.update]
+  obtain ⟨m₂, n₂, hrun2, hcandA, hcandB, hout, hnext2, hpres2⟩ :=
+    walDec_cksumPair (m := m₁) (env := walDecLateEnv
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P f order)
+      (rest := walDecBodyPostCksum2) (K := .stop) hAdm1 hpageSize hnative2
+      hpWal2 haFrame2 haCksum2 haData2
+  have hmeta1 : OldMeta m₁ m₂ := SRunN_oldMeta hrun2 (OldMeta.refl m₁)
+  have hlive1 : ∀ (b : Block) (blk : Alloc), m₁.blocks b = some blk → b < m₁.next := by
+    intro b blk hb
+    rw [hnext1]
+    by_cases hbm : b = m.next
+    · subst hbm; exact Nat.lt_succ_self _
+    · have hb0 : m.blocks b = some blk := by rw [← hblocks1 b hbm]; exact hb
+      exact Nat.lt_succ_of_lt (hlive b blk hb0)
+  have hm1next : m₁.blocks m₁.next = none := by
+    rw [hnext1]
+    rw [hblocks1 (m.next + 1) (Nat.succ_ne_self _).symm]
+    cases hb : m.blocks (m.next + 1) with
+    | none => rfl
+    | some blk => exact absurd (hlive _ blk hb) (Nat.not_lt.mpr (Nat.le_succ _))
+  have hfresh2 : m₂.blocks m₂.next = none := by
+    rw [hnext2]
+    exact (hpres2 m₁.next).mpr hm1next
+  have hlive2 : ∀ (b : Block) (blk : Alloc), m₂.blocks b = some blk → b < m₂.next := by
+    intro b blk hb
+    have hbne : m₁.blocks b ≠ none := by
+      intro h0
+      rw [(hpres2 b).mpr h0] at hb
+      cases hb
+    obtain ⟨blk0, hb0⟩ := Option.ne_none_iff_exists'.mp hbne
+    rw [hnext2]
+    exact hlive1 b blk0 hb0
+  have hframeBne : P.frameBlock ≠ m.next := by
+    obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+    exact Nat.ne_of_lt (hlive P.frameBlock frblk hfrblk)
+  have hframeInb1 : m₁.inBounds P.frameBlock P.frameOff 24 = true := by
+    unfold Mem.inBounds
+    rw [hblocks1 P.frameBlock hframeBne]
+    unfold Mem.inBounds at hframeInb
+    exact hframeInb
+  have hframeCells1 : ∀ j, j < 24 → m₁.cell? P.frameBlock (P.frameOff + j) =
+      some (.byte (f.hdr.getD j 0)) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocks1 P.frameBlock hframeBne)]
+    exact hframeCells j hj
+  obtain ⟨frblk1, hfrblk1, hfrsz1⟩ := wal_inBounds hframeInb1
+  obtain ⟨frblk2, hfrblk2, hfrsz2, -⟩ :=
+    hmeta1.2 P.frameBlock frblk1 hfrblk1 (hlive1 P.frameBlock frblk1 hfrblk1)
+  have hframeInb2 : m₂.inBounds P.frameBlock P.frameOff 24 = true :=
+    inBounds_of_le hfrblk2 (by rw [hfrsz2]; exact hfrsz1)
+  have hframeCells2 : ∀ j, j < 24 →
+      m₂.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)) :=
+    walFrame_cell_preserved hout hdisjWalFrame hframeCells1
+  have hdataBne : P.dataBlock ≠ m.next := by
+    obtain ⟨dblk, hdblk, -⟩ := wal_inBounds hdataInb
+    exact Nat.ne_of_lt (hlive P.dataBlock dblk hdblk)
+  have hdataCells1 : ∀ j, j < f.page.length →
+      m₁.cell? P.dataBlock (P.dataOff + j) = some (.byte (f.page.getD j 0)) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocks1 P.dataBlock hdataBne)]
+    exact hdataCells j hj
+  have hpageCells2 : ∀ j, j < f.page.length →
+      m₂.cell? P.dataBlock (P.dataOff + j) = some (.byte (f.page.getD j 0)) :=
+    walPage_cell_preserved hout hdisjWalData hdataCells1
+  have hframeCellsM2 : ∀ j, j < 24 → m₂.cell? P.frameBlock (P.frameOff + j) =
+      m.cell? P.frameBlock (P.frameOff + j) :=
+    fun j hj => (hframeCells2 j hj).trans (hframeCells j hj).symm
+  have hpageCellsM2 : ∀ j, j < f.page.length →
+      m₂.cell? P.dataBlock (P.dataOff + j) = m.cell? P.dataBlock (P.dataOff + j) :=
+    fun j hj => (hpageCells2 j hj).trans (hdataCells j hj).symm
+  obtain ⟨blkPi, hblkPi, hszPi⟩ := wal_inBounds hpiInb
+  have hpiBne : P.piPageBlock ≠ m.next := Nat.ne_of_lt (hlive P.piPageBlock blkPi hblkPi)
+  have houtPi : m₂.load .u32 P.piPageBlock P.piPageOff =
+      m.load .u32 P.piPageBlock P.piPageOff := by
+    rw [walLoad4_outside hout hmeta1 hlive1 hdisjPiWal hblkPi hszPi,
+      wal_load_blocks_eq (c := .u32) (o := P.piPageOff) (hblocks1 P.piPageBlock hpiBne)]
+  obtain ⟨blkPn, hblkPn, hszPn⟩ := wal_inBounds hpnInb
+  have hpnBne : P.pnTruncBlock ≠ m.next := Nat.ne_of_lt (hlive P.pnTruncBlock blkPn hblkPn)
+  have houtPn : m₂.load .u32 P.pnTruncBlock P.pnTruncOff =
+      m.load .u32 P.pnTruncBlock P.pnTruncOff := by
+    rw [walLoad4_outside hout hmeta1 hlive1 hdisjPnWal hblkPn hszPn,
+      wal_load_blocks_eq (c := .u32) (o := P.pnTruncOff) (hblocks1 P.pnTruncBlock hpnBne)]
+  have hpresPre : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
+      ∃ blk', m₂.blocks b = some blk' := by
+    intro b blk hb
+    have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb)
+    have hb1 : m₁.blocks b = some blk := by rw [hblocks1 b hbne]; exact hb
+    have hb2 : m₂.blocks b ≠ none := by
+      intro h0; rw [(hpres2 b).mpr h0] at hb1; cases hb1
+    obtain ⟨blk2, hb2'⟩ := Option.ne_none_iff_exists'.mp hb2
+    exact ⟨blk2, hb2'⟩
+  have hcells1 : WalDecCellsPres P m m₁ true :=
+    WalDecCellsPres.fresh hblocks1 (fun b blk hb => Nat.ne_of_lt (hlive b blk hb))
+  have hcells2 : WalDecCellsPres P m₁ m₂ true := WalDecCellsPres.of_outside hout
+  have hcells : WalDecCellsPres P m m₂ true :=
+    WalDecCellsPres.trans hpresPre hcells1 hcells2
+  have hfresh4_1 : Fresh4 m m₁ := Fresh4.alloc (Fresh4.refl m) hblocks1 hblk1 hsz1
+  have hfresh4 : Fresh4 m m₂ :=
+    Fresh4.pres hfresh4_1 hpres2 (fun b blk hb => hmeta1.2 b blk hb (hlive1 b blk hb))
+  refine ⟨walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
+      (WalDecoderArgs P)) P f order, m₁, m₂,
+    (13 + (2 + (n₁ + (3 + (3 + (2 + n₂)))))), ?_, haFrame2, haCksum2, hnext1,
+    hblocks1, hnew1, hlive1, hnext2, hpres2, hout, hmeta1, haData2, hpiPageEnv,
+    hpnTruncEnv, hpgnoEnv, hcandA, hcandB,
+    houtPi, houtPn, hlive2, hfresh2, hframeInb2, hframeCells2, hpageCells2,
+    hframeCellsM2, hpageCellsM2, hpresPre, hcells, hfresh4⟩
+  exact sRunN_append hdecl (sRunN_append hsaltRun (sRunN_append hrun1
+    (sRunN_append htest1 (sRunN_append htest2 (sRunN_append hnative hrun2)))))
+
+/-- The checksum-word-A mismatch row. -/
+theorem walDecodeFrame_mismatchA (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m)
+    (hguard : guardsHold f = true)
+    (hne : (candidate order previous f).a ≠
+      (decodeFrameHeader f.hdr).checksum.a) :
+    ∃ m' : Mem,
+      SHaltsTo (initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m)
+        (.ret (.int 0) m') ∧
+      m'.load .u32 P.piPageBlock P.piPageOff =
+        m.load .u32 P.piPageBlock P.piPageOff ∧
+      m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+        m.load .u32 P.pnTruncBlock P.pnTruncOff ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      m'.next = m.next + 2 ∧
+      WalDecoderFrame P m m' true ∧
+      (∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j)) := by
+  obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
+    hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
+    hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
+    hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
+    hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+  have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
+      ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
+        m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
+    simp [Sealean.C.Source.initState, walDecoderEmittedFunc, walDecodeCanonBody_eq_chain]
+  obtain ⟨env, m₁, m₂, n, hrunPre, haFrame, haCksum, haData, hpiPageEnv,
+    hpnTruncEnv, hpgnoEnv, hnext1, hblocks1, hnew1, hlive1, hnext2, hpres2,
+    hout, hmeta1, hcandA, hcandB, houtPi, houtPn, hlive2, hfresh2, hframeInb2,
+    hframeCells2, hpageCells2, hframeCellsM2, hpageCellsM2, hpresPre, hcellsPre,
+    hfresh4Pre⟩ := walDec_latePrefix h hguard
+  obtain ⟨m', nm, hrunM, hnextM, hnewM, hblocksM, hloadA, hloadB, hcellsPresM,
+    hpresM, hfresh4M⟩ :=
+    walDec_mismatchRunA (m := m₂) (m0 := m) hframeInb2 hframeCells2 hfresh2 hlive2
+      hprevAlt hprevBlt hfresh4Pre haFrame haCksum hcandA hcandB hne
+  obtain ⟨blkPi, hblkPi, -⟩ := wal_inBounds hpiInb
+  have hpiLt : P.piPageBlock < m.next := hlive P.piPageBlock blkPi hblkPi
+  have hpiNe2 : P.piPageBlock ≠ m₂.next := by
+    rw [hnext2, hnext1]
+    exact Nat.ne_of_lt (Nat.lt_succ_of_lt hpiLt)
+  have houtPi' : m'.load .u32 P.piPageBlock P.piPageOff =
+      m.load .u32 P.piPageBlock P.piPageOff :=
+    (wal_load_blocks_eq (c := .u32) (o := P.piPageOff)
+      (hblocksM P.piPageBlock hpiNe2)).trans houtPi
+  obtain ⟨blkPn, hblkPn, -⟩ := wal_inBounds hpnInb
+  have hpnLt : P.pnTruncBlock < m.next := hlive P.pnTruncBlock blkPn hblkPn
+  have hpnNe2 : P.pnTruncBlock ≠ m₂.next := by
+    rw [hnext2, hnext1]
+    exact Nat.ne_of_lt (Nat.lt_succ_of_lt hpnLt)
+  have houtPn' : m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+      m.load .u32 P.pnTruncBlock P.pnTruncOff :=
+    (wal_load_blocks_eq (c := .u32) (o := P.pnTruncOff)
+      (hblocksM P.pnTruncBlock hpnNe2)).trans houtPn
+  have hnextTot : m'.next = m.next + 2 := by
+    rw [hnextM, hnext2, hnext1]
+    rfl
+  obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+  have hframeLt : P.frameBlock < m.next := hlive P.frameBlock frblk hfrblk
+  have hframeNe2 : P.frameBlock ≠ m₂.next := by
+    rw [hnext2, hnext1]
+    exact Nat.ne_of_lt (Nat.lt_succ_of_lt hframeLt)
+  have hframeFinal : ∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+      m.cell? P.frameBlock (P.frameOff + j) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocksM P.frameBlock hframeNe2)]
+    exact hframeCellsM2 j hj
+  obtain ⟨dblk, hdblk, -⟩ := wal_inBounds hdataInb
+  have hdataLt : P.dataBlock < m.next := hlive P.dataBlock dblk hdblk
+  have hdataNe2 : P.dataBlock ≠ m₂.next := by
+    rw [hnext2, hnext1]
+    exact Nat.ne_of_lt (Nat.lt_succ_of_lt hdataLt)
+  have hpageFinal : ∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+      m.cell? P.dataBlock (P.dataOff + j) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocksM P.dataBlock hdataNe2)]
+    exact hpageCellsM2 j hj
+  have hrunAll : SRunN (initState walDecoderEmittedFunc walDecoderProg
+      (WalDecoderArgs P) m) (n + nm) (.ret (.int 0) m') := by
+    rw [hinit]
+    exact sRunN_append hrunPre hrunM
+  have hmeta := SRunN_oldMeta hrunAll (OldMeta.refl m)
+  refine ⟨m', SHaltsTo.ret hrunAll, houtPi', houtPn', hloadA, hloadB, hnextTot,
+    ?_, hframeFinal, hpageFinal⟩
+  refine ⟨WalDecCellsPres.trans hpresPre hcellsPre hcellsPresM, ?_, hfresh4M, ?_, ?_⟩
+  · intro b blk hb
+    exact hmeta.2 b blk hb (hlive b blk hb)
+  · rw [hnextTot]; exact Nat.le_add_right _ _
+  · rw [hnextTot]; exact Nat.add_le_add_left (by decide : 2 ≤ 4) m.next
+
+/-- The checksum-word-B mismatch row. -/
+theorem walDecodeFrame_mismatchB (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m)
+    (hguard : guardsHold f = true)
+    (ha : (candidate order previous f).a =
+      (decodeFrameHeader f.hdr).checksum.a)
+    (hne : (candidate order previous f).b ≠
+      (decodeFrameHeader f.hdr).checksum.b) :
+    ∃ m' : Mem,
+      SHaltsTo (initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m)
+        (.ret (.int 0) m') ∧
+      m'.load .u32 P.piPageBlock P.piPageOff =
+        m.load .u32 P.piPageBlock P.piPageOff ∧
+      m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+        m.load .u32 P.pnTruncBlock P.pnTruncOff ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      m'.next = m.next + 3 ∧
+      WalDecoderFrame P m m' true ∧
+      (∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j)) := by
+  obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
+    hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
+    hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
+    hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
+    hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+  have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
+      ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
+        m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
+    simp [Sealean.C.Source.initState, walDecoderEmittedFunc, walDecodeCanonBody_eq_chain]
+  obtain ⟨env, m₁, m₂, n, hrunPre, haFrame, haCksum, haData, hpiPageEnv,
+    hpnTruncEnv, hpgnoEnv, hnext1, hblocks1, hnew1, hlive1, hnext2, hpres2,
+    hout, hmeta1, hcandA, hcandB, houtPi, houtPn, hlive2, hfresh2, hframeInb2,
+    hframeCells2, hpageCells2, hframeCellsM2, hpageCellsM2, hpresPre, hcellsPre,
+    hfresh4Pre⟩ := walDec_latePrefix h hguard
+  obtain ⟨m', nm, hrunM, hnextM, hnewM0, hnewM1, hblocksM, hloadA, hloadB,
+    hcellsPresM, hpresM, hfresh4M⟩ :=
+    walDec_mismatchRunB (m := m₂) (m0 := m) hframeInb2 hframeCells2 hfresh2 hlive2
+      hprevAlt hprevBlt hfresh4Pre haFrame haCksum hcandA hcandB ha hne
+  obtain ⟨blkPi, hblkPi, -⟩ := wal_inBounds hpiInb
+  have hpiLt : P.piPageBlock < m.next := hlive P.piPageBlock blkPi hblkPi
+  have hpiLt2 : P.piPageBlock < m₂.next := by
+    rw [hnext2, hnext1]; exact Nat.lt_succ_of_lt hpiLt
+  have hpiNe1 : P.piPageBlock ≠ m₂.next := Nat.ne_of_lt hpiLt2
+  have hpiNe1' : P.piPageBlock ≠ m₂.next + 1 :=
+    Nat.ne_of_lt (Nat.lt_trans hpiLt2 (Nat.lt_succ_self _))
+  have houtPi' : m'.load .u32 P.piPageBlock P.piPageOff =
+      m.load .u32 P.piPageBlock P.piPageOff :=
+    (wal_load_blocks_eq (c := .u32) (o := P.piPageOff)
+      (hblocksM P.piPageBlock hpiNe1 hpiNe1')).trans houtPi
+  obtain ⟨blkPn, hblkPn, -⟩ := wal_inBounds hpnInb
+  have hpnLt : P.pnTruncBlock < m.next := hlive P.pnTruncBlock blkPn hblkPn
+  have hpnLt2 : P.pnTruncBlock < m₂.next := by
+    rw [hnext2, hnext1]; exact Nat.lt_succ_of_lt hpnLt
+  have hpnNe1 : P.pnTruncBlock ≠ m₂.next := Nat.ne_of_lt hpnLt2
+  have hpnNe1' : P.pnTruncBlock ≠ m₂.next + 1 :=
+    Nat.ne_of_lt (Nat.lt_trans hpnLt2 (Nat.lt_succ_self _))
+  have houtPn' : m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+      m.load .u32 P.pnTruncBlock P.pnTruncOff :=
+    (wal_load_blocks_eq (c := .u32) (o := P.pnTruncOff)
+      (hblocksM P.pnTruncBlock hpnNe1 hpnNe1')).trans houtPn
+  have hnextTot : m'.next = m.next + 3 := by
+    rw [hnextM, hnext2, hnext1]
+    rfl
+  obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+  have hframeLt : P.frameBlock < m.next := hlive P.frameBlock frblk hfrblk
+  have hframeLt2 : P.frameBlock < m₂.next := by
+    rw [hnext2, hnext1]; exact Nat.lt_succ_of_lt hframeLt
+  have hframeNe1 : P.frameBlock ≠ m₂.next := Nat.ne_of_lt hframeLt2
+  have hframeNe1' : P.frameBlock ≠ m₂.next + 1 :=
+    Nat.ne_of_lt (Nat.lt_trans hframeLt2 (Nat.lt_succ_self _))
+  have hframeFinal : ∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+      m.cell? P.frameBlock (P.frameOff + j) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocksM P.frameBlock hframeNe1 hframeNe1')]
+    exact hframeCellsM2 j hj
+  obtain ⟨dblk, hdblk, -⟩ := wal_inBounds hdataInb
+  have hdataLt : P.dataBlock < m.next := hlive P.dataBlock dblk hdblk
+  have hdataLt2 : P.dataBlock < m₂.next := by
+    rw [hnext2, hnext1]; exact Nat.lt_succ_of_lt hdataLt
+  have hdataNe1 : P.dataBlock ≠ m₂.next := Nat.ne_of_lt hdataLt2
+  have hdataNe1' : P.dataBlock ≠ m₂.next + 1 :=
+    Nat.ne_of_lt (Nat.lt_trans hdataLt2 (Nat.lt_succ_self _))
+  have hpageFinal : ∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+      m.cell? P.dataBlock (P.dataOff + j) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocksM P.dataBlock hdataNe1 hdataNe1')]
+    exact hpageCellsM2 j hj
+  have hrunAll : SRunN (initState walDecoderEmittedFunc walDecoderProg
+      (WalDecoderArgs P) m) (n + nm) (.ret (.int 0) m') := by
+    rw [hinit]
+    exact sRunN_append hrunPre hrunM
+  have hmeta := SRunN_oldMeta hrunAll (OldMeta.refl m)
+  refine ⟨m', SHaltsTo.ret hrunAll, houtPi', houtPn', hloadA, hloadB, hnextTot,
+    ?_, hframeFinal, hpageFinal⟩
+  refine ⟨WalDecCellsPres.trans hpresPre hcellsPre hcellsPresM, ?_, hfresh4M, ?_, ?_⟩
+  · intro b blk hb
+    exact hmeta.2 b blk hb (hlive b blk hb)
+  · rw [hnextTot]; exact Nat.le_add_right _ _
+  · rw [hnextTot]; exact Nat.add_le_add_left (by decide : 3 ≤ 4) m.next
+
+/-- The accept row. -/
+theorem walDecodeFrame_accept (P : WalDecoderPointers) (order : ByteOrder)
+    (previous : Checksum) (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m)
+    (hguard : guardsHold f = true)
+    (heq : candidate order previous f = (decodeFrameHeader f.hdr).checksum) :
+    ∃ m' : Mem,
+      SHaltsTo (initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m)
+        (.ret (.int 1) m') ∧
+      m'.load .u32 P.piPageBlock P.piPageOff =
+        .ok (.int ((decodeFrameHeader f.hdr).pageNo : Int)) ∧
+      m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+        .ok (.int ((decodeFrameHeader f.hdr).dbSize : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 96) =
+        .ok (.int ((candidate order previous f).a : Int)) ∧
+      m'.load .u32 P.walBlock (P.walOff + 100) =
+        .ok (.int ((candidate order previous f).b : Int)) ∧
+      m'.next = m.next + 4 ∧
+      WalDecoderFrame P m m' true ∧
+      (∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) ∧
+      (∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j)) := by
+  obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
+    hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
+    hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
+    hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
+    hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+  have hinit : initState walDecoderEmittedFunc walDecoderProg (WalDecoderArgs P) m =
+      ⟨Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P),
+        m, walDecoderProg, .int, walDecDeclChain, .stop⟩ := by
+    simp [Sealean.C.Source.initState, walDecoderEmittedFunc, walDecodeCanonBody_eq_chain]
+  obtain ⟨env, m₁, m₂, n, hrunPre, haFrame, haCksum, haData, hpiPageEnv,
+    hpnTruncEnv, hpgnoEnv, hnext1, hblocks1, hnew1, hlive1, hnext2, hpres2,
+    hout, hmeta1, hcandA, hcandB, houtPi, houtPn, hlive2, hfresh2, hframeInb2,
+    hframeCells2, hpageCells2, hframeCellsM2, hpageCellsM2, hpresPre, hcellsPre,
+    hfresh4Pre⟩ := walDec_latePrefix h hguard
+  have heqA : (candidate order previous f).a =
+      (decodeFrameHeader f.hdr).checksum.a := congrArg Checksum.a heq
+  have heqB : (candidate order previous f).b =
+      (decodeFrameHeader f.hdr).checksum.b := congrArg Checksum.b heq
+  obtain ⟨m₃, nm, hrunOk, hnextOk, hnewM0, hnewM1, hblocksOk, hloadA3, hloadB3,
+    hcellsPresOk, hpresOk, hfresh4Ok⟩ :=
+    walDec_mismatchRunOk (m := m₂) (m0 := m) hframeInb2 hframeCells2 hfresh2 hlive2
+      hprevAlt hprevBlt hfresh4Pre haFrame haCksum hcandA hcandB heqA heqB
+  -- the frame and page facts at the post-comparison heap
+  obtain ⟨frblk, hfrblk, -⟩ := wal_inBounds hframeInb
+  have hframeLt : P.frameBlock < m.next := hlive P.frameBlock frblk hfrblk
+  have hframeLt2 : P.frameBlock < m₂.next := by
+    rw [hnext2, hnext1]; exact Nat.lt_succ_of_lt hframeLt
+  have hfr1 : P.frameBlock ≠ m₂.next := Nat.ne_of_lt hframeLt2
+  have hfr2 : P.frameBlock ≠ m₂.next + 1 :=
+    Nat.ne_of_lt (Nat.lt_trans hframeLt2 (Nat.lt_succ_self _))
+  have hframeInb3 : m₃.inBounds P.frameBlock P.frameOff 24 = true := by
+    unfold Mem.inBounds
+    rw [hblocksOk P.frameBlock hfr1 hfr2]
+    unfold Mem.inBounds at hframeInb2
+    exact hframeInb2
+  have hframeCells3 : ∀ j, j < 24 →
+      m₃.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)) := by
+    intro j hj
+    rw [wal_cell_blocks_eq (hblocksOk P.frameBlock hfr1 hfr2)]
+    exact hframeCells2 j hj
+  obtain ⟨dblk, hdblk, -⟩ := wal_inBounds hdataInb
+  have hdataLt : P.dataBlock < m.next := hlive P.dataBlock dblk hdblk
+  have hdataLt2 : P.dataBlock < m₂.next := by
+    rw [hnext2, hnext1]; exact Nat.lt_succ_of_lt hdataLt
+  have hdb1 : P.dataBlock ≠ m₂.next := Nat.ne_of_lt hdataLt2
+  have hdb2 : P.dataBlock ≠ m₂.next + 1 :=
+    Nat.ne_of_lt (Nat.lt_trans hdataLt2 (Nat.lt_succ_self _))
+  have hfresh3 : m₃.blocks m₃.next = none := by
+    rw [hnextOk]
+    rw [hblocksOk (m₂.next + 2)
+      (Nat.ne_of_gt (Nat.lt_of_lt_of_le (Nat.lt_succ_self _)
+        (Nat.add_le_add_left (by decide : 1 ≤ 2) _)))
+      (Nat.ne_of_gt (Nat.lt_succ_self _))]
+    cases hb : m₂.blocks (m₂.next + 2) with
+    | none => rfl
+    | some blk => exact absurd (hlive2 _ blk hb) (Nat.not_lt.mpr (Nat.le_add_right _ _))
+  have hlive3 : ∀ (b : Block) (blk : Alloc), m₃.blocks b = some blk → b < m₃.next := by
+    intro b blk hb
+    rw [hnextOk]
+    by_cases hb0 : b = m₂.next
+    · subst hb0
+      exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _)
+        (Nat.add_le_add_left (by decide : 1 ≤ 2) _)
+    · by_cases hb1 : b = m₂.next + 1
+      · subst hb1; exact Nat.lt_succ_self _
+      · have hb2 : m₂.blocks b = some blk := by
+          rw [← hblocksOk b hb0 hb1]; exact hb
+        exact Nat.lt_of_lt_of_le (hlive2 b blk hb2)
+          (Nat.add_le_add_left (by decide : 1 ≤ 2) m₂.next)
+  -- transport the admission's output and context facts
+  have hmeta3 : OldMeta m m₃ := by
+    have hrun3 : SRunN (initState walDecoderEmittedFunc walDecoderProg
+        (WalDecoderArgs P) m) (n + nm)
+        (.step ⟨Env.update (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+          "tmp" (.int ((beWordAt f.hdr 20 : Nat) : Int)),
+          m₃, walDecoderProg, .int, walDecBodyPostMismatch, .stop⟩) := by
+      rw [hinit]
+      exact sRunN_append hrunPre hrunOk
+    exact SRunN_oldMeta hrun3 (OldMeta.refl m)
+  obtain ⟨blkPi, hblkPi, hszPi⟩ := wal_inBounds hpiInb
+  have hpiLt : P.piPageBlock < m.next := hlive P.piPageBlock blkPi hblkPi
+  obtain ⟨blkPi3, hblkPi3, hszPi3, hwrPi3⟩ :=
+    hmeta3.2 P.piPageBlock blkPi hblkPi hpiLt
+  have hpiInb3 : m₃.inBounds P.piPageBlock P.piPageOff 4 = true :=
+    inBounds_of_le hblkPi3 (by rw [hszPi3]; exact hszPi)
+  obtain ⟨blkPiW, hblkPiW, hcanPiW⟩ := wal_writable hpiWr
+  have hPiWEq : blkPiW = blkPi := Option.some.inj (hblkPiW.symm.trans hblkPi)
+  rw [hPiWEq] at hcanPiW
+  have hpiWr3 : m₃.writable P.piPageBlock P.piPageOff 4 = true :=
+    writable_of_canWrite hblkPi3 (by
+      rw [show blkPi3.canWrite P.piPageOff 4 = blkPi.canWrite P.piPageOff 4 by
+        unfold Alloc.canWrite; rw [hwrPi3]]
+      exact hcanPiW)
+  obtain ⟨blkPn, hblkPn, hszPn⟩ := wal_inBounds hpnInb
+  have hpnLt : P.pnTruncBlock < m.next := hlive P.pnTruncBlock blkPn hblkPn
+  obtain ⟨blkPn3, hblkPn3, hszPn3, hwrPn3⟩ :=
+    hmeta3.2 P.pnTruncBlock blkPn hblkPn hpnLt
+  have hpnInb3 : m₃.inBounds P.pnTruncBlock P.pnTruncOff 4 = true :=
+    inBounds_of_le hblkPn3 (by rw [hszPn3]; exact hszPn)
+  obtain ⟨blkPnW, hblkPnW, hcanPnW⟩ := wal_writable hpnWr
+  have hPnWEq : blkPnW = blkPn := Option.some.inj (hblkPnW.symm.trans hblkPn)
+  rw [hPnWEq] at hcanPnW
+  have hpnWr3 : m₃.writable P.pnTruncBlock P.pnTruncOff 4 = true :=
+    writable_of_canWrite hblkPn3 (by
+      rw [show blkPn3.canWrite P.pnTruncOff 4 = blkPn.canWrite P.pnTruncOff 4 by
+        unfold Alloc.canWrite; rw [hwrPn3]]
+      exact hcanPnW)
+  obtain ⟨blkw, hblkw, hszw⟩ := wal_inBounds hwalInb
+  have hwalLt : P.walBlock < m.next := hlive P.walBlock blkw hblkw
+  obtain ⟨blkw3, hblkw3, hszw3, -⟩ := hmeta3.2 P.walBlock blkw hblkw hwalLt
+  have hwalInb3 : m₃.inBounds P.walBlock P.walOff 144 = true :=
+    inBounds_of_le hblkw3 (by rw [hszw3]; exact hszw)
+  obtain ⟨datblk, hdatblk, hdatsz⟩ := wal_inBounds hdataInb
+  obtain ⟨datblk3, hdatblk3, hdatsz3, -⟩ := hmeta3.2 P.dataBlock datblk hdatblk hdataLt
+  have hdataInb3 : m₃.inBounds P.dataBlock P.dataOff f.page.length = true :=
+    inBounds_of_le hdatblk3 (by rw [hdatsz3]; exact hdatsz)
+  -- the environment facts at the accept heap
+  have haFrame3 : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "aFrame" =
+      some (.ptr P.frameBlock P.frameOff) := by
+    simp [Env.update, haFrame]
+  have hpiPage3 : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "piPage" =
+      some (.ptr P.piPageBlock P.piPageOff) := by
+    simp [Env.update, hpiPageEnv]
+  have hpnTrunc3 : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "pnTruncate" =
+      some (.ptr P.pnTruncBlock P.pnTruncOff) := by
+    simp [Env.update, hpnTruncEnv]
+  have hpgno3 : (Env.update (Env.update env "tmp2"
+      (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
+      (.int ((beWordAt f.hdr 20 : Nat) : Int))) "pgno" =
+      some (.int ((decodeFrameHeader f.hdr).pageNo : Int)) := by
+    simp [Env.update, hpgnoEnv, decodeFrameHeader]
+  obtain ⟨m₄, n4, hrun4, hnext4, hnew4, hpres4, hcellsPres4, hfresh4_4,
+    houtPi4, houtPn4, hwal96, hwal100, hframe4, hpage4⟩ :=
+    walDec_acceptRun (m := m₃) (m0 := m) hframeInb3 hframeCells3 hdataInb3 hfresh3
+      hlive3 hfresh4Ok hwalInb3 hwalAl hpiInb3 hpiWr3 hpiAl hpnInb3 hpnWr3 hpnAl
+      hdisjPiPn hdisjPiFrame hdisjPnFrame hdisjPiData hdisjPnData hdisjPiWal
+      hdisjPnWal haFrame3 hpiPage3 hpnTrunc3 hpgno3
+  have hnextTot : m₄.next = m.next + 4 := by
+    rw [hnext4, hnextOk, hnext2, hnext1]
+    rfl
+  have hframeFinal : ∀ j, j < 24 → m₄.cell? P.frameBlock (P.frameOff + j) =
+      m.cell? P.frameBlock (P.frameOff + j) := by
+    intro j hj
+    exact (hframe4 j hj).trans ((wal_cell_blocks_eq
+      (hblocksOk P.frameBlock hfr1 hfr2)).trans (hframeCellsM2 j hj))
+  have hpageFinal : ∀ j, j < f.page.length → m₄.cell? P.dataBlock (P.dataOff + j) =
+      m.cell? P.dataBlock (P.dataOff + j) := by
+    intro j hj
+    exact (hpage4 j hj).trans ((wal_cell_blocks_eq
+      (hblocksOk P.dataBlock hdb1 hdb2)).trans (hpageCellsM2 j hj))
+  have hloadA4 : m₄.load .u32 P.walBlock (P.walOff + 96) =
+      .ok (.int ((candidate order previous f).a : Int)) := hwal96.trans hloadA3
+  have hloadB4 : m₄.load .u32 P.walBlock (P.walOff + 100) =
+      .ok (.int ((candidate order previous f).b : Int)) := hwal100.trans hloadB3
+  have hrunAll : SRunN (initState walDecoderEmittedFunc walDecoderProg
+      (WalDecoderArgs P) m) ((n + nm) + n4) (.ret (.int 1) m₄) := by
+    rw [hinit]
+    exact sRunN_append (sRunN_append hrunPre hrunOk) hrun4
+  have hmeta := SRunN_oldMeta hrunAll (OldMeta.refl m)
+  have hcellsPre3 : WalDecCellsPres P m m₃ true :=
+    WalDecCellsPres.trans hpresPre hcellsPre hcellsPresOk
+  refine ⟨m₄, SHaltsTo.ret hrunAll, houtPi4, houtPn4, hloadA4, hloadB4, hnextTot,
+    ?_, hframeFinal, hpageFinal⟩
+  refine ⟨WalDecCellsPres.trans hpresOk hcellsPre3 hcellsPres4, ?_, hfresh4_4,
+    ?_, ?_⟩
+  · intro b blk hb
+    exact hmeta.2 b blk hb (hlive b blk hb)
+  · rw [hnextTot]; exact Nat.le_add_right _ _
+  · rw [hnextTot]; exact Nat.add_le_add_left (by decide : 4 ≤ 4) m.next
+
 end Sealean.Sqlite.Wal
