@@ -3711,7 +3711,7 @@ theorem walDecodeFrame_early_pageZero (P : WalDecoderPointers) (order : ByteOrde
     (m := m) (p := walDecoderProg) (K := .stop) hpWal
   have hsalt := walDec_saltRun_continue (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
+    (p := walDecoderProg) (K := .stop) hadm (walDecEnv_pWal hpWal)
     (walDecEnv_aFrame haFrame) hsalt
   obtain ⟨m₁, n₁, hrun, hnext, hnew, hblocks⟩ :=
     walDec_pgnoRun (env := walDecEnv
@@ -3804,7 +3804,7 @@ theorem walDecodeFrame_early_pageSizeZero (P : WalDecoderPointers)
     (m := m) (p := walDecoderProg) (K := .stop) hpWal
   have hsaltRun := walDec_saltRun_continue (env := walDecEnv
       (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P)
-    (p := walDecoderProg) (K := .stop) h (walDecEnv_pWal hpWal)
+    (p := walDecoderProg) (K := .stop) hadm (walDecEnv_pWal hpWal)
     (walDecEnv_aFrame haFrame) hsalt
   obtain ⟨m₁, n₁, hrun, hnext, hnew, hblocks⟩ :=
     walDec_pgnoRun (env := walDecEnv
@@ -5991,12 +5991,12 @@ theorem walDec_latePrefix {P : WalDecoderPointers} {order : ByteOrder}
   have htest2 := walDec_pageSizeTest_nonzero (m := m₁) (p := walDecoderProg)
     (env := walDecEqnEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
       (WalDecoderArgs P)) P f) (K := .stop) hpWal1 hszLoad1 hpageSize
-  have hnative := walDec_nativeRun (env := walDecEqnEnv
-      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P f)
-    (m := m₁) (p := walDecoderProg) (K := .stop) h hpWal1
   obtain ⟨blk1, hblk1, hsz1⟩ := hnew1
   have hAdm1 : WalDecoderAdmitted P order previous f m₁ :=
     WalDecoderAdmitted.alloc h hnext1 hblocks1 hblk1 hsz1
+  have hnative := walDec_nativeRun (env := walDecEqnEnv
+      (Sealean.C.Source.bindParams walDecoderEmittedFunc.params (WalDecoderArgs P)) P f)
+    (m := m₁) (p := walDecoderProg) (K := .stop) hAdm1 hpWal1
   have hpWal2 : walDecLateEnv (Sealean.C.Source.bindParams walDecoderEmittedFunc.params
       (WalDecoderArgs P)) P f order "pWal" =
       some (.ptr P.walBlock P.walOff) := by
