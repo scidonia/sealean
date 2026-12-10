@@ -4730,6 +4730,18 @@ theorem walGet4byte_call_frame
     exact this
   exact ⟨m', n, hn, hnext, hcells', hblocks, ⟨_, hblk, walCopyBlock_size _ _ _ _⟩⟩
 
+/-! The stored-pair comparison's two conditional tails. -/
+
+def walDecMismatchRest2 : SStmt :=
+  .ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
+    (.ret (some (.num 0 .int))) .skip
+
+def walDecMismatchRest1 : SStmt :=
+  .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
+    (.ret (some (.num 0 .int)))
+    (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
+      walDecMismatchRest2)
+
 /-! ## The stored-pair comparison runs -/
 
 /-- The stored pair's first word differs: the offset-16 helper call runs and
@@ -4765,19 +4777,13 @@ theorem walDec_mismatchRunA {P : WalDecoderPointers} {order : ByteOrder}
       (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
         ∃ blk', m'.blocks b = some blk') ∧
       Fresh4 m0 m' := by
-  set rest : SStmt :=
-    .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
-      (.ret (some (.num 0 .int)))
-      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
-        (.ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
-          (.ret (some (.num 0 .int))) .skip)) with hrest
   obtain ⟨m₁, n16, hrun16, hnext16, hcells16, hblocks16, hnew16⟩ :=
-    walGet4byte_call_frame P f m 16 "tmp2" rest (.seq walDecBodyPostMismatch .stop)
+    walGet4byte_call_frame P f m 16 "tmp2" walDecMismatchRest1 (.seq walDecBodyPostMismatch .stop)
       env .int hframeInb hframeCells hfresh (by decide) haFrame
   have hpre : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩
       (2 + n16)
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
-        m₁, walDecoderProg, .int, rest, .seq walDecBodyPostMismatch .stop⟩) :=
+        m₁, walDecoderProg, .int, walDecMismatchRest1, .seq walDecBodyPostMismatch .stop⟩) :=
     sRunN_append (SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _)))
       hrun16
   have htmp2 : (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
@@ -4810,7 +4816,7 @@ theorem walDec_mismatchRunA {P : WalDecoderPointers} {order : ByteOrder}
     rw [hcondA]
     simp [hne]
   have hite : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
-      m₁, walDecoderProg, .int, rest, .seq walDecBodyPostMismatch .stop⟩ 1
+      m₁, walDecoderProg, .int, walDecMismatchRest1, .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
         m₁, walDecoderProg, .int, .ret (some (.num 0 .int)),
         .seq walDecBodyPostMismatch .stop⟩) :=
@@ -4873,21 +4879,13 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
       (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
         ∃ blk', m'.blocks b = some blk') ∧
       Fresh4 m0 m' := by
-  set rest2 : SStmt :=
-    .ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
-      (.ret (some (.num 0 .int))) .skip with hrest2
-  set rest1 : SStmt :=
-    .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
-      (.ret (some (.num 0 .int)))
-      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
-        rest2) with hrest1
   obtain ⟨m₁, n16, hrun16, hnext16, hcells16, hblocks16, hnew16⟩ :=
-    walGet4byte_call_frame P f m 16 "tmp2" rest1 (.seq walDecBodyPostMismatch .stop)
+    walGet4byte_call_frame P f m 16 "tmp2" walDecMismatchRest1 (.seq walDecBodyPostMismatch .stop)
       env .int hframeInb hframeCells hfresh (by decide) haFrame
   have hpre : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩
       (2 + n16)
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
-        m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩) :=
+        m₁, walDecoderProg, .int, walDecMismatchRest1, .seq walDecBodyPostMismatch .stop⟩) :=
     sRunN_append (SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _)))
       hrun16
   have htmp2 : (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
@@ -4920,20 +4918,20 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
     rw [hcondA]
     simp [ha]
   have hstepF : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
-      m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩ 1
+      m₁, walDecoderProg, .int, walDecMismatchRest1, .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
         m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
-          [walFrameByte 20] (some ("tmp", .u32))) rest2,
+          [walFrameByte 20] (some ("tmp", .u32))) walDecMismatchRest2,
         .seq walDecBodyPostMismatch .stop⟩) :=
     SRunN.step (SStep.iteFalse hcondAF) (SRunN.zero _)
   have hstepSeq : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
       m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
-        [walFrameByte 20] (some ("tmp", .u32))) rest2,
+        [walFrameByte 20] (some ("tmp", .u32))) walDecMismatchRest2,
       .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
         m₁, walDecoderProg, .int,
         .call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)),
-        .seq rest2 (.seq walDecBodyPostMismatch .stop)⟩) :=
+        .seq walDecMismatchRest2 (.seq walDecBodyPostMismatch .stop)⟩) :=
     SRunN.step SStep.seqStep (SRunN.zero _)
   have hframeBne : P.frameBlock ≠ m.next := by
     intro heq
@@ -4962,7 +4960,7 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
         some (.ptr P.frameBlock P.frameOff) := by
     simp [Env.update, haFrame]
   obtain ⟨m₂, n20, hrun20, hnext20, hcells20, hblocks20, hnew20⟩ :=
-    walGet4byte_call_frame P f m₁ 20 "tmp" rest2
+    walGet4byte_call_frame P f m₁ 20 "tmp" walDecMismatchRest2
       (.seq walDecBodyPostMismatch .stop)
       (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
       .int hframeInb1 hframeCells1 hfresh1 (by decide) haFrame1
@@ -5009,7 +5007,7 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
   have hite : SRunN ⟨Env.update (Env.update env "tmp2"
       (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
       (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
-      rest2, .seq walDecBodyPostMismatch .stop⟩ 1
+      walDecMismatchRest2, .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update (Env.update env "tmp2"
         (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
         (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
@@ -5108,21 +5106,13 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
       (∀ (b : Block) (blk : Alloc), m.blocks b = some blk →
         ∃ blk', m'.blocks b = some blk') ∧
       Fresh4 m0 m' := by
-  set rest2 : SStmt :=
-    .ite (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32))
-      (.ret (some (.num 0 .int))) .skip with hrest2
-  set rest1 : SStmt :=
-    .ite (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32))
-      (.ret (some (.num 0 .int)))
-      (.seq (.call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)))
-        rest2) with hrest1
   obtain ⟨m₁, n16, hrun16, hnext16, hcells16, hblocks16, hnew16⟩ :=
-    walGet4byte_call_frame P f m 16 "tmp2" rest1 (.seq walDecBodyPostMismatch .stop)
+    walGet4byte_call_frame P f m 16 "tmp2" walDecMismatchRest1 (.seq walDecBodyPostMismatch .stop)
       env .int hframeInb hframeCells hfresh (by decide) haFrame
   have hpre : SRunN ⟨env, m, walDecoderProg, .int, walDecBodyPostCksum2, .stop⟩
       (2 + n16)
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
-        m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩) :=
+        m₁, walDecoderProg, .int, walDecMismatchRest1, .seq walDecBodyPostMismatch .stop⟩) :=
     sRunN_append (SRunN.step SStep.seqStep (SRunN.step SStep.seqStep (SRunN.zero _)))
       hrun16
   have htmp2 : (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
@@ -5155,20 +5145,20 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
     rw [hcondA]
     simp [ha]
   have hstepF : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
-      m₁, walDecoderProg, .int, rest1, .seq walDecBodyPostMismatch .stop⟩ 1
+      m₁, walDecoderProg, .int, walDecMismatchRest1, .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
         m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
-          [walFrameByte 20] (some ("tmp", .u32))) rest2,
+          [walFrameByte 20] (some ("tmp", .u32))) walDecMismatchRest2,
         .seq walDecBodyPostMismatch .stop⟩) :=
     SRunN.step (SStep.iteFalse hcondAF) (SRunN.zero _)
   have hstepSeq : SRunN ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
       m₁, walDecoderProg, .int, .seq (.call "sqlite3Get4byte"
-        [walFrameByte 20] (some ("tmp", .u32))) rest2,
+        [walFrameByte 20] (some ("tmp", .u32))) walDecMismatchRest2,
       .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)),
         m₁, walDecoderProg, .int,
         .call "sqlite3Get4byte" [walFrameByte 20] (some ("tmp", .u32)),
-        .seq rest2 (.seq walDecBodyPostMismatch .stop)⟩) :=
+        .seq walDecMismatchRest2 (.seq walDecBodyPostMismatch .stop)⟩) :=
     SRunN.step SStep.seqStep (SRunN.zero _)
   have hframeBne : P.frameBlock ≠ m.next := by
     intro heq
@@ -5197,7 +5187,7 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
         some (.ptr P.frameBlock P.frameOff) := by
     simp [Env.update, haFrame]
   obtain ⟨m₂, n20, hrun20, hnext20, hcells20, hblocks20, hnew20⟩ :=
-    walGet4byte_call_frame P f m₁ 20 "tmp" rest2
+    walGet4byte_call_frame P f m₁ 20 "tmp" walDecMismatchRest2
       (.seq walDecBodyPostMismatch .stop)
       (Env.update env "tmp2" (.int ((beWordAt f.hdr 16 : Nat) : Int)))
       .int hframeInb1 hframeCells1 hfresh1 (by decide) haFrame1
@@ -5244,7 +5234,7 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
   have hite : SRunN ⟨Env.update (Env.update env "tmp2"
       (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
       (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
-      rest2, .seq walDecBodyPostMismatch .stop⟩ 1
+      walDecMismatchRest2, .seq walDecBodyPostMismatch .stop⟩ 1
       (.step ⟨Env.update (Env.update env "tmp2"
         (.int ((beWordAt f.hdr 16 : Nat) : Int))) "tmp"
         (.int ((beWordAt f.hdr 20 : Nat) : Int)), m₂, walDecoderProg, .int,
