@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1500" viewBox="0 0 1200 1500" role="img" aria-labelledby="title desc">
+  <title id="title">SeaLean contract infographic</title>
+  <desc id="desc">A LinkedIn infographic showing the store_byte C function and its SeaLean pre/post contract, kernel-checked with no sorry.</desc>
+
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C202D"/>
+      <stop offset="1" stop-color="#112E3C"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="1500" fill="url(#sea)"/>
+
+  <path d="M-40 1390 C180 1350 260 1430 460 1450 S820 1390 1240 1330" fill="none" stroke="#4FC3B1" stroke-width="1.2" opacity=".10"/>
+  <path d="M-40 1420 C190 1380 280 1460 500 1475 S840 1420 1240 1360" fill="none" stroke="#4FC3B1" stroke-width="1" opacity=".07"/>
+
+  <!-- seal -->
+  <g transform="translate(70 62) scale(0.9)">
+    <rect x="4" y="4" width="120" height="120" rx="33" fill="#142F40" stroke="#254A58" stroke-width="1"/>
+    <path fill="#66E3C5" d="M37 69
+      C43 65 52 63 59 59
+      C68 54 68 43 75 36
+      C82 28 93 29 99 35
+      C102 38 102 42 106 44
+      L110 46
+      C113 48 112 52 109 54
+      C105 57 99 58 93 57
+      C90 64 85 71 77 76
+      C76 82 71 89 63 93
+      C61 94 59 92 60 90
+      L63 82
+      C54 84 44 83 36 79
+      C33 86 26 90 19 90
+      C21 85 24 79 29 75
+      C23 72 19 67 17 61
+      C24 61 32 64 37 69Z"/>
+    <circle cx="92" cy="42" r="2.7" fill="#102936"/>
+    <path d="m81 92 8 8 17-17" fill="none" stroke="#8CF0B0" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- header -->
+  <text x="200" y="128" font-family="DejaVu Sans, sans-serif" font-size="56" font-weight="700" letter-spacing="-1.5"><tspan fill="#F0F7F9">Sea</tspan><tspan fill="#66E3C5">Lean</tspan></text>
+  <text x="202" y="162" font-family="DejaVu Sans, sans-serif" font-size="21" fill="#9FB6C0">C semantics &#183; contracts &#183; kernel-checked proofs</text>
+
+  <line x1="70" y1="208" x2="1130" y2="208" stroke="#254A58" stroke-width="1"/>
+
+  <!-- title -->
+  <text x="70" y="288" font-family="DejaVu Sans, sans-serif" font-size="46" font-weight="700" fill="#F0F7F9">A C function.</text>
+  <text x="70" y="344" font-family="DejaVu Sans, sans-serif" font-size="46" font-weight="700" fill="#66E3C5">A kernel-checked contract.</text>
+  <text x="70" y="388" font-family="DejaVu Sans, sans-serif" font-size="22" fill="#9FB6C0">Pre, post and proof live in the same Lean model as the C semantics.</text>
+
+  <!-- C panel -->
+  <rect x="70" y="424" width="1060" height="196" rx="18" fill="#142F40" stroke="#254A58" stroke-width="1"/>
+  <text x="100" y="462" font-family="DejaVu Sans Mono, monospace" font-size="17" fill="#8CF0B0" letter-spacing="1">C</text>
+  <text x="100" y="510" font-family="DejaVu Sans Mono, monospace" font-size="23" fill="#F0F7F9">void store_byte(uint8_t *p) {</text>
+  <text x="100" y="545" font-family="DejaVu Sans Mono, monospace" font-size="23" fill="#F0F7F9" xml:space="preserve">    *p = 42;</text>
+  <text x="100" y="580" font-family="DejaVu Sans Mono, monospace" font-size="23" fill="#F0F7F9">}</text>
+  <text x="100" y="606" font-family="DejaVu Sans, sans-serif" font-size="16" fill="#9FB6C0">one live, writable, in-bounds byte</text>
+
+  <!-- Lean panel -->
+  <rect x="70" y="644" width="1060" height="576" rx="18" fill="#0F2634" stroke="#254A58" stroke-width="1"/>
+  <text x="100" y="682" font-family="DejaVu Sans Mono, monospace" font-size="17" fill="#8CF0B0" letter-spacing="1">LEAN</text>
+  <rect x="938" y="662" width="162" height="34" rx="17" fill="#14532D" stroke="#22C55E" stroke-width="1.2"/>
+  <text x="1019" y="684" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="#D9FBE5" text-anchor="middle">QED &#183; no sorry</text>
+
+  <g font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#E6EEF3" xml:space="preserve">
+    <text x="100" y="730"><tspan fill="#66E3C5">def</tspan> storeByteContract : Contract <tspan fill="#66E3C5">where</tspan></text>
+    <text x="100" y="762">  pre := fun args m =&gt;</text>
+    <text x="100" y="794">    &#8707; b o, args = [.ptr b o] &#8743;</text>
+    <text x="100" y="826">    m.inBounds b o 1 = true &#8743;</text>
+    <text x="100" y="858">    m.writable b o 1 = true</text>
+    <text x="100" y="890">  post := fun args m v m' =&gt;</text>
+    <text x="100" y="922">    &#8707; b o, args = [.ptr b o] &#8743; v = .undef &#8743;</text>
+    <text x="100" y="954">    m'.load .u8 b o = .ok (.int 42) &#8743;</text>
+    <text x="100" y="986">    (&#8704; b' j, b' = b &#8594; m'.cell? b' j = m.cell? b' j) &#8743;</text>
+    <text x="100" y="1018">    (&#8704; j, &#172; (o &#8804; j &#8743; j &lt; o + 1) &#8594;</text>
+    <text x="100" y="1050">      m'.cell? b j = m.cell? b j)</text>
+    <text x="100" y="1098"><tspan fill="#66E3C5">theorem</tspan> storeByte_totalCorrect :</text>
+    <text x="100" y="1130">    SatisfiesTotal storeByteFunc storeByteContract := <tspan fill="#66E3C5">by</tspan></text>
+    <text x="100" y="1162" fill="#9FB6C0">  -- kernel-checked; no sorry, no new axioms</text>
+    <text x="100" y="1194" fill="#9FB6C0">  ...</text>
+  </g>
+
+  <!-- stats -->
+  <g font-family="DejaVu Sans, sans-serif">
+    <rect x="70" y="1250" width="330" height="112" rx="14" fill="#142F40" stroke="#254A58" stroke-width="1"/>
+    <text x="96" y="1288" font-size="20" font-weight="700" fill="#8CF0B0">Lean 4.35.0</text>
+    <text x="96" y="1320" font-size="16" fill="#9FB6C0">kernel-checked proof</text>
+    <text x="96" y="1344" font-size="16" fill="#9FB6C0">of a C function</text>
+
+    <rect x="435" y="1250" width="330" height="112" rx="14" fill="#142F40" stroke="#254A58" stroke-width="1"/>
+    <text x="461" y="1288" font-size="20" font-weight="700" fill="#8CF0B0">axioms</text>
+    <text x="461" y="1320" font-size="15" fill="#9FB6C0">propext &#183; Classical.choice</text>
+    <text x="461" y="1344" font-size="15" fill="#9FB6C0">Quot.sound</text>
+
+    <rect x="800" y="1250" width="330" height="112" rx="14" fill="#142F40" stroke="#254A58" stroke-width="1"/>
+    <text x="826" y="1288" font-size="20" font-weight="700" fill="#8CF0B0">the frame</text>
+    <text x="826" y="1320" font-size="16" fill="#9FB6C0">every other cell</text>
+    <text x="826" y="1344" font-size="16" fill="#9FB6C0">is unchanged</text>
+  </g>
+
+  <text x="70" y="1418" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#7E96A3">Adapted from Sealean/Examples/StoreByte.lean (pre/post inlined); proof body and frame lemmas omitted.</text>
+  <text x="70" y="1460" font-family="DejaVu Sans, sans-serif" font-size="16" fill="#9FB6C0">SeaLean &#8212; C semantics and the contract language stated over it</text>
+  <text x="1130" y="1460" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7E96A3" text-anchor="end">scidonia/sealean</text>
+</svg>
