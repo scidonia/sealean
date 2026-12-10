@@ -7068,7 +7068,8 @@ theorem checksum_ext {x y : Checksum} (h1 : x.a = y.a) (h2 : x.b = y.b) : x = y 
   | mk a b =>
       cases y with
       | mk a' b' =>
-          exact congrArg₂ Checksum.mk h1 h2
+          exact (congrArg (fun w => Checksum.mk w b) h1).trans
+            (congrArg (fun w => Checksum.mk a' w) h2)
 
 /-- Equality of a checksum pair implies its boolean equality. -/
 theorem checksum_beq_eq_true {x y : Checksum} (h : x = y) : (x == y) = true := by
