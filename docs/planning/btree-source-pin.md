@@ -378,15 +378,26 @@ adversarial input domain and the decode-safety property. Its boundary:
 - The checked configuration is the one that sets `SQLITE_CellSizeCk`
   (`SQLITE_ENABLE_OVERSIZE_CELL_CHECK`). The unchecked configuration, where
   `btreeCellSizeCheck` never runs, is outside the claim.
-- The read-safety half of the universal property is stated, not proved. Its
-  `reads` log is the two page-header extents and each admitted cell's extent;
-  `getVarint`'s nine-byte lookahead and the pointer-array reads are not logged,
-  so the half is an admitted-extent invariant and follows from the admission
-  half and `Page.hminUse`, which supplies `usable ≥ 5` for the two header
-  extents `(0,1)` and `(3,2)`. The access-level question — a cell-size varint
-  at a pointer up to `usable - 4` reading past `usable`, and any read on a
-  page the check rejects — is the successor item's native check, not an
-  assumption made here.
+- The universal property is proved in `Sealean/Sqlite/Btree/SafetyProof.lean`
+  as `decodeSafetyClaim`: for every page in the admitted `Page` domain,
+  `DecodeReadSafe p ∧ AdmissionSafe p`. The read half is an admitted-extent
+  invariant following from the admission half and `Page.hminUse`, which
+  supplies `usable ≥ 5` for the two header extents `(0, 1)` and `(3, 2)`; its
+  `reads` log is the two page-header extents and each admitted cell's extent.
+  The access-level question — a cell-size varint at a pointer up to
+  `usable - 4` reading past `usable`, and any read on a page the check
+  rejects — is tested by the native route and contract
+  (`tools/btree_native.sh`, `tests/btree/native_witness_contract.sh`, record
+  `tests/btree/triage.md`): the pager-shaped allocation is clean, and the
+  exact 512-byte allocation reports the AddressSanitizer `heap-buffer-overflow`
+  in `cellSizePtrTableLeaf`.
+- Three model gaps remain open, and none is a C bug: the model's
+  `decodeVarintAux`/`getVarint` is little-endian base-128 where
+  `sqlite3GetVarint` is big-endian; the nine-byte varint lookahead is not
+  recorded in `Decoded.reads` and `Page.hlen` states only
+  `pageSize ≤ bytes.length`; and the model omits the pinned parse functions'
+  four-byte `nSize` clamp. `docs/safety.md` is their record, together with the
+  model-fidelity revision they require.
 - `get2byteAligned`'s selected branch loads a `u16` through a cast at a
   possibly unaligned address. The model reads two bytes and does not
   reproduce that alignment-dependent form.

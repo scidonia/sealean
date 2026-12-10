@@ -510,3 +510,19 @@ occurrences (43 `jsonFrame_`), 226 `inBounds` occurrences over 219 lines, 447
   ]
 }
 ```
+
+## Safety-law programme
+
+The safety-law programme asks whether the model can state and prove the kinds
+of laws that exclude memory-corruption bugs, rather than verify a known fix.
+Its laws are model-level statements about the admitted C execution under its
+admissions and named trust boundaries; `docs/safety.md` is their record and the
+record of the SQLite btree case.
+
+The claim is bounded. Compiler and ABI correspondence, binary behaviour, the
+OS, allocator and Python runtime, concurrency, I/O and crash behaviour,
+attacker reachability, exploit construction, and logic or authentication
+properties are outside the model and are not claimed. The btree case's theorem
+`decodeSafetyClaim` is over the model's page domain, and its native route is an
+access-level observation under the recorded allocation shapes rather than a
+claim about a binary or an exploit.
