@@ -737,4 +737,116 @@ theorem SRunN_prog_irrel {s : SState} {n : Nat} {o : SOutcome}
       exact SRunN.step (SStep_prog_irrel hcf hstep p')
         (ih (SStep_callFree_step hcf hstep))
 
+/-! ## Run splitting and void calls -/
+
+/-- A run ending at a return was preceded by a continuing state and one final
+step. -/
+theorem SRunN_split_last {s : SState} {n : Nat} {o : SOutcome}
+    (h : SRunN s n o) :
+    ∀ {v : Val} {m : Mem}, o = .ret v m →
+      ∃ (n' : Nat) (s' : SState),
+        SRunN s n' (.step s') ∧ SStep s' (.ret v m) ∧ n = n' + 1 := by
+  induction h with
+  | zero s0 =>
+      intro v m heq; cases heq
+  | ret hstep =>
+      intro v m heq
+      cases heq
+      exact ⟨0, _, SRunN.zero _, hstep, rfl⟩
+  | fault hstep =>
+      intro v m heq; cases heq
+  | step hstep _ ih =>
+      intro v m heq
+      obtain ⟨n', s', hrun, hlast, hn⟩ := ih heq
+      exact ⟨n' + 1, s', SRunN.step hstep hrun, hlast, by omega⟩
+
+/-- A run ending at a value-less return survives the plugging of its
+continuation. -/
+theorem SRunN_plug_step_retNone (k : SCont) (n : Nat) :
+    ∀ (s : SState) (o : SOutcome), SRunN s n o →
+      ∀ (env' : Env) (mem' : Mem) (p : Program) (rt : STy) (kw : SCont),
+        o = .step ⟨env', mem', p, rt, .ret none, kw⟩ →
+        SRunN { s with k := plugK k s.k } n
+          (.step ⟨env', mem', p, rt, .ret none, plugK k kw⟩) := by
+  intro s o h
+  induction h with
+  | zero s0 =>
+      intro env' mem' p rt kw heq
+      cases heq
+      exact SRunN.zero _
+  | ret hstep =>
+      intro env' mem' p rt kw heq; cases heq
+  | fault hstep =>
+      intro env' mem' p rt kw heq; cases heq
+  | step hstep _ ih =>
+      intro env' mem' p rt kw heq
+      exact SRunN.step (SStep_plug_step k hstep) (ih env' mem' p rt kw heq)
+
+/-- A void call site: the callee's body run at the caller's frame, ending at
+its value-less return, composes with the caller's continuation. -/
+theorem sStep_call_retNone
+    {p : Program} {fname : String} {f : SFunc} {argsText : List SExpr}
+    {env : Env} {m : Mem} {retTy : STy} {rest : SStmt} {k : SCont}
+    {vs : List Val} {n : Nat} {env' : Env} {kw : SCont} {m' : Mem}
+    (hfn : p.lookup fname = some f)
+    (hret : f.ret = .void)
+    (hargs : Sealean.C.Source.evalArgs env m argsText (f.params.map (·.2)) = .ok vs)
+    (hbody : SRunN ⟨Sealean.C.Source.bindParams f.params vs, m, p, f.ret, f.body,
+        .frame env none retTy (.seq rest k)⟩ n
+      (.step ⟨env', m', p, f.ret, .ret none, kw⟩))
+    (hpass : RetPass kw (.frame env none retTy (.seq rest k))) :
+    ∃ n' : Nat,
+      SRunN ⟨env, m, p, retTy, .call fname argsText none, .seq rest k⟩ n'
+        (.step ⟨env, m', p, retTy, rest, k⟩) := by
+  have htail : ∃ n', SRunN ⟨env', m', p, f.ret, .ret none, kw⟩ n'
+      (.step ⟨env, m', p, retTy, rest, k⟩) :=
+    ⟨_, SRunN.step
+      (SStep.retNone hret (hpass (SResumeRet.frameNone SResume.seq)))
+      (SRunN.zero _)⟩
+  obtain ⟨n', hn'⟩ := htail
+  exact ⟨_, SRunN.step (SStep.call hfn hargs) (sRunN_append hbody hn')⟩
+
+/-- A void call site whose body run ends at a value return: the frame without a
+destination ignores the value. -/
+theorem sStep_call_retSome
+    {p : Program} {fname : String} {f : SFunc} {argsText : List SExpr}
+    {env : Env} {m : Mem} {retTy : STy} {rest : SStmt} {k : SCont}
+    {vs : List Val} {n : Nat} {env' : Env} {kw : SCont} {m' : Mem}
+    {e : SExpr} {v vRet : Val}
+    (hfn : p.lookup fname = some f)
+    (hargs : Sealean.C.Source.evalArgs env m argsText (f.params.map (·.2)) = .ok vs)
+    (hbody : SRunN ⟨Sealean.C.Source.bindParams f.params vs, m, p, f.ret, f.body,
+        .frame env none retTy (.seq rest k)⟩ n
+      (.step ⟨env', m', p, f.ret, .ret (some e), kw⟩))
+    (he : Sealean.C.Source.evalExpr env' m' e = .ok v)
+    (hc : Sealean.C.Source.castVal e.ty f.ret v = .ok vRet)
+    (hpass : RetPass kw (.frame env none retTy (.seq rest k))) :
+    ∃ n' : Nat,
+      SRunN ⟨env, m, p, retTy, .call fname argsText none, .seq rest k⟩ n'
+        (.step ⟨env, m', p, retTy, rest, k⟩) := by
+  have htail : ∃ n', SRunN ⟨env', m', p, f.ret, .ret (some e), kw⟩ n'
+      (.step ⟨env, m', p, retTy, rest, k⟩) :=
+    ⟨_, SRunN.step
+      (SStep.retSome he hc (hpass (SResumeRet.frameNone SResume.seq)))
+      (SRunN.zero _)⟩
+  obtain ⟨n', hn'⟩ := htail
+  exact ⟨_, SRunN.step (SStep.call hfn hargs) (sRunN_append hbody hn')⟩
+
+/-- A halting run is a maximal-run result. -/
+theorem walAllMaximal_of_halts {p : Program} {entry : String} {f : SFunc}
+    {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+    (hfn : p.lookup entry = some f)
+    (h : SHaltsTo (initState f p args m) (.ret v m')) :
+    AllMaximalSourceRunsReturn p entry args m ⟨v, m'⟩ := by
+  refine ⟨f, hfn, h, ?_, ?_, ?_⟩
+  · intro v' m'' h'
+    have heq := SHaltsTo_deterministic h h'
+    cases heq
+    exact ⟨rfl, rfl⟩
+  · intro fl h'
+    have heq := SHaltsTo_deterministic h h'
+    cases heq
+  · intro hd
+    exact SDiverges_not_halts hd h
+
 end Sealean.Sqlite.Wal
