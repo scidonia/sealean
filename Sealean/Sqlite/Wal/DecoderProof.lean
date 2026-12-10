@@ -7062,6 +7062,14 @@ theorem walDecodeFrame_witness_mismatchB :
 
 /-! ## Acceptance algebra for the main theorem -/
 
+/-- Two checksum pairs with equal words are equal. -/
+theorem checksum_ext {x y : Checksum} (h1 : x.a = y.a) (h2 : x.b = y.b) : x = y := by
+  cases x with
+  | mk a b =>
+      cases y with
+      | mk a' b' =>
+          exact congrArg₂ Checksum.mk h1 h2
+
 /-- Equality of a checksum pair implies its boolean equality. -/
 theorem checksum_beq_eq_true {x y : Checksum} (h : x = y) : (x == y) = true := by
   cases h
@@ -7238,7 +7246,7 @@ theorem walDecodeFrame_correct
         · by_cases hcb : (candidate order previous f).b =
               (decodeFrameHeader f.hdr).checksum.b
           · have heq : candidate order previous f =
-                (decodeFrameHeader f.hdr).checksum := Checksum.ext hca hcb
+                (decodeFrameHeader f.hdr).checksum := checksum_ext hca hcb
             obtain ⟨m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat⟩ :=
               walDecodeFrame_accept P order previous f m h hguard heq
             have ha : accepts previous f = true := by
