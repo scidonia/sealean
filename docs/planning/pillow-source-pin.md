@@ -515,8 +515,9 @@ consistently together.
 
 The commands below are ordered so that each named input exists before it is
 used. Run from the repository root. Beyond `bash`, `cmake` and a C compiler,
-the pin and its contract use `curl`, `tar`, `sha256sum`, `cmp`, `mktemp`,
-`cat`, `head`, `tr`, `awk`, `sed`, `grep` and `python3-config`; only the fetch
+the pin, its contract and the commands below use `curl`, `tar`, `sha256sum`,
+`cmp`, `mktemp`, `cat`, `head`, `tr`, `awk`, `sed`, `grep`, `cut`, `wc`, `cp`,
+`mv`, `rm`, `mkdir`, `dirname`, `truncate` and `python3-config`; only the fetch
 step needs `curl`. The fetch and the temporary build write under `mktemp -d`
 directories outside the repository.
 
