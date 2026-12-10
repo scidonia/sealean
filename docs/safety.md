@@ -138,10 +138,10 @@ The native evidence is the route `bash tools/btree_native.sh --source DIR
 [--cc CC] [--negative]` and its behavior contract `bash
 tests/btree/native_witness_contract.sh [--cc CC]`. The route uses `--source`
 only for the source-pin half and compiles the tracked projection for the decode
-cases; without `--source` it reports `11 passed, 0 failed`, and supplying
-`--source` adds the `B0_source_pin` row for `12 passed, 0 failed`. The
-contract asserts the route's rows H1-H2 and reports `2 passed, 0 failed`. The
-pager-shaped allocation
+cases; its pass total is 10 without either flag, 11 with exactly one, and 12
+with both. The behavior contract drives the no-source `--negative` run and pins
+`11 passed, 0 failed`; it asserts the route's rows H1-H2 and reports
+`2 passed, 0 failed`. The pager-shaped allocation
 (`malloc(512 + 8 + sizeof(MemPage))`) is clean. The exact 512-byte allocation
 reports an AddressSanitizer `heap-buffer-overflow`, `READ of size 1`, in
 `cellSizePtrTableLeaf`; no C bug appears under the pager-shaped allocation, and

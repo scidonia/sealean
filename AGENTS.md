@@ -47,11 +47,11 @@ nix dev shell; `lake build` is the whole build.
   `--source` half. When a tree is supplied, run
   `bash tools/btree_native.sh --source DIR [--cc CC] [--negative]`; it compiles
   the tracked projection under AddressSanitizer and UndefinedBehaviorSanitizer.
-  Without `--source` the route reports `11 passed, 0 failed`; supplying
-  `--source` adds the source-pin row for `12 passed, 0 failed`. Its behavior
-  contract is `bash tests/btree/native_witness_contract.sh [--cc CC]`, which
-  asserts the route's rows H1-H2 and ends with `2 passed, 0 failed`. The script
-  never
+  Its pass total is 10 without either flag, 11 with exactly one, and 12 with
+  both; the behavior contract drives the no-source `--negative` run and pins
+  `11 passed, 0 failed`. Its contract is
+  `bash tests/btree/native_witness_contract.sh [--cc CC]`, which asserts the
+  route's rows H1-H2 and ends with `2 passed, 0 failed`. The script never
   fetches the tree, and the check is not part of `lake build`.
 
 ## Allowed axioms
