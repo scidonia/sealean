@@ -2748,7 +2748,7 @@ theorem unrolledLoop_64 :
     simp [walUnrolledEnv_s2, htake, extend_64_little]
 
 
-/-! ## S4 groundwork: the caller's parameters and the branch tests -/
+/-! ## The caller's parameters, truthiness and branch tests -/
 
 /-- The five parameters the emitted function binds, at an admitted call's values. -/
 theorem bindParams_walChecksum (native : Bool) (aBlock : Block) (aOff : Nat)
@@ -2886,67 +2886,7 @@ theorem walChecksumProgWithTail_lookup (tail : SStmt) :
       some { walChecksumEmittedFunc with body := walCanonPrefix tail } := by
   simp [walChecksumProgWithTail, Program.lookup, walChecksumEmittedFunc_name]
 
-/-! ## Parameter binding -/
-
-theorem walChecksumEmittedFunc_params :
-    walChecksumEmittedFunc.params =
-      [("nativeCksum", .int), ("a", .ptr .u8), ("nByte", .int),
-       ("aIn", .ptr .u32), ("aOut", .ptr .u32)] :=
-  walChecksumEmittedFunc_shape.2.2
-
-theorem walBindParams_nativeCksum (nativeV : Int) (aBlock : Block) (aOff : Nat)
-    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
-    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
-      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
-      "nativeCksum" = some (.int nativeV) := by
-  rw [walChecksumEmittedFunc_params]
-  rfl
-
-theorem walBindParams_a (nativeV : Int) (aBlock : Block) (aOff : Nat)
-    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
-    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
-      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
-      "a" = some (.ptr aBlock aOff) := by
-  rw [walChecksumEmittedFunc_params]
-  rfl
-
-theorem walBindParams_nByte (nativeV : Int) (aBlock : Block) (aOff : Nat)
-    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
-    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
-      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
-      "nByte" = some (.int (nByte : Int)) := by
-  rw [walChecksumEmittedFunc_params]
-  rfl
-
-theorem walBindParams_aIn (nativeV : Int) (aBlock : Block) (aOff : Nat)
-    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
-    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
-      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
-      "aIn" = some aIn := by
-  rw [walChecksumEmittedFunc_params]
-  rfl
-
-theorem walBindParams_aOut (nativeV : Int) (aBlock : Block) (aOff : Nat)
-    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
-    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
-      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
-      "aOut" = some (.ptr aOutBlock aOutOff) := by
-  rw [walChecksumEmittedFunc_params]
-  rfl
-
-theorem walBindParams_other (nativeV : Int) (aBlock : Block) (aOff : Nat)
-    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) (y : VarName)
-    (h1 : y ≠ "nativeCksum") (h2 : y ≠ "a") (h3 : y ≠ "nByte")
-    (h4 : y ≠ "aIn") (h5 : y ≠ "aOut") :
-    Sealean.C.Source.bindParams walChecksumEmittedFunc.params
-      [.int nativeV, .ptr aBlock aOff, .int (nByte : Int), aIn, .ptr aOutBlock aOutOff]
-      y = none := by
-  rw [walChecksumEmittedFunc_params]
-  simp [Sealean.C.Source.bindParams, h1, h2, h3, h4, h5]
-
 /-! ## Cast helpers -/
-
-theorem walCastUndef (src dst : STy) : castVal src dst .undef = .ok .undef := rfl
 
 theorem walCastPtrPtr {t₁ t₂ : STy} {b : Block} {o : Nat} :
     castVal (.ptr t₁) (.ptr t₂) (.ptr b o) = .ok (.ptr b o) := rfl
@@ -3205,14 +3145,6 @@ theorem walDeclEnv_aData (env : Env) (aBlock : Block) (aOff nByte : Nat) :
 
 theorem walDeclEnv_aEnd (env : Env) (aBlock : Block) (aOff nByte : Nat) :
     (walDeclEnv env aBlock aOff nByte) "aEnd" = some (.ptr aBlock (aOff + nByte)) := by
-  simp [walDeclEnv, Env.update]
-
-theorem walDeclEnv_s1 (env : Env) (aBlock : Block) (aOff nByte : Nat) :
-    (walDeclEnv env aBlock aOff nByte) "s1" = some .undef := by
-  simp [walDeclEnv, Env.update]
-
-theorem walDeclEnv_s2 (env : Env) (aBlock : Block) (aOff nByte : Nat) :
-    (walDeclEnv env aBlock aOff nByte) "s2" = some .undef := by
   simp [walDeclEnv, Env.update]
 
 theorem walDeclEnv_tmp (env : Env) (aBlock : Block) (aOff nByte : Nat) :

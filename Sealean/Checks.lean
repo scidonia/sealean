@@ -625,6 +625,43 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.evalCond_seedCond
 #print axioms Sealean.Sqlite.Wal.evalCond_swapCond
 
+#print axioms Sealean.Sqlite.Wal.walChecksumEmittedFunc_name
+#print axioms Sealean.Sqlite.Wal.walChecksumProgWithTail_lookup
+#print axioms Sealean.Sqlite.Wal.walCastPtrPtr
+#print axioms Sealean.Sqlite.Wal.walEvalCastPtrPtr
+#print axioms Sealean.Sqlite.Wal.walEvalVar
+#print axioms Sealean.Sqlite.Wal.walDeclEnv_aData
+#print axioms Sealean.Sqlite.Wal.walDeclEnv_aEnd
+#print axioms Sealean.Sqlite.Wal.walDeclEnv_tmp
+#print axioms Sealean.Sqlite.Wal.walDeclEnv_other
+#print axioms Sealean.Sqlite.Wal.wal_inBounds
+#print axioms Sealean.Sqlite.Wal.wal_writable
+#print axioms Sealean.Sqlite.Wal.wal_canWrite_iff
+#print axioms Sealean.Sqlite.Wal.wal_canWrite_mono
+#print axioms Sealean.Sqlite.Wal.wal_canWrite_offset
+#print axioms Sealean.Sqlite.Wal.wal_load_blocks
+#print axioms Sealean.Sqlite.Wal.wal_store_u32
+#print axioms Sealean.Sqlite.Wal.wal_load_stored
+#print axioms Sealean.Sqlite.Wal.wal_load_stored_out
+#print axioms Sealean.Sqlite.Wal.wal_byte_val
+#print axioms Sealean.Sqlite.Wal.wal_dec_enc
+#print axioms Sealean.Sqlite.Wal.wal_dec_enc_u32
+#print axioms Sealean.Sqlite.Wal.wal_evalAddr_out0
+#print axioms Sealean.Sqlite.Wal.wal_evalAddr_out1
+#print axioms Sealean.Sqlite.Wal.wal_outFrame
+#print axioms Sealean.Sqlite.Wal.walSeedCond_true
+#print axioms Sealean.Sqlite.Wal.walSeedCond_false
+#print axioms Sealean.Sqlite.Wal.walSeedIndex0
+#print axioms Sealean.Sqlite.Wal.walSeedIndex1
+#print axioms Sealean.Sqlite.Wal.walSeedRunTrue
+#print axioms Sealean.Sqlite.Wal.walSeedRunFalse
+#print axioms Sealean.Sqlite.Wal.walSeedEnvNull_s1
+#print axioms Sealean.Sqlite.Wal.walSeedEnvNull_s2
+#print axioms Sealean.Sqlite.Wal.walSeedEnvNull_other
+#print axioms Sealean.Sqlite.Wal.walSeedEnvLive_s1
+#print axioms Sealean.Sqlite.Wal.walSeedEnvLive_s2
+#print axioms Sealean.Sqlite.Wal.walSeedEnvLive_other
+
 #print axioms Sealean.Sqlite.Wal.encodeInt_u32
 #print axioms Sealean.Sqlite.Wal.decodeBytes_byte4
 #print axioms Sealean.Sqlite.Wal.decodeBytes_encodeInt_u32
@@ -648,7 +685,6 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.walRetTailCompose
 #print axioms Sealean.Sqlite.Wal.walSRun_trans
 #print axioms Sealean.Sqlite.Wal.walBodyTail_eq
-#print axioms Sealean.Sqlite.Wal.walChecksumProgWithTail_eq
 #print axioms Sealean.Sqlite.Wal.walChecksum_correct_of_tail
 #print axioms Sealean.Sqlite.Wal.walChecksum_correct
 
