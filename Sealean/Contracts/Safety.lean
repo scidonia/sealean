@@ -462,6 +462,24 @@ theorem scanline_guarded_no_write_outside
     (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written,
     bytes⟩) (hexact m m' v hexec) h
 
+theorem scanline_pass_witness :
+    agreesOutside Mem.empty Mem.empty (Footprint.range 1 0 600) := by
+  refine scanline_guarded_no_write_outside
+    (xsize := 600) (bytes := 600)
+    (outputWidth := Sealean.Pillow.Jpeg.passOutputWidth) (components := 1)
+    (block := 1) (off := 0)
+    (exec := fun m => .ok (m, .undef))
+    (m := Mem.empty) (m' := Mem.empty) (v := .undef)
+    (by decide) Sealean.Pillow.Jpeg.pass_guard_passes ?_ ?_
+  · intro m₀ m₁ v₁ hexec
+    cases hexec
+    intro b o _
+    rfl
+  · rw [guardedWrite_admits (w := ⟨1, 0,
+      (Sealean.Pillow.Jpeg.ScanlineRead.success Sealean.Pillow.Jpeg.passOutputWidth.toNat 1).written,
+      600⟩) (by decide : (Sealean.Pillow.Jpeg.ScanlineRead.success
+        Sealean.Pillow.Jpeg.passOutputWidth.toNat 1).written ≤ 600)]
+
 theorem sof3_scanline_rejected :
     writeAdmitted
       (Sealean.Pillow.Jpeg.ScanlineRead.success Sealean.Pillow.Jpeg.sof3OutputWidth.toNat

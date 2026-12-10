@@ -236,8 +236,8 @@ A successful `copyBytes m src dst n` therefore writes only inside the
 destination range: `Contracts.copyBytes_frame` states that a run reaching
 `.ok m'` changes no byte outside `Footprint.range dst.1 dst.2 n`, and
 `Contracts.copyBytes_within_capacity` widens that to any capacity with
-`n ≤ capacity`; `Contracts.writes_within_capacity` is the generic write-sequence
-induction those facts rest on.
+`n ≤ capacity`; `Contracts.writes_within_capacity` states the same
+prefix-induction shape over a generic list of write extents.
 
 `memcpy`'s destination range must be in bounds and writable and its source
 range initialized; the destination need not be disjoint from the source, and
@@ -724,9 +724,11 @@ composes two framed predicates over a common region `r` contained in both
 footprints, never over their union; `framed_and_witness` is the concrete
 instance. `frame_cells_preserved` is the disjoint-frame guarantee: a write
 confined to `fq` cannot change a cell of a disjoint `fp`. The agreement
-relation itself is reflexive and transitive where needed
-(`agreesOutside_same`, `agreesOutside_trans`, `agreesOutside_union`,
-`agreesOutside_mono`).
+relation itself is transported and composed: `agreesOutside_same` transports
+the statement across equal footprints, `agreesOutside_trans` composes two
+steps transitively, `agreesOutside_union` joins two steps over the union of
+their footprints, and `agreesOutside_mono` weakens the statement under
+footprint inclusion.
 
 The length arithmetic is overflow-checked. `byteLength_le_iff` is the
 `ceil(bits * width / 8) ≤ capacity` guard in `Nat` arithmetic,

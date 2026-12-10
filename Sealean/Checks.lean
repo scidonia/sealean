@@ -903,6 +903,7 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Contracts.stage1Compose_safety
 #print axioms Contracts.scanline_guard_admits
 #print axioms Contracts.scanline_guarded_no_write_outside
+#print axioms Contracts.scanline_pass_witness
 #print axioms Contracts.sof3_scanline_rejected
 #print axioms Contracts.externExec_memcpy_frame
 #print axioms Contracts.memcpy_within_capacity
