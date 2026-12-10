@@ -2874,7 +2874,7 @@ theorem walEvalArgs_cksum2 {P : WalDecoderPointers} {order : ByteOrder}
   cases order <;>
     simp [Sealean.C.Source.evalArgs, Sealean.C.Source.evalExpr, hnative, hpWal,
       haData, haCksum, he, hcast, walCastPtrPtr, castVal_int_zero, castVal_int_one,
-      SExpr.ty, walSzPage, STy.target, Chunk.ofTy?]
+      SExpr.ty, walSzPage, STy.target, Chunk.ofTy?, hload]
 
 /-- The degenerate frame: the heap is unchanged and the checksum did not run. -/
 theorem WalDecoderFrame.refl (P : WalDecoderPointers) (m : Mem) :
