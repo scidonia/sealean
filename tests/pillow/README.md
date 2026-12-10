@@ -188,7 +188,9 @@ run exits 1. A usage or setup problem (a missing flag, a missing tool, a
 
 The tool needs `bash`, `cmake`, a C compiler, GNU make, `pkg-config`, and a
 Python whose headers, `setuptools` and `pybind11` are importable. A missing
-item is exit 2 with the item named.
+compiler, cmake, Python, `setuptools`/`pybind11`, Python headers or sanitizer
+runtime is exit 2 before any build; a missing GNU make or `pkg-config` is not
+preflighted and surfaces later as a `FAIL build ...` line with exit 1.
 
 Steps 1-2 of `docs/planning/pillow-source-pin.md` fetch the three tag
 tarballs, verify their digests and extract them; the block below uses the
