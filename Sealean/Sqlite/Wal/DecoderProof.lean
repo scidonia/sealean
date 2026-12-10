@@ -822,32 +822,6 @@ theorem sStep_call_retNone
   obtain ⟨n', hn'⟩ := htail
   exact ⟨_, SRunN.step (SStep.call hfn hargs) (sRunN_append hbody hn')⟩
 
-/-- A void call site whose body run ends at a value return: the frame without a
-destination ignores the value. -/
-theorem sStep_call_retSome
-    {p : Program} {fname : String} {f : SFunc} {argsText : List SExpr}
-    {env : Env} {m : Mem} {retTy : STy} {rest : SStmt} {k : SCont}
-    {vs : List Val} {n : Nat} {env' : Env} {kw : SCont} {m' : Mem}
-    {e : SExpr} {v vRet : Val}
-    (hfn : p.lookup fname = some f)
-    (hargs : Sealean.C.Source.evalArgs env m argsText (f.params.map (·.2)) = .ok vs)
-    (hbody : SRunN ⟨Sealean.C.Source.bindParams f.params vs, m, p, f.ret, f.body,
-        .frame env none retTy (.seq rest k)⟩ n
-      (.step ⟨env', m', p, f.ret, .ret (some e), kw⟩))
-    (he : Sealean.C.Source.evalExpr env' m' e = .ok v)
-    (hc : Sealean.C.Source.castVal e.ty f.ret v = .ok vRet)
-    (hpass : RetPass kw (.frame env none retTy (.seq rest k))) :
-    ∃ n' : Nat,
-      SRunN ⟨env, m, p, retTy, .call fname argsText none, .seq rest k⟩ n'
-        (.step ⟨env, m', p, retTy, rest, k⟩) := by
-  have htail : ∃ n', SRunN ⟨env', m', p, f.ret, .ret (some e), kw⟩ n'
-      (.step ⟨env, m', p, retTy, rest, k⟩) :=
-    ⟨_, SRunN.step
-      (SStep.retSome he hc (hpass (SResumeRet.frameNone SResume.seq)))
-      (SRunN.zero _)⟩
-  obtain ⟨n', hn'⟩ := htail
-  exact ⟨_, SRunN.step (SStep.call hfn hargs) (sRunN_append hbody hn')⟩
-
 /-- A halting run is a maximal-run result. -/
 theorem walAllMaximal_of_halts {p : Program} {entry : String} {f : SFunc}
     {args : List Val} {m : Mem} {v : Val} {m' : Mem}
@@ -1814,14 +1788,6 @@ theorem sResumeRetFun_oldMeta (env : Env) (m : Mem) (p : Program) (rt : STy)
           split
           · exact sResumeFun_oldMeta (Env.update env' x _) m p rt' hm k
           · trivial
-
-/-- A resumption's continuing outcome keeps the heap it started from. -/
-theorem SResume_mem_step {env : Env} {m : Mem} {p : Program} {rt : STy}
-    {k : SCont} {o : SOutcome} (h : SResume env m p rt k o) {s' : SState}
-    (he : o = .step s') : s'.mem = m := by
-  rw [SResume_iff_sResumeFun] at h
-  rw [he] at h
-  exact sResumeFun_mem env m p rt k h
 
 /-- A resumption never returns. -/
 theorem SResume_not_ret {env : Env} {m : Mem} {p : Program} {rt : STy} {k : SCont} :
@@ -2793,29 +2759,9 @@ def walDecEnv (env : Env) (P : WalDecoderPointers) : Env :=
         "aCksum" (.ptr P.walBlock (P.walOff + 96)))
       "pgno" .undef
 
-theorem walDecEnv_tmp (env : Env) (P : WalDecoderPointers) :
-    (walDecEnv env P) "tmp" = some .undef := by
-  simp [walDecEnv, Env.update]
-
-theorem walDecEnv_tmp2 (env : Env) (P : WalDecoderPointers) :
-    (walDecEnv env P) "tmp2" = some .undef := by
-  simp [walDecEnv, Env.update]
-
-theorem walDecEnv_tmp3 (env : Env) (P : WalDecoderPointers) :
-    (walDecEnv env P) "tmp3" = some .undef := by
-  simp [walDecEnv, Env.update]
-
-theorem walDecEnv_native (env : Env) (P : WalDecoderPointers) :
-    (walDecEnv env P) "nativeCksum" = some .undef := by
-  simp [walDecEnv, Env.update]
-
 /-- The `aCksum` local is the address of the rolling pair. -/
 theorem walDecEnv_aCksum (env : Env) (P : WalDecoderPointers) :
     (walDecEnv env P) "aCksum" = some (.ptr P.walBlock (P.walOff + 96)) := by
-  simp [walDecEnv, Env.update]
-
-theorem walDecEnv_pgno (env : Env) (P : WalDecoderPointers) :
-    (walDecEnv env P) "pgno" = some .undef := by
   simp [walDecEnv, Env.update]
 
 /-- The declarations leave a parameter binding unchanged. -/
@@ -3910,22 +3856,6 @@ theorem castVal_u8_int_self {a : Int} (h0 : 0 ≤ a) (h1 : a < 256) :
   show Except.ok (Val.int (Val.normalize 32 (Val.normalize 8 a))) = Except.ok (Val.int a)
   rw [h]
 
-/-- `pWal->hdr.bigEndCksum` loads the selector byte at `walOff + 85`. -/
-theorem walEval_bigEnd {P : WalDecoderPointers} {order : ByteOrder}
-    {previous : Checksum} {f : Frame} {m : Mem} {env : Env}
-    (h : WalDecoderAdmitted P order previous f m)
-    (hpWal : env "pWal" = some (.ptr P.walBlock P.walOff)) :
-    Sealean.C.Source.evalExpr env m walBigEnd =
-      .ok (.int (if order = .little then 0 else 1)) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbigEnd, _, _, _, _, _,
-    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := h
-  have h1 : Sealean.C.Source.evalExpr env m walHdrPtr =
-      .ok (.ptr P.walBlock (P.walOff + 72)) := walEval_hdrPtr hpWal
-  unfold walBigEnd
-  refine evalExpr_fieldLoad_of (b := P.walBlock) (o := P.walOff + 72)
-    (off := 13) (c := .u8) h1 (by decide) ?_
-  simpa [Nat.add_assoc] using hbigEnd
-
 /-- The selector assignment's condition value. -/
 theorem walEval_nativeCond {P : WalDecoderPointers} {order : ByteOrder}
     {previous : Checksum} {f : Frame} {m : Mem} {env : Env}
@@ -4120,17 +4050,6 @@ theorem DisjointRanges.not_mem_right {b o n b' o' n' : Nat}
     · exact Or.inr (Or.inr (Nat.le_trans h0 hj.1))
     · exact Or.inr (Or.inl (Nat.lt_of_lt_of_le hj.2 h0))
   · exact Or.inl hbb
-
-/-- A store preserves the live-block set. -/
-theorem store_blocks_live {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
-    {v : Val} (h : m.store c b o v = .ok m') :
-    ∀ b' : Block, m'.blocks b' = none ↔ m.blocks b' = none := by
-  obtain ⟨blk, hblk, hnext, hblocks⟩ := store_ok_shape h
-  intro b'
-  rw [hblocks]
-  by_cases hbb : b' = b
-  · subst hbb; simp [hblk]
-  · simp [hbb]
 
 /-- Every block live in `m` but not in `m0` is a four-byte cell. -/
 def Fresh4 (m0 m : Mem) : Prop :=
