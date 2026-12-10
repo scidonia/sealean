@@ -24,7 +24,11 @@ that the projected record path calls, `sqlite3VdbeSerialGet` and
 `sqlite3VdbeMemSetNull`, are declared rather than projected, so the byte
 reads inside them are outside this statement. The checked configuration is
 the one with `SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the unchecked configuration
-where `btreeCellSizeCheck` never runs is outside the claim. The cell-size
+where `btreeCellSizeCheck` never runs is outside the claim.
+`Decoded.reads` records the two page-header extents and every admitted cell's
+extent; `getVarint`'s eager nine-byte lookahead and the pointer-array reads are
+not logged, so `DecodeReadSafe` is an admitted-extent invariant and the
+access-level over-read is the successor's native-check target. The cell-size
 arithmetic omits the pinned parse functions' four-byte clamp
 (`if( pInfo->nSize<4 ) pInfo->nSize = 4;`, `src/btree.c:1368,1407`), so an
 admitted model size below four is not a C cell extent.
@@ -174,8 +178,9 @@ structure PageState where
   cells : List CellExtent
   deriving DecidableEq, Repr
 
-/-- A successful decode: the page state and the extent of every read the
-decode performed. -/
+/-- A successful decode: the page state and the recorded extents — the two
+page-header reads and every admitted cell. The checked primitives' internal
+varint lookahead and pointer-array reads are not part of this log. -/
 structure Decoded where
   state : PageState
   reads : List (Nat × Nat)
@@ -361,7 +366,9 @@ def checkCells (p : Page) (kind : PageKind) (cellOffset nCell : Nat) :
 /-! ## The decode pipeline -/
 
 /-- Decode a page: flags, cell count, the pointer-array end, then the cell
-walk. Every `(offset, length)` read the admitted path performs is logged. -/
+walk. `reads` records the two page-header extents and every admitted cell's
+extent; the checked primitives' internal varint lookahead and pointer-array
+reads are not logged. -/
 def decode (p : Page) : Except Corrupt Decoded :=
   match readByte p 0 with
   | none => .error .shortRead
@@ -389,7 +396,10 @@ def decode (p : Page) : Except Corrupt Decoded :=
 
 /-! ## The safety property -/
 
-/-- Every read the admitted decode logged lies inside the usable area. -/
+/-- Every extent the admitted decode records — the two page-header reads and
+each admitted cell — lies inside the usable area. This is an admitted-extent
+invariant, not an access log: the checked primitives' varint lookahead is not
+recorded, so it follows from `AdmissionSafe` and `Page.hminUse`. -/
 def DecodeReadSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d → ∀ r ∈ d.reads, ReadFits r.1 r.2 p.usable
 
@@ -403,9 +413,10 @@ def AdmissionSafe (p : Page) : Prop :=
     d.state.nCell ≤ mxCell p.pageSize
 
 /-- The universal claim, stated rather than proved: every admitted page is
-read-safe and admission-safe. The read-safety half is the successor item's
-refutation target, because a cell-size varint just below `usable` can look
-ahead past it. -/
+read-safe and admission-safe. The read half is an admitted-extent invariant and
+follows from the admission half and `Page.hminUse`; the access-level over-read
+— a cell-size varint just below `usable` reading past it, and any read on a
+page the check rejects — is the successor item's native-check target. -/
 def DecodeSafetyClaim : Prop := ∀ p : Page, DecodeReadSafe p ∧ AdmissionSafe p
 
 /-! ## Guard and limit lemmas -/

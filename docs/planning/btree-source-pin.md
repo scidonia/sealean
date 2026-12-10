@@ -378,10 +378,13 @@ adversarial input domain and the decode-safety property. Its boundary:
 - The checked configuration is the one that sets `SQLITE_CellSizeCk`
   (`SQLITE_ENABLE_OVERSIZE_CELL_CHECK`). The unchecked configuration, where
   `btreeCellSizeCheck` never runs, is outside the claim.
-- The read-safety half of the universal property is stated, not proved. A
-  cell-size varint at a pointer up to `usable - 4` can look ahead past
-  `usable`; whether that is an over-read is the successor item's native check,
-  not an assumption made here.
+- The read-safety half of the universal property is stated, not proved. Its
+  `reads` log is the two page-header extents and each admitted cell's extent;
+  `getVarint`'s nine-byte lookahead and the pointer-array reads are not logged,
+  so the half is an admitted-extent invariant and follows from the admission
+  half. The access-level question — a cell-size varint at a pointer up to
+  `usable - 4` reading past `usable`, and any read on a page the check rejects
+  — is the successor item's native check, not an assumption made here.
 - `get2byteAligned`'s selected branch loads a `u16` through a cast at a
   possibly unaligned address. The model reads two bytes and does not
   reproduce that alignment-dependent form.
