@@ -7060,4 +7060,253 @@ theorem walDecodeFrame_witness_mismatchB :
   · simpa [walWitnessPointers, witnessBadB_candidate] using hloadB
   · rw [hnext]; decide
 
+/-! ## Acceptance algebra for the main theorem -/
+
+/-- Equality of a checksum pair implies its boolean equality. -/
+theorem checksum_beq_eq_true {x y : Checksum} (h : x = y) : (x == y) = true := by
+  cases h
+  cases x with
+  | mk a b =>
+      show (Checksum.mk a b == Checksum.mk a b) = true
+      rw [show (Checksum.mk a b == Checksum.mk a b) =
+          ((a == a) && (b == b)) from rfl]
+      simp
+
+/-- Boolean equality of a checksum pair implies equality. -/
+theorem checksum_eq_of_beq {x y : Checksum} (h : (x == y) = true) : x = y := by
+  cases x with
+  | mk a b =>
+      cases y with
+      | mk a' b' =>
+          have hred : (Checksum.mk a b == Checksum.mk a' b') =
+              ((a == a') && (b == b')) := rfl
+          rw [hred, Bool.and_eq_true] at h
+          rw [beq_iff_eq.mp h.1, beq_iff_eq.mp h.2]
+
+/-- Acceptance is the selected order's predicate. -/
+theorem accepts_eq_acceptedBy_of_magic {previous : Checksum} {f : Frame}
+    {order : ByteOrder}
+    (hmagic : orderOfMagic (decodeWalHeader f.wal).magic = some order) :
+    accepts previous f = acceptedBy order previous f := by
+  unfold accepts
+  rw [hmagic]
+
+/-- A salt disagreement rejects. -/
+theorem guardsHold_eq_false_of_salt {f : Frame}
+    (h : walSaltBytes f ≠ frameSaltBytes f) : guardsHold f = false := by
+  unfold guardsHold formatGuards
+  have h1 : (walSaltBytes f == frameSaltBytes f) = false := beq_eq_false_iff_ne.mpr h
+  rw [h1]
+  rfl
+
+/-- A zero page number rejects. -/
+theorem guardsHold_eq_false_of_pageNo {f : Frame}
+    (h : (decodeFrameHeader f.hdr).pageNo = 0) : guardsHold f = false := by
+  unfold guardsHold formatGuards
+  have h1 : ((decodeFrameHeader f.hdr).pageNo != 0) = false := by
+    rw [h]
+    rfl
+  rw [h1]
+  rfl
+
+/-- A zero page size rejects. -/
+theorem guardsHold_eq_false_of_pageSize {f : Frame}
+    (h : (decodeWalHeader f.wal).pageSize = 0) : guardsHold f = false := by
+  unfold guardsHold contextPageSizeGuard
+  rw [h]
+  rfl
+
+/-- The three passing guards accept. -/
+theorem guardsHold_eq_true_of_parts {f : Frame}
+    (hsalt : walSaltBytes f = frameSaltBytes f)
+    (hpg : (decodeFrameHeader f.hdr).pageNo ≠ 0)
+    (hsz : (decodeWalHeader f.wal).pageSize ≠ 0) : guardsHold f = true := by
+  unfold guardsHold formatGuards contextPageSizeGuard
+  rw [beq_iff_eq.mpr hsalt, bne_iff_ne.mpr hpg, bne_iff_ne.mpr hsz]
+  rfl
+
+/-- The guards and a matching candidate accept. -/
+theorem acceptedBy_eq_true {order : ByteOrder} {previous : Checksum} {f : Frame}
+    (hguard : guardsHold f = true)
+    (heq : candidate order previous f = (decodeFrameHeader f.hdr).checksum) :
+    acceptedBy order previous f = true := by
+  unfold acceptedBy
+  rw [hguard, checksum_beq_eq_true heq]
+  rfl
+
+/-- A failing guard rejects. -/
+theorem acceptedBy_eq_false_of_guard {order : ByteOrder} {previous : Checksum}
+    {f : Frame} (hguard : guardsHold f = false) :
+    acceptedBy order previous f = false := by
+  unfold acceptedBy
+  rw [hguard]
+  rfl
+
+/-- A candidate mismatch rejects. -/
+theorem acceptedBy_eq_false_of_ne {order : ByteOrder} {previous : Checksum}
+    {f : Frame} (hguard : guardsHold f = true)
+    (hne : candidate order previous f ≠ (decodeFrameHeader f.hdr).checksum) :
+    acceptedBy order previous f = false := by
+  unfold acceptedBy
+  rw [hguard]
+  cases hb : (candidate order previous f == (decodeFrameHeader f.hdr).checksum) with
+  | false => rfl
+  | true => exact (absurd (checksum_eq_of_beq hb) hne).elim
+
+/-! ## The decoder source theorem -/
+
+/-- **P2.** Every admitted decoder call has one final heap reached by every
+maximal run without fault or divergence; the exit table, the rolling pair, the
+two scalar outputs and the caller frame are exactly the handoff's. -/
+theorem walDecodeFrame_correct
+    (P : WalDecoderPointers) (order : ByteOrder) (previous : Checksum)
+    (f : Frame) (m : Mem)
+    (h : WalDecoderAdmitted P order previous f m) :
+    \u2203 (m' : Mem) (r : Int),
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs P) m \u27e8.int r, m'\u27e9 \u2227
+      r = (if accepts previous f then (1 : Int) else 0) \u2227
+      (r = 1 \u2194 accepts previous f = true) \u2227
+      (r = 0 \u2194 accepts previous f = false) \u2227
+      (accepts previous f = true \u2192
+        m'.load .u32 P.piPageBlock P.piPageOff =
+          .ok (.int ((decodeFrameHeader f.hdr).pageNo : Int)) \u2227
+        m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+          .ok (.int ((decodeFrameHeader f.hdr).dbSize : Int))) \u2227
+      (accepts previous f = false \u2192
+        m'.load .u32 P.piPageBlock P.piPageOff =
+          m.load .u32 P.piPageBlock P.piPageOff \u2227
+        m'.load .u32 P.pnTruncBlock P.pnTruncOff =
+          m.load .u32 P.pnTruncBlock P.pnTruncOff) \u2227
+      (guardsHold f = true \u2192
+        m'.load .u32 P.walBlock (P.walOff + 96) =
+          .ok (.int ((candidate order previous f).a : Int)) \u2227
+        m'.load .u32 P.walBlock (P.walOff + 100) =
+          .ok (.int ((candidate order previous f).b : Int))) \u2227
+      (guardsHold f = false \u2192
+        m'.load .u32 P.walBlock (P.walOff + 96) =
+          .ok (.int (previous.a : Int)) \u2227
+        m'.load .u32 P.walBlock (P.walOff + 100) =
+          .ok (.int (previous.b : Int))) \u2227
+      WalDecoderFrame P m m' (guardsHold f) \u2227
+      (\u2200 j, j < 24 \u2192 m'.cell? P.frameBlock (P.frameOff + j) =
+        m.cell? P.frameBlock (P.frameOff + j)) \u2227
+      (\u2200 j, j < f.page.length \u2192 m'.cell? P.dataBlock (P.dataOff + j) =
+        m.cell? P.dataBlock (P.dataOff + j)) := by
+  have hmagic : orderOfMagic (decodeWalHeader f.wal).magic = some order := h.2.1
+  have hacc : accepts previous f = acceptedBy order previous f :=
+    accepts_eq_acceptedBy_of_magic hmagic
+  by_cases hsalt : walSaltBytes f = frameSaltBytes f
+  \u00b7 by_cases hpg : (decodeFrameHeader f.hdr).pageNo = 0
+    \u00b7 obtain \u27e8m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat\u27e9 :=
+        walDecodeFrame_early_pageZero P order previous f m h hsalt hpg
+      have hg : guardsHold f = false := guardsHold_eq_false_of_pageNo hpg
+      have ha : accepts previous f = false := by
+        rw [hacc]
+        exact acceptedBy_eq_false_of_guard hg
+      refine \u27e8m', 0, walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+        ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfr, hdat\u27e9
+      \u00b7 rw [ha]; rfl
+      \u00b7 rw [ha]; simp
+      \u00b7 rw [ha]; simp
+      \u00b7 rw [ha]; simp
+      \u00b7 rw [ha]; intro _; exact \u27e8houtPi, houtPn\u27e9
+      \u00b7 rw [hg]; simp
+      \u00b7 rw [hg]; intro _; exact \u27e8hw96, hw100\u27e9
+      \u00b7 rw [hg]; exact hframe
+    \u00b7 by_cases hsz : (decodeWalHeader f.wal).pageSize = 0
+      \u00b7 obtain \u27e8m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat\u27e9 :=
+          walDecodeFrame_early_pageSizeZero P order previous f m h hsalt hpg hsz
+        have hg : guardsHold f = false := guardsHold_eq_false_of_pageSize hsz
+        have ha : accepts previous f = false := by
+          rw [hacc]
+          exact acceptedBy_eq_false_of_guard hg
+        refine \u27e8m', 0, walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+          ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfr, hdat\u27e9
+        \u00b7 rw [ha]; rfl
+        \u00b7 rw [ha]; simp
+        \u00b7 rw [ha]; simp
+        \u00b7 rw [ha]; simp
+        \u00b7 rw [ha]; intro _; exact \u27e8houtPi, houtPn\u27e9
+        \u00b7 rw [hg]; simp
+        \u00b7 rw [hg]; intro _; exact \u27e8hw96, hw100\u27e9
+        \u00b7 rw [hg]; exact hframe
+      \u00b7 have hguard : guardsHold f = true :=
+          guardsHold_eq_true_of_parts hsalt hpg hsz
+        by_cases hca : (candidate order previous f).a =
+            (decodeFrameHeader f.hdr).checksum.a
+        \u00b7 by_cases hcb : (candidate order previous f).b =
+              (decodeFrameHeader f.hdr).checksum.b
+          \u00b7 have heq : candidate order previous f =
+                (decodeFrameHeader f.hdr).checksum := Checksum.ext hca hcb
+            obtain \u27e8m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat\u27e9 :=
+              walDecodeFrame_accept P order previous f m h hguard heq
+            have ha : accepts previous f = true := by
+              rw [hacc]
+              exact acceptedBy_eq_true hguard heq
+            refine \u27e8m', 1, walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+              ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfr, hdat\u27e9
+            \u00b7 rw [ha]; rfl
+            \u00b7 rw [ha]; simp
+            \u00b7 rw [ha]; simp
+            \u00b7 rw [ha]; intro _; exact \u27e8houtPi, houtPn\u27e9
+            \u00b7 rw [ha]; simp
+            \u00b7 rw [hguard]; intro _; exact \u27e8hw96, hw100\u27e9
+            \u00b7 rw [hguard]; simp
+            \u00b7 rw [hguard]; exact hframe
+          \u00b7 obtain \u27e8m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat\u27e9 :=
+              walDecodeFrame_mismatchB P order previous f m h hguard hca hcb
+            have hne : candidate order previous f \u2260
+                (decodeFrameHeader f.hdr).checksum := by
+              intro heq
+              exact hcb (congrArg Checksum.b heq)
+            have ha : accepts previous f = false := by
+              rw [hacc]
+              exact acceptedBy_eq_false_of_ne hguard hne
+            refine \u27e8m', 0, walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+              ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfr, hdat\u27e9
+            \u00b7 rw [ha]; rfl
+            \u00b7 rw [ha]; simp
+            \u00b7 rw [ha]; simp
+            \u00b7 rw [ha]; simp
+            \u00b7 rw [ha]; intro _; exact \u27e8houtPi, houtPn\u27e9
+            \u00b7 rw [hguard]; intro _; exact \u27e8hw96, hw100\u27e9
+            \u00b7 rw [hguard]; simp
+            \u00b7 rw [hguard]; exact hframe
+        \u00b7 obtain \u27e8m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat\u27e9 :=
+            walDecodeFrame_mismatchA P order previous f m h hguard hca
+          have hne : candidate order previous f \u2260
+              (decodeFrameHeader f.hdr).checksum := by
+            intro heq
+            exact hca (congrArg Checksum.a heq)
+          have ha : accepts previous f = false := by
+            rw [hacc]
+            exact acceptedBy_eq_false_of_ne hguard hne
+          refine \u27e8m', 0, walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+            ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfr, hdat\u27e9
+          \u00b7 rw [ha]; rfl
+          \u00b7 rw [ha]; simp
+          \u00b7 rw [ha]; simp
+          \u00b7 rw [ha]; simp
+          \u00b7 rw [ha]; intro _; exact \u27e8houtPi, houtPn\u27e9
+          \u00b7 rw [hguard]; intro _; exact \u27e8hw96, hw100\u27e9
+          \u00b7 rw [hguard]; simp
+          \u00b7 rw [hguard]; exact hframe
+  \u00b7 obtain \u27e8m', hhalts, houtPi, houtPn, hw96, hw100, hnext, hframe, hfr, hdat\u27e9 :=
+      walDecodeFrame_early_salt P order previous f m h hsalt
+    have hg : guardsHold f = false := guardsHold_eq_false_of_salt hsalt
+    have ha : accepts previous f = false := by
+      rw [hacc]
+      exact acceptedBy_eq_false_of_guard hg
+    refine \u27e8m', 0, walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfr, hdat\u27e9
+    \u00b7 rw [ha]; rfl
+    \u00b7 rw [ha]; simp
+    \u00b7 rw [ha]; simp
+    \u00b7 rw [ha]; simp
+    \u00b7 rw [ha]; intro _; exact \u27e8houtPi, houtPn\u27e9
+    \u00b7 rw [hg]; simp
+    \u00b7 rw [hg]; intro _; exact \u27e8hw96, hw100\u27e9
+    \u00b7 rw [hg]; exact hframe
+
 end Sealean.Sqlite.Wal
