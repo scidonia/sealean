@@ -115,6 +115,39 @@ trust ledger.
           "basis": "boundary"
         }
       ]
+    },
+    {
+      "revision": 5,
+      "source": "#proposal",
+      "reason": "The decoder's sqlite3Get4byte branch needs a real addressable local and memcpy; the handoff requires modelling it, so E owns the computable step function and its equivalence proof in Compose.lean",
+      "changes": [
+        {
+          "item": "E",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "Sealean/C/Source/Compose.lean"
+          ]
+        }
+      ]
     }
   ],
   "collector": "dag/sqlite-wal",
@@ -168,7 +201,8 @@ trust ledger.
         "Sealean/Sqlite/Wal/Decoder.lean",
         "docs/c-semantics.md",
         "Sealean/C/Source/Fragment.lean",
-        "Sealean/Sqlite/Wal/Program.lean"
+        "Sealean/Sqlite/Wal/Program.lean",
+        "Sealean/C/Source/Compose.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
