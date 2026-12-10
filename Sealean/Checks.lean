@@ -887,7 +887,10 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Contracts.agreesOutside_union
 #print axioms Contracts.copyBytes_frame
 #print axioms Contracts.copyBytes_within_capacity
-#print axioms Contracts.framed_union
+#print axioms Contracts.Framed.preserved
+#print axioms Contracts.Framed.mono
+#print axioms Contracts.framed_and
+#print axioms Contracts.framed_and_witness
 #print axioms Contracts.frame_cells_preserved
 #print axioms Contracts.byteLength_le_iff
 #print axioms Contracts.mul_le_of_le_div

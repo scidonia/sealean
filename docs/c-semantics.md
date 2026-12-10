@@ -716,11 +716,15 @@ first byte and `agreesOutside_union` joining the frame; `copyBytes_within_capaci
 widens the extent to any capacity `n ≤ capacity`.
 
 Disjoint-frame composition is stated over heap predicates: `Framed P fp` says
-two heaps that agree outside `fp` cannot disagree on `P`, `Framed.preserved`
-moves a framed predicate across the agreement, `framed_union` composes two
-framed predicates over the union footprint, and `frame_cells_preserved` reads a
-cell of one footprint as unchanged when the write is confined to a disjoint
-one. The agreement relation itself is reflexive and transitive where needed
+two heaps that agree outside `fp` cannot disagree on `P`, so `P` is invariant
+under changes confined to `fp`; `Framed.preserved` moves a framed predicate
+across such an agreement. `Framed.mono` is the antitone reading — a predicate
+framed by `fp` is framed by every `r` contained in `fp` — and `framed_and`
+composes two framed predicates over a common region `r` contained in both
+footprints, never over their union; `framed_and_witness` is the concrete
+instance. `frame_cells_preserved` is the disjoint-frame guarantee: a write
+confined to `fq` cannot change a cell of a disjoint `fp`. The agreement
+relation itself is reflexive and transitive where needed
 (`agreesOutside_same`, `agreesOutside_trans`, `agreesOutside_union`,
 `agreesOutside_mono`).
 

@@ -83,7 +83,7 @@ def sizeTMulChecked (a b : Nat) : Option Nat :=
 /-- A one-byte store of `42` in the `Except` form of the guard: a store fault is
 returned as the fault, a success as the new heap and `undef`. -/
 def safetyStoreExec (m : Mem) : Except Fault (Mem × Val) :=
-  match m.store .u8 1 4 (.int 42) with
+  match m.store (Chunk.u8) 1 4 (.int 42) with
   | .ok m' => .ok (m', .undef)
   | .error f => .error f
 
@@ -272,16 +272,63 @@ theorem Framed.preserved {P : Mem → Prop} {fp : Footprint} {m m' : Mem}
     (hP : Framed P fp) (h : agreesOutside m m' fp) (hm : P m) : P m' :=
   (hP m m' h).mp hm
 
-theorem framed_union {P Q : Mem → Prop} {fp fq : Footprint}
+theorem Framed.mono {P : Mem → Prop} {fp r : Footprint}
+    (hP : Framed P fp) (hsub : ∀ l : Loc, l ∈ r → l ∈ fp) :
+    Framed P r := by
+  intro m m' h
+  apply hP m m'
+  intro b o ho
+  apply h b o
+  intro hm
+  exact ho (hsub ⟨b, o⟩ hm)
+
+theorem framed_and {P Q : Mem → Prop} {fp fq r : Footprint}
+    (hsubp : ∀ l : Loc, l ∈ r → l ∈ fp)
+    (hsubq : ∀ l : Loc, l ∈ r → l ∈ fq)
     (hP : Framed P fp) (hQ : Framed Q fq) :
-    Framed (fun m => P m ∧ Q m) (Footprint.union fp fq) := by
-  sorry
+    Framed (fun m => P m ∧ Q m) r := by
+  intro m m' h
+  have hp := Framed.mono hP hsubp m m' h
+  have hq := Framed.mono hQ hsubq m m' h
+  constructor
+  · rintro ⟨hpm, hqm⟩
+    exact ⟨hp.mp hpm, hq.mp hqm⟩
+  · rintro ⟨hpm, hqm⟩
+    exact ⟨hp.mpr hpm, hq.mpr hqm⟩
 
 theorem frame_cells_preserved {m m' : Mem} {fp fq : Footprint}
     (hd : fp.Disjoint fq) (h : agreesOutside m m' fq)
     (b : Block) (o : Offset) (hmem : (⟨b, o⟩ : Loc) ∈ fp) :
     m'.cell? b o = m.cell? b o :=
   (h b o (hd ⟨b, o⟩ hmem)).symm
+
+theorem framed_and_witness :
+    Framed (fun m => m.cell? 2 0 = some (MemVal.byte 42)) (Footprint.range 1 0 2) ∧
+      Framed (fun m => m.cell? 3 0 = some (MemVal.byte 42)) (Footprint.range 1 1 1) ∧
+      Framed (fun m => m.cell? 2 0 = some (MemVal.byte 42) ∧
+          m.cell? 3 0 = some (MemVal.byte 42)) (Footprint.range 1 1 1) := by
+  have hcell : ∀ (b : Block) (fp : Footprint), (⟨b, 0⟩ : Loc) ∉ fp →
+      Framed (fun m => m.cell? b 0 = some (MemVal.byte 42)) fp := by
+    intro b fp hmem m m' h
+    constructor
+    · intro hm
+      exact ((h b 0 hmem).symm).trans hm
+    · intro hm
+      exact (h b 0 hmem).trans hm
+  have h20 : (⟨2, 0⟩ : Loc) ∉ Footprint.range 1 0 2 := by
+    simp [Footprint.mem_range_iff]
+  have h30 : (⟨3, 0⟩ : Loc) ∉ Footprint.range 1 1 1 := by
+    simp [Footprint.mem_range_iff]
+  have hsubp : ∀ l : Loc, l ∈ Footprint.range 1 1 1 → l ∈ Footprint.range 1 0 2 := by
+    intro l hl
+    simp only [Footprint.mem_range_iff] at hl ⊢
+    exact ⟨hl.1, Nat.zero_le _, hl.2.2⟩
+  have hsubq : ∀ l : Loc, l ∈ Footprint.range 1 1 1 → l ∈ Footprint.range 1 1 1 :=
+    fun _ hl => hl
+  exact ⟨hcell 2 (Footprint.range 1 0 2) h20,
+    hcell 3 (Footprint.range 1 1 1) h30,
+    framed_and hsubp hsubq (hcell 2 (Footprint.range 1 0 2) h20)
+      (hcell 3 (Footprint.range 1 1 1) h30)⟩
 
 /-! ## Overflow-checked length arithmetic -/
 
@@ -470,23 +517,23 @@ theorem memcpy_guarded_no_write_outside {m m' : Mem} {v : Val}
       · cases hexec
       · rename_i m'' hcpy
         cases hexec
-        simpa [ExactExtent] using copyBytes_frame hcpy
+        have hnat : ((n.toNat : Int)).toNat = n.toNat := by simp
+        simpa [ExactExtent, hnat] using copyBytes_frame hcpy
   exact exactExtent_capacity hframe hcap
 
 /-! ## Concrete witnesses -/
 
 private theorem safety_store_eq :
-    safetyMem.store .u8 1 4 (.int 42) =
+    safetyMem.store (Chunk.u8) 1 4 (.int 42) =
       .ok (Mem.stored safetyMem (Alloc.fresh 8) 1 4) :=
   Mem.store_eq_stored (by simp [safetyMem]) (by decide) (by decide)
 
 private theorem safetyMem_source_load :
-    safetyMem.load .u8 2 0 = .ok (.int 42) := by
-  have hpos : 0 < (Chunk.encode .u8 (.int 42)).length := by
-    simp [Chunk.encode, Chunk.encodeInt]
+    safetyMem.load (Chunk.u8) 2 0 = .ok (.int 42) := by
   simp [safetyMem, Mem.load, Alloc.writeRange_size, Alloc.writeRange_zero,
-    hpos, Chunk.encode, Chunk.encodeInt, Chunk.decode, Chunk.decodeBytes,
+    Chunk.encode, Chunk.encodeInt, Chunk.decode, Chunk.decodeBytes,
     Chunk.interpret, Val.normalize, UInt8.toNat_ofNat, Nat.mod_eq_of_lt]
+  simp [Alloc.fresh]
 
 theorem safety_store_within :
     guardedWrite ⟨1, 4, 1, 4⟩ safetyStoreExec safetyMem =
