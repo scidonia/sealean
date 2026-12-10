@@ -1319,7 +1319,7 @@ theorem walEval_addrOfField (env : Env) (m : Mem) (b : Block) (o off : Nat)
     | Except.error f => Except.error f
     | Except.ok v => match v with
         | Val.ptr b' o' => Except.ok (Val.ptr b' (o' + off))
-        | _ => Except.error .undefinedValue) = .ok (.ptr b (o + off))
+        | _ => Except.error Fault.undefinedValue) = .ok (.ptr b (o + off))
   rw [walEvalVar h]
 
 /-- `x->f` used as an array decays to the field's address. -/
@@ -1332,7 +1332,7 @@ theorem walEval_decay (env : Env) (m : Mem) (b : Block) (o off : Nat)
     | Except.error f => Except.error f
     | Except.ok v => match v with
         | Val.ptr b' o' => Except.ok (Val.ptr b' (o' + off))
-        | _ => Except.error .undefinedValue) = .ok (.ptr b (o + off))
+        | _ => Except.error Fault.undefinedValue) = .ok (.ptr b (o + off))
   rw [walEvalVar h]
 
 /-- A field load reads the chunk at the field's offset. -/
@@ -1346,9 +1346,9 @@ theorem walEval_fieldLoad (env : Env) (m : Mem) (b : Block) (o off : Nat)
     | Except.error f => Except.error f
     | Except.ok val => match val with
         | Val.ptr b' o' => match Chunk.ofTy? t'.target with
-            | none => Except.error .badChunk
+            | none => Except.error Fault.badChunk
             | some c' => m.load c' b' (o' + off)
-        | _ => Except.error .undefinedValue) = .ok v
+        | _ => Except.error Fault.undefinedValue) = .ok v
   rw [walEvalVar h]
   dsimp only
   rw [hc]
@@ -1373,7 +1373,7 @@ theorem walEval_memcmp (env : Env) (m : Mem) (a b : SExpr) (n : Nat)
                 | Except.error f => Except.error f
                 | Except.ok true => Except.ok (Val.int 0)
                 | Except.ok false => Except.ok (Val.int 1)
-            | _, _ => Except.error .undefinedValue)
+            | _, _ => Except.error Fault.undefinedValue)
       = .ok (.int (if eq then 0 else 1))
   rw [ha]
   dsimp only
@@ -1547,7 +1547,7 @@ theorem walGet4byte_call
       | Except.error f => Except.error f
       | Except.ok v => match v with
           | Val.int xx => Except.ok (Val.int (bswap32Word xx))
-          | _ => Except.error .undefinedValue) = Except.ok (Val.int ((beWordAt f.hdr k : Nat) : Int))
+          | _ => Except.error Fault.undefinedValue) = Except.ok (Val.int ((beWordAt f.hdr k : Nat) : Int))
     rw [hidx]
     dsimp only
     rw [bswap32Word_leWord4]
@@ -2855,7 +2855,7 @@ theorem evalExpr_addrOfField_of {env : Env} {m : Mem} {base : SExpr}
     | Except.error f => Except.error f
     | Except.ok v => match v with
         | Val.ptr b' o' => Except.ok (Val.ptr b' (o' + off))
-        | _ => Except.error .undefinedValue) = .ok (.ptr b (o + off))
+        | _ => Except.error Fault.undefinedValue) = .ok (.ptr b (o + off))
   rw [h]
 
 /-- `base->f` used as an array decays to the field's address. -/
@@ -2868,7 +2868,7 @@ theorem evalExpr_decay_of {env : Env} {m : Mem} {base : SExpr}
     | Except.error f => Except.error f
     | Except.ok v => match v with
         | Val.ptr b' o' => Except.ok (Val.ptr b' (o' + off))
-        | _ => Except.error .undefinedValue) = .ok (.ptr b (o + off))
+        | _ => Except.error Fault.undefinedValue) = .ok (.ptr b (o + off))
   rw [h]
 
 /-- `&pWal->hdr` is `pWal + 72`. -/
@@ -3893,9 +3893,9 @@ theorem evalExpr_fieldLoad_of {env : Env} {m : Mem} {base : SExpr}
     | Except.error f => Except.error f
     | Except.ok v => match v with
         | Val.ptr b' o' => match Chunk.ofTy? t'.target with
-            | none => Except.error .badChunk
+            | none => Except.error Fault.badChunk
             | some c' => m.load c' b' (o' + off)
-        | _ => Except.error .undefinedValue) = .ok v
+        | _ => Except.error Fault.undefinedValue) = .ok v
   rw [h]
   dsimp only
   rw [hc]
@@ -4171,7 +4171,7 @@ theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
   obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists'.mp hne
   obtain ⟨blk'', hsome'', hsz''⟩ := hsize b blk' hsome'
   rw [hsome''] at hsome
-  have hblk : blk = blk'' := Option.some.inj hsome
+  have hblk : blk = blk'' := (Option.some.inj hsome).symm
   rw [hblk, hsz'']
   exact h b blk' hnone hsome'
 
@@ -4268,7 +4268,7 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
       .ok (.int (if decide ((candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int))
         then 1 else 0)) := by
     show (match STy.usualConversion (walAcksumWord 0).ty (SExpr.var "tmp2" STy.u32).ty with
-      | none => Except.error .undefinedValue
+      | none => Except.error Fault.undefinedValue
       | some tc =>
           match Sealean.C.Source.evalExpr env m (walAcksumWord 0) with
           | Except.error f => Except.error f
@@ -4280,7 +4280,7 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
                       castVal (SExpr.var "tmp2" STy.u32).ty tc vb with
                   | Except.ok va', Except.ok vb' => Val.compare tc.target (cmpOpToVal SCmpOp.ne) va' vb'
                   | Except.error f, _ => Except.error f
-                  | _, .error f => Except.error f) = _
+                  | _, Except.error f => Except.error f) = _
     rw [show (walAcksumWord 0).ty = .u32 from rfl,
         show (SExpr.var "tmp2" STy.u32).ty = .u32 from rfl,
         show STy.usualConversion .u32 .u32 = some .u32 from rfl,
@@ -4292,16 +4292,12 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
   rw [decide_eq_decide]
   by_cases hX : (candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int)
   · have hY : candA ≠ (decodeFrameHeader f.hdr).checksum.a := by
-      intro hc
-      apply hX
-      rw [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl] at hc
-      exact Int.ofNat_inj.mpr hc
+      simpa [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl,
+        Int.ofNat_inj] using hX
     simp [hX, hY]
   · have hY : ¬ (candA ≠ (decodeFrameHeader f.hdr).checksum.a) := by
-      intro hc
-      apply hX
-      rw [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl] at hc
-      exact Int.ofNat_inj.mpr hc
+      simpa [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl,
+        Int.ofNat_inj] using hX
     simp [hX, hY]
 
 /-- The stored pair's word-B condition. -/
@@ -4339,7 +4335,7 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
       .ok (.int (if decide ((candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int))
         then 1 else 0)) := by
     show (match STy.usualConversion (walAcksumWord 1).ty (SExpr.var "tmp" STy.u32).ty with
-      | none => Except.error .undefinedValue
+      | none => Except.error Fault.undefinedValue
       | some tc =>
           match Sealean.C.Source.evalExpr env m (walAcksumWord 1) with
           | Except.error f => Except.error f
@@ -4351,7 +4347,7 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
                       castVal (SExpr.var "tmp" STy.u32).ty tc vb with
                   | Except.ok va', Except.ok vb' => Val.compare tc.target (cmpOpToVal SCmpOp.ne) va' vb'
                   | Except.error f, _ => Except.error f
-                  | _, .error f => Except.error f) = _
+                  | _, Except.error f => Except.error f) = _
     rw [show (walAcksumWord 1).ty = .u32 from rfl,
         show (SExpr.var "tmp" STy.u32).ty = .u32 from rfl,
         show STy.usualConversion .u32 .u32 = some .u32 from rfl,
@@ -4363,16 +4359,12 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
   rw [decide_eq_decide]
   by_cases hX : (candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int)
   · have hY : candB ≠ (decodeFrameHeader f.hdr).checksum.b := by
-      intro hc
-      apply hX
-      rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl] at hc
-      exact Int.ofNat_inj.mpr hc
+      simpa [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl,
+        Int.ofNat_inj] using hX
     simp [hX, hY]
   · have hY : ¬ (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
-      intro hc
-      apply hX
-      rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl] at hc
-      exact Int.ofNat_inj.mpr hc
+      simpa [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl,
+        Int.ofNat_inj] using hX
     simp [hX, hY]
 
 /-- A `u32` load inside a block reads the same after a `u32` store at a
@@ -4477,7 +4469,7 @@ theorem walPage_cell_preserved {P : WalDecoderPointers} {f : Frame} {m m' : Mem}
       unfold DisjointRanges at hd
       rcases hd with h0 | h0 | h0 | h0 | h0
       · exact absurd h0 (by decide)
-      · exact absurd h0 (Nat.ne_of_gt hj)
+      · exact absurd h0 (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le j) hj))
       · exact absurd hbb.symm h0
       · have h1 : P.walOff + 104 ≤ P.dataOff :=
           Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0
@@ -4536,10 +4528,10 @@ theorem WalDecoderAdmitted.alloc {P : WalDecoderPointers} {order : ByteOrder}
     rw [hblocks b hbne]
   have hnextNone : m'.blocks m'.next = none := by
     rw [hnext]
-    rw [hblocks (m.next + 1) (by omega)]
+    rw [hblocks (m.next + 1) (Nat.succ_ne_self _)]
     cases hb : m.blocks (m.next + 1) with
     | none => rfl
-    | some b => exact absurd (hlive _ b hb) (by omega)
+    | some b => exact absurd (hlive _ b hb) (Nat.not_lt.mpr (Nat.le_succ _))
   refine ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hnextNone, ?_, hwalNe0,
     hpiNe0, hpnNe0, hdataNe0, hframeNe0, ?_, hwalAl, ?_, ?_, ?_, ?_, ?_, hprevAlt,
     hprevBlt, ?_, ?_, hframeAl, ?_, ?_, hdataAl, ?_, ?_, ?_, hpiAl, ?_, ?_, hpnAl,
@@ -4547,8 +4539,11 @@ theorem WalDecoderAdmitted.alloc {P : WalDecoderPointers} {order : ByteOrder}
     hdisjPnData, hdisjWalFrame, hdisjWalData⟩
   · intro b blk' hb'
     by_cases hb : b = m.next
-    · subst hb; omega
+    · subst hb
+      rw [hnext]
+      exact Nat.lt_succ_self _
     · rw [hblocks b hb] at hb'
+      rw [hnext]
       exact Nat.lt_of_lt_of_le (hlive b blk' hb') (Nat.le_succ _)
   · rw [hinbEq P.walBlock P.walOff 144 hwalBne]; exact hwalInb
   · rw [hloadEq P.walBlock .u32 (P.walOff + 56) hwalBne]; exact hszLoad
@@ -4704,7 +4699,7 @@ theorem walGet4byte_call_frame
       | Except.error f => Except.error f
       | Except.ok v => match v with
           | Val.int xx => Except.ok (Val.int (bswap32Word xx))
-          | _ => Except.error .undefinedValue) = Except.ok (Val.int ((beWordAt f.hdr k : Nat) : Int))
+          | _ => Except.error Fault.undefinedValue) = Except.ok (Val.int ((beWordAt f.hdr k : Nat) : Int))
     rw [hidx]
     dsimp only
     rw [bswap32Word_leWord4]
