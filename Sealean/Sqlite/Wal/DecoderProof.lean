@@ -5044,8 +5044,7 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
     obtain ⟨blk1, hb1'⟩ := hpres1 b blk hb
     have hbne20 : b ≠ m₁.next := by
       rw [hnext16]
-      have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb)
-      exact fun hh => hbne (by omega)
+      exact Nat.ne_of_lt (Nat.lt_trans (hlive b blk hb) (Nat.lt_succ_self _))
     exact ⟨blk1, by rw [hblocks20 b hbne20]; exact hb1'⟩
   obtain ⟨fblk0, hfblk0, hfsz0⟩ := hnew16
   obtain ⟨fblk1, hfblk1, hfsz1⟩ := hnew20
@@ -5057,14 +5056,15 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
     intro b' hb1' hb2'
     rw [hblocks20 b' (by rw [hnext16]; exact hb2')]
     exact hblocks16 b' hb1'
-  refine ⟨m₂, ((2 + n16) + 1) + (1 + n20) + 2, ?_, ?_, ⟨fblk0, ?_, hfsz0⟩,
+  refine ⟨m₂, (2 + n16) + (1 + (1 + (n20 + 2))), ?_, ?_, ⟨fblk0, ?_, hfsz0⟩,
     ⟨fblk1, ?_, hfsz1⟩, hblocksB, hcandA2, hcandB2, hcells, hpres, hfresh4⟩
   · exact sRunN_append hpre
       (sRunN_append hstepF (sRunN_append hstepSeq (sRunN_append hrun20
         (sRunN_append hite hret))))
   · rw [hnext20, hnext16]
-  · rw [← hnext16]; exact hfblk0
-  · exact hfblk1
+  · rw [hblocks20 m.next (by rw [hnext16]; exact Nat.succ_ne_self _)]
+    exact hfblk0
+  · rw [← hnext16]; exact hfblk1
 
 /-- Both stored words agree: the decoder continues at the accept prefix after
 two helper calls. -/
@@ -5271,7 +5271,8 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
     obtain ⟨blk1, hb1'⟩ := hpres1 b blk hb'
     have hbne : b ≠ m.next := Nat.ne_of_lt (hlive b blk hb')
     have hbne20 : b ≠ m₁.next := by
-      rw [hnext16]; omega
+      rw [hnext16]
+      exact Nat.ne_of_lt (Nat.lt_trans (hlive b blk hb') (Nat.lt_succ_self _))
     exact ⟨blk1, by rw [hblocks20 b hbne20]; exact hb1'⟩
   obtain ⟨fblk0, hfblk0, hfsz0⟩ := hnew16
   obtain ⟨fblk1, hfblk1, hfsz1⟩ := hnew20
@@ -5283,13 +5284,14 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
     intro b' hb1' hb2'
     rw [hblocks20 b' (by rw [hnext16]; exact hb2')]
     exact hblocks16 b' hb1'
-  refine ⟨m₂, ((2 + n16) + 1) + (1 + n20) + 2, ?_, ?_, ⟨fblk0, ?_, hfsz0⟩,
+  refine ⟨m₂, (2 + n16) + (1 + (1 + (n20 + 2))), ?_, ?_, ⟨fblk0, ?_, hfsz0⟩,
     ⟨fblk1, ?_, hfsz1⟩, hblocksOk, hcandA2, hcandB2, hcells, hpres, hfresh4⟩
   · exact sRunN_append hpre
       (sRunN_append hstepF (sRunN_append hstepSeq (sRunN_append hrun20
         (sRunN_append hite hskip))))
   · rw [hnext20, hnext16]
-  · rw [← hnext16]; exact hfblk0
-  · exact hfblk1
+  · rw [hblocks20 m.next (by rw [hnext16]; exact Nat.succ_ne_self _)]
+    exact hfblk0
+  · rw [← hnext16]; exact hfblk1
 
 end Sealean.Sqlite.Wal
