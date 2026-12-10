@@ -5062,7 +5062,7 @@ theorem walDec_mismatchRunB {P : WalDecoderPointers} {order : ByteOrder}
       (sRunN_append hstepF (sRunN_append hstepSeq (sRunN_append hrun20
         (sRunN_append hite hret))))
   · rw [hnext20, hnext16]
-  · rw [hblocks20 m.next (by rw [hnext16]; exact Nat.succ_ne_self _)]
+  · rw [hblocks20 m.next (by rw [hnext16]; exact (Nat.succ_ne_self _).symm)]
     exact hfblk0
   · rw [← hnext16]; exact hfblk1
 
@@ -5290,7 +5290,7 @@ theorem walDec_mismatchRunOk {P : WalDecoderPointers} {order : ByteOrder}
       (sRunN_append hstepF (sRunN_append hstepSeq (sRunN_append hrun20
         (sRunN_append hite hskip))))
   · rw [hnext20, hnext16]
-  · rw [hblocks20 m.next (by rw [hnext16]; exact Nat.succ_ne_self _)]
+  · rw [hblocks20 m.next (by rw [hnext16]; exact (Nat.succ_ne_self _).symm)]
     exact hfblk0
   · rw [← hnext16]; exact hfblk1
 
