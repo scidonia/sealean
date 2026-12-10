@@ -925,15 +925,19 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 
 #print axioms Sealean.Sqlite.Btree.decode_cells_fit
 #print axioms Sealean.Sqlite.Btree.decode_nCell_le_mxCell
-#print axioms Sealean.Sqlite.Btree.admissionSafe
 #print axioms Sealean.Sqlite.Btree.decode_extents_fit
+#print axioms Sealean.Sqlite.Btree.admissionSafe
 #print axioms Sealean.Sqlite.Btree.decode_readSafe
 #print axioms Sealean.Sqlite.Btree.decodeSafetyClaim
 #print axioms Sealean.Sqlite.Btree.decodeSafetyClaim_goodPage
-#print axioms Sealean.Sqlite.Btree.lookaheadPage_rejected
-#print axioms Sealean.Sqlite.Btree.page8100_admitted
-#print axioms Sealean.Sqlite.Btree.page8001_oversize
+#print axioms Sealean.Sqlite.Btree.getVarint_page8100_page8001
+#print axioms Sealean.Sqlite.Btree.page8100_oversize
+#print axioms Sealean.Sqlite.Btree.page8001_admitted
 #print axioms Sealean.Sqlite.Btree.floorPage_admitted
-#print axioms Sealean.Sqlite.Btree.varint_little_endian_witness
+#print axioms Sealean.Sqlite.Btree.nineBytePage_admitted
+#print axioms Sealean.Sqlite.Btree.pagerLookahead_rejected
+#print axioms Sealean.Sqlite.Btree.lookaheadPage_rejected
+#print axioms Sealean.Sqlite.Btree.interiorCell_nSize_ge_five
+#print axioms Sealean.Sqlite.Btree.interiorPage_admitted
 
 end Sealean.Checks

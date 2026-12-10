@@ -15,23 +15,29 @@ It makes no claim about a compiled binary or ABI, a particular allocator,
 concurrency, btree operations outside the pinned spans, or attacker
 reachability.
 
-Trust boundary. The pager is trusted to have supplied a buffer of at least
-`pageSize` bytes and the recorded `pageSize`/`usableSize` (the `Page` fields
-carry both admissions). `maxLocal`, `minLocal`, `maxLeaf` and `minLeaf` are
-derived from `usableSize` by the pinned formulas. The two VDBE declarations
-that the projected record path calls, `sqlite3VdbeSerialGet` and
-`sqlite3VdbeMemSetNull`, are declared rather than projected, so the byte
-reads inside them are outside this statement. The checked configuration is
-the one with `SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the unchecked configuration
-where `btreeCellSizeCheck` never runs is outside the claim.
-`Decoded.reads` records the two page-header extents and every admitted cell's
-extent; `getVarint`'s eager nine-byte lookahead and the pointer-array reads are
-not logged, so `DecodeReadSafe` is an admitted-extent invariant and the
-access-level over-read is recorded by the native check in
-`tests/btree/triage.md`. The cell-size arithmetic omits the pinned parse
-functions' four-byte clamp
-(`if( pInfo->nSize<4 ) pInfo->nSize = 4;`, `src/btree.c:1368,1407`), so an
-admitted model size below four is not a C cell extent.
+Trust boundary. The pager is trusted to have supplied a buffer holding the page
+image plus `slack` overrun bytes (`Page.hlen`: `pageSize + slack ≤
+bytes.length`) and the recorded `pageSize`/`usableSize` (the `Page` fields carry
+both admissions). `maxLocal`, `minLocal`, `maxLeaf` and `minLeaf` are derived
+from `usableSize` by the pinned formulas. The two VDBE declarations that the
+projected record path calls, `sqlite3VdbeSerialGet` and
+`sqlite3VdbeMemSetNull`, are declared rather than projected, so the byte reads
+inside them are outside this statement. The checked configuration is the one
+with `SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the unchecked configuration where
+`btreeCellSizeCheck` never runs is outside the claim.
+
+The varint is big-endian base-128 with a lazy lookahead of at most nine bytes,
+as `sqlite3GetVarint` reads it; a refused walk performs no read past
+`bytes.length`, and its attempted width is computable with `varintReadWidth`.
+`Decoded.reads` records the two page-header extents, the pointer array, every
+admitted cell's extent and every admitted cell's successful varint extents;
+`DecodeReadSafe` bounds each of them by the allocation `bytes.length`. A page
+the check rejects records nothing: its attempted extent is stated by the
+concrete witnesses in `Sealean/Sqlite/Btree/SafetyProof.lean`. The cell-size
+arithmetic applies the pinned parse functions' four-byte floor
+(`if( pInfo->nSize<4 ) pInfo->nSize = 4;`, `src/btree.c:1368,1407`) on the two
+leaf kinds, where the pinned functions clamp; an interior cell's size is at
+least five.
 -/
 
 import Init.Data.List.Lemmas
@@ -49,21 +55,28 @@ open Sealean.Contracts
 
 abbrev Bytes := List UInt8
 
-/-- One page buffer: the bytes the pager handed over, the page size, and the
-usable size. `hlen` is the caller's allocation obligation; the other fields
-are the loader's admitted domain (`src/btree.c:3449` rejects `usable < 480`). -/
+/-- One page buffer: the bytes the pager handed over, the page size, the
+usable size, and the overrun allocation after the page image. `hlen` is the
+caller's allocation obligation; `slack` records the bytes the pager allocates
+after the page image (`pcache1.c:818-819`), `0` for an exact allocation. The
+other fields are the loader's admitted domain (`src/btree.c:3449` rejects
+`usable < 480`). -/
 structure Page where
   bytes : Bytes
   pageSize : Nat
   usable : Nat
+  slack : Nat
   hmin : 512 ≤ pageSize
   hmax : pageSize ≤ 65536
   hminUse : 480 ≤ usable
   huse : usable ≤ pageSize
-  hlen : pageSize ≤ bytes.length
+  hlen : pageSize + slack ≤ bytes.length
 
 /-- An extent `(off, len)` lies inside the usable area of the page. -/
 def ReadFits (off len usable : Nat) : Prop := off + len ≤ usable
+
+/-- An extent `(off, len)` lies inside the allocated buffer. -/
+def ReadFitsAlloc (p : Page) (off len : Nat) : Prop := off + len ≤ p.bytes.length
 
 /-- The raw byte carrier of the reference model. The callers' admitted-extent
 guards are what keep a decoded read in bounds. -/
@@ -72,9 +85,10 @@ def byteNat (p : Page) (off : Nat) : Nat :=
   | some b => b.toNat
   | none => 0
 
-/-- A checked byte read: `none` exactly when `off` is outside the page image. -/
+/-- A checked byte read over the allocated buffer: `none` exactly when `off` is
+outside `bytes`. A pager-shaped page may read into its recorded overrun area. -/
 def readByte (p : Page) (off : Nat) : Option UInt8 :=
-  if off < p.pageSize then p.bytes[off]? else none
+  if off < p.bytes.length then p.bytes[off]? else none
 
 theorem byteNat_lt (p : Page) (off : Nat) : byteNat p off < 256 := by
   unfold byteNat
@@ -97,26 +111,47 @@ def get4byte (p : Page) (off : Nat) : Option Nat :=
 
 /-! ## Varints -/
 
-/-- The nine-byte varint walk over a pre-read byte list. `count` is the number
-of bytes already consumed; a terminating byte yields `count + 1` bytes, and
-the ninth byte yields `9`. The recursive call is structural on the list. -/
-def decodeVarintAux : List (Option UInt8) → Nat → Nat → Nat → Option (Nat × Nat)
-  | [], _, _, _ => none
-  | none :: _, _, _, _ => none
-  | some b :: rest, shift, acc, count =>
-      if shift = 56 then
-        some (acc + b.toNat * 2 ^ 56, 9)
-      else if b.toNat < 128 then
-        some (acc + b.toNat * 2 ^ shift, count + 1)
+/-- The lazy big-endian base-128 walk: the first byte is most significant, each
+continuation contributes seven bits, the ninth byte contributes all eight. At
+most nine positions are read; a missing byte refuses the varint. -/
+def getVarintGo (p : Page) (off : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
+  | 0, _, _ => none
+  | fuel + 1, i, acc =>
+      if i = 8 then
+        match readByte p (off + 8) with
+        | some b => some (acc * 256 + b.toNat, 9)
+        | none => none
       else
-        decodeVarintAux rest (shift + 7) (acc + (b.toNat % 128) * 2 ^ shift) (count + 1)
+        match readByte p (off + i) with
+        | some b =>
+            if b.toNat < 128 then some (acc * 128 + b.toNat, i + 1)
+            else getVarintGo p off fuel (i + 1) (acc * 128 + (b.toNat % 128))
+        | none => none
 
-/-- A checked varint read. The lookahead reads at most nine bytes through
-`readByte`; a value is returned only when its consumed extent fits `usable`. -/
+/-- A checked varint read. The walk reads at most nine bytes through `readByte`;
+the success guard restates the walk's own presence checks against the
+allocation, so each returned extent is directly an allocation-bounded extent. -/
 def getVarint (p : Page) (off : Nat) : Option (Nat × Nat) :=
-  match decodeVarintAux ((List.range 9).map (fun i => readByte p (off + i))) 0 0 0 with
-  | some (v, n) => if off + n ≤ p.usable then some (v, n) else none
+  match getVarintGo p off 9 0 0 with
+  | some (v, n) => if off + n ≤ p.bytes.length then some (v, n) else none
   | none => none
+
+/-- The attempted lookahead width: the number of positions the walk reads,
+counting the missing byte that stops it. Total, even when `getVarint` refuses. -/
+def varintWidthGo (p : Page) (off : Nat) : Nat → Nat → Nat
+  | 0, i => i
+  | fuel + 1, i =>
+      if i = 8 then 9
+      else
+        match readByte p (off + i) with
+        | some b => if b.toNat < 128 then i + 1 else varintWidthGo p off fuel (i + 1)
+        | none => i + 1
+
+/-- The attempted lookahead width of a varint read at `off`. -/
+def varintReadWidth (p : Page) (off : Nat) : Nat := varintWidthGo p off 9 0
+
+/-- The attempted lookahead extent of a varint read at `off`. -/
+def varintReadExtent (p : Page) (off : Nat) : Nat × Nat := (off, varintReadWidth p off)
 
 /-- A checked 32-bit varint read. A value that does not fit 32 bits is
 reported as `0xffffffff`, as `sqlite3GetVarint32` does. -/
@@ -145,13 +180,15 @@ def decodeFlags (flagByte : Nat) : Option PageKind :=
   else none
 
 /-- A decoded cell: the key, the first payload byte, the full and local
-payload lengths, and the cell's extent on the page. -/
+payload lengths, the cell's extent on the page, and the extents of the varints
+the parse read. -/
 structure CellInfo where
   nKey : Nat
   payloadOff : Nat
   nPayload : Nat
   nLocal : Nat
   nSize : Nat
+  varintReads : List (Nat × Nat)
   deriving DecidableEq, Repr
 
 /-- The reasons the decoder rejects a page or a cell. -/
@@ -164,10 +201,11 @@ inductive Corrupt where
   | varintOverflow
   deriving DecidableEq, Repr
 
-/-- One admitted cell's extent on the page. -/
+/-- One admitted cell's extent on the page and its varint read extents. -/
 structure CellExtent where
   off : Nat
   size : Nat
+  varintReads : List (Nat × Nat)
   deriving DecidableEq, Repr
 
 /-- The admitted page state. -/
@@ -179,8 +217,8 @@ structure PageState where
   deriving DecidableEq, Repr
 
 /-- A successful decode: the page state and the recorded extents — the two
-page-header reads and every admitted cell. The checked primitives' internal
-varint lookahead and pointer-array reads are not part of this log. -/
+page-header reads, the pointer array, every admitted cell and each admitted
+cell's varint extents. -/
 structure Decoded where
   state : PageState
   reads : List (Nat × Nat)
@@ -264,9 +302,11 @@ theorem localPayload_le {nPayload minLocal maxLocal usable : Nat}
         omega
       · omega
 
-/-- The varint part of a cell: the key or payload varints and the cell's
-computed size. This is the unchecked arithmetic; `validateCell` is the only
-route to an admitted `CellInfo`. -/
+/-- The varint part of a cell: the key or payload varints, the cell's computed
+size, and the varint extents it read. This is the unchecked arithmetic;
+`validateCell` is the only route to an admitted `CellInfo`. The four-byte floor
+is applied to the two leaf kinds, where the pinned parse functions clamp
+(`src/btree.c:1368,1407`); an interior cell's size already exceeds four. -/
 def computeCell (p : Page) (kind : PageKind) (cell maxLocal minLocal : Nat) :
     Except Corrupt CellInfo :=
   match kind with
@@ -275,7 +315,8 @@ def computeCell (p : Page) (kind : PageKind) (cell maxLocal minLocal : Nat) :
       | none => .error .varintOverflow
       | some (nKey, n1) =>
           .ok { nKey := nKey, payloadOff := cell + 4, nPayload := 0,
-                nLocal := 0, nSize := 4 + n1 }
+                nLocal := 0, nSize := 4 + n1,
+                varintReads := [(cell + 4, n1)] }
   | .intKeyLeaf =>
       match getVarint p cell with
       | none => .error .varintOverflow
@@ -284,25 +325,28 @@ def computeCell (p : Page) (kind : PageKind) (cell maxLocal minLocal : Nat) :
           | none => .error .varintOverflow
           | some (nKey, n2) =>
               let nLocal := localPayload nPayload minLocal maxLocal p.usable
-              let nSize := n1 + n2 + nLocal + (if nPayload ≤ maxLocal then 0 else 4)
+              let nSize0 := n1 + n2 + nLocal + (if nPayload ≤ maxLocal then 0 else 4)
               .ok { nKey := nKey, payloadOff := cell + n1, nPayload := nPayload,
-                    nLocal := nLocal, nSize := nSize }
+                    nLocal := nLocal, nSize := if nSize0 < 4 then 4 else nSize0,
+                    varintReads := [(cell, n1), (cell + n1, n2)] }
   | .indexLeaf =>
       match getVarint p cell with
       | none => .error .varintOverflow
       | some (nPayload, n1) =>
           let nLocal := localPayload nPayload minLocal maxLocal p.usable
-          let nSize := n1 + nLocal + (if nPayload ≤ maxLocal then 0 else 4)
+          let nSize0 := n1 + nLocal + (if nPayload ≤ maxLocal then 0 else 4)
           .ok { nKey := nPayload, payloadOff := cell + n1, nPayload := nPayload,
-                nLocal := nLocal, nSize := nSize }
+                nLocal := nLocal, nSize := if nSize0 < 4 then 4 else nSize0,
+                varintReads := [(cell, n1)] }
   | .indexInterior =>
       match getVarint p (cell + 4) with
       | none => .error .varintOverflow
       | some (nPayload, n1) =>
           let nLocal := localPayload nPayload minLocal maxLocal p.usable
-          let nSize := 4 + n1 + nLocal + (if nPayload ≤ maxLocal then 0 else 4)
+          let nSize0 := 4 + n1 + nLocal + (if nPayload ≤ maxLocal then 0 else 4)
           .ok { nKey := nPayload, payloadOff := cell + 4 + n1, nPayload := nPayload,
-                nLocal := nLocal, nSize := nSize }
+                nLocal := nLocal, nSize := nSize0,
+                varintReads := [(cell + 4, n1)] }
 
 /-- The cell-size guard: below 65536, and ends by the usable size. The pinned
 `btreeCellSizeCheck` tests only the pointer bounds and `pc+sz>usableSize`
@@ -351,7 +395,8 @@ def buildCells (p : Page) (kind : PageKind) (cellOffset nCell maxLocal minLocal 
         | .ok c =>
             match buildCells p kind cellOffset nCell maxLocal minLocal rest with
             | .error e => .error e
-            | .ok cs => .ok (⟨ptr, c.nSize⟩ :: cs)
+            | .ok cs =>
+                .ok (CellExtent.mk ptr c.nSize c.varintReads :: cs)
 
 /-- The cell-size check of `btreeCellSizeCheck`: read the pointer array, then
 check every pointer's bounds and every cell's size. -/
@@ -366,9 +411,8 @@ def checkCells (p : Page) (kind : PageKind) (cellOffset nCell : Nat) :
 /-! ## The decode pipeline -/
 
 /-- Decode a page: flags, cell count, the pointer-array end, then the cell
-walk. `reads` records the two page-header extents and every admitted cell's
-extent; the checked primitives' internal varint lookahead and pointer-array
-reads are not logged. -/
+walk. `reads` records the two page-header extents, the pointer array, every
+admitted cell's extent and each admitted cell's varint extents. -/
 def decode (p : Page) : Except Corrupt Decoded :=
   match readByte p 0 with
   | none => .error .shortRead
@@ -392,21 +436,21 @@ def decode (p : Page) : Except Corrupt Decoded :=
                         .ok { state := { kind := kind, cellOffset := cellOffset,
                                          nCell := nCell, cells := cells },
                               reads := (0, 1) :: (3, 2) ::
-                                cells.map (fun c => (c.off, c.size)) }
+                                (cellOffset, 2 * nCell) ::
+                                cells.flatMap
+                                  (fun c => (c.off, c.size) :: c.varintReads) }
 
 /-! ## The safety property -/
 
-/-- Every extent the admitted decode records — the two page-header reads and
-each admitted cell — lies inside the usable area. This is an admitted-extent
-invariant, not an access log: the checked primitives' varint lookahead is not
-recorded, so it follows from `AdmissionSafe` and `Page.hminUse`. -/
+/-- Every extent the admitted decode records — the two page-header reads, the
+pointer array, each admitted cell and each admitted cell's varint extents —
+lies inside the allocated buffer. -/
 def DecodeReadSafe (p : Page) : Prop :=
-  ∀ d, decode p = .ok d → ∀ r ∈ d.reads, ReadFits r.1 r.2 p.usable
+  ∀ d, decode p = .ok d → ∀ r ∈ d.reads, ReadFitsAlloc p r.1 r.2
 
 /-- Every admitted cell's extent fits the usable area, and the admitted cell
-count does not exceed `MX_CELL`. No lower bound on the cell size is claimed:
-the size arithmetic omits the parse functions' four-byte floor, so a sub-four
-`nSize` is reachable in the model and is not a C extent. -/
+count does not exceed `MX_CELL`. The four-byte floor keeps a leaf cell at least
+four bytes, and an admitted interior cell is at least five. -/
 def AdmissionSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d →
     (∀ c ∈ d.state.cells, ReadFits c.off c.size p.usable) ∧
@@ -414,10 +458,9 @@ def AdmissionSafe (p : Page) : Prop :=
 
 /-- The universal claim, proved in `Sealean/Sqlite/Btree/SafetyProof.lean` as
 `decodeSafetyClaim`: every admitted page is read-safe and admission-safe. The
-read half is an admitted-extent invariant and follows from the admission half
-and `Page.hminUse`; the access-level over-read — a cell-size varint just below
-`usable` reading past it, and any read on a page the check rejects — is the
-native check's target (`tests/btree/triage.md`). -/
+read half covers the two header extents, the pointer array, each admitted cell
+and each admitted cell's varint extents, each against the allocation
+`bytes.length`; the admission half stays against `usable`. -/
 def DecodeSafetyClaim : Prop := ∀ p : Page, DecodeReadSafe p ∧ AdmissionSafe p
 
 /-! ## Guard and limit lemmas -/
@@ -464,60 +507,64 @@ theorem get4byte_lt {p : Page} {off v : Nat}
   · rw [if_neg hfit] at h
     cases h
 
-theorem decodeVarintAux_bounds :
-    ∀ (bs : List (Option UInt8)) (shift acc count v n : Nat),
-      count + bs.length ≤ 9 →
-      decodeVarintAux bs shift acc count = some (v, n) → 1 ≤ n ∧ n ≤ 9 := by
-  intro bs
-  induction bs with
-  | nil =>
-      intro shift acc count v n hlen h
-      simp only [decodeVarintAux] at h
+theorem getVarintGo_bounds (p : Page) (off : Nat) :
+    ∀ (fuel i acc v n : Nat), i ≤ 8 →
+      getVarintGo p off fuel i acc = some (v, n) → 1 ≤ n ∧ n ≤ 9 := by
+  intro fuel
+  induction fuel with
+  | zero =>
+      intro i acc v n hi h
+      simp only [getVarintGo] at h
       cases h
-  | cons x rest ih =>
-      intro shift acc count v n hlen h
-      cases x with
-      | none =>
-          simp only [decodeVarintAux] at h
-          cases h
-      | some b =>
-          simp only [decodeVarintAux] at h
-          split at h
-          · cases h
+  | succ fuel ih =>
+      intro i acc v n hi h
+      simp only [getVarintGo] at h
+      by_cases hi8 : i = 8
+      · rw [if_pos hi8] at h
+        cases hr : readByte p (off + 8) with
+        | none =>
+            simp only [hr] at h
+            cases h
+        | some b =>
+            simp only [hr] at h
+            cases h
             omega
-          · split at h
-            · cases h
-              simp only [List.length_cons] at hlen
+      · rw [if_neg hi8] at h
+        cases hr : readByte p (off + i) with
+        | none =>
+            simp only [hr] at h
+            cases h
+        | some b =>
+            simp only [hr] at h
+            by_cases hlt : b.toNat < 128
+            · rw [if_pos hlt] at h
+              cases h
               omega
-            · apply ih (shift + 7) (acc + (b.toNat % 128) * 2 ^ shift) (count + 1) v n
-              · simp only [List.length_cons] at hlen
-                omega
-              · exact h
+            · rw [if_neg hlt] at h
+              exact ih (i + 1) (acc * 128 + (b.toNat % 128)) v n (by omega) h
 
 theorem getVarint_fits {p : Page} {off v n : Nat}
     (h : getVarint p off = some (v, n)) :
-    ReadFits off n p.usable ∧ 1 ≤ n ∧ n ≤ 9 := by
+    off + n ≤ p.bytes.length ∧ 1 ≤ n ∧ n ≤ 9 := by
   unfold getVarint at h
-  cases hdec : decodeVarintAux ((List.range 9).map (fun i => readByte p (off + i))) 0 0 0 with
+  cases hg : getVarintGo p off 9 0 0 with
   | none =>
-      simp only [hdec] at h
+      simp only [hg] at h
       cases h
   | some pv =>
       obtain ⟨v0, n0⟩ := pv
-      simp only [hdec] at h
-      have hb := decodeVarintAux_bounds
-        ((List.range 9).map (fun i => readByte p (off + i))) 0 0 0 v0 n0
-        (by simp [List.length_map, List.length_range]) hdec
-      by_cases hfit : off + n0 ≤ p.usable
+      simp only [hg] at h
+      have hb := getVarintGo_bounds p off 9 0 0 v0 n0 (by decide) hg
+      by_cases hfit : off + n0 ≤ p.bytes.length
       · rw [if_pos hfit] at h
         cases h
-        exact ⟨by simpa [ReadFits] using hfit, hb⟩
+        exact ⟨hfit, hb⟩
       · rw [if_neg hfit] at h
         cases h
 
 theorem getVarint32_fits {p : Page} {off v n : Nat}
     (h : getVarint32 p off = some (v, n)) :
-    ReadFits off n p.usable ∧ 1 ≤ n ∧ n ≤ 9 ∧ v < 4294967296 := by
+    off + n ≤ p.bytes.length ∧ 1 ≤ n ∧ n ≤ 9 ∧ v < 4294967296 := by
   unfold getVarint32 at h
   cases hg : getVarint p off with
   | none =>
@@ -528,7 +575,7 @@ theorem getVarint32_fits {p : Page} {off v n : Nat}
       simp only [hg] at h
       have hb := getVarint_fits hg
       cases h
-      refine ⟨by simpa [ReadFits] using hb.1, hb.2.1, hb.2.2, ?_⟩
+      refine ⟨hb.1, hb.2.1, hb.2.2, ?_⟩
       have hlt : ∀ a : Nat, (if a < 4294967296 then a else 4294967295) < 4294967296 := by
         intro a
         by_cases ha : a < 4294967296
@@ -756,6 +803,144 @@ theorem checkCells_admission {p : Page} {kind : PageKind} {cellOffset nCell : Na
       simp only [hp] at h
       exact buildCells_admission h
 
+/-- Every varint extent `computeCell` records lies inside the allocation. -/
+theorem computeCell_varints_fit {p : Page} {kind : PageKind}
+    {cell maxLocal minLocal : Nat} {info : CellInfo}
+    (h : computeCell p kind cell maxLocal minLocal = .ok info) :
+    ∀ r ∈ info.varintReads, ReadFitsAlloc p r.1 r.2 := by
+  intro r hr
+  cases kind
+  · simp only [computeCell] at h
+    cases h1 : getVarint p cell with
+    | none =>
+        simp only [h1] at h
+        cases h
+    | some pv =>
+        obtain ⟨nPayload, n1⟩ := pv
+        simp only [h1] at h
+        cases h2 : getVarint p (cell + n1) with
+        | none =>
+            simp only [h2] at h
+            cases h
+        | some pv2 =>
+            obtain ⟨nKey, n2⟩ := pv2
+            simp only [h2] at h
+            cases h
+            simp only [List.mem_cons, List.mem_nil_iff, or_false] at hr
+            rcases hr with rfl | rfl
+            · exact (getVarint_fits h1).1
+            · exact (getVarint_fits h2).1
+  · simp only [computeCell] at h
+    cases h1 : getVarint p (cell + 4) with
+    | none =>
+        simp only [h1] at h
+        cases h
+    | some pv =>
+        obtain ⟨nKey, n1⟩ := pv
+        simp only [h1] at h
+        cases h
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hr
+        rcases hr with rfl
+        exact (getVarint_fits h1).1
+  · simp only [computeCell] at h
+    cases h1 : getVarint p cell with
+    | none =>
+        simp only [h1] at h
+        cases h
+    | some pv =>
+        obtain ⟨nPayload, n1⟩ := pv
+        simp only [h1] at h
+        cases h
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hr
+        rcases hr with rfl
+        exact (getVarint_fits h1).1
+  · simp only [computeCell] at h
+    cases h1 : getVarint p (cell + 4) with
+    | none =>
+        simp only [h1] at h
+        cases h
+    | some pv =>
+        obtain ⟨nPayload, n1⟩ := pv
+        simp only [h1] at h
+        cases h
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hr
+        rcases hr with rfl
+        exact (getVarint_fits h1).1
+
+/-- Every varint extent an admitted cell parse records lies inside the
+allocation. -/
+theorem parseCell_varints_fit {p : Page} {kind : PageKind}
+    {cell maxLocal minLocal : Nat} {c : CellInfo}
+    (h : parseCell p kind cell maxLocal minLocal = .ok c) :
+    ∀ r ∈ c.varintReads, ReadFitsAlloc p r.1 r.2 := by
+  obtain ⟨info, hcomp, hv⟩ := parseCell_ok h
+  obtain ⟨hceq, _, _⟩ := validateCell_ok hv
+  rw [hceq]
+  exact computeCell_varints_fit hcomp
+
+theorem buildCells_varints_fit_aux (p : Page) (kind : PageKind)
+    (cellOffset nCell maxLocal minLocal : Nat) :
+    ∀ (ptrs : List Nat) (cells : List CellExtent),
+      buildCells p kind cellOffset nCell maxLocal minLocal ptrs = .ok cells →
+      ∀ c ∈ cells, ∀ r ∈ c.varintReads, ReadFitsAlloc p r.1 r.2 := by
+  intro ptrs
+  induction ptrs with
+  | nil =>
+      intro cells h c hc
+      simp only [buildCells] at h
+      cases h
+      cases hc
+  | cons ptr rest ih =>
+      intro cells h c hc
+      simp only [buildCells] at h
+      by_cases hlo : ptr < cellOffset + 2 * nCell
+      · rw [if_pos hlo] at h
+        cases h
+      · rw [if_neg hlo] at h
+        by_cases hhi : p.usable < ptr + 4
+        · rw [if_pos hhi] at h
+          cases h
+        · rw [if_neg hhi] at h
+          cases hp : parseCell p kind ptr maxLocal minLocal with
+          | error e =>
+              simp only [hp] at h
+              cases h
+          | ok info =>
+              simp only [hp] at h
+              cases hb : buildCells p kind cellOffset nCell maxLocal minLocal rest with
+              | error e =>
+                  simp only [hb] at h
+                  cases h
+              | ok cs =>
+                  simp only [hb] at h
+                  cases h
+                  rcases List.mem_cons.mp hc with rfl | hmem
+                  · exact parseCell_varints_fit hp
+                  · exact ih cs hb c hmem
+
+/-- Every varint extent the admitted cell walk records lies inside the
+allocation. -/
+theorem buildCells_varints_fit {p : Page} {kind : PageKind}
+    {cellOffset nCell maxLocal minLocal : Nat} {ptrs : List Nat}
+    {cells : List CellExtent}
+    (h : buildCells p kind cellOffset nCell maxLocal minLocal ptrs = .ok cells) :
+    ∀ c ∈ cells, ∀ r ∈ c.varintReads, ReadFitsAlloc p r.1 r.2 :=
+  buildCells_varints_fit_aux p kind cellOffset nCell maxLocal minLocal ptrs cells h
+
+/-- Every varint extent the admitted cell-size check records lies inside the
+allocation. -/
+theorem checkCells_varints_fit {p : Page} {kind : PageKind} {cellOffset nCell : Nat}
+    {cells : List CellExtent} (h : checkCells p kind cellOffset nCell = .ok cells) :
+    ∀ c ∈ cells, ∀ r ∈ c.varintReads, ReadFitsAlloc p r.1 r.2 := by
+  unfold checkCells at h
+  cases hp : cellPointers p cellOffset nCell with
+  | none =>
+      simp only [hp] at h
+      cases h
+  | some ptrs =>
+      simp only [hp] at h
+      exact buildCells_varints_fit h
+
 theorem checkCells_rejects_bad_first_pointer {p : Page} {kind : PageKind}
     {cellOffset nCell ptr : Nat} {rest : List Nat}
     (hptr : cellPointers p cellOffset nCell = some (ptr :: rest))
@@ -831,18 +1016,25 @@ theorem putAll_length (bs : List UInt8) (es : List (Nat × UInt8)) :
   | nil => rfl
   | cons e rest ih => simp only [putAll, ih, setAt_length]
 
-/-- A 512-byte page with the listed bytes written. -/
-def mkPage512 (es : List (Nat × UInt8)) : Page :=
-  { bytes := putAll (blankPage 512) es
+/-- A 512-byte page image inside a buffer of `512 + slack` bytes, with the
+listed bytes written. `slack` is the pager's overrun allocation after the page
+image. -/
+def mkPage512Slack (slack : Nat) (es : List (Nat × UInt8)) : Page :=
+  { bytes := putAll (blankPage (512 + slack)) es
     pageSize := 512
     usable := 512
+    slack := slack
     hmin := by decide
     hmax := by decide
     hminUse := by decide
     huse := by decide
     hlen := by
       rw [putAll_length]
-      decide }
+      show 512 + slack ≤ (List.replicate (512 + slack) (0 : UInt8)).length
+      simp }
+
+/-- A 512-byte page with the listed bytes written and no overrun allocation. -/
+def mkPage512 (es : List (Nat × UInt8)) : Page := mkPage512Slack 0 es
 
 /-- A 512-byte leaf-table page with one four-byte cell at 504: flag `0x0D`,
 one cell, pointer 504, payload length 2, key 0, two payload bytes. -/
@@ -863,8 +1055,9 @@ def oversizePage : Page :=
 /-- The decoded shape of `goodPage`. -/
 def goodDecoded : Decoded :=
   { state := { kind := .intKeyLeaf, cellOffset := 8, nCell := 1,
-               cells := [⟨504, 4⟩] },
-    reads := [(0, 1), (3, 2), (504, 4)] }
+               cells := [{ off := 504, size := 4,
+                           varintReads := [(504, 1), (505, 1)] }] },
+    reads := [(0, 1), (3, 2), (8, 2), (504, 4), (504, 1), (505, 1)] }
 
 theorem goodPage_admitted : ∃ d, decode goodPage = .ok d :=
   ⟨goodDecoded, by rfl⟩
