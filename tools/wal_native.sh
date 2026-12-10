@@ -6,8 +6,9 @@
 # tests/wal/native_reference.c against the pinned projection. The harness is
 # compiled from the tracked projection, so the projection is first
 # regenerated from the source tree and compared with c/sqlite/wal_pin.c byte
-# for byte; the release and every digest are checked before anything is
-# compiled.
+# for byte; the 3.55.0 release identity, the pinned src/wal.c and src/util.c
+# digests, any supplied tarball digest, and the projection regeneration are
+# checked before anything is compiled.
 #
 # The default mode prints the compile command, the verified source identity
 # and the harness's case lines. With --negative, the unmutated control must

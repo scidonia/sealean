@@ -37,17 +37,17 @@ the rolling pair left at that candidate after a guard-passing mismatch
 Every exit row is under `WalDecoderAdmitted`.
 
 The accepted-prefix results in `Sealean/Sqlite/Wal/Prefix.lean` (C1-C24) fold
-that per-frame acceptance through a caller-supplied finite frame list, stop at
-the first rejection, and agree with the format fold when every returned frame's
-contribution is a whole number of eight-byte groups; the decoder rows there take
-`WalDecoderAdmitted` and `RecoveryLayout P` per call, so no heap is threaded across
-calls and no recovery loop, filesystem I/O, index update, transaction
-application or commit handling is modelled. Acceptance means agreement with the
-format recurrence, not authenticity, and the claims are about the emitted
-terms under their stated admissions rather than about the C source's meaning or
-compiled code. `docs/sqlite-wal.md` is the full record; `docs/c-semantics.md`
-section 9 states what those readers refuse and where their trust boundaries
-lie.
+acceptance at a caller-supplied order through a caller-supplied finite frame
+list, stop at the first rejection, and agree with the format fold when every
+returned frame's contribution is a whole number of eight-byte groups; the
+decoder rows there take `WalDecoderAdmitted` and `RecoveryLayout P` per call, so
+no heap is threaded across calls and no recovery loop, filesystem I/O, index
+update, transaction application or commit handling is modelled. Acceptance
+means agreement with the format recurrence, not authenticity, and the claims are
+about the emitted terms under their stated admissions rather than about the C
+source's meaning or compiled code. `docs/sqlite-wal.md` is the full record;
+`docs/c-semantics.md` section 9 states what those readers refuse and where their
+trust boundaries lie.
 
 The semantic core is modelled on CompCert's Clight and memory model, the C
 target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)

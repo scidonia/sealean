@@ -25,8 +25,10 @@ nix dev shell; `lake build` is the whole build.
   The native check compiles `tests/wal/native_reference.c` against the
   regenerated projection; `--negative` mutates the swapped-loop accumulator
   line in a temporary copy and requires the harness to fail at
-  `cksum-be-56-wrap-b`. The scripts never fetch the tree, and none of these
-  checks is part of `lake build`.
+  `cksum-be-56-wrap-b`. `wal_source_pin.sh --check` without `--build` skips the
+  four generated-header digests and reports them as skipped, never as passed.
+  The scripts never fetch the tree, and none of these checks is part of
+  `lake build`.
 
 ## Allowed axioms
 

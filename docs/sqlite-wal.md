@@ -64,10 +64,11 @@ candidate order previous f = extend order previous (frameBytes f)
 `b' = b + y + a'` modulo `2^32`. A frame is accepted when `guardsHold f` holds and
 `candidate order previous f` equals `(decodeFrameHeader f.hdr).checksum`. `guardsHold` is three
 conditions: the WAL header's eight salt bytes equal the frame header's eight salt bytes; the decoded
-page number is nonzero; and the page size in the decoder's context is nonzero. `accepts previous f`
-applies that test at the order the WAL header's magic selects. A zero database-size field is **not**
-a guard: it denotes a non-commit frame and such a frame may be accepted. A checksum match means the
-frame agrees with the format recurrence; it is not evidence of authenticity.
+page number is nonzero; and the decoded WAL header's page-size field is nonzero.
+`accepts previous f` applies that test at the order the WAL header's magic selects. A zero
+database-size field is **not** a guard: it denotes a non-commit frame and such a frame may be
+accepted. A checksum match means the frame agrees with the format recurrence; it is not evidence
+of authenticity.
 
 The accepted-prefix scan in `Sealean/Sqlite/Wal/Prefix.lean` folds `acceptedBy` through a
 caller-supplied finite `List Frame` from a starting pair. An accepted frame is returned and the
@@ -78,9 +79,12 @@ it is not commit processing. The scan's agreement with the format fold is condit
 `scan_checksum_fold` and `scan_header_fold` require `(frameBytes f).length % 8 = 0` for every
 returned frame, and `scan_header_fold` also requires `24 ≤ wal.length`. The decoder rows
 `scan_accept_row` and `scan_reject_row` each take one `WalDecoderAdmitted P order previous f m` and
-`RecoveryLayout P`; there is one admission per call and no heap is threaded across calls. The
-successful prefix, its pages, its decoded fields and each frame's candidate agree with the format
-fold, and the pair after the prefix is distinguished from the candidate a late rejection writes.
+`RecoveryLayout P`. `RecoveryLayout P` is `P.dataBlock = P.frameBlock` and
+`P.dataOff = P.frameOff + 24`: the page follows the 24-byte header in one
+allocation. There is one admission per call and no heap is threaded across
+calls. The successful prefix, its pages, its decoded fields and each frame's
+candidate agree with the format fold, and the pair after the prefix is
+distinguished from the candidate a late rejection writes.
 
 ## 3. What memory changes when validation fails
 
@@ -118,9 +122,10 @@ heap, reached by every maximal run of the emitted `walChecksumProg` without faul
 two output words are `(extend (orderOfSelector native) seed bytes).a` and `.b`; and
 `OutsideOutputFrame` holds. Admission requires `HelperLength nByte` (that is,
 `8 ≤ nByte ∧ nByte ≤ 65536 ∧ nByte % 8 = 0`), `bytes.length = nByte`, four-byte alignment, in-bounds
-initialized input bytes matching `bytes`, a null seed (the zero pair), a separate two-word seed read
-from the initial heap or exact aliasing `aIn == aOut` reading the initial heap, a writable
-eight-byte output, and disjoint input and output. Both selector values cover both serialized orders.
+initialized input bytes matching `bytes`, a null `aIn` with the zero seed pair or a nonzero
+four-byte-aligned seed pointer whose two words are read from the initial heap (which covers a
+separate seed pair and exact aliasing `aIn == aOut`), a writable eight-byte output, and disjoint
+input and output. Both selector values cover both serialized orders.
 This is the checksum helper, not the decoder.
 
 **P2 — `walDecodeFrame_correct`** (`Sealean/Sqlite/Wal/DecoderProof.lean:7061`). For every
@@ -134,7 +139,11 @@ preserved; and `WalDecoderFrame` holds. Admission (`DecoderProof.lean:250-295`) 
 the decoded page size or a zero page size, a page size that is zero or `HelperLength`, a live
 144-byte `Wal` context with the page size at `+56`, the byte-order byte at `+85`, the salt bytes at
 `+104..112` and the previous pair at `+96/+100`, writable aligned output cells, and disjointness of
-all checked ranges. The landed page-size admission is `HelperLength`, not a powers-of-two predicate:
+all checked ranges. The heap's next identity is unused and every live block is below it;
+`previous.a` and `previous.b` are below `2^32`; the 144-byte `Wal` checksum pair at `P.walOff+96` is
+writable; and the frame-header cells at `P.frameBlock`/`P.frameOff` match `f.hdr` while the page
+cells at `P.dataBlock`/`P.dataOff` match `f.page`. The landed page-size admission is `HelperLength`,
+not a powers-of-two predicate:
 SQLite's own page sizes are powers of two from 512 to 65536, but the theorem's premise is the
 predicate above. Seven exit-row witnesses have their own admitted heaps:
 `walDecodeFrame_witness_accept`, `walDecodeFrame_witness_acceptBig`,
@@ -184,10 +193,14 @@ bash c/sqlite/pin_contract.sh --source DIR --build DIR
 bash tools/wal_native.sh --source DIR [--tarball PATH] [--cc CC] [--negative]
 ```
 
-`tools/wal_native.sh` compiles `tests/wal/native_reference.c` against the regenerated projection and
-checks the release and every digest first. With `--negative` it runs the unmutated control, then
-mutates the swapped-loop accumulator line in a temporary copy of the projection and requires the
-harness to fail at `cksum-be-56-wrap-b`. None of these commands is part of `lake build`.
+`wal_source_pin.sh --check` without `--build` skips the four generated-header digests and reports
+them as skipped, never as passed. `tools/wal_native.sh` compiles `tests/wal/native_reference.c`
+against the regenerated projection after checking the `VERSION` value, `sha256(src/wal.c)`,
+`sha256(src/util.c)`, any supplied `--tarball` digest, and byte-identical regeneration of
+`c/sqlite/wal_pin.c`; it does not check the rest of the `c/sqlite/pins.tsv` closure or the four
+generated-header digests. With `--negative` it runs the unmutated control, then mutates the
+swapped-loop accumulator line in a temporary copy of the projection and requires the harness to
+fail at `cksum-be-56-wrap-b`. None of these commands is part of `lake build`.
 
 ## 6. Limits and trust
 
