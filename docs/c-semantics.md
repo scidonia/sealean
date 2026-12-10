@@ -433,7 +433,8 @@ changed to admit fall-off. The reader therefore emits the implicit
 is what `walChecksumBody` ends in. This is a reader lowering over the pinned
 body, not a change to the model's `stop` semantics: a body that reaches `stop`
 without such a return still faults, and the emitted term's terminal statement
-is kernel-visible (`endsWithRetNone walChecksumBody = true`).
+is kernel-visible (`walChecksum_retNone : endsWithRetNone walChecksumBody =
+true`, with `endsWithRetNone_skip` the rejecting control).
 
 A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
 (the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
@@ -661,7 +662,7 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one block by offset and faults across blocks |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two live pointers in one block by offset and faults across blocks, the block being the model's comparison unit, an approximation of C's same-array-object rule |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
@@ -696,12 +697,15 @@ semantics it borrows is the same one a compiler would target.
   elaboration preserves C meaning — and it covers that translation unit only.
   Source-layer forms beyond the JSON unit's (`u32` and hexadecimal literals,
   casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
-  declarations, `do`/`while`, `+=` and the reader's `*p++` lowering) extend the
-  checked subset; a translation unit that uses them is read by its own trusted
-  reader, and the kernel still checks only the emitted term. The WAL checksum
-  unit is the first such translation unit: `Sealean/Sqlite/Wal/Program.lean`
-  reads the pinned `c/sqlite/wal_pin.c` at elaboration time, strips comments,
-  tokenizes, locates the unique `static void walChecksumBytes` definition,
+  declarations, `do`/`while`, `+=`, the reader's `*p++` lowering, the aggregate
+  types with their field-load, field-address and array-decay nodes, and the
+  library statement `externCall` with the `memcmp` and `bswap32` expressions)
+  extend the checked subset; a translation unit that uses them is read by its
+  own trusted reader, and the kernel still checks only the emitted term. The
+  WAL checksum unit is the first such translation unit:
+  `Sealean/Sqlite/Wal/Program.lean` reads the pinned `c/sqlite/wal_pin.c` at
+  elaboration time, strips comments, tokenizes, locates the unique
+  `static void walChecksumBytes` definition,
   applies the pinned `BYTESWAP32` definition through the reader's fixed
   four-mask expansion with the pure argument substituted, lowers the
   `do`/`while` loop, `+=`, the hoisted `*aData++` temporary and the
@@ -733,11 +737,19 @@ semantics it borrows is the same one a compiler would target.
   (`docs/planning/wal-source-pin.md` §2), which compiles `assert` out, so the
   omission is faithful to that configuration. The kernel checks that term:
   `walDecoder_typed_check` typechecks it, `walDecoder_census` names the pinned
-  field reads, the index-0 stores, the salt comparison, the short-circuit guard,
-  the helper calls at their frame offsets and the five-argument checksum calls,
+  field reads, the index-0 stores, the salt `memcmp` at its frame offset, a
+  `memcmp` compared against zero in either operand order, the hoisted
+  short-circuit guard with each call's destination appearing in the test that
+  directly follows it, the helper calls at their frame offsets and the
+  five-argument checksum calls,
   and `walDecoder_mutation_sensitive` requires the one-line salt-offset mutation
   (`&aFrame[8]` to `&aFrame[16]`) to change the emitted program, through a
   complete structural equality and the census at both offsets.
+  `walDecoder_walkers_discriminate` is the near-miss control for the two shape
+  walkers: a bare `memcmp` used as a condition, a `memcmp` compared against a
+  nonzero literal, and a call/`if` pair with no destination, no `&aFrame`
+  argument and no test mentioning a bound temporary are each rejected, so the
+  census establishes the relations it names rather than the presence of a node.
   `walGet4byte_run` is a concrete run of the emitted helper on a four-byte
   block: `declCell` allocates the fresh cell, `memcpy` fills it, and
   `__builtin_bswap32` of its index-0 load returns the big-endian word

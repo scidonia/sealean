@@ -168,22 +168,27 @@ value, memory, type and fault layer with the model: `Sealean.Val` and
 (`Sealean/Core/Basic.lean`). It does not read the model's front end.
 
 - `Sealean/C/Source/Syntax.lean` fixes the source type language: `void`,
-  `uint8_t`, `uint32_t`, `uint64_t`, `int`, `long` and one pointer level, with
-  `STy.target` mapping them to the LP64 target (`u8 → Ty.u8`, `u32 → Ty.u32`,
-  `u64 → Ty.u64`, `int → Ty.i32`, `long → Ty.i64`, a pointer to `Ty.ptr` of
-  its target). A decimal literal is typed by value (`numTy`: `int` when it
-  fits, else `long`), an unsuffixed hexadecimal one by `hexNumTy` (`int`, then
-  `uint32_t`, `long`, `uint64_t`); `promote` takes a sub-`int` type to `int`;
-  `usualArith` and `usualConversion` are the usual arithmetic conversions.
-  The JSON unit's expressions are `num`, `var`, `index`, unary, arithmetic,
-  comparison, `&&`, `||` and the conditional; the module also carries the
-  forms the WAL unit needs — `hexNum` for the hexadecimal literal, and
-  `shift`, `cast`, `addrOfIndex`, `ptrCmp` and `undef` (`docs/c-semantics.md`
-  section 5). Lvalues are variables and indexing; the typed statements are
-  `skip`, `seq`, `decl`, `assign`, `ite`, `loop`, `ret`, and `call` with a
-  typed destination, with the untyped `declUninit`, `do`/`while` and `+=`
-  forms lowering to them (section 6). A declaration is at function-body top
-  level only, and bodies are right-nested `seq` chains.
+  `uint8_t`, `uint32_t`, `uint64_t`, `int`, `long`, one pointer level, and the
+  aggregate types `array` and `struct` (a struct as its recorded size and
+  alignment), with `STy.target` mapping the scalars and pointers to the LP64
+  target (`u8 → Ty.u8`, `u32 → Ty.u32`, `u64 → Ty.u64`, `int → Ty.i32`,
+  `long → Ty.i64`, a pointer to `Ty.ptr` of its target) and the aggregates to
+  `Ty.array` and `Ty.struct`. A decimal literal is
+  typed by value (`numTy`: `int` when it fits, else `long`), an unsuffixed
+  hexadecimal one by `hexNumTy` (`int`, then `uint32_t`, `long`, `uint64_t`);
+  `promote` takes a sub-`int` type to `int`; `usualArith` and `usualConversion`
+  are the usual arithmetic conversions. The JSON unit's expressions are `num`,
+  `var`, `index`, unary, arithmetic, comparison, `&&`, `||` and the
+  conditional; the module also carries the forms the WAL units need —
+  `hexNum` for the hexadecimal literal, `shift`, `cast`, `addrOfIndex`,
+  `ptrCmp`, `undef`, the struct field and array-field nodes `fieldLoad`,
+  `addrOfField` and `decay`, and the library expressions `memcmp` and
+  `bswap32` (`docs/c-semantics.md` section 5). Lvalues are variables and
+  indexing; the typed statements are `skip`, `seq`, `decl`, `declCell`,
+  `assign`, `ite`, `loop`, `ret`, `call` with a typed destination, and the
+  library statement `externCall`, with the untyped `declUninit`, `do`/`while`
+  and `+=` forms lowering to them (section 6). A declaration is at function-body
+  top level only, and bodies are right-nested `seq` chains.
 - `Sealean/C/Source/Typing.lean` states the syntax-directed judgment through
   `Assignable`, `Promote`, `ExprTyping`, `LValueTyping`, `ArgsTyping`,
   `StmtTyping`, `FuncTyping` and `ProgramTyping`, together with the checker
@@ -489,7 +494,9 @@ rather than a machine claim.
   level, mapped to the core types by `STy.target` at the same LP64 target:
   `uint8_t` is `Ty.u8`, `uint32_t` is `Ty.u32`, `uint64_t` is `Ty.u64`, `int`
   is `Ty.i32`, `long` is `Ty.i64`, and a pointer is `Ty.ptr` of the
-  pointed-to type. A decimal literal is typed by value —
+  pointed-to type. The language also has the aggregate types `array` and
+  `struct`, mapped to `Ty.array` and `Ty.struct`, which the WAL decoder unit
+  uses. A decimal literal is typed by value —
   `int` when it fits, `long` when it fits, so `17179869184 = 2^34` is `long`;
   an unsuffixed hexadecimal literal takes `int`, `uint32_t`, `long` or
   `uint64_t`, whichever first represents it. An integer promotion takes
