@@ -71,6 +71,31 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "C7 is the programme record and must reconcile the C2 outcome (fixtures now, compiled consumption in C3) and the oracle bridge's root routing; add the collector roadmap to its scope",
+      "changes": [
+        {
+          "item": "C7",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "README.md",
+            "AGENTS.md",
+            "docs/planning/ROADMAP.md",
+            "docs/c-work.md"
+          ],
+          "to": [
+            "README.md",
+            "AGENTS.md",
+            "docs/planning/ROADMAP.md",
+            "docs/c-work.md",
+            "docs/planning/ROADMAP.c-work.md"
+          ]
+        }
+      ]
     }
   ],
   "collector": "dag/c-work",
@@ -235,7 +260,8 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "README.md",
         "AGENTS.md",
         "docs/planning/ROADMAP.md",
-        "docs/c-work.md"
+        "docs/c-work.md",
+        "docs/planning/ROADMAP.c-work.md"
       ],
       "profile": "Focused",
       "workflow": "build-first",
