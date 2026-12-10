@@ -4036,8 +4036,8 @@ theorem walStoredU32_cell_other {m : Mem} {blk : Alloc} {b : Block}
     have hnot : ¬ (o ≤ j ∧ j < o + (Chunk.encode .u32 (.int w)).length) := by
       rcases h with h | h | h
       · exact absurd hb h
-      · omega
-      · omega
+      · intro hc; omega
+      · intro hc; omega
     by_cases hj : j < blk.size
     · have h1 : (walStoredU32 m blk b o w).cell? b' j =
           some ((blk.writeRange o (Chunk.encode .u32 (.int w))).data j) := by
@@ -4164,15 +4164,7 @@ theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
     rw [hsome] at h'
     cases h'
   obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists'.mp hne
-  exact h b blk' hnone hsome'.symm
-
-theorem Fresh4.trans {m0 m1 m2 : Mem} (h1 : Fresh4 m0 m1) (h2 : Fresh4 m1 m2) :
-    Fresh4 m0 m2 := by
-  intro b blk hnone hsome
-  by_cases hm1 : m1.blocks b = none
-  · exact h2 b blk hm1 hsome
-  · obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists'.mp hm1
-    exact h1 b blk' hnone hsome'
+  exact h b blk' hnone hsome'
 
 /-- The guards' three consequences. -/
 theorem guardsHold_parts {f : Frame} (h : guardsHold f = true) :
@@ -4191,7 +4183,8 @@ theorem walEval_acksWord_zero {env : Env} {m : Mem} {b : Block} {o : Offset}
     Sealean.C.Source.evalExpr env m (walAcksumWord 0) = .ok (.int v) := by
   obtain ⟨blk, hblk, hb⟩ := wal_load_blocks hload
   have ho : o ≤ blk.size := by
-    have := hb; rw [Chunk.size_u32] at this; omega
+    have hb' : o + 4 ≤ blk.size := by simpa [Chunk.size_u32] using hb
+    exact Nat.le_trans (Nat.le_add_right o 4) hb'
   simp only [walAcksumWord, Sealean.C.Source.evalExpr, hx]
   rw [show ((SExpr.num 0 STy.int).ty.target.interpret ((0 : Nat) : Int) *
       ↑STy.u32.target.sizeOf) = (0 : Int) by decide]
@@ -4206,10 +4199,11 @@ theorem walEval_acksWord_one {env : Env} {m : Mem} {b : Block} {o : Offset}
     Sealean.C.Source.evalExpr env m (walAcksumWord 1) = .ok (.int v) := by
   obtain ⟨blk, hblk, hb⟩ := wal_load_blocks hload
   have ho : o + 4 ≤ blk.size := by
-    have := hb; rw [Chunk.size_u32] at this; omega
+    have hb' : o + 4 + 4 ≤ blk.size := by simpa [Chunk.size_u32] using hb
+    exact Nat.le_trans (Nat.le_add_right (o + 4) 4) hb'
   simp only [walAcksumWord, Sealean.C.Source.evalExpr, hx]
   rw [show ((SExpr.num 1 STy.int).ty.target.interpret ((1 : Nat) : Int) *
-      ↑STy.u32.target.sizeOf) = (4 : Int) by decide]
+      ↑STy.u32.target.sizeOf) = (((4 : Nat) : Int)) by decide]
   rw [ptrAdd_nat hblk ho]
   simp [Chunk.ofTy?, STy.target, hload]
 
@@ -4260,20 +4254,52 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
         unfold beWordAt; simpa using beWord_lt (f.hdr.drop 16)
       have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
       rw [hpow]; exact Int.ofNat_lt.mpr hlt)
-  have hgoal : Sealean.C.Source.evalCond env m
+  have hgoal : Sealean.C.Source.evalExpr env m
       (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) =
-      .ok (decide ((candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int))) := by
-    simp [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, haCksum, htmp2,
-      heL, heR, hcL, hcR, walAcksumWord, Val.compare, Val.truthy, cmpOpToVal,
-      STy.usualConversion, STy.usualArith, STy.promote, STy.rank, STy.isIntegral,
-      STy.isSigned, SExpr.ty]
-  rw [hgoal]
+      .ok (.int (if decide ((candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int))
+        then 1 else 0)) := by
+    show (match STy.usualConversion (walAcksumWord 0).ty (.var "tmp2" .u32).ty with
+      | none => .error .undefinedValue
+      | some tc =>
+          match Sealean.C.Source.evalExpr env m (walAcksumWord 0) with
+          | .error f => .error f
+          | .ok va =>
+              match Sealean.C.Source.evalExpr env m (.var "tmp2" .u32) with
+              | .error f => .error f
+              | .ok vb =>
+                  match castVal (walAcksumWord 0).ty tc va,
+                      castVal (.var "tmp2" .u32).ty tc vb with
+                  | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal .ne) va' vb'
+                  | .error f, _ => .error f
+                  | _, .error f => .error f) = _
+    rw [show (walAcksumWord 0).ty = .u32 from rfl,
+        show (.var "tmp2" .u32).ty = .u32 from rfl,
+        show STy.usualConversion .u32 .u32 = some .u32 from rfl,
+        heL, heR, hcL, hcR]
+    rfl
+  rw [Sealean.C.Source.evalCond, hgoal]
+  simp only [Val.truthy]
   congr 1
   rw [decide_eq_decide]
-  show (candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int) ↔
-    candA ≠ (decodeFrameHeader f.hdr).checksum.a
-  rw [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl]
-  exact not_congr Int.ofNat_inj
+  by_cases hX : (candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int)
+  · have hif : (if decide ((candA : Int) ≠
+        ((beWordAt f.hdr 16 : Nat) : Int)) then 1 else 0) = (1 : Nat) := by
+      simp [hX]
+    have hY : candA ≠ (decodeFrameHeader f.hdr).checksum.a := by
+      intro hc
+      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.a =
+        beWordAt f.hdr 16 from rfl] at hc; exact hc)
+    rw [hif]
+    simp [hY]
+  · have hif : (if decide ((candA : Int) ≠
+        ((beWordAt f.hdr 16 : Nat) : Int)) then 1 else 0) = (0 : Nat) := by
+      simp [hX]
+    have hY : ¬ (candA ≠ (decodeFrameHeader f.hdr).checksum.a) := by
+      intro hc
+      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.a =
+        beWordAt f.hdr 16 from rfl] at hc; exact hc)
+    rw [hif]
+    simp [hY]
 
 /-- The stored pair's word-B condition. -/
 theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
@@ -4305,20 +4331,52 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
         unfold beWordAt; simpa using beWord_lt (f.hdr.drop 20)
       have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
       rw [hpow]; exact Int.ofNat_lt.mpr hlt)
-  have hgoal : Sealean.C.Source.evalCond env m
+  have hgoal : Sealean.C.Source.evalExpr env m
       (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) =
-      .ok (decide ((candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int))) := by
-    simp [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, haCksum, htmp,
-      heL, heR, hcL, hcR, walAcksumWord, Val.compare, Val.truthy, cmpOpToVal,
-      STy.usualConversion, STy.usualArith, STy.promote, STy.rank, STy.isIntegral,
-      STy.isSigned, SExpr.ty]
-  rw [hgoal]
+      .ok (.int (if decide ((candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int))
+        then 1 else 0)) := by
+    show (match STy.usualConversion (walAcksumWord 1).ty (.var "tmp" .u32).ty with
+      | none => .error .undefinedValue
+      | some tc =>
+          match Sealean.C.Source.evalExpr env m (walAcksumWord 1) with
+          | .error f => .error f
+          | .ok va =>
+              match Sealean.C.Source.evalExpr env m (.var "tmp" .u32) with
+              | .error f => .error f
+              | .ok vb =>
+                  match castVal (walAcksumWord 1).ty tc va,
+                      castVal (.var "tmp" .u32).ty tc vb with
+                  | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal .ne) va' vb'
+                  | .error f, _ => .error f
+                  | _, .error f => .error f) = _
+    rw [show (walAcksumWord 1).ty = .u32 from rfl,
+        show (.var "tmp" .u32).ty = .u32 from rfl,
+        show STy.usualConversion .u32 .u32 = some .u32 from rfl,
+        heL, heR, hcL, hcR]
+    rfl
+  rw [Sealean.C.Source.evalCond, hgoal]
+  simp only [Val.truthy]
   congr 1
   rw [decide_eq_decide]
-  show (candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int) ↔
-    candB ≠ (decodeFrameHeader f.hdr).checksum.b
-  rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl]
-  exact not_congr Int.ofNat_inj
+  by_cases hX : (candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int)
+  · have hif : (if decide ((candB : Int) ≠
+        ((beWordAt f.hdr 20 : Nat) : Int)) then 1 else 0) = (1 : Nat) := by
+      simp [hX]
+    have hY : candB ≠ (decodeFrameHeader f.hdr).checksum.b := by
+      intro hc
+      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.b =
+        beWordAt f.hdr 20 from rfl] at hc; exact hc)
+    rw [hif]
+    simp [hY]
+  · have hif : (if decide ((candB : Int) ≠
+        ((beWordAt f.hdr 20 : Nat) : Int)) then 1 else 0) = (0 : Nat) := by
+      simp [hX]
+    have hY : ¬ (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
+      intro hc
+      exact hX (by rw [show (decodeFrameHeader f.hdr).checksum.b =
+        beWordAt f.hdr 20 from rfl] at hc; exact hc)
+    rw [hif]
+    simp [hY]
 
 /-- A `u32` load inside a block reads the same after a `u32` store at a
 disjoint range of the same block, and is untouched at another block. -/
@@ -4352,14 +4410,19 @@ theorem walLoad4_outside {P : WalDecoderPointers} {m m' : Mem} {b : Block}
   obtain ⟨blk', hblk', hsize', -⟩ := hmeta.2 b blk hblk (hlive b blk hblk)
   refine load_u32_congr hblk hblk' hsize' ?_
   intro i hi
-  have hlt : o + i < blk.size := by omega
+  have hlt : o + i < blk.size :=
+    Nat.lt_of_lt_of_le (Nat.add_lt_add_left hi o) hbound
   have hlt' : o + i < blk'.size := by rw [hsize']; exact hlt
   have hdis : b ≠ P.walBlock ∨ o + i < P.walOff + 96 ∨
       P.walOff + 96 + 8 ≤ o + i := by
-    rcases DisjointRanges.not_mem_left hd ⟨Nat.le_add_right o i, by omega⟩ with h | h | h
+    rcases DisjointRanges.not_mem_left hd
+      ⟨Nat.le_add_right o i, Nat.add_lt_add_left hi o⟩ with h | h | h
     · exact Or.inl h
-    · exact Or.inr (Or.inl (by omega))
-    · exact Or.inr (Or.inr (by omega))
+    · exact Or.inr (Or.inl (Nat.lt_of_lt_of_le h (Nat.le_add_right P.walOff 96)))
+    · have h104 : P.walOff + 104 ≤ o + i :=
+        Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h
+      have heq : P.walOff + 96 + 8 = P.walOff + 104 := by rw [Nat.add_assoc]
+      exact Or.inr (Or.inr (heq ▸ h104))
   have hcell := hout b (o + i) hdis
   have h1 : m'.cell? b (o + i) = some (blk'.data (o + i)) := by
     simp [Mem.cell?, hblk', hlt']
@@ -4383,11 +4446,20 @@ theorem walFrame_cell_preserved {P : WalDecoderPointers} {f : Frame} {m m' : Mem
   · by_cases hbb : P.frameBlock = P.walBlock
     · rw [hbb] at ⊢
       apply hout
-      rcases DisjointRanges.not_mem_right hd
-        ⟨Nat.le_add_right P.frameOff j, by omega⟩ with h | h | h
-      · exact absurd hbb.symm h
-      · exact Or.inr (Or.inl (by omega))
-      · exact Or.inr (Or.inr (by omega))
+      unfold DisjointRanges at hd
+      rcases hd with h0 | h0 | h0 | h0 | h0
+      · exact absurd h0 (by decide)
+      · exact absurd h0 (by decide)
+      · exact absurd hbb.symm h0
+      · have h1 : P.walOff + 104 ≤ P.frameOff :=
+          Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0
+        have h2 : P.frameOff ≤ P.frameOff + j := Nat.le_add_right _ _
+        have h3 : P.walOff + 96 + 8 = P.walOff + 104 := by rw [Nat.add_assoc]
+        exact Or.inr (Or.inr (h3 ▸ Nat.le_trans h1 h2))
+      · have h1 : P.frameOff + j < P.frameOff + 24 := Nat.add_lt_add_left hj P.frameOff
+        have h2 : P.frameOff + 24 ≤ P.walOff := h0
+        have h3 : P.walOff ≤ P.walOff + 96 := Nat.le_add_right _ _
+        exact Or.inr (Or.inl (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le h1 h2) h3))
     · exact hout _ _ (Or.inl hbb)
 
 /-- The page cells clear of the checksum output read the same on both sides. -/
@@ -4405,11 +4477,21 @@ theorem walPage_cell_preserved {P : WalDecoderPointers} {f : Frame} {m m' : Mem}
   · by_cases hbb : P.dataBlock = P.walBlock
     · rw [hbb] at ⊢
       apply hout
-      rcases DisjointRanges.not_mem_right hd
-        ⟨Nat.le_add_right P.dataOff j, by omega⟩ with h | h | h
-      · exact absurd hbb.symm h
-      · exact Or.inr (Or.inl (by omega))
-      · exact Or.inr (Or.inr (by omega))
+      unfold DisjointRanges at hd
+      rcases hd with h0 | h0 | h0 | h0 | h0
+      · exact absurd h0 (by decide)
+      · exact absurd h0 (Nat.ne_of_gt hj)
+      · exact absurd hbb.symm h0
+      · have h1 : P.walOff + 104 ≤ P.dataOff :=
+          Nat.le_trans (Nat.add_le_add_left (by decide : 104 ≤ 144) P.walOff) h0
+        have h2 : P.dataOff ≤ P.dataOff + j := Nat.le_add_right _ _
+        have h3 : P.walOff + 96 + 8 = P.walOff + 104 := by rw [Nat.add_assoc]
+        exact Or.inr (Or.inr (h3 ▸ Nat.le_trans h1 h2))
+      · have h1 : P.dataOff + j < P.dataOff + f.page.length :=
+          Nat.add_lt_add_left hj P.dataOff
+        have h2 : P.dataOff + f.page.length ≤ P.walOff := h0
+        have h3 : P.walOff ≤ P.walOff + 96 := Nat.le_add_right _ _
+        exact Or.inr (Or.inl (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le h1 h2) h3))
     · exact hout _ _ (Or.inl hbb)
 
 /-- One four-byte allocation at the fresh identity keeps the admission. -/
