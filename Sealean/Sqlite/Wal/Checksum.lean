@@ -2811,4 +2811,66 @@ theorem evalCond_swapCond {env : Env} {m : Mem} {n : Int}
   · simp [swapCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h, Val.unary,
       Val.truthy, hn]
 
+/-! ## Reassembling a stored word: the `u32` roundtrip -/
+
+theorem encodeInt_u32 (x : Int) :
+    Chunk.encodeInt .u32 x =
+      [MemVal.byte (UInt8.ofNat ((x / 1) % 256).toNat),
+       MemVal.byte (UInt8.ofNat ((x / 256) % 256).toNat),
+       MemVal.byte (UInt8.ofNat ((x / 65536) % 256).toNat),
+       MemVal.byte (UInt8.ofNat ((x / 16777216) % 256).toNat)] := by
+  simp only [Chunk.encodeInt, Chunk.size]
+  rw [show List.range 4 = [0, 1, 2, 3] from rfl]
+  simp only [List.map_cons, List.map_nil, List.length_nil, List.length_cons,
+    show (256 : Int) ^ 0 = 1 from rfl,
+    show (256 : Int) ^ 1 = 256 from rfl,
+    show (256 : Int) ^ 2 = 65536 from rfl,
+    show (256 : Int) ^ 3 = 16777216 from rfl]
+
+theorem decodeBytes_byte4 (a b c d : UInt8) :
+    Chunk.decodeBytes [MemVal.byte a, MemVal.byte b, MemVal.byte c, MemVal.byte d] =
+      some ((a.toNat : Int) + 256 * ((b.toNat : Int) + 256 * ((c.toNat : Int) + 256 * (d.toNat : Int)))) := by
+  simp [Chunk.decodeBytes]
+
+theorem decodeBytes_encodeInt_u32 {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 32) :
+    Chunk.decodeBytes (Chunk.encodeInt .u32 x) = some x := by
+  rw [encodeInt_u32, decodeBytes_byte4, Option.some.injEq]
+  have hbyte : ∀ n : Nat, (UInt8.ofNat n).toNat = n % 256 := fun n => rfl
+  simp only [hbyte]
+  have hm : ∀ d : Int, ((x / d) % 256).toNat % 256 = ((x / d) % 256).toNat := by
+    intro d
+    have hnon : 0 ≤ (x / d) % 256 := Int.emod_nonneg _ (by decide)
+    have hcast : ((((x / d) % 256).toNat : Nat) : Int) = (x / d) % 256 :=
+      Int.toNat_of_nonneg hnon
+    have hnlt : ((x / d) % 256).toNat < 256 := by omega
+    exact Nat.mod_eq_of_lt hnlt
+  have hc : ∀ d : Int, ((((x / d) % 256).toNat : Nat) : Int) = (x / d) % 256 := by
+    intro d
+    exact Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
+  simp only [hm, hc, Int.ediv_one]
+  have e1 : x / 65536 = x / 256 / 256 := by
+    rw [show (65536 : Int) = 256 * 256 by decide]
+    exact (Int.ediv_ediv_of_nonneg (x := x) (y := 256) (z := 256) (by decide)).symm
+  have e2 : x / 16777216 = x / 256 / 256 / 256 := by
+    rw [show (16777216 : Int) = 256 * (256 * 256) by decide,
+      ← Int.ediv_ediv_of_nonneg (x := x) (y := 256) (z := 256 * 256) (by decide),
+      ← Int.ediv_ediv_of_nonneg (x := x / 256) (y := 256) (z := 256) (by decide)]
+  rw [e1, e2]
+  have hA : x % 256 + x / 256 * 256 = x := Int.emod_add_ediv_mul x 256
+  have hB : (x / 256) % 256 + (x / 256) / 256 * 256 = x / 256 :=
+    Int.emod_add_ediv_mul (x / 256) 256
+  have hC : ((x / 256) / 256) % 256 + ((x / 256) / 256) / 256 * 256 =
+      (x / 256) / 256 := Int.emod_add_ediv_mul ((x / 256) / 256) 256
+  have hD : (((x / 256) / 256) / 256) % 256 +
+      (((x / 256) / 256) / 256) / 256 * 256 = ((x / 256) / 256) / 256 :=
+    Int.emod_add_ediv_mul (((x / 256) / 256) / 256) 256
+  have hq0 : 0 ≤ x / 256 := Int.ediv_nonneg h0 (by decide)
+  have hq1 : 0 ≤ x / 256 / 256 := Int.ediv_nonneg hq0 (by decide)
+  have hq2 : 0 ≤ x / 256 / 256 / 256 := Int.ediv_nonneg hq1 (by decide)
+  have hq : 0 ≤ x / 256 / 256 / 256 / 256 := Int.ediv_nonneg hq2 (by decide)
+  have hx : x < 4294967296 := by
+    have hp : (2 : Int) ^ 32 = 4294967296 := by decide
+    rw [← hp]; exact h1
+  omega
+
 end Sealean.Sqlite.Wal
