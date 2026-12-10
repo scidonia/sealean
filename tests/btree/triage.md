@@ -248,7 +248,8 @@ unlogged lookahead.
 `DecodeSafetyClaim` is a model statement under the admissions and trust
 boundaries stated in `Sealean/Sqlite/Btree/Safety.lean`. It makes no claim
 about a compiled binary, an ABI, a particular allocator, concurrency, the mmap
-page path, or attacker reachability.
+page path, or attacker reachability. The full record of the claim, the model
+gaps and the trust boundaries is [docs/safety.md](../../docs/safety.md).
 
 ## Follow-ups
 

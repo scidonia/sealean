@@ -690,7 +690,8 @@ the one-state form the existing loop proofs use, and it carries the induction:
 `Sealean/Contracts/Safety.lean` states the safety laws a contract uses over the
 contract layer. They are model-level facts about `Mem`, under the admissions and
 trust boundaries of section 9; none of them is a claim about a compiler, a
-binary, an ABI, or attacker reachability.
+binary, an ABI, or attacker reachability. The full record, with the btree case
+and the claim boundary, is [docs/safety.md](safety.md).
 
 A write extent (`WriteExtent`) is a block, an offset, the number of bytes
 actually written, and the buffer capacity; `WriteExtent.Within` is

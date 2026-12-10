@@ -194,8 +194,9 @@ correspondence.
   `SQLITE_ENABLE_OVERSIZE_CELL_CHECK`; the unchecked configuration is outside
   the claim.
 - libc `memcpy` and libjpeg `jpeg_read_scanlines` are the named extern trust
-  entries; C leaves overlapping `memcpy` ranges undefined, so no contract may
-  rely on the model's byte-by-byte outcome. The source layer's
+  entries; C leaves overlapping `memcpy` ranges undefined, while the model
+  names a byte-by-byte outcome, so no contract may rely on that outcome. The
+  source layer's
   remaining library contracts (`memcmp`, `__builtin_bswap32` and the promoted
   cell) are the trust ledger in `docs/c-semantics.md` section 9.
 - The target is x86-64 LP64 little-endian with the recorded compiler and
