@@ -6881,4 +6881,183 @@ theorem walDecoderAdmitted_witnessBadB :
   walDecoderAdmitted_witnessFor witnessFrameBadB 0 walWitnessPageSizeBytes .little
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
+/-! ## The seven exit-row witnesses -/
+
+/-- The accepted little-endian witness: the decoder returns one, writes the
+page number and the database size, leaves the candidate pair in the rolling
+cell and grows the heap by four helper blocks. -/
+theorem walDecodeFrame_witness_accept :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFrame 0 walWitnessPageSizeBytes) ⟨.int 1, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int 1) ∧
+      m'.load .u32 3 4 = .ok (.int 0) ∧
+      m'.load .u32 1 96 = .ok (.int (witnessChecksum.a : Int)) ∧
+      m'.load .u32 1 100 = .ok (.int (witnessChecksum.b : Int)) ∧
+      m'.next = 8 := by
+  have heq : candidate .little ⟨0, 0⟩ witnessFrame =
+      (decodeFrameHeader witnessFrame.hdr).checksum := by
+    rw [witnessFrame_candidate, witnessFrame_stored]
+  obtain ⟨m', hhalts, houtPi, houtPn, hw96, hw100, hnext, -, -, -⟩ :=
+    walDecodeFrame_accept walWitnessPointers .little ⟨0, 0⟩ witnessFrame
+      (walWitnessMemFor witnessFrame 0 walWitnessPageSizeBytes)
+      walDecoderAdmitted_witnessFrame witnessFrame_guards heq
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [witnessFrame_pageNo] using houtPi
+  · simpa [witnessFrame_dbSize] using houtPn
+  · simpa [witnessFrame_candidate] using hw96
+  · simpa [witnessFrame_candidate] using hw100
+  · rw [hnext]; decide
+
+/-- The accepted big-endian witness with a zero database size. -/
+theorem walDecodeFrame_witness_acceptBig :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFrameBig 1 walWitnessPageSizeBytes) ⟨.int 1, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int 1) ∧
+      m'.load .u32 3 4 = .ok (.int 0) ∧
+      m'.load .u32 1 96 = .ok (.int (witnessChecksumBig.a : Int)) ∧
+      m'.load .u32 1 100 = .ok (.int (witnessChecksumBig.b : Int)) ∧
+      m'.next = 8 := by
+  have heq : candidate .big ⟨0, 0⟩ witnessFrameBig =
+      (decodeFrameHeader witnessFrameBig.hdr).checksum := by
+    rw [witnessFrameBig_candidate, witnessFrameBig_stored]
+  obtain ⟨m', hhalts, houtPi, houtPn, hw96, hw100, hnext, -, -, -⟩ :=
+    walDecodeFrame_accept walWitnessPointers .big ⟨0, 0⟩ witnessFrameBig
+      (walWitnessMemFor witnessFrameBig 1 walWitnessPageSizeBytes)
+      walDecoderAdmitted_witnessFrameBig witnessFrameBig_guards heq
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [witnessFrameBig_pageNo] using houtPi
+  · simpa [witnessFrameBig_dbSize] using houtPn
+  · simpa [witnessFrameBig_candidate] using hw96
+  · simpa [witnessFrameBig_candidate] using hw100
+  · rw [hnext]; decide
+
+/-- The salt-guard rejection: nothing is written, the rolling pair is the
+initial one, and no block is allocated. -/
+theorem walDecodeFrame_witness_earlySalt :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFrameBadSalt 0 walWitnessPageSizeBytes) ⟨.int 0, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 1 96 = .ok (.int 0) ∧
+      m'.load .u32 1 100 = .ok (.int 0) ∧
+      m'.next = 4 := by
+  obtain ⟨m', hhalts, houtPi, houtPn, hw96, hw100, hnext, -, -, -⟩ :=
+    walDecodeFrame_early_salt walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadSalt
+      (walWitnessMemFor witnessFrameBadSalt 0 walWitnessPageSizeBytes)
+      walDecoderAdmitted_witnessBadSalt witnessBadSalt_salt_ne
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · exact houtPi.trans (walWitnessOut_load0 _ _ _)
+  · exact houtPn.trans (walWitnessOut_load4 _ _ _)
+  · simpa using hw96
+  · simpa using hw100
+  · rw [hnext]; decide
+
+/-- The zero-page-number rejection: the offset-zero helper ran, the outputs and
+the rolling pair are the caller's, and exactly one block was allocated. -/
+theorem walDecodeFrame_witness_pageZero :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFramePageZero 0 walWitnessPageSizeBytes) ⟨.int 0, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 1 96 = .ok (.int 0) ∧
+      m'.load .u32 1 100 = .ok (.int 0) ∧
+      m'.next = 5 := by
+  obtain ⟨m', hhalts, houtPi, houtPn, hw96, hw100, hnext, -, -, -⟩ :=
+    walDecodeFrame_early_pageZero walWitnessPointers .little ⟨0, 0⟩ witnessFramePageZero
+      (walWitnessMemFor witnessFramePageZero 0 walWitnessPageSizeBytes)
+      walDecoderAdmitted_witnessPageZero witnessPageZero_salt witnessPageZero_pageNo
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · exact houtPi.trans (walWitnessOut_load0 _ _ _)
+  · exact houtPn.trans (walWitnessOut_load4 _ _ _)
+  · simpa using hw96
+  · simpa using hw100
+  · rw [hnext]; decide
+
+/-- The zero-page-size rejection: the offset-zero helper ran and the guard
+fired before the checksum, so the rolling pair is the initial one. -/
+theorem walDecodeFrame_witness_pageSizeZero :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFrameNoPageSize 0 [0, 0, 0, 0]) ⟨.int 0, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 1 96 = .ok (.int 0) ∧
+      m'.load .u32 1 100 = .ok (.int 0) ∧
+      m'.next = 5 := by
+  obtain ⟨m', hhalts, houtPi, houtPn, hw96, hw100, hnext, -, -, -⟩ :=
+    walDecodeFrame_early_pageSizeZero walWitnessPointers .little ⟨0, 0⟩
+      witnessFrameNoPageSize (walWitnessMemFor witnessFrameNoPageSize 0 [0, 0, 0, 0])
+      walDecoderAdmitted_witnessNoPageSize witnessNoPageSize_salt
+      witnessNoPageSize_pageNo witnessNoPageSize_size
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · exact houtPi.trans (walWitnessOut_load0 _ _ _)
+  · exact houtPn.trans (walWitnessOut_load4 _ _ _)
+  · simpa using hw96
+  · simpa using hw100
+  · rw [hnext]; decide
+
+/-- The checksum-word-A rejection: both output words are untouched, the
+in-place checksum left `witnessChecksum` in the rolling cell, and the
+offset-16 helper was the only further allocation. -/
+theorem walDecodeFrame_witness_mismatchA :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFrameBadA 0 walWitnessPageSizeBytes) ⟨.int 0, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 1 96 = .ok (.int (witnessChecksum.a : Int)) ∧
+      m'.load .u32 1 100 = .ok (.int (witnessChecksum.b : Int)) ∧
+      m'.next = 6 := by
+  obtain ⟨m', hhalts, houtPi, houtPn, hloadA, hloadB, hnext, -, -, -⟩ :=
+    walDecodeFrame_mismatchA walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadA
+      (walWitnessMemFor witnessFrameBadA 0 walWitnessPageSizeBytes)
+      walDecoderAdmitted_witnessBadA witnessBadA_guards witnessBadA_ne
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · exact houtPi.trans (walWitnessOut_load0 _ _ _)
+  · exact houtPn.trans (walWitnessOut_load4 _ _ _)
+  · simpa [witnessBadA_candidate] using hloadA
+  · simpa [witnessBadA_candidate] using hloadB
+  · rw [hnext]; decide
+
+/-- The checksum-word-B rejection: both helper calls ran, so the heap grows by
+two blocks, and the rolling cell holds `witnessChecksum`, not the initial
+pair. -/
+theorem walDecodeFrame_witness_mismatchB :
+    ∃ m' : Mem,
+      AllMaximalSourceRunsReturn walDecoderProg "walDecodeFrame"
+        (WalDecoderArgs walWitnessPointers)
+        (walWitnessMemFor witnessFrameBadB 0 walWitnessPageSizeBytes) ⟨.int 0, m'⟩ ∧
+      m'.load .u32 3 0 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 3 4 = .ok (.int (0xAAAAAAAA : Int)) ∧
+      m'.load .u32 1 96 = .ok (.int (witnessChecksum.a : Int)) ∧
+      m'.load .u32 1 100 = .ok (.int (witnessChecksum.b : Int)) ∧
+      m'.next = 7 := by
+  obtain ⟨m', hhalts, houtPi, houtPn, hloadA, hloadB, hnext, -, -, -⟩ :=
+    walDecodeFrame_mismatchB walWitnessPointers .little ⟨0, 0⟩ witnessFrameBadB
+      (walWitnessMemFor witnessFrameBadB 0 walWitnessPageSizeBytes)
+      walDecoderAdmitted_witnessBadB witnessBadB_guards witnessBadB_a witnessBadB_ne
+  refine ⟨m', walAllMaximal_of_halts walDecoderProg_lookup hhalts,
+    ?_, ?_, ?_, ?_, ?_⟩
+  · exact houtPi.trans (walWitnessOut_load0 _ _ _)
+  · exact houtPn.trans (walWitnessOut_load4 _ _ _)
+  · simpa [witnessBadB_candidate] using hloadA
+  · simpa [witnessBadB_candidate] using hloadB
+  · rw [hnext]; decide
+
 end Sealean.Sqlite.Wal
