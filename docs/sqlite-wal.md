@@ -4,9 +4,10 @@ This page records what the kernel checks about the pinned SQLite 3.55.0 WAL chec
 decoder, and the accepted-prefix scan built over them. It answers three questions in order: which C
 bytes were checked; which complete frames can be accepted; and what memory changes when validation
 fails. It then lists the theorems, the axiom evidence, the reproduction commands, and the limits of
-the claim. The subject is the emitted Lean term under the `Sealean.C.Source` semantics, not compiled
-machine code and not the C source's meaning; each theorem is a statement about that term under its
-stated admissions.
+the claim. The execution theorems are statements about the emitted Lean terms under the
+`Sealean.C.Source` semantics, not compiled machine code and not the C source's meaning; the scan
+equations and fold laws over `scan`, `extend`, `pages` and `committedFrames` are properties of the
+format model. Each theorem holds under its stated admissions.
 
 ## 1. Which C bytes were checked
 
@@ -152,7 +153,7 @@ predicate above. Seven exit-row witnesses have their own admitted heaps:
 `walDecodeFrame_witness_pageSizeZero`, `walDecodeFrame_witness_mismatchA` and
 `walDecodeFrame_witness_mismatchB`.
 
-**P3 — the accepted-prefix scan** (`Sealean/Sqlite/Wal/Prefix.lean:65-642`). The scan equations are
+**P3 — the accepted-prefix scan** (`Sealean/Sqlite/Wal/Prefix.lean:65-652`). The scan equations are
 C1 `scan_nil`, C2 `scan_cons_true` and C3 `scan_cons_false`; the prefix and stop laws are C4
 `scan_frames_prefix`, C5 `scan_take_frames` and C6 `scan_stop`; the append and fold laws are C7
 `scan_append`, C8 `scan_checksum_fold` and C9 `scan_header_fold`; the observation and page laws are
@@ -165,7 +166,9 @@ C13 `isCommitFrame_true_iff_dbSize`, C14 `committedFrames_suffix_noncommit`, C15
 `scan_multi_frame_late_reject_witness` accepts two frames and rejects a third, with the rejected
 candidate distinguished from the pair after the prefix. C24 `committed_pages_of_last_commit`, with
 helper `committedFrames_eq_self_of_last_commit`, gives the committed pages of a prefix that ends at
-a commit frame. `scan_observe_accepted` carries its own magic premise, and the decoder rows carry
+a commit frame. The scan equations, fold laws, page and commit results and the two witnesses are
+properties of the format model; C20 and C21 are the execution rows over the emitted decoder.
+`scan_observe_accepted` carries its own magic premise, and the decoder rows carry
 their admission and `RecoveryLayout` premises.
 
 **Axioms.** `Sealean/Checks.lean` re-elaborates and prints `#print axioms` for the P1, P2 and P3
@@ -196,10 +199,10 @@ bash tools/wal_native.sh --source DIR [--tarball PATH] [--cc CC] [--negative]
 
 `wal_source_pin.sh --check` without `--build` skips the four generated-header digests and reports
 them as skipped, never as passed. `tools/wal_native.sh` compiles `tests/wal/native_reference.c`
-against the regenerated projection after checking the `VERSION` value, `sha256(src/wal.c)`,
-`sha256(src/util.c)`, any supplied `--tarball` digest, and byte-identical regeneration of
-`c/sqlite/wal_pin.c`; it does not check the rest of the `c/sqlite/pins.tsv` closure or the four
-generated-header digests. With `--negative` it runs the unmutated control, then mutates the
+against the tracked projection after checking its byte-identical regeneration, the `VERSION` value,
+the `src/wal.c` and `src/util.c` digests, and any supplied `--tarball` digest; it does not check the
+rest of the `c/sqlite/pins.tsv` closure or the four generated-header digests.
+With `--negative` it runs the unmutated control, then mutates the
 swapped-loop accumulator line in a temporary copy of the projection and requires the harness to
 fail at `cksum-be-56-wrap-b`. None of these commands is part of `lake build`.
 

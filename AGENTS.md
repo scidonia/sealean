@@ -22,11 +22,12 @@ nix dev shell; `lake build` is the whole build.
   `bash tools/wal_source_pin.sh --check --source DIR [--build DIR]`,
   `bash c/sqlite/pin_contract.sh --source DIR --build DIR`, and
   `bash tools/wal_native.sh --source DIR [--tarball PATH] [--cc CC] [--negative]`.
-  The native check compiles `tests/wal/native_reference.c` against the
-  regenerated projection; `--negative` mutates the swapped-loop accumulator
-  line in a temporary copy and requires the harness to fail at
-  `cksum-be-56-wrap-b`. `wal_source_pin.sh --check` without `--build` skips the
-  four generated-header digests and reports them as skipped, never as passed.
+  The native check compiles `tests/wal/native_reference.c` against the tracked
+  projection after checking its byte-identical regeneration; `--negative` mutates
+  the swapped-loop accumulator line in a temporary copy and requires the
+  harness to fail at `cksum-be-56-wrap-b`. `wal_source_pin.sh --check` without
+  `--build` skips the four generated-header digests and reports them as skipped,
+  never as passed.
   The scripts never fetch the tree, and none of these checks is part of
   `lake build`.
 

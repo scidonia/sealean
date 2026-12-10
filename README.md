@@ -38,14 +38,17 @@ Every exit row is under `WalDecoderAdmitted`.
 
 The accepted-prefix results in `Sealean/Sqlite/Wal/Prefix.lean` (C1-C24) fold
 acceptance at a caller-supplied order through a caller-supplied finite frame
-list, stop at the first rejection, and agree with the format fold when every
-returned frame's contribution is a whole number of eight-byte groups; the
-decoder rows there take `WalDecoderAdmitted` and `RecoveryLayout P` per call, so
-no heap is threaded across calls and no recovery loop, filesystem I/O, index
-update, transaction application or commit handling is modelled. Acceptance
-means agreement with the format recurrence, not authenticity, and the claims are
-about the emitted terms under their stated admissions rather than about the C
-source's meaning or compiled code. `docs/sqlite-wal.md` is the full record;
+list, stop at the first rejection, and agree with the format fold when the
+24-byte WAL header is present and every returned frame's contribution is a
+whole number of eight-byte groups; the decoder rows there take
+`WalDecoderAdmitted` and `RecoveryLayout P` per call, so no heap is threaded
+across calls and no recovery loop, filesystem I/O, index update, transaction
+application or commit handling is modelled. Acceptance means agreement with the
+format recurrence, not authenticity. The execution claims
+(`walChecksum_correct`, `walDecodeFrame_correct` and the C20/C21 decoder rows)
+are about the emitted terms under their stated admissions, while the scan's
+equations and fold laws are format-model properties; neither is a claim about
+the C source's meaning or compiled code. `docs/sqlite-wal.md` is the full record;
 `docs/c-semantics.md` section 9 states what those readers refuse and where their
 trust boundaries lie.
 
