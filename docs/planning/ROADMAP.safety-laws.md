@@ -84,6 +84,37 @@ a proof is the conditional safety result.
           "basis": "boundary"
         }
       ]
+    },
+    {
+      "revision": 4,
+      "source": "#proposal",
+      "reason": "S4's record must link the measured btree provenance and the laws both ways; the triage record and the c-semantics Safety-laws section are merged surfaces, added for link-only corrections",
+      "changes": [
+        {
+          "item": "S4",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "README.md",
+            "AGENTS.md",
+            "docs/safety.md",
+            "docs/planning/btree-source-pin.md",
+            "Sealean/Sqlite/Btree/Safety.lean",
+            "docs/planning/ROADMAP.md"
+          ],
+          "to": [
+            "README.md",
+            "AGENTS.md",
+            "docs/safety.md",
+            "docs/planning/btree-source-pin.md",
+            "Sealean/Sqlite/Btree/Safety.lean",
+            "docs/planning/ROADMAP.md",
+            "tests/btree/triage.md",
+            "docs/c-semantics.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/safety-laws",
@@ -172,7 +203,9 @@ a proof is the conditional safety result.
         "docs/safety.md",
         "docs/planning/btree-source-pin.md",
         "Sealean/Sqlite/Btree/Safety.lean",
-        "docs/planning/ROADMAP.md"
+        "docs/planning/ROADMAP.md",
+        "tests/btree/triage.md",
+        "docs/c-semantics.md"
       ],
       "profile": "Focused",
       "workflow": "build-first",
