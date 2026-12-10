@@ -652,9 +652,12 @@ check_sensitivity() {
 # advertised route fail its witness comparison, while the same defective
 # generator stays deterministic across two plain emits and one emit under a
 # different locale and a zone far from UTC. The pristine control reproduces
-# the committed fixture and the recorded digest.
+# the committed fixture and the recorded digest, and its built generator
+# accepts the witness while refusing the baseline and a copy of the witness
+# truncated by one byte.
 check_witness() {
   local repo repo_bad gen bin e1 e2 e3 h want rc_ctrl w_re err=
+  local wpath bpath tpath wsize rcv rcb rct verr
 
   want=75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151
   w_re="^FAIL witness generator: (sha256 mismatch \\(expected $want, found [0-9a-f]{64}\\)|emitted bytes differ from c/pillow/witness/sof3_1200x1100\\.jpg)\$"
@@ -690,6 +693,34 @@ check_witness() {
       err="${err:+$err; }the committed generator's digest is ${h:-unknown}, expected $want"
     cmp -s "$e1" "$repo/c/pillow/witness/sof3_1200x1100.jpg" ||
       err="${err:+$err; }the committed generator does not reproduce c/pillow/witness/sof3_1200x1100.jpg"
+
+    wpath=$repo/c/pillow/witness/sof3_1200x1100.jpg
+    bpath=$repo/c/pillow/witness/baseline_dct_1200x1100.jpg
+    tpath=$TMP/witness-truncated.jpg
+    wsize=$(wc -c <"$wpath") ||
+      die_setup "cannot measure $wpath"
+    cp -- "$wpath" "$tpath" &&
+      truncate -s "$((wsize - 1))" -- "$tpath" ||
+      die_setup "cannot truncate a copy of $wpath"
+    [ "$(wc -c <"$tpath")" -eq "$((wsize - 1))" ] ||
+      die_setup "the truncated copy is $(wc -c <"$tpath") bytes, expected $((wsize - 1))"
+
+    "$bin" --verify "$wpath"
+    rcv=$?
+    "$bin" --verify "$bpath"
+    rcb=$?
+    "$bin" --verify "$tpath"
+    rct=$?
+
+    [ "$rcv" -eq 0 ] ||
+      verr="${verr:+$verr; }--verify of $wpath exited $rcv, expected 0"
+    [ "$rcb" -eq 1 ] ||
+      verr="${verr:+$verr; }--verify of the baseline $bpath exited $rcb, expected 1"
+    [ "$rct" -eq 1 ] ||
+      verr="${verr:+$verr; }--verify of the one-byte-truncated copy $tpath exited $rct, expected 1"
+    if [ -n "$verr" ]; then
+      err="${err:+$err; }generator: $verr"
+    fi
   fi
 
   repo_bad=$(repo_copy)
@@ -745,7 +776,7 @@ check_witness() {
   if [ -n "$err" ]; then
     fail witness "$err"
   else
-    pass witness "control reproduces $want; one Huffman value changed exits 1 with FAIL witness generator naming the digest mismatch, emits deterministic, fixture classifications unaffected"
+    pass witness "control reproduces $want; one Huffman value changed exits 1 with FAIL witness generator naming the digest mismatch, emits deterministic, fixture classifications unaffected; --verify exits 0 for the witness, 1 for the baseline and 1 for a copy truncated by one byte"
   fi
 }
 
