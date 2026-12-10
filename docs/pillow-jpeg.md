@@ -14,7 +14,7 @@ tag tarball digests are `d7ce60fdf8b3d3b4370ea213834d7c852b1ca16396d4e75e5046be8
 for Pillow 12.3.0, `edf59ba26a21ea6d7e6a3755fe139a57297704591c4113ad470dac9ac2ccaf5e` for
 Pillow 13.0.0 and `3a581ad5a3060cee69487aae0bc71a1f3be94b89f92215e32b43742ec4a5055c` for
 libjpeg-turbo 3.1.4 (`docs/planning/pillow-source-pin.md:26-34`). The full digest tables, the
-advisory commit comparison and the licence position stay in that pin page, sections 1-2.
+advisory commit comparison and the licence position stay in that pin page, sections 1 and 6.
 
 The tracked closure is `c/pillow/pins.tsv`: 21 `pinned` rows, one `generated` row and two
 `fixture` rows, 24 rows in all (`docs/planning/pillow-source-pin.md:104-106`). The projections
@@ -34,7 +34,7 @@ guard between `:202` and `:213`. The allocation test and the `state->bytes` expr
 (`docs/planning/pillow-source-pin.md` section 11).
 
 The layout slices read are compile-time `_Static_assert` observations. The 13.0.0
-`struct ImagingCodecStateInstance` is 88 bytes, alignment 8, with `xsize` at 24, `bits` at 48,
+`struct ImagingCodecStateInstance` is 88 bytes, with `xsize` at 24, `bits` at 48,
 `bytes` at 52, `planes` at 56, `buffer` at 64 and `context` at 72; the 12.3.0 struct is 80
 bytes, with `buffer` at 56, `context` at 64 and `fd` at 72, and no `planes`. The
 `struct jpeg_decompress_struct` is 632 bytes with `image_width` at 48, `image_height` at 52,
@@ -44,12 +44,15 @@ bytes, with `buffer` at 56, `context` at 64 and `fd` at 72, and no `planes`. The
 at 16. The probes `c/pillow/layout_probe.c` (51 rows) and `c/pillow/layout_probe_12.c` (16
 rows) record those rows (`docs/planning/pillow-source-pin.md:169-306`).
 
-The two fixtures are pinned with size and digest. `c/pillow/witness/sof3_1200x1100.jpg` is
-876354 bytes, sha256 `75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151`,
-SOF3 P=8 1200x1100 with one component and `Ss=1`.
+The two fixtures are pinned with size and digest in `tests/pillow/README.md:37-40`.
+`c/pillow/witness/sof3_1200x1100.jpg` is 876354 bytes, sha256
+`75b1b73205970f4f4ef86a1098ae29bb5744355b06303de58b23df4863852151`; its marker
+classification is SOF3 P=8 1200x1100 with one component and `Ss=1`
+(`docs/planning/pillow-source-pin.md:883-884`).
 `c/pillow/witness/baseline_dct_1200x1100.jpg` is 15855 bytes, sha256
-`57893874ee4287f27e9a66b05a95807cb0422f91480e6049c439f81f6791cca1`, SOF0 P=8 1200x1100
-with `Ss=0` (`tests/pillow/README.md:37-40`).
+`57893874ee4287f27e9a66b05a95807cb0422f91480e6049c439f81f6791cca1`; its
+classification is SOF0 P=8 1200x1100 with `Ss=0`
+(`docs/planning/pillow-source-pin.md:883-884`).
 
 ## 2. Which geometry and guard path is covered
 
@@ -158,7 +161,7 @@ store are modelled only as the `.broken` row with return `-1`
 emitted slice, not a whole-program proof that no other geometry is safe. The native legs are
 observations of two fixtures and two pinned builds; only AddressSanitizer diagnostics gate
 them, UndefinedBehaviorSanitizer does not, and the report's frame line numbers are the pinned
-upstream text (`tests/pillow/README.md:215-230`). No compiled-code correspondence is claimed,
+upstream text (`tests/pillow/README.md:215-231`). No compiled-code correspondence is claimed,
 and no claim is made about a compiled Pillow binary.
 
 The pin and the libjpeg inventory are in `docs/planning/pillow-source-pin.md`; the native
