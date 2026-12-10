@@ -34,6 +34,9 @@ import Init.Data.List.Lemmas
 import Init.Data.Nat.Lemmas
 import Sealean.Contracts.Safety
 
+set_option maxRecDepth 1000000
+set_option maxHeartbeats 1000000
+
 namespace Sealean.Sqlite.Btree
 
 open Sealean.Contracts
@@ -296,9 +299,9 @@ def computeCell (p : Page) (kind : PageKind) (cell maxLocal minLocal : Nat) :
           .ok { nKey := nPayload, payloadOff := cell + 4 + n1, nPayload := nPayload,
                 nLocal := nLocal, nSize := nSize }
 
-/-- The cell-size guard: the cell is below 65536 and ends by the usable
-size. It imposes no lower bound: the pinned parser's four-byte clamp is a
-parse-time step this model omits. -/
+/-- The cell-size guard: below 65536, and ends by the usable size. The pinned
+`btreeCellSizeCheck` tests only the pointer bounds and `pc+sz>usableSize`
+(`src/btree.c:2228,2234`); it has no lower bound on the size. -/
 def validateCell (p : Page) (cell : Nat) (info : CellInfo) : Except Corrupt CellInfo :=
   if info.nSize < 65536 then
     if cell + info.nSize ≤ p.usable then .ok info else .error .oversizeCell
@@ -390,9 +393,10 @@ def decode (p : Page) : Except Corrupt Decoded :=
 def DecodeReadSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d → ∀ r ∈ d.reads, ReadFits r.1 r.2 p.usable
 
-/-- Every admitted cell's extent fits and the admitted cell count does not
-exceed `MX_CELL`. No lower bound on a cell's size is claimed: the pinned
-parser's four-byte clamp is a parse-time step this model omits. -/
+/-- Every admitted cell's extent fits the usable area, and the admitted cell
+count does not exceed `MX_CELL`. No lower bound on the cell size is claimed:
+the size arithmetic omits the parse functions' four-byte floor, so a sub-four
+`nSize` is reachable in the model and is not a C extent. -/
 def AdmissionSafe (p : Page) : Prop :=
   ∀ d, decode p = .ok d →
     (∀ c ∈ d.state.cells, ReadFits c.off c.size p.usable) ∧
@@ -638,7 +642,6 @@ theorem parseCell_local_le_payload {p : Page} {kind : PageKind}
     cases h1 : getVarint p cell with
     | none =>
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
     | some pv =>
         obtain ⟨nPayload, n1⟩ := pv
@@ -646,48 +649,40 @@ theorem parseCell_local_le_payload {p : Page} {kind : PageKind}
         cases h2 : getVarint p (cell + n1) with
         | none =>
             simp only [h2] at hcomp
-            dsimp only at hcomp
             cases hcomp
         | some pv2 =>
             obtain ⟨nKey, n2⟩ := pv2
             simp only [h2] at hcomp
-            dsimp only at hcomp
             cases hcomp
             exact localPayload_le hminmax huse
   · simp only [computeCell] at hcomp
     cases h1 : getVarint p (cell + 4) with
     | none =>
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
     | some pv =>
         obtain ⟨nKey, n1⟩ := pv
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
         exact Nat.zero_le _
   · simp only [computeCell] at hcomp
     cases h1 : getVarint p cell with
     | none =>
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
     | some pv =>
         obtain ⟨nPayload, n1⟩ := pv
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
         exact localPayload_le hminmax huse
   · simp only [computeCell] at hcomp
     cases h1 : getVarint p (cell + 4) with
     | none =>
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
     | some pv =>
         obtain ⟨nPayload, n1⟩ := pv
         simp only [h1] at hcomp
-        dsimp only at hcomp
         cases hcomp
         exact localPayload_le hminmax huse
 
