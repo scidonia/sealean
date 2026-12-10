@@ -66,7 +66,8 @@ scripts use the same convention; `--help` prints each interface.
 `pins.tsv` records the digest of each source file the build input must carry,
 the digest of the two `lean_frontend` files the slice excludes by design (fork
 identity, checked when the supplied input carries them and counted when it does
-not), and the digest of the filtered unpatched tree. `versions.tsv` records the
-toolchain and OCaml library versions the recipe is pinned to. `--check-only`
-compares both, and the full build performs the same comparison before it
-patches anything.
+not), the digest of the filtered unpatched tree, and the digest of `run.sh`
+itself, so an edited runner makes the tracked fixtures stale. `versions.tsv`
+records the toolchain and OCaml library versions the recipe is pinned to.
+`--check-only` compares both, and the full build performs the same comparison
+before it patches anything.

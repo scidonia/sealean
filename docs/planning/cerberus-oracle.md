@@ -135,12 +135,13 @@ nothing matches where a match is expected.
 
 1. Delete every `.lem` line whose first token is `declare {lean}` or `declare
    lean`, because the upstream Lem package has no Lean backend. Observed: 580
-   declare lines deleted in 101 `.lem` files.
+   declare lines deleted from 48 of the slice's 101 `.lem` files.
 2. Remove `lean` from declaration target sets, including `{ocaml;lean}`,
    `{ocaml; lean}`, `{ocaml; coq; lean}`, `{ocaml; coq; isabelle; tex; lean}`
    and `{ ocaml;coq;lean}`. The edit copies `(* ... *)` comments verbatim, so a
    `{lean}` quoted inside a comment is not a target set. Observed: 47 target-set
-   members removed across 33 `.lem` files, and 0 remaining outside comments.
+   members removed — 41 from `frontend/concurrency/cmm_csem.lem` and 6 from
+   `frontend/concurrency/cmm_op.lem` — and 0 remaining outside comments.
 3. Replace the top-level `dune` `(dirs ...)` line with the one without `coq`
    and `runtime`. Observed: both entries removed from the one line.
 4. Remove `monomorphic` from the `(libraries ...)` line of
@@ -300,7 +301,9 @@ the five-field form with typed fields, and file names under `repo/` or
 SeaLean at this revision has no Cabs import. `docs/planning/ROADMAP.c-work.md`
 item C3 depends on C2 and consumes these same fixtures; it builds
 `Sealean/C/Frontend/Cabs.lean`, `Lexer.lean` and `Parser.lean` and the
-construct-by-construct differential against them. Not fed through a compiled importer in this item; C3's differential is where executable consumption lands.
+construct-by-construct differential against them. Not fed through a compiled
+importer in this item; C3's differential is where executable consumption lands.
+
 The fork's `CabsImport` is not compiled here: it needs a generated `Cabs`
 module from the fork's pinned `lem-lean` backend, which is unavailable offline,
 and the roadmap's rule that C3 construct the real Cabs types rather than a
