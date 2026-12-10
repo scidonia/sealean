@@ -7,8 +7,9 @@ talks about.
 Expressions are evaluated by the total functions below, which read each node's
 declared type: arithmetic converts its operands to the operation's type with
 `Val.cast` and applies `Val.arith`, a comparison converts to the common operand
-type and applies `Val.compare`, a pointer relational comparison compares the
-two offsets when both values are in one block and faults across blocks, a
+type and applies `Val.compare`, a pointer relational comparison orders two
+offsets only when both values are pointers to the same live block and both
+offsets lie in its extent, and faults `undefinedValue` otherwise, a
 shift converts the left operand to the result type and the right only to its
 own promotion, a cast converts with `castVal`, a conditional expression
 evaluates one arm and converts it to the result type, indexing addresses
@@ -167,21 +168,50 @@ def externBind (env : Env) (dest : Option (VarName × STy)) (ret : STy) (v : Val
       | .error f => .error f
       | .ok v' => .ok (Env.update env x v')
 
-/-- Relational comparison of two pointer values in the same block, by offset.
-The source layer's `ptrCmp` orders two live pointers in one block by offset and
-faults `undefinedValue` across blocks; the block is the model's comparison
-unit, an approximation of C's same-array-object rule. A non-pointer operand
-also faults. Equality and inequality keep `Val.compare`'s pointer comparison. -/
-def pointerOrder (op : SCmpOp) (a b : Val) : Except Fault Val :=
+/-- Relational comparison of two pointer values in the same live block, by
+offset. The source layer's `ptrCmp` orders two pointers only when `m.block? b`
+names a live allocation and both offsets lie in `[0, blk.size]` (one past the
+end included); a dead block, an offset outside the extent, or a different block
+faults `undefinedValue`. A non-pointer operand also faults. Equality and
+inequality keep `Val.compare`'s pointer comparison. -/
+def pointerOrder (m : Mem) (op : SCmpOp) (a b : Val) : Except Fault Val :=
   match op, a, b with
   | .lt, .ptr ba oa, .ptr bb ob =>
-      if ba = bb then .ok (.int (if oa < ob then 1 else 0)) else .error .undefinedValue
+      if ba = bb then
+        match m.block? ba with
+        | some blk =>
+            if oa ≤ blk.size ∧ ob ≤ blk.size then
+              .ok (.int (if oa < ob then 1 else 0))
+            else .error .undefinedValue
+        | none => .error .undefinedValue
+      else .error .undefinedValue
   | .le, .ptr ba oa, .ptr bb ob =>
-      if ba = bb then .ok (.int (if oa ≤ ob then 1 else 0)) else .error .undefinedValue
+      if ba = bb then
+        match m.block? ba with
+        | some blk =>
+            if oa ≤ blk.size ∧ ob ≤ blk.size then
+              .ok (.int (if oa ≤ ob then 1 else 0))
+            else .error .undefinedValue
+        | none => .error .undefinedValue
+      else .error .undefinedValue
   | .gt, .ptr ba oa, .ptr bb ob =>
-      if ba = bb then .ok (.int (if ob < oa then 1 else 0)) else .error .undefinedValue
+      if ba = bb then
+        match m.block? ba with
+        | some blk =>
+            if oa ≤ blk.size ∧ ob ≤ blk.size then
+              .ok (.int (if ob < oa then 1 else 0))
+            else .error .undefinedValue
+        | none => .error .undefinedValue
+      else .error .undefinedValue
   | .ge, .ptr ba oa, .ptr bb ob =>
-      if ba = bb then .ok (.int (if ob ≤ oa then 1 else 0)) else .error .undefinedValue
+      if ba = bb then
+        match m.block? ba with
+        | some blk =>
+            if oa ≤ blk.size ∧ ob ≤ blk.size then
+              .ok (.int (if ob ≤ oa then 1 else 0))
+            else .error .undefinedValue
+        | none => .error .undefinedValue
+      else .error .undefinedValue
   | _, _, _ => .error .undefinedValue
 
 /-- Evaluate an expression at its annotated type. -/
@@ -251,7 +281,7 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
       | .ok va =>
           match evalExpr env m b with
           | .error f => .error f
-          | .ok vb => pointerOrder op va vb
+          | .ok vb => pointerOrder m op va vb
   | .land a b =>
       match evalExpr env m a with
       | .error f => .error f

@@ -68,6 +68,49 @@ def okBool (r : Except Fault Bool) (b : Bool) : Bool :=
 #guard (Mem.load Mem.empty .u8 1 0).isOk == false
 #guard (Mem.store Mem.empty .u8 1 0 (.int 1)).isOk == false
 
+/-! ## Pointer ordering -/
+
+/-- Two live four-byte blocks, identities 1 and 2; block 0 (null) and block 3
+are dead. -/
+def pointerOrderMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some (Alloc.fresh 4)
+      else if b = 2 then some (Alloc.fresh 4)
+      else none
+    next := 3 }
+
+/-- `aData` at block 1 offset 0 and `aEnd` at its one-past offset 4. -/
+def pointerOrderEnv : Env := fun x =>
+  if x = "aData" then some (.ptr 1 0)
+  else if x = "aEnd" then some (.ptr 1 4)
+  else none
+
+-- a live, in-extent same-block pair orders (offset 4 is the one-past end)
+#guard okIs (Sealean.C.Source.pointerOrder pointerOrderMem .lt (.ptr 1 0) (.ptr 1 4))
+  (.int 1)
+-- a dead block faults
+#guard errIs (Sealean.C.Source.pointerOrder pointerOrderMem .lt (.ptr 3 0) (.ptr 3 1))
+  .undefinedValue
+-- an offset beyond the allocation faults
+#guard errIs (Sealean.C.Source.pointerOrder pointerOrderMem .lt (.ptr 1 0) (.ptr 1 5))
+  .undefinedValue
+-- a cross-block pair faults
+#guard errIs (Sealean.C.Source.pointerOrder pointerOrderMem .lt (.ptr 1 0) (.ptr 2 0))
+  .undefinedValue
+
+/-- The source evaluator threads the memory into the comparison: the live pair
+evaluates to `true`, so `evalExpr`'s `.ptrCmp` reaches the new rule. This also
+witnesses the adapted `evalCond_ptrCmp_lt` at a concrete instance. -/
+example :
+    Sealean.C.Source.evalCond pointerOrderEnv pointerOrderMem
+      (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32)))
+      = .ok true := by
+  rw [Sealean.Sqlite.Wal.evalCond_ptrCmp_lt (aBlock := 1) (blk := Alloc.fresh 4)
+    (o1 := 0) (o2 := 4)
+    (by simp [pointerOrderEnv]) (by simp [pointerOrderEnv])
+    (by simp [pointerOrderMem]) (by decide) (by decide)]
+  rfl
+
 /-! ## Expression evaluation -/
 
 def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none

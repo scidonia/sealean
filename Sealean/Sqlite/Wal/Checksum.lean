@@ -895,12 +895,16 @@ theorem byteswap32_eval {env : Env} {m : Mem} {x : SExpr} {L : Int}
 
 /-! ## The loop guard and the fold step -/
 
-theorem evalCond_ptrCmp_lt {env : Env} {m : Mem} {aBlock : Block} {o1 o2 : Offset}
+theorem evalCond_ptrCmp_lt {env : Env} {m : Mem} {aBlock : Block} {blk : Alloc}
+    {o1 o2 : Offset}
     (h1 : env "aData" = some (.ptr aBlock o1))
-    (h2 : env "aEnd" = some (.ptr aBlock o2)) :
+    (h2 : env "aEnd" = some (.ptr aBlock o2))
+    (hblk : m.blocks aBlock = some blk)
+    (ho1 : o1 ≤ blk.size) (ho2 : o2 ≤ blk.size) :
     Sealean.C.Source.evalCond env m (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32)))
       = .ok (decide (o1 < o2)) := by
-  simp only [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h1, h2, pointerOrder, Val.truthy]
+  simp only [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h1, h2,
+    Sealean.C.Source.pointerOrder, Mem.block?, hblk, ho1, ho2, Val.truthy]
   by_cases h : o1 < o2
   · simp [h]
   · simp [h]
@@ -2476,7 +2480,10 @@ theorem plainLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
     change Sealean.C.Source.evalCond (walLoopEnv e₀ aBlock aOff bytes .little seed j) m
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok true
     rw [evalCond_ptrCmp_lt (walLoopEnv_aData e₀ aBlock aOff bytes .little seed j)
-      (walLoopEnv_aEnd e₀ aBlock aOff bytes .little seed j hend)]
+      (walLoopEnv_aEnd e₀ aBlock aOff bytes .little seed j hend)
+      hblk (by
+        have h8' : 8 * j ≤ bytes.length := Nat.le_of_lt h8
+        exact Nat.le_trans (Nat.add_le_add_left h8' aOff) hbound) hbound]
     have hd : decide (aOff + 8 * j < aOff + bytes.length) = true := by
       by_cases h : aOff + 8 * j < aOff + bytes.length
       · simp [h]
@@ -2490,7 +2497,8 @@ theorem plainLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok false
     rw [evalCond_ptrCmp_lt
       (walLoopEnv_aData e₀ aBlock aOff bytes .little seed (bytes.length / 8))
-      (walLoopEnv_aEnd e₀ aBlock aOff bytes .little seed (bytes.length / 8) hend)]
+      (walLoopEnv_aEnd e₀ aBlock aOff bytes .little seed (bytes.length / 8) hend)
+      hblk (by rw [← hlen]; exact hbound) hbound]
     have hd : decide (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) = false := by
       have h : ¬ (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) := by omega
       simp [h]
@@ -2538,7 +2546,10 @@ theorem swapLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
     change Sealean.C.Source.evalCond (walSwapEnv e₀ aBlock aOff bytes .big seed j) m
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok true
     rw [evalCond_ptrCmp_lt (walSwapEnv_aData e₀ aBlock aOff bytes .big seed j)
-      (walSwapEnv_aEnd e₀ aBlock aOff bytes .big seed j hend)]
+      (walSwapEnv_aEnd e₀ aBlock aOff bytes .big seed j hend)
+      hblk (by
+        have h8' : 8 * j ≤ bytes.length := Nat.le_of_lt h8
+        exact Nat.le_trans (Nat.add_le_add_left h8' aOff) hbound) hbound]
     have hd : decide (aOff + 8 * j < aOff + bytes.length) = true := by
       by_cases h : aOff + 8 * j < aOff + bytes.length
       · simp [h]
@@ -2552,7 +2563,8 @@ theorem swapLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok false
     rw [evalCond_ptrCmp_lt
       (walSwapEnv_aData e₀ aBlock aOff bytes .big seed (bytes.length / 8))
-      (walSwapEnv_aEnd e₀ aBlock aOff bytes .big seed (bytes.length / 8) hend)]
+      (walSwapEnv_aEnd e₀ aBlock aOff bytes .big seed (bytes.length / 8) hend)
+      hblk (by rw [← hlen]; exact hbound) hbound]
     have hd : decide (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) = false := by
       have h : ¬ (aOff + 8 * (bytes.length / 8) < aOff + bytes.length) := by omega
       simp [h]
@@ -2622,7 +2634,10 @@ theorem unrolledLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
     change Sealean.C.Source.evalCond (walUnrolledEnv e₀ aBlock aOff bytes .little seed j) m
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok true
     rw [evalCond_ptrCmp_lt (walUnrolledEnv_aData e₀ aBlock aOff bytes .little seed j)
-      (walUnrolledEnv_aEnd e₀ aBlock aOff bytes .little seed j hend)]
+      (walUnrolledEnv_aEnd e₀ aBlock aOff bytes .little seed j hend)
+      hblk (by
+        have h64' : 64 * j ≤ bytes.length := Nat.le_of_lt h64
+        exact Nat.le_trans (Nat.add_le_add_left h64' aOff) hbound) hbound]
     have hd : decide (aOff + 64 * j < aOff + bytes.length) = true := by
       by_cases h : aOff + 64 * j < aOff + bytes.length
       · simp [h]
@@ -2636,7 +2651,8 @@ theorem unrolledLoop_halts {p : Program} {K : SCont} {e₀ : Env} {m : Mem}
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok false
     rw [evalCond_ptrCmp_lt
       (walUnrolledEnv_aData e₀ aBlock aOff bytes .little seed (bytes.length / 64))
-      (walUnrolledEnv_aEnd e₀ aBlock aOff bytes .little seed (bytes.length / 64) hend)]
+      (walUnrolledEnv_aEnd e₀ aBlock aOff bytes .little seed (bytes.length / 64) hend)
+      hblk (by rw [← hlen64]; exact hbound) hbound]
     have hd : decide (aOff + 64 * (bytes.length / 64) < aOff + bytes.length) = false := by
       have h : ¬ (aOff + 64 * (bytes.length / 64) < aOff + bytes.length) := by omega
       simp [h]

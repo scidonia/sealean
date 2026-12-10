@@ -282,10 +282,11 @@ expression forms it has:
   promotion.
 - `ptrCmp op a b`, a relational comparison (`<`, `<=`, `>`, `>=`) of two
   identical pointer types. Its typing rule requires a relational operator
-  (`SCmpOp.isRelational`); evaluation requires both values to be pointers in one
-  block and compares their offsets, and a different block faults
-  `undefinedValue`. Equality and inequality of pointers stay in `cmp` and use
-  `Val.compare`.
+  (`SCmpOp.isRelational`); evaluation requires both values to be pointers to
+  the same live block, with both offsets in `[0, size]` (one past the end
+  included). It compares their offsets; a dead block, an offset outside the
+  allocation's extent, or a different block faults `undefinedValue`. Equality
+  and inequality of pointers stay in `cmp` and use `Val.compare`.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
 - `fieldLoad base fname off t`, a struct field's value. The base's type is
@@ -667,7 +668,7 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two same-block pointers by offset and faults across blocks; the block is the model's comparison unit and liveness is not checked, an approximation of C's same-array-object rule |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one live block only when both offsets lie in the allocation's extent (`[0, size]`, one past included), and a dead block, an out-of-extent offset, or a cross-block pair faults; the block is the model's object unit, an approximation of C's same-array-object rule |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
@@ -770,11 +771,15 @@ semantics it borrows is the same one a compiler would target.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
 - Pointer order in these theorems is the source layer's `pointerOrder`
-  (`Sealean/C/Source/Exec.lean`): it orders two same-block pointers by offset
-  and faults `undefinedValue` across blocks, but it does not check that the
-  block is live. It approximates C's same-live-array-object rule.
-  `walChecksum_correct` and `walDecodeFrame_correct` are sound on their admitted
-  domains because each compared pair lies in one bounded admitted block. The
+  (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
+  offset only when both offsets lie in the allocation's extent (`[0, size]`,
+  one past included), and faults `undefinedValue` for a dead block, an
+  out-of-extent offset, or a cross-block pair. `walChecksum_correct` is sound
+  on its admitted domain because each compared pair lies in one bounded
+  admitted block, whose admission and loop invariants supply liveness and both
+  offsets' in-extent facts. `walDecodeFrame_correct` does not use pointer
+  ordering, so it makes no such claim. It approximates C's
+  same-live-array-object rule by taking the block as the object unit. The
   trusted-reader boundary is explicit: the kernel checks the emitted term and
   the execution theorems over it, not that elaboration preserves C meaning; the
   projection is textual and the selected preprocessor branches are those
