@@ -11,6 +11,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 
 import Sealean
 import Sealean.C.Source.Public
+import Sealean.Sqlite.Wal.Checksum
 
 namespace Sealean.Checks
 
@@ -480,4 +481,152 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.C.Source.shipped_json_parse_c_public_decode
 #print axioms Sealean.C.Source.shipped_json_parse_c_reference_agreement
 #print axioms Sealean.C.Source.shipped_json_parse_c_witness
+
+/-! ## SQLite WAL checksum support (P1) -/
+
+#print axioms Sealean.Sqlite.Wal.walChecksumBody_eq_prefix
+#print axioms Sealean.Sqlite.Wal.walChecksumMutantBody_ne_prefix
+#print axioms Sealean.Sqlite.Wal.walChecksumProg_lookup
+#print axioms Sealean.Sqlite.Wal.walChecksumEmittedFunc_shape
+#print axioms Sealean.Sqlite.Wal.walChecksumProgWithTail_eq
+#print axioms Sealean.Sqlite.Wal.SRun.zero
+#print axioms Sealean.Sqlite.Wal.SRun.step
+#print axioms Sealean.Sqlite.Wal.SRun.ret
+#print axioms Sealean.Sqlite.Wal.SRunN_append_gen
+#print axioms Sealean.Sqlite.Wal.SRunN_append
+#print axioms Sealean.Sqlite.Wal.bytesAlloc_cell_zero
+#print axioms Sealean.Sqlite.Wal.retTail_retNone
+#print axioms Sealean.Sqlite.Wal.retTail_seq_retNone
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_null
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_swap
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_seed
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_alias
+#print axioms Sealean.Sqlite.Wal.walChecksumAdmitted_unrolled
+#print axioms Sealean.Sqlite.Wal.extend_pair_little
+#print axioms Sealean.Sqlite.Wal.extend_pair_big
+#print axioms Sealean.Sqlite.Wal.u32_decode_bytes
+#print axioms Sealean.Sqlite.Wal.load_u32_eq_leWord
+#print axioms Sealean.Sqlite.Wal.castVal_u32_self
+#print axioms Sealean.Sqlite.Wal.castVal_u32_mod
+#print axioms Sealean.Sqlite.Wal.val_arith_band_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_add_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_shl_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_shr_u32
+#print axioms Sealean.Sqlite.Wal.val_arith_shl_u32'
+#print axioms Sealean.Sqlite.Wal.val_arith_shr_u32'
+#print axioms Sealean.Sqlite.Wal.int_of_nat_lt_pow
+#print axioms Sealean.Sqlite.Wal.natCast_ediv256
+#print axioms Sealean.Sqlite.Wal.natCast_ediv16777216
+#print axioms Sealean.Sqlite.Wal.walLandShiftMask
+#print axioms Sealean.Sqlite.Wal.walBswapNat_eq_bytes
+#print axioms Sealean.Sqlite.Wal.walExtract0
+#print axioms Sealean.Sqlite.Wal.walExtract1
+#print axioms Sealean.Sqlite.Wal.walExtract2
+#print axioms Sealean.Sqlite.Wal.walExtract3
+#print axioms Sealean.Sqlite.Wal.walBswapBytes_leWord
+#print axioms Sealean.Sqlite.Wal.walBswapNat_leWord
+#print axioms Sealean.Sqlite.Wal.walBswapInt
+#print axioms Sealean.Sqlite.Wal.byteswap32_eval
+#print axioms Sealean.Sqlite.Wal.evalCond_ptrCmp_lt
+#print axioms Sealean.Sqlite.Wal.extend_take_step
+#print axioms Sealean.Sqlite.Wal.byteAt_getD
+#print axioms Sealean.Sqlite.Wal.walByteAt_getD
+#print axioms Sealean.Sqlite.Wal.byteAt_lt_256
+#print axioms Sealean.Sqlite.Wal.walByteAt_take
+#print axioms Sealean.Sqlite.Wal.byteAt_drop_one
+#print axioms Sealean.Sqlite.Wal.walByteAt_drop
+#print axioms Sealean.Sqlite.Wal.byteAt_take8_drop
+#print axioms Sealean.Sqlite.Wal.leWord_take8_drop
+#print axioms Sealean.Sqlite.Wal.beWord_take8_drop
+#print axioms Sealean.Sqlite.Wal.byteAt_drop4_take8_drop
+#print axioms Sealean.Sqlite.Wal.leWord_drop4_take8_drop
+#print axioms Sealean.Sqlite.Wal.beWord_drop4_take8_drop
+#print axioms Sealean.Sqlite.Wal.leWord_lt
+#print axioms Sealean.Sqlite.Wal.beWord_lt
+#print axioms Sealean.Sqlite.Wal.walBswapNat_take8
+#print axioms Sealean.Sqlite.Wal.walBswapNat_drop4
+#print axioms Sealean.Sqlite.Wal.plainLoads
+#print axioms Sealean.Sqlite.Wal.int_add_emod_mod
+#print axioms Sealean.Sqlite.Wal.env_update_same
+#print axioms Sealean.Sqlite.Wal.env_update_ne
+#print axioms Sealean.Sqlite.Wal.plainEnvAfter_s1
+#print axioms Sealean.Sqlite.Wal.plainEnvAfter_s2
+#print axioms Sealean.Sqlite.Wal.plainEnvAfter_aData
+#print axioms Sealean.Sqlite.Wal.plainEnvAfter_tmp
+#print axioms Sealean.Sqlite.Wal.plainEnvAfter_other
+#print axioms Sealean.Sqlite.Wal.ptrAdd_zero
+#print axioms Sealean.Sqlite.Wal.ptrAdd_nat
+#print axioms Sealean.Sqlite.Wal.pairLoad0Eval
+#print axioms Sealean.Sqlite.Wal.pairLoad1Eval
+#print axioms Sealean.Sqlite.Wal.pairIncEval
+#print axioms Sealean.Sqlite.Wal.swapIncEval
+#print axioms Sealean.Sqlite.Wal.evalExpr_s1_add
+#print axioms Sealean.Sqlite.Wal.evalExpr_s2_add
+#print axioms Sealean.Sqlite.Wal.bswapWordEval
+#print axioms Sealean.Sqlite.Wal.plainStep
+#print axioms Sealean.Sqlite.Wal.swapEnvAfter_s1
+#print axioms Sealean.Sqlite.Wal.swapEnvAfter_s2
+#print axioms Sealean.Sqlite.Wal.swapEnvAfter_aData
+#print axioms Sealean.Sqlite.Wal.swapEnvAfter_other
+#print axioms Sealean.Sqlite.Wal.swapStep
+#print axioms Sealean.Sqlite.Wal.plainStep_pair_little
+#print axioms Sealean.Sqlite.Wal.swapStep_pair_big
+#print axioms Sealean.Sqlite.Wal.SRun.trans
+#print axioms Sealean.Sqlite.Wal.SRun.stepAny
+#print axioms Sealean.Sqlite.Wal.doWhileChain
+#print axioms Sealean.Sqlite.Wal.extend_a_lt
+#print axioms Sealean.Sqlite.Wal.extend_b_lt
+#print axioms Sealean.Sqlite.Wal.extend_group
+#print axioms Sealean.Sqlite.Wal.ite_zero_val
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_aData
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_s1
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_s2
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_tmp
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_other
+#print axioms Sealean.Sqlite.Wal.walSwapEnv_aData
+#print axioms Sealean.Sqlite.Wal.walSwapEnv_s1
+#print axioms Sealean.Sqlite.Wal.walSwapEnv_s2
+#print axioms Sealean.Sqlite.Wal.walSwapEnv_other
+#print axioms Sealean.Sqlite.Wal.walUnrolledEnv_aData
+#print axioms Sealean.Sqlite.Wal.walUnrolledEnv_s1
+#print axioms Sealean.Sqlite.Wal.walUnrolledEnv_s2
+#print axioms Sealean.Sqlite.Wal.walUnrolledEnv_other
+#print axioms Sealean.Sqlite.Wal.natCast_mod_two_pow
+#print axioms Sealean.Sqlite.Wal.natCast_add3
+#print axioms Sealean.Sqlite.Wal.step_a_int
+#print axioms Sealean.Sqlite.Wal.step_b_int
+#print axioms Sealean.Sqlite.Wal.plainEnvAfter_walLoopEnv
+#print axioms Sealean.Sqlite.Wal.swapEnvAfter_walSwapEnv
+#print axioms Sealean.Sqlite.Wal.pairPrefixStep
+#print axioms Sealean.Sqlite.Wal.plainStepAt
+#print axioms Sealean.Sqlite.Wal.swapStepAt
+#print axioms Sealean.Sqlite.Wal.walLoopEnv_aEnd
+#print axioms Sealean.Sqlite.Wal.walSwapEnv_aEnd
+#print axioms Sealean.Sqlite.Wal.walUnrolledEnv_aEnd
+#print axioms Sealean.Sqlite.Wal.pairPrefixStepAt
+#print axioms Sealean.Sqlite.Wal.unrolledRest_zero
+#print axioms Sealean.Sqlite.Wal.unrolledRest_succ
+#print axioms Sealean.Sqlite.Wal.unrolledRest_eight
+#print axioms Sealean.Sqlite.Wal.unrolledRest_run
+#print axioms Sealean.Sqlite.Wal.plainLoop_halts
+#print axioms Sealean.Sqlite.Wal.swapLoop_halts
+#print axioms Sealean.Sqlite.Wal.unrolledLoop_halts
+#print axioms Sealean.Sqlite.Wal.extend_64_little
+#print axioms Sealean.Sqlite.Wal.plainLoop_pair
+#print axioms Sealean.Sqlite.Wal.swapLoop_pair
+#print axioms Sealean.Sqlite.Wal.unrolledLoop_64
+
+#print axioms Sealean.Sqlite.Wal.bindParams_walChecksum
+#print axioms Sealean.Sqlite.Wal.truthy_ptr_null
+#print axioms Sealean.Sqlite.Wal.truthy_ptr_live
+#print axioms Sealean.Sqlite.Wal.truthy_int_zero
+#print axioms Sealean.Sqlite.Wal.truthy_int_ne
+#print axioms Sealean.Sqlite.Wal.castVal_u8_u32_ptr
+#print axioms Sealean.Sqlite.Wal.evalCond_seedCond
+#print axioms Sealean.Sqlite.Wal.evalCond_swapCond
+
+#print axioms Sealean.Sqlite.Wal.encodeInt_u32
+#print axioms Sealean.Sqlite.Wal.decodeBytes_byte4
+#print axioms Sealean.Sqlite.Wal.decodeBytes_encodeInt_u32
+
 end Sealean.Checks
