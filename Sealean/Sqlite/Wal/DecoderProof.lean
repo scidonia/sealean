@@ -2287,6 +2287,324 @@ theorem walChecksum_call_run_retSome
   exact ⟨_, SRunN.step (SStep.call walChecksumDecoder_lookup hargs)
     (sRunN_append hplug (SRunN.step htail (SRunN.zero _)))⟩
 
+/-! ## Allocation-free runs -/
+
+/-- Two heaps agree on the next identity and on which blocks are live. -/
+def HeapSame (m m' : Mem) : Prop :=
+  m'.next = m.next ∧ (∀ b : Block, m'.blocks b = none ↔ m.blocks b = none)
+
+theorem HeapSame.refl (m : Mem) : HeapSame m m :=
+  ⟨rfl, fun _ => Iff.rfl⟩
+
+theorem HeapSame.trans {m0 m1 m2 : Mem} (h1 : HeapSame m0 m1) (h2 : HeapSame m1 m2) :
+    HeapSame m0 m2 :=
+  ⟨h2.1.trans h1.1, fun b => (h2.2 b).trans (h1.2 b)⟩
+
+/-- The memory after a step, for the properties that no allocation changes. -/
+def HeapOutSame (m : Mem) : SOutcome → Prop
+  | .step s' => HeapSame m s'.mem
+  | .ret _ m' => HeapSame m m'
+  | .fault _ => True
+
+theorem HeapSame.heapOut {m0 m1 : Mem} (h : HeapSame m0 m1) {o : SOutcome}
+    (ho : HeapOutSame m1 o) : HeapOutSame m0 o := by
+  cases o with
+  | step s' => exact h.trans ho
+  | ret v m' => exact h.trans ho
+  | fault f => exact trivial
+
+/-- A successful store keeps the next identity and the live blocks. -/
+theorem store_heapSame {m : Mem} {c : Chunk} {b : Block} {o : Offset} {v : Val}
+    {m' : Mem} (h : m.store c b o v = .ok m') : HeapSame m m' := by
+  unfold Mem.store at h
+  split at h
+  · cases h
+  · rename_i blk hblk
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        · cases h
+        · cases h
+          refine ⟨rfl, ?_⟩
+          intro x
+          by_cases hx : x = b
+          · subst hx
+            simp [hblk]
+          · simp [hx]
+
+/-- A successful byte copy keeps the next identity and the live blocks. -/
+theorem copyBytes_heapSame {m : Mem} {src dst : Block × Offset} {n : Nat}
+    {m' : Mem} (h : copyBytes m src dst n = .ok m') : HeapSame m m' := by
+  induction n generalizing m src dst with
+  | zero =>
+      unfold copyBytes at h
+      cases h
+      exact HeapSame.refl m
+  | succ n ih =>
+      unfold copyBytes at h
+      split at h
+      · cases h
+      · rename_i v hv
+        split at h
+        · cases h
+        · rename_i m1 hst
+          exact (store_heapSame hst).trans (ih h)
+
+/-- A successful library transition keeps the next identity and live blocks. -/
+theorem externExec_heapSame {name : String} {m : Mem} {vs : List Val} {m' : Mem}
+    {r : Val} (h : externExec name m vs = .ok (m', r)) : HeapSame m m' := by
+  unfold externExec at h
+  split at h
+  · rename_i db doff sb soff n
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i hcopy
+        cases h
+        exact copyBytes_heapSame hcopy
+  · cases h
+
+/-- A successful library call keeps the next identity and live blocks. -/
+theorem externCallExec_heapSame {env : Env} {m : Mem} {name : String}
+    {args : List SExpr} {m' : Mem} {r : Val}
+    (h : externCallExec env m name args = .ok (m', r)) : HeapSame m m' := by
+  unfold externCallExec at h
+  split at h
+  · cases h
+  · rename_i ps ret hsig
+    split at h
+    · cases h
+    · exact externExec_heapSame h
+
+/-- A heap store through an lvalue keeps the next identity and live blocks. -/
+theorem storeLValue_heapSame {env : Env} {m : Mem} {lv : SLValue} {src : STy}
+    {v : Val} {m' : Mem}
+    (h : Sealean.C.Source.storeLValue env m lv src v = .ok m') : HeapSame m m' := by
+  unfold Sealean.C.Source.storeLValue at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i b o heval
+      split at h
+      · cases h
+      · exact store_heapSame h
+
+/-- A resumption keeps the next identity and the live blocks. -/
+theorem SResume_heapSame {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {o : SOutcome} (h : SResume env m p rt k o) :
+    HeapOutSame m o := by
+  induction h with
+  | stop => exact trivial
+  | seq => exact HeapSame.refl m
+  | loopTrue hc => exact HeapSame.refl m
+  | loopFalse hc hk ih => exact ih
+  | loopFault hc => exact trivial
+  | frame => exact trivial
+
+/-- A return resumption keeps the next identity and the live blocks. -/
+theorem SResumeRet_heapSame {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {v : Val} {o : SOutcome}
+    (h : SResumeRet env m p rt k v o) : HeapOutSame m o := by
+  induction h with
+  | stop v => exact HeapSame.refl m
+  | seq hk ih => exact ih
+  | loop hk ih => exact ih
+  | frameSome hc hk => exact SResume_heapSame hk
+  | frameCastFault hc => exact trivial
+  | frameNone hk => exact SResume_heapSame hk
+
+/-- A step from a state that allocates no cell keeps the next identity and the
+live blocks. -/
+theorem SStep_heapSame {s : SState} {o : SOutcome}
+    (hcell : SState.cellFree s = true) (h : SStep s o) :
+    HeapOutSame s.mem o := by
+  cases h with
+  | skipStep hres => exact SResume_heapSame hres
+  | seqStep => exact HeapSame.refl _
+  | declOk he hc hres => exact SResume_heapSame hres
+  | declFault he => exact trivial
+  | declCastFault he hc => exact trivial
+  | declCell ha hres =>
+      exact False.elim (by
+        simpa [SState.cellFree, SStmt.cellFree] using hcell)
+  | assignLocal he hc hres => exact SResume_heapSame hres
+  | assignLocalFault he => exact trivial
+  | assignLocalCastFault he hc => exact trivial
+  | assignHeap he hs hres =>
+      exact (storeLValue_heapSame hs).heapOut (SResume_heapSame hres)
+  | assignHeapEvalFault he => exact trivial
+  | assignHeapStoreFault he hs => exact trivial
+  | iteTrue hc => exact HeapSame.refl _
+  | iteFalse hc => exact HeapSame.refl _
+  | iteFault hc => exact trivial
+  | loopEnter hres => exact SResume_heapSame hres
+  | retNone hrt hres => exact SResumeRet_heapSame hres
+  | retSome he hc hres => exact SResumeRet_heapSame hres
+  | retFault he => exact trivial
+  | retCastFault he hc => exact trivial
+  | call hfn hargs => exact HeapSame.refl _
+  | callFault hfn hargs => exact trivial
+  | callUnresolved hfn => exact trivial
+  | externOk hsig hx hb hres =>
+      exact (externCallExec_heapSame hx).heapOut (SResume_heapSame hres)
+  | externCallFault hsig hx => exact trivial
+  | externDestCastFault hsig hx hb => exact trivial
+  | externUnresolved hsig => exact trivial
+
+/-- A resumption from a cell-free continuation reaches a cell-free state. -/
+theorem SResume_cellFree_step {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {c : SCont} {o : SOutcome} (h : SResume env m p rt c o) :
+    c.cellFree = true → ∀ {s' : SState}, o = .step s' → SState.cellFree s' = true := by
+  rw [SResume_iff_sResumeFun] at h
+  revert h
+  induction c with
+  | stop =>
+      intro h _ s' hs
+      rw [← h] at hs
+      cases hs
+  | seq b k ih =>
+      intro h hcf s' hs
+      rw [← h] at hs
+      cases hs
+      simpa [SState.cellFree, SCont.cellFree] using hcf
+  | loop cond body k ih =>
+      intro h hcf s' hs
+      simp only [sResumeFun] at h
+      split at h
+      · rw [← h] at hs
+        cases hs
+        simp only [SCont.cellFree, Bool.and_eq_true] at hcf
+        simp [SState.cellFree, SCont.cellFree, hcf.1, hcf.2]
+      · have hcf' : k.cellFree = true := by
+          have h := hcf
+          simp only [SCont.cellFree, Bool.and_eq_true] at h
+          exact h.2
+        exact ih h hcf' hs
+      · rw [← h] at hs
+        cases hs
+  | frame env' dest rt' k ih =>
+      intro h _ s' hs
+      rw [← h] at hs
+      cases hs
+
+/-- A return resumption from a cell-free continuation reaches a cell-free
+state. -/
+theorem SResumeRet_cellFree_step {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {c : SCont} {v : Val} {o : SOutcome} (h : SResumeRet env m p rt c v o) :
+    c.cellFree = true → ∀ {s' : SState}, o = .step s' → SState.cellFree s' = true := by
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  revert h
+  induction c with
+  | stop =>
+      intro h _ s' hs
+      rw [← h] at hs
+      cases hs
+  | seq b k ih =>
+      intro h hcf s' hs
+      have hcf' : k.cellFree = true := by
+        have h := hcf
+        simp only [SCont.cellFree, Bool.and_eq_true] at h
+        exact h.2
+      exact ih h hcf' hs
+  | loop cond body k ih =>
+      intro h hcf s' hs
+      have hcf' : k.cellFree = true := by
+        have h := hcf
+        simp only [SCont.cellFree, Bool.and_eq_true] at h
+        exact h.2
+      exact ih h hcf' hs
+  | frame env' dest rt' k ih =>
+      cases dest with
+      | none =>
+          intro h hcf s' hs
+          simp only [sResumeRetFun] at h
+          exact SResume_cellFree_step
+            ((Sealean.C.Source.SResume_iff_sResumeFun env' m p rt' k _).2 h) hcf hs
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          intro h hcf s' hs
+          simp only [sResumeRetFun] at h
+          split at h
+          · exact SResume_cellFree_step
+              ((Sealean.C.Source.SResume_iff_sResumeFun _ m p rt' k _).2 h) hcf hs
+          · rw [← h] at hs
+            cases hs
+
+/-- A continuing step from a call-free and cell-free state reaches a cell-free
+state. -/
+theorem SStep_cellFree_step {s s' : SState}
+    (hcall : SState.callFree s = true) (hcell : SState.cellFree s = true)
+    (h : SStep s (.step s')) : SState.cellFree s' = true := by
+  cases h with
+  | skipStep hres =>
+      exact SResume_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+  | seqStep =>
+      simp only [SState.cellFree, SStmt.cellFree, SCont.cellFree,
+        Bool.and_eq_true] at hcell ⊢
+      simp_all
+  | declOk he hc hres =>
+      exact SResume_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+  | declCell ha hres =>
+      exact False.elim (by simpa [SState.cellFree, SStmt.cellFree] using hcell)
+  | assignLocal he hc hres =>
+      exact SResume_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+  | assignHeap he hs hres =>
+      exact SResume_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+  | iteTrue hc =>
+      simp only [SState.cellFree, SStmt.cellFree, SCont.cellFree,
+        Bool.and_eq_true] at hcell ⊢
+      simp_all
+  | iteFalse hc =>
+      simp only [SState.cellFree, SStmt.cellFree, SCont.cellFree,
+        Bool.and_eq_true] at hcell ⊢
+      simp_all
+  | loopEnter hres =>
+      exact SResume_cellFree_step hres hcell rfl
+  | call hfn hargs =>
+      exact False.elim (by simpa [SState.callFree, SStmt.callFree] using hcall)
+  | retNone hrt hres =>
+      exact SResumeRet_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+  | retSome he hc hres =>
+      exact SResumeRet_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+  | externOk hsig hx hb hres =>
+      exact SResume_cellFree_step hres
+        (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
+
+/-- A finite run from a call-free and cell-free state keeps the next identity
+and the live blocks. -/
+theorem SRunN_heapSame {s : SState} {n : Nat} {o : SOutcome}
+    (h : SRunN s n o) (hcall : SState.callFree s = true)
+    (hcell : SState.cellFree s = true) : HeapOutSame s.mem o := by
+  revert hcall hcell
+  induction h with
+  | zero s0 => intro _ _; exact HeapSame.refl _
+  | ret hstep =>
+      intro hcall hcell
+      exact SStep_heapSame hcell hstep
+  | fault hstep =>
+      intro hcall hcell
+      exact trivial
+  | step hstep _ ih =>
+      intro hcall hcell
+      have hs := SStep_heapSame hcell hstep
+      have hcall' := SStep_callFree_step hcall hstep
+      have hcell' := SStep_cellFree_step hcall hcell hstep
+      cases o with
+      | step s'' => exact hs.trans (ih hcall' hcell')
+      | ret v m' => exact hs.trans (ih hcall' hcell')
+      | fault f => exact trivial
+
+
 /-- One decoder checksum call: the emitted void body runs at the caller's
 frame, and the rolling pair is the extended seed. -/
 theorem walChecksumDecoder_call
@@ -2309,7 +2627,9 @@ theorem walChecksumDecoder_call
       m'.load .u32 aOutBlock aOutOff = .ok (.int ((extend order seed bytes).a : Int)) ∧
       m'.load .u32 aOutBlock (aOutOff + 4) =
         .ok (.int ((extend order seed bytes).b : Int)) ∧
-      OutsideOutputFrame m m' aOutBlock aOutOff := by
+      OutsideOutputFrame m m' aOutBlock aOutOff ∧
+      m'.next = m.next ∧
+      (∀ b : Block, m'.blocks b = none ↔ m.blocks b = none) := by
   let args : List Val :=
     [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int),
       aIn, .ptr aOutBlock aOutOff]
@@ -2330,6 +2650,9 @@ theorem walChecksumDecoder_call
   rw [hf] at hrun
   have hcf : SState.callFree (Sealean.C.Source.initState body
       (walChecksumProgWithTail walBodyTail) args m) = true := rfl
+  have hcell : SState.cellFree (Sealean.C.Source.initState body
+      (walChecksumProgWithTail walBodyTail) args m) = true := rfl
+  have hheap : HeapSame m m' := SRunN_heapSame hrun hcf hcell
   have hrun' := SRunN_prog_irrel hcf hrun walDecoderProg
   obtain ⟨n', s', hrunSep, hlast, hn⟩ := SRunN_split_last hrun' rfl
   cases hlast with
@@ -2350,7 +2673,7 @@ theorem walChecksumDecoder_call
       rw [hprog] at hres hrunSep
       obtain ⟨n, hnrun⟩ := walChecksum_call_run_retNone
         (vs := args) hargs hrunSep hrt hres
-      refine ⟨_, n, hnrun, ?_, ?_, ?_⟩
+      refine ⟨_, n, hnrun, ?_, ?_, ?_, hheap.1, hheap.2⟩
       · exact (by simpa [hord] using h1)
       · exact (by simpa [hord] using h2)
       · exact h3
@@ -2366,7 +2689,7 @@ theorem walChecksumDecoder_call
       rw [hprog] at hres hrunSep
       obtain ⟨n, hnrun⟩ := walChecksum_call_run_retSome
         (vs := args) hargs hrunSep he hc hres
-      refine ⟨_, n, hnrun, ?_, ?_, ?_⟩
+      refine ⟨_, n, hnrun, ?_, ?_, ?_, hheap.1, hheap.2⟩
       · exact (by simpa [hord] using h1)
       · exact (by simpa [hord] using h2)
       · exact h3
@@ -3122,7 +3445,9 @@ theorem walDec_cksumCall1 {P : WalDecoderPointers} {order : ByteOrder}
         .ok (.int ((extend order previous (f.hdr.take 8)).a : Int)) ∧
       m₁.load .u32 P.walBlock (P.walOff + 100) =
         .ok (.int ((extend order previous (f.hdr.take 8)).b : Int)) ∧
-      OutsideOutputFrame m m₁ P.walBlock (P.walOff + 96) := by
+      OutsideOutputFrame m m₁ P.walBlock (P.walOff + 96) ∧
+      m₁.next = m.next ∧
+      (∀ b : Block, m₁.blocks b = none ↔ m.blocks b = none) := by
   have hW := walChecksumAdmitted_hdr P order previous f m hAdm
   have hord : orderOfSelector (order = .little) = order :=
     orderOfSelector_eq_self order
@@ -3172,7 +3497,9 @@ theorem walDec_cksumCall2 {P : WalDecoderPointers} {order : ByteOrder}
       m₂.load .u32 P.walBlock (P.walOff + 100) =
         .ok (.int ((extend order
           (extend order previous (f.hdr.take 8)) f.page).b : Int)) ∧
-      OutsideOutputFrame m₁ m₂ P.walBlock (P.walOff + 96) := by
+      OutsideOutputFrame m₁ m₂ P.walBlock (P.walOff + 96) ∧
+      m₂.next = m₁.next ∧
+      (∀ b : Block, m₂.blocks b = none ↔ m₁.blocks b = none) := by
   have hAdmKeep : WalDecoderAdmitted P order previous f m := hAdm
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe, hpiNe, hpnNe, hdataNe, hframeNe, hwalInb, hwalAl, hszLoad, hbigEnd, hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl, hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb, hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame, hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hAdm
   have hpageLen : f.page.length = (decodeWalHeader f.wal).pageSize := by
@@ -3230,13 +3557,15 @@ theorem walDec_cksumPair {P : WalDecoderPointers} {order : ByteOrder}
         .ok (.int ((candidate order previous f).a : Int)) ∧
       m₂.load .u32 P.walBlock (P.walOff + 100) =
         .ok (.int ((candidate order previous f).b : Int)) ∧
-      OutsideOutputFrame m m₂ P.walBlock (P.walOff + 96) := by
+      OutsideOutputFrame m m₂ P.walBlock (P.walOff + 96) ∧
+      m₂.next = m.next ∧
+      (∀ b : Block, m₂.blocks b = none ↔ m.blocks b = none) := by
   have hAdmKeep : WalDecoderAdmitted P order previous f m := hAdm
   obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe, hpiNe, hpnNe, hdataNe, hframeNe, hwalInb, hwalAl, hszLoad, hbigEnd, hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl, hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb, hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame, hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := hAdm
   have htakeLen : (f.hdr.take 8).length = 8 := by
     rw [List.length_take, hhdrLen]; decide
   have htakeMod : (f.hdr.take 8).length % 8 = 0 := by rw [htakeLen]
-  obtain ⟨m₁, n₁, hrun₁, hcell₁a, hcell₁b, hframe₁⟩ :=
+  obtain ⟨m₁, n₁, hrun₁, hcell₁a, hcell₁b, hframe₁, hnext₁, hpres₁⟩ :=
     walDec_cksumCall1 (rest := .seq walDecCksumCall2 rest) (K := K)
       hAdmKeep hnative haFrame haCksum
   have hrun₁' : SRunN ⟨env, m, walDecoderProg, retTy,
@@ -3250,18 +3579,21 @@ theorem walDec_cksumPair {P : WalDecoderPointers} {order : ByteOrder}
       .ok (.int ((decodeWalHeader f.wal).pageSize : Int)) := by
     rw [hsizPage₀]
     exact hszLoad
-  obtain ⟨m₂, n₂, hrun₂, hcell₂a, hcell₂b, hframe₂⟩ :=
+  obtain ⟨m₂, n₂, hrun₂, hcell₂a, hcell₂b, hframe₂, hnext₂, hpres₂⟩ :=
     walDec_cksumCall2 (rest := rest) (K := K)
       hAdmKeep hsz hmeta hcell₁a hcell₁b hframe₁ hsizPage
       hnative hpWal haData haCksum
   refine ⟨m₂, (1 + n₁) + (1 + n₂), ?_, ?_, ?_,
-    OutsideOutputFrame.trans hframe₁ hframe₂⟩
+    OutsideOutputFrame.trans hframe₁ hframe₂, ?_, ?_⟩
   · exact sRunN_append hrun₁'
       (sRunN_append (SRunN.step SStep.seqStep (SRunN.zero _)) hrun₂)
   · rw [← extend_append order previous (f.hdr.take 8) f.page htakeMod] at hcell₂a
     simpa [candidate] using hcell₂a
   · rw [← extend_append order previous (f.hdr.take 8) f.page htakeMod] at hcell₂b
     simpa [candidate] using hcell₂b
+  · rw [hnext₂, hnext₁]
+  · intro b
+    exact (hpres₂ b).trans (hpres₁ b)
 
 
 /-! ## The early exit rows -/
