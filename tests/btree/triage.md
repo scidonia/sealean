@@ -4,8 +4,9 @@ The model side of this record is fixed by kernel theorems in
 `Sealean/Sqlite/Btree/SafetyProof.lean`; the C side is the pinned projection
 `c/sqlite-btree/btree_pin.c` compiled by `tests/btree/native_probe.c` and driven
 by `tools/btree_native.sh`. The measured tree is the base revision
-`2b052f2464b204670df8af3415f29b22762c5024` together with the probe, the script
-and this record. The projection digest under test is
+`2b052f2464b204670df8af3415f29b22762c5024` together with the probe, the script,
+the proof module `Sealean/Sqlite/Btree/SafetyProof.lean` that fixes the model
+column, and this record. The projection digest under test is
 `212c22468ad34f5ff8e4bdb730073651f42c64c010a2ecdcb7635a1488edd11e`.
 
 ## Invocation
@@ -25,6 +26,12 @@ nix shell nixpkgs#gcc -c bash -c 'gcc -std=c11 -Wall -Wextra -Werror \
   ASAN_OPTIONS=detect_leaks=0:abort_on_error=0:symbolize=1 \
   UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   /tmp/s3-exact lookahead > /tmp/s3-exact.out 2> /tmp/s3-exact.err'
+```
+
+The route is also pinned by its behavior contract:
+
+```
+nix shell nixpkgs#gcc -c bash -c 'bash tests/btree/native_witness_contract.sh --cc gcc'
 ```
 
 Compiler: `gcc (GCC) 15.3.0`. Sanitizer runtime: `libasan`/`libubsan`
@@ -76,6 +83,18 @@ every row, and the mutation (`if( pc+sz>usableSize ){` to
 `btree: asan exact-lookahead heap-buffer-overflow READ of size 1 512-byte region`
 after `PASS B9_exact_good_control` and before `PASS B10_lookahead_exact_asan`,
 summarising the exact-lookahead sanitizer report.
+
+### Route behavior contract
+
+`tests/btree/native_witness_contract.sh` drives the route
+`bash tools/btree_native.sh --cc gcc --negative` and asserts over that route's
+report alone. These rows are the contract's own, not the route's rows above:
+
+```
+PASS H1 pager-shaped report
+PASS H2 negative control
+2 passed, 0 failed
+```
 
 ## Observed sanitizer report
 
