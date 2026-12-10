@@ -140,9 +140,10 @@ the decoded page size or a zero page size, a page size that is zero or `HelperLe
 144-byte `Wal` context with the page size at `+56`, the byte-order byte at `+85`, the salt bytes at
 `+104..112` and the previous pair at `+96/+100`, writable aligned output cells, and disjointness of
 all checked ranges. The heap's next identity is unused and every live block is below it;
-`previous.a` and `previous.b` are below `2^32`; the 144-byte `Wal` checksum pair at `P.walOff+96` is
-writable; and the frame-header cells at `P.frameBlock`/`P.frameOff` match `f.hdr` while the page
-cells at `P.dataBlock`/`P.dataOff` match `f.page`. The landed page-size admission is `HelperLength`,
+`previous.a` and `previous.b` are below `2^32`; the checksum pair at
+`P.walOff+96` inside the 144-byte `Wal` context is writable; and the frame-header
+cells at `P.frameBlock`/`P.frameOff` match `f.hdr` while the page cells at
+`P.dataBlock`/`P.dataOff` match `f.page`. The landed page-size admission is `HelperLength`,
 not a powers-of-two predicate:
 SQLite's own page sizes are powers of two from 512 to 65536, but the theorem's premise is the
 predicate above. Seven exit-row witnesses have their own admitted heaps:

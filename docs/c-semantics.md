@@ -706,13 +706,14 @@ semantics it borrows is the same one a compiler would target.
   types with their field-load, field-address and array-decay nodes, and the
   library statement `externCall` with the `memcmp` and `bswap32` expressions)
   extend the checked subset; a translation unit that uses them is read by its
-  own trusted reader. The reader is trusted: the kernel checks the emitted
-  term's typing and shape controls, and for the WAL units it also checks
-  execution theorems over the term — `walChecksum_correct`,
-  `walDecodeFrame_correct`, and the accepted-prefix results in
+  own trusted reader. The kernel checks the emitted term's typing and shape
+  controls, and for the WAL units it also checks execution theorems over the
+  term — `walChecksum_correct`, `walDecodeFrame_correct`, and the decoder rows
+  `scan_accept_row` and `scan_reject_row` over the prefix scan in
   `Sealean/Sqlite/Wal/Prefix.lean` — which are claims about the emitted term
-  under the stated admissions, not about the C source's meaning. The WAL
-  checksum unit is the first such translation unit:
+  under the stated admissions, not about the C source's meaning. The scan's own
+  equations and fold laws are properties of the format model, not of an
+  execution. The WAL checksum unit is the first such translation unit:
   `Sealean/Sqlite/Wal/Program.lean` reads the pinned `c/sqlite/wal_pin.c` at
   elaboration time, strips comments, tokenizes, locates the unique
   `static void walChecksumBytes` definition,
