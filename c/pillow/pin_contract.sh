@@ -452,14 +452,23 @@ EOF
   fi
 }
 
-# layout: the advertised route compiles the tracked probe in both views and
-# requires the 51 recorded rows. A throwaway probe whose printed
-# output_width row reads 132 exits 1 with the FAIL line naming
+# layout: the advertised route compiles the tracked probes and requires the
+# 51 recorded 13.0.0 rows and the 16 recorded 12.3.0 rows. A throwaway probe
+# whose printed output_width row reads 132 exits 1 with the FAIL line naming
 # field.jpeg_decompress_struct.output_width, and a repository copy without
 # c/pillow/layout_probe.c exits 1 with the checker's two absent-file FAIL
-# lines; neither may print a layout PASS line.
+# lines; neither may print a layout PASS line. A throwaway repository copy
+# whose 12.3.0 probe prints a wrong bytes, buffer, context or fd row exits 1
+# with the FAIL line naming that row, field and expected value while the
+# 13.0.0 lines still pass; a copy without c/pillow/layout_probe_12.c exits 1
+# with the absent-file FAIL line. A missing 12.3.0 probe is a FAIL, never a
+# harness error.
 check_layout() {
-  local repo repo_bad repo_noprobe probe line err=
+  local repo repo_bad repo_noprobe probe line err= i
+  local -a r_fields=(bytes buffer context fd)
+  local -a r_expected=(52 56 64 72)
+  local -a r_defect=(50 54 62 70)
+  local -a r_row=(13 14 15 16)
 
   if [ -z "$PYINC" ] &&
       { ! command -v python3-config >/dev/null 2>&1 ||
@@ -476,6 +485,8 @@ check_layout() {
     err="${err:+$err; }no PASS layout probe line"
   has_line "$TMP/layout-control.log" '^PASS layout probe \(internal view\)$' ||
     err="${err:+$err; }no PASS layout probe (internal view) line"
+  has_line "$TMP/layout-control.log" '^PASS layout probe \(12\.3\.0\)$' ||
+    err="${err:+$err; }no PASS layout probe (12.3.0) line"
 
   repo_bad=$(repo_copy)
   probe=$repo_bad/c/pillow/layout_probe.c
@@ -523,10 +534,73 @@ check_layout() {
   has_line "$TMP/layout-absent.log" '^PASS layout probe \(internal view\)$' &&
     err="${err:+$err; }an internal-view layout PASS line was printed for the absent probe"
 
+  # Each named 12.3.0 row is rewritten in its own repository copy. The rewrite
+  # replaces the printed argument only: the probe's _Static_asserts still hold
+  # the real offset, so the probe compiles and reports the wrong printed row.
+  repo_bad=$(repo_copy)
+  probe=$repo_bad/c/pillow/layout_probe_12.c
+  if [ ! -f "$probe" ]; then
+    err="${err:+$err; }c/pillow/layout_probe_12.c is absent from the repository copy"
+  else
+    for i in "${!r_fields[@]}"; do
+      repo_bad=$(repo_copy)
+      probe=$repo_bad/c/pillow/layout_probe_12.c
+      [ -f "$probe" ] ||
+        die_setup "cannot construct the 12.3.0 layout defect: $probe is absent"
+      grep -Fq "_Static_assert(offsetof(struct ImagingCodecStateInstance, ${r_fields[$i]}) == ${r_expected[$i]}," \
+          "$probe" ||
+        die_setup "cannot construct the 12.3.0 layout defect: $probe has no _Static_assert for ${r_fields[$i]} at ${r_expected[$i]}"
+      line=$(grep -nF "printf(\"field\tImagingCodecStateInstance.${r_fields[$i]}\t%zu\n\"," \
+          "$probe" | cut -d: -f1)
+      [ -n "$line" ] ||
+        die_setup "cannot construct the 12.3.0 layout defect: $probe has no printed ${r_fields[$i]} row"
+      sed -n "$((line + 1))p" "$probe" |
+          grep -Fq "offsetof(struct ImagingCodecStateInstance, ${r_fields[$i]})" ||
+        die_setup "cannot construct the 12.3.0 layout defect: the printed ${r_fields[$i]} row of $probe is not where expected"
+      sed -i "$((line + 1))s/.*/         (size_t)${r_defect[$i]});/" "$probe" ||
+        die_setup "cannot rewrite the printed ${r_fields[$i]} row of $probe"
+
+      route "$TMP/layout-12-${r_fields[$i]}.log" "$P12" "$P13" "$LJ" "$LJB" "$repo_bad"
+
+      [ "$RC" -eq 1 ] ||
+        err="${err:+$err; }12.3.0 ${r_fields[$i]} row printed ${r_defect[$i]} exited $RC, expected 1"
+      has_line "$TMP/layout-12-${r_fields[$i]}.log" \
+        "^FAIL layout probe \(12\.3\.0\): row ${r_row[$i]} field\.ImagingCodecStateInstance\.${r_fields[$i]} is ${r_defect[$i]}, expected ${r_expected[$i]}\$" ||
+        err="${err:+$err; }no FAIL line naming row ${r_row[$i]} field.ImagingCodecStateInstance.${r_fields[$i]} is ${r_defect[$i]}, expected ${r_expected[$i]}"
+      has_line "$TMP/layout-12-${r_fields[$i]}.log" '^PASS layout probe \(12\.3\.0\)$' &&
+        err="${err:+$err; }a 12.3.0 layout PASS line was printed for the ${r_fields[$i]} defect"
+      has_line "$TMP/layout-12-${r_fields[$i]}.log" '^PASS layout probe$' ||
+        err="${err:+$err; }the 13.0.0 layout PASS line flipped with the ${r_fields[$i]} defect"
+      has_line "$TMP/layout-12-${r_fields[$i]}.log" '^PASS layout probe \(internal view\)$' ||
+        err="${err:+$err; }the 13.0.0 internal-view layout PASS line flipped with the ${r_fields[$i]} defect"
+    done
+  fi
+
+  repo_noprobe=$(repo_copy)
+  probe=$repo_noprobe/c/pillow/layout_probe_12.c
+  rm -f -- "$probe" || die_setup "cannot remove $probe"
+  [ ! -e "$probe" ] || die_setup "$probe still exists"
+
+  route "$TMP/layout-12-absent.log" "$P12" "$P13" "$LJ" "$LJB" "$repo_noprobe"
+
+  [ "$RC" -eq 1 ] ||
+    err="${err:+$err; }12.3.0 absent probe exited $RC, expected 1"
+  has_line "$TMP/layout-12-absent.log" \
+    '^FAIL layout probe \(12\.3\.0\): c/pillow/layout_probe_12\.c is absent$' ||
+    err="${err:+$err; }no FAIL layout probe (12.3.0) line naming the absent c/pillow/layout_probe_12.c"
+  has_line "$TMP/layout-12-absent.log" '^PASS layout probe \(12\.3\.0\)$' &&
+    err="${err:+$err; }a 12.3.0 layout PASS line was printed for the absent probe"
+  has_line "$TMP/layout-12-absent.log" '^PASS layout probe$' ||
+    err="${err:+$err; }the 13.0.0 layout PASS line flipped with the absent 12.3.0 probe"
+  has_line "$TMP/layout-12-absent.log" '^PASS layout probe \(internal view\)$' ||
+    err="${err:+$err; }the 13.0.0 internal-view layout PASS line flipped with the absent 12.3.0 probe"
+  [ "$(grep -c '^FAIL ' "$TMP/layout-12-absent.log")" -eq 1 ] ||
+    err="${err:+$err; }the absent 12.3.0 probe run printed $(grep -c '^FAIL ' "$TMP/layout-12-absent.log") FAIL lines, expected exactly 1"
+
   if [ -n "$err" ]; then
     fail layout "$err"
   else
-    pass layout "control exits 0 with PASS layout probe and PASS layout probe (internal view); printed output_width 132 exits 1 with FAIL naming field.jpeg_decompress_struct.output_width; absent c/pillow/layout_probe.c exits 1 with FAIL layout probe and FAIL layout probe (internal view)"
+    pass layout "control exits 0 with PASS layout probe, PASS layout probe (internal view) and PASS layout probe (12.3.0); printed output_width 132 exits 1 with FAIL naming field.jpeg_decompress_struct.output_width; printed 12.3.0 bytes 50, buffer 54, context 62 and fd 70 each exit 1 with the FAIL line naming that row, field and expected value while both 13.0.0 PASS lines remain; absent c/pillow/layout_probe.c or c/pillow/layout_probe_12.c exits 1 with the absent-file FAIL lines"
   fi
 }
 
