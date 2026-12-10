@@ -4285,6 +4285,7 @@ theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
         show (SExpr.var "tmp2" STy.u32).ty = .u32 from rfl,
         show STy.usualConversion .u32 .u32 = some .u32 from rfl]
     simp only [heL, heR, hcL, hcR, Val.compare, cmpOpToVal]
+    rfl
   rw [Sealean.C.Source.evalCond, hgoal]
   simp only [Val.truthy]
   congr 1
@@ -4351,6 +4352,7 @@ theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
         show (SExpr.var "tmp" STy.u32).ty = .u32 from rfl,
         show STy.usualConversion .u32 .u32 = some .u32 from rfl]
     simp only [heL, heR, hcL, hcR, Val.compare, cmpOpToVal]
+    rfl
   rw [Sealean.C.Source.evalCond, hgoal]
   simp only [Val.truthy]
   congr 1
