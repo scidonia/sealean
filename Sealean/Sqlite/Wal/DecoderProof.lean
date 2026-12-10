@@ -2410,11 +2410,13 @@ theorem sResumeRetFun_mem_step (env : Env) (m : Mem) (p : Program) (rt : STy) :
       exact ih v h
   | frame env' dest rt' k ih =>
       intro v s' h
-      simp only [sResumeRetFun] at h
       cases dest with
-      | none => exact sResumeFun_mem env' m p rt' k h
+      | none =>
+          simp only [sResumeRetFun] at h
+          exact sResumeFun_mem env' m p rt' k h
       | some xt =>
           obtain ⟨x, t⟩ := xt
+          simp only [sResumeRetFun] at h
           split at h
           · exact sResumeFun_mem (Env.update env' x _) m p rt' k h
           · cases h
@@ -2426,6 +2428,7 @@ theorem SResume_heapSame {env : Env} {m : Mem} {p : Program} {rt : STy}
   rw [SResume_iff_sResumeFun] at h
   cases o with
   | step s' =>
+      change HeapSame m s'.mem
       rw [sResumeFun_mem env m p rt k h]
       exact HeapSame.refl m
   | ret v m' => exact False.elim (sResumeFun_not_ret env m p rt k h)
@@ -2438,9 +2441,11 @@ theorem SResumeRet_heapSame {env : Env} {m : Mem} {p : Program} {rt : STy}
   rw [SResumeRet_iff_sResumeRetFun] at h
   cases o with
   | step s' =>
+      change HeapSame m s'.mem
       rw [sResumeRetFun_mem_step env m p rt k v h]
       exact HeapSame.refl m
   | ret v' m' =>
+      change HeapSame m m'
       rw [sResumeRetFun_mem_ret env m p rt k v h]
       exact HeapSame.refl m
   | fault f => exact trivial
