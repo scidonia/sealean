@@ -277,6 +277,26 @@ trust ledger.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 9,
+      "source": "#proposal",
+      "reason": "Item I's axiom audit adds the Prefix import and 24 #print axioms rows to Sealean/Checks.lean, so the item owns that path as G and H do",
+      "changes": [
+        {
+          "item": "I",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/Sqlite/Wal/Prefix.lean"
+          ],
+          "to": [
+            "Sealean/Sqlite/Wal/Prefix.lean",
+            "Sealean/Checks.lean"
+          ],
+          "basis": "boundary"
+        }
+      ]
     }
   ],
   "collector": "dag/sqlite-wal",
@@ -422,7 +442,8 @@ trust ledger.
         "H"
       ],
       "ownedPaths": [
-        "Sealean/Sqlite/Wal/Prefix.lean"
+        "Sealean/Sqlite/Wal/Prefix.lean",
+        "Sealean/Checks.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
