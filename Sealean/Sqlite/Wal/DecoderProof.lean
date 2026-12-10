@@ -1574,4 +1574,326 @@ theorem walGet4byte_call
     exact this
   exact ⟨m', n, hn, hnext, hcells', hblocks⟩
 
+/-! ## Block metadata across a run -/
+
+/-- The blocks live before a run keep their extent and write permission. -/
+def OldBlocks (m0 m : Mem) : Prop :=
+  ∀ (b : Block) (blk : Alloc), m0.blocks b = some blk → b < m0.next →
+    ∃ blk', m.blocks b = some blk' ∧ blk'.size = blk.size ∧
+      blk'.writable = blk.writable
+
+/-- The heap's next identity never decreases and the blocks live before the
+run keep their extent and write permission. -/
+def OldMeta (m0 m : Mem) : Prop := m0.next ≤ m.next ∧ OldBlocks m0 m
+
+theorem OldMeta.refl (m : Mem) : OldMeta m m :=
+  ⟨Nat.le_refl _, fun _ _ h _ => ⟨_, h, rfl, rfl⟩⟩
+
+theorem OldMeta.trans {m0 m1 m2 : Mem} (h1 : OldMeta m0 m1) (h2 : OldMeta m1 m2) :
+    OldMeta m0 m2 := by
+  refine ⟨Nat.le_trans h1.1 h2.1, ?_⟩
+  intro b blk hb hlt
+  obtain ⟨blk1, h1b, hs1, hw1⟩ := h1.2 b blk hb hlt
+  obtain ⟨blk2, h2b, hs2, hw2⟩ := h2.2 b blk1 h1b (Nat.lt_of_lt_of_le hlt h1.1)
+  exact ⟨blk2, h2b, hs2.trans hs1, hw2.trans hw1⟩
+
+/-- A step outcome preserves the old blocks' metadata. -/
+def OldMetaOut (m0 : Mem) : SOutcome → Prop
+  | .step s' => OldMeta m0 s'.mem
+  | .ret _ m' => OldMeta m0 m'
+  | .fault _ => True
+
+/-- The shape of a successful store. -/
+theorem store_ok_shape {m : Mem} {c : Chunk} {b : Block} {o : Offset} {v : Val}
+    {m' : Mem} (h : m.store c b o v = .ok m') :
+    ∃ blk : Alloc, m.blocks b = some blk ∧ m'.next = m.next ∧
+      ∀ x, m'.blocks x = (if x = b then some (blk.writeRange o (c.encode v))
+        else m.blocks x) := by
+  unfold Mem.store at h
+  split at h
+  · cases h
+  · rename_i blk hblk
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        · cases h
+        · injection h with hm'
+          subst hm'
+          exact ⟨blk, hblk, rfl, fun _ => rfl⟩
+
+/-- A store preserves the old blocks' extents and permissions. -/
+theorem store_oldMeta {m : Mem} {c : Chunk} {b : Block} {o : Offset} {v : Val}
+    {m' : Mem} (h : m.store c b o v = .ok m') {m0 : Mem} (hm : OldMeta m0 m) :
+    OldMeta m0 m' := by
+  obtain ⟨blk, hblk, hnext, hblocks⟩ := store_ok_shape h
+  refine ⟨by rw [hnext]; exact hm.1, ?_⟩
+  intro b' blk' hb' hlt
+  obtain ⟨blk0, hm0b, hs0, hw0⟩ := hm.2 b' blk' hb' hlt
+  by_cases hbb : b' = b
+  · subst b'
+    rw [hblk] at hm0b
+    have hbk : blk = blk0 := Option.some.inj hm0b
+    refine ⟨blk.writeRange o (c.encode v), ?_, ?_, ?_⟩
+    · rw [hblocks]; simp
+    · show blk.size = blk'.size
+      rw [hbk]; exact hs0
+    · show blk.writable = blk'.writable
+      rw [hbk]; exact hw0
+  · refine ⟨blk0, ?_, hs0, hw0⟩
+    rw [hblocks]
+    simpa [hbb] using hm0b
+
+/-- An allocation preserves the blocks below the old fresh identity. -/
+theorem alloc_oldMeta (m : Mem) (n : Nat) {m0 : Mem} (hm : OldMeta m0 m) :
+    OldMeta m0 (m.alloc n).1 := by
+  refine ⟨?_, ?_⟩
+  · have hnext : (m.alloc n).1.next = m.next + 1 := rfl
+    rw [hnext]
+    exact Nat.le_succ_of_le hm.1
+  · intro b blk hb hlt
+    obtain ⟨blk0, hm0b, hs0, hw0⟩ := hm.2 b blk hb hlt
+    have hbne : b ≠ m.next := Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt hm.1)
+    refine ⟨blk0, ?_, hs0, hw0⟩
+    simpa [Mem.alloc, hbne] using hm0b
+
+/-- A byte copy preserves the old blocks' extents and permissions. -/
+theorem copyBytes_oldMeta {m : Mem} {src dst : Block × Offset} {n : Nat} {m' : Mem}
+    (h : copyBytes m src dst n = .ok m') {m0 : Mem} (hm : OldMeta m0 m) :
+    OldMeta m0 m' := by
+  induction n generalizing m src dst with
+  | zero =>
+      unfold copyBytes at h
+      injection h with hm'
+      subst hm'
+      exact hm
+  | succ n ih =>
+      unfold copyBytes at h
+      split at h
+      · cases h
+      · rename_i v hv
+        split at h
+        · cases h
+        · rename_i m1 hst
+          exact ih h (store_oldMeta hst hm)
+
+/-- A library transition preserves the old blocks' extents and permissions. -/
+theorem externExec_oldMeta {name : String} {m : Mem} {vs : List Val} {m' : Mem}
+    {r : Val} (h : externExec name m vs = .ok (m', r)) {m0 : Mem}
+    (hm : OldMeta m0 m) : OldMeta m0 m' := by
+  unfold externExec at h
+  split at h
+  · rename_i db doff sb soff n
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i hcopy
+        cases h
+        exact copyBytes_oldMeta hcopy hm
+  · cases h
+
+/-- A library call's heap transition preserves the old blocks' metadata. -/
+theorem externCallExec_oldMeta {env : Env} {m : Mem} {name : String}
+    {args : List SExpr} {m' : Mem} {r : Val}
+    (h : externCallExec env m name args = .ok (m', r)) {m0 : Mem}
+    (hm : OldMeta m0 m) : OldMeta m0 m' := by
+  unfold externCallExec at h
+  split at h
+  · cases h
+  · rename_i ps ret hsig
+    split at h
+    · cases h
+    · exact externExec_oldMeta h hm
+
+/-- A heap store through an lvalue preserves the old blocks' metadata. -/
+theorem storeLValue_oldMeta {env : Env} {m : Mem} {lv : SLValue} {src : STy}
+    {v : Val} {m' : Mem}
+    (h : Sealean.C.Source.storeLValue env m lv src v = .ok m') {m0 : Mem}
+    (hm : OldMeta m0 m) : OldMeta m0 m' := by
+  unfold Sealean.C.Source.storeLValue at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i b o heval
+      split at h
+      · cases h
+      · exact store_oldMeta h hm
+
+/-- A resumption's continuing outcome keeps the heap it started from. -/
+theorem sResumeFun_mem (env : Env) (m : Mem) (p : Program) (rt : STy) :
+    ∀ (k : SCont) {s' : SState}, sResumeFun env m p rt k = .step s' → s'.mem = m := by
+  intro k
+  induction k with
+  | stop => intro s' h; cases h
+  | seq b k ih => intro s' h; cases h; rfl
+  | loop c body k ih =>
+      intro s' h
+      simp only [sResumeFun] at h
+      split at h
+      · cases h; rfl
+      · exact ih h
+      · cases h
+  | frame env' d rt' k ih => intro s' h; cases h
+
+/-- A resumption never returns. -/
+theorem sResumeFun_not_ret (env : Env) (m : Mem) (p : Program) (rt : STy) :
+    ∀ (k : SCont) {v : Val} {m' : Mem},
+      sResumeFun env m p rt k = .ret v m' → False := by
+  intro k
+  induction k with
+  | stop => intro v m' h; cases h
+  | seq b k ih => intro v m' h; cases h
+  | loop c body k ih =>
+      intro v m' h
+      simp only [sResumeFun] at h
+      split at h
+      · cases h
+      · exact ih h
+      · cases h
+  | frame env' d rt' k ih => intro v m' h; cases h
+
+/-- A return resumption's return outcome keeps the heap it started from. -/
+theorem sResumeRetFun_mem_ret (env : Env) (m : Mem) (p : Program) (rt : STy) :
+    ∀ (k : SCont) (v : Val) {v' : Val} {m' : Mem},
+      sResumeRetFun env m p rt k v = .ret v' m' → m' = m := by
+  intro k
+  induction k with
+  | stop => intro v v' m' h; cases h; rfl
+  | seq b k ih => intro v v' m' h; exact ih v h
+  | loop c body k ih => intro v v' m' h; exact ih v h
+  | frame env' d rt' k ih =>
+      cases d with
+      | none => intro v v' m' h; exact (sResumeFun_not_ret env' m p rt' k h).elim
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          intro v v' m' h
+          simp only [sResumeRetFun] at h
+          split at h
+          · exact (sResumeFun_not_ret (Env.update env' x _) m p rt' k h).elim
+          · cases h
+
+/-- A resumption's outcome preserves the old blocks' metadata. -/
+theorem sResumeFun_oldMeta (env : Env) (m : Mem) (p : Program) (rt : STy)
+    {m0 : Mem} (hm : OldMeta m0 m) :
+    ∀ k : SCont, OldMetaOut m0 (sResumeFun env m p rt k) := by
+  intro k
+  induction k with
+  | stop => trivial
+  | seq b k ih => exact hm
+  | loop c body k ih =>
+      simp only [sResumeFun]
+      split
+      · exact hm
+      · exact ih
+      · trivial
+  | frame env' d rt' k ih => trivial
+
+/-- A return resumption's outcome preserves the old blocks' metadata. -/
+theorem sResumeRetFun_oldMeta (env : Env) (m : Mem) (p : Program) (rt : STy)
+    {m0 : Mem} (hm : OldMeta m0 m) :
+    ∀ (k : SCont) (v : Val), OldMetaOut m0 (sResumeRetFun env m p rt k v) := by
+  intro k
+  induction k with
+  | stop => intro v; exact hm
+  | seq b k ih => intro v; exact ih v
+  | loop c body k ih => intro v; exact ih v
+  | frame env' d rt' k ih =>
+      cases d with
+      | none => intro v; exact sResumeFun_oldMeta env' m p rt' hm k
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          intro v
+          simp only [sResumeRetFun]
+          split
+          · exact sResumeFun_oldMeta (Env.update env' x _) m p rt' hm k
+          · trivial
+
+/-- A resumption's continuing outcome keeps the heap it started from. -/
+theorem SResume_mem_step {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {o : SOutcome} (h : SResume env m p rt k o) {s' : SState}
+    (he : o = .step s') : s'.mem = m := by
+  rw [SResume_iff_sResumeFun] at h
+  rw [he] at h
+  exact sResumeFun_mem env m p rt k h
+
+/-- A resumption never returns. -/
+theorem SResume_not_ret {env : Env} {m : Mem} {p : Program} {rt : STy} {k : SCont} :
+    ∀ {v : Val} {m' : Mem}, ¬ SResume env m p rt k (.ret v m') := by
+  intro v m' h
+  rw [SResume_iff_sResumeFun] at h
+  exact sResumeFun_not_ret env m p rt k h
+
+/-- A return resumption's return outcome keeps the heap it started from. -/
+theorem SResumeRet_mem_ret {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {v : Val} {o : SOutcome} (h : SResumeRet env m p rt k v o)
+    {v' : Val} {m' : Mem} (he : o = .ret v' m') : m' = m := by
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  rw [he] at h
+  exact sResumeRetFun_mem_ret env m p rt k v h
+
+/-- A resumption preserves the old blocks' metadata. -/
+theorem SResume_oldMeta {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {o : SOutcome} (h : SResume env m p rt k o) {m0 : Mem}
+    (hm : OldMeta m0 m) : OldMetaOut m0 o := by
+  rw [SResume_iff_sResumeFun] at h
+  rw [← h]
+  exact sResumeFun_oldMeta env m p rt hm k
+
+/-- A return resumption preserves the old blocks' metadata. -/
+theorem SResumeRet_oldMeta {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {v : Val} {o : SOutcome} (h : SResumeRet env m p rt k v o)
+    {m0 : Mem} (hm : OldMeta m0 m) : OldMetaOut m0 o := by
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  rw [← h]
+  exact sResumeRetFun_oldMeta env m p rt hm k v
+
+/-- Every step preserves the old blocks' metadata and never decreases the next
+identity. -/
+theorem SStep_oldMeta {s : SState} {o : SOutcome} (h : SStep s o) {m0 : Mem}
+    (hm : OldMeta m0 s.mem) : OldMetaOut m0 o := by
+  cases h with
+  | skipStep hres => exact SResume_oldMeta hres hm
+  | seqStep => exact hm
+  | declOk he hc hres => exact SResume_oldMeta hres hm
+  | declFault he => trivial
+  | declCastFault he hc => trivial
+  | declCell ha hres =>
+      injection ha with hm' hb'
+      rw [← hm'] at hres
+      exact SResume_oldMeta hres (alloc_oldMeta _ _ hm)
+  | assignLocal he hc hres => exact SResume_oldMeta hres hm
+  | assignLocalFault he => trivial
+  | assignLocalCastFault he hc => trivial
+  | assignHeap he hs hres => exact SResume_oldMeta hres (storeLValue_oldMeta hs hm)
+  | assignHeapEvalFault he => trivial
+  | assignHeapStoreFault he hs => trivial
+  | iteTrue hc => exact hm
+  | iteFalse hc => exact hm
+  | iteFault hc => trivial
+  | loopEnter hres => exact SResume_oldMeta hres hm
+  | retNone hrt hres => exact SResumeRet_oldMeta hres hm
+  | retSome he hc hres => exact SResumeRet_oldMeta hres hm
+  | retFault he => trivial
+  | retCastFault he hc => trivial
+  | call hfn hargs => exact hm
+  | callFault hfn hargs => trivial
+  | callUnresolved hfn => trivial
+  | externOk hsig hx hb hres =>
+      exact SResume_oldMeta hres (externCallExec_oldMeta hx hm)
+  | externCallFault hsig hx => trivial
+  | externDestCastFault hsig hx hb => trivial
+  | externUnresolved hsig => trivial
+
+/-- A finite run preserves the old blocks' metadata. -/
+theorem SRunN_oldMeta {s : SState} {n : Nat} {o : SOutcome} (h : SRunN s n o)
+    {m0 : Mem} (hm : OldMeta m0 s.mem) : OldMetaOut m0 o := by
+  induction h with
+  | zero s0 => exact hm
+  | ret hstep => exact SStep_oldMeta hstep hm
+  | fault hstep => exact SStep_oldMeta hstep hm
+  | step hstep _ ih => exact ih (SStep_oldMeta hstep hm)
+
 end Sealean.Sqlite.Wal
