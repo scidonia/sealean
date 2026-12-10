@@ -616,4 +616,13 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.swapLoop_pair
 #print axioms Sealean.Sqlite.Wal.unrolledLoop_64
 
+#print axioms Sealean.Sqlite.Wal.bindParams_walChecksum
+#print axioms Sealean.Sqlite.Wal.truthy_ptr_null
+#print axioms Sealean.Sqlite.Wal.truthy_ptr_live
+#print axioms Sealean.Sqlite.Wal.truthy_int_zero
+#print axioms Sealean.Sqlite.Wal.truthy_int_ne
+#print axioms Sealean.Sqlite.Wal.castVal_u8_u32_ptr
+#print axioms Sealean.Sqlite.Wal.evalCond_seedCond
+#print axioms Sealean.Sqlite.Wal.evalCond_swapCond
+
 end Sealean.Checks

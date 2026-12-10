@@ -2749,4 +2749,66 @@ theorem unrolledLoop_64 :
       decide
     simp [walUnrolledEnv_s2, htake, extend_64_little]
 
+
+/-! ## S4 groundwork: the caller's parameters and the branch tests -/
+
+/-- The five parameters the emitted function binds, at an admitted call's values. -/
+theorem bindParams_walChecksum (native : Bool) (aBlock : Block) (aOff : Nat)
+    (nByte : Nat) (aIn : Val) (aOutBlock : Block) (aOutOff : Nat) :
+    (Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+        [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+         .ptr aOutBlock aOutOff]) "nativeCksum" =
+        some (.int (if native then 1 else 0)) ∧
+      (Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+        [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+         .ptr aOutBlock aOutOff]) "a" = some (.ptr aBlock aOff) ∧
+      (Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+        [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+         .ptr aOutBlock aOutOff]) "nByte" = some (.int (nByte : Int)) ∧
+      (Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+        [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+         .ptr aOutBlock aOutOff]) "aIn" = some aIn ∧
+      (Sealean.C.Source.bindParams walChecksumEmittedFunc.params
+        [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int), aIn,
+         .ptr aOutBlock aOutOff]) "aOut" = some (.ptr aOutBlock aOutOff) := by
+  rw [walChecksumEmittedFunc_shape.2.2]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp [Sealean.C.Source.bindParams]
+
+/-- A null pointer tests false. -/
+theorem truthy_ptr_null : Val.truthy (Val.ptr 0 0) = .ok false := rfl
+
+/-- A live pointer tests true. -/
+theorem truthy_ptr_live {b : Block} {o : Offset} (h : b ≠ 0) :
+    Val.truthy (.ptr b o) = .ok true := by
+  simp [Val.truthy, h]
+
+/-- The zero integer tests false. -/
+theorem truthy_int_zero : Val.truthy (.int 0) = .ok false := rfl
+
+/-- A nonzero integer tests true. -/
+theorem truthy_int_ne {x : Int} (h : x ≠ 0) : Val.truthy (.int x) = .ok true := by
+  simp [Val.truthy, h]
+
+/-- The emitted `(uint32_t *)` cast preserves the pointer value. -/
+theorem castVal_u8_u32_ptr {b : Block} {o : Offset} :
+    castVal (.ptr .u8) (.ptr .u32) (.ptr b o) = .ok (.ptr b o) := by
+  simp [castVal, Val.cast, STy.target, Ty.isPointer]
+
+/-- The seed test: a value's truthiness. -/
+theorem evalCond_seedCond {env : Env} {m : Mem} {v : Val}
+    (h : env "aIn" = some v) :
+    Sealean.C.Source.evalCond env m seedCond = Val.truthy v := by
+  simp [seedCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h]
+
+/-- The `!nativeCksum` test: true exactly at the zero selector. -/
+theorem evalCond_swapCond {env : Env} {m : Mem} {n : Int}
+    (h : env "nativeCksum" = some (.int n)) :
+    Sealean.C.Source.evalCond env m swapCond = .ok (decide (n = 0)) := by
+  by_cases hn : n = 0
+  · subst hn
+    simp [swapCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h, Val.unary,
+      Val.truthy]
+  · simp [swapCond, Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, h, Val.unary,
+      Val.truthy, hn]
+
 end Sealean.Sqlite.Wal
