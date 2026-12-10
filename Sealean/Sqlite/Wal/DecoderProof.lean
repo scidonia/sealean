@@ -3982,4 +3982,699 @@ theorem walDec_nativeRun {P : WalDecoderPointers} {order : ByteOrder}
       (v' := .int (if order = .little then 1 else 0)) he hc SResume.seq)
       (SRunN.zero _))
 
+/-! ## Cell preservation, fresh blocks and the late evaluation facts -/
+
+/-- `WalDecoderFrame`'s cell clause, named so stages can compose it. -/
+def WalDecCellsPres (P : WalDecoderPointers) (m m' : Mem) (ran : Bool) : Prop :=
+  ∀ (b : Block) (j : Offset) (blk : Alloc), m.blocks b = some blk →
+    (b ≠ P.piPageBlock ∨ j < P.piPageOff ∨ P.piPageOff + 4 ≤ j) →
+    (b ≠ P.pnTruncBlock ∨ j < P.pnTruncOff ∨ P.pnTruncOff + 4 ≤ j) →
+    (ran = false ∨ b ≠ P.walBlock ∨
+      j < P.walOff + 96 ∨ P.walOff + 104 ≤ j) →
+    m'.cell? b j = m.cell? b j
+
+/-- The checksum frame is a cell-preservation fact with `ran = true`. -/
+theorem WalDecCellsPres.of_outside {P : WalDecoderPointers} {m m' : Mem}
+    (h : OutsideOutputFrame m m' P.walBlock (P.walOff + 96)) :
+    WalDecCellsPres P m m' true := by
+  intro b j blk _ _ _ hran
+  rcases hran with hf | hw | hw | hw
+  · cases hf
+  · exact h b j (Or.inl hw)
+  · exact h b j (Or.inr (Or.inl hw))
+  · exact h b j (Or.inr (Or.inr (by omega)))
+
+/-- A fresh allocation at `id` leaves the live cells of `m` unchanged. -/
+theorem WalDecCellsPres.fresh {P : WalDecoderPointers} {m m' : Mem} {ran : Bool}
+    {id : Block}
+    (hblocks : ∀ b : Block, b ≠ id → m'.blocks b = m.blocks b)
+    (hne : ∀ (b : Block) (blk : Alloc), m.blocks b = some blk → b ≠ id) :
+    WalDecCellsPres P m m' ran := by
+  intro b j blk hb _ _ _
+  exact wal_cell_blocks_eq (hblocks b (hne b blk hb))
+
+theorem WalDecCellsPres.trans {P : WalDecoderPointers} {m0 m1 m2 : Mem} {ran : Bool}
+    (hpres : ∀ (b : Block) (blk : Alloc), m0.blocks b = some blk →
+      ∃ blk', m1.blocks b = some blk')
+    (h1 : WalDecCellsPres P m0 m1 ran) (h2 : WalDecCellsPres P m1 m2 ran) :
+    WalDecCellsPres P m0 m2 ran := by
+  intro b j blk hb hpi hpn hran
+  obtain ⟨blk', hb'⟩ := hpres b blk hb
+  rw [h2 b j blk' hb' hpi hpn hran, h1 b j blk hb hpi hpn hran]
+
+/-- A `u32` store at one range leaves a live cell outside that range alone. -/
+theorem walStoredU32_cell_other {m : Mem} {blk : Alloc} {b : Block}
+    {o : Offset} {w : Int} {b' : Block} {j : Offset}
+    (hblk : m.blocks b = some blk)
+    (h : b' ≠ b ∨ j < o ∨ o + 4 ≤ j) :
+    (walStoredU32 m blk b o w).cell? b' j = m.cell? b' j := by
+  have hlen : (Chunk.encode .u32 (.int w)).length = 4 := by
+    rw [Sealean.C.Source.Fragment.frag_chunk_encode_length .u32 (.int w)]
+    rw [Chunk.size_u32]
+  by_cases hb : b' = b
+  · subst hb
+    have hnot : ¬ (o ≤ j ∧ j < o + (Chunk.encode .u32 (.int w)).length) := by
+      rcases h with h | h | h
+      · exact absurd rfl h
+      · omega
+      · omega
+    unfold walStoredU32 Mem.cell?
+    rw [hblk, if_pos rfl, writeRange_size, writeRange_out _ _ _ hnot]
+  · have hb' : (walStoredU32 m blk b o w).blocks b' = m.blocks b' := by
+      simp [walStoredU32, hb]
+    exact wal_cell_blocks_eq hb'
+
+/-- The `*piPage` store, as a cell-preservation step. -/
+theorem WalDecCellsPres.piPageStore {P : WalDecoderPointers} {m m' : Mem}
+    {ran : Bool} {blk : Alloc} {w : Int}
+    (hblk : m.blocks P.piPageBlock = some blk)
+    (hstore : m' = walStoredU32 m blk P.piPageBlock P.piPageOff w) :
+    WalDecCellsPres P m m' ran := by
+  subst hstore
+  intro b j blk' _ hpi _ _
+  exact walStoredU32_cell_other hblk hpi
+
+/-- The `*pnTruncate` store, as a cell-preservation step. -/
+theorem WalDecCellsPres.pnTruncStore {P : WalDecoderPointers} {m m' : Mem}
+    {ran : Bool} {blk : Alloc} {w : Int}
+    (hblk : m.blocks P.pnTruncBlock = some blk)
+    (hstore : m' = walStoredU32 m blk P.pnTruncBlock P.pnTruncOff w) :
+    WalDecCellsPres P m m' ran := by
+  subst hstore
+  intro b j blk' _ _ hpn _
+  exact walStoredU32_cell_other hblk hpn
+
+/-- A `DisjointRanges` fact excludes a point of its first range from the
+second. -/
+theorem DisjointRanges.not_mem_left {b o n b' o' n' : Nat}
+    (h : DisjointRanges b o n b' o' n') {j : Offset}
+    (hj : o ≤ j ∧ j < o + n) :
+    b ≠ b' ∨ j < o' ∨ o' + n' ≤ j := by
+  unfold DisjointRanges at h
+  rcases h with h | h | h | h | h
+  · omega
+  · by_cases hjo : j < o'
+    · exact Or.inr (Or.inl hjo)
+    · exact Or.inr (Or.inr (by omega))
+  · exact Or.inl h
+  · exact Or.inr (Or.inl (by omega))
+  · exact Or.inr (Or.inr (by omega))
+
+/-- A `DisjointRanges` fact excludes a point of its second range from the
+first. -/
+theorem DisjointRanges.not_mem_right {b o n b' o' n' : Nat}
+    (h : DisjointRanges b o n b' o' n') {j : Offset}
+    (hj : o' ≤ j ∧ j < o' + n') :
+    b ≠ b' ∨ j < o ∨ o + n ≤ j := by
+  unfold DisjointRanges at h
+  rcases h with h | h | h | h | h
+  · by_cases hjo : j < o
+    · exact Or.inr (Or.inl hjo)
+    · exact Or.inr (Or.inr (by omega))
+  · omega
+  · exact Or.inl h
+  · exact Or.inr (Or.inr (by omega))
+  · exact Or.inr (Or.inl (by omega))
+
+/-- A store preserves the live-block set. -/
+theorem store_blocks_live {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
+    {v : Val} (h : m.store c b o v = .ok m') :
+    ∀ b' : Block, m'.blocks b' = none ↔ m.blocks b' = none := by
+  obtain ⟨blk, hblk, hnext, hblocks⟩ := store_ok_shape h
+  intro b'
+  rw [hblocks]
+  by_cases hbb : b' = b
+  · subst hbb; simp
+  · simp [hbb]
+
+/-- Every block live in `m` but not in `m0` is a four-byte cell. -/
+def Fresh4 (m0 m : Mem) : Prop :=
+  ∀ (b : Block) (blk : Alloc), m0.blocks b = none → m.blocks b = some blk →
+    blk.size = 4
+
+theorem Fresh4.refl (m : Mem) : Fresh4 m m := by
+  intro b blk hnone hsome
+  rw [hnone] at hsome
+  cases hsome
+
+theorem Fresh4.alloc {m0 m m' : Mem} {id : Block} {blk : Alloc}
+    (h : Fresh4 m0 m)
+    (hother : ∀ b : Block, b ≠ id → m'.blocks b = m.blocks b)
+    (hnew : m'.blocks id = some blk) (hsize : blk.size = 4) :
+    Fresh4 m0 m' := by
+  intro b blk' hnone hsome
+  by_cases hb : b = id
+  · subst hb
+    have hbeq : blk' = blk := by
+      rw [hnew] at hsome
+      exact (Option.some.inj hsome).symm
+    rw [hbeq]; exact hsize
+  · rw [hother b hb] at hsome
+    exact h b blk' hnone hsome
+
+theorem Fresh4.pres {m0 m m' : Mem} (h : Fresh4 m0 m)
+    (hpres : ∀ b : Block, m'.blocks b = none ↔ m.blocks b = none) :
+    Fresh4 m0 m' := by
+  intro b blk hnone hsome
+  have hne : m.blocks b ≠ none := by
+    intro hmn
+    rw [← hpres b] at hmn
+    exact hmn hsome
+  obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists.mp hne
+  exact h b blk' hnone hsome'
+
+theorem Fresh4.trans {m0 m1 m2 : Mem} (h1 : Fresh4 m0 m1) (h2 : Fresh4 m1 m2) :
+    Fresh4 m0 m2 := by
+  intro b blk hnone hsome
+  by_cases hm1 : m1.blocks b = none
+  · exact h2 b blk hm1 hsome
+  · obtain ⟨blk', hsome'⟩ := Option.ne_none_iff_exists.mp hm1
+    exact h1 b blk' hnone hsome'
+
+/-- The guards' three consequences. -/
+theorem guardsHold_parts {f : Frame} (h : guardsHold f = true) :
+    walSaltBytes f = frameSaltBytes f ∧
+      (decodeFrameHeader f.hdr).pageNo ≠ 0 ∧
+      (decodeWalHeader f.wal).pageSize ≠ 0 := by
+  unfold guardsHold formatGuards contextPageSizeGuard at h
+  rw [Bool.and_eq_true, Bool.and_eq_true] at h
+  exact ⟨beq_iff_eq.mp h.1.1, bne_iff_ne.mp h.1.2, bne_iff_ne.mp h.2⟩
+
+/-- `aCksum[k]` reads the `u32` at `walOff + 96 + 4k`. -/
+theorem walEval_acksWord {env : Env} {m : Mem} {b : Block} {o : Offset}
+    {k : Nat} {v : Int}
+    (hx : env "aCksum" = some (.ptr b o)) (hk : k < 2 ^ 31)
+    (hload : m.load .u32 b (o + 4 * k) = .ok (.int v)) :
+    Sealean.C.Source.evalExpr env m (walAcksumWord k) = .ok (.int v) := by
+  obtain ⟨blk, hblk, hb⟩ := wal_load_blocks hload
+  have hbsize : o + 4 * k + 4 ≤ blk.size := by
+    have := hb
+    rw [Chunk.size_u32] at this
+    exact this
+  have hptr : m.ptrAdd (.ptr b o) ((k : Int) * 4) = .ok (.ptr b (o + 4 * k)) := by
+    have hmul : (k : Int) * 4 = ((4 * k : Nat) : Int) := by omega
+    rw [hmul]
+    exact ptrAdd_nat hblk (by omega)
+  have hdisp : ((SExpr.num k STy.int).ty.target.interpret (k : Int) *
+      ↑STy.u32.target.sizeOf) = ((k : Int) * 4) := by
+    have hint : Ty.interpret .i32 (k : Int) = (k : Int) := tyInterpret_i32_natCast k hk
+    have hsz : (Ty.sizeOf Ty.u32 : Int) = 4 := rfl
+    show Ty.interpret .i32 (k : Int) * (Ty.sizeOf Ty.u32 : Int) = (k : Int) * 4
+    rw [hint, hsz]
+  simp only [walAcksumWord, Sealean.C.Source.evalExpr, hx]
+  rw [hdisp, hptr]
+  simp [Chunk.ofTy?, STy.target, hload]
+
+/-- The store address `*p = v` at index zero. -/
+theorem walEvalAddr_index_zero {env : Env} {m : Mem} {blk : Alloc}
+    {b : Block} {o : Offset} {x : VarName}
+    (hx : env x = some (.ptr b o)) (hblk : m.blocks b = some blk)
+    (hb : o + 4 ≤ blk.size) :
+    Sealean.C.Source.evalAddr env m
+      (.index (.var x (.ptr .u32)) (.num 0 .int) .u32) = .ok (b, o) := by
+  unfold Sealean.C.Source.evalAddr
+  simp only [Sealean.C.Source.evalExpr, hx]
+  simp [SExpr.ty, STy.target, Ty.isSigned, Ty.sizeOf, Ty.interpret,
+    Val.signedValue, Val.normalize, Ty.bitWidth]
+  unfold Mem.ptrAdd
+  dsimp only
+  rw [if_neg (by omega : ¬ (o : Int) + 0 < 0)]
+  rw [hblk]
+  dsimp only
+  simp only [Int.add_zero]
+  rw [Int.toNat_natCast]
+  have ho : o ≤ blk.size := Nat.le_trans (Nat.le_add_right o 4) hb
+  rw [ite_eq_left ho]
+
+/-- The stored pair's word-A condition. -/
+theorem walEval_mismatchCondA {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {candA : Nat}
+    (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
+    (hcandA : m.load .u32 P.walBlock (P.walOff + 96) = .ok (.int (candA : Int)))
+    (htmp2 : env "tmp2" = some (.int ((beWordAt f.hdr 16 : Nat) : Int)))
+    (hbnd : candA < 2 ^ 32) :
+    Sealean.C.Source.evalCond env m
+      (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) =
+      .ok (candA ≠ (decodeFrameHeader f.hdr).checksum.a) := by
+  have heL : Sealean.C.Source.evalExpr env m (walAcksumWord 0) =
+      .ok (.int (candA : Int)) :=
+    walEval_acksWord haCksum (by decide) hcandA
+  have heR : Sealean.C.Source.evalExpr env m (.var "tmp2" .u32) =
+      .ok (.int ((beWordAt f.hdr 16 : Nat) : Int)) := walEvalVar htmp2
+  have hcL : castVal .u32 .u32 (.int (candA : Int)) = .ok (.int (candA : Int)) :=
+    castVal_u32_self (Int.natCast_nonneg _) (by
+      have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
+      rw [hpow]; exact Int.ofNat_lt.mpr hbnd)
+  have hcR : castVal .u32 .u32 (.int ((beWordAt f.hdr 16 : Nat) : Int)) =
+      .ok (.int ((beWordAt f.hdr 16 : Nat) : Int)) :=
+    castVal_u32_self (Int.natCast_nonneg _) (by
+      have hlt : beWordAt f.hdr 16 < 2 ^ 32 := by
+        unfold beWordAt; simpa using beWord_lt (f.hdr.drop 16)
+      have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
+      rw [hpow]; exact Int.ofNat_lt.mpr hlt)
+  have hgoal : Sealean.C.Source.evalCond env m
+      (.cmp .ne (walAcksumWord 0) (.var "tmp2" .u32)) =
+      .ok (decide ((candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int))) := by
+    simp [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, haCksum, htmp2,
+      heL, heR, hcL, hcR, walAcksumWord, Val.compare, Val.truthy, cmpOpToVal,
+      STy.usualConversion, STy.usualArith, STy.promote, STy.rank, STy.isIntegral,
+      STy.isSigned, SExpr.ty]
+  rw [hgoal]
+  congr 1
+  rw [decide_eq_decide]
+  show (candA : Int) ≠ ((beWordAt f.hdr 16 : Nat) : Int) ↔
+    candA ≠ (decodeFrameHeader f.hdr).checksum.a
+  rw [show (decodeFrameHeader f.hdr).checksum.a = beWordAt f.hdr 16 from rfl]
+  exact not_congr Int.ofNat_inj
+
+/-- The stored pair's word-B condition. -/
+theorem walEval_mismatchCondB {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m : Mem} {env : Env} {candB : Nat}
+    (haCksum : env "aCksum" = some (.ptr P.walBlock (P.walOff + 96)))
+    (hcandB : m.load .u32 P.walBlock (P.walOff + 100) = .ok (.int (candB : Int)))
+    (htmp : env "tmp" = some (.int ((beWordAt f.hdr 20 : Nat) : Int)))
+    (hbnd : candB < 2 ^ 32) :
+    Sealean.C.Source.evalCond env m
+      (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) =
+      .ok (candB ≠ (decodeFrameHeader f.hdr).checksum.b) := by
+  have hcandB' : m.load .u32 P.walBlock (P.walOff + 96 + 4 * 1) =
+      .ok (.int (candB : Int)) := by
+    have hoff : P.walOff + 96 + 4 * 1 = P.walOff + 100 := by omega
+    rw [hoff]; exact hcandB
+  have heL : Sealean.C.Source.evalExpr env m (walAcksumWord 1) =
+      .ok (.int (candB : Int)) :=
+    walEval_acksWord haCksum (by decide) hcandB'
+  have heR : Sealean.C.Source.evalExpr env m (.var "tmp" .u32) =
+      .ok (.int ((beWordAt f.hdr 20 : Nat) : Int)) := walEvalVar htmp
+  have hcL : castVal .u32 .u32 (.int (candB : Int)) = .ok (.int (candB : Int)) :=
+    castVal_u32_self (Int.natCast_nonneg _) (by
+      have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
+      rw [hpow]; exact Int.ofNat_lt.mpr hbnd)
+  have hcR : castVal .u32 .u32 (.int ((beWordAt f.hdr 20 : Nat) : Int)) =
+      .ok (.int ((beWordAt f.hdr 20 : Nat) : Int)) :=
+    castVal_u32_self (Int.natCast_nonneg _) (by
+      have hlt : beWordAt f.hdr 20 < 2 ^ 32 := by
+        unfold beWordAt; simpa using beWord_lt (f.hdr.drop 20)
+      have hpow : ((2 : Int) ^ 32) = ((2 ^ 32 : Nat) : Int) := by decide
+      rw [hpow]; exact Int.ofNat_lt.mpr hlt)
+  have hgoal : Sealean.C.Source.evalCond env m
+      (.cmp .ne (walAcksumWord 1) (.var "tmp" .u32)) =
+      .ok (decide ((candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int))) := by
+    simp [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, haCksum, htmp,
+      heL, heR, hcL, hcR, walAcksumWord, Val.compare, Val.truthy, cmpOpToVal,
+      STy.usualConversion, STy.usualArith, STy.promote, STy.rank, STy.isIntegral,
+      STy.isSigned, SExpr.ty]
+  rw [hgoal]
+  congr 1
+  rw [decide_eq_decide]
+  show (candB : Int) ≠ ((beWordAt f.hdr 20 : Nat) : Int) ↔
+    candB ≠ (decodeFrameHeader f.hdr).checksum.b
+  rw [show (decodeFrameHeader f.hdr).checksum.b = beWordAt f.hdr 20 from rfl]
+  exact not_congr Int.ofNat_inj
+
+/-- Both words of `extend` are 32-bit, on a nonempty input. -/
+theorem extend_a_lt {order : ByteOrder} {seed : Checksum} {bs : Bytes}
+    (h : bs ≠ []) : (extend order seed bs).a < 2 ^ 32 := by
+  match bs with
+  | [] => exact absurd rfl h
+  | [b0] => exact step_a_lt order seed [b0]
+  | [b0, b1] => exact step_a_lt order seed [b0, b1]
+  | [b0, b1, b2] => exact step_a_lt order seed [b0, b1, b2]
+  | [b0, b1, b2, b3] => exact step_a_lt order seed [b0, b1, b2, b3]
+  | [b0, b1, b2, b3, b4] => exact step_a_lt order seed [b0, b1, b2, b3, b4]
+  | [b0, b1, b2, b3, b4, b5] => exact step_a_lt order seed [b0, b1, b2, b3, b4, b5]
+  | [b0, b1, b2, b3, b4, b5, b6] =>
+      exact step_a_lt order seed [b0, b1, b2, b3, b4, b5, b6]
+  | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
+      have h8 : 8 ≤ (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest).length := by
+        simp
+      rw [extend_eq_step order seed h8]
+      by_cases hrest : rest = []
+      · subst hrest
+        simpa using step_a_lt order seed [b0, b1, b2, b3, b4, b5, b6, b7]
+      · simpa using
+          extend_a_lt (order := order)
+            (seed := step order seed [b0, b1, b2, b3, b4, b5, b6, b7])
+            (bs := rest) hrest
+
+theorem extend_b_lt {order : ByteOrder} {seed : Checksum} {bs : Bytes}
+    (h : bs ≠ []) : (extend order seed bs).b < 2 ^ 32 := by
+  match bs with
+  | [] => exact absurd rfl h
+  | [b0] => exact step_b_lt order seed [b0]
+  | [b0, b1] => exact step_b_lt order seed [b0, b1]
+  | [b0, b1, b2] => exact step_b_lt order seed [b0, b1, b2]
+  | [b0, b1, b2, b3] => exact step_b_lt order seed [b0, b1, b2, b3]
+  | [b0, b1, b2, b3, b4] => exact step_b_lt order seed [b0, b1, b2, b3, b4]
+  | [b0, b1, b2, b3, b4, b5] => exact step_b_lt order seed [b0, b1, b2, b3, b4, b5]
+  | [b0, b1, b2, b3, b4, b5, b6] =>
+      exact step_b_lt order seed [b0, b1, b2, b3, b4, b5, b6]
+  | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
+      have h8 : 8 ≤ (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest).length := by
+        simp
+      rw [extend_eq_step order seed h8]
+      by_cases hrest : rest = []
+      · subst hrest
+        simpa using step_b_lt order seed [b0, b1, b2, b3, b4, b5, b6, b7]
+      · simpa using
+          extend_b_lt (order := order)
+            (seed := step order seed [b0, b1, b2, b3, b4, b5, b6, b7])
+            (bs := rest) hrest
+
+/-- A `u32` load inside a block reads the same after a `u32` store at a
+disjoint range of the same block, and is untouched at another block. -/
+theorem walStoredU32_load_other {m : Mem} {blk : Alloc} {b : Block}
+    {o : Offset} {w : Int} {b' : Block} {o' : Offset}
+    (hblk : m.blocks b = some blk)
+    (hbound : b' ≠ b ∨ o' + 4 ≤ blk.size) (halign : b' ≠ b ∨ o' % 4 = 0)
+    (h : b' ≠ b ∨ o' + 4 ≤ o ∨ o + 4 ≤ o') :
+    (walStoredU32 m blk b o w).load .u32 b' o' = m.load .u32 b' o' := by
+  by_cases hb : b' = b
+  · subst hb
+    rcases h with h | h | h
+    · exact absurd rfl h
+    · exact wal_load_stored_out hblk (Or.inl hbound) (Or.inl halign)
+        (Or.inl h)
+    · exact wal_load_stored_out hblk (Or.inl hbound) (Or.inl halign)
+        (Or.inr h)
+  · have hbb : (walStoredU32 m blk b o w).blocks b' = m.blocks b' := by
+      simp [walStoredU32, hb]
+    exact wal_load_blocks_eq hbb
+
+/-- A `u32` load clear of the checksum output reads the same on both sides. -/
+theorem walLoad4_outside {P : WalDecoderPointers} {m m' : Mem} {b : Block}
+    {o : Offset} {blk : Alloc}
+    (hout : OutsideOutputFrame m m' P.walBlock (P.walOff + 96))
+    (hmeta : OldMeta m m')
+    (hlive : ∀ (c : Block) (blk : Alloc), m.blocks c = some blk → c < m.next)
+    (hd : DisjointRanges b o 4 P.walBlock P.walOff 144)
+    (hblk : m.blocks b = some blk) (hbound : o + 4 ≤ blk.size) :
+    m'.load .u32 b o = m.load .u32 b o := by
+  obtain ⟨blk', hblk', hsize', -⟩ := hmeta.2 b blk hblk (hlive b blk hblk)
+  refine load_u32_congr hblk hblk' hsize' ?_
+  intro i hi
+  have hlt : o + i < blk.size := by omega
+  have hlt' : o + i < blk'.size := by rw [hsize']; exact hlt
+  have hdis : b ≠ P.walBlock ∨ o + i < P.walOff + 96 ∨
+      P.walOff + 96 + 8 ≤ o + i := by
+    rcases DisjointRanges.not_mem_left hd ⟨Nat.le_add_right o i, by omega⟩ with h | h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl (by omega))
+    · exact Or.inr (Or.inr (by omega))
+  have hcell := hout b (o + i) hdis
+  have h1 : m'.cell? b (o + i) = some (blk'.data (o + i)) := by
+    simp [Mem.cell?, hblk', hlt']
+  have h2 : m.cell? b (o + i) = some (blk.data (o + i)) := by
+    simp [Mem.cell?, hblk, hlt]
+  rw [h1, h2] at hcell
+  exact Option.some.inj hcell
+
+/-- The frame cells clear of the checksum output read the same on both sides. -/
+theorem walFrame_cell_preserved {P : WalDecoderPointers} {f : Frame} {m m' : Mem}
+    (hout : OutsideOutputFrame m m' P.walBlock (P.walOff + 96))
+    (hd : DisjointRanges P.walBlock P.walOff 144 P.frameBlock P.frameOff 24) :
+    (∀ j, j < 24 → m.cell? P.frameBlock (P.frameOff + j) =
+      some (.byte (f.hdr.getD j 0))) →
+    ∀ j, j < 24 → m'.cell? P.frameBlock (P.frameOff + j) =
+      some (.byte (f.hdr.getD j 0)) := by
+  intro hcells j hj
+  rw [show m'.cell? P.frameBlock (P.frameOff + j) =
+      m.cell? P.frameBlock (P.frameOff + j) from ?_]
+  · exact hcells j hj
+  · by_cases hbb : P.frameBlock = P.walBlock
+    · rw [hbb] at ⊢
+      apply hout
+      rcases DisjointRanges.not_mem_right hd
+        ⟨Nat.le_add_right P.frameOff j, by omega⟩ with h | h | h
+      · exact absurd hbb.symm h
+      · exact Or.inr (Or.inl (by omega))
+      · exact Or.inr (Or.inr (by omega))
+    · exact hout _ _ (Or.inl hbb)
+
+/-- The page cells clear of the checksum output read the same on both sides. -/
+theorem walPage_cell_preserved {P : WalDecoderPointers} {f : Frame} {m m' : Mem}
+    (hout : OutsideOutputFrame m m' P.walBlock (P.walOff + 96))
+    (hd : DisjointRanges P.walBlock P.walOff 144 P.dataBlock P.dataOff f.page.length) :
+    (∀ j, j < f.page.length → m.cell? P.dataBlock (P.dataOff + j) =
+      some (.byte (f.page.getD j 0))) →
+    ∀ j, j < f.page.length → m'.cell? P.dataBlock (P.dataOff + j) =
+      some (.byte (f.page.getD j 0)) := by
+  intro hcells j hj
+  rw [show m'.cell? P.dataBlock (P.dataOff + j) =
+      m.cell? P.dataBlock (P.dataOff + j) from ?_]
+  · exact hcells j hj
+  · by_cases hbb : P.dataBlock = P.walBlock
+    · rw [hbb] at ⊢
+      apply hout
+      rcases DisjointRanges.not_mem_right hd
+        ⟨Nat.le_add_right P.dataOff j, by omega⟩ with h | h | h
+      · exact absurd hbb.symm h
+      · exact Or.inr (Or.inl (by omega))
+      · exact Or.inr (Or.inr (by omega))
+    · exact hout _ _ (Or.inl hbb)
+
+/-- One four-byte allocation at the fresh identity keeps the admission. -/
+theorem WalDecoderAdmitted.alloc {P : WalDecoderPointers} {order : ByteOrder}
+    {previous : Checksum} {f : Frame} {m m' : Mem} {blk : Alloc}
+    (h : WalDecoderAdmitted P order previous f m)
+    (hnext : m'.next = m.next + 1)
+    (hblocks : ∀ b : Block, b ≠ m.next → m'.blocks b = m.blocks b)
+    (hnew : m'.blocks m.next = some blk) (hsize : blk.size = 4) :
+    WalDecoderAdmitted P order previous f m' := by
+  obtain ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hfresh, hlive, hwalNe0,
+    hpiNe0, hpnNe0, hdataNe0, hframeNe0, hwalInb, hwalAl, hszLoad, hbigEnd,
+    hsaltCells, hprevA, hprevB, hprevAlt, hprevBlt, hwalWr, hframeInb, hframeAl,
+    hframeCells, hdataInb, hdataAl, hdataCells, hpiInb, hpiWr, hpiAl, hpnInb,
+    hpnWr, hpnAl, hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame,
+    hdisjPiData, hdisjPnData, hdisjWalFrame, hdisjWalData⟩ := h
+  have hBne : ∀ (b : Block) (o n : Nat), m.inBounds b o n = true → b ≠ m.next := by
+    intro b o n hb
+    obtain ⟨blk0, hblk0, -⟩ := wal_inBounds hb
+    exact Nat.ne_of_lt (hlive b blk0 hblk0)
+  have hwalBne : P.walBlock ≠ m.next := hBne P.walBlock P.walOff 144 hwalInb
+  have hpiBne : P.piPageBlock ≠ m.next := hBne P.piPageBlock P.piPageOff 4 hpiInb
+  have hpnBne : P.pnTruncBlock ≠ m.next := hBne P.pnTruncBlock P.pnTruncOff 4 hpnInb
+  have hframeBne : P.frameBlock ≠ m.next := hBne P.frameBlock P.frameOff 24 hframeInb
+  have hdataBne : P.dataBlock ≠ m.next := hBne P.dataBlock P.dataOff f.page.length hdataInb
+  have hinbEq : ∀ (b : Block) (o n : Nat), b ≠ m.next →
+      m'.inBounds b o n = m.inBounds b o n := by
+    intro b o n hbne
+    unfold Mem.inBounds
+    rw [hblocks b hbne]
+  have hwrEq : ∀ (b : Block) (o n : Nat), b ≠ m.next →
+      m'.writable b o n = m.writable b o n := by
+    intro b o n hbne
+    unfold Mem.writable
+    rw [hblocks b hbne]
+  have hloadEq : ∀ (b : Block) (c : Chunk) (o : Offset), b ≠ m.next →
+      m'.load c b o = m.load c b o := by
+    intro b c o hbne
+    unfold Mem.load
+    rw [hblocks b hbne]
+  have hcellEq : ∀ (b : Block) (j : Offset), b ≠ m.next →
+      m'.cell? b j = m.cell? b j := by
+    intro b j hbne
+    unfold Mem.cell?
+    rw [hblocks b hbne]
+  have hnextNone : m'.blocks m'.next = none := by
+    rw [hnext]
+    rw [hblocks (m.next + 1) (by omega)]
+    cases hb : m.blocks (m.next + 1) with
+    | none => rfl
+    | some b => exact absurd (hlive _ b hb) (by omega)
+  refine ⟨hwalLen, hmagic, hhdrLen, hpageEq, hpageHelper, hnextNone, ?_, hwalNe0,
+    hpiNe0, hpnNe0, hdataNe0, hframeNe0, ?_, hwalAl, ?_, ?_, ?_, ?_, ?_, hprevAlt,
+    hprevBlt, ?_, ?_, hframeAl, ?_, ?_, hdataAl, ?_, ?_, ?_, hpiAl, ?_, ?_, hpnAl,
+    hdisjPiPn, hdisjPiWal, hdisjPnWal, hdisjPiFrame, hdisjPnFrame, hdisjPiData,
+    hdisjPnData, hdisjWalFrame, hdisjWalData⟩
+  · intro b blk' hb'
+    by_cases hb : b = m.next
+    · subst hb; omega
+    · rw [hblocks b hb] at hb'
+      exact Nat.lt_of_lt_of_le (hlive b blk' hb') (Nat.le_succ _)
+  · rw [hinbEq P.walBlock P.walOff 144 hwalBne]; exact hwalInb
+  · rw [hloadEq P.walBlock .u32 (P.walOff + 56) hwalBne]; exact hszLoad
+  · rw [hloadEq P.walBlock .u8 (P.walOff + 85) hwalBne]; exact hbigEnd
+  · intro j hj
+    rw [hcellEq P.walBlock (P.walOff + 104 + j) hwalBne]; exact hsaltCells j hj
+  · rw [hloadEq P.walBlock .u32 (P.walOff + 96) hwalBne]; exact hprevA
+  · rw [hloadEq P.walBlock .u32 (P.walOff + 100) hwalBne]; exact hprevB
+  · rw [hwrEq P.walBlock (P.walOff + 96) 8 hwalBne]; exact hwalWr
+  · rw [hinbEq P.frameBlock P.frameOff 24 hframeBne]; exact hframeInb
+  · intro j hj
+    rw [hcellEq P.frameBlock (P.frameOff + j) hframeBne]; exact hframeCells j hj
+  · rw [hinbEq P.dataBlock P.dataOff f.page.length hdataBne]; exact hdataInb
+  · intro j hj
+    rw [hcellEq P.dataBlock (P.dataOff + j) hdataBne]; exact hdataCells j hj
+  · rw [hinbEq P.piPageBlock P.piPageOff 4 hpiBne]; exact hpiInb
+  · rw [hwrEq P.piPageBlock P.piPageOff 4 hpiBne]; exact hpiWr
+  · rw [hinbEq P.pnTruncBlock P.pnTruncOff 4 hpnBne]; exact hpnInb
+  · rw [hwrEq P.pnTruncBlock P.pnTruncOff 4 hpnBne]; exact hpnWr
+
+/-- The emitted helper call at one four-byte frame-header window, from the
+frame facts it needs rather than the whole admission. -/
+theorem walGet4byte_call_frame
+    (P : WalDecoderPointers)
+    (f : Frame) (m : Mem) (k : Nat) (x : VarName)
+    (rest : SStmt) (K : SCont) (env : Env) (retTy : STy)
+    (hframeInb : m.inBounds P.frameBlock P.frameOff 24 = true)
+    (hframeCells : ∀ j, j < 24 →
+      m.cell? P.frameBlock (P.frameOff + j) = some (.byte (f.hdr.getD j 0)))
+    (hfresh : m.blocks m.next = none)
+    (hk : k + 4 ≤ 24)
+    (henv : env "aFrame" = some (.ptr P.frameBlock P.frameOff)) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, retTy,
+          .call "sqlite3Get4byte" [walFrameByte k] (some (x, .u32)), .seq rest K⟩ n
+        (.step ⟨Env.update env x (.int ((beWordAt f.hdr k : Nat) : Int)), m',
+          walDecoderProg, retTy, rest, K⟩) ∧
+      m'.next = m.next + 1 ∧
+      (∀ j, j < 4 → m'.cell? m.next j = some (.byte (f.hdr.getD (k + j) 0))) ∧
+      (∀ b', b' ≠ m.next → m'.blocks b' = m.blocks b') ∧
+      (∃ blk : Alloc, m'.blocks m.next = some blk ∧ blk.size = 4) := by
+  obtain ⟨frblk, hfrblk, hfrsize⟩ := wal_inBounds hframeInb
+  have hb : (P.frameOff + k) + 4 ≤ frblk.size := by
+    rw [Nat.add_assoc]
+    exact Nat.le_trans (Nat.add_le_add_left hk P.frameOff) hfrsize
+  have hlist : ∀ j, j < 4 →
+      [f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
+        f.hdr.getD (k + 3) 0].getD j 0 = f.hdr.getD (k + j) 0 := by
+    intro j hj
+    cases j with
+    | zero => rfl
+    | succ j =>
+        cases j with
+        | zero => rfl
+        | succ j =>
+            cases j with
+            | zero => rfl
+            | succ j =>
+                cases j with
+                | zero => rfl
+                | succ j => exfalso; omega
+  have hdata : ∀ j, j < 4 → frblk.data (P.frameOff + k + j) =
+      .byte ([f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
+        f.hdr.getD (k + 3) 0].getD j 0) := by
+    intro j hj
+    have hkj : k + j < 24 :=
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hj k) hk
+    have hoff : P.frameOff + (k + j) < frblk.size :=
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hkj P.frameOff) hfrsize
+    have hcell := hframeCells (k + j) hkj
+    have hcell' : some (frblk.data (P.frameOff + (k + j))) =
+        some (.byte (f.hdr.getD (k + j) 0)) := by
+      simpa [Mem.cell?, hfrblk, if_pos hoff] using hcell
+    rw [Nat.add_assoc, hlist j hj]
+    exact Option.some.inj hcell'
+  obtain ⟨m', env', hrun, hx, hnext, hcells, hblocks, hblk⟩ :=
+    walGet4byte_body_run walDecoderProg P.frameBlock (P.frameOff + k)
+      [f.hdr.getD k 0, f.hdr.getD (k + 1) 0, f.hdr.getD (k + 2) 0,
+        f.hdr.getD (k + 3) 0]
+      m (.frame env (some (x, .u32)) retTy (.seq rest K))
+      frblk (by simp) hfrblk hfresh hb hdata
+  have hargs : Sealean.C.Source.evalArgs env m [walFrameByte k] [.ptr .u8] =
+      .ok [.ptr P.frameBlock (P.frameOff + k)] := by
+    have hptr : m.ptrAdd (.ptr P.frameBlock P.frameOff)
+        (Ty.interpret (SExpr.num k .int).ty.target (k : Int) *
+          (Ty.sizeOf STy.u8.target : Int))
+        = .ok (.ptr P.frameBlock (P.frameOff + k)) := by
+      have hint : Ty.interpret .i32 (k : Int) = (k : Int) :=
+        tyInterpret_i32_natCast k (by omega)
+      have hsz : (Ty.sizeOf Ty.u8 : Int) = 1 := rfl
+      change m.ptrAdd (.ptr P.frameBlock P.frameOff)
+        (Ty.interpret .i32 (k : Int) * (Ty.sizeOf Ty.u8 : Int))
+        = .ok (.ptr P.frameBlock (P.frameOff + k))
+      rw [hint, hsz, Int.mul_one]
+      exact ptrAdd_nat hfrblk (Nat.le_trans (Nat.le_add_right (P.frameOff + k) 4) hb)
+    have hframe : Sealean.C.Source.evalExpr env m (walFrameByte k) =
+        .ok (.ptr P.frameBlock (P.frameOff + k)) := by
+      unfold walFrameByte
+      exact evalExpr_addrOfIndex_var (ha := walEvalVar henv) (hi := rfl) hptr
+    show (match Sealean.C.Source.evalExpr env m (walFrameByte k) with
+      | Except.error f => Except.error f
+      | Except.ok v => match castVal (walFrameByte k).ty (.ptr .u8) v with
+          | Except.error f => Except.error f
+          | Except.ok v' => match Sealean.C.Source.evalArgs env m [] [] with
+              | Except.error f => Except.error f
+              | Except.ok vs => Except.ok (v' :: vs)) = _
+    rw [hframe]
+    dsimp only [walFrameByte, SExpr.ty]
+    rw [walCastPtrPtr]
+    rfl
+  obtain ⟨cblk, hcblk, hclt, hcd0⟩ := walCell_byte_block (hcells 0 (by decide))
+  have hcsize : 4 ≤ cblk.size := by
+    have h3 := hcells 3 (by decide)
+    by_cases hlt3 : 3 < cblk.size
+    · omega
+    · have : m'.cell? m.next 3 = none := by simp [Mem.cell?, hcblk, if_neg hlt3]
+      rw [this] at h3
+      cases h3
+  have hcd : ∀ j, j < 4 → cblk.data j =
+      .byte (f.hdr.getD (k + j) 0) := by
+    intro j hj
+    have hcell := hcells j hj
+    by_cases hltj : j < cblk.size
+    · have hsome : some (cblk.data j) = some (.byte (f.hdr.getD (k + j) 0)) := by
+        have hraw : cblk.data j = .byte ([f.hdr.getD k 0, f.hdr.getD (k + 1) 0,
+            f.hdr.getD (k + 2) 0, f.hdr.getD (k + 3) 0].getD j 0) :=
+          Option.some.inj (by simpa [Mem.cell?, hcblk, if_pos hltj] using hcell)
+        rw [hraw, hlist j hj]
+      exact Option.some.inj hsome
+    · exfalso
+      have : m'.cell? m.next j = none := by simp [Mem.cell?, hcblk, if_neg hltj]
+      rw [this] at hcell
+      cases hcell
+  have hload : m'.load .u32 m.next 0 =
+      .ok (.int (leWord [f.hdr.getD k 0, f.hdr.getD (k + 1) 0,
+        f.hdr.getD (k + 2) 0, f.hdr.getD (k + 3) 0])) :=
+    load_u32_eq_leWord hcblk (Nat.zero_add 4 ▸ hcsize) (by decide) (fun i hi => by
+      simpa using hcd i hi)
+  have hidx : Sealean.C.Source.evalExpr env' m'
+      (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32) =
+      .ok (.int (leWord [f.hdr.getD k 0, f.hdr.getD (k + 1) 0,
+        f.hdr.getD (k + 2) 0, f.hdr.getD (k + 3) 0])) := by
+    simp only [Sealean.C.Source.evalExpr, hx]
+    rw [show ((SExpr.num 0 STy.int).ty.target.interpret ((0 : Nat) : Int) *
+        ↑STy.u32.target.sizeOf) = (0 : Int) by decide]
+    rw [ptrAdd_zero hcblk (Nat.zero_le _)]
+    simp [Chunk.ofTy?, STy.target, hload]
+  have he : Sealean.C.Source.evalExpr env' m'
+      (.bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32)) =
+      .ok (.int ((beWordAt f.hdr k : Nat) : Int)) := by
+    show (match Sealean.C.Source.evalExpr env' m'
+        (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32) with
+      | Except.error f => Except.error f
+      | Except.ok v => match v with
+          | Val.int xx => Except.ok (Val.int (bswap32Word xx))
+          | _ => Except.error .undefinedValue) = Except.ok (Val.int ((beWordAt f.hdr k : Nat) : Int))
+    rw [hidx]
+    dsimp only
+    rw [bswap32Word_leWord4]
+    unfold beWordAt
+    rw [beWord_take4_drop f.hdr k]
+  have hW : 0 ≤ ((beWordAt f.hdr k : Nat) : Int) := Int.natCast_nonneg _
+  have hWlt : ((beWordAt f.hdr k : Nat) : Int) < 2 ^ 32 := by
+    have := beWord_lt (f.hdr.drop k)
+    unfold beWordAt
+    exact Int.ofNat_lt.mpr this
+  obtain ⟨n, hn⟩ := sStep_call_body_run_some
+    (p := walDecoderProg) (fname := "sqlite3Get4byte") (f := walGet4byteFunc)
+    (argsText := [walFrameByte k]) (env := env) (m := m) (retTy := retTy)
+    (x := x) (t := .u32) (rest := rest) (k := K)
+    (vs := [.ptr P.frameBlock (P.frameOff + k)]) (n := 4)
+    (e := .bswap32 (.index (.var "x" (.ptr .u32)) (.num 0 .int) .u32))
+    (env' := env') (kw := .frame env (some (x, .u32)) retTy (.seq rest K))
+    (v := Val.int ((beWordAt f.hdr k : Nat) : Int))
+    (vRet := Val.int ((beWordAt f.hdr k : Nat) : Int))
+    (v' := Val.int ((beWordAt f.hdr k : Nat) : Int)) (m' := m')
+    walDecoderProg_lookup_get4byte hargs hrun (fun h => h) he
+    (castVal_u32_self hW hWlt) (castVal_u32_self hW hWlt)
+  have hcells' : ∀ j, j < 4 → m'.cell? m.next j =
+      some (.byte (f.hdr.getD (k + j) 0)) := by
+    intro j hj
+    have := hcells j hj
+    rw [hlist j hj] at this
+    exact this
+  exact ⟨m', n, hn, hnext, hcells', hblocks, ⟨_, hblk, walCopyBlock_size _ _ _ _⟩⟩
+
 end Sealean.Sqlite.Wal
