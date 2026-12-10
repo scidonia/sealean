@@ -27,9 +27,12 @@ concrete run of the helper, and a salt-offset mutation control.
 `docs/c-semantics.md` section 9 states what those readers refuse and where their
 trust boundaries lie.
 
-The semantic core is taken from the C target of verified compilation — CompCert's
-Clight and memory model, which is what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
-emits C in. Concretely:
+The semantic core is modelled on CompCert's Clight and memory model, the C
+target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
+emits C in). That is the semantic lineage, not a build step: this repository
+contains no C-to-Clight compiler and imports no Clight AST. The C bytes are read
+by the trusted admitted-C reader (`Sealean/C/Frontend.lean` and
+`Sealean/C/Source/Program.lean`) into `Sealean.C.Source`. Concretely:
 
 - pointers are `(block, offset)` values, never machine addresses;
 - memory is a partial map from block identity to an allocation, with byte cells

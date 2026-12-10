@@ -37,6 +37,11 @@ resource exhaustion. Sealean keeps the C-side half of that idea (values are
 canonical words and pointers; memory representation is explicit) and drops the
 source-language half, because there is no source language to compile.
 
+That borrow is conceptual: Sealean imports no Clight AST and contains no
+C-to-Clight compiler. The admitted-C reader (`Sealean/C/Frontend.lean`,
+`Sealean/C/Source/Program.lean`) parses the pinned bytes into
+`Sealean.C.Source`; the reader is a named trust boundary.
+
 | Concept | CompCert origin | Sealean module |
 | --- | --- | --- |
 | Values | `Values.val`: `Vundef`, `Vint`, `Vlong`, `Vptr` | `Core/Val.lean` |
@@ -662,7 +667,7 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two live pointers in one block by offset and faults across blocks, the block being the model's comparison unit, an approximation of C's same-array-object rule |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two same-block pointers by offset and faults across blocks; the block is the model's comparison unit and liveness is not checked, an approximation of C's same-array-object rule |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
