@@ -2077,4 +2077,294 @@ theorem walChecksumAdmitted_page (P : WalDecoderPointers) (order : ByteOrder)
   · intro ho
     simpa [← hpageLen] using walPage_outside_output hwd ho hpos
 
+/-! ## The program of a run -/
+
+/-- A step outcome keeps the program it started from. -/
+def ProgOut (p : Program) : SOutcome → Prop
+  | .step s' => s'.prog = p
+  | .ret _ _ => True
+  | .fault _ => True
+
+theorem sResumeFun_progOut (env : Env) (m : Mem) (p : Program) (rt : STy) :
+    ∀ k : SCont, ProgOut p (sResumeFun env m p rt k) := by
+  intro k
+  induction k with
+  | stop => trivial
+  | seq b k ih => rfl
+  | loop c body k ih =>
+      simp only [sResumeFun]
+      split
+      · rfl
+      · exact ih
+      · trivial
+  | frame env' d rt' k ih => trivial
+
+theorem sResumeRetFun_progOut (env : Env) (m : Mem) (p : Program) (rt : STy) :
+    ∀ (k : SCont) (v : Val), ProgOut p (sResumeRetFun env m p rt k v) := by
+  intro k
+  induction k with
+  | stop => intro v; trivial
+  | seq b k ih => intro v; exact ih v
+  | loop c body k ih => intro v; exact ih v
+  | frame env' d rt' k ih =>
+      cases d with
+      | none => intro v; exact sResumeFun_progOut env' m p rt' k
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          intro v
+          simp only [sResumeRetFun]
+          split
+          · exact sResumeFun_progOut (Env.update env' x _) m p rt' k
+          · trivial
+
+theorem SResume_progOut {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {o : SOutcome} (h : SResume env m p rt k o) : ProgOut p o := by
+  rw [SResume_iff_sResumeFun] at h
+  rw [← h]
+  exact sResumeFun_progOut env m p rt k
+
+theorem SResumeRet_progOut {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {v : Val} {o : SOutcome} (h : SResumeRet env m p rt k v o) :
+    ProgOut p o := by
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  rw [← h]
+  exact sResumeRetFun_progOut env m p rt k v
+
+theorem SStep_progOut {s : SState} {o : SOutcome} (h : SStep s o) :
+    ProgOut s.prog o := by
+  cases h with
+  | skipStep hres => exact SResume_progOut hres
+  | seqStep => rfl
+  | declOk he hc hres => exact SResume_progOut hres
+  | declFault he => trivial
+  | declCastFault he hc => trivial
+  | declCell ha hres => exact SResume_progOut hres
+  | assignLocal he hc hres => exact SResume_progOut hres
+  | assignLocalFault he => trivial
+  | assignLocalCastFault he hc => trivial
+  | assignHeap he hs hres => exact SResume_progOut hres
+  | assignHeapEvalFault he => trivial
+  | assignHeapStoreFault he hs => trivial
+  | iteTrue hc => rfl
+  | iteFalse hc => rfl
+  | iteFault hc => trivial
+  | loopEnter hres => exact SResume_progOut hres
+  | retNone hrt hres => exact SResumeRet_progOut hres
+  | retSome he hc hres => exact SResumeRet_progOut hres
+  | retFault he => trivial
+  | retCastFault he hc => trivial
+  | call hfn hargs => rfl
+  | callFault hfn hargs => trivial
+  | callUnresolved hfn => trivial
+  | externOk hsig hx hb hres => exact SResume_progOut hres
+  | externCallFault hsig hx => trivial
+  | externDestCastFault hsig hx hb => trivial
+  | externUnresolved hsig => trivial
+
+theorem SRunN_progOut {s : SState} {n : Nat} {o : SOutcome} (h : SRunN s n o) :
+    ProgOut s.prog o := by
+  induction h with
+  | zero s0 => rfl
+  | ret hstep => exact SStep_progOut hstep
+  | fault hstep => exact SStep_progOut hstep
+  | step hstep ht ih =>
+      have hp := SStep_progOut hstep
+      change _ = _ at hp
+      exact hp ▸ ih
+
+/-! ## A checksum call at the decoder's call site -/
+
+/-- A return resumption's outcome value is the resumed value. -/
+theorem SResumeRet_ret_value {env : Env} {m : Mem} {p : Program} {rt : STy}
+    {k : SCont} {v : Val} {o : SOutcome} (h : SResumeRet env m p rt k v o)
+    {v' : Val} {m' : Mem} (he : o = .ret v' m') : v' = v := by
+  rw [SResumeRet_iff_sResumeRetFun] at h
+  rw [he] at h
+  revert h
+  induction k with
+  | stop =>
+      intro h
+      cases h
+      rfl
+  | seq b k ih => intro h; exact ih h
+  | loop c body k ih => intro h; exact ih h
+  | frame env' d rt' k ih =>
+      cases d with
+      | none =>
+          intro h
+          simp only [sResumeRetFun] at h
+          exact absurd h (sResumeFun_not_ret env' m p rt' k)
+      | some xt =>
+          obtain ⟨x, t⟩ := xt
+          intro h
+          simp only [sResumeRetFun] at h
+          split at h
+          · exact absurd h (sResumeFun_not_ret (Env.update env' x _) m p rt' k)
+          · cases h
+
+/-- A continuation that returns to the function's end passes returns on to the
+function's end. -/
+theorem retPass_stop_of_resumeRet_stop {env : Env} {m : Mem} {p : Program}
+    {rt : STy} {k : SCont} {v : Val}
+    (h : SResumeRet env m p rt k v (.ret v m)) : RetPass k .stop := by
+  induction k with
+  | stop =>
+      intro env' m' p' rt' v' o hstop
+      cases hstop
+      exact SResumeRet.stop v'
+  | seq b k ih =>
+      cases h with
+      | seq h' =>
+          intro env' m' p' rt' v' o hstop
+          exact SResumeRet.seq (ih h' hstop)
+  | loop c body k ih =>
+      cases h with
+      | loop h' =>
+          intro env' m' p' rt' v' o hstop
+          exact SResumeRet.loop (ih h' hstop)
+  | frame env' d rt' k ih =>
+      cases h with
+      | frameNone hk => exact False.elim (SResume_not_ret hk)
+      | frameSome hc hk => exact False.elim (SResume_not_ret hk)
+
+/-- A void checksum call at the decoder call site: the body run up to its
+value-less return, plugged into the caller's frame. -/
+theorem walChecksum_call_run_retNone
+    {m : Mem} {env : Env} {retTy : STy} {rest : SStmt} {K : SCont}
+    {argsText : List SExpr} {vs : List Val}
+    {env0 : Env} {mem0 : Mem} {rt0 : STy} {k0 : SCont} {n' : Nat}
+    (hargs : Sealean.C.Source.evalArgs env m argsText
+      (walChecksumEmittedFunc.params.map (·.2)) = .ok vs)
+    (hrunSep : SRunN ⟨Sealean.C.Source.bindParams walChecksumEmittedFunc.params vs,
+        m, walDecoderProg, walChecksumEmittedFunc.ret, walChecksumEmittedFunc.body,
+        .stop⟩ n' (.step ⟨env0, mem0, walDecoderProg, rt0, .ret none, k0⟩))
+    (hrt : rt0 = .void)
+    (hres : SResumeRet env0 mem0 walDecoderProg rt0 k0 .undef (.ret .undef mem0)) :
+    ∃ n, SRunN ⟨env, m, walDecoderProg, retTy,
+        .call "walChecksumBytes" argsText none, .seq rest K⟩ n
+      (.step ⟨env, mem0, walDecoderProg, retTy, rest, K⟩) := by
+  let k : SCont := .frame env none retTy (.seq rest K)
+  have hplug := SRunN_plug_step_retNone k n' _ _ hrunSep env0 mem0 walDecoderProg
+    rt0 k0 rfl
+  have hpass : RetPass (plugK k k0) k :=
+    plugK_retpass k0 (retPass_stop_of_resumeRet_stop hres) k
+  have htail : SStep ⟨env0, mem0, walDecoderProg, rt0, .ret none, plugK k k0⟩
+      (.step ⟨env, mem0, walDecoderProg, retTy, rest, K⟩) :=
+    SStep.retNone hrt (hpass (SResumeRet.frameNone SResume.seq))
+  exact ⟨_, SRunN.step (SStep.call walChecksumDecoder_lookup hargs)
+    (sRunN_append hplug (SRunN.step htail (SRunN.zero _)))⟩
+
+/-- A value-returning checksum call at the decoder call site: the frame carries
+no destination, so the value is discarded. -/
+theorem walChecksum_call_run_retSome
+    {m : Mem} {env : Env} {retTy : STy} {rest : SStmt} {K : SCont}
+    {argsText : List SExpr} {vs : List Val}
+    {env0 : Env} {mem0 : Mem} {rt0 : STy} {k0 : SCont} {n' : Nat}
+    {e : SExpr} {v vRet : Val}
+    (hargs : Sealean.C.Source.evalArgs env m argsText
+      (walChecksumEmittedFunc.params.map (·.2)) = .ok vs)
+    (hrunSep : SRunN ⟨Sealean.C.Source.bindParams walChecksumEmittedFunc.params vs,
+        m, walDecoderProg, walChecksumEmittedFunc.ret, walChecksumEmittedFunc.body,
+        .stop⟩ n' (.step ⟨env0, mem0, walDecoderProg, rt0, .ret (some e), k0⟩))
+    (he : Sealean.C.Source.evalExpr env0 mem0 e = .ok v)
+    (hc : castVal e.ty rt0 v = .ok vRet)
+    (hres : SResumeRet env0 mem0 walDecoderProg rt0 k0 vRet (.ret vRet mem0)) :
+    ∃ n, SRunN ⟨env, m, walDecoderProg, retTy,
+        .call "walChecksumBytes" argsText none, .seq rest K⟩ n
+      (.step ⟨env, mem0, walDecoderProg, retTy, rest, K⟩) := by
+  let k : SCont := .frame env none retTy (.seq rest K)
+  have hplug := SRunN_plug_step k n' _ _ hrunSep env0 mem0 walDecoderProg rt0
+    e k0 rfl
+  have hpass : RetPass (plugK k k0) k :=
+    plugK_retpass k0 (retPass_stop_of_resumeRet_stop hres) k
+  have htail : SStep ⟨env0, mem0, walDecoderProg, rt0, .ret (some e), plugK k k0⟩
+      (.step ⟨env, mem0, walDecoderProg, retTy, rest, K⟩) :=
+    SStep.retSome he hc (hpass (SResumeRet.frameNone SResume.seq))
+  exact ⟨_, SRunN.step (SStep.call walChecksumDecoder_lookup hargs)
+    (sRunN_append hplug (SRunN.step htail (SRunN.zero _)))⟩
+
+/-- One decoder checksum call: the emitted void body runs at the caller's
+frame, and the rolling pair is the extended seed. -/
+theorem walChecksumDecoder_call
+    (aBlock : Block) (aOff : Nat) (nByte : Nat) (bytes : Bytes)
+    (aIn : Val) (seed : Checksum) (aOutBlock : Block) (aOutOff : Nat)
+    (native : Bool) (order : ByteOrder)
+    (m : Mem) (env : Env) (retTy : STy) (rest : SStmt) (K : SCont)
+    (argsText : List SExpr)
+    (hW : WalChecksumAdmitted native aBlock aOff nByte bytes aIn seed
+      aOutBlock aOutOff m)
+    (hord : orderOfSelector native = order)
+    (hargs : Sealean.C.Source.evalArgs env m argsText
+        (walChecksumEmittedFunc.params.map (·.2)) =
+      .ok [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int),
+        aIn, .ptr aOutBlock aOutOff]) :
+    ∃ (m' : Mem) (n : Nat),
+      SRunN ⟨env, m, walDecoderProg, retTy,
+          .call "walChecksumBytes" argsText none, .seq rest K⟩ n
+        (.step ⟨env, m', walDecoderProg, retTy, rest, K⟩) ∧
+      m'.load .u32 aOutBlock aOutOff = .ok (.int ((extend order seed bytes).a : Int)) ∧
+      m'.load .u32 aOutBlock (aOutOff + 4) =
+        .ok (.int ((extend order seed bytes).b : Int)) ∧
+      OutsideOutputFrame m m' aOutBlock aOutOff := by
+  let args : List Val :=
+    [.int (if native then 1 else 0), .ptr aBlock aOff, .int (nByte : Int),
+      aIn, .ptr aOutBlock aOutOff]
+  let body : SFunc := { walChecksumEmittedFunc with body := walCanonPrefix walBodyTail }
+  obtain ⟨m', hall, h1, h2, h3⟩ :=
+    walChecksum_correct_of_tail walBodyTail
+      (by rw [walBodyTail_eq]; exact retTail_retNone)
+      native aBlock aOff nByte bytes aIn seed aOutBlock aOutOff m hW
+  obtain ⟨f, hfn, hhalts, -, -, -⟩ := hall
+  have hf : f = body := by
+    rw [walChecksumProgWithTail_lookup walBodyTail] at hfn
+    exact (Option.some.inj hfn).symm
+  have hrunE : ∃ nRun, SRunN (Sealean.C.Source.initState f
+      (walChecksumProgWithTail walBodyTail) args m) nRun (.ret .undef m') := by
+    cases hhalts with
+    | ret h => exact ⟨_, h⟩
+  obtain ⟨nRun, hrun⟩ := hrunE
+  rw [hf] at hrun
+  have hcf : SState.callFree (Sealean.C.Source.initState body
+      (walChecksumProgWithTail walBodyTail) args m) = true := rfl
+  have hrun' := SRunN_prog_irrel hcf hrun walDecoderProg
+  obtain ⟨n', s', hrunSep, hlast, hn⟩ := SRunN_split_last hrun' rfl
+  cases hlast with
+  | skipStep hres => exact False.elim (SResume_not_ret hres)
+  | declOk he hc hres => exact False.elim (SResume_not_ret hres)
+  | declCell ha hres => exact False.elim (SResume_not_ret hres)
+  | assignLocal he hc hres => exact False.elim (SResume_not_ret hres)
+  | assignHeap he hs hres => exact False.elim (SResume_not_ret hres)
+  | loopEnter hres => exact False.elim (SResume_not_ret hres)
+  | externOk hsig hx hb hres => exact False.elim (SResume_not_ret hres)
+  | retNone hrt hres =>
+      have hm' := SResumeRet_mem_ret hres rfl
+      rw [hm'] at hres h1 h2 h3
+      simp only [Sealean.C.Source.initState, body] at hrunSep
+      rw [← walChecksumEmittedFunc_shape.1] at hrunSep
+      have hprog := SRunN_progOut hrunSep
+      simp only [ProgOut, Sealean.C.Source.initState] at hprog
+      rw [hprog] at hres hrunSep
+      obtain ⟨n, hnrun⟩ := walChecksum_call_run_retNone
+        (vs := args) hargs hrunSep hrt hres
+      refine ⟨_, n, hnrun, ?_, ?_, ?_⟩
+      · exact (by simpa [hord] using h1)
+      · exact (by simpa [hord] using h2)
+      · exact h3
+  | retSome he hc hres =>
+      have hm' := SResumeRet_mem_ret hres rfl
+      have hv : (Val.undef : Val) = _ := SResumeRet_ret_value hres rfl
+      rw [hm'] at hres h1 h2 h3
+      rw [← hv] at hc hres
+      simp only [Sealean.C.Source.initState, body] at hrunSep
+      rw [← walChecksumEmittedFunc_shape.1] at hrunSep
+      have hprog := SRunN_progOut hrunSep
+      simp only [ProgOut, Sealean.C.Source.initState] at hprog
+      rw [hprog] at hres hrunSep
+      obtain ⟨n, hnrun⟩ := walChecksum_call_run_retSome
+        (vs := args) hargs hrunSep he hc hres
+      refine ⟨_, n, hnrun, ?_, ?_, ?_⟩
+      · exact (by simpa [hord] using h1)
+      · exact (by simpa [hord] using h2)
+      · exact h3
+
 end Sealean.Sqlite.Wal
