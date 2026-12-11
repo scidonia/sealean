@@ -132,14 +132,14 @@ def checkKindsTexts : List Token → List Expect → Nat → Option String
   | [], _ :: _, i => some s!"token {i}: missing"
   | _, [], i => some s!"token {i}: unexpected extra token"
 
-def checkPositions : List Token → List Expect → Nat → Option String
+def checkPositions (expectedFile : String) : List Token → List Expect → Nat → Option String
   | [], [], _ => none
   | t :: ts, e :: es, i =>
-      if t.pos.file == sourceFile && t.pos.line == e.line && t.pos.col == e.col &&
+      if t.pos.file == expectedFile && t.pos.line == e.line && t.pos.col == e.col &&
           t.pos.lexingLine == e.lexingLine && t.pos.lexingFile == inputPath then
-        checkPositions ts es (i + 1)
+        checkPositions expectedFile ts es (i + 1)
       else
-        some s!"token {i} ({kindName e.kind} \"{e.text}\"): expected file={sourceFile} \
+        some s!"token {i} ({kindName e.kind} \"{e.text}\"): expected file={expectedFile} \
           line={e.line} col={e.col} lexingLine={e.lexingLine} lexingFile={inputPath}, got \
           file={t.pos.file} line={t.pos.line} col={t.pos.col} \
           lexingLine={t.pos.lexingLine} lexingFile={t.pos.lexingFile}"
@@ -213,7 +213,32 @@ def checkZeroMarker : IO Bool := do
       pure false
   | .ok tokens => do
       let okTokens <- report "zero-marker-tokens" (checkKindsTexts tokens zeroExpected 0)
-      let okPositions <- report "zero-marker-positions" (checkPositions tokens zeroExpected 0)
+      let okPositions <- report "zero-marker-positions" (checkPositions sourceFile tokens zeroExpected 0)
+      pure (okTokens && okPositions)
+
+/-- Text before any positive marker: the file is the input path and the source
+line is 1, while `lexingLine` still counts the physical lines. -/
+def preSource : String := joinLines [ "int a;", "int b;" ]
+
+def preExpected : List Expect :=
+  [ exp .keyword "int" 1 1 1,
+    exp .ident "a" 1 5 1,
+    exp .punct ";" 1 6 1,
+    exp .keyword "int" 1 1 2,
+    exp .ident "b" 1 5 2,
+    exp .punct ";" 1 6 2,
+    exp .eof "" 1 7 2 ]
+
+def checkPreMarker : IO Bool := do
+  match lex inputPath preSource with
+  | .error e => do
+      let m := s!"lexer refused: {e.construct} {e.file}:{e.line}:{e.col}; expected 7 tokens"
+      let _ <- report "pre-marker-tokens" (some m)
+      let _ <- report "pre-marker-positions" (some m)
+      pure false
+  | .ok tokens => do
+      let okTokens <- report "pre-marker-tokens" (checkKindsTexts tokens preExpected 0)
+      let okPositions <- report "pre-marker-positions" (checkPositions inputPath tokens preExpected 0)
       pure (okTokens && okPositions)
 
 end LexerRow
@@ -226,8 +251,9 @@ def main : IO UInt32 := do
       pure 1
   | .ok tokens => do
       let okKinds <- report "tokens" (checkKindsTexts tokens expected 0)
-      let okPositions <- report "positions" (checkPositions tokens expected 0)
+      let okPositions <- report "positions" (checkPositions sourceFile tokens expected 0)
       let okRefusal <- checkRefusal
       let okMagic <- report "magic-comment" checkMagicComment
       let okZero <- checkZeroMarker
-      if okKinds && okPositions && okRefusal && okMagic && okZero then pure 0 else pure 1
+      let okPre <- checkPreMarker
+      if okKinds && okPositions && okRefusal && okMagic && okZero && okPre then pure 0 else pure 1
