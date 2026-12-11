@@ -517,16 +517,17 @@ the axioms script exited 0.
   apart from the exceptions listed in its `THIRD_PARTY_FILES.md`. Both vendored
   headers (`Sealean/C/Frontend/Cabs.lean` and the decoder block in
   `tests/parser/CabsDiff.lean`) carry the fork's copyright notice, conditions
-  and disclaimer verbatim; the `Cabs.lean` header names the fork commit and the
+  and disclaimer word-for-word (the comment wraps them differently); the
+  `Cabs.lean` header names the fork commit and the
   LemLib pin, and the decoder header names the fork commit and its sha256.
 - The Lem runtime modules (`LemLib` and its 29 runtime modules) come from
   `lem-lean`, distributed under the **BSD 3-Clause** licence except the
   Pset/Pmap translations, which retain the upstream **GNU Library General
   Public License** terms. Appendix A reproduces the `lem-lean` `LICENSE` (the
-  BSD-3-Clause notice and the GNU Library General Public License); the
-  Pset/Pmap source notices remain in the vendored `LemLib` text, and the
-  `Cabs.lean` header also carries the Lem BSD 3-Clause notice next to the fork
-  notice.
+  BSD-3-Clause notice, the GNU Library General Public License and the OCaml
+  linking exception); the Pset/Pmap source notices remain in the vendored
+  `LemLib` text, and the `Cabs.lean` header also carries the Lem BSD 3-Clause
+  notice next to the fork notice.
 - The repository is **Apache-2.0**. Vendoring does not relicense the upstream
   bytes, and no relicensing is claimed.
 - The vendored LemLib text carries five upstream `sorry`s in its `Pset`
