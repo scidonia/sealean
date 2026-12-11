@@ -39,6 +39,14 @@ Boundary: `bash tests/coverage-c/check.sh --source`.
 | `source-static-false-reject` | a constant zero condition (`sizeof(u32) == 5`) is refused | `constTrue` returns `true` whenever `constEval` returns `some _` |
 | `source-static-nonconst-reject` | a variable condition has no constant value and is refused | `constEval (.var _ _)` returns `some 0` |
 | `source-char-value` | the translated forms of `'A'` and `'\n'` are `int` values 65 and 10 | `evalExpr (.num n _)` returns `n + 1` |
+| `source-for-expr-run` | a `for (i = 0; i < 3; i++)` with an expression initializer is accepted and returns 3 | `SStmt.forLoop` drops the update, or the update runs before the body |
+| `source-for-decl-run` | a `for (uint64_t i = 0; ...)` declaration initializer runs to 3, and the return of `i` after the loop is refused | the declaration initializer is not wrapped in a block, so the name stays visible |
+| `source-block-scope` | a block-local declaration is usable inside (the program returns 5), refused after the block, and a shadowing block declaration is refused | the two-site block cut: `StmtTyping.block` (`Typing.lean:547-549`) yields the conclusion `Γ'` and `checkStmt.block` (`Typing.lean:877-882`) returns `some Γ₁`; cutting a single site also fails `source-for-decl-run`, and `freshDecls` accepting a visible name is the isolating fallback |
+| `source-array-full-run` | `uint8_t a[4]={1,2,3,4}` is accepted and `a[2]` is 3 | `declArrayExec` stores every element at offset 0 (the index-scale cut is inert at `u8`, where the stride is 1, so it is not a mutation) |
+| `source-array-partial-run` | `uint8_t a[4]={1}` is accepted and `a[0]+a[2]+a[3]` is 1: the unnamed elements are zero | `declArrayExec` omits the zero-fill, so the read faults |
+| `source-array-uninit-fault` | `uint8_t a[2]; return a[0];` faults `uninitializedRead` | `declArrayExec` zero-fills an absent initializer |
+| `source-array-decay` | an array passes to `memcpy` and to a `uint8_t *` local; the decayed read returns 8 | the decision-procedure branch of `Assignable`/`LibAssignable` is deleted with its dead proof branch (deleting the constructor instead breaks `assignable_sound`/`libAssignable_sound`); `castVal` faults the array-to-pointer conversion only as an explicit `.error .invalidCast`, since removing its pass-through is inert because `Val.cast` passes a pointer through |
+| `source-array-element-reject` | a pointer initializer for an integral element and an array lvalue assignment are refused; the matching integral initializer is accepted | `initTypingB` accepts any element type, or the not-array test is dropped at `checkLValue.var` (`Typing.lean:850`) with that rule's premise and proof branch (`LValueTyping.var` dropping the premise alone is judgment-only and inert on `checkProgram`) |
 
 ## COV4 — mutation controls
 
@@ -54,3 +62,5 @@ arm and an inverted rule flips one of the two.
 | `control-sizeof-exec` | the executed layout values are `sizeof(u32)=4`, local `sizeof=16`, `alignof(Wal)=8`, `offsetof(Wal,hdr)=72` | `evalExpr (.sizeofType t)` returns `STy.sizeOf t + 1`, or `(.offsetofField ... off)` returns `off + 1` |
 | `control-static-inversion` | a true constant condition is accepted and evaluates to 1; a false one is refused and evaluates to 0; a variable is `none` | `constTrue`'s nonzero test is inverted to `decide (v = 0)` |
 | `control-constEval-agreement` | the agreement detector accepts a matching value and rejects a mismatched one, so if the constant evaluator is inverted the agreement row fails rather than silently passing | the detector is replaced by the constant `true`, which the mismatched-value assertion catches |
+| `control-array-element-cast` | a pointer initializer for an integral element fails `checkProgram`, while the matching integral initializer passes | the `assignable` check of `initTypingB` is dropped, or its element type is ignored |
+| `control-exec-mutant` | the `for` program with `i = i + 2` returns 2, the `i++` program returns 3, and the mutant does not return 3 | the loop's update step is dropped, or the body/update order is swapped |

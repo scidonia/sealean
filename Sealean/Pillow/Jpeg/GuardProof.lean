@@ -142,12 +142,14 @@ def hasIte : SStmt → Bool
   | .ite _ _ _ => true
   | .seq a b => hasIte a || hasIte b
   | .loop _ body => hasIte body
+  | .block body => hasIte body
   | _ => false
 
 def hasExtern (name : String) : SStmt → Bool
   | .seq a b => hasExtern name a || hasExtern name b
   | .ite _ t e => hasExtern name t || hasExtern name e
   | .loop _ body => hasExtern name body
+  | .block body => hasExtern name body
   | .externCall n _ _ => n == name
   | _ => false
 
@@ -855,11 +857,13 @@ private theorem jpeg_eval_context13 (env : Env) (m : Mem) (st j : Block)
     simp [evalExpr, hstate, hload, STy.target, Chunk.ofTy?]
   simp only [jpegContextInit13]
   rw [jpeg_evalExpr_cast hinner]
-  simp [castVal, Val.cast, jpegContextTy, STy.target, Ty.isPointer]
+  simp [castVal, Val.cast, jpegContextInit13, SExpr.ty, jpegContextTy, STy.target,
+    Ty.isPointer]
 
 private theorem jpeg_cast_context13 (j : Block) :
     castVal jpegContextInit13.ty jpegContextTy (.ptr j 0) = .ok (.ptr j 0) := by
-  simp [castVal, Val.cast, jpegContextTy, STy.target, Ty.isPointer]
+  simp [castVal, Val.cast, jpegContextInit13, SExpr.ty, jpegContextTy, STy.target,
+    Ty.isPointer]
 
 /-- An `int`-valued condition's evaluation is its truth value. -/
 private theorem jpeg_cond_of_eval {env : Env} {m : Mem} {e : SExpr} {b : Bool}

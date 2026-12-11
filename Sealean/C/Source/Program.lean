@@ -798,6 +798,15 @@ private def SStmt.eqb : SStmt → SStmt → Bool
   | .seq a b, .seq a' b' => SStmt.eqb a a' && SStmt.eqb b b'
   | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && SExpr.eqb e e'
   | .declCell x t, .declCell x' t' => (x == x') && (t == t')
+  | .declArray x t n init, .declArray x' t' n' init' =>
+      (x == x') && (t == t') && (n == n') &&
+        (match init, init' with
+         | none, none => true
+         | some xs, some ys =>
+             (xs.length == ys.length) &&
+               (xs.zipWith (fun a b => SExpr.eqb a b) ys).all (fun b => b)
+         | _, _ => false)
+  | .block body, .block body' => SStmt.eqb body body'
   | .assign lv e, .assign lv' e' => SLValue.eqb lv lv' && SExpr.eqb e e'
   | .ite c t e, .ite c' t' e' =>
       SExpr.eqb c c' && SStmt.eqb t t' && SStmt.eqb e e'
@@ -956,6 +965,17 @@ private def emitStmt : SStmt → Lean.Expr
   | .decl x t e => mkApp3 (mkConst ``SStmt.decl) (mkStrLit x) (emitSTy t)
       (emitExpr e)
   | .declCell x t => mkApp2 (mkConst ``SStmt.declCell) (mkStrLit x) (emitSTy t)
+  | .declArray x t n init =>
+      mkApp4 (mkConst ``SStmt.declArray) (mkStrLit x) (emitSTy t) (mkNatLit n)
+        (match init with
+         | none =>
+             mkApp (mkConst ``Option.none [0])
+               (mkApp (mkConst ``List [0]) (mkConst ``SExpr))
+         | some xs =>
+             mkApp2 (mkConst ``Option.some [0])
+               (mkApp (mkConst ``List [0]) (mkConst ``SExpr))
+               (emitList (mkConst ``SExpr) (xs.map emitExpr)))
+  | .block body => mkApp (mkConst ``SStmt.block) (emitStmt body)
   | .assign lv rhs => mkApp2 (mkConst ``SStmt.assign) (emitLValue lv) (emitExpr rhs)
   | .ite c t e => mkApp3 (mkConst ``SStmt.ite) (emitExpr c) (emitStmt t) (emitStmt e)
   | .loop c body => mkApp2 (mkConst ``SStmt.loop) (emitExpr c) (emitStmt body)

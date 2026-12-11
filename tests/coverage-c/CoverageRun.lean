@@ -10,6 +10,7 @@ consulted: every row is a computed fact about a closed term.
 -/
 
 import Sealean.C.Source.Exec
+import Sealean.C.Source.Compose
 import Sealean.C.Source.Program
 
 namespace CoverageRun
@@ -97,6 +98,41 @@ private def walTy : STy := .struct "Wal" 144 8
 
 /-- A type environment with a local `u32[4]` array. -/
 private def localΓ : EnvT := [("a", .array .u32 4)]
+
+/-- The single-function program of a runner witness. -/
+private def oneFunc (f : SFunc) : Program := { funcs := [f] }
+
+/-- Fuel for the statement-level runners: every witness terminates well inside
+it. -/
+private def runFuel : Nat := 400
+
+/-- Run a single-function program to an outcome through the computable step
+function, from the function's parameter environment and the empty heap. -/
+private def runFunc (f : SFunc) (fuel : Nat) : Option SOutcome :=
+  sRunFun fuel (initState f (oneFunc f) [] Sealean.Mem.empty)
+
+/-- Some fuel reaches a return of the integer `n`. The runner reports a
+terminal outcome only at the fuel it takes to reach it, so the observer
+searches the bounded fuel range. -/
+private def returnsInt (f : SFunc) (n : Int) : Bool :=
+  (List.range runFuel).any fun k =>
+    match runFunc f (k + 1) with
+    | some (.ret (.int m) _) => m = n
+    | _ => false
+
+/-- Some fuel reaches the given fault. -/
+private def faults (f : SFunc) (flt : Sealean.Fault) : Bool :=
+  (List.range runFuel).any fun k =>
+    match runFunc f (k + 1) with
+    | some (.fault g) => g = flt
+    | _ => false
+
+/-- The checker accepts the single-function program. -/
+private def programOK (f : SFunc) : Bool := checkProgram (oneFunc f)
+
+/-- `x = x + 1` at type `t`, the for-loop update of the witnesses. -/
+private def incr (x : String) (t : STy) : SStmt :=
+  .assign (.var x t) (.arith .add (.var x t) (.num 1 .int) t)
 
 /-! ## Source rows: the expression layer -/
 
@@ -205,6 +241,186 @@ private def charValueRow : Except String Unit := do
   expect (constEval (.num 65 .int) = some 65) "constEval 'A' is not 65"
   expect (constEval (.num 10 .int) = some 10) "constEval '\\n' is not 10"
 
+/-! ## Source rows: statement layer, blocks and local arrays -/
+
+/-- `for (i = 0; i < 3; i++) s = s + i;`: the expression-initializer lowering
+accumulates 0+1+2. -/
+private def forExprFunc : SFunc :=
+  { name := "forExpr", ret := .u64, params := [], body :=
+      .seq (.decl "s" .u64 (.num 0 .int))
+        (.seq (.decl "i" .u64 (.num 0 .int))
+          (.seq
+            (SStmt.forLoop (some (.assign (.var "i" .u64) (.num 0 .int)))
+              (.cmp .lt (.var "i" .u64) (.num 3 .int))
+              (some (incr "i" .u64))
+              (.assign (.var "s" .u64)
+                (.arith .add (.var "s" .u64) (.var "i" .u64) .u64)))
+            (.ret (some (.var "s" .u64))))) }
+
+/-- `for (uint64_t i = 0; i < 3; i++) s = s + i;`: the declaration
+initializer is scoped to the loop. -/
+private def forDeclFunc : SFunc :=
+  { name := "forDecl", ret := .u64, params := [], body :=
+      .seq (.decl "s" .u64 (.num 0 .int))
+        (.seq
+          (SStmt.forLoop (some (.decl "i" .u64 (.num 0 .int)))
+            (.cmp .lt (.var "i" .u64) (.num 3 .int))
+            (some (incr "i" .u64))
+            (.assign (.var "s" .u64)
+              (.arith .add (.var "s" .u64) (.var "i" .u64) .u64)))
+          (.ret (some (.var "s" .u64)))) }
+
+/-- The same loop, returning the declaration-initialized name after it: the
+name is not visible outside the loop's block. -/
+private def forDeclAfterFunc : SFunc :=
+  { name := "forDeclAfter", ret := .u64, params := [], body :=
+      .seq
+        (SStmt.forLoop (some (.decl "i" .u64 (.num 0 .int)))
+          (.cmp .lt (.var "i" .u64) (.num 3 .int))
+          (some (incr "i" .u64))
+          (.skip))
+        (.ret (some (.var "i" .u64))) }
+
+/-- A block declaration used inside the block: `y` is set from the block-local
+`x` and read after the block. -/
+private def blockInsideFunc : SFunc :=
+  { name := "blockInside", ret := .u64, params := [], body :=
+      .seq (.decl "y" .u64 (.num 0 .int))
+        (.seq
+          (.block (.seq (.decl "x" .u64 (.num 5 .int))
+                        (.assign (.var "y" .u64) (.var "x" .u64))))
+          (.ret (some (.var "y" .u64)))) }
+
+/-- The block-local name read after the block: refused. -/
+private def blockAfterFunc : SFunc :=
+  { name := "blockAfter", ret := .u64, params := [], body :=
+      .seq (.block (.decl "x" .u64 (.num 5 .int)))
+        (.ret (some (.var "x" .u64))) }
+
+/-- A block declaration shadowing a visible local: refused. -/
+private def blockShadowFunc : SFunc :=
+  { name := "blockShadow", ret := .u64, params := [], body :=
+      .seq (.decl "x" .u64 (.num 1 .int))
+        (.seq (.block (.decl "x" .u64 (.num 2 .int)))
+          (.ret (some (.var "x" .u64)))) }
+
+/-- `uint8_t a[4] = {1,2,3,4}; return a[2];`. -/
+private def arrayFullFunc : SFunc :=
+  { name := "arrayFull", ret := .u64, params := [], body :=
+      .seq (.declArray "a" .u8 4
+              (some [.num 1 .int, .num 2 .int, .num 3 .int, .num 4 .int]))
+        (.ret (some (.index (.var "a" (.array .u8 4)) (.num 2 .int) .u8))) }
+
+/-- `uint8_t a[4] = {1}; return a[0] + a[2] + a[3];`: the unnamed elements are
+zero-filled, so the value is 1. -/
+private def arrayPartialFunc : SFunc :=
+  { name := "arrayPartial", ret := .u64, params := [], body :=
+      .seq (.declArray "a" .u8 4 (some [.num 1 .int]))
+        (.ret (some
+          (.arith .add
+            (.arith .add
+              (.index (.var "a" (.array .u8 4)) (.num 0 .int) .u8)
+              (.index (.var "a" (.array .u8 4)) (.num 2 .int) .u8) .int)
+            (.index (.var "a" (.array .u8 4)) (.num 3 .int) .u8) .int))) }
+
+/-- `uint8_t a[2]; return a[0];`: an uninitialized element read faults. -/
+private def arrayUninitFunc : SFunc :=
+  { name := "arrayUninit", ret := .u64, params := [], body :=
+      .seq (.declArray "a" .u8 2 none)
+        (.ret (some (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8))) }
+
+/-- `uint8_t a[2]={7,8}; uint8_t b[2]={0,0}; memcpy(b, a, 2);
+uint8_t *p = a; return p[1];`: a local array decays into a library argument and
+into a pointer local. -/
+private def arrayDecayFunc : SFunc :=
+  { name := "arrayDecay", ret := .u64, params := [], body :=
+      .seq (.declArray "a" .u8 2 (some [.num 7 .int, .num 8 .int]))
+        (.seq (.declArray "b" .u8 2 (some [.num 0 .int, .num 0 .int]))
+          (.seq
+            (.externCall "memcpy"
+              [.var "b" (.array .u8 2), .var "a" (.array .u8 2), .num 2 .int]
+              none)
+            (.seq (.decl "p" (.ptr .u8) (.var "a" (.array .u8 2)))
+              (.ret (some
+                (.index (.var "p" (.ptr .u8)) (.num 1 .int) .u8)))))) }
+
+/-- An array initializer whose element is a pointer: refused. -/
+private def arrayBadInitFunc : SFunc :=
+  { name := "arrayBadInit", ret := .u64, params := [("p", .ptr .u8)], body :=
+      .seq (.declArray "a" .u8 2 (some [.var "p" (.ptr .u8)]))
+        (.ret (some (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8))) }
+
+/-- An array lvalue assignment: refused. -/
+private def arrayAssignFunc : SFunc :=
+  { name := "arrayAssign", ret := .u64, params := [], body :=
+      .seq (.declArray "a" .u8 2 none)
+        (.seq (.assign (.var "a" (.array .u8 2)) (.num 1 .int))
+          (.ret (some (.num 0 .int)))) }
+
+/-- The `for` mutant: `i = i + 2` reaches `s = 2`, not 3. -/
+private def forMutantFunc : SFunc :=
+  { name := "forMutant", ret := .u64, params := [], body :=
+      .seq (.decl "s" .u64 (.num 0 .int))
+        (.seq (.decl "i" .u64 (.num 0 .int))
+          (.seq
+            (SStmt.forLoop (some (.assign (.var "i" .u64) (.num 0 .int)))
+              (.cmp .lt (.var "i" .u64) (.num 3 .int))
+              (some (.assign (.var "i" .u64)
+                (.arith .add (.var "i" .u64) (.num 2 .int) .u64)))
+              (.assign (.var "s" .u64)
+                (.arith .add (.var "s" .u64) (.var "i" .u64) .u64)))
+            (.ret (some (.var "s" .u64))))) }
+
+/-- The for-loop lowerings are accepted and run to their sums. -/
+private def forExprRunRow : Except String Unit := do
+  expect (programOK forExprFunc) "the expression-initializer for loop is refused"
+  expect (returnsInt forExprFunc 3) "the expression-initializer for loop does not sum 3"
+
+/-- A declaration-initialized for loop runs, and its name is not visible after
+the loop. -/
+private def forDeclRunRow : Except String Unit := do
+  expect (programOK forDeclFunc) "the declaration-initializer for loop is refused"
+  expect (returnsInt forDeclFunc 3) "the declaration-initializer for loop does not sum 3"
+  expect (!programOK forDeclAfterFunc)
+    "a for declaration is visible after the loop"
+
+/-- A block declaration is usable inside, refused after the block, and a
+shadowing block declaration is refused. -/
+private def blockScopeRow : Except String Unit := do
+  expect (programOK blockInsideFunc) "a block-local declaration is refused inside"
+  expect (returnsInt blockInsideFunc 5) "the block-local value is not 5"
+  expect (!programOK blockAfterFunc) "a block-local name is visible after the block"
+  expect (!programOK blockShadowFunc) "a shadowing block declaration is accepted"
+
+/-- A fully initialized local array reads its element type's value. -/
+private def arrayFullRow : Except String Unit := do
+  expect (programOK arrayFullFunc) "the fully initialized array is refused"
+  expect (returnsInt arrayFullFunc 3) "a[2] is not 3"
+
+/-- A partial initializer zero-fills the remaining elements. -/
+private def arrayPartialRow : Except String Unit := do
+  expect (programOK arrayPartialFunc) "the partially initialized array is refused"
+  expect (returnsInt arrayPartialFunc 1) "the zero-filled elements are not 0"
+
+/-- Reading an element of an uninitialized array faults. -/
+private def arrayUninitRow : Except String Unit := do
+  expect (programOK arrayUninitFunc) "the uninitialized array is refused"
+  expect (faults arrayUninitFunc .uninitializedRead)
+    "the uninitialized element read does not fault"
+
+/-- An array decays to a `memcpy` argument and to a pointer local. -/
+private def arrayDecayRow : Except String Unit := do
+  expect (programOK arrayDecayFunc) "the decaying array program is refused"
+  expect (returnsInt arrayDecayFunc 8) "the decayed pointer read is not 8"
+
+/-- A pointer initializer for an integral element and an array lvalue
+assignment are refused, while the matching integral forms are accepted. -/
+private def arrayElementRejectRow : Except String Unit := do
+  expect (!programOK arrayBadInitFunc)
+    "a pointer initializer for an integral element is accepted"
+  expect (!programOK arrayAssignFunc) "an array lvalue assignment is accepted"
+  expect (programOK arrayFullFunc) "the matching integral initializer is refused"
+
 private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   let mut t := t0
   t ← pureRow t "source-sizeof-values" sizeofValuesRow
@@ -216,6 +432,14 @@ private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "source-static-false-reject" staticFalseRejectRow
   t ← pureRow t "source-static-nonconst-reject" staticNonconstRejectRow
   t ← pureRow t "source-char-value" charValueRow
+  t ← pureRow t "source-for-expr-run" forExprRunRow
+  t ← pureRow t "source-for-decl-run" forDeclRunRow
+  t ← pureRow t "source-block-scope" blockScopeRow
+  t ← pureRow t "source-array-full-run" arrayFullRow
+  t ← pureRow t "source-array-partial-run" arrayPartialRow
+  t ← pureRow t "source-array-uninit-fault" arrayUninitRow
+  t ← pureRow t "source-array-decay" arrayDecayRow
+  t ← pureRow t "source-array-element-reject" arrayElementRejectRow
   pure (.ok t)
 
 /-! ## Controls: the rows fail when a rule is removed or inverted -/
@@ -272,6 +496,20 @@ private def controlConstEvalAgreement : Except String Unit := do
   expect (agrees (.arith .sub (.num 9 .int) (.num 4 .int) .int) 5)
     "9 - 4 disagrees"
 
+/-- The element-conversion control: a pointer initializer for an integral
+element fails the checker, while the matching integral initializer passes. -/
+private def controlArrayElementCast : Except String Unit := do
+  expect (!programOK arrayBadInitFunc)
+    "a pointer initializer for an integral element is accepted"
+  expect (programOK arrayFullFunc) "the integral initializer is refused"
+
+/-- The execution mutant: the for program with `i = i + 2` reaches a different
+final value from the `i++` program. -/
+private def controlExecMutant : Except String Unit := do
+  expect (returnsInt forMutantFunc 2) "the i = i + 2 mutant does not reach 2"
+  expect (returnsInt forExprFunc 3) "the i++ program does not reach 3"
+  expect (!returnsInt forMutantFunc 3) "the mutant reaches the original value 3"
+
 private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
   let mut t := t0
   t ← pureRow t "control-sizeof-typing" controlSizeofTyping
@@ -280,6 +518,8 @@ private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "control-sizeof-exec" controlSizeofExec
   t ← pureRow t "control-static-inversion" controlStaticInversion
   t ← pureRow t "control-constEval-agreement" controlConstEvalAgreement
+  t ← pureRow t "control-array-element-cast" controlArrayElementCast
+  t ← pureRow t "control-exec-mutant" controlExecMutant
   pure (.ok t)
 
 /-! ## Groups completed by later rows -/

@@ -887,6 +887,11 @@ def anyExprInStmt (p : SExpr → Bool) : SStmt → Bool
   | .seq a b => anyExprInStmt p a || anyExprInStmt p b
   | .decl _ _ e => exprAny p e
   | .declCell _ _ => false
+  | .declArray _ _ _ init =>
+      match init with
+      | none => false
+      | some es => es.any (exprAny p)
+  | .block body => anyExprInStmt p body
   | .assign lv e =>
       (match lv with
        | .var _ _ => false
@@ -903,6 +908,7 @@ def anySubStmt (p : SStmt → Bool) : SStmt → Bool
   | s@(.seq a b) => p s || anySubStmt p a || anySubStmt p b
   | s@(.ite _ t e) => p s || anySubStmt p t || anySubStmt p e
   | s@(.loop _ body) => p s || anySubStmt p body
+  | s@(.block body) => p s || anySubStmt p body
   | s => p s
 
 /-- A field load at the named field and byte offset. -/

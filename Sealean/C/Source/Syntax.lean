@@ -122,6 +122,12 @@ def isPointer : STy → Bool
   | .ptr _ => true
   | _ => false
 
+/-- Array type. An array is an object type, not a scalar: it is never
+assignable as an lvalue, though it takes part in array-to-pointer decay. -/
+def isArray : STy → Bool
+  | .array _ _ => true
+  | _ => false
+
 /-- Scalar type: an integer or a pointer, the types a condition may have. -/
 def isScalar (t : STy) : Bool := t.isIntegral || t.isPointer
 
@@ -380,6 +386,12 @@ inductive SStmt where
   /-- An addressable local: allocate a cell of type `t` and bind `x` to its
   address. -/
   | declCell (x : VarName) (t : STy)
+  /-- A local array declaration: allocate `n` objects of element type `t` and
+  bind `x` at the array type, with an optional braced initializer. -/
+  | declArray (x : VarName) (t : STy) (n : Nat) (init : Option (List SExpr))
+  /-- A block: its declarations are scoped to it, and its result environment is
+  the enclosing one. -/
+  | block (body : SStmt)
   | assign (lv : SLValue) (rhs : SExpr)
   | ite (c : SExpr) (t e : SStmt)
   | loop (c : SExpr) (body : SStmt)
@@ -396,6 +408,8 @@ branch. -/
 def declNames : SStmt → List String
   | .decl x _ _ => [x]
   | .declCell x _ => [x]
+  | .declArray x _ _ _ => [x]
+  | .block body => body.declNames
   | .seq a b => a.declNames ++ b.declNames
   | .ite _ t e => t.declNames ++ e.declNames
   | .loop _ body => body.declNames
@@ -404,9 +418,11 @@ def declNames : SStmt → List String
 /-- Every source-function call the statement makes, as its callee and argument
 count. A library call (`externCall`) names a `libSig` entry, not a function of
 the program, so it contributes no site here; its arity is the typing
-judgment's. -/
+judgment's. An array initializer is an expression list, and no expression
+contains a call. -/
 def callSites : SStmt → List (String × Nat)
   | .seq a b => a.callSites ++ b.callSites
+  | .block body => body.callSites
   | .ite _ t e => t.callSites ++ e.callSites
   | .loop _ body => body.callSites
   | .call f args _ => [(f, args.length)]
@@ -414,20 +430,27 @@ def callSites : SStmt → List (String × Nat)
   | _ => []
 
 /-- The local names a body declares at its top level, which is a `seq` chain up
-to the first statement that is not a sequence. -/
+to the first statement that is not a sequence. A block's declarations belong to
+the block, not to the enclosing statement. -/
 def topDeclNames : SStmt → List String
   | .decl x _ _ => [x]
   | .declCell x _ => [x]
+  | .declArray x _ _ _ => [x]
   | .seq a b => a.topDeclNames ++ b.topDeclNames
   | _ => []
 
-/-- The local names a body declares inside a loop or a branch, which the
-admitted subset does not allow. -/
-def innerDeclNames : SStmt → List String
-  | .seq a b => a.innerDeclNames ++ b.innerDeclNames
-  | .ite _ t e => t.declNames ++ e.declNames
-  | .loop _ body => body.declNames
-  | _ => []
+/-- `for (init; c; post) body` as its exact lowering: the initializer once,
+then the condition before each iteration and the body followed by the update.
+A declaration initializer is scoped to the loop, so it is wrapped in a block;
+an expression initializer is a `seq` at the enclosing scope. `break` and
+`continue` are outside the admitted subset, so no effect is dropped. -/
+def forLoop (init : Option SStmt) (c : SExpr) (post : Option SStmt)
+    (body : SStmt) : SStmt :=
+  let inner := .loop c (match post with | none => body | some p => .seq body p)
+  match init with
+  | none => inner
+  | some i => if i.topDeclNames.isEmpty then .seq i inner
+              else .block (.seq i inner)
 
 /-- `do body while (c)` as its exact lowering: the body once, then the `while`
 form. The body therefore runs before the first test, and no effect is dropped;
@@ -437,14 +460,16 @@ def doWhile (body : SStmt) (c : SExpr) : SStmt := .seq body (.loop c body)
 
 end SStmt
 
-/-- A statement declares no addressable-local cell. A promotion is the only
-source statement form whose step allocates, so this is the syntactic condition
-under which a step leaves the heap's block set and extents alone. -/
+/-- A statement declares no addressable-local cell. A promotion and an array
+declaration are the source forms whose step allocates, so this is the syntactic
+condition under which a step leaves the heap's block set and extents alone. -/
 def SStmt.cellFree : SStmt → Bool
   | .skip => true
   | .seq a b => a.cellFree && b.cellFree
   | .decl _ _ _ => true
   | .declCell _ _ => false
+  | .declArray _ _ _ _ => false
+  | .block body => body.cellFree
   | .assign _ _ => true
   | .ite _ t e => t.cellFree && e.cellFree
   | .loop _ body => body.cellFree
@@ -500,15 +525,47 @@ abbrev EnvT := List (String × STy)
 def lookupLocal (Γ : EnvT) (x : String) : Option STy :=
   (Γ.find? (fun p => p.1 = x)).map (·.2)
 
+/-- A block's own declarations are distinct and none is already visible in the
+enclosing environment: the static-scope side condition of the block rule. -/
+def freshDecls (Γ : EnvT) (body : SStmt) : Bool :=
+  distinct body.topDeclNames &&
+    body.topDeclNames.all (fun x => (lookupLocal Γ x).isNone)
+
+/-- Scoped freshness for a whole body: a block's declarations are distinct and
+absent from the enclosing scope, declarations inside a loop or a branch are
+not admitted except through a block, and a sequence makes the earlier
+declarations visible to the later ones. `scope` is the visible name list at the
+statement's position. -/
+def freshScopes (s : SStmt) (scope : List String) : Bool :=
+  match s with
+  | .skip => true
+  | .seq a b => freshScopes a scope && freshScopes b (scope ++ a.topDeclNames)
+  | .decl _ _ _ => true
+  | .declCell _ _ => true
+  | .declArray _ _ _ _ => true
+  | .block body =>
+      distinct body.topDeclNames &&
+        (body.topDeclNames.all (fun x => !scope.contains x) &&
+          freshScopes body (scope ++ body.topDeclNames))
+  | .assign _ _ => true
+  | .ite _ t e =>
+      t.topDeclNames.isEmpty && e.topDeclNames.isEmpty &&
+        (freshScopes t scope && freshScopes e scope)
+  | .loop _ body => body.topDeclNames.isEmpty && freshScopes body scope
+  | .ret _ => true
+  | .call _ _ _ => true
+  | .externCall _ _ _ => true
+
 /-- A function is well formed: its parameter names are distinct, its top-level
-locals are distinct and do not shadow a parameter, it declares no local inside
-a loop or a branch, every call names a defined function with the callee's
-argument count, and the program's function names are distinct. -/
+locals are distinct and do not shadow a parameter, every block's declarations
+are fresh in their enclosing scope, declarations outside a block do not sit
+inside a loop or a branch, every call names a defined function with the
+callee's argument count, and the program's function names are distinct. -/
 def wellFormedFunc (p : Program) (f : SFunc) : Bool :=
   distinct (f.params.map (·.1)) &&
     distinct f.body.topDeclNames &&
     (f.params.map (·.1)).all (fun x => !f.body.topDeclNames.contains x) &&
-    f.body.innerDeclNames.isEmpty &&
+    freshScopes f.body (f.params.map (·.1)) &&
     f.body.callSites.all (fun site =>
       match p.lookup site.1 with
       | some g => g.params.length == site.2

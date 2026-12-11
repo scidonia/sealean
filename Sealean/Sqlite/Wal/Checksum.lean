@@ -3025,7 +3025,7 @@ theorem walEvalCastPtrPtr {env : Env} {m : Mem} {a : SExpr} {b : Block} {o : Nat
     | Except.error f => Except.error f
     | Except.ok v => castVal a.ty (.ptr .u32) v) = .ok (.ptr b o)
   rw [h]
-  rfl
+  cases hty : a.ty <;> rfl
 
 theorem walEvalVar {env : Env} {m : Mem} {x : VarName} {t : STy} {v : Val}
     (h : env x = some v) :

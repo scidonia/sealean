@@ -60,14 +60,20 @@ namespace Sealean.C.Source
 /-- The conversion C applies from one source type to another. An integer-to-
 integer conversion is `Val.cast` at the target type (modulo the target's width
 for an unsigned target, sign-interpreted for a signed one); two identical
-pointer types are the identity; an integer/pointer mixing is the cast the model
-rejects, and the conversion faults. An undefined value stays undefined: a
-declaration with no initializer binds `Val.undef`, and every later operation
-that needs a concrete value faults `undefinedValue` at that operation. -/
+pointer types are the identity; an array decays to a pointer to its element
+type, passing the runtime pointer through; an integer/pointer mixing is the cast
+the model rejects, and the conversion faults. An undefined value stays
+undefined: a declaration with no initializer binds `Val.undef`, and every later
+operation that needs a concrete value faults `undefinedValue` at that
+operation. -/
 def castVal (src dst : STy) (v : Val) : Except Fault Val :=
   match v with
   | .undef => .ok .undef
-  | _ => Val.cast src.target dst.target v
+  | .ptr _ _ =>
+      match src, dst with
+      | .array _ _, .ptr _ => .ok v
+      | _, _ => Val.cast src.target dst.target v
+  | .int _ => Val.cast src.target dst.target v
 
 /-! ## Byte-level library operations -/
 
@@ -382,6 +388,64 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
   | .alignofType t => .ok (.int (STy.alignOf t : Int))
   | .offsetofField _ _ off => .ok (.int (off : Int))
   | .undef _ => .ok .undef
+
+/-! ## Local array allocation -/
+
+/-- Store an array initializer list left to right at consecutive element
+offsets: each initializer is evaluated, converted to the element type and
+stored at `k * sizeof element`. A first fault stops the list. -/
+def storeArrayInits (env : Env) (m : Mem) (b : Block) (t : STy) (k : Nat) :
+    List SExpr → Except Fault Mem
+  | [] => .ok m
+  | e :: es =>
+      match evalExpr env m e with
+      | .error f => .error f
+      | .ok v =>
+          match castVal e.ty t v with
+          | .error f => .error f
+          | .ok v' =>
+              match Chunk.ofTy? t.target with
+              | none => .error .badChunk
+              | some c =>
+                  match m.store c b (k * STy.sizeOf t) v' with
+                  | .error f => .error f
+                  | .ok m' => storeArrayInits env m' b t (k + 1) es
+
+/-- Zero-fill `count` array elements starting at element `k`, with a converted
+zero of the element type: C's initialization of the elements a braced
+initializer does not name. -/
+def zeroFillArray (m : Mem) (b : Block) (t : STy) (k : Nat) :
+    Nat → Except Fault Mem
+  | 0 => .ok m
+  | c + 1 =>
+      match castVal .int t (.int 0) with
+      | .error f => .error f
+      | .ok v =>
+          match Chunk.ofTy? t.target with
+          | none => .error .badChunk
+          | some ch =>
+              match m.store ch b (k * STy.sizeOf t) v with
+              | .error f => .error f
+              | .ok m' => zeroFillArray m' b t (k + 1) c
+
+/-- A local array declaration: allocate `n` elements of type `t`, store the
+braced initializer's values left to right, zero-fill the elements it does not
+name, and bind `x` to the first element's address. With no initializer the
+allocation stays wholly undefined, C's indeterminate automatic array. -/
+def declArrayExec (env : Env) (m : Mem) (x : VarName) (t : STy) (n : Nat)
+    (init : Option (List SExpr)) : Except Fault (Env × Mem) :=
+  let r := Mem.alloc m (n * STy.sizeOf t)
+  let b := r.2
+  let m0 := r.1
+  match init with
+  | none => .ok (Env.update env x (.ptr b 0), m0)
+  | some xs =>
+      match storeArrayInits env m0 b t 0 xs with
+      | .error f => .error f
+      | .ok m1 =>
+          match zeroFillArray m1 b t xs.length (n - xs.length) with
+          | .error f => .error f
+          | .ok m2 => .ok (Env.update env x (.ptr b 0), m2)
 
 /-- `constEval` agrees with `evalExpr` on the constant fragment: whenever it
 returns an integer, evaluation returns that integer in every environment and
@@ -746,6 +810,13 @@ inductive SStep : SState → SOutcome → Prop where
       {k : SCont} :
       SStep ⟨env, m, p, retTy, .seq a b, k⟩
         (.step ⟨env, m, p, retTy, a, .seq b k⟩)
+  /-- A block runs its body at the same continuation. Its declarations stay in
+  the runtime environment, and freshness makes them unobservable to a
+  well-typed continuation. -/
+  | blockStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {body : SStmt}
+      {k : SCont} :
+      SStep ⟨env, m, p, retTy, .block body, k⟩
+        (.step ⟨env, m, p, retTy, body, k⟩)
   /-- A declaration binds its initializer's value converted to the declared
   type. -/
   | declOk {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
@@ -771,6 +842,22 @@ inductive SStep : SState → SOutcome → Prop where
       (ha : m.alloc (STy.sizeOf t) = (m', b))
       (h : SResume (Env.update env x (.ptr b 0)) m' p retTy k o) :
       SStep ⟨env, m, p, retTy, .declCell x t, k⟩ o
+  /-- A local array declaration allocates its elements, stores the initializer,
+  zero-fills the rest, and resumes with the name bound to the first element's
+  address. -/
+  | declArrayOk {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {n : Nat} {init : Option (List SExpr)}
+      {env' : Env} {m' : Mem} {k : SCont} {o : SOutcome}
+      (hx : declArrayExec env m x t n init = .ok (env', m'))
+      (h : SResume env' m' p retTy k o) :
+      SStep ⟨env, m, p, retTy, .declArray x t n init, k⟩ o
+  /-- A local array declaration's allocation, initializer evaluation, store or
+  conversion faulted. -/
+  | declArrayFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {n : Nat} {init : Option (List SExpr)}
+      {f : Fault} {k : SCont}
+      (hx : declArrayExec env m x t n init = .error f) :
+      SStep ⟨env, m, p, retTy, .declArray x t n init, k⟩ (.fault f)
   /-- A local assignment converts the right-hand side to the local's type and
   updates the environment. -/
   | assignLocal {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}

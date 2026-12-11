@@ -76,8 +76,12 @@ inductive UStmt where
   | decl (x : VarName) (t : STy) (init : UExpr)
   /-- A declaration with no initializer; the local binds an undefined value. -/
   | declUninit (x : VarName) (t : STy)
+  /-- A local array declaration with an optional braced initializer. -/
+  | declArray (x : VarName) (t : STy) (n : Nat) (init : Option (List UExpr))
+  /-- A block, whose declarations are scoped to it. -/
+  | block (body : UStmt)
   | assign (lv : ULValue) (rhs : UExpr)
-  /-- `lv op= rhs`. Only `+=` is admitted. The lowering repeats the lvalue
+  /-- `lv op= rhs`. `+=` and `-=` are admitted. The lowering repeats the lvalue
   expression, which is pure in the admitted subset, so no observable effect is
   duplicated. -/
   | assignOp (op : SArithOp) (lv : ULValue) (rhs : UExpr)
@@ -88,6 +92,23 @@ inductive UStmt where
   | ret (e : Option UExpr)
   | call (f : String) (args : List UExpr) (dest : Option VarName)
 deriving Repr
+
+namespace UStmt
+
+/-- `for (init; c; post) body` at the untyped layer, with the same exact
+lowering as `SStmt.forLoop`: a declaration initializer is wrapped in a block,
+an expression initializer is a `seq` at the enclosing scope. -/
+def forLoop (init : Option UStmt) (c : UExpr) (post : Option UStmt)
+    (body : UStmt) : UStmt :=
+  let inner := .loop c (match post with | none => body | some p => .seq body p)
+  match init with
+  | none => inner
+  | some i =>
+      match i with
+      | .decl _ _ _ | .declUninit _ _ => .block (.seq i inner)
+      | _ => .seq i inner
+
+end UStmt
 
 /-- An untyped source function definition. -/
 structure UFunc where
@@ -114,19 +135,25 @@ def lookupSig (sigs : List FuncSig) (f : String) : Option (STy × List STy) :=
 /-! ## Assignability and promotion -/
 
 /-- C's assignment conversion, as a relation: the identity, any
-integer-to-integer conversion, and two identical pointer types (which the
-identity case covers, `const` having been dropped). Integer/pointer mixing is
-not assignable. -/
+integer-to-integer conversion, two identical pointer types (which the identity
+case covers, `const` having been dropped), and array-to-pointer decay of an
+array to a pointer to its element type. Integer/pointer mixing is not
+assignable, and an array is not assignable to an array. -/
 inductive Assignable : STy → STy → Prop where
   /-- A type is assignable to itself. -/
   | refl (t : STy) : Assignable t t
   /-- Any integral type converts to any integral type. -/
   | integral {s d : STy} (hs : s.isIntegral = true) (hd : d.isIntegral = true) :
       Assignable s d
+  /-- An array decays to a pointer to its element type. -/
+  | decay {t : STy} {n : Nat} : Assignable (.array t n) (.ptr t)
 
 /-- The decision procedure for `Assignable`. -/
 def assignable (src dst : STy) : Bool :=
-  decide (src = dst) || (src.isIntegral && dst.isIntegral)
+  decide (src = dst) || (src.isIntegral && dst.isIntegral) ||
+    (match src, dst with
+     | .array τ _, .ptr σ => decide (τ = σ)
+     | _, _ => false)
 
 /-- The decision procedure accepts only assignable pairs. -/
 theorem assignable_sound {src dst : STy} (h : assignable src dst = true) :
@@ -134,11 +161,19 @@ theorem assignable_sound {src dst : STy} (h : assignable src dst = true) :
   unfold assignable at h
   rw [Bool.or_eq_true] at h
   rcases h with h | h
-  · rw [decide_eq_true_eq] at h
-    cases h
-    exact Assignable.refl _
-  · rw [Bool.and_eq_true] at h
-    exact Assignable.integral h.1 h.2
+  · rw [Bool.or_eq_true] at h
+    rcases h with h | h
+    · rw [decide_eq_true_eq] at h
+      cases h
+      exact Assignable.refl _
+    · rw [Bool.and_eq_true] at h
+      exact Assignable.integral h.1 h.2
+  · split at h
+    · rename_i τ n σ
+      rw [decide_eq_true_eq] at h
+      cases h
+      exact Assignable.decay
+    · simp at h
 
 /-- C's explicit cast, as a relation: any integral type converts to any
 integral type, and any object pointer converts to any object pointer. The
@@ -276,25 +311,42 @@ def libSig : String → Option (List LibParam × STy)
   | "jpeg_destroy_decompress" => some ([.objPtr], .void)
   | _ => none
 
+/-- The element type an indexed expression or lvalue denotes: the pointed-to
+type of a pointer, or the element type of an array object. Anything else is
+not indexable. -/
+def indexElemTy : STy → Option STy
+  | .ptr τ => some τ
+  | .array τ _ => some τ
+  | _ => none
+
 /-- A library argument is assignable to a parameter kind: an object pointer
-value to an object pointer parameter, an integer value to a size parameter. -/
+value to an object pointer parameter, an array (which decays) to an object
+pointer parameter, an integer value to a size parameter. -/
 inductive LibAssignable : LibParam → STy → Prop where
   /-- An object pointer converts to an object pointer parameter. -/
   | objPtr {t : STy} (h : t.isPointer = true) : LibAssignable .objPtr t
+  /-- An array decays to an object pointer parameter. -/
+  | objArray {t : STy} {n : Nat} : LibAssignable .objPtr (.array t n)
   /-- An integral type converts to a size parameter. -/
   | size {t : STy} (h : t.isIntegral = true) : LibAssignable .size t
 
 /-- The decision procedure for `LibAssignable`. -/
 def libAssignable (p : LibParam) (t : STy) : Bool :=
   match p with
-  | .objPtr => t.isPointer
+  | .objPtr => t.isPointer || t.isArray
   | .size => t.isIntegral
 
 /-- The decision procedure accepts only assignable pairs. -/
 theorem libAssignable_sound {p : LibParam} {t : STy} (h : libAssignable p t = true) :
     LibAssignable p t := by
   cases p <;> simp only [libAssignable] at h
-  · exact LibAssignable.objPtr h
+  · rw [Bool.or_eq_true] at h
+    rcases h with h | h
+    · exact LibAssignable.objPtr h
+    · cases t with
+      | array τ n =>
+          exact LibAssignable.objArray
+      | _ => simp [STy.isArray] at h
   · exact LibAssignable.size h
 
 /-! ## The typing judgment -/
@@ -310,9 +362,11 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
   /-- A visible local has its declared type. -/
   | var {x : VarName} {t : STy} (h : lookupLocal Γ x = some t) :
       ExprTyping Γ (.var x t) t
-  /-- Indexing a pointer yields the pointed-to type; the index is integral. -/
+  /-- Indexing a pointer or an array yields its element type; the index is
+  integral. -/
   | index {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
-      (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
+      (hi : ExprTyping Γ i i.ty) (hp : indexElemTy a.ty = some τ)
+      (hk : i.ty.isIntegral = true) :
       ExprTyping Γ (.index a i τ) τ
   /-- Logical not: a scalar operand, an `int` result. -/
   | unNot {a : SExpr} (ha : ExprTyping Γ a a.ty) (hs : a.ty.isScalar = true) :
@@ -357,7 +411,8 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
       ExprTyping Γ (.cast a t) t
   /-- Address-of an indexed lvalue: a pointer to the element type. -/
   | addrOfIndex {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
-      (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
+      (hi : ExprTyping Γ i i.ty) (hp : indexElemTy a.ty = some τ)
+      (hk : i.ty.isIntegral = true) :
       ExprTyping Γ (.addrOfIndex a i (.ptr τ)) (.ptr τ)
   /-- A field load: the base is a pointer to a struct whose layout the registry
   records, and the field's offset and type are that entry's. -/
@@ -414,14 +469,18 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
   /-- An undefined value has the type it is annotated with. -/
   | undef {t : STy} : ExprTyping Γ (.undef t) t
 
-/-- Lvalue typing: the target names an object of type `t`. -/
+/-- Lvalue typing: the target names an object of type `t`. An array is not an
+assignable lvalue: array assignment is outside the admitted subset, and an
+array object only takes part in decay. -/
 inductive LValueTyping (Γ : EnvT) : SLValue → STy → Prop where
   /-- A visible local names an object of its declared type. -/
-  | var {x : VarName} {t : STy} (h : lookupLocal Γ x = some t) :
+  | var {x : VarName} {t : STy} (h : lookupLocal Γ x = some t)
+      (hna : t.isArray = false) :
       LValueTyping Γ (.var x t) t
-  /-- An indexed pointer element has the pointed-to type. -/
+  /-- An indexed pointer or array element has the element type. -/
   | index {a i : SExpr} {τ : STy} (ha : ExprTyping Γ a a.ty)
-      (hi : ExprTyping Γ i i.ty) (hp : a.ty = .ptr τ) (hk : i.ty.isIntegral = true) :
+      (hi : ExprTyping Γ i i.ty) (hp : indexElemTy a.ty = some τ)
+      (hk : i.ty.isIntegral = true) :
       LValueTyping Γ (.index a i τ) τ
 
 /-- Argument typing: an argument list against a parameter list, one pair at a
@@ -444,23 +503,50 @@ inductive LibArgsTyping (Γ : EnvT) : List SExpr → List LibParam → Prop wher
       (ha : ExprTyping Γ a a.ty) (hp : LibAssignable p a.ty)
       (h : LibArgsTyping Γ as ps) : LibArgsTyping Γ (a :: as) (p :: ps)
 
+/-- An array initializer list is typed at the element type: at most `n`
+elements, each an expression assignable to the element type, typed in the
+environment before the array is bound. -/
+inductive InitTyping (Γ : EnvT) (t : STy) (n : Nat) : Option (List SExpr) → Prop where
+  /-- No initializer leaves the array's elements unspecified. -/
+  | none : InitTyping Γ t n none
+  /-- A braced initializer of at most `n` assignable elements. -/
+  | some {xs : List SExpr} (hlen : xs.length ≤ n)
+      (h : ∀ e, e ∈ xs → ExprTyping Γ e e.ty ∧ Assignable e.ty t) :
+      InitTyping Γ t n (some xs)
+
 /-- Statement typing: `s` is well typed in `Γ` and leaves the environment
 `Γ'`. Declarations extend it; every other statement leaves it unchanged, and a
 branch typed in `Γ` leaves it unchanged too, which is what excludes a
-declaration inside a nested statement. -/
+declaration inside a nested statement. A block's own result environment is its
+input environment: its declarations are statically scoped, and its runtime
+bindings are unobservable because the names are fresh. -/
 inductive StmtTyping (p : Program) (rt : STy) : EnvT → SStmt → EnvT → Prop where
   /-- The empty statement. -/
   | skip {Γ : EnvT} : StmtTyping p rt Γ .skip Γ
   /-- Two statements in order. -/
   | seq {Γ Γ₁ Γ' : EnvT} {a b : SStmt} (ha : StmtTyping p rt Γ a Γ₁)
       (hb : StmtTyping p rt Γ₁ b Γ') : StmtTyping p rt Γ (.seq a b) Γ'
-  /-- A declaration binds a fresh local of the declared type. -/
+  /-- A declaration binds a fresh local of the declared type. It is an object
+  declaration, so the array type is routed to `declArray`. -/
   | decl {Γ : EnvT} {x : VarName} {t : STy} {e : SExpr} (he : ExprTyping Γ e e.ty)
-      (ha : Assignable e.ty t) : StmtTyping p rt Γ (.decl x t e) ((x, t) :: Γ)
+      (ha : Assignable e.ty t) (hna : t.isArray = false) :
+      StmtTyping p rt Γ (.decl x t e) ((x, t) :: Γ)
   /-- An addressable local: the declaration allocates a cell of the declared
   type, so the name denotes the cell's address at the pointer type. -/
   | declCell {Γ : EnvT} {x : VarName} {t : STy} (hsz : 0 < STy.sizeOf t) :
       StmtTyping p rt Γ (.declCell x t) ((x, .ptr t) :: Γ)
+  /-- A local array declaration binds the name at the array type, so `sizeof`
+  of it is the array's size; the element type is integral and the initializer,
+  when present, is typed before the array is bound. -/
+  | declArray {Γ : EnvT} {x : VarName} {t : STy} {n : Nat}
+      {init : Option (List SExpr)} (hn : 0 < n) (hsz : 0 < STy.sizeOf t)
+      (hi : t.isIntegral = true) (hinit : InitTyping Γ t n init) :
+      StmtTyping p rt Γ (.declArray x t n init) ((x, .array t n) :: Γ)
+  /-- A block runs its body, whose declarations are fresh in `Γ`; the block's
+  result environment is the input environment. -/
+  | block {Γ Γ' : EnvT} {body : SStmt} (hb : StmtTyping p rt Γ body Γ')
+      (hf : freshDecls Γ body = true) :
+      StmtTyping p rt Γ (.block body) Γ
   /-- An assignment: assignable right-hand side to the target's type. -/
   | assign {Γ : EnvT} {lv : SLValue} {e : SExpr} (hl : LValueTyping Γ lv lv.ty)
       (he : ExprTyping Γ e e.ty) (ha : Assignable e.ty lv.ty) :
@@ -704,7 +790,8 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
   | .hexNum n t => decide (STy.hexNumTy n = some t)
   | .var x t => decide (lookupLocal Γ x = some t)
   | .index a i t =>
-      checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = .ptr t) && i.ty.isIntegral))
+      checkExpr Γ a && (checkExpr Γ i &&
+        (decide (indexElemTy a.ty = some t) && i.ty.isIntegral))
   | .un op a t =>
       match op with
       | .not => decide (t = .int) && (checkExpr Γ a && a.ty.isScalar)
@@ -728,7 +815,10 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
         (b.ty.isIntegral && promotionB a.ty t)))
   | .cast a t => checkExpr Γ a && castable a.ty t
   | .addrOfIndex a i t =>
-      checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = t) && (t.isPointer && i.ty.isIntegral)))
+      checkExpr Γ a && (checkExpr Γ i &&
+        (match indexElemTy a.ty with
+         | some τ => decide (t = .ptr τ) && i.ty.isIntegral
+         | none => false))
   | .fieldLoad base fname off t => checkExpr Γ base && fieldCheck base.ty fname off t
   | .addrOfField base fname off t => checkExpr Γ base && addrFieldCheck base.ty fname off t
   | .decay base fname off t => checkExpr Γ base && decayCheck base.ty fname off t
@@ -741,6 +831,13 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
   | .offsetofField base fname off => offsetofCheck base fname off
   | .undef _ => true
 
+/-- The decision procedure for `InitTyping`. -/
+def initTypingB (Γ : EnvT) (t : STy) (n : Nat) : Option (List SExpr) → Bool
+  | none => true
+  | some xs =>
+      decide (xs.length ≤ n) &&
+        xs.all (fun e => checkExpr Γ e && assignable e.ty t)
+
 /-- Library argument checking. -/
 def checkLibArgs (Γ : EnvT) : List SExpr → List LibParam → Bool
   | [], [] => true
@@ -749,9 +846,10 @@ def checkLibArgs (Γ : EnvT) : List SExpr → List LibParam → Bool
 
 /-- Lvalue checking. -/
 def checkLValue (Γ : EnvT) : SLValue → Bool
-  | .var x t => decide (lookupLocal Γ x = some t)
+  | .var x t => decide (lookupLocal Γ x = some t) && decide (t.isArray = false)
   | .index a i t =>
-      checkExpr Γ a && (checkExpr Γ i && (decide (a.ty = .ptr t) && i.ty.isIntegral))
+      checkExpr Γ a && (checkExpr Γ i &&
+        (decide (indexElemTy a.ty = some t) && i.ty.isIntegral))
 
 /-- Argument checking. -/
 def checkArgs (Γ : EnvT) : List SExpr → List (String × STy) → Bool
@@ -767,9 +865,21 @@ def checkStmt (p : Program) (rt : STy) (Γ : EnvT) : SStmt → Option EnvT
       | none => none
       | some Γ₁ => checkStmt p rt Γ₁ b
   | .decl x t e =>
-      if checkExpr Γ e && assignable e.ty t then some ((x, t) :: Γ) else none
+      if (checkExpr Γ e && assignable e.ty t) && decide (t.isArray = false) then
+        some ((x, t) :: Γ)
+      else none
   | .declCell x t =>
       if decide (0 < STy.sizeOf t) then some ((x, .ptr t) :: Γ) else none
+  | .declArray x t n init =>
+      if ((decide (0 < n) && decide (0 < STy.sizeOf t)) && t.isIntegral) then
+        if initTypingB Γ t n init then some ((x, .array t n) :: Γ) else none
+      else none
+  | .block body =>
+      if freshDecls Γ body then
+        match checkStmt p rt Γ body with
+        | none => none
+        | some _ => some Γ
+      else none
   | .assign lv e =>
       if (checkLValue Γ lv && checkExpr Γ e) && assignable e.ty lv.ty then some Γ
       else none
@@ -880,20 +990,16 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
       obtain ⟨ha, hc⟩ := h
       exact ExprTyping.cast (checkExpr_sound Γ a ha) (castable_sound hc)
   | .addrOfIndex a i t, h => by
-      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨ha, hi, hat, htp, hki⟩ := h
-      cases t with
-      | void => simp [STy.isPointer] at htp
-      | u8 => simp [STy.isPointer] at htp
-      | u32 => simp [STy.isPointer] at htp
-      | u64 => simp [STy.isPointer] at htp
-      | int => simp [STy.isPointer] at htp
-      | long => simp [STy.isPointer] at htp
-      | array _ _ => simp [STy.isPointer] at htp
-      | struct _ _ _ => simp [STy.isPointer] at htp
-      | ptr τ =>
+      simp only [checkExpr, Bool.and_eq_true] at h
+      obtain ⟨ha, hi, hm⟩ := h
+      cases hie : indexElemTy a.ty with
+      | none => simp [hie] at hm
+      | some τ =>
+          simp only [hie, Bool.and_eq_true, decide_eq_true_eq] at hm
+          obtain ⟨ht, hk⟩ := hm
+          cases ht
           exact ExprTyping.addrOfIndex (checkExpr_sound Γ a ha) (checkExpr_sound Γ i hi)
-            hat hki
+            hie hk
   | .fieldLoad base fname off t, h => by
       simp only [checkExpr, Bool.and_eq_true] at h
       obtain ⟨hb, hf⟩ := h
@@ -936,8 +1042,8 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
 theorem checkLValue_sound (Γ : EnvT) : ∀ (lv : SLValue), checkLValue Γ lv = true →
     LValueTyping Γ lv lv.ty
   | .var x t, h => by
-      simp only [checkLValue, decide_eq_true_eq] at h
-      exact LValueTyping.var h
+      simp only [checkLValue, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact LValueTyping.var h.1 h.2
   | .index a i t, h => by
       simp only [checkLValue, Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨ha, hi, hp, hk⟩ := h
@@ -977,6 +1083,18 @@ theorem checkLibArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List LibP
           exact LibArgsTyping.cons (checkExpr_sound Γ a ha) (libAssignable_sound hp)
             (checkLibArgs_sound Γ as ps hrest)
 
+/-- The array-initializer checker accepts only typed initializers. -/
+theorem initTypingB_sound {Γ : EnvT} {t : STy} {n : Nat} {init : Option (List SExpr)}
+    (h : initTypingB Γ t n init = true) : InitTyping Γ t n init := by
+  cases init with
+  | none => exact InitTyping.none
+  | some xs =>
+      simp only [initTypingB, Bool.and_eq_true, List.all_eq_true,
+        decide_eq_true_eq] at h
+      exact InitTyping.some h.1 (fun e he => by
+        have hpair := h.2 e he
+        exact ⟨checkExpr_sound Γ e hpair.1, assignable_sound hpair.2⟩)
+
 /-- The statement checker accepts only typed statements. -/
 theorem checkStmt_sound (p : Program) (rt : STy) :
     ∀ (s : SStmt) (Γ : EnvT) (Γ' : EnvT),
@@ -1001,11 +1119,12 @@ theorem checkStmt_sound (p : Program) (rt : STy) :
       simp only [checkStmt] at h
       split at h
       · rename_i hc
-        have hc' : (checkExpr Γ e && assignable e.ty t) = true := hc
-        simp only [Bool.and_eq_true] at hc'
+        have hc' : ((checkExpr Γ e && assignable e.ty t) && decide (t.isArray = false)) = true := hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
         simp only [Option.some.injEq] at h
         cases h
-        exact StmtTyping.decl (checkExpr_sound Γ e hc'.1) (assignable_sound hc'.2)
+        exact StmtTyping.decl (checkExpr_sound Γ e hc'.1.1)
+          (assignable_sound hc'.1.2) hc'.2
       · simp_all
   | declCell x t =>
       intro Γ Γ' h
@@ -1015,6 +1134,33 @@ theorem checkStmt_sound (p : Program) (rt : STy) :
         simp only [Option.some.injEq] at h
         cases h
         exact StmtTyping.declCell (of_decide_eq_true hsz)
+      · simp_all
+  | declArray x t n init =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hc
+        have hc' : ((decide (0 < n) && decide (0 < STy.sizeOf t)) &&
+            t.isIntegral) = true := hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
+        split at h
+        · rename_i hint
+          simp only [Option.some.injEq] at h
+          cases h
+          exact StmtTyping.declArray hc'.1.1 hc'.1.2 hc'.2 (initTypingB_sound hint)
+        · simp_all
+      · simp_all
+  | block body ihb =>
+      intro Γ Γ' h
+      simp only [checkStmt] at h
+      split at h
+      · rename_i hf
+        cases hbody : checkStmt p rt Γ body with
+        | none => simp [hbody] at h
+        | some Γ₁ =>
+            simp only [hbody, Option.some.injEq] at h
+            cases h
+            exact StmtTyping.block (ihb Γ Γ₁ hbody) hf
       · simp_all
   | assign lv e =>
       intro Γ Γ' h
@@ -1175,11 +1321,11 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
   | .index a i => do
       let a' ← inferExpr Γ a
       let i' ← inferExpr Γ i
-      match a'.ty with
-      | .ptr τ =>
+      match indexElemTy a'.ty with
+      | some τ =>
           if i'.ty.isIntegral then .ok (.index a' i' τ)
           else .error "array index is not an integer"
-      | _ => .error "indexed expression is not a pointer"
+      | none => .error "indexed expression is not a pointer or array"
   | .un op a => do
       let a' ← inferExpr Γ a
       match op with
@@ -1234,11 +1380,11 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
   | .addrOfIndex a i => do
       let a' ← inferExpr Γ a
       let i' ← inferExpr Γ i
-      match a'.ty with
-      | .ptr τ =>
+      match indexElemTy a'.ty with
+      | some τ =>
           if i'.ty.isIntegral then .ok (.addrOfIndex a' i' (.ptr τ))
           else .error "index of an address-of is not an integer"
-      | _ => .error "address-of indexing applies to a pointer"
+      | none => .error "address-of indexing applies to a pointer or array"
   | .sizeofType t =>
       if t = .void then .error "sizeof of void" else .ok (.sizeofType t)
   | .sizeofExpr e => do
@@ -1257,16 +1403,18 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
 def inferLValue (Γ : EnvT) : ULValue → Except String SLValue
   | .var x =>
       match lookupLocal Γ x with
-      | some t => .ok (.var x t)
+      | some t =>
+          if t.isArray then .error s!"array {x} is not an assignable lvalue"
+          else .ok (.var x t)
       | none => .error s!"undeclared local {x}"
   | .index a i => do
       let a' ← inferExpr Γ a
       let i' ← inferExpr Γ i
-      match a'.ty with
-      | .ptr τ =>
+      match indexElemTy a'.ty with
+      | some τ =>
           if i'.ty.isIntegral then .ok (.index a' i' τ)
           else .error "array index is not an integer"
-      | _ => .error "indexed expression is not a pointer"
+      | none => .error "indexed expression is not a pointer or array"
 
 /-- Annotate an argument list against a parameter type list. -/
 def inferArgs (Γ : EnvT) : List UExpr → List STy → Except String (List SExpr)
@@ -1288,12 +1436,32 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
       let (b', Γ') ← inferStmt rt sigs Γ₁ b
       pure (.seq a' b', Γ')
   | .decl x t e => do
+      if t.isArray then .error "an array object is declared with an array declaration"
+      else pure ()
       let e' ← inferExpr Γ e
       if assignable e'.ty t then pure () else
         .error s!"initializer of {x} is not assignable to its declared type"
       pure (.decl x t e', (x, t) :: Γ)
   | .declUninit x t =>
-      pure (.decl x t (.undef t), (x, t) :: Γ)
+      if t.isArray then .error "an array object is declared with an array declaration"
+      else pure (.decl x t (.undef t), (x, t) :: Γ)
+  | .declArray x t n init => do
+      if t.isIntegral then pure () else
+        .error "array element type is not an integer"
+      if 0 < n then pure () else .error "array length is not positive"
+      if 0 < STy.sizeOf t then pure () else .error "array element type has no size"
+      let init' ← match init with
+        | none => pure none
+        | some xs =>
+            if xs.length ≤ n then pure () else .error "too many array initializers"
+            let xs' ← xs.mapM (inferExpr Γ)
+            if xs'.all (fun e => assignable e.ty t) then pure (some xs')
+            else .error "array initializer is not assignable to the element type"
+      pure (.declArray x t n init', (x, .array t n) :: Γ)
+  | .block body => do
+      let (body', _) ← inferStmt rt sigs Γ body
+      if freshDecls Γ body' then pure (.block body', Γ)
+      else .error "a block declaration is not fresh in its enclosing scope"
   | .assign lv rhs => do
       let lv' ← inferLValue Γ lv
       let rhs' ← inferExpr Γ rhs
@@ -1319,7 +1487,23 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
                   (.addrOfIndex (.var p (.ptr τ)) (.num k .int) (.ptr τ)), Γ)
             | _, _ =>
                 .error "compound assignment on a pointer requires a variable and a literal index"
-      | _ => .error "only += is admitted as a compound assignment"
+      | .sub =>
+          if lv'.ty.isIntegral then
+            match STy.usualArith lv'.ty rhs'.ty with
+            | some t =>
+                if assignable t lv'.ty then
+                  pure (.assign lv' (.arith .sub lv'.toExpr rhs' t), Γ)
+                else .error "compound assignment result is not assignable to the target"
+            | none => .error "compound assignment operands have no common integer type"
+          else
+            match lv', rhs' with
+            | .var p (.ptr τ), .num k .int =>
+                pure (.assign (.var p (.ptr τ))
+                  (.addrOfIndex (.var p (.ptr τ)) (.un .neg (.num k .int) .int)
+                    (.ptr τ)), Γ)
+            | _, _ =>
+                .error "compound assignment on a pointer requires a variable and a literal index"
+      | _ => .error "only += and -= are admitted as compound assignments"
   | .ite c t e => do
       let c' ← inferExpr Γ c
       if !c'.ty.isScalar then .error "if condition is not a scalar"
@@ -1486,6 +1670,7 @@ def constTrue (e : SExpr) : Bool :=
 #print axioms checkLValue_sound
 #print axioms checkArgs_sound
 #print axioms checkLibArgs_sound
+#print axioms initTypingB_sound
 #print axioms checkStmt_sound
 #print axioms checkProgram_sound
 
