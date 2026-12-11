@@ -1,0 +1,45 @@
+consumer	path	start	end	anchor
+N2	lib/atoi/a2i.h	19	42	#define a2i
+N2	lib/atoi/getnum.h	21	47	get_uid
+N2	lib/atoi/strtoi/strtoi.h	21	61	strtoi_
+N2	lib/atoi/strtoi/strtou.h	21	61	strtou_
+N2	lib/atoi/strtoi/strtou_noneg.h	20	37	strtou_noneg
+N2	lib/idmapping.c	56	80	a2i(unsigned long
+N2	lib/subordinateio.c	121	128	a2i(unsigned long
+N3	lib/alloc/calloc.h	16	28	calloc_T(n, T)
+N3	lib/alloc/malloc.h	17	43	xmalloc_T
+N3	lib/alloc/reallocf.h	17	46	reallocf_T
+N3	lib/exit_if_null.h	1	47	exit_if_null
+N3	lib/idmapping.c	49	59	calloc_T(ranges
+N3	lib/idmapping.c	192	194	xmalloc_T(bufsize
+N3	lib/idmapping.c	226	228	free(buf)
+N3	lib/subordinateio.c	45	68	malloc_T(1, struct subordinate_range)
+N3	lib/subordinateio.c	946	981	reallocf_T
+N4	lib/idmapping.c	1	228	#include "config.h"
+N4	lib/subordinateio.c	1	1175	#include "config.h"
+N4	src/newuidmap.c	1	151	#include "config.h"
+N5	lib/commonio.c	537	665	commonio_open
+N5	lib/commonio.c	835	960	commonio_close
+N5	lib/commonio.c	1158	1166	commonio_rewind
+N5	lib/commonio.c	1173	1197	commonio_next
+N5	lib/idmapping.c	112	115	my_capset
+N5	lib/idmapping.c	117	228	write_mapping
+N5	lib/nss.c	54	171	nss_init
+N5	lib/prototypes.h	223	284	struct subid_nss_ops
+N5	lib/subordinateio.c	560	606	have_range
+N5	lib/subordinateio.c	638	651	have_sub_uids
+N5	lib/subordinateio.c	714	721	want_subuid_file
+N5	libsubid/api.c	1	115	subid_get_uid_ranges
+N5	src/newuidmap.c	31	46	verify_range
+N5	src/newuidmap.c	77	151	main
+N6	lib/idmapping.c	85	93	ULONG_DIGITS
+N6	lib/idmapping.c	197	207	seprintf
+N6	lib/idmapping.c	216	222	write_full
+N8	lib/commonio.c	537	665	commonio_open
+N8	lib/commonio.c	835	960	commonio_close
+N8	lib/commonio.c	1158	1166	commonio_rewind
+N8	lib/commonio.c	1173	1197	commonio_next
+N8	lib/subordinateio.c	162	179	is_same_user
+N8	lib/subordinateio.c	189	198	range_exists
+N8	lib/subordinateio.c	211	273	find_range
+N8	lib/subordinateio.c	560	606	have_range
