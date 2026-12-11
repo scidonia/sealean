@@ -72,6 +72,9 @@ inductive UExpr where
   no side-effecting expression, so the reader must lower it before typing;
   `inferExpr` refuses it. -/
   | postIncDeref (x : VarName)
+  /-- A field load named by the field alone; inference resolves the offset and
+  the field type from the base's struct type and the layout registry. -/
+  | fieldLoad (base : UExpr) (fname : String)
 deriving Repr, DecidableEq
 
 /-- An untyped assignment target. -/
@@ -102,6 +105,9 @@ inductive UStmt where
   | doWhile (body : UStmt) (c : UExpr)
   | ret (e : Option UExpr)
   | call (f : String) (args : List UExpr) (dest : Option VarName)
+  /-- A library call; the callee is a `libSig` name, so no program function is
+  looked up. -/
+  | externCall (name : String) (args : List UExpr) (dest : Option VarName)
 deriving Repr
 
 namespace UStmt
@@ -276,11 +282,21 @@ def jpegStateFields : List Field :=
 def jpegDecompressFields : List Field :=
   [("output_width", 136, .u32), ("output_components", 148, .int)]
 
+/-- The accessed fields of `struct passwd`, the host C library's LP64 record
+(`/usr/include/pwd.h`): the two fields the check path reads. -/
+def passwdFields : List Field :=
+  [("pw_name", 0, .ptr .u8), ("pw_uid", 16, .u32)]
+
+/-- The accessed fields of `struct map_range` (`lib/idmapping.h:14-18`). -/
+def mapRangeFields : List Field :=
+  [("upper", 0, .u64), ("lower", 8, .u64), ("count", 16, .u64)]
+
 /-- The front-end layout registry: a struct's name to its size, alignment and
 accessed fields. The complete size/offset tables are the pinned ones
-(`docs/planning/wal-source-pin.md` §2 and `docs/planning/pillow-source-pin.md`
-§2); this table carries the fields the admitted bodies access. A name outside
-the table has no known layout and no field rule applies. -/
+(`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2
+and `docs/planning/newuidmap-source-pin.md` §2); this table carries the fields
+the admitted bodies access. A name outside the table has no known layout and no
+field rule applies. -/
 def structInfo : String → Option (Nat × Nat × List Field)
   | "Wal" => some (144, 8, walFields)
   | "WalIndexHdr" => some (48, 4, walIndexHdrFields)
@@ -288,6 +304,8 @@ def structInfo : String → Option (Nat × Nat × List Field)
   | "ImagingCodecStateInstance123" => some (80, 8, jpegCodecFields123)
   | "JPEGSTATE" => some (1080, 8, jpegStateFields)
   | "jpeg_decompress_struct" => some (632, 8, jpegDecompressFields)
+  | "passwd" => some (48, 8, passwdFields)
+  | "map_range" => some (24, 8, mapRangeFields)
   | _ => none
 
 /-- The registry entry for a field of a struct: its byte offset and type. -/
@@ -306,20 +324,36 @@ def layoutOK (size : Nat) (align : Nat) (fs : List Field) : Bool :=
       decide (f.2.1 + STy.sizeOf f.2.2 ≤ size) &&
         decide (f.2.1 % STy.alignOf f.2.2 = 0))
 
-/-- A library parameter's kind: an object pointer (any pointer type) or a size
-value (any integral type). -/
+example : layoutOK 48 8 passwdFields = true := by decide
+example : layoutOK 24 8 mapRangeFields = true := by decide
+example : structInfo "passwd" = some (48, 8, passwdFields) := by decide
+example : structInfo "map_range" = some (24, 8, mapRangeFields) := by decide
+
+/-- A library parameter's kind: an object pointer (any pointer type), a size
+value (any integral type), or a trailing varargs position (any number of
+further arguments, none subject to a declared parameter conversion). -/
 inductive LibParam where
   | objPtr
   | size
+  /-- A trailing varargs position: any number of further arguments, each
+  typed at its own type and subject to no declared parameter conversion. -/
+  | varargs
 deriving Repr, DecidableEq
 
 /-- The library functions the source layer binds, as their parameter kinds and
-result type: `memcpy`, `jpeg_read_scanlines` and `jpeg_destroy_decompress`; a
-name outside the table is untyped. -/
+result type: `memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`,
+`have_sub_uids` and `seprintf`; a name outside the table is untyped. -/
 def libSig : String → Option (List LibParam × STy)
   | "memcpy" => some ([.objPtr, .objPtr, .size], .void)
   | "jpeg_read_scanlines" => some ([.objPtr, .objPtr, .size], .int)
   | "jpeg_destroy_decompress" => some ([.objPtr], .void)
+  /- `bool have_sub_uids(const char *owner, uid_t start, unsigned long count)`,
+  `lib/subordinateio.c:638-651`; the `_Bool` result is `u8`. -/
+  | "have_sub_uids" => some ([.objPtr, .size, .size], .u8)
+  /- `char *seprintf(char *dst, const char end[0], const char *restrict fmt, ...)`,
+  `lib/string/sprintf/seprintf.h:21-43`; the trailing arguments are the format
+  arguments. -/
+  | "seprintf" => some ([.objPtr, .objPtr, .objPtr, .varargs], .ptr .u8)
   | _ => none
 
 /-- The element type an indexed expression or lvalue denotes: the pointed-to
@@ -346,6 +380,7 @@ def libAssignable (p : LibParam) (t : STy) : Bool :=
   match p with
   | .objPtr => t.isPointer || t.isArray
   | .size => t.isIntegral
+  | .varargs => false
 
 /-- The decision procedure accepts only assignable pairs. -/
 theorem libAssignable_sound {p : LibParam} {t : STy} (h : libAssignable p t = true) :
@@ -359,6 +394,7 @@ theorem libAssignable_sound {p : LibParam} {t : STy} (h : libAssignable p t = tr
           exact LibAssignable.objArray
       | _ => simp [STy.isArray] at h
   · exact LibAssignable.size h
+  · simp at h
 
 /-! ## The typing judgment -/
 
@@ -504,6 +540,15 @@ inductive ArgsTyping (Γ : EnvT) : List SExpr → List (String × STy) → Prop 
       (ha : ExprTyping Γ a a.ty) (hp : Assignable a.ty p.2)
       (h : ArgsTyping Γ as ps) : ArgsTyping Γ (a :: as) (p :: ps)
 
+/-- Argument typing for a trailing varargs position: any number of arguments,
+each typed at its own type. -/
+inductive LibVarArgsTyping (Γ : EnvT) : List SExpr → Prop where
+  /-- No further arguments. -/
+  | nil : LibVarArgsTyping Γ []
+  /-- One further argument, then the rest. -/
+  | cons {a : SExpr} {as : List SExpr} (ha : ExprTyping Γ a a.ty)
+      (h : LibVarArgsTyping Γ as) : LibVarArgsTyping Γ (a :: as)
+
 /-- Library argument typing: an argument list against a library parameter-kind
 list, one pair at a time. -/
 inductive LibArgsTyping (Γ : EnvT) : List SExpr → List LibParam → Prop where
@@ -513,6 +558,10 @@ inductive LibArgsTyping (Γ : EnvT) : List SExpr → List LibParam → Prop wher
   | cons {a : SExpr} {as : List SExpr} {p : LibParam} {ps : List LibParam}
       (ha : ExprTyping Γ a a.ty) (hp : LibAssignable p a.ty)
       (h : LibArgsTyping Γ as ps) : LibArgsTyping Γ (a :: as) (p :: ps)
+  /-- A trailing varargs position: any number of remaining arguments, each
+  typed at its own type. -/
+  | varargs {as : List SExpr} (h : LibVarArgsTyping Γ as) :
+      LibArgsTyping Γ as [.varargs]
 
 /-- An array initializer list is typed at the element type: at most `n`
 elements, each an expression assignable to the element type, typed in the
@@ -687,6 +736,11 @@ theorem fieldCheck_sound {baseTy : STy} {fname : String} {off : Nat} {t : STy}
     · simp at h
   · simp at h
 
+example : fieldCheck (.ptr (.struct "passwd" 48 8)) "pw_uid" 16 .u32 = true := by
+  decide
+example : fieldCheck (.ptr (.struct "passwd" 48 8)) "pw_uid" 24 .u32 = false := by
+  decide
+
 /-- The field-address check accepts only a registry entry whose type is the
 pointed-to type. -/
 theorem addrFieldCheck_sound {baseTy : STy} {fname : String} {off : Nat} {t : STy}
@@ -849,9 +903,16 @@ def initTypingB (Γ : EnvT) (t : STy) (n : Nat) : Option (List SExpr) → Bool
       decide (xs.length ≤ n) &&
         xs.all (fun e => checkExpr Γ e && assignable e.ty t)
 
+/-- The varargs checker. -/
+def checkVarArgs (Γ : EnvT) : List SExpr → Bool
+  | [] => true
+  | a :: as => checkExpr Γ a && checkVarArgs Γ as
+
 /-- Library argument checking. -/
 def checkLibArgs (Γ : EnvT) : List SExpr → List LibParam → Bool
   | [], [] => true
+  | [], [.varargs] => true
+  | a :: as, [.varargs] => checkExpr Γ a && checkLibArgs Γ as [.varargs]
   | a :: as, p :: ps => checkExpr Γ a && (libAssignable p a.ty && checkLibArgs Γ as ps)
   | _, _ => false
 
@@ -1077,22 +1138,62 @@ theorem checkArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List (String
           exact ArgsTyping.cons (checkExpr_sound Γ a ha) (assignable_sound hp)
             (checkArgs_sound Γ as ps hrest)
 
+/-- The varargs checker accepts only typed argument lists. -/
+theorem checkVarArgs_sound (Γ : EnvT) : ∀ (args : List SExpr),
+    checkVarArgs Γ args = true → LibVarArgsTyping Γ args := by
+  intro args
+  induction args with
+  | nil => intro _; exact LibVarArgsTyping.nil
+  | cons a as ih =>
+      intro h
+      simp only [checkVarArgs, Bool.and_eq_true] at h
+      exact LibVarArgsTyping.cons (checkExpr_sound Γ a h.1) (ih h.2)
+
 /-- The library argument checker accepts only typed library argument lists. -/
 theorem checkLibArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List LibParam),
-    checkLibArgs Γ args ps = true → LibArgsTyping Γ args ps
-  | [], ps => by
+    checkLibArgs Γ args ps = true → LibArgsTyping Γ args ps := by
+  have bridge : ∀ (as : List SExpr), LibArgsTyping Γ as [.varargs] →
+      LibVarArgsTyping Γ as := by
+    intro as h
+    cases h with
+    | varargs hva => exact hva
+    | cons _ hp _ => cases hp
+  intro args
+  induction args with
+  | nil =>
+      intro ps h
       cases ps with
-      | nil => intro _; exact LibArgsTyping.nil
-      | cons p ps => intro h; simp [checkLibArgs] at h
-  | a :: as, ps => by
-      cases ps with
-      | nil => intro h; simp [checkLibArgs] at h
+      | nil => exact LibArgsTyping.nil
       | cons p ps =>
-          intro h
-          simp only [checkLibArgs, Bool.and_eq_true] at h
-          obtain ⟨ha, hp, hrest⟩ := h
-          exact LibArgsTyping.cons (checkExpr_sound Γ a ha) (libAssignable_sound hp)
-            (checkLibArgs_sound Γ as ps hrest)
+          cases p with
+          | objPtr => simp [checkLibArgs] at h
+          | size => simp [checkLibArgs] at h
+          | varargs =>
+              cases ps with
+              | nil => exact LibArgsTyping.varargs LibVarArgsTyping.nil
+              | cons _ _ => simp [checkLibArgs] at h
+  | cons a as ih =>
+      intro ps h
+      cases ps with
+      | nil => simp [checkLibArgs] at h
+      | cons p ps =>
+          cases p with
+          | objPtr =>
+              simp only [checkLibArgs, Bool.and_eq_true] at h
+              exact LibArgsTyping.cons (checkExpr_sound Γ a h.1)
+                (libAssignable_sound h.2.1) (ih ps h.2.2)
+          | size =>
+              simp only [checkLibArgs, Bool.and_eq_true] at h
+              exact LibArgsTyping.cons (checkExpr_sound Γ a h.1)
+                (libAssignable_sound h.2.1) (ih ps h.2.2)
+          | varargs =>
+              cases ps with
+              | nil =>
+                  simp only [checkLibArgs, Bool.and_eq_true] at h
+                  exact LibArgsTyping.varargs
+                    (LibVarArgsTyping.cons (checkExpr_sound Γ a h.1)
+                      (bridge as (ih [.varargs] h.2)))
+              | cons _ _ => simp [checkLibArgs, libAssignable] at h
 
 /-- The array-initializer checker accepts only typed initializers. -/
 theorem initTypingB_sound {Γ : EnvT} {t : STy} {n : Nat} {init : Option (List SExpr)}
@@ -1407,6 +1508,19 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
   | .offsetofField base fname off =>
       if offsetofCheck base fname off then .ok (.offsetofField base fname off)
       else .error "offsetof of a field outside the layout registry"
+  | .fieldLoad base fname => do
+      let base' ← inferExpr Γ base
+      match base'.ty with
+      | .ptr (.struct sname size align) =>
+          match structInfo sname with
+          | some (size', align', fields) =>
+              if decide (size' = size) && decide (align' = align) then
+                match fieldOf? fields fname with
+                | some (off, t) => pure (.fieldLoad base' fname off t)
+                | none => .error s!"field {fname} is outside the layout registry"
+              else .error s!"struct {sname} is outside the layout registry"
+          | none => .error s!"struct {sname} is outside the layout registry"
+      | _ => .error "member access through a pointer to a non-struct"
   | .postIncDeref _ =>
       .error "post-increment pointer dereference must be lowered by the reader"
 
@@ -1437,6 +1551,24 @@ def inferArgs (Γ : EnvT) : List UExpr → List STy → Except String (List SExp
       let rest ← inferArgs Γ as ps
       pure (a' :: rest)
   | _, _ => .error "call argument count disagrees with the parameter list"
+
+/-- Annotate a library call's argument list against its parameter kinds. A
+varargs position accepts any number of further arguments, each typed at its own
+type. -/
+def inferLibArgs (Γ : EnvT) : List UExpr → List LibParam → Except String (List SExpr)
+  | [], [] => .ok []
+  | [], [.varargs] => .ok []
+  | a :: as, [.varargs] => do
+      let a' ← inferExpr Γ a
+      let rest ← inferLibArgs Γ as [.varargs]
+      pure (a' :: rest)
+  | a :: as, p :: ps => do
+      let a' ← inferExpr Γ a
+      if libAssignable p a'.ty then pure () else
+        .error "library call argument is not assignable to its parameter kind"
+      let rest ← inferLibArgs Γ as ps
+      pure (a' :: rest)
+  | _, _ => .error "library call argument count disagrees with the parameter list"
 
 /-- Annotate an untyped statement, threading the local environment. -/
 def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
@@ -1557,6 +1689,20 @@ def inferStmt (rt : STy) (sigs : List FuncSig) (Γ : EnvT) :
               if assignable kr t then pure () else
                 .error s!"call result is not assignable to {x}"
               pure (.call f args' (some (x, t)), Γ)
+  | .externCall name args dest => do
+      let (ps, ret) ← match libSig name with
+        | some s => pure s
+        | none => .error s!"call to undefined library function {name}"
+      let args' ← inferLibArgs Γ args ps
+      match dest with
+      | none => pure (.externCall name args' none, Γ)
+      | some x =>
+          match lookupLocal Γ x with
+          | none => .error s!"call destination {x} is not declared"
+          | some t =>
+              if assignable ret t then pure () else
+                .error s!"library call result is not assignable to {x}"
+              pure (.externCall name args' (some (x, t)), Γ)
 
 /-- Annotate one function. -/
 def inferFunc (sigs : List FuncSig) (f : UFunc) : Except String SFunc := do

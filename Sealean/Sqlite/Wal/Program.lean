@@ -548,6 +548,7 @@ private partial def hoistExpr (env : List (String × STy)) :
       pure (se, .sizeofExpr e', ue)
   | .alignofType t => pure ([], .alignofType t, false)
   | .offsetofField base fname off => pure ([], .offsetofField base fname off, false)
+  | .fieldLoad base f => do let (s,b',u) ← hoistExpr env base; pure (s, .fieldLoad b' f, u)
 
 private partial def hoistArgs (env : List (String × STy)) (acc : List UStmt)
     (args' : List UExpr) (u : Bool) :
@@ -617,6 +618,7 @@ private partial def hoistStmt (env : List (String × STy)) :
   | .call f args dest => do
       let (ss, args', u) ← hoistArgs env [] [] false args
       pure (ss ++ [.call f args' dest], u)
+  | .externCall name args dest => do let (ss,args',u) ← hoistArgs env [] [] false args; pure (ss ++ [.externCall name args' dest], u)
 
 /-! ## The reader -/
 
