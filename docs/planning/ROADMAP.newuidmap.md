@@ -16,8 +16,8 @@ closed by narrowing the claim.
 
 ## Wavefronts
 
-- **W0** N0 source pin - alone, the base of everything.
-- **W1** after N0, seven parallel items: N1 policy, N2 conversion, N3 allocation,
+- **W0** N0 source pin and N1 policy - the policy is source-independent, so both start together.
+- **W1** after N0, six parallel items: N2 conversion, N3 allocation,
   N4 grammar/semantics, N5 extern contracts, N6 serializer, N7 differential harness scaffold.
 - **W2** N8 file-backend soundness (needs N1, N5) and N9 verifier composition
   (needs N1, N2, N4, N5).
@@ -57,7 +57,7 @@ boundary. Release: N14.
       "id": "N1",
       "title": "Policy: Covers/Authorized and the executable decision",
       "outcome": "The interval vocabulary, the owner-resolution relation, Covers and Authorized, and a sound and complete decision procedure over interval endpoints, with the adjacent/gapped/self-map fixtures.",
-      "dependsOn": ["N0"],
+      "dependsOn": [],
       "ownedPaths": ["Sealean/Newuidmap/Policy.lean", "tests/newuidmap/policy", "docs/planning/newuidmap-policy.md"],
       "profile": "Assurance",
       "workflow": "lean-proof",
