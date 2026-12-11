@@ -51,7 +51,6 @@ cleanup_work=0
 NEGATIVE=0
 passed=0
 failed=0
-error_detail=
 
 usage() {
   cat <<'EOF'

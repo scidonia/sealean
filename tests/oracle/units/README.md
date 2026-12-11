@@ -15,7 +15,7 @@ so the detector is observed finding a divergence while one is present.
 ## Purpose and non-gate status
 
 The harness is a development check for the admitted units. It is optional: no
-Lake target, `lakefile` stanza, package dependency or CI job refers to it, and
+Lake target, `lakefile.toml` stanza, package dependency or CI job refers to it, and
 no theorem depends on a corpus row. It compares concrete observations on the
 pinned x86-64 little-endian host; it does not prove a correspondence and does
 not widen the model's claim.
