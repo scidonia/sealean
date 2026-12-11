@@ -12,10 +12,14 @@ consulted: every row is a computed fact about a closed term.
 import Sealean.C.Source.Exec
 import Sealean.C.Source.Compose
 import Sealean.C.Source.Program
+import Sealean.C.Frontend.Parser
+import Sealean.C.Frontend.Translate
 
 namespace CoverageRun
 
 open Sealean.C.Source
+open Sealean.C.Frontend.Parser
+open Sealean.C.Frontend.Translate
 
 /-! ## Command line -/
 
@@ -522,9 +526,200 @@ private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "control-exec-mutant" controlExecMutant
   pure (.ok t)
 
+/-! ## Admit rows: focused units and whole-program literals -/
+
+private def unitDir : String := "tests/coverage-c/units/"
+
+private def parseUnitSource (path src : String) : Except String translation_unit :=
+  match parseUnit path src with
+  | .ok tu => pure tu
+  | .error e =>
+    throw s!"parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+
+private def translateSource (path src : String) : Except String Program := do
+  let tu ← parseUnitSource path src
+  match translateUnit tu with
+  | .ok p => pure p
+  | .error e =>
+    throw s!"translate {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+
+private def funcProgram (name : String) (ret : STy)
+    (params : List (String × STy)) (body : SStmt) : Program :=
+  { funcs := [{ name := name, ret := ret, params := params, body := body }] }
+
+private def updateAdd (x : String) : SStmt :=
+  .assign (.var x .int) (.arith .add (.var x .int) (.num 1 .int) .int)
+
+private def forExprExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.decl "s" .int (.num 0 .int))
+      (.seq (.decl "i" .int (.undef .int))
+        (.seq (.assign (.var "i" .int) (.num 0 .int))
+          (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
+            (.seq
+              (.assign (.var "s" .int)
+                (.arith .add (.var "s" .int) (.var "i" .int) .int))
+              (updateAdd "i")))))
+
+private def forDeclExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.decl "s" .int (.num 0 .int))
+      (.block (.seq (.decl "i" .int (.num 0 .int))
+        (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
+          (.seq
+            (.assign (.var "s" .int)
+              (.arith .add (.var "s" .int) (.var "i" .int) .int))
+            (updateAdd "i")))))
+
+private def blockDeclExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.decl "y" .int (.num 0 .int))
+      (.block (.seq (.decl "x" .int (.num 5 .int))
+        (.assign (.var "y" .int) (.var "x" .int))))
+
+private def arrayFullExpected : Program :=
+  funcProgram "f" .void [] <|
+    .declArray "a" .u8 4
+      (some [.num 1 .int, .num 2 .int, .num 3 .int, .num 4 .int])
+
+private def arrayPartialExpected : Program :=
+  funcProgram "f" .void [] <|
+    .declArray "a" .u8 4 (some [.num 1 .int])
+
+private def arrayUninitExpected : Program :=
+  funcProgram "f" .void [] <| .declArray "a" .u8 4 none
+
+private def sizeofExpected : Program :=
+  funcProgram "f" .void [] <| .decl "x" .u64 (.sizeofType .u32)
+
+private def alignofExpected : Program :=
+  funcProgram "f" .void [] <| .decl "x" .u64 (.alignofType .u32)
+
+private def offsetofExpected : Program :=
+  funcProgram "f" .void [] <|
+    .decl "x" .u64 (.offsetofField (.struct "Wal" 144 8) "hdr" 72)
+
+private def charExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.decl "a" .int (.num 65 .int)) (.decl "b" .int (.num 10 .int))
+
+private def staticAcceptExpected : Program :=
+  funcProgram "f" .void [] .skip
+
+private def combinedExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.declArray "a" .u8 2 (some [.num 1 .int]))
+      (.seq (.decl "i" .int (.num 65 .int))
+        (.seq
+          (.seq (.assign (.var "i" .int) (.num 0 .int))
+            (.loop (.cmp .lt (.var "i" .int) (.num 2 .int))
+              (.seq
+                (.assign (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
+                  (.arith .add
+                    (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
+                    (.num 1 .int) .int))
+                (updateAdd "i"))))
+          (.seq (.decl "n" .u64 (.sizeofType .u32)) .skip)))
+
+private def admitRow (path : String) (expected : Program) (src : String) :
+    Except String Unit := do
+  let p ← translateSource path src
+  if !checkProgram p then throw "checkProgram is false"
+  if p != expected then
+    throw s!"translated program differs from the expected literal: {repr p}"
+
+private def refuseUnitRow (path : String) (kind : TranslateErrorKind)
+    (construct : String) (src : String) : Except String Unit := do
+  let tu ← parseUnitSource path src
+  match translateUnit tu with
+  | .ok _ => throw "the unit translated instead of refusing"
+  | .error e =>
+    if e.kind != kind then
+      throw s!"kind {repr e.kind} ({e.construct}) not {repr kind}"
+    else if e.construct != construct then
+      throw s!"construct {e.construct} not {construct}"
+    else if e.detail.isEmpty then
+      throw "refusal detail is empty"
+    else pure ()
+
+private structure AdmitUnit where
+  row : String
+  file : String
+  expected : Program
+
+private def admitUnits : List AdmitUnit :=
+  [ { row := "admit-for-expr", file := "admit-for-expr.c.i", expected := forExprExpected },
+    { row := "admit-for-decl", file := "admit-for-decl.c.i", expected := forDeclExpected },
+    { row := "admit-block-decl", file := "admit-block-decl.c.i", expected := blockDeclExpected },
+    { row := "admit-array-full", file := "admit-array-full.c.i", expected := arrayFullExpected },
+    { row := "admit-array-partial", file := "admit-array-partial.c.i", expected := arrayPartialExpected },
+    { row := "admit-array-uninit", file := "admit-array-uninit.c.i", expected := arrayUninitExpected },
+    { row := "admit-sizeof", file := "admit-sizeof.c.i", expected := sizeofExpected },
+    { row := "admit-alignof", file := "admit-alignof.c.i", expected := alignofExpected },
+    { row := "admit-offsetof", file := "admit-offsetof.c.i", expected := offsetofExpected },
+    { row := "admit-char", file := "admit-char.c.i", expected := charExpected },
+    { row := "admit-static-accept", file := "admit-static-accept.c.i", expected := staticAcceptExpected },
+    { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected } ]
+
+private structure RefusalUnit where
+  row : String
+  file : String
+  kind : TranslateErrorKind
+  construct : String
+
+private def refusalUnits : List RefusalUnit :=
+  [ { row := "refuse-sizeof-void", file := "refuse-sizeof-void.c.i",
+      kind := .unsupportedConstruct, construct := "CabsEsizeof_type" },
+    { row := "refuse-alignof-void", file := "refuse-alignof-void.c.i",
+      kind := .unsupportedConstruct, construct := "CabsEalignof" },
+    { row := "refuse-offsetof-nonstruct", file := "refuse-offsetof-nonstruct.c.i",
+      kind := .unsupportedConstruct, construct := "CabsEoffsetof" },
+    { row := "refuse-offsetof-field", file := "refuse-offsetof-field.c.i",
+      kind := .unsupportedConstruct, construct := "CabsEoffsetof" },
+    { row := "refuse-char-multichar", file := "refuse-char-multichar.c.i",
+      kind := .unsupportedConstruct, construct := "CabsCharacter_const" },
+    { row := "refuse-char-prefix", file := "refuse-char-prefix.c.i",
+      kind := .unsupportedConstruct, construct := "CabsCharacter_const" },
+    { row := "refuse-static-false", file := "refuse-static-false.c.i",
+      kind := .typeError, construct := "Declaration_static_assert" },
+    { row := "refuse-static-nonconst", file := "refuse-static-nonconst.c.i",
+      kind := .typeError, construct := "Declaration_static_assert" },
+    { row := "refuse-for-nocond", file := "refuse-for-nocond.c.i",
+      kind := .unsupportedConstruct, construct := "CabsSfor" },
+    { row := "refuse-array-param", file := "refuse-array-param.c.i",
+      kind := .unsupportedConstruct, construct := "DDecl_array" },
+    { row := "refuse-init-list", file := "refuse-init-list.c.i",
+      kind := .unsupportedConstruct, construct := "Init_list" },
+    { row := "refuse-struct-object", file := "refuse-struct-object.c.i",
+      kind := .unsupportedConstruct, construct := "Declaration_base" },
+    { row := "refuse-struct-unknown", file := "refuse-struct-unknown.c.i",
+      kind := .unsupportedConstruct, construct := "TSpec_struct" } ]
+
+private def readSource (file : String) : IO (Except String String) := do
+  try
+    pure (.ok (← IO.FS.readFile (unitDir ++ file)))
+  catch e =>
+    pure (.error s!"cannot read {unitDir ++ file}: {e}")
+
+private def runAdmit (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let mut t := t0
+  let mut setupError := false
+  for u in admitUnits do
+    match (← readSource u.file) with
+    | .error e => IO.eprintln s!"setup: {e}"; setupError := true
+    | .ok src =>
+      t ← pureRow t u.row
+        (admitRow (unitDir ++ u.file) u.expected src)
+  for u in refusalUnits do
+    match (← readSource u.file) with
+    | .error e => IO.eprintln s!"setup: {e}"; setupError := true
+    | .ok src =>
+      t ← pureRow t u.row
+        (refuseUnitRow (unitDir ++ u.file) u.kind u.construct src)
+  if setupError then pure (.error 2) else pure (.ok t)
+
 /-! ## Groups completed by later rows -/
 
-private def runAdmit (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
 private def runCabs (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
 private def runDocs (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
 
