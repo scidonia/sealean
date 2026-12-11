@@ -3,8 +3,19 @@
  *
  * Unprivileged observation adapter for the newuidmap conversion and
  * formatting fixtures.  It is compiled against a supplied shadow-utils tree
- * and exercises that tree's own conversion and formatting code, so the
- * observed rows describe the pinned implementation rather than a copy of it.
+ * and calls that tree's own conversion and formatting code instead of a copy
+ * of it.
+ *
+ * What the supplied tree's provenance covers, and what it does not:
+ *   - lib/atoi/strtoi/strtoi.c, strtou.c and strtou_noneg.c, with the shadow
+ *     headers they include, are members of the pin closure, so the manifest
+ *     and the pin check verify their bytes.
+ *   - The "%lu %lu %lu\n" format, the buffer extent and the three a2i call
+ *     sites are checked against lib/idmapping.c at run time by the harness.
+ *   - lib/string/sprintf/seprintf.c and stprintf.c are not closure members;
+ *     only their headers are in the manifest.  The formatting rows therefore
+ *     describe the supplied tree's seprintf behaviour, not a digest-pinned
+ *     implementation, and a different supplied tree can change them.
  *
  * Transcription anchors in lib/idmapping.c:
  *   :56-80   the upper/lower/count a2i calls and their bounds
