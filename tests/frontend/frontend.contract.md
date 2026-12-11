@@ -244,6 +244,191 @@ with `PASS admit-signature`, `PASS admit-admitted` and `2 passed, 0 failed`,
 showing that the cut leaves the F1 row's outcome unchanged while the unit rows
 fail.
 
-This file is test-only documentation. It gates nothing: neither `--admit` nor
-`--unit` reads it, and it records the rows' contracts and the pre-change
-failures rather than executing either.
+### F3 — S3 refusal rows (`--refusals`)
+
+The refusal rows: one checked-in preprocessed snippet per construct the adapter
+refuses, each translated to an error of the pinned kind, constructor and
+position, paired with a twin fixture that shows the construct's neighbouring
+declaration and statement shape still translates. The manifest is the table of
+rows.
+
+**Actor.** A developer running the frontend harness from the repository root.
+
+**External boundary.** The process boundary of `bash tests/frontend/check.sh
+--refusals`. The observable is the command's exit status, its stdout rows and
+its stderr failure lines. The harness builds `Sealean.C.Frontend.Parser`,
+`Sealean.C.Frontend.Translate` and `Sealean.C.Source.Program`, stages the
+read-only `tests/parser/CabsDiff.lean` olean, and runs `lake env lean --run
+tests/frontend/TranslateRun.lean --refusals`; the driver reads the checked-in
+manifest, each snippet and each twin, parses, translates and compares, and
+prints the rows. The rows are never phrased as a call to `translateUnit`,
+`constructName` or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/refusal/manifest.tsv` | the row table: a header line plus one tab-separated data row per refusal, columns `row kind construct file line col twin twin_tag`; 56 data rows |
+| `tests/frontend/refusal/*.c.i` | one preprocessed snippet per row; the driver reads `tests/frontend/<file>.i` and parses it with `<file>` as the parser's file name, so each snippet's first line is `# 1 "<file>"` and the row's `file` is written without `.i` |
+| `tests/frontend/refusal/twin/*.c.i` | six twin fixtures (`arith`, `assign`, `call`, `decl`, `index`, `loop`); each parses, translates, passes `checkProgram` and defines the function named by `twin_tag` |
+| `tests/frontend/TranslateRun.lean` | `runRefusals`, `checkRefusal`, `checkTwin`, the manifest parser and the row formats |
+| `tests/frontend/check.sh` | the harness: builds the three modules and stages the decoder, then runs the driver |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (the error taxonomy and every refusal site) |
+| `Sealean/C/Frontend/Parser.lean` | read-only input; fixes which constructs can reach `translateUnit` at all |
+
+**Manifest semantics.** `row` is the row name, printed as `PASS refuse <row>`;
+`kind` is the error kind's constructor name (`unsupportedConstruct`,
+`typeError`); `construct` is the exact refused Cabs constructor or the named
+resolver (`inferProgram`, `TSpec_name`); `file`/`line`/`col` are the parser file
+name and the 1-based position the adapter must report; `twin` names the twin
+file stem and `twin_tag` the function that twin must define. The driver drops
+the header line, ignores blank lines, and treats every remaining line as one
+row; a malformed line prints `FAIL refuse manifest: <detail>` and fails the
+run.
+
+**Observable outcome.** The command exits 0, every manifest data row prints
+`PASS refuse <row>` on stdout, and the total line is `56 passed, 0 failed`.
+The manifest is the table: the total counts its data rows, 45 originally pinned
+plus the eleven added below. With no mode argument the harness runs every group
+the driver knows; the refusal rows contribute the 56 rows above. The driver's
+assertions for each row, in order:
+
+1. the snippet is readable and `parseUnit <file>` returns `ok`;
+2. `translateUnit` returns an error — a returned program fails the row;
+3. the error kind equals `kind`;
+4. the error construct equals `construct`;
+5. the error file, line and column equal the row's;
+6. the error detail is non-empty;
+7. the twin `refusal/twin/<twin>.c.i` parses, translates, `checkProgram` is
+   true, and its program defines the function named `twin_tag`.
+
+A failing row prints `FAIL refuse <row>: <detail>` on stderr, the run's total
+reports it failed, and the harness exits 1. A returned program prints `snippet
+translated instead of refusing`; a kind, construct or position difference prints
+both sides as `<kind> <construct> at <file>:<line>:<col>`, prefixed by `kind:`,
+`construct:` or `position:`; an empty detail prints `refusal detail is empty`;
+a twin failure names the twin and what it failed. An unreadable manifest or a
+build/staging failure exits 2 without running a row, and the harness exits 0
+only when every selected row passed.
+
+**The eleven parser-reachable construct rows.** The 45-row table did not cover
+every construct the parser can produce: five whole construct families, three
+further constructs and three block-scope storage classes had no row. These are
+added; their positions are the ones the parser records and the run pins.
+
+| row | kind | construct | snippet | twin |
+| --- | --- | --- | --- | --- |
+| `char-type` | `unsupportedConstruct` | `TSpec_char` | `void f(void) { char c; }` | `decl` |
+| `sc-auto` | `unsupportedConstruct` | `SC_auto` | `void f(void) { auto int x; }` | `decl` |
+| `sc-register` | `unsupportedConstruct` | `SC_register` | `void f(void) { register int x; }` | `decl` |
+| `sc-thread-local` | `unsupportedConstruct` | `SC_Thread_local` | `void f(void) { _Thread_local int x; }` | `decl` |
+| `fs-inline` | `unsupportedConstruct` | `FS_inline` | `inline void f(void) { }` | `decl` |
+| `fs-noreturn` | `unsupportedConstruct` | `FS_Noreturn` | `_Noreturn void f(void) { }` | `decl` |
+| `init-list` | `unsupportedConstruct` | `Init_list` | `void f(void) { int x = {1}; }` | `decl` |
+| `assert-expr` | `unsupportedConstruct` | `CabsEassert` | `void f(void) { assert(1); }` | `arith` |
+| `block-typedef` | `unsupportedConstruct` | `SC_typedef` | `void f(void) { typedef int t; }` | `decl` |
+| `block-extern` | `unsupportedConstruct` | `SC_extern` | `void f(void) { extern int x; }` | `decl` |
+| `block-static` | `unsupportedConstruct` | `SC_static` | `void f(void) { static int x; }` | `decl` |
+
+The storage-class and function-specifier rows use the manifest's own `sc-` and
+`fs-` prefixes; the row names are the manifest's, and the kind, construct and
+snippet shape are the pinned decision.
+
+**The twin rule.** Every data row names a twin stem and a tag, and the twin must
+parse, translate, pass `checkProgram` and define that tag. The six twins are
+shared across the table: `decl` for the type, storage-class, function-specifier
+and initializer rows, and `arith`, `assign`, `call`, `index` and `loop` for the
+expression and statement rows whose surrounding shape they exercise. A row
+therefore pairs its refusal with a program that translates, so the row set does
+not pass by refusing everything.
+
+**Constructs without a row.** The constructor-name functions (`exprConstruct`,
+`stmtConstruct`, `declConstruct`, `typeSpecConstruct`, `directDeclConstruct`,
+`storageConstruct`, `funcSpecConstruct`, `alignConstruct`, `qualConstruct`,
+`initConstruct`, `unaryConstruct`, `constantConstruct`, `designatorConstruct`,
+`externalConstruct`) are total matches with no catch-all over every Cabs
+family, so every constructor is named at compilation; `refusedExprConstruct`
+names a unary node by its operator and a constant by its payload, which is why
+the rows pin `CabsAddress`, `CabsBnot` and `CabsCharacter_const` rather than a
+wrapper. Constructors the parser refuses before `translateUnit` cannot reach the
+adapter and have no row: `switch`, `goto`, labels, `case`, `default`, `asm`,
+floating constants, attribute declarations, `enum`, `_Bool`, `_Complex`,
+`_Atomic`, `Q_Atomic`, `typeof`, `_Generic`, compound literals, `va_*`,
+`__cerb_printtype`, `__BMC_ASSUME` and the GNU builtins. C7 binds every refused
+construct that the C3 parser can produce; a constructor the parser refuses
+before the adapter is outside the refusal boundary and is covered by the
+exhaustive constructor naming rather than by a row.
+
+**Shape refinements covered by existing rows.** A bare expression statement
+other than a call or assignment, an assignment operator other than `=`/`+=`, a
+non-identifier call callee, a non-identifier call destination and a non-empty
+call attribute list are refused under constructs that rows already pin
+(`CabsEbinary` and its family, `CabsEassign`, `CabsEcall`, `Attrs`). They are
+limits of the row set, not separate rows.
+
+**The copy used for the pre-change observation.** The rows cannot run at base
+revision `9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
+`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`. The pre-change
+observation is made on a filesystem copy of the S3 tree at commit `debc568` —
+the S3 commit `2102e9a` plus the three block-scope refusal rows — in a temporary
+directory outside the repository, carrying a duplicated non-shared `.lake`, with
+exactly one file replaced. Its
+`Sealean/C/Frontend/Translate.lean` takes the S2 blob committed at `31dc7fa`,
+sha256 `1594cb0ab0796e63f0876fbc58e4803a37abd3048cb6615beb2e05feb15df68f`; the
+S3 module it replaces has sha256
+`40609474ea4b10fde85b9d35fdd455f8cac3b1482a8aee17c1bfabdadd14ddcc`. Every
+other file is byte-identical in the two trees: the sha256 set over the driver,
+the harness, the contract file as committed at the cut revision, the unit and
+oracle fixtures, the manifest, every snippet and every twin (72 paths) is
+identical, and `diff -rq --exclude=.lake` over the two trees reports exactly
+that one differing file. The copy's `.lake` is a duplicate, not shared; Lake
+rebuilt the replaced module, and the driver was compiled and run against that
+build.
+
+Under that cut the command exits 1 with `2 passed, 54 failed`. The only passing
+rows are `PASS refuse cast-int-to-pointer` and `PASS refuse
+assign-pointer-to-int`, the two pre-existing inference controls: S2 already
+reported `typeError` with `construct = inferProgram` at those positions. Every
+other row fails at its own comparison. Fifty-two rows fail the construct
+comparison, e.g. `FAIL refuse for: construct: observed unsupportedConstruct
+unsupported at refusal/for.c:1:16, wanted unsupportedConstruct CabsSfor at
+refusal/for.c:1:16`; `unknown-typedef` and `opaque-typedef` fail the kind
+comparison with `observed unsupportedConstruct unsupported … wanted typeError
+TSpec_name …`; and `ptr-depth2` also reports the cut's column `1:20` against the
+pinned `1:21`. The three block-scope rows report the cut's generic
+`unsupportedConstruct unsupported` against the pinned `SC_typedef`, `SC_extern`
+and `SC_static` at `1:16`. No row reports `snippet translated instead of
+refusing`. The cut has a caller on the boundary path the selection drives
+(`translateUnit` ← the driver ← `check.sh`), and the two passing rows are
+controls, not S3's outcome.
+
+**Invariance of the other selections.** In the same cut copy, `bash
+tests/frontend/check.sh --admit` exits 0 with `PASS admit-signature`, `PASS
+admit-admitted` and `2 passed, 0 failed`, and `bash
+tests/frontend/check.sh --unit` exits 0 with `7 passed, 0 failed`; the cut
+changes no existing contract's outcome.
+
+**Focused command** (from the repository root; identical for the passing run and
+the cut copy above):
+
+```sh
+bash tests/frontend/check.sh --refusals
+```
+
+It needs Lean and the staged decoder only; no gcc, runtime, oracle, network or
+model is involved.
+
+**Mock shape.** None. The inputs are checked-in text and the built library; the
+only boundaries are `check.sh` invoking `lake` and the driver reading the
+manifest, the snippets and the twins. There is no clock, network, model, service
+or mutable global to fake.
+
+**Scope of this section.** It binds the `--refusals` selection and the manifest,
+snippets and twins that selection reads. The `--admit` rows are F1's and the
+`--unit` rows are F2's; both keep their own contracts and are unchanged by this
+section. This section is documentation and gates nothing: `--refusals` never
+reads this file.
+
+This file is test-only documentation. It gates nothing: neither `--admit`,
+`--unit` nor `--refusals` reads it, and it records the rows' contracts and the
+pre-change failures rather than executing them.
