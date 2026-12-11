@@ -286,6 +286,21 @@ private def forDeclAfterFunc : SFunc :=
           (.skip))
         (.ret (some (.var "i" .u64))) }
 
+/-- `for (i = 3; 0 < i; i--) s = s + i;` at the untyped layer: the update is an
+`assignOp .sub` the inference lowers to `i = i - 1`, and the loop accumulates
+3+2+1. -/
+private def forDecrUFunc : UFunc :=
+  { name := "forDecr", ret := .u64, params := [], body :=
+      .seq (.decl "s" .u64 (.num 0))
+        (.seq (.declUninit "i" .u64)
+          (.seq
+            (.forLoop (some (.assign (.var "i") (.num 3)))
+              (.cmp .gt (.var "i") (.num 0))
+              (some (.assignOp .sub (.var "i") (.num 1)))
+              (.assign (.var "s")
+                (.arith .add (.var "s") (.var "i"))))
+            (.ret (some (.var "s"))))) }
+
 /-- A block declaration used inside the block: `y` is set from the block-local
 `x` and read after the block. -/
 private def blockInsideFunc : SFunc :=
@@ -381,6 +396,16 @@ private def forExprRunRow : Except String Unit := do
   expect (programOK forExprFunc) "the expression-initializer for loop is refused"
   expect (returnsInt forExprFunc 3) "the expression-initializer for loop does not sum 3"
 
+/-- The untyped decrement loop is inferred through `.assignOp .sub` and runs to
+6. -/
+private def forDecrRunRow : Except String Unit := do
+  let p ← match inferProgram [forDecrUFunc] with
+    | .ok p => pure p
+    | .error e => throw s!"the decrement for loop is refused: {e}"
+  let some f := p.funcs.head? | throw "the decrement program has no function"
+  expect (checkProgram p) "the decrement for loop fails checkProgram"
+  expect (returnsInt f 6) "the decrement for loop does not sum 6"
+
 /-- A declaration-initialized for loop runs, and its name is not visible after
 the loop. -/
 private def forDeclRunRow : Except String Unit := do
@@ -438,6 +463,7 @@ private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "source-static-nonconst-reject" staticNonconstRejectRow
   t ← pureRow t "source-char-value" charValueRow
   t ← pureRow t "source-for-expr-run" forExprRunRow
+  t ← pureRow t "source-for-decr-run" forDecrRunRow
   t ← pureRow t "source-for-decl-run" forDeclRunRow
   t ← pureRow t "source-block-scope" blockScopeRow
   t ← pureRow t "source-array-full-run" arrayFullRow
@@ -714,6 +740,12 @@ private def funcProgram (name : String) (ret : STy)
 private def updateAdd (x : String) : SStmt :=
   .assign (.var x .int) (.arith .add (.var x .int) (.num 1 .int) .int)
 
+private def updateSub (x : String) : SStmt :=
+  .assign (.var x .int) (.arith .sub (.var x .int) (.num 1 .int) .int)
+
+private def updateSub2 (x : String) : SStmt :=
+  .assign (.var x .int) (.arith .sub (.var x .int) (.num 2 .int) .int)
+
 private def forExprExpected : Program :=
   funcProgram "f" .void [] <|
     .seq (.decl "s" .int (.num 0 .int))
@@ -724,16 +756,6 @@ private def forExprExpected : Program :=
               (.assign (.var "s" .int)
                 (.arith .add (.var "s" .int) (.var "i" .int) .int))
               (updateAdd "i")))))
-
-private def forDeclExpected : Program :=
-  funcProgram "f" .void [] <|
-    .seq (.decl "s" .int (.num 0 .int))
-      (.block (.seq (.decl "i" .int (.num 0 .int))
-        (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
-          (.seq
-            (.assign (.var "s" .int)
-              (.arith .add (.var "s" .int) (.var "i" .int) .int))
-            (updateAdd "i")))))
 
 private def blockDeclExpected : Program :=
   funcProgram "f" .void [] <|
@@ -785,6 +807,11 @@ private def combinedExpected : Program :=
                 (updateAdd "i"))))
           (.seq (.decl "n" .u64 (.sizeofType .u32)) .skip)))
 
+private def updateArmsExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.decl "x" .int (.undef .int))
+      (.seq (updateAdd "x") (.seq (updateSub "x") (updateSub2 "x")))
+
 private def admitRow (path : String) (expected : Program) (src : String) :
     Except String Unit := do
   let p ← translateSource path src
@@ -813,7 +840,6 @@ private structure AdmitUnit where
 
 private def admitUnits : List AdmitUnit :=
   [ { row := "admit-for-expr", file := "admit-for-expr.c.i", expected := forExprExpected },
-    { row := "admit-for-decl", file := "admit-for-decl.c.i", expected := forDeclExpected },
     { row := "admit-block-decl", file := "admit-block-decl.c.i", expected := blockDeclExpected },
     { row := "admit-array-full", file := "admit-array-full.c.i", expected := arrayFullExpected },
     { row := "admit-array-partial", file := "admit-array-partial.c.i", expected := arrayPartialExpected },
@@ -823,7 +849,8 @@ private def admitUnits : List AdmitUnit :=
     { row := "admit-offsetof", file := "admit-offsetof.c.i", expected := offsetofExpected },
     { row := "admit-char", file := "admit-char.c.i", expected := charExpected },
     { row := "admit-static-accept", file := "admit-static-accept.c.i", expected := staticAcceptExpected },
-    { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected } ]
+    { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected },
+    { row := "admit-update-arms", file := "admit-update-arms.c.i", expected := updateArmsExpected } ]
 
 private structure RefusalUnit where
   row : String
@@ -849,6 +876,8 @@ private def refusalUnits : List RefusalUnit :=
     { row := "refuse-static-nonconst", file := "refuse-static-nonconst.c.i",
       kind := .typeError, construct := "Declaration_static_assert" },
     { row := "refuse-for-nocond", file := "refuse-for-nocond.c.i",
+      kind := .unsupportedConstruct, construct := "CabsSfor" },
+    { row := "refuse-for-decl", file := "refuse-for-decl.c.i",
       kind := .unsupportedConstruct, construct := "CabsSfor" },
     { row := "refuse-array-param", file := "refuse-array-param.c.i",
       kind := .unsupportedConstruct, construct := "DDecl_array" },

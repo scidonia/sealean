@@ -55,3 +55,13 @@ assert-expr	unsupportedConstruct	CabsEassert	refusal/assert-expr.c	1	16	arith	ar
 block-typedef	unsupportedConstruct	SC_typedef	refusal/block-typedef.c	1	16	decl	decl
 block-extern	unsupportedConstruct	SC_extern	refusal/block-extern.c	1	16	decl	decl
 block-static	unsupportedConstruct	SC_static	refusal/block-static.c	1	16	decl	decl
+predecr-stmt	unsupportedConstruct	CabsEpredecr	refusal/predecr-stmt.c	1	23	assign	assign
+predecr-for	unsupportedConstruct	CabsSfor	refusal/predecr-for.c	1	42	loop	loop
+for-update-assign	unsupportedConstruct	CabsSfor	refusal/for-update-assign.c	1	44	loop	loop
+for-update-add	unsupportedConstruct	CabsSfor	refusal/for-update-add.c	1	44	loop	loop
+for-update-sub	unsupportedConstruct	CabsSfor	refusal/for-update-sub.c	1	44	loop	loop
+for-init-compound	unsupportedConstruct	CabsSfor	refusal/for-init-compound.c	1	30	loop	loop
+for-decl	unsupportedConstruct	CabsSfor	refusal/for-decl.c	1	21	loop	loop
+preincr-stmt	unsupportedConstruct	CabsEpreincr	refusal/preincr-stmt.c	1	23	assign	assign
+preincr-for	unsupportedConstruct	CabsSfor	refusal/preincr-for.c	1	42	loop	loop
+postdecr-for	unsupportedConstruct	CabsSfor	refusal/postdecr-for.c	1	43	loop	loop

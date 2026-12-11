@@ -395,14 +395,16 @@ The source layer's `freshDecls` refuses a block declaration that shadows a
 visible name, so a re-declaration in a nested block is a `typeError` with
 construct `inferProgram` at the enclosing function's `Loc`.
 
-A `for` statement is admitted only with a condition: `for (;;)` is refused by
-the statement's constructor name. The initializer and the update admit a plain
-assignment, `+=`, `-=` and post/pre increment or decrement of an lvalue; any
-other clause expression is refused by the same constructor name. The lowering
+A `for` statement is admitted only with a condition: `for (;;)` is refused
+by the statement's constructor name. A `for` initializer admits only a plain
+assignment of an lvalue; an update admits only a post-increment of an lvalue.
+A compound assignment, a plain assignment in the update, a declaration
+initializer, post-decrement, pre-increment and pre-decrement are refused by
+the `for` statement's constructor name. Any other clause expression is refused
+by the same constructor name. The lowering
 is `UStmt.forLoop`: the initializer runs
-once, the condition before each iteration, and the body then the update. A
-declaration initializer is wrapped in `.block` (its name is scoped to the
-loop); an expression initializer is a `.seq` at the enclosing scope. `break`
+once, the condition before each iteration, and the body then the update. An
+expression initializer is a `.seq` at the enclosing scope. `break`
 and `continue` are outside the subset, so no effect is dropped.
 
 ### 4.2 Declarations in a body
@@ -450,7 +452,6 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | `x += e;` | `.assignOp .add lv e` |
 | `x -= e;` | `.assignOp .sub lv e` |
 | `x++;` / `x--;` | `.assignOp .add/.sub lv 1` |
-| `++x;` / `--x;` | `.assignOp .add/.sub lv 1` |
 | `f(args);` where `f` is an identifier | `.call f args none` |
 | `x = f(args);` where both are identifiers | `.call f args (some x)` |
 
@@ -464,8 +465,13 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 - Every assignment operator other than `=`, `+=` and `-=` is refused as
   `CabsEassign`. An assignment with a non-identifier, non-subscript
   destination is refused by the destination's own constructor.
-- Increment and decrement are admitted only in statement position (and in a
-  `for` clause, §4.1); in value position they are refused by their own
+- Post-increment and post-decrement are admitted only in statement position;
+  post-increment is also admitted in a `for` clause (§4.1). Pre-increment is
+  refused in statement position as `CabsEpreincr` and in a `for` clause by
+  the `for` statement's constructor name; pre-decrement is refused in
+  statement position as `CabsEpredecr` and in a `for` clause by the same
+  constructor; post-decrement is refused in a `for` clause by that
+  constructor. All four are refused in value position by their own
   constructor (`CabsEpostincr`, `CabsEpostdecr`, `CabsEpreincr`,
   `CabsEpredecr`). `+=`/`-=` lower through `inferStmt.assignOp`; the pointer
   case of `-=` forms `&p[-k]`.
@@ -572,7 +578,7 @@ representable type has no annotation and is an inference failure
 ### 5.1 The refusal manifest
 
 `tests/frontend/refusal/manifest.tsv` carries one row per parser-reachable
-refused form, **56 rows**. Columns:
+refused form, **66 rows**. Columns:
 
 ```text
 row  kind  construct  file  line  col  twin  twin_tag
@@ -586,7 +592,8 @@ is 1. The expected `col` is the 1-based start column of the refused node.
 Cabs constructor of the refused node, or the named resolver for a type or
 inference failure.
 
-The rows and the construct each names:
+The rows and the construct each names, with the ten further rows named
+after the table:
 
 | row | kind | construct | refused form |
 | --- | --- | --- | --- |
@@ -646,6 +653,14 @@ The rows and the construct each names:
 | `block-typedef` | `unsupportedConstruct` | `SC_typedef` | block-scope `typedef` declaration |
 | `block-extern` | `unsupportedConstruct` | `SC_extern` | block-scope `extern` declaration |
 | `block-static` | `unsupportedConstruct` | `SC_static` | block-scope `static` declaration |
+
+Ten further rows, `preincr-stmt`, `preincr-for`, `postdecr-for`,
+`predecr-stmt`, `predecr-for`, `for-update-assign`, `for-update-add`,
+`for-update-sub`, `for-init-compound` and `for-decl`, pin the refused
+statement, `for`-initializer and `for`-update positions. The statement position
+reports the increment or decrement constructor; a `for` clause reports the
+`for` statement's own constructor name, the same construct as the `for` row
+above.
 
 The two `inferProgram` rows are failures of the source typing rather than of
 the mapping: an integer-to-pointer cast, a pointer-to-integer assignment and a
@@ -819,7 +834,7 @@ temporary stage and `.lake`; it opens no tracked file for writing.
 bash tests/frontend/check.sh            # every group
 bash tests/frontend/check.sh --admit    # signature and admitted rows
 bash tests/frontend/check.sh --unit     # the seven shipped-unit rows
-bash tests/frontend/check.sh --refusals # the 56 refusal rows and their twins
+bash tests/frontend/check.sh --refusals # the 66 refusal rows and their twins
 bash tests/frontend/check.sh --controls # the three mutation controls
 bash tests/frontend/check.sh --docs     # the page-completeness row
 ```
@@ -897,10 +912,15 @@ decoded oracle Cabs is `oracle/json_parser.cabs.json`. Seven rows:
 
 ### 8.4 The refusal rows and the twin rule
 
-There are 56 refusal rows. The row set keeps its size while the admitted
-boundary moves: `nested-decl` and `sizeof-expr` are removed (a block
-declaration and `sizeof` of an expression are now admitted), and
-`static-assert-nonconst` and `shadow-block` are added. `for` keeps the
+There are 66 refusal rows. The row set grew by the five position rows while
+the admitted boundary moved: `nested-decl` and `sizeof-expr` are removed (a
+block declaration and `sizeof` of an expression are now admitted),
+`static-assert-nonconst` and `shadow-block` are added, and `preincr-stmt`,
+`preincr-for`, `postdecr-for`, `predecr-stmt` and `predecr-for` pin the
+refused statement and `for`-clause update positions. `for-update-assign`,
+`for-update-add`, `for-update-sub`, `for-init-compound` and `for-decl` pin the
+refused `for`-clause forms: a plain-assignment update, the two compound clause
+assignments and a declaration initializer. `for` keeps the
 condition-less snippet; `static-assert`, `array-decl`, the four inc/dec rows,
 `sizeof-type`, `alignof` and `char-const` take the value-position or
 refused-operand shape of §5.1; `init-list` uses a scalar list with several
@@ -1030,6 +1050,23 @@ needs the oracle binary, the gcc wrapper and the runtime, and neither
 - **Twins are validated through the harness, not the oracle.** A twin proves
   the admitted shape translates and checks; it does not compare the twin's
   Cabs with an oracle fixture.
+- **Pre-increment and pre-decrement are refused in update positions.**
+  `CabsEpreincr` is parser-admitted but occurs in the shipped fixtures only
+  as a nested value expression (22 per btree fixture, 66 total), which the
+  adapter refuses in value position; it has no statement or `for`-clause
+  occurrence, so the adapter refuses it there too. `CabsEpredecr` is absent
+  from every fixture and is refused in every adapter position. The parser's
+  focused rows and the position-refusal rows are their evidence.
+  **Post-decrement is admitted only in statement position.** The shipped
+  fixtures contain three post-decrement statements and no post-decrement in
+  a `for` update; the adapter refuses `i--` in a `for` clause by the `for`
+  statement's constructor name.
+- **A `for` initializer admits only a plain assignment and an update only a
+  post-increment.** A compound assignment, a plain assignment in the update
+  and a declaration initializer are refused by the `for` statement's
+  constructor name. Every unit `for` clause uses a plain-assignment
+  initializer and a post-increment update: the eight decoded-fixture clauses
+  and the tracked Pillow projections' clauses agree.
 - **The census is a change detector.** The node histogram is pinned to the
   first passing run and detects drift; it is not an independent semantic
   guarantee. The guarantee is the equality with the compiled copy.

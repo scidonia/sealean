@@ -230,7 +230,7 @@ prints the rows. The rows are never phrased as a call to `translateUnit`,
 
 | path | role |
 | --- | --- |
-| `tests/frontend/refusal/manifest.tsv` | the row table: a header line plus one tab-separated data row per refusal, columns `row kind construct file line col twin twin_tag`; 56 data rows |
+| `tests/frontend/refusal/manifest.tsv` | the row table: a header line plus one tab-separated data row per refusal, columns `row kind construct file line col twin twin_tag`; 66 data rows |
 | `tests/frontend/refusal/*.c.i` | one preprocessed snippet per row; the driver reads `tests/frontend/<file>.i` and parses it with `<file>` as the parser's file name, so each snippet's first line is `# 1 "<file>"` and the row's `file` is written without `.i` |
 | `tests/frontend/refusal/twin/*.c.i` | six twin fixtures (`arith`, `assign`, `call`, `decl`, `index`, `loop`); each parses, translates, passes `checkProgram` and defines the function named by `twin_tag` |
 | `tests/frontend/TranslateRun.lean` | `runRefusals`, `checkRefusal`, `checkTwin`, the manifest parser and the row formats |
@@ -249,16 +249,20 @@ row; a malformed line prints `FAIL refuse manifest: <detail>` and fails the
 run.
 
 **Observable outcome.** The command exits 0, every manifest data row prints
-`PASS refuse <row>` on stdout, and the total line is `56 passed, 0 failed`.
-The manifest is the table: the total counts its data rows, 56. The row set keeps
-that size across this revision: `nested-decl` and `sizeof-expr` were removed (a
-block declaration and `sizeof` of an expression are admitted), and
-`static-assert-nonconst` and `shadow-block` were added. `static-assert`,
-`array-decl`, the four inc/dec rows, `sizeof-type`, `alignof` and `char-const`
-take the value-position or refused-operand shape the page's §5.1 records, and
-`init-list` is a two-element scalar list. With no mode argument the harness
-runs every group the driver knows; the refusal rows contribute the 56 rows
-above. The driver's assertions for each row, in order:
+`PASS refuse <row>` on stdout, and the total line is `66 passed, 0 failed`.
+The manifest is the table: the total counts its data rows, 66. The row set grew
+by the ten further rows in this revision: `nested-decl` and
+`sizeof-expr` were removed (a block declaration and `sizeof` of an expression
+are admitted), `static-assert-nonconst` and `shadow-block` were added,
+`preincr-stmt`, `preincr-for`, `postdecr-for`, `predecr-stmt` and
+`predecr-for` pin the refused statement and `for`-clause update positions, and
+`for-update-assign`, `for-update-add`, `for-update-sub`, `for-init-compound`
+and `for-decl` pin the refused `for`-clause forms.
+`static-assert`, `array-decl`, the four inc/dec rows, `sizeof-type`, `alignof`
+and `char-const` take the value-position or refused-operand shape the page's
+§5.1 records, and `init-list` is a two-element scalar list. With no mode
+argument the harness runs every group the driver knows; the refusal rows
+contribute the 66 rows above. The driver's assertions for each row, in order:
 
 1. the snippet is readable and `parseUnit <file>` returns `ok`;
 2. `translateUnit` returns an error — a returned program fails the row;
@@ -281,7 +285,7 @@ only when every selected row passed.
 **The eleven parser-reachable construct rows.** An earlier 45-row table did not
 cover every construct the parser can produce: five whole construct families,
 three further constructs and three block-scope storage classes had no row. The
-rows below were added for them, and they remain in the 56-row set; their
+rows below were added for them, and they remain in the 66-row set; their
 positions are the ones the parser records and the run pins.
 
 | row | kind | construct | snippet | twin |
@@ -515,8 +519,8 @@ internal function.
 
 | path | role |
 | --- | --- |
-| `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 56 data rows, carrying 49 distinct `construct` values in row order |
-| `docs/planning/c-frontend.md` | the normative page under test: 1,064 lines, 58,502 bytes, sha256 `6b6bde2bb960c1fef34fd1a9a3cb6df619f1e8669d14fadc1352535daf3a58d2` |
+| `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 66 data rows, carrying 49 distinct `construct` values in row order |
+| `docs/planning/c-frontend.md` | the normative page under test: 1,101 lines, 60,975 bytes, sha256 `86d64a6e35312676cbe76d584ac8bc19e5cc211e748382391845ab718f120a1a` |
 | `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `5941983e64e09e67594f141e62b5ddb318896ca13b033308465f8917a60fcc29`) |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `da4d9cba65ac013acb6bb59f57a84aa5b02f62dd295c26ff8b89f731ede6b1df`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |
@@ -525,9 +529,11 @@ internal function.
 **The token model.** The row derives 85 required tokens, in this order:
 
 1. the manifest's distinct `construct` values in row order — 49 values from the
-   56 rows, because `Declaration_base`, `Params`, `CabsEconst`, `TSpec_name`
-   and `Declaration_static_assert` each occur twice and `inferProgram` three
-   times. The first token is `CabsSfor`, the manifest's first data row;
+   66 rows, because `Declaration_base`, `Params`, `CabsEconst`, `TSpec_name`,
+   `Declaration_static_assert`, `CabsEpredecr` and `CabsEpreincr` each occur
+   twice, `inferProgram` three times, and `CabsSfor` nine times — 7 + 2 + 8 =
+   17 duplicate rows, and 66 − 17 = 49. The first
+   token is `CabsSfor`, the manifest's first data row;
 2. the 27 C spellings the page's reference lists carry: the 19 accepted
    specifier spellings — `void`,
    `unsigned char`, `int`, `signed`, `signed int`, `unsigned`,

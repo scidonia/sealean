@@ -124,11 +124,19 @@ satisfied by the right number of the wrong nodes:
   eight `Init_expr` entries, none of them designated: the `u8 group[8] = {0,
   …}` initializer.
 
-`FC_decl` has no fixture occurrence, so its evidence is the parser's focused
-`for (int i = …)` row and the adapter's `admit-for-decl` row, not a decoded
-count. `CabsEpredecr` likewise has no fixture occurrence; it is admitted for
-symmetry with `CabsEpreincr` and evidenced by the parser's focused row. The
-layout probes carry the static-assert and layout evidence but are not
+`FC_decl` has no fixture occurrence and no unit occurrence; the adapter
+refuses a declaration initializer by the `for` statement's constructor name.
+Its only evidence is the parser's focused `for (int i = …)` row. The adapter
+row is `refuse-for-decl`. `CabsEpreincr` occurs only as a nested value expression —
+22 per btree fixture, 66 total — so it has no occurrence in the statement
+or `for`-clause position the adapter admits, and it is refused in both
+update positions as well as in value position. `CabsEpredecr` has no
+fixture occurrence and is refused in every adapter position.
+`CabsEpostdecr` occurs three times, all as direct statements (one per
+btree fixture) and never as a `for` update; the adapter admits it in
+statement position and refuses a `for` clause. The pre forms' only
+evidence is the parser's focused rows.
+The layout probes carry the static-assert and layout evidence but are not
 translated as units: their fields are outside the accessed-field registry and
 they use member access and file-scope objects, so the evidence is
 construct-level and is stated as such.
@@ -169,6 +177,30 @@ loudly, with the construct name and a position. The boundary is exact:
   adapter's own field mapping, not from a general member-access expression.
 - Pointer depth is one. A declarator or type name with two or more pointer
   levels is a `PDecl` refusal (`pointer depth two or more`).
+- The four inc/dec tags are admitted by position: an update position is
+  admitted only when a shipped unit uses that tag in that
+  position. Post-increment is admitted in statement and `for`-clause
+  position (27 statement and 8 `for`-clause occurrences); post-decrement is
+  admitted only in statement position (3 occurrences, no `for`-clause
+  occurrence); pre-increment is refused in both positions (its 66
+  occurrences are nested value expressions the adapter refuses in value
+  position); pre-decrement is refused in both positions (no occurrence).
+  `++i` is a `CabsEpreincr` refusal in statement position and the `for`
+  statement-constructor refusal in a `for` clause; `--i` is a `CabsEpredecr`
+  refusal in statement position and the same `for` refusal in a clause;
+  `i--` is the `for` refusal in a clause. All four are refused in value
+  position by their own constructors. The statement-position post-increment,
+  post-decrement and `-=` arms are pinned by `admit-update-arms`; the
+  `for`-clause post-increment arm is pinned by `admit-for-expr` and its
+  siblings. `source-for-decr-run` exercises the source layer's `.assignOp
+  .sub` typing and execution; it is not adapter evidence for a `for`-clause
+  C spelling.
+- A `for` initializer admits a plain assignment only and an update a
+  post-increment only; compound assignments, a plain assignment in the update
+  and declaration initializers are refused by the `for` statement's
+  constructor name. Statement `-=` is admitted:
+  `c/pillow/jpegdecode_12.c:59` and `jpegdecode_13.c:59` are the unit
+  evidence, and `admit-update-arms` pins the lowering.
 - The preprocessor boundary is the parser's: the lexer and parser consume
   preprocessed `.i` text, expand no macro and model no `#include`. The adapter
   and the coverage harness inherit that boundary and change none of it.
@@ -218,8 +250,8 @@ ends with `N passed, M failed`, and exits 0/1/2.
 
 | group | rows | what it pins |
 | --- | ---: | --- |
-| `--source` | 17 | typing and executable semantics through `sRunFun`: the layout forms and their rejections, constant evaluation, static assertions, character values, `for`, block scope, local arrays and decay |
-| `--admit` | 25 | twelve focused units translated and compared as whole `Program` literals, and thirteen adapter refusals with their pinned kind and construct |
+| `--source` | 18 | typing and executable semantics through `sRunFun`: the layout forms and their rejections, constant evaluation, static assertions, character values, `for` (including the decrement update), block scope, local arrays and decay |
+| `--admit` | 26 | twelve focused units translated and compared as whole `Program` literals, and fourteen adapter refusals with their pinned kind and construct |
 | `--cabs` | 9 | six decoded fixture histograms and three structural shapes |
 | `--controls` | 11 | mutations that must fail the row: the layout typing and execution cuts, `offsetof` annotation, static-assert inversion, constant-evaluation agreement, array element conversion, the `for` execution mutant, zero-fill, block scope and the decoded-count perturbation |
 | `--docs` | 1 | this page's rule tokens, boundary words and deletion control |
@@ -228,20 +260,21 @@ The source row names are `source-sizeof-values`, `source-sizeof-void-reject`,
 `source-sizeof-accept-control`, `source-offsetof-wrong-reject`,
 `source-constEval-agreement`, `source-static-accept`,
 `source-static-false-reject`, `source-static-nonconst-reject`,
-`source-char-value`, `source-for-expr-run`, `source-for-decl-run`,
-`source-block-scope`, `source-array-full-run`, `source-array-partial-run`,
-`source-array-uninit-fault`, `source-array-decay` and
-`source-array-element-reject`.
+`source-char-value`, `source-for-expr-run`, `source-for-decr-run`,
+`source-for-decl-run`, `source-block-scope`, `source-array-full-run`,
+`source-array-partial-run`, `source-array-uninit-fault`, `source-array-decay`
+and `source-array-element-reject`.
 
-The admit rows are `admit-for-expr`, `admit-for-decl`, `admit-block-decl`,
+The admit rows are `admit-for-expr`, `admit-block-decl`,
 `admit-array-full`, `admit-array-partial`, `admit-array-uninit`,
 `admit-sizeof`, `admit-alignof`, `admit-offsetof`, `admit-char`,
-`admit-static-accept` and `admit-combined`, plus the refusal rows
+`admit-static-accept` and `admit-combined`, plus `admit-update-arms` and the
+refusal rows
 `refuse-sizeof-void`, `refuse-alignof-void`, `refuse-offsetof-nonstruct`,
 `refuse-offsetof-field`, `refuse-char-multichar`, `refuse-char-prefix`,
 `refuse-static-false`, `refuse-static-nonconst`, `refuse-for-nocond`,
-`refuse-array-param`, `refuse-init-list`, `refuse-struct-object` and
-`refuse-struct-unknown`.
+`refuse-for-decl`, `refuse-array-param`, `refuse-init-list`,
+`refuse-struct-object` and `refuse-struct-unknown`.
 
 The Cabs rows are `cabs-btree-layout-probe`, `cabs-btree-native-probe`,
 `cabs-btree-pin`, `cabs-wal-layout-probe`, `cabs-wal-native-reference`,
@@ -260,9 +293,18 @@ The docs row is `docs-coverage`.
 - The layout-probe coverage is construct-level. The probes are not translated
   as units because their fields are outside the accessed-field registry and
   they use member access and file-scope objects.
-- `FC_decl` and `CabsEpredecr` have no fixture occurrence; their evidence is
-  the parser's focused rows and the adapter's `for` row, stated here rather
-  than absorbed into a count.
+- `FC_decl` has no fixture or unit occurrence; the adapter refuses a
+  declaration initializer by the `for` statement's constructor name, and its
+  only evidence is the parser's focused `for (int i = …)` row, stated here
+  rather than absorbed into a count.
+- `CabsEpreincr` and `CabsEpredecr` have no fixture occurrence in an
+  adapter-admitted update position: pre-increment's 66 occurrences are
+  nested value expressions the adapter refuses in value position, and
+  pre-decrement has none. Both are refused in every adapter position; their
+  evidence is the parser's focused rows and the frontend position-refusal
+  rows. Post-decrement has three fixture occurrences, all statements and
+  none in a `for` update; the adapter admits the statement position and
+  refuses a `for` clause.
 - The rows do not prove C-source fidelity: the adapter is tested, and no
   compiler or ABI claim follows from any row.
 - A count row pins the decoded node count for sixteen tags; it does not pin

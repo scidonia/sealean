@@ -40,6 +40,7 @@ Boundary: `bash tests/coverage-c/check.sh --source`.
 | `source-static-nonconst-reject` | a variable condition has no constant value and is refused | `constEval (.var _ _)` returns `some 0` |
 | `source-char-value` | the translated forms of `'A'` and `'\n'` are `int` values 65 and 10 | `evalExpr (.num n _)` returns `n + 1` |
 | `source-for-expr-run` | a `for (i = 0; i < 3; i++)` with an expression initializer is accepted and returns 3 | `SStmt.forLoop` drops the update, or the update runs before the body |
+| `source-for-decr-run` | a `for (i = 3; 0 < i; i--)` whose body accumulates `i` is accepted and returns 6; the untyped update is lowered by `inferStmt`'s `.assignOp .sub` arm | the `.sub` arm of `inferStmt.assignOp` drops the update or subtracts two |
 | `source-for-decl-run` | a `for (uint64_t i = 0; ...)` declaration initializer runs to 3, and the return of `i` after the loop is refused | the declaration initializer is not wrapped in a block, so the name stays visible |
 | `source-block-scope` | a block-local declaration is usable inside (the program returns 5), refused after the block, and a shadowing block declaration is refused | the two-site block cut: `StmtTyping.block` (`Typing.lean:547-549`) yields the conclusion `Γ'` and `checkStmt.block` (`Typing.lean:877-882`) returns `some Γ₁`; cutting a single site also fails `source-for-decl-run`, and `freshDecls` accepting a visible name is the isolating fallback |
 | `source-array-full-run` | `uint8_t a[4]={1,2,3,4}` is accepted and `a[2]` is 3 | `declArrayExec` stores every element at offset 0 (the index-scale cut is inert at `u8`, where the stride is 1, so it is not a mutation) |
@@ -61,7 +62,6 @@ fails the whole-literal comparison rather than passing on shape.
 | row | unit | observable |
 | --- | --- | --- |
 | `admit-for-expr` | `admit-for-expr.c.i` | `for (i = 0; i < 3; i++)` with an expression initializer becomes `seq init (loop c (seq body update))` |
-| `admit-for-decl` | `admit-for-decl.c.i` | a `for (int i = 0; ...)` declaration initializer becomes `.block (seq (decl …) (loop …))` |
 | `admit-block-decl` | `admit-block-decl.c.i` | a compound statement with a direct declaration becomes `.block`, not a flattened `seq` |
 | `admit-array-full` | `admit-array-full.c.i` | `unsigned char a[4] = {1,2,3,4}` becomes `.declArray "a" .u8 4 (some [1,2,3,4])` |
 | `admit-array-partial` | `admit-array-partial.c.i` | `{1}` becomes `.declArray` with one element, not zero-filled at translation |
@@ -72,6 +72,7 @@ fails the whole-literal comparison rather than passing on shape.
 | `admit-char` | `admit-char.c.i` | `'A'` and `'\n'` become `.num 65 .int` and `.num 10 .int` |
 | `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement: the body is `.skip` |
 | `admit-combined` | `admit-combined.c.i` | one unit exercises a partial array, a character initializer, a `for` with an inc update, a `sizeof` declaration and a true static assertion, and the whole literal names every step |
+| `admit-update-arms` | `admit-update-arms.c.i` | statement-position `x++`, `x--` and `x -= 2;` become the `.add`, `.sub` and two-subtracted `.sub` steps of the lowering, compared as a whole `Program` literal |
 
 Each row's expected failure is its own `FAIL <row>` line: a mapped-form mutation
 fails at `translated program differs from the expected literal`, while the
@@ -93,9 +94,10 @@ The same group also runs adapter refusal rows: each parses a unit and requires
 `refuse-offsetof-field` (`CabsEoffsetof`), `refuse-char-multichar` and
 `refuse-char-prefix` (`CabsCharacter_const`), `refuse-static-false` and
 `refuse-static-nonconst` (`typeError` `Declaration_static_assert`),
-`refuse-for-nocond` (`CabsSfor`), `refuse-array-param` (`DDecl_array`),
-`refuse-init-list` (`Init_list`), `refuse-struct-object` (`Declaration_base`)
-and `refuse-struct-unknown` (`TSpec_struct`). Each row's expected failure is its
+`refuse-for-nocond` (`CabsSfor`), `refuse-for-decl` (`CabsSfor`),
+`refuse-array-param` (`DDecl_array`), `refuse-init-list` (`Init_list`),
+`refuse-struct-object` (`Declaration_base`) and `refuse-struct-unknown`
+(`TSpec_struct`). Each row's expected failure is its
 own `FAIL` line when the corresponding refusal is dropped or renamed.
 
 ## COV3 — Cabs differential rows
@@ -121,7 +123,7 @@ be satisfied by the right number of the wrong nodes.
 
 The page carries the measured table and the fact that the counts are decoded
 nodes (`docs/planning/c-coverage.md` §3). `FC_decl` and `CabsEpredecr` are
-pinned at zero and their evidence is stated as a limit, not hidden. Each
+pinned at zero; the page states each as a limit, not hidden. Each
 **count** row's expected failure is its own `FAIL` line naming the tag, the
 decoded count and the pinned count; the three shape rows fail with their own
 shape assertion — `no CabsSfor with an FC_expr initializer and a CabsEpostincr
@@ -169,9 +171,9 @@ that cannot be read, including an absent one, is the separate failure `FAIL
 docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
 
 The page's own measurement is pinned beside the row:
-`wc -l -c docs/planning/c-coverage.md` gives **271 lines, 16012 bytes** and
+`wc -l -c docs/planning/c-coverage.md` gives **313 lines, 18853 bytes** and
 `sha256sum` gives
-**`79a67be00df59dbebb3f15e78343b5d272c294ace3e6fc2ffe401bd613ff5268`**; the
+**`bf93b1d722be05ce83f96f38e335e637cfb5bd3abbd63d5a9205e5c51c2cbc8e`**; the
 token list has **22** entries (11 rule names and 11 boundary words). A page
 edit that changes any of these is a pin update in this section and in the
 evidence recorded here.

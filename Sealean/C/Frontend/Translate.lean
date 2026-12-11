@@ -836,10 +836,10 @@ private def translateExprStatement (env : List TypedefEntry) (e : cabs_expressio
       let lv ← translateLValue env lhs
       let r ← translateExpr env rhs
       pure (.assignOp .sub lv r)
-    | .CabsEpostincr lv | .CabsEpreincr lv => do
+    | .CabsEpostincr lv => do
       let lv' ← translateLValue env lv
       pure (.assignOp .add lv' (.num 1))
-    | .CabsEpostdecr lv | .CabsEpredecr lv => do
+    | .CabsEpostdecr lv => do
       let lv' ← translateLValue env lv
       pure (.assignOp .sub lv' (.num 1))
     | .CabsEassign _ _ _ => unsupportedAt "CabsEassign" eloc "assignment operator"
@@ -999,64 +999,45 @@ private def translateDecl (env : List TypedefEntry) (loc : CerbLocation.Loc)
   | .Declaration_attribute _ =>
     unsupportedAt "Declaration_attribute" loc "attribute declaration"
 
-/-- The expression forms a `for` initializer or update admits: a plain
-assignment, `+=`, `-=`, and post/pre increment or decrement of an lvalue. The
-update's result is discarded, so post and pre lower the same way. -/
-private def translateForClauseExpr (env : List TypedefEntry)
+/-- A `for` initializer expression: a plain assignment of an lvalue. -/
+private def translateForInitExpr (env : List TypedefEntry)
     (e : cabs_expression) : Except TranslateError UStmt :=
   match e with
-  | .CabsExpression eloc node =>
-    match node with
-    | .CabsEassign .Assign lhs rhs => do
-      let lv ← translateLValue env lhs
-      let r ← translateExpr env rhs
-      pure (.assign lv r)
-    | .CabsEassign .Assign_Add lhs rhs => do
-      let lv ← translateLValue env lhs
-      let r ← translateExpr env rhs
-      pure (.assignOp .add lv r)
-    | .CabsEassign .Assign_Sub lhs rhs => do
-      let lv ← translateLValue env lhs
-      let r ← translateExpr env rhs
-      pure (.assignOp .sub lv r)
-    | .CabsEpostincr lv | .CabsEpreincr lv => do
-      let lv' ← translateLValue env lv
-      pure (.assignOp .add lv' (.num 1))
-    | .CabsEpostdecr lv | .CabsEpredecr lv => do
-      let lv' ← translateLValue env lv
-      pure (.assignOp .sub lv' (.num 1))
-    | _ => unsupportedAt "CabsSfor" eloc "for-clause expression"
+  | .CabsExpression _ (.CabsEassign .Assign lhs rhs) => do
+    let lv ← translateLValue env lhs
+    let r ← translateExpr env rhs
+    pure (.assign lv r)
+  | .CabsExpression eloc _ =>
+    unsupportedAt "CabsSfor" eloc "for-clause initializer"
 
-private def isObjectDeclStmt : UStmt → Bool
-  | .decl _ _ _ => true
-  | .declUninit _ _ => true
-  | _ => false
+/-- A `for` update expression: a post-increment of an lvalue. -/
+private def translateForUpdateExpr (env : List TypedefEntry)
+    (e : cabs_expression) : Except TranslateError UStmt :=
+  match e with
+  | .CabsExpression _ (.CabsEpostincr lv) => do
+    let lv' ← translateLValue env lv
+    pure (.assignOp .add lv' (.num 1))
+  | .CabsExpression eloc _ =>
+    unsupportedAt "CabsSfor" eloc "for-clause update"
 
-/-- Translate a `for` initializer, which must be an assignment, a compound
-assignment, an increment or decrement, or a single object declaration. -/
+/-- Translate a `for` initializer: a plain assignment of an lvalue. -/
 private def translateForInit (env : List TypedefEntry)
     (init : Option for_clause) : Except TranslateError (Option UStmt) :=
   match init with
   | none => pure none
   | some (.FC_expr e) => do
-    let s ← translateForClauseExpr env e
+    let s ← translateForInitExpr env e
     pure (some s)
-  | some (.FC_decl dloc d) => do
-    let s ← translateDecl env dloc d
-    match isObjectDeclStmt s with
-    | true => pure (some s)
-    | false =>
-      unsupportedAt "CabsSfor" dloc
-        "a for initializer declaration is not a single object declaration"
+  | some (.FC_decl dloc _) =>
+    unsupportedAt "CabsSfor" dloc "for initializer declaration"
 
-/-- Translate a `for` update, which must be an assignment, a compound
-assignment, an increment or decrement. -/
+/-- Translate a `for` update: a post-increment of an lvalue. -/
 private def translateForPost (env : List TypedefEntry)
     (post : Option cabs_expression) : Except TranslateError (Option UStmt) :=
   match post with
   | none => pure none
   | some e => do
-    let s ← translateForClauseExpr env e
+    let s ← translateForUpdateExpr env e
     pure (some s)
 
 /-- Whether a statement list is a block whose direct children include an object

@@ -21,7 +21,7 @@ row failure and 2 on a usage or setup error.
 
 | group | input | what a row asserts |
 | --- | --- | --- |
-| `--source` | constructed `SExpr`/`SStmt` terms | typing through `checkExpr`/`checkProgram`, execution through `evalExpr`/`sRunFun`, and the named fault |
+| `--source` | constructed `SExpr`/`SStmt` terms, plus one untyped `UFunc` for the `.assignOp` typing row | typing through `checkExpr`/`checkProgram`/`inferProgram`, execution through `evalExpr`/`sRunFun`, and the named fault |
 | `--admit` | `units/*.c.i` | `parseUnit` then `translateUnit`; the admit rows compare the whole `Program` to a literal, the refusal rows pin the error kind and construct |
 | `--cabs` | `tests/oracle/cabs/*.cabs.json` | `CabsDiff.parseJson` then `CabsDiff.tagCounts`, compared with the pinned histogram; three rows inspect decoded structure |
 | `--controls` | constructed terms and the decoded fixture | the accepting and rejecting arms of a rule, plus one perturbed count |
