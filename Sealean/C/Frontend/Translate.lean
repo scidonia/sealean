@@ -14,9 +14,11 @@ fixed-width integer names the unit declares, `unsigned char`, `int`, `long`,
 one pointer level, decimal and hexadecimal integer literals, variables,
 blocks, the null statement, declarations at a body's top level, and `return`.
 This module maps every admitted declaration, signature, statement and
-expression form. A form outside the subset is refused with a single
-`unsupportedConstruct` error; the error names the construct only as
-`"unsupported"` and carries the node's position.
+expression form. A form outside the subset is refused with one structured
+error: `unsupportedConstruct` names the refused node's outermost Cabs
+constructor and carries that node's position. Type resolution failures are
+`typeError` (`TSpec_name` at the type node for an unknown or opaque typedef,
+`inferProgram` at the enclosing function definition for an inference failure).
 -/
 import Sealean.C.Frontend.Cabs
 import Sealean.C.Source.Typing
@@ -60,10 +62,12 @@ private def errorAt (kind : TranslateErrorKind) (construct : String)
   let (file, line, col) := posOf loc
   { kind, construct, file, line, col, detail }
 
-/-- A refusal of a form outside the admitted subset. -/
-private def unsupported {α : Type} (loc : CerbLocation.Loc)
-    (detail : String := "") : Except TranslateError α :=
-  .error (errorAt .unsupportedConstruct "unsupported" loc detail)
+/-- A refusal of a form outside the admitted subset, naming the outermost Cabs
+constructor of the refused node and its position. -/
+private def unsupportedAt {α : Type} (construct : String)
+    (loc : CerbLocation.Loc)
+    (detail : String := "outside the source subset") : Except TranslateError α :=
+  .error (errorAt .unsupportedConstruct construct loc detail)
 
 /-! ## Cabs helpers -/
 
@@ -75,10 +79,166 @@ private def attributeList : attributes → List attribute0
 
 private def hasAttrs (a : attributes) : Bool := !(attributeList a).isEmpty
 
-private def hasAtomicQual : List cabs_type_qualifier → Bool
-  | [] => false
-  | .Q_Atomic :: _ => true
-  | _ :: qs => hasAtomicQual qs
+private def hasAtomicQual (qs : List cabs_type_qualifier) : Bool :=
+  qs.any (fun q => q == .Q_Atomic)
+
+/-! ## Constructor names
+
+Every refusal names the outermost Cabs constructor of the refused node. -/
+
+private def exprConstruct : cabs_expression_ → String
+  | .CabsEident _ => "CabsEident"
+  | .CabsEconst _ => "CabsEconst"
+  | .CabsEstring _ => "CabsEstring"
+  | .CabsEgeneric _ _ => "CabsEgeneric"
+  | .CabsEsubscript _ _ => "CabsEsubscript"
+  | .CabsEcall _ _ _ => "CabsEcall"
+  | .CabsEmemberof _ _ => "CabsEmemberof"
+  | .CabsEmemberofptr _ _ => "CabsEmemberofptr"
+  | .CabsEpostincr _ => "CabsEpostincr"
+  | .CabsEpostdecr _ => "CabsEpostdecr"
+  | .CabsEcompound _ _ => "CabsEcompound"
+  | .CabsEpreincr _ => "CabsEpreincr"
+  | .CabsEpredecr _ => "CabsEpredecr"
+  | .CabsEunary _ _ => "CabsEunary"
+  | .CabsEsizeof_expr _ => "CabsEsizeof_expr"
+  | .CabsEsizeof_type _ => "CabsEsizeof_type"
+  | .CabsEalignof _ => "CabsEalignof"
+  | .CabsEcast _ _ => "CabsEcast"
+  | .CabsEbinary _ _ _ => "CabsEbinary"
+  | .CabsEcond _ _ _ => "CabsEcond"
+  | .CabsEassign _ _ _ => "CabsEassign"
+  | .CabsEcomma _ _ => "CabsEcomma"
+  | .CabsEassert _ => "CabsEassert"
+  | .CabsEoffsetof _ _ => "CabsEoffsetof"
+  | .CabsEva_start _ _ => "CabsEva_start"
+  | .CabsEva_copy _ _ => "CabsEva_copy"
+  | .CabsEva_arg _ _ => "CabsEva_arg"
+  | .CabsEva_end _ => "CabsEva_end"
+  | .CabsEprint_type _ => "CabsEprint_type"
+  | .CabsEbmc_assume _ => "CabsEbmc_assume"
+  | .CabsElabel_addressGNU _ => "CabsElabel_addressGNU"
+  | .CabsEgcc_statement _ => "CabsEgcc_statement"
+  | .CabsEcondGNU _ _ => "CabsEcondGNU"
+  | .CabsEbuiltinGNU _ => "CabsEbuiltinGNU"
+
+private def stmtConstruct : cabs_statement_ → String
+  | .CabsSlabel _ _ => "CabsSlabel"
+  | .CabsScase _ _ => "CabsScase"
+  | .CabsSdefault _ => "CabsSdefault"
+  | .CabsSblock _ => "CabsSblock"
+  | .CabsSdecl _ => "CabsSdecl"
+  | .CabsSnull => "CabsSnull"
+  | .CabsSexpr _ => "CabsSexpr"
+  | .CabsSif _ _ _ => "CabsSif"
+  | .CabsSswitch _ _ => "CabsSswitch"
+  | .CabsSwhile _ _ => "CabsSwhile"
+  | .CabsSdo _ _ => "CabsSdo"
+  | .CabsSfor _ _ _ _ => "CabsSfor"
+  | .CabsSgoto _ => "CabsSgoto"
+  | .CabsScontinue => "CabsScontinue"
+  | .CabsSbreak => "CabsSbreak"
+  | .CabsSreturn _ => "CabsSreturn"
+  | .CabsSpar _ => "CabsSpar"
+  | .CabsSasm _ _ _ => "CabsSasm"
+  | .CabsScaseGNU _ _ _ => "CabsScaseGNU"
+  | .CabsSmarker _ => "CabsSmarker"
+
+private def declConstruct : cabs_declaration → String
+  | .Declaration_base _ _ _ => "Declaration_base"
+  | .Declaration_static_assert _ => "Declaration_static_assert"
+  | .Declaration_attribute _ => "Declaration_attribute"
+
+private def typeSpecConstruct : cabs_type_specifier_ → String
+  | .TSpec_void => "TSpec_void"
+  | .TSpec_char => "TSpec_char"
+  | .TSpec_short => "TSpec_short"
+  | .TSpec_int => "TSpec_int"
+  | .TSpec_long => "TSpec_long"
+  | .TSpec_float => "TSpec_float"
+  | .TSpec_double => "TSpec_double"
+  | .TSpec_signed => "TSpec_signed"
+  | .TSpec_unsigned => "TSpec_unsigned"
+  | .TSpec_Bool => "TSpec_Bool"
+  | .TSpec_Complex => "TSpec_Complex"
+  | .TSpec_Atomic _ => "TSpec_Atomic"
+  | .TSpec_struct _ _ _ => "TSpec_struct"
+  | .TSpec_union _ _ _ => "TSpec_union"
+  | .TSpec_enum _ _ _ => "TSpec_enum"
+  | .TSpec_name _ => "TSpec_name"
+  | .TSpec_typeof_expr _ => "TSpec_typeof_expr"
+  | .TSpec_typeof_type _ => "TSpec_typeof_type"
+
+private def directDeclConstruct : direct_declarator → String
+  | .DDecl_identifier _ _ => "DDecl_identifier"
+  | .DDecl_declarator _ => "DDecl_declarator"
+  | .DDecl_array _ _ => "DDecl_array"
+  | .DDecl_function _ _ => "DDecl_function"
+
+private def storageConstruct : storage_class_specifier → String
+  | .SC_typedef => "SC_typedef"
+  | .SC_extern => "SC_extern"
+  | .SC_static => "SC_static"
+  | .SC_Thread_local => "SC_Thread_local"
+  | .SC_auto => "SC_auto"
+  | .SC_register => "SC_register"
+
+private def funcSpecConstruct : function_specifier → String
+  | .FS_inline => "FS_inline"
+  | .FS_Noreturn => "FS_Noreturn"
+
+private def alignConstruct : alignment_specifier → String
+  | .AS_type _ => "AS_type"
+  | .AS_expr _ => "AS_expr"
+
+private def qualConstruct : cabs_type_qualifier → String
+  | .Q_const => "Q_const"
+  | .Q_restrict => "Q_restrict"
+  | .Q_volatile => "Q_volatile"
+  | .Q_Atomic => "Q_Atomic"
+
+private def initConstruct : initializer_ → String
+  | .Init_expr _ => "Init_expr"
+  | .Init_list _ _ => "Init_list"
+
+private def unaryConstruct : cabs_unary_operator → String
+  | .CabsAddress => "CabsAddress"
+  | .CabsIndirection => "CabsIndirection"
+  | .CabsBnot => "CabsBnot"
+  | .CabsPlus => "CabsPlus"
+  | .CabsMinus => "CabsMinus"
+  | .CabsNot => "CabsNot"
+
+/-- A constant expression's reported constructor: an integer literal is the
+expression's own `CabsEconst`, while a floating or character constant names its
+payload constructor. -/
+private def constantConstruct : cabs_constant → String
+  | .CabsInteger_const _ => "CabsEconst"
+  | .CabsFloating_const _ => "CabsFloating_const"
+  | .CabsCharacter_const _ => "CabsCharacter_const"
+
+/-- The constructor a refused expression reports: a unary node names its
+operator and a constant names its payload, so the refusal distinguishes the
+forms the source subset excludes from the admitted operators and literals. -/
+private def refusedExprConstruct : cabs_expression_ → String
+  | .CabsEunary op _ => unaryConstruct op
+  | .CabsEconst c => constantConstruct c
+  | e => exprConstruct e
+
+private def designatorConstruct : designator → String
+  | .Desig_array _ => "Desig_array"
+  | .Desig_member _ => "Desig_member"
+
+private def externalConstruct : external_declaration → String
+  | .EDecl_func _ => "EDecl_func"
+  | .EDecl_decl _ => "EDecl_decl"
+  | .EDecl_magic _ => "EDecl_magic"
+  | .EDecl_funcCN _ => "EDecl_funcCN"
+  | .EDecl_lemmaCN _ => "EDecl_lemmaCN"
+  | .EDecl_predCN _ => "EDecl_predCN"
+  | .EDecl_datatypeCN _ => "EDecl_datatypeCN"
+  | .EDecl_type_synCN _ => "EDecl_type_synCN"
+  | .EDecl_fun_specCN _ => "EDecl_fun_specCN"
 
 private def hasStorage (scs : List storage_class_specifier)
     (c : storage_class_specifier) : Bool :=
@@ -120,7 +280,8 @@ private def reasonOf (e : TranslateError) : String :=
 
 /-! ## Type specifiers -/
 
-/-- The accumulated type specifiers of one declaration. -/
+/-- The accumulated type specifiers of one declaration, with the Cabs
+constructor and position of each type specifier in source order. -/
 private structure SpecAcc where
   signed : Nat := 0
   unsigned : Nat := 0
@@ -134,6 +295,7 @@ private structure SpecAcc where
   name : Option identifier := none
   nameLoc : Option CerbLocation.Loc := none
   bad : Option (String × CerbLocation.Loc) := none
+  entries : List (String × CerbLocation.Loc) := []
 deriving Inhabited
 
 private def emptySpec : SpecAcc where
@@ -149,13 +311,19 @@ private def emptySpec : SpecAcc where
   name := none
   nameLoc := none
   bad := none
+  entries := []
 
 private def SpecAcc.count (a : SpecAcc) : Nat :=
   a.signed + a.unsigned + a.long + a.short + a.int + a.char + a.void +
     a.float + a.double
 
+private def addEntry (a : SpecAcc) (name : String)
+    (loc : CerbLocation.Loc) : SpecAcc :=
+  { a with entries := a.entries ++ [(name, loc)] }
+
 private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
   | .TSpec loc s =>
+    let a := addEntry a (typeSpecConstruct s) loc
     match s with
     | .TSpec_signed => { a with signed := a.signed + 1 }
     | .TSpec_unsigned => { a with unsigned := a.unsigned + 1 }
@@ -169,7 +337,7 @@ private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
     | .TSpec_name id =>
       match a.name with
       | none => { a with name := some id, nameLoc := some loc }
-      | some _ => { a with bad := some ("a second typedef name", loc) }
+      | some _ => { a with bad := some ("TSpec_name", loc) }
     | .TSpec_Bool => { a with bad := some ("TSpec_Bool", loc) }
     | .TSpec_Complex => { a with bad := some ("TSpec_Complex", loc) }
     | .TSpec_Atomic _ => { a with bad := some ("TSpec_Atomic", loc) }
@@ -179,55 +347,87 @@ private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
     | .TSpec_typeof_expr _ => { a with bad := some ("TSpec_typeof_expr", loc) }
     | .TSpec_typeof_type _ => { a with bad := some ("TSpec_typeof_type", loc) }
 
+/-- The position of one named type specifier, or the enclosing declaration's
+position when the specifier list does not contain it. -/
+private def specLoc (a : SpecAcc) (name : String)
+    (fallback : CerbLocation.Loc) : CerbLocation.Loc :=
+  match a.entries.find? (fun e => e.1 = name) with
+  | some e => e.2
+  | none => fallback
+
+private def firstOf (a : SpecAcc) (names : List String) :
+    Option (String × CerbLocation.Loc) :=
+  a.entries.find? (fun e => names.any (fun n => n = e.1))
+
 /-- The `STy` a list of C type specifiers denotes, after dropping qualifiers. -/
 private def classifySpec (a : SpecAcc) (loc : CerbLocation.Loc) :
     Except TranslateError STy :=
   if a.void > 0 then
     if a.void = 1 && a.count = 1 then pure .void
-    else unsupported loc "void with another type specifier"
+    else
+      match firstOf a ["TSpec_char", "TSpec_short", "TSpec_int", "TSpec_long",
+          "TSpec_float", "TSpec_double", "TSpec_signed", "TSpec_unsigned",
+          "TSpec_name"] with
+      | some (n, l) => unsupportedAt n l "void with another type specifier"
+      | none => unsupportedAt "TSpec_void" (specLoc a "TSpec_void" loc)
+          "void with another type specifier"
   else if a.char > 0 then
     if a.unsigned = 1 && a.signed = 0 && a.long = 0 && a.short = 0 &&
         a.int = 0 && a.float = 0 && a.double = 0 then pure .u8
-    else unsupported loc "plain or signed char is outside the source subset"
+    else unsupportedAt "TSpec_char" (specLoc a "TSpec_char" loc)
+      "plain or signed char is outside the source subset"
   else if a.short > 0 then
-    unsupported loc "short is outside the source subset"
+    unsupportedAt "TSpec_short" (specLoc a "TSpec_short" loc)
+      "short is outside the source subset"
   else if a.float > 0 || a.double > 0 then
-    unsupported loc "a floating type is outside the source subset"
+    match firstOf a ["TSpec_float", "TSpec_double"] with
+    | some (n, l) => unsupportedAt n l "a floating type is outside the source subset"
+    | none => unsupportedAt "TSpec_double" loc "a floating type is outside the source subset"
   else if a.long > 0 then
     if a.unsigned > 0 then
       if a.unsigned = 1 && a.long ≤ 2 && a.int ≤ 1 && a.signed = 0 then pure .u64
-      else unsupported loc "unsupported unsigned long spelling"
+      else unsupportedAt "TSpec_long" (specLoc a "TSpec_long" loc)
+        "unsupported unsigned long spelling"
     else
       if a.signed ≤ 1 && a.long ≤ 2 && a.int ≤ 1 then pure .long
-      else unsupported loc "unsupported long spelling"
+      else unsupportedAt "TSpec_long" (specLoc a "TSpec_long" loc)
+        "unsupported long spelling"
   else if a.unsigned > 0 then
     if a.unsigned = 1 && a.int ≤ 1 && a.signed = 0 then pure .u32
-    else unsupported loc "unsupported unsigned spelling"
+    else unsupportedAt "TSpec_unsigned" (specLoc a "TSpec_unsigned" loc)
+      "unsupported unsigned spelling"
   else if a.signed > 0 then
     if a.signed = 1 && a.int ≤ 1 then pure .int
-    else unsupported loc "unsupported signed spelling"
+    else unsupportedAt "TSpec_signed" (specLoc a "TSpec_signed" loc)
+      "unsupported signed spelling"
   else if a.int > 0 then
     if a.int = 1 then pure .int
-    else unsupported loc "unsupported int spelling"
+    else unsupportedAt "TSpec_int" (specLoc a "TSpec_int" loc)
+      "unsupported int spelling"
   else
-    unsupported loc "no type specifier"
+    unsupportedAt "TSpec" loc "no type specifier"
 
 private def specType (env : List TypedefEntry) (ts : List cabs_type_specifier)
     (loc : CerbLocation.Loc) : Except TranslateError STy :=
   let acc := ts.foldl addSpec emptySpec
   match acc.bad with
-  | some (what, badLoc) => unsupported badLoc s!"type specifier {what}"
+  | some (what, badLoc) => unsupportedAt what badLoc s!"type specifier {what}"
   | none =>
     match acc.name with
     | some id =>
       if acc.count > 0 then
-        unsupported loc "a typedef name with another type specifier"
+        unsupportedAt "TSpec_name" (acc.nameLoc.getD loc)
+          "a typedef name with another type specifier"
       else
         let nameLoc := acc.nameLoc.getD loc
         match lookupTypedef env (idName id) with
         | some (some t, _) => pure t
-        | some (none, reason) => unsupported nameLoc s!"opaque typedef {idName id}: {reason}"
-        | none => unsupported nameLoc s!"unknown typedef {idName id}"
+        | some (none, reason) =>
+          .error (errorAt .typeError "TSpec_name" nameLoc
+            s!"opaque typedef {idName id}: {reason}")
+        | none =>
+          .error (errorAt .typeError "TSpec_name" nameLoc
+            s!"unknown typedef {idName id}")
     | none => classifySpec acc loc
 
 /-- The base type of a translated declaration: its specifiers are checked and
@@ -235,30 +435,34 @@ its qualifiers dropped. -/
 private def baseTypeOf (env : List TypedefEntry) (specs : specifiers)
     (loc : CerbLocation.Loc) : Except TranslateError STy :=
   if hasAttrs specs.specifier_attributes then
-    unsupported loc "specifier attributes"
-  else if !specs.function_specifiers.isEmpty then
-    unsupported loc "function specifier"
-  else if !specs.alignment_specifiers.isEmpty then
-    unsupported loc "alignment specifier"
-  else if hasAtomicQual specs.type_qualifiers then
-    unsupported loc "Q_Atomic"
+    unsupportedAt "Attrs" loc "specifier attributes"
   else
-    specType env specs.type_specifiers loc
+    match specs.function_specifiers with
+    | fs :: _ => unsupportedAt (funcSpecConstruct fs) loc "function specifier"
+    | [] =>
+      match specs.alignment_specifiers with
+      | a :: _ => unsupportedAt (alignConstruct a) loc "alignment specifier"
+      | [] =>
+        match specs.type_qualifiers.find? (fun q => q == .Q_Atomic) with
+        | some _ => unsupportedAt "Q_Atomic" loc "Q_Atomic"
+        | none => specType env specs.type_specifiers loc
 
 /-! ## Declarators -/
 
 /-- The type a pointer declarator chain applies to its base. One `PDecl` maps to
 one `STy.ptr`; two or more nested pointers are outside the source subset. -/
-private def pointerType (base : STy) : Option pointer_declarator → Except TranslateError STy
+private def pointerType (annLoc : CerbLocation.Loc) (base : STy) :
+    Option pointer_declarator → Except TranslateError STy
   | none => pure base
   | some (.PDecl loc attrs quals inner) =>
     if hasAttrs attrs then
-      unsupported loc "pointer attribute"
+      unsupportedAt "Attrs" annLoc "pointer attribute"
     else if hasAtomicQual quals then
-      unsupported loc "Q_Atomic"
+      unsupportedAt "Q_Atomic" loc "Q_Atomic"
     else
       match inner with
-      | some _ => unsupported loc "pointer depth two or more"
+      | some (.PDecl innerLoc _ _ _) =>
+        unsupportedAt "PDecl" innerLoc "pointer depth two or more"
       | none => pure (.ptr base)
 
 /-- The binding a declarator introduces: its name and its type. -/
@@ -267,56 +471,60 @@ private def declaratorBinding (_env : List TypedefEntry) (base : STy)
   | .Declarator p dd =>
     match dd with
     | .DDecl_identifier attrs id =>
-      if hasAttrs attrs then unsupported declLoc "declarator attribute"
+      if hasAttrs attrs then unsupportedAt "Attrs" declLoc "declarator attribute"
       else do
-        let t ← pointerType base p
+        let t ← pointerType declLoc base p
         pure (idName id, t)
     | .DDecl_declarator _ =>
-      unsupported declLoc "parenthesised declarator"
+      unsupportedAt "DDecl_declarator" declLoc "parenthesised declarator"
     | .DDecl_array _ _ =>
-      unsupported declLoc "array declarator"
+      unsupportedAt "DDecl_array" declLoc "array declarator"
     | .DDecl_function _ _ =>
-      unsupported declLoc "function declarator in object position"
+      unsupportedAt "DDecl_function" declLoc "function declarator in object position"
 
 /-- The name of a function definition's direct declarator. -/
 private def functionName (declLoc : CerbLocation.Loc) :
     direct_declarator → Except TranslateError String
   | .DDecl_identifier attrs id =>
-    if hasAttrs attrs then unsupported declLoc "declarator attribute"
+    if hasAttrs attrs then unsupportedAt "Attrs" declLoc "declarator attribute"
     else pure (idName id)
-  | .DDecl_declarator _ => unsupported declLoc "parenthesised declarator"
-  | .DDecl_array _ _ => unsupported declLoc "array declarator"
-  | .DDecl_function _ _ => unsupported declLoc "function returning a function"
+  | .DDecl_declarator _ =>
+    unsupportedAt "DDecl_declarator" declLoc "parenthesised declarator"
+  | .DDecl_array _ _ =>
+    unsupportedAt "DDecl_array" declLoc "array declarator"
+  | .DDecl_function _ _ =>
+    unsupportedAt "DDecl_function" declLoc "function returning a function"
 
 /-- The parameters of a function definition, in declaration order. -/
 private def paramsOf (env : List TypedefEntry) (declLoc : CerbLocation.Loc) :
     parameter_type_list → Except TranslateError (List (String × STy))
   | .Params decls variadic attrs =>
     if hasAttrs attrs then
-      unsupported declLoc "parameter-list attribute"
+      unsupportedAt "Attrs" declLoc "parameter-list attribute"
     else if variadic then
-      unsupported declLoc "variadic function"
+      unsupportedAt "Params" declLoc "variadic function"
     else
       match decls with
-      | [] => unsupported declLoc "unprototyped parameter list"
-      | [.PDeclaration_abs_decl attrs specs none] =>
-        if hasAttrs attrs then
-          unsupported declLoc "parameter attribute"
+      | [] => unsupportedAt "Params" declLoc "unprototyped parameter list"
+      | [.PDeclaration_abs_decl pattrs specs none] =>
+        if hasAttrs pattrs then
+          unsupportedAt "Attrs" declLoc "parameter attribute"
         else do
           let t ← baseTypeOf env specs declLoc
-          if t == .void then pure [] else unsupported declLoc "unnamed parameter"
+          if t == .void then pure []
+          else unsupportedAt "PDeclaration_abs_decl" declLoc "unnamed parameter"
       | _ => decls.mapM (paramOf env declLoc)
 where
   paramOf (env : List TypedefEntry) (declLoc : CerbLocation.Loc) :
       parameter_declaration → Except TranslateError (String × STy)
     | .PDeclaration_decl attrs specs dcl =>
       if hasAttrs attrs then
-        unsupported declLoc "parameter attribute"
+        unsupportedAt "Attrs" declLoc "parameter attribute"
       else do
         let base ← baseTypeOf env specs declLoc
         declaratorBinding env base declLoc dcl
     | .PDeclaration_abs_decl _ _ _ =>
-      unsupported declLoc "unnamed parameter"
+      unsupportedAt "PDeclaration_abs_decl" declLoc "unnamed parameter"
 
 /-- The name, return type and parameters of a function definition. -/
 private def functionShape (env : List TypedefEntry) (base : STy)
@@ -324,11 +532,11 @@ private def functionShape (env : List TypedefEntry) (base : STy)
     Except TranslateError (String × STy × List (String × STy)) :=
   match d with
   | .Declarator p (.DDecl_function dd params) => do
-    let ret ← pointerType base p
+    let ret ← pointerType declLoc base p
     let name ← functionName declLoc dd
     let ps ← paramsOf env declLoc params
     pure (name, ret, ps)
-  | _ => unsupported declLoc "not a function definition"
+  | _ => unsupportedAt "Declarator" declLoc "not a function definition"
 
 /-! ## Expressions -/
 
@@ -359,13 +567,13 @@ private def integerLiteral (loc : CerbLocation.Loc) (text : String) :
     if x = 'x' || x = 'X' then
       match parseHex rest with
       | some n => pure (.hexNum n)
-      | none => unsupported loc "malformed hexadecimal literal"
+      | none => unsupportedAt "CabsEconst" loc "malformed hexadecimal literal"
     else
-      unsupported loc "an octal literal is outside the source subset"
+      unsupportedAt "CabsEconst" loc "an octal literal is outside the source subset"
   | cs =>
     match parseDecimal cs with
     | some n => pure (.num n)
-    | none => unsupported loc "malformed decimal literal"
+    | none => unsupportedAt "CabsEconst" loc "malformed decimal literal"
 
 /-- The `STy` a cast's type name denotes: its specifiers after qualifiers are
 dropped, then at most one pointer level. The type name itself carries no
@@ -374,17 +582,20 @@ private def typeNameType (env : List TypedefEntry) (loc : CerbLocation.Loc) :
     type_name → Except TranslateError STy
   | .Type_name attrs specs quals aligns abs =>
     if hasAttrs attrs then
-      unsupported loc "type-name attribute"
-    else if !aligns.isEmpty then
-      unsupported loc "alignment specifier"
-    else if hasAtomicQual quals then
-      unsupported loc "Q_Atomic"
-    else do
-      let base ← specType env specs loc
-      match abs with
-      | none => pure base
-      | some (.AbsDecl_pointer p) => pointerType base (some p)
-      | some (.AbsDecl_direct _ _) => unsupported loc "abstract declarator"
+      unsupportedAt "Attrs" loc "type-name attribute"
+    else
+      match aligns with
+      | a :: _ => unsupportedAt (alignConstruct a) loc "alignment specifier"
+      | [] =>
+        match quals.find? (fun q => q == .Q_Atomic) with
+        | some _ => unsupportedAt "Q_Atomic" loc "Q_Atomic"
+        | none => do
+          let base ← specType env specs loc
+          match abs with
+          | none => pure base
+          | some (.AbsDecl_pointer p) => pointerType loc base (some p)
+          | some (.AbsDecl_direct _ _) =>
+            unsupportedAt "AbsDecl_direct" loc "abstract declarator"
 
 /-- Translate one expression of the admitted subset. -/
 private def translateExpr (env : List TypedefEntry) :
@@ -392,10 +603,15 @@ private def translateExpr (env : List TypedefEntry) :
   | .CabsExpression loc e =>
     match e with
     | .CabsEident id => pure (.var (idName id))
-    | .CabsEconst (.CabsInteger_const (text, suffix)) =>
-      match suffix with
-      | some _ => unsupported loc "suffixed integer literal"
-      | none => integerLiteral loc text
+    | .CabsEconst c =>
+      match c with
+      | .CabsInteger_const (text, suffix) =>
+        match suffix with
+        | some _ => unsupportedAt "CabsEconst" loc "suffixed integer literal"
+        | none => integerLiteral loc text
+      | other =>
+        unsupportedAt (constantConstruct other) loc
+          "a non-integer constant is outside the source subset"
     | .CabsEsubscript a i => do
       let a' ← translateExpr env a
       let i' ← translateExpr env i
@@ -415,8 +631,8 @@ private def translateExpr (env : List TypedefEntry) :
           let b' ← translateExpr env b
           let i' ← translateExpr env i
           pure (.addrOfIndex b' i')
-        | _ => unsupported loc "address-of operand"
-      | _ => unsupported loc "unary operator"
+        | _ => unsupportedAt (unaryConstruct op) loc "address-of operand"
+      | _ => unsupportedAt (unaryConstruct op) loc "unary operator"
     | .CabsEcast tn a => do
       let t ← typeNameType env loc tn
       let a' ← translateExpr env a
@@ -448,7 +664,7 @@ private def translateExpr (env : List TypedefEntry) :
       let a' ← translateExpr env a
       let b' ← translateExpr env b
       pure (.cond c' a' b')
-    | _ => unsupported loc "expression form"
+    | other => unsupportedAt (refusedExprConstruct other) loc "expression form"
 
 /-- An assignment target: a variable or an indexed element. -/
 private def translateLValue (env : List TypedefEntry) :
@@ -460,7 +676,7 @@ private def translateLValue (env : List TypedefEntry) :
       let a' ← translateExpr env a
       let i' ← translateExpr env i
       pure (.index a' i')
-    | _ => unsupported loc "assignment target"
+    | other => unsupportedAt (refusedExprConstruct other) loc "assignment target"
 
 /-- Whether a call's attribute list is empty. -/
 private def noAttrs : Option attributes → Bool
@@ -475,7 +691,7 @@ private def translateCall (env : List TypedefEntry) (loc : CerbLocation.Loc)
   | .CabsExpression _ (.CabsEident id) => do
     let args' ← args.mapM (translateExpr env)
     pure (.call (idName id) args' none)
-  | _ => unsupported loc "call callee"
+  | _ => unsupportedAt "CabsEcall" loc "call callee"
 
 /-- A call statement that stores its result in a local. -/
 private def translateCallDest (env : List TypedefEntry) (loc : CerbLocation.Loc)
@@ -485,7 +701,7 @@ private def translateCallDest (env : List TypedefEntry) (loc : CerbLocation.Loc)
   | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) => do
     let args' ← args.mapM (translateExpr env)
     pure (.call (idName fy) args' (some (idName x)))
-  | _, _ => unsupported loc "call destination"
+  | _, _ => unsupportedAt "CabsEassign" loc "call destination"
 
 /-- An expression statement: the call and assignment shapes the source admits. -/
 private def translateExprStatement (env : List TypedefEntry) (e : cabs_expression) :
@@ -495,12 +711,12 @@ private def translateExprStatement (env : List TypedefEntry) (e : cabs_expressio
     match e_ with
     | .CabsEcall f args attrs =>
       if noAttrs attrs then translateCall env eloc f args
-      else unsupported eloc "call attribute"
+      else unsupportedAt "Attrs" eloc "call attribute"
     | .CabsEassign .Assign lhs rhs =>
       match rhs with
       | .CabsExpression _ (.CabsEcall f args attrs) =>
         if noAttrs attrs then translateCallDest env eloc lhs f args
-        else unsupported eloc "call attribute"
+        else unsupportedAt "Attrs" eloc "call attribute"
       | _ => do
         let lv ← translateLValue env lhs
         let r ← translateExpr env rhs
@@ -509,8 +725,8 @@ private def translateExprStatement (env : List TypedefEntry) (e : cabs_expressio
       let lv ← translateLValue env lhs
       let r ← translateExpr env rhs
       pure (.assignOp .add lv r)
-    | .CabsEassign _ _ _ => unsupported eloc "assignment operator"
-    | _ => unsupported eloc "expression statement"
+    | .CabsEassign _ _ _ => unsupportedAt "CabsEassign" eloc "assignment operator"
+    | other => unsupportedAt (refusedExprConstruct other) eloc "expression statement"
 
 /-! ## Statements -/
 
@@ -531,7 +747,7 @@ private def translateInits (env : List TypedefEntry) (base : STy) :
       | some (.Init_expr e) => do
         let e' ← translateExpr env e
         pure (.decl name t e')
-      | some (.Init_list loc _) => unsupported loc "initializer list"
+      | some (.Init_list loc _) => unsupportedAt "Init_list" loc "initializer list"
     let tail ← translateInits env base rest
     pure (head :: tail)
 
@@ -540,25 +756,29 @@ private def translateDecl (env : List TypedefEntry) (loc : CerbLocation.Loc)
   match d with
   | .Declaration_base attrs specs ids =>
     if hasAttrs attrs then
-      unsupported loc "declaration attribute"
-    else if !specs.storage_classes.isEmpty then
-      unsupported loc "a storage class in a block declaration"
-    else if ids.isEmpty then
-      unsupported loc "empty declarator list"
-    else do
-      let base ← baseTypeOf env specs loc
-      let ss ← translateInits env base ids
-      pure (seqOf ss)
+      unsupportedAt "Attrs" loc "declaration attribute"
+    else
+      match specs.storage_classes with
+      | sc :: _ =>
+        unsupportedAt (storageConstruct sc) loc
+          "a storage class in a block declaration"
+      | [] =>
+        if ids.isEmpty then
+          unsupportedAt "Declaration_base" loc "empty declarator list"
+        else do
+          let base ← baseTypeOf env specs loc
+          let ss ← translateInits env base ids
+          pure (seqOf ss)
   | .Declaration_static_assert _ =>
-    unsupported loc "static assertion"
+    unsupportedAt "Declaration_static_assert" loc "static assertion"
   | .Declaration_attribute _ =>
-    unsupported loc "attribute declaration"
+    unsupportedAt "Declaration_attribute" loc "attribute declaration"
 
 private def translateStmt (env : List TypedefEntry) (top : Bool) :
     cabs_statement → Except TranslateError UStmt
   | .CabsStatement loc attrs body =>
     if hasAttrs attrs then
-      unsupported loc "statement attribute"
+      unsupportedAt "Attrs" loc "statement attribute"
     else
       match body with
       | .CabsSblock ss => do
@@ -589,21 +809,23 @@ private def translateStmt (env : List TypedefEntry) (top : Bool) :
         pure (.ret (some e'))
       | .CabsSdecl d =>
         if top then translateDecl env loc d
-        else unsupported loc "declaration inside a nested statement"
-      | _ => unsupported loc "statement form"
+        else unsupportedAt "CabsSdecl" loc "declaration inside a nested statement"
+      | other => unsupportedAt (stmtConstruct other) loc "statement form"
 
 /-- A function body, whose direct declarations are at the body's top level. -/
 private def translateBody (env : List TypedefEntry) :
     cabs_statement → Except TranslateError UStmt
   | .CabsStatement loc attrs body =>
     if hasAttrs attrs then
-      unsupported loc "function-body attribute"
+      unsupportedAt "Attrs" loc "function-body attribute"
     else
       match body with
       | .CabsSblock ss => do
         let ss' ← ss.mapM (translateStmt env true)
         pure (seqOf ss')
-      | _ => unsupported loc "a function body is not a compound statement"
+      | other =>
+        unsupportedAt (stmtConstruct other) loc
+          "a function body is not a compound statement"
 
 /-! ## External declarations -/
 
@@ -619,10 +841,13 @@ private def translateTypedefs (env : List TypedefEntry) (specs : specifiers) :
     let name ←
       match declaratorName dcl with
       | some n => pure n
-      | none => unsupported iloc "typedef without a declared name"
+      | none => unsupportedAt "Declarator" iloc "typedef without a declared name"
     let entry ←
       match init with
-      | some _ => unsupported iloc "typedef with an initializer"
+      | some (.Init_list _ _) =>
+        unsupportedAt "Init_list" iloc "typedef with an initializer"
+      | some _ =>
+        unsupportedAt "Init_expr" iloc "typedef with an initializer"
       | none =>
         match specType env specs.type_specifiers iloc with
         | .error e => pure (name, none, reasonOf e)
@@ -637,15 +862,19 @@ private def translateFunDef (env : List TypedefEntry) :
     function_definition → Except TranslateError FuncAt
   | .FunDef loc attrs specs dcl body =>
     if hasAttrs attrs then
-      unsupported loc "function attribute"
-    else if !specs.storage_classes.all
-        (fun s => s == .SC_static || s == .SC_extern) then
-      unsupported loc "storage class on a function definition"
-    else do
-      let base ← baseTypeOf env specs loc
-      let (name, ret, params) ← functionShape env base loc dcl
-      let body' ← translateBody env body
-      pure { loc := loc, fn := { name := name, ret := ret, params := params, body := body' } }
+      unsupportedAt "Attrs" loc "function attribute"
+    else
+      match specs.storage_classes.find?
+          (fun s => !(s == .SC_static || s == .SC_extern)) with
+      | some sc =>
+        unsupportedAt (storageConstruct sc) loc
+          "storage class on a function definition"
+      | none => do
+        let base ← baseTypeOf env specs loc
+        let (name, ret, params) ← functionShape env base loc dcl
+        let body' ← translateBody env body
+        pure { loc := loc,
+               fn := { name := name, ret := ret, params := params, body := body' } }
 
 /-- The first function whose inference fails, with its definition position. -/
 private def firstInferError (sigs : List FuncSig) :
@@ -669,37 +898,44 @@ private def translateExternal (env : List TypedefEntry) :
     | .EDecl_decl (.Declaration_base attrs specs ids) =>
       let loc := firstInitLoc ids
       if ids.isEmpty then
-        unsupported loc "empty declarator list"
+        unsupportedAt "Declaration_base" loc "empty declarator list"
       else if hasStorage specs.storage_classes .SC_typedef then
         if hasAttrs attrs then
-          unsupported loc "declaration attribute"
+          unsupportedAt "Attrs" loc "declaration attribute"
         else if hasAttrs specs.specifier_attributes then
-          unsupported loc "specifier attributes"
-        else if !specs.function_specifiers.isEmpty then
-          unsupported loc "function specifier"
-        else if !specs.alignment_specifiers.isEmpty then
-          unsupported loc "alignment specifier"
-        else if hasAtomicQual specs.type_qualifiers then
-          unsupported loc "Q_Atomic"
-        else if !specs.storage_classes.all (fun s => s == .SC_typedef) then
-          unsupported loc "storage class on a typedef"
-        else do
-          let entries ← translateTypedefs env specs ids
-          translateExternal (env ++ entries) rest
+          unsupportedAt "Attrs" loc "specifier attributes"
+        else
+          match specs.function_specifiers with
+          | fs :: _ => unsupportedAt (funcSpecConstruct fs) loc "function specifier"
+          | [] =>
+            match specs.alignment_specifiers with
+            | a :: _ => unsupportedAt (alignConstruct a) loc "alignment specifier"
+            | [] =>
+              match specs.type_qualifiers.find? (fun q => q == .Q_Atomic) with
+              | some _ => unsupportedAt "Q_Atomic" loc "Q_Atomic"
+              | none =>
+                match specs.storage_classes.find?
+                    (fun s => !(s == .SC_typedef)) with
+                | some sc =>
+                  unsupportedAt (storageConstruct sc) loc
+                    "storage class on a typedef"
+                | none => do
+                  let entries ← translateTypedefs env specs ids
+                  translateExternal (env ++ entries) rest
       else if ids.all isFunctionInit then
         translateExternal env rest
       else if hasStorage specs.storage_classes .SC_extern then
         translateExternal env rest
       else
-        unsupported loc "file-scope object definition"
+        unsupportedAt "Declaration_base" loc "file-scope object definition"
     | .EDecl_decl (.Declaration_static_assert _) =>
-      unsupported .unknown "static assertion"
+      unsupportedAt "Declaration_static_assert" .unknown "static assertion"
     | .EDecl_decl (.Declaration_attribute _) =>
-      unsupported .unknown "attribute declaration"
-    | .EDecl_magic _ =>
-      unsupported .unknown "magic comment"
-    | _ =>
-      unsupported .unknown "external declaration"
+      unsupportedAt "Declaration_attribute" .unknown "attribute declaration"
+    | .EDecl_magic (loc, _) =>
+      unsupportedAt "EDecl_magic" loc "magic comment"
+    | other =>
+      unsupportedAt (externalConstruct other) .unknown "external declaration"
 
 /-! ## Entry point -/
 

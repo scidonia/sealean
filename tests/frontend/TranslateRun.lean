@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -11,8 +11,11 @@
   same program, that program equals the kernel value of the shipped program,
   it passes the source checker, its signatures and node histogram match the
   pinned values, and the checked-in fixture bytes stay unchanged.
+  `--refusals` reads `refusal/manifest.tsv` and requires each snippet to be
+  refused with the manifest's kind, constructor and position, and each twin
+  to parse, translate, pass the source checker and define its named function.
 
-  With no argument both groups run. Rows are `PASS <row>` or
+  With no argument all three groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -58,18 +61,20 @@ addShippedProgramValue
 private inductive Mode where
   | admit
   | unit
+  | refusals
 
 private inductive Request where
   | help
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit])
+  | [] => .ok (.run [.admit, .unit, .refusals])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
+  | ["--refusals"] => .ok (.run [.refusals])
   | ["--help"] => .ok .help
   | _ => .error usage
 
@@ -245,6 +250,98 @@ private def runAdmit (t0 : Tally) : IO (Except UInt32 Tally) := do
     pure (.ok t)
   | .error e, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
   | _, .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+
+/-! ## refusal rows -/
+
+private structure RefusalRow where
+  row : String
+  kind : String
+  construct : String
+  file : String
+  line : Nat
+  col : Nat
+  twin : String
+  twinTag : String
+
+private def refusalManifestPath : String :=
+  "tests/frontend/refusal/manifest.tsv"
+
+private def parseRefusalRow (text : String) : Except String RefusalRow :=
+  match text.splitOn "\t" with
+  | [row, kind, construct, file, lineNo, colNo, twin, twinTag] =>
+    match lineNo.toNat?, colNo.toNat? with
+    | some line, some col =>
+      .ok { row, kind, construct, file, line, col, twin, twinTag }
+    | _, _ => .error s!"malformed position in row {row}"
+  | _ => .error s!"malformed manifest row: {text}"
+
+private def errorKindName : TranslateErrorKind → String
+  | .unsupportedConstruct => "unsupportedConstruct"
+  | .typeError => "typeError"
+  | .malformedUnit => "malformedUnit"
+
+private def checkTwin (row : RefusalRow) : IO (Except String Unit) := do
+  let path := "tests/frontend/refusal/twin/" ++ row.twin ++ ".c.i"
+  match (← readFileOr path) with
+  | .error e => pure (.error e)
+  | .ok src =>
+    match parseUnit path src with
+    | .error e =>
+      pure (.error s!"twin parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}")
+    | .ok tu =>
+      match translateUnit tu with
+      | .error e =>
+        pure (.error s!"twin translate {errorKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}")
+      | .ok p =>
+        if !checkProgram p then
+          pure (.error s!"twin {row.twin} does not pass checkProgram")
+        else if !p.funcs.any (fun f => f.name = row.twinTag) then
+          pure (.error s!"twin {row.twin} does not define {row.twinTag}")
+        else pure (.ok ())
+
+private def checkRefusal (row : RefusalRow) : IO (Except String Unit) := do
+  let snippet := "tests/frontend/" ++ row.file ++ ".i"
+  match (← readFileOr snippet) with
+  | .error e => pure (.error e)
+  | .ok src =>
+    match parseUnit row.file src with
+    | .error e =>
+      pure (.error s!"parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}")
+    | .ok tu =>
+      match translateUnit tu with
+      | .ok _ => pure (.error "snippet translated instead of refusing")
+      | .error e =>
+        let observed :=
+          s!"{errorKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+        let wanted :=
+          s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+        if errorKindName e.kind != row.kind then
+          pure (.error s!"kind: observed {observed}, wanted {wanted}")
+        else if e.construct != row.construct then
+          pure (.error s!"construct: observed {observed}, wanted {wanted}")
+        else if e.file != row.file || e.line != row.line || e.col != row.col then
+          pure (.error s!"position: observed {observed}, wanted {wanted}")
+        else if e.detail.isEmpty then
+          pure (.error "refusal detail is empty")
+        else checkTwin row
+
+private def runRefusals (t0 : Tally) : IO (Except UInt32 Tally) := do
+  match (← readFileOr refusalManifestPath) with
+  | .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | .ok text =>
+    let data := (text.splitOn "\n").drop 1 |>.filter (fun l => !l.isEmpty)
+    if data.isEmpty then
+      let t ← failRow t0 "refuse manifest"
+        "no rows in tests/frontend/refusal/manifest.tsv"
+      pure (.ok t)
+    else do
+      let mut t := t0
+      for line in data do
+        match parseRefusalRow line with
+        | .error e => t ← failRow t "refuse manifest" e
+        | .ok row =>
+          t ← pureRow t ("refuse " ++ row.row) (← checkRefusal row)
+      pure (.ok t)
 
 /-! ## unit rows -/
 
@@ -477,6 +574,10 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .unit =>
         match (← TranslateRun.runUnit t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .refusals =>
+        match (← TranslateRun.runRefusals t) with
         | .ok t' => t := t'
         | .error code => return code
     IO.println s!"{t.passed} passed, {t.failed} failed"
