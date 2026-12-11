@@ -195,6 +195,58 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 7,
+      "source": "#proposal",
+      "reason": "C6's typed constructors/indexElemTy change the source typing fragment and the Pillow guard proof's source terms, and its coverage rows extend the C4 frontend driver; the plan's Slice 2 names these, so align the owned paths (Fragment is the out-of-plan path the supervisor found)",
+      "changes": [
+        {
+          "item": "C6",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "tests/coverage-c",
+            "docs/planning/c-coverage.md",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/planning/c-frontend.md",
+            "tests/frontend/frontend.contract.md",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/Checks.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "Sealean/Sqlite/Wal/DecoderProof.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "tests/coverage-c",
+            "docs/planning/c-coverage.md",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/planning/c-frontend.md",
+            "tests/frontend/frontend.contract.md",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/Checks.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "Sealean/Sqlite/Wal/DecoderProof.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md",
+            "Sealean/C/Source/Fragment.lean",
+            "tests/frontend/TranslateRun.lean",
+            "Sealean/Pillow/Jpeg/GuardProof.lean"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/c-work",
@@ -342,7 +394,10 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "Sealean/Sqlite/Wal/Decoder.lean",
         "Sealean/Sqlite/Wal/DecoderProof.lean",
         "Sealean/Sqlite/Wal/Program.lean",
-        "docs/c-semantics.md"
+        "docs/c-semantics.md",
+        "Sealean/C/Source/Fragment.lean",
+        "tests/frontend/TranslateRun.lean",
+        "Sealean/Pillow/Jpeg/GuardProof.lean"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
