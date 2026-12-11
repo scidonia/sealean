@@ -30,14 +30,14 @@
   The closure is 48 modules and 18742 lines: `LemLib` and its 29 runtime
   modules from lem-lean's `lean-lib` (BSD-3-Clause, with the ocaml-lib Pset and
   Pmap notices retained inside the vendored `LemLib` text); the generated
-  `Loc`, `Debug`, `Utils`, `Enum`, `Symbol`, `Global`, `IntegerType`,
+  `Loc`, `Boot`, `Debug`, `Utils`, `Enum`, `Symbol`, `Global`, `IntegerType`,
   `Annot`, `Ctype`, `Cn`, `Cabs`; and the fork's hand-written `CerbStop`,
-  `CerbStopSites`, `CerbLocation`, `CerberusFresh` and `CerbDebug` support
-  modules the generated code imports. The runtime and support modules are
-  present because the generated Cabs declarations mention `CerbLocation.Loc`,
-  `Symbol.identifier`, `Annot.attributes` and the `Cn.*` CN declaration types;
-  the file is compiled by this repository's `lake build` with no Lake
-  dependency and no external toolchain.
+  `CerbStopSites`, `CerbLocation`, `CerberusFresh`, `CerbDebug` and
+  `CerbGlobal` support modules the generated code imports. The runtime and
+  support modules are present because the generated Cabs declarations mention
+  `CerbLocation.Loc`, `Symbol.identifier`, `Annot.attributes` and the `Cn.*` CN
+  declaration types; the file is compiled by this repository's `lake build`
+  with no Lake dependency and no external toolchain.
 
   Regenerating this file requires the pinned lem-lean revision and the fork
   sources above; `docs/planning/lean-c-parser.md` records the exact commands.

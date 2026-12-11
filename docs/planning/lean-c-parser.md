@@ -27,10 +27,11 @@ transitive import closure of the fork's generated `Cabs` module.
   `2220010bc25f0c5682d8200f016e786ee66d65c6`, the revision hard-pinned in the
   fork's `lean_frontend/lakefile.toml` as `LemLib`.
 - Tracked file sha256:
-  `c7950dfe2fea2e8e355314d094c6d38cdaec868098ca62b5f8b185650cae50ac`.
-- Closure: **48 modules, 18,742 declaration lines**; the tracked file is
-  18,906 lines including the provenance and licence headers and the hoisted
-  imports.
+  `f1ca49d4ecb88675b47520452c00a45d6f4cc44e6f910d2fd5be55a318e261cf`.
+- Closure: **48 modules; the module-body text is 18,742 lines**, including the
+  hoisted imports and the 48 `vendored module` marker lines. The tracked file
+  is 18,906 lines: the 18,742 body lines plus the 163-line provenance and
+  licence header and its separating blank line.
 - Module markers: exactly 48 lines matching
   `/- ===== vendored module <name> ===== -/`, in dependency order.
 
