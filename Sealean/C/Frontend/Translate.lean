@@ -13,9 +13,10 @@ The admitted subset is the one `Sealean.C.Source` states: `void`, the
 fixed-width integer names the unit declares, `unsigned char`, `int`, `long`,
 one pointer level, decimal and hexadecimal integer literals, variables,
 blocks, the null statement, declarations at a body's top level, and `return`.
-This module currently maps the declarations, signatures and the declaration
-and `return` forms; it refuses every other statement and expression form
-generically, to be narrowed as the translation is completed.
+This module maps every admitted declaration, signature, statement and
+expression form. A form outside the subset is refused with a single
+`unsupportedConstruct` error; the error names the construct only as
+`"unsupported"` and carries the node's position.
 -/
 import Sealean.C.Frontend.Cabs
 import Sealean.C.Source.Typing
@@ -329,7 +330,7 @@ private def functionShape (env : List TypedefEntry) (base : STy)
     pure (name, ret, ps)
   | _ => unsupported declLoc "not a function definition"
 
-/-! ## Minimal expressions -/
+/-! ## Expressions -/
 
 private def hexDigitValue (c : Char) : Option Nat :=
   if c.isDigit then some (c.toNat - '0'.toNat)
@@ -366,9 +367,28 @@ private def integerLiteral (loc : CerbLocation.Loc) (text : String) :
     | some n => pure (.num n)
     | none => unsupported loc "malformed decimal literal"
 
-/-- The expressions needed to close an admitted body: variables and unsuffixed
-decimal or hexadecimal integer literals. -/
-private def translateExpr : cabs_expression → Except TranslateError UExpr
+/-- The `STy` a cast's type name denotes: its specifiers after qualifiers are
+dropped, then at most one pointer level. The type name itself carries no
+location, so a refusal is reported at the enclosing cast. -/
+private def typeNameType (env : List TypedefEntry) (loc : CerbLocation.Loc) :
+    type_name → Except TranslateError STy
+  | .Type_name attrs specs quals aligns abs =>
+    if hasAttrs attrs then
+      unsupported loc "type-name attribute"
+    else if !aligns.isEmpty then
+      unsupported loc "alignment specifier"
+    else if hasAtomicQual quals then
+      unsupported loc "Q_Atomic"
+    else do
+      let base ← specType env specs loc
+      match abs with
+      | none => pure base
+      | some (.AbsDecl_pointer p) => pointerType base (some p)
+      | some (.AbsDecl_direct _ _) => unsupported loc "abstract declarator"
+
+/-- Translate one expression of the admitted subset. -/
+private def translateExpr (env : List TypedefEntry) :
+    cabs_expression → Except TranslateError UExpr
   | .CabsExpression loc e =>
     match e with
     | .CabsEident id => pure (.var (idName id))
@@ -376,7 +396,121 @@ private def translateExpr : cabs_expression → Except TranslateError UExpr
       match suffix with
       | some _ => unsupported loc "suffixed integer literal"
       | none => integerLiteral loc text
+    | .CabsEsubscript a i => do
+      let a' ← translateExpr env a
+      let i' ← translateExpr env i
+      pure (.index a' i')
+    | .CabsEunary op a =>
+      match op with
+      | .CabsPlus => translateExpr env a
+      | .CabsMinus => do
+        let a' ← translateExpr env a
+        pure (.un .neg a')
+      | .CabsNot => do
+        let a' ← translateExpr env a
+        pure (.un .not a')
+      | .CabsAddress =>
+        match a with
+        | .CabsExpression _ (.CabsEsubscript b i) => do
+          let b' ← translateExpr env b
+          let i' ← translateExpr env i
+          pure (.addrOfIndex b' i')
+        | _ => unsupported loc "address-of operand"
+      | _ => unsupported loc "unary operator"
+    | .CabsEcast tn a => do
+      let t ← typeNameType env loc tn
+      let a' ← translateExpr env a
+      pure (.cast a' t)
+    | .CabsEbinary op a b => do
+      let a' ← translateExpr env a
+      let b' ← translateExpr env b
+      match op with
+      | .CabsMul => pure (.arith .mul a' b')
+      | .CabsDiv => pure (.arith .div a' b')
+      | .CabsMod => pure (.arith .mod a' b')
+      | .CabsAdd => pure (.arith .add a' b')
+      | .CabsSub => pure (.arith .sub a' b')
+      | .CabsShl => pure (.shift .shl a' b')
+      | .CabsShr => pure (.shift .shr a' b')
+      | .CabsLt => pure (.cmp .lt a' b')
+      | .CabsGt => pure (.cmp .gt a' b')
+      | .CabsLe => pure (.cmp .le a' b')
+      | .CabsGe => pure (.cmp .ge a' b')
+      | .CabsEq => pure (.cmp .eq a' b')
+      | .CabsNe => pure (.cmp .ne a' b')
+      | .CabsBand => pure (.arith .band a' b')
+      | .CabsBxor => pure (.arith .bxor a' b')
+      | .CabsBor => pure (.arith .bor a' b')
+      | .CabsAnd => pure (.land a' b')
+      | .CabsOr => pure (.lor a' b')
+    | .CabsEcond c a b => do
+      let c' ← translateExpr env c
+      let a' ← translateExpr env a
+      let b' ← translateExpr env b
+      pure (.cond c' a' b')
     | _ => unsupported loc "expression form"
+
+/-- An assignment target: a variable or an indexed element. -/
+private def translateLValue (env : List TypedefEntry) :
+    cabs_expression → Except TranslateError ULValue
+  | .CabsExpression loc e =>
+    match e with
+    | .CabsEident id => pure (.var (idName id))
+    | .CabsEsubscript a i => do
+      let a' ← translateExpr env a
+      let i' ← translateExpr env i
+      pure (.index a' i')
+    | _ => unsupported loc "assignment target"
+
+/-- Whether a call's attribute list is empty. -/
+private def noAttrs : Option attributes → Bool
+  | none => true
+  | some a => !(hasAttrs a)
+
+/-- A call statement whose result is discarded. -/
+private def translateCall (env : List TypedefEntry) (loc : CerbLocation.Loc)
+    (f : cabs_expression) (args : List cabs_expression) :
+    Except TranslateError UStmt :=
+  match f with
+  | .CabsExpression _ (.CabsEident id) => do
+    let args' ← args.mapM (translateExpr env)
+    pure (.call (idName id) args' none)
+  | _ => unsupported loc "call callee"
+
+/-- A call statement that stores its result in a local. -/
+private def translateCallDest (env : List TypedefEntry) (loc : CerbLocation.Loc)
+    (lhs f : cabs_expression) (args : List cabs_expression) :
+    Except TranslateError UStmt :=
+  match lhs, f with
+  | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) => do
+    let args' ← args.mapM (translateExpr env)
+    pure (.call (idName fy) args' (some (idName x)))
+  | _, _ => unsupported loc "call destination"
+
+/-- An expression statement: the call and assignment shapes the source admits. -/
+private def translateExprStatement (env : List TypedefEntry) (e : cabs_expression) :
+    Except TranslateError UStmt :=
+  match e with
+  | .CabsExpression eloc e_ =>
+    match e_ with
+    | .CabsEcall f args attrs =>
+      if noAttrs attrs then translateCall env eloc f args
+      else unsupported eloc "call attribute"
+    | .CabsEassign .Assign lhs rhs =>
+      match rhs with
+      | .CabsExpression _ (.CabsEcall f args attrs) =>
+        if noAttrs attrs then translateCallDest env eloc lhs f args
+        else unsupported eloc "call attribute"
+      | _ => do
+        let lv ← translateLValue env lhs
+        let r ← translateExpr env rhs
+        pure (.assign lv r)
+    | .CabsEassign .Assign_Add lhs rhs => do
+      let lv ← translateLValue env lhs
+      let r ← translateExpr env rhs
+      pure (.assignOp .add lv r)
+    | .CabsEassign _ _ _ => unsupported eloc "assignment operator"
+    | _ => unsupported eloc "expression statement"
 
 /-! ## Statements -/
 
@@ -395,7 +529,7 @@ private def translateInits (env : List TypedefEntry) (base : STy) :
       match init with
       | none => pure (.declUninit name t)
       | some (.Init_expr e) => do
-        let e' ← translateExpr e
+        let e' ← translateExpr env e
         pure (.decl name t e')
       | some (.Init_list loc _) => unsupported loc "initializer list"
     let tail ← translateInits env base rest
@@ -431,9 +565,27 @@ private def translateStmt (env : List TypedefEntry) (top : Bool) :
         let ss' ← ss.mapM (translateStmt env false)
         pure (seqOf ss')
       | .CabsSnull => pure .skip
+      | .CabsSexpr e => translateExprStatement env e
+      | .CabsSif c t none => do
+        let c' ← translateExpr env c
+        let t' ← translateStmt env false t
+        pure (.ite c' t' .skip)
+      | .CabsSif c t (some e) => do
+        let c' ← translateExpr env c
+        let t' ← translateStmt env false t
+        let e' ← translateStmt env false e
+        pure (.ite c' t' e')
+      | .CabsSwhile c b => do
+        let c' ← translateExpr env c
+        let b' ← translateStmt env false b
+        pure (.loop c' b')
+      | .CabsSdo c b => do
+        let c' ← translateExpr env c
+        let b' ← translateStmt env false b
+        pure (.doWhile b' c')
       | .CabsSreturn none => pure (.ret none)
       | .CabsSreturn (some e) => do
-        let e' ← translateExpr e
+        let e' ← translateExpr env e
         pure (.ret (some e'))
       | .CabsSdecl d =>
         if top then translateDecl env loc d

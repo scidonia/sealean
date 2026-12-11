@@ -1,0 +1,3 @@
+unit	source	bytes	sha256	cpp
+json_parser	c/json_parser.c	11492	117f842af233faaf0cc3008e10240db28504ec40fc58ea5a2909063ff8631913	gcc -std=c11 -E -CC -Wno-builtin-macro-redefined -nostdinc -undef -D__cerb__ '-D__attribute__(x)=' -DCERB_WITH_LIB -I prefix/lib/cerberus-lib/runtime/libc/include -I prefix/lib/cerberus-lib/runtime/libc/include/posix -I . -include prefix/lib/cerberus-lib/runtime/libc/include/builtins.h repo/c/json_parser.c
+signature	tests/frontend/units/signature.c.i	163	1a90d28e9244ee6893724899394ba192aad58fe38f93c19cc8452cff4f4834c4	handwritten
