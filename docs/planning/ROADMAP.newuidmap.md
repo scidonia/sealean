@@ -91,7 +91,7 @@ boundary. Release: N14.
       "title": "Admit the C syntax and semantics the proof path consumes",
       "outcome": "The smallest real check-and-format path is admitted: the parser/adapter/typing/execution extensions demanded by the inventory, each with a positive and a negative check; no speculative surface.",
       "dependsOn": ["N0"],
-      "ownedPaths": ["Sealean/C/Frontend", "Sealean/C/Source", "tests/newuidmap/grammar", "docs/planning/newuidmap-grammar.md", "tests/parser/refusal", "tests/frontend/refusal", "docs/planning/c-frontend.md", "docs/c-semantics.md", "docs/planning/lean-c-parser.md", "docs/planning/c-coverage.md", "tests/frontend/frontend.contract.md"],
+      "ownedPaths": ["Sealean/C/Frontend", "Sealean/C/Source", "tests/newuidmap/grammar", "docs/planning/newuidmap-grammar.md", "tests/parser/refusal", "tests/frontend/refusal", "docs/planning/c-frontend.md", "docs/c-semantics.md", "docs/planning/lean-c-parser.md", "docs/planning/c-coverage.md", "tests/frontend/frontend.contract.md", "Sealean/Sqlite/Wal/Program.lean"],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": ["admitted constructs and refusal twins", "existing gates still green", "the slice builds on the pinned source"],
