@@ -96,6 +96,34 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
           ]
         }
       ]
+    },
+    {
+      "revision": 4,
+      "source": "#proposal",
+      "reason": "C3's vendored Cabs closes the 'unavailable offline' premise, so the C2 oracle page's historical 'no Cabs import' sentence must be corrected by the programme record; add the C2 page to C7's scope",
+      "changes": [
+        {
+          "item": "C7",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "README.md",
+            "AGENTS.md",
+            "docs/planning/ROADMAP.md",
+            "docs/c-work.md",
+            "docs/planning/ROADMAP.c-work.md"
+          ],
+          "to": [
+            "README.md",
+            "AGENTS.md",
+            "docs/planning/ROADMAP.md",
+            "docs/c-work.md",
+            "docs/planning/ROADMAP.c-work.md",
+            "docs/planning/cerberus-oracle.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/c-work",
@@ -261,7 +289,8 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "AGENTS.md",
         "docs/planning/ROADMAP.md",
         "docs/c-work.md",
-        "docs/planning/ROADMAP.c-work.md"
+        "docs/planning/ROADMAP.c-work.md",
+        "docs/planning/cerberus-oracle.md"
       ],
       "profile": "Focused",
       "workflow": "build-first",
