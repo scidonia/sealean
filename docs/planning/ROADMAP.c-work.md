@@ -124,6 +124,36 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 5,
+      "source": "#proposal",
+      "reason": "C6's constructs reach Sealean.C.Source only through the C4 adapter; the additive adapter extension and the adapter's page/F5 page pin are the shared surfaces the coverage item must update, so add them to C6's scope (C4 is merged)",
+      "changes": [
+        {
+          "item": "C6",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "tests/coverage-c",
+            "docs/planning/c-coverage.md"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "tests/coverage-c",
+            "docs/planning/c-coverage.md",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/planning/c-frontend.md",
+            "tests/frontend/frontend.contract.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/c-work",
@@ -260,7 +290,10 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "Sealean/C/Source/Typing.lean",
         "Sealean/C/Source/Exec.lean",
         "tests/coverage-c",
-        "docs/planning/c-coverage.md"
+        "docs/planning/c-coverage.md",
+        "Sealean/C/Frontend/Translate.lean",
+        "docs/planning/c-frontend.md",
+        "tests/frontend/frontend.contract.md"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
