@@ -115,6 +115,25 @@ to write a contract. The modules under `Sealean/Examples/` are worked,
 kernel-checked contracts: `StoreByte`, `Skip`, `Whitespace`, `Number`,
 `Literal`, `String` and `Emit`.
 
+## C work
+
+The C-work programme delivered a Lean front end for the admitted C subset. Its
+parser builds the fork's real generated Cabs types, and its adapter translates
+those types into `Sealean.C.Source`; the translation is tested by checked rows,
+not proved. The kernel theorems are about the emitted source terms and do not
+flow back through the front end.
+
+The pinned OCaml Cerberus oracle and the Cabs fixtures are a development
+reference, never a kernel or build component. No compiler, binary, ABI, exploit
+or reachability claim is made.
+
+- [docs/c-work.md](docs/c-work.md) — the programme record, evidence and residuals.
+- [docs/planning/c-frontend.md](docs/planning/c-frontend.md) — the Cabs-to-source adapter.
+- [tests/frontend/README.md](tests/frontend/README.md) — the translation fixtures and pins.
+- [docs/planning/lean-c-parser.md](docs/planning/lean-c-parser.md) — the Lean lexer and parser.
+- [docs/planning/c-coverage.md](docs/planning/c-coverage.md) — the admitted-subset coverage.
+- [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
+
 ## Build
 
 ```bash

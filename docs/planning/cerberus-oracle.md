@@ -298,18 +298,15 @@ document with the exporter's `decls` list and its `digest` field, positions in
 the five-field form with typed fields, and file names under `repo/` or
 `prefix/`.
 
-SeaLean at this revision has no Cabs import. `docs/planning/ROADMAP.c-work.md`
-item C3 depends on C2 and consumes these same fixtures; it builds
-`Sealean/C/Frontend/Cabs.lean`, `Lexer.lean` and `Parser.lean` and the
-construct-by-construct differential against them. Not fed through a compiled
-importer in this item; C3's differential is where executable consumption lands.
-
-The fork's `CabsImport` is not compiled here: it needs a generated `Cabs`
-module from the fork's pinned `lem-lean` backend, which is unavailable offline,
-and the roadmap's rule that C3 construct the real Cabs types rather than a
-parallel AST refuses a hand-transcribed stub. The bridge establishes the
-schema, the bytes and the path, not a Lean-side parse; the importer anchors
-above are read from the pinned source, not observed through a build.
+At the time of this bridge SeaLean had no Lean Cabs import. C3 consumed these
+same fixtures: it vendored the fork's generated Cabs types in
+`Sealean/C/Frontend/Cabs.lean` and built the Lean lexer and parser in
+`Sealean/C/Frontend/Lexer.lean` and `Sealean/C/Frontend/Parser.lean`. The
+construct-by-construct differential in `tests/parser` decodes these fixtures
+through the vendored `CabsImport` path; `docs/planning/lean-c-parser.md` is its
+record. The fork's `lem-lean` backend was unavailable offline for this recipe,
+so C3 supplied the generated Cabs module instead of producing it here; that
+module is the real generated type set, not a hand-transcribed stub.
 
 ## 7. Trust boundary and non-gate status
 

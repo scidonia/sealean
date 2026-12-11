@@ -53,6 +53,30 @@ nix dev shell; `lake build` is the whole build.
   `bash tests/btree/native_witness_contract.sh [--cc CC]`, which asserts the
   route's rows H1-H2 and ends with `2 passed, 0 failed`. The script never
   fetches the tree, and the check is not part of `lake build`.
+- C front-end checks (conditional): the parser vendor group runs
+  `bash tools/parser_differential.sh --vendor` with neither Lean nor a runtime,
+  and the refusal group runs `bash tools/parser_differential.sh --refusals`
+  with Lean only; `bash tools/parser_differential.sh --verify --runtime DIR
+  [--cc gcc]` also needs the pinned cpp `gcc` and the C2 runtime tree. The
+  frontend harness
+  `bash tests/frontend/check.sh [--admit|--unit|--refusals|--controls|--docs]`
+  and the coverage harness
+  `bash tests/coverage-c/check.sh [--source|--admit|--cabs|--controls|--docs]`
+  need Lean only. The Cabs bridge is built with
+  `bash tools/cerberus_oracle/build.sh --tarball ARCHIVE --work WORK [--nixpkgs PATH]`
+  or
+  `bash tools/cerberus_oracle/build.sh --source DIR --work WORK [--nixpkgs PATH]`;
+  `--check-only` verifies the pins without a build. Run it with
+  `bash tools/cerberus_oracle/run.sh --binary EXE --runtime DIR --repo . [--verify]`,
+  and validate the fixtures with
+  `bash tools/cerberus_oracle/check.sh --dir tests/oracle/cabs [--negative]`;
+  the build takes a local archive or checkout plus a resolved nixpkgs, the cpp
+  vector needs the pinned `gcc`, and the validator is offline. The oracle
+  differential
+  `bash tools/oracle_differential.sh --oracle EXE --runtime DIR [--cc CMD] [--lake CMD] [--negative]`
+  needs the built driver, the runtime, a C compiler, the pinned Lean and an
+  elaborated package. None of these fetches anything, and none is part of
+  `lake build`.
 
 ## Allowed axioms
 
