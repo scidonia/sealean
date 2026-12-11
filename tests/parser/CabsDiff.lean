@@ -1608,9 +1608,10 @@ def compareTranslationUnit (x y : translation_unit) : Diff :=
 The counter runs over the decoded Lean value, so nullary constructors encoded
 as bare JSON strings are counted like any other. Location payloads are never
 traversed (`Loc_unknown`/`Loc_point`/`Loc_region`/`Loc_regions`,
-`NoCursor`/`PointCursor`/`RegionCursor`), and structures carry the tag their
-JSON object carries (`Specifiers`, `Attribute`). Operator, suffix and prefix
-enums are constructors of the AST too and are counted. -/
+`NoCursor`/`PointCursor`/`RegionCursor`), and structures emit their Lean
+constructor tag (`specifiers`, `attribute0`), the same spelling on both sides
+because both sides are decoded Lean values. Operator, suffix and prefix enums
+are constructors of the AST too and are counted. -/
 
 mutual
 
@@ -1996,10 +1997,10 @@ def sortedUnion (xs ys : List String) : List String :=
 /-! ## Admitted set (plan §3.1 plus the corrected focused set)
 
 `admittedTags` is the Cabs AST constructor vocabulary in Lean spelling. The
-comparator itself refuses the §3.3 constructors; this list lets the driver
-reject a fixture tag outside the admitted grammar and an admitted tag that no
-fixture and no focused term exercises (operator/literal enum families are
-admitted as families and exempt from the second rule). -/
+driver enforces three rules over a run's row tags: every observed tag is
+admitted; every `focusedTags` entry is exercised by a focused row; and every
+admitted tag is observed, focused, or a member of `enumFamilyTags`, the
+admitted membership of the nine enum families plan §3.1 admits as families. -/
 
 def admittedTags : List String :=
   [ "TUnit", "EDecl_decl", "EDecl_func", "FunDef",
@@ -2043,7 +2044,7 @@ def admittedTags : List String :=
 
 def focusedTags : List String :=
   ["CabsScontinue", "CabsEpredecr", "AS_type", "FC_decl",
-   "SC_auto", "SC_register", "SC_Thread_local"]
+   "SC_auto", "SC_register", "SC_Thread_local", "FS_inline"]
 
 def enumFamilyTags : List String :=
   [ "CabsAddress", "CabsIndirection", "CabsPlus", "CabsMinus", "CabsBnot",
@@ -2058,7 +2059,11 @@ def enumFamilyTags : List String :=
     "CabsSuffix_LL",
     "CabsPrefix_L", "CabsPrefix_u", "CabsPrefix_U",
     "CabsEncPrefix_u8", "CabsEncPrefix_u", "CabsEncPrefix_U",
-    "CabsEncPrefix_L" ]
+    "CabsEncPrefix_L",
+    "SC_typedef", "SC_extern", "SC_static", "SC_Thread_local", "SC_auto",
+    "SC_register",
+    "Q_const", "Q_restrict", "Q_volatile",
+    "FS_inline", "FS_Noreturn" ]
 
 /-! ## Negative-control perturbation
 

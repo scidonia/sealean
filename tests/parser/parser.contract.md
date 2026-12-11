@@ -51,6 +51,7 @@ position <unit> <index> file=<f> line=<n> lexingLine=<n> status=pass
 refuse <construct> file=<f> line=<n> status=pass
 PASS negative-comparator
 PASS fixtures-readonly
+PASS admitted-set
 ```
 
 - `unit` — one per fixture and one per focused snippet. `<name>` is the fixture
@@ -78,12 +79,16 @@ PASS fixtures-readonly
   asserted. The row's twin result is folded into the same row: a twin failure
   prints `FAIL refuse-<row>`.
 - `PASS negative-comparator` — printed only under `--negative`. The comparator
-  is given a perturbed decoded node and must report a mismatch. The
+  is given a perturbed parsed node and must report a mismatch. The
   perturbation is in a non-loc scalar field: an integer literal's text, an
   identifier name, or an operator enum; never a location.
 - `PASS fixtures-readonly` — printed after every `--verify` run when the six
   fixture sha256 values before and after the run still match the fixture
   manifest `tests/oracle/cabs/manifest.tsv`.
+- `PASS admitted-set` — printed after a run that selected differential or focused
+  rows when the rule below held over the run's row tags and the same-run control
+  reported all three violation classes on injected tags. A refusal-only run prints
+  no such row.
 
 ## Admitted-set rule
 
@@ -93,15 +98,21 @@ PASS fixtures-readonly
   (`Pos`, `NoCursor`, `PointCursor`), and the location payload of
   `Symbol.identifier`. Nullary constructors are counted from the decoded Lean
   value; their JSON encoding as bare strings is irrelevant to the counter.
-- Every tag observed in a fixture must be in the admitted set. An observed tag
-  outside it is a failed run, not a warning.
-- Every admitted tag must be either observed in at least one fixture or
-  exercised by one focused row. The focused set is exactly `CabsScontinue`,
-  `CabsEpredecr`, `AS_type`, `FC_decl`, `SC_auto`, `SC_register`,
-  `SC_Thread_local`; those seven are the only admitted tags allowed to have
-  `fixture=0` in differential mode.
-- `CabsEpostdecr` and `TSpec_float` are fixture-evidenced and are not
-  focused-only.
+- Every tag observed in a fixture, or occurring in a focused row's expected or
+  parsed term, must be in the admitted set. A tag outside it is a failed run, not a
+  warning.
+- Every tag in the focused set must occur in at least one focused row's expected or
+  parsed term. The focused set is exactly `CabsScontinue`, `CabsEpredecr`,
+  `AS_type`, `FC_decl`, `SC_auto`, `SC_register`, `SC_Thread_local`, `FS_inline`;
+  a listed tag with no focused evidence is a failed run.
+- Every admitted tag must be observed in a fixture, exercised by a focused row, or
+  be a member of an exempt enum family. The exempt set is exactly the admitted
+  constructors of the nine enum families `cabs_unary_operator`,
+  `cabs_binary_operator`, `cabs_assignment_operator`, `cabs_integer_suffix`,
+  `cabs_character_prefix`, `cabs_encoding_prefix`, `storage_class_specifier`,
+  `cabs_type_qualifier` and `function_specifier`, as recorded in `enumFamilyTags`
+  (58 names). `Q_Atomic` is refused and is not in the exempt set.
+- `CabsEpostdecr` and `TSpec_float` are fixture-evidenced and are not focused-only.
 
 ## Origin split
 
@@ -172,8 +183,9 @@ separately. The row output uses `unit focused-<stem>` and
   `--verify --refusals --negative`. Exactly one of `--vendor` or a
   `--verify`/`--refusals` selection is allowed; `--vendor` combines with
   nothing.
-- The script resolves the repository root from its own path, writes nothing,
-  and never opens a fixture for writing.
+- The script resolves the repository root from its own path; its only writes are
+  its staging directory and the toolchain's build output under the repository's
+  `.lake`; it writes no tracked file and never opens a fixture for writing.
 
 ## cpp and `#line` staging
 
@@ -208,7 +220,9 @@ preprocessed line, `lexingFile` the constant input path, `lexingLine` the
 ## Fixture read-only rule
 
 The harness opens `tests/oracle/cabs/*.cabs.json` only for reading. The script
-writes nothing in the repository and never opens a fixture for writing; the
+resolves the repository root from its own path; its only writes are its staging
+directory and the toolchain's build output under the repository's `.lake`; it
+writes no tracked file and never opens a fixture for writing; the
 `PASS fixtures-readonly` row compares the six fixture sha256 values before and
 after a `--verify` run with `tests/oracle/cabs/manifest.tsv`.
 
@@ -235,8 +249,11 @@ The checks are not vacuous:
 - the differential's per-tag `fixture`/`parser` equality, the origin split, the
   position rows and `PASS fixtures-readonly` fail for a parser that emits a
   parallel or partial AST, or that writes the fixtures;
+- `PASS admitted-set`: the control is the same-run affirmative evidence that each
+  of the three checks can fail; without it a `PASS admitted-set` row would be
+  vacuous.
 - the focused expected-term comparisons fail for a parser that does not build
-  those seven constructs.
+  those eight constructs.
 
 ## Scope
 

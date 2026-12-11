@@ -217,6 +217,18 @@ private def expectedThreadLocal : translation_unit :=
     (specsWithStorage .SC_Thread_local .TSpec_int)
     [.InitDecl loc (.Declarator none (.DDecl_identifier attrs0 (iid "z"))) none])]
 
+private def specsInlineVoid : specifiers where
+  storage_classes := []
+  type_specifiers := [tspec .TSpec_void]
+  type_qualifiers := []
+  function_specifiers := [.FS_inline]
+  alignment_specifiers := []
+  specifier_attributes := attrs0
+
+private def expectedInline : translation_unit :=
+  .TUnit [.EDecl_func (.FunDef loc attrs0 specsInlineVoid
+    (funDecl "f") (stmt (.CabsSblock [])))]
+
 private def expectedFor (stem : String) : Option translation_unit :=
   match stem with
   | "continue" => some expectedContinue
@@ -226,6 +238,7 @@ private def expectedFor (stem : String) : Option translation_unit :=
   | "register" => some expectedRegister
   | "auto" => some expectedAuto
   | "thread-local" => some expectedThreadLocal
+  | "inline" => some expectedInline
   | _ => none
 
 /-! ## Row helpers -/
@@ -245,10 +258,23 @@ private def failRow (name detail : String) (failed : IO.Ref Bool) : IO Unit := d
   IO.eprintln s!"FAIL {name}: {detail}"
   failed.set true
 
+private def listHas (t : String) (xs : List String) : Bool := xs.any (fun x => x == t)
+
+private def admittedSetViolations (admitted focusedSet families : List String)
+    (fixtureTags focusedSeen : List String) : List String :=
+  let observed := sortedUnion fixtureTags focusedSeen
+  let unadmitted := observed.filter (fun t => !listHas t admitted)
+  let unexercised := focusedSet.filter (fun t => !listHas t focusedSeen)
+  let unbacked := admitted.filter (fun t => !listHas t observed && !listHas t families)
+  unadmitted.map (fun t => s!"observed tag {t} is not admitted")
+    ++ unexercised.map (fun t => s!"focused tag {t} has no focused row")
+    ++ unbacked.map (fun t => s!"admitted tag {t} is neither observed, focused, nor family-exempt")
+
 /-! ## Differential jobs -/
 
 private def processJob (job : Job) (failed : IO.Ref Bool)
-    (parsed : IO.Ref (List translation_unit)) : IO Unit := do
+    (parsed : IO.Ref (List translation_unit))
+    (fixtureTags : IO.Ref (List String)) : IO Unit := do
   let src ← IO.FS.readFile job.src
   match Parser.parseUnit job.inputPath src with
   | .error e =>
@@ -276,6 +302,7 @@ private def processJob (job : Job) (failed : IO.Ref Bool)
         else do
           let fc := tagCounts ftu
           let pc := tagCounts ptu
+          fixtureTags.modify (fun xs => sortedUnion xs (tagKeys fc))
           IO.println s!"unit {job.unit} decls={fds.length} constructs={totalCount pc} \
             origin_unit={fsplit.1} origin_prelude={fsplit.2} status=pass"
           emitConstructs s!"unit {job.unit}" fc pc failed
@@ -296,7 +323,8 @@ private def processJob (job : Job) (failed : IO.Ref Bool)
             i := i + 1
 
 private def processJobs (path : String) (failed : IO.Ref Bool)
-    (parsed : IO.Ref (List translation_unit)) : IO Unit := do
+    (parsed : IO.Ref (List translation_unit))
+    (fixtureTags : IO.Ref (List String)) : IO Unit := do
   let text ← IO.FS.readFile path
   let mut seen := false
   for line in text.splitOn "\n" do
@@ -304,7 +332,7 @@ private def processJobs (path : String) (failed : IO.Ref Bool)
     unless line.isEmpty do
       seen := true
       match parseJobLine line with
-      | some job => processJob job failed parsed
+      | some job => processJob job failed parsed fixtureTags
       | none => failRow "jobs" s!"malformed line: {line}" failed
   unless seen do
     failRow "jobs" s!"no jobs in {path}" failed
@@ -330,7 +358,8 @@ private def runNegative (parsed : IO.Ref (List translation_unit))
 
 /-! ## Focused rows -/
 
-private def processFocusedFile (_dir stem path : String) (failed : IO.Ref Bool) : IO Unit := do
+private def processFocusedFile (_dir stem path : String) (failed : IO.Ref Bool)
+    (focusedSeen : IO.Ref (List String)) : IO Unit := do
   let text ← IO.FS.readFile path
   match expectedFor stem with
   | none => failRow s!"unit focused-{stem}" "no expected term for this focused snippet" failed
@@ -357,11 +386,14 @@ private def processFocusedFile (_dir stem path : String) (failed : IO.Ref Bool) 
             else do
               let ec := tagCounts expected
               let pc := tagCounts ptu
+              focusedSeen.modify (fun xs =>
+                sortedUnion (sortedUnion xs (tagKeys ec)) (tagKeys pc))
               IO.println s!"unit focused-{stem} decls={pds.length} constructs={totalCount pc} \
                 origin_unit={pds.length} origin_prelude=0 status=pass"
               emitConstructs s!"unit focused-{stem}" ec pc failed
 
-private def processFocused (dir : String) (failed : IO.Ref Bool) : IO Unit := do
+private def processFocused (dir : String) (failed : IO.Ref Bool)
+    (focusedSeen : IO.Ref (List String)) : IO Unit := do
   let entries ← System.FilePath.readDir dir
   let names := (entries.toList.map (fun e => e.fileName))
     |>.filter (fun n => n.endsWith ".c.i")
@@ -370,7 +402,7 @@ private def processFocused (dir : String) (failed : IO.Ref Bool) : IO Unit := do
     failRow "focused" s!"no .c.i snippets in {dir}" failed
   for name in names do
     let stem := (name.take (name.length - 4)).toString
-    processFocusedFile dir stem (dir ++ "/" ++ name) failed
+    processFocusedFile dir stem (dir ++ "/" ++ name) failed focusedSeen
 
 /-! ## Refusal rows -/
 
@@ -430,17 +462,37 @@ def runMain (args : List String) : IO UInt32 := do
   | .ok o => do
     let failed ← IO.mkRef false
     let parsed ← IO.mkRef ([] : List translation_unit)
+    let fixtureTags ← IO.mkRef ([] : List String)
+    let focusedSeen ← IO.mkRef ([] : List String)
     match o.jobs with
-    | some jobs => processJobs jobs failed parsed
+    | some jobs => processJobs jobs failed parsed fixtureTags
     | none => pure ()
     match o.focused with
-    | some dir => processFocused dir failed
+    | some dir => processFocused dir failed focusedSeen
     | none => pure ()
     match o.refusals with
     | some dir => processRefusals dir failed
     | none => pure ()
     if o.negative && o.jobs.isSome then
       runNegative parsed failed
+    if o.jobs.isSome || o.focused.isSome then
+      let fts ← fixtureTags.get
+      let fos ← focusedSeen.get
+      let real := admittedSetViolations admittedTags focusedTags enumFamilyTags fts fos
+      let control := admittedSetViolations
+        ("__admitted_probe__" :: admittedTags)
+        ("__focused_probe__" :: focusedTags) enumFamilyTags
+        ["__unadmitted_probe__"] []
+      let controlOk :=
+        control.contains "observed tag __unadmitted_probe__ is not admitted" &&
+        control.contains "focused tag __focused_probe__ has no focused row" &&
+        control.contains "admitted tag __admitted_probe__ is neither observed, focused, nor family-exempt"
+      if real.isEmpty && controlOk then
+        IO.println "PASS admitted-set"
+      else do
+        for v in real do failRow "admitted-set" v failed
+        unless controlOk do
+          failRow "admitted-set" "the synthetic control did not report all three violation classes" failed
     let bad ← failed.get
     return if bad then 1 else 0
 
