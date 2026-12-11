@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --refusals | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -14,8 +14,13 @@
   `--refusals` reads `refusal/manifest.tsv` and requires each snippet to be
   refused with the manifest's kind, constructor and position, and each twin
   to parse, translate, pass the source checker and define its named function.
+  `--controls` perturbs the decoded oracle Cabs's first decimal integer
+  literal and requires the perturbed unit to translate to a different program
+  that the source checker accepts, requires the program checker to refuse a
+  literal annotated with the wrong type, and requires the structural
+  comparator to reject the perturbed unit.
 
-  With no argument all three groups run. Rows are `PASS <row>` or
+  With no argument all four groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -62,19 +67,21 @@ private inductive Mode where
   | admit
   | unit
   | refusals
+  | controls
 
 private inductive Request where
   | help
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --refusals | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit, .refusals])
+  | [] => .ok (.run [.admit, .unit, .refusals, .controls])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
   | ["--refusals"] => .ok (.run [.refusals])
+  | ["--controls"] => .ok (.run [.controls])
   | ["--help"] => .ok .help
   | _ => .error usage
 
@@ -554,6 +561,543 @@ private def runUnit (t0 : Tally) : IO (Except UInt32 Tally) := do
   | _, .error e, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
   | _, _, .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
 
+/-! ## Mutation controls
+
+The controls read the decoded oracle Cabs rather than the pinned fixture. The
+traversal below rewrites the first decimal integer constant it meets and
+nothing else: it descends every statement, declaration, initializer and
+expression constructor that can carry an expression, rebuilding each ancestor
+unchanged. It returns the original literal text so the caller can show that the
+perturbation took effect. -/
+
+private def isDecimalDigit (c : Char) : Bool :=
+  '0' ≤ c && c ≤ '9'
+
+private def isDecimalText (s : String) : Bool :=
+  !s.isEmpty && s.toList.all isDecimalDigit
+
+/-- The successor of a decimal digit, with `9` wrapping to `0`. -/
+private def bumpDigit (c : Char) : Char :=
+  if c = '9' then '0' else Char.ofNat (c.toNat + 1)
+
+/-- Increment the last digit of a decimal literal, changing nothing else. -/
+private def bumpLastDigit (s : String) : String :=
+  match s.toList.reverse with
+  | [] => s
+  | c :: rest => String.ofList ((bumpDigit c :: rest).reverse)
+
+/-- Apply `f` to one child and rebuild through `k`; `none` means "no change
+here", so the caller can try the next child. -/
+private def onFirst {α β : Type} (f : α → Option (α × String)) (x : α)
+    (k : α → β) : Option (β × String) :=
+  match f x with
+  | some (x', text) => some (k x', text)
+  | none => none
+
+private def perturbOption {α : Type} (f : α → Option (α × String)) :
+    Option α → Option (Option α × String)
+  | none => none
+  | some x =>
+    match f x with
+    | some (x', text) => some (some x', text)
+    | none => none
+
+private def perturbListWith {α : Type} (f : α → Option (α × String)) :
+    List α → Option (List α × String)
+  | [] => none
+  | x :: xs =>
+    match f x with
+    | some (x', text) => some (x' :: xs, text)
+    | none =>
+      match perturbListWith f xs with
+      | some (xs', text) => some (x :: xs', text)
+      | none => none
+
+mutual
+
+private partial def perturbExpr (e : cabs_expression) :
+    Option (cabs_expression × String) :=
+  match e with
+  | .CabsExpression loc node =>
+    onFirst perturbExprNode node (fun node' => .CabsExpression loc node')
+
+private partial def perturbExprNode :
+    cabs_expression_ → Option (cabs_expression_ × String)
+  | .CabsEident _ => none
+  | .CabsEconst (.CabsInteger_const (text, none)) =>
+    if isDecimalText text then
+      some (.CabsEconst (.CabsInteger_const (bumpLastDigit text, none)), text)
+    else none
+  | .CabsEconst _ => none
+  | .CabsEstring _ => none
+  | .CabsEgeneric e assocs =>
+    onFirst perturbExpr e (fun e' => .CabsEgeneric e' assocs) <|>
+      onFirst (perturbListWith perturbAssoc) assocs
+        (fun assocs' => .CabsEgeneric e assocs')
+  | .CabsEsubscript a b =>
+    onFirst perturbExpr a (fun a' => .CabsEsubscript a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEsubscript a b')
+  | .CabsEcall fn args attrs =>
+    onFirst perturbExpr fn (fun fn' => .CabsEcall fn' args attrs) <|>
+      onFirst (perturbListWith perturbExpr) args
+        (fun args' => .CabsEcall fn args' attrs)
+  | .CabsEmemberof e id =>
+    onFirst perturbExpr e (fun e' => .CabsEmemberof e' id)
+  | .CabsEmemberofptr e id =>
+    onFirst perturbExpr e (fun e' => .CabsEmemberofptr e' id)
+  | .CabsEpostincr e => onFirst perturbExpr e (fun e' => .CabsEpostincr e')
+  | .CabsEpostdecr e => onFirst perturbExpr e (fun e' => .CabsEpostdecr e')
+  | .CabsEcompound t inits =>
+    onFirst perturbTypeName t (fun t' => .CabsEcompound t' inits) <|>
+      onFirst perturbInitPairList inits (fun inits' => .CabsEcompound t inits')
+  | .CabsEpreincr e => onFirst perturbExpr e (fun e' => .CabsEpreincr e')
+  | .CabsEpredecr e => onFirst perturbExpr e (fun e' => .CabsEpredecr e')
+  | .CabsEunary op e =>
+    onFirst perturbExpr e (fun e' => .CabsEunary op e')
+  | .CabsEsizeof_expr e =>
+    onFirst perturbExpr e (fun e' => .CabsEsizeof_expr e')
+  | .CabsEsizeof_type t =>
+    onFirst perturbTypeName t (fun t' => .CabsEsizeof_type t')
+  | .CabsEalignof t =>
+    onFirst perturbTypeName t (fun t' => .CabsEalignof t')
+  | .CabsEcast t e =>
+    onFirst perturbTypeName t (fun t' => .CabsEcast t' e) <|>
+      onFirst perturbExpr e (fun e' => .CabsEcast t e')
+  | .CabsEbinary op a b =>
+    onFirst perturbExpr a (fun a' => .CabsEbinary op a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEbinary op a b')
+  | .CabsEcond c a b =>
+    onFirst perturbExpr c (fun c' => .CabsEcond c' a b) <|>
+      onFirst perturbExpr a (fun a' => .CabsEcond c a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEcond c a b')
+  | .CabsEassign op a b =>
+    onFirst perturbExpr a (fun a' => .CabsEassign op a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEassign op a b')
+  | .CabsEcomma a b =>
+    onFirst perturbExpr a (fun a' => .CabsEcomma a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEcomma a b')
+  | .CabsEassert e => onFirst perturbExpr e (fun e' => .CabsEassert e')
+  | .CabsEoffsetof t id =>
+    onFirst perturbTypeName t (fun t' => .CabsEoffsetof t' id)
+  | .CabsEva_start e id =>
+    onFirst perturbExpr e (fun e' => .CabsEva_start e' id)
+  | .CabsEva_copy a b =>
+    onFirst perturbExpr a (fun a' => .CabsEva_copy a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEva_copy a b')
+  | .CabsEva_arg e t =>
+    onFirst perturbExpr e (fun e' => .CabsEva_arg e' t) <|>
+      onFirst perturbTypeName t (fun t' => .CabsEva_arg e t')
+  | .CabsEva_end e => onFirst perturbExpr e (fun e' => .CabsEva_end e')
+  | .CabsEprint_type e => onFirst perturbExpr e (fun e' => .CabsEprint_type e')
+  | .CabsEbmc_assume e => onFirst perturbExpr e (fun e' => .CabsEbmc_assume e')
+  | .CabsElabel_addressGNU _ => none
+  | .CabsEgcc_statement ss =>
+    onFirst (perturbListWith perturbStatement) ss
+      (fun ss' => .CabsEgcc_statement ss')
+  | .CabsEcondGNU a b =>
+    onFirst perturbExpr a (fun a' => .CabsEcondGNU a' b) <|>
+      onFirst perturbExpr b (fun b' => .CabsEcondGNU a b')
+  | .CabsEbuiltinGNU g =>
+    onFirst perturbGnu g (fun g' => .CabsEbuiltinGNU g')
+
+private partial def perturbAssoc (a : cabs_generic_association) :
+    Option (cabs_generic_association × String) :=
+  match a with
+  | .GA_type t e =>
+    onFirst perturbTypeName t (fun t' => .GA_type t' e) <|>
+      onFirst perturbExpr e (fun e' => .GA_type t e')
+  | .GA_default e => onFirst perturbExpr e (fun e' => .GA_default e')
+
+private partial def perturbGnu (g : gnu_builtin_function) :
+    Option (gnu_builtin_function × String) :=
+  match g with
+  | .GNUbuiltin_types_compatible_p t u =>
+    onFirst perturbTypeName t (fun t' => .GNUbuiltin_types_compatible_p t' u) <|>
+      onFirst perturbTypeName u (fun u' => .GNUbuiltin_types_compatible_p t u')
+  | .GNUbuiltin_choose_expr a b c =>
+    onFirst perturbExpr a (fun a' => .GNUbuiltin_choose_expr a' b c) <|>
+      onFirst perturbExpr b (fun b' => .GNUbuiltin_choose_expr a b' c) <|>
+      onFirst perturbExpr c (fun c' => .GNUbuiltin_choose_expr a b c')
+
+private partial def perturbTypeName (t : type_name) :
+    Option (type_name × String) :=
+  match t with
+  | .Type_name attrs specs quals aligns abs =>
+    onFirst (perturbListWith perturbTypeSpec) specs
+        (fun specs' => .Type_name attrs specs' quals aligns abs) <|>
+      onFirst (perturbListWith perturbAlignmentSpecifier) aligns
+        (fun aligns' => .Type_name attrs specs quals aligns' abs) <|>
+      onFirst (perturbOption perturbAbstractDeclarator) abs
+        (fun abs' => .Type_name attrs specs quals aligns abs')
+
+private partial def perturbTypeSpec (t : cabs_type_specifier) :
+    Option (cabs_type_specifier × String) :=
+  match t with
+  | .TSpec loc node =>
+    onFirst perturbTypeSpecNode node (fun node' => .TSpec loc node')
+
+private partial def perturbTypeSpecNode :
+    cabs_type_specifier_ → Option (cabs_type_specifier_ × String)
+  | .TSpec_void | .TSpec_char | .TSpec_short | .TSpec_int | .TSpec_long
+  | .TSpec_float | .TSpec_double | .TSpec_signed | .TSpec_unsigned
+  | .TSpec_Bool | .TSpec_Complex => none
+  | .TSpec_Atomic t =>
+    onFirst perturbTypeName t (fun t' => .TSpec_Atomic t')
+  | .TSpec_struct attrs id ods =>
+    onFirst (perturbOption (perturbListWith perturbStructDecl)) ods
+      (fun ods' => .TSpec_struct attrs id ods')
+  | .TSpec_union attrs id ods =>
+    onFirst (perturbOption (perturbListWith perturbStructDecl)) ods
+      (fun ods' => .TSpec_union attrs id ods')
+  | .TSpec_enum attrs id ovals =>
+    onFirst (perturbOption perturbEnumValues) ovals
+      (fun ovals' => .TSpec_enum attrs id ovals')
+  | .TSpec_name _ => none
+  | .TSpec_typeof_expr e =>
+    onFirst perturbExpr e (fun e' => .TSpec_typeof_expr e')
+  | .TSpec_typeof_type t =>
+    onFirst perturbTypeName t (fun t' => .TSpec_typeof_type t')
+
+private partial def perturbEnumValues :
+    List (identifier × attributes × Option cabs_expression) →
+      Option (List (identifier × attributes × Option cabs_expression) × String)
+  | [] => none
+  | (id, attrs, ov) :: rest =>
+    match perturbOption perturbExpr ov with
+    | some (ov', text) => some ((id, attrs, ov') :: rest, text)
+    | none =>
+      match perturbEnumValues rest with
+      | some (rest', text) => some ((id, attrs, ov) :: rest', text)
+      | none => none
+
+private partial def perturbStructDecl (d : struct_declaration) :
+    Option (struct_declaration × String) :=
+  match d with
+  | .Struct_declaration attrs attrs' specs quals aligns decls =>
+    onFirst (perturbListWith perturbTypeSpec) specs
+        (fun specs' => .Struct_declaration attrs attrs' specs' quals aligns decls) <|>
+      onFirst (perturbListWith perturbAlignmentSpecifier) aligns
+        (fun aligns' => .Struct_declaration attrs attrs' specs quals aligns' decls) <|>
+      onFirst (perturbListWith perturbStructDeclarator) decls
+        (fun decls' => .Struct_declaration attrs attrs' specs quals aligns decls')
+  | .Struct_assert sa =>
+    onFirst perturbStaticAssert sa (fun sa' => .Struct_assert sa')
+
+private partial def perturbStructDeclarator (d : struct_declarator) :
+    Option (struct_declarator × String) :=
+  match d with
+  | .SDecl_simple d =>
+    onFirst perturbDeclarator d (fun d' => .SDecl_simple d')
+  | .SDecl_bitfield od e =>
+    onFirst (perturbOption perturbDeclarator) od
+        (fun od' => .SDecl_bitfield od' e) <|>
+      onFirst perturbExpr e (fun e' => .SDecl_bitfield od e')
+
+private partial def perturbStaticAssert (s : static_assert_declaration) :
+    Option (static_assert_declaration × String) :=
+  match s with
+  | .Static_assert e str =>
+    onFirst perturbExpr e (fun e' => .Static_assert e' str)
+
+private partial def perturbAlignmentSpecifier (a : alignment_specifier) :
+    Option (alignment_specifier × String) :=
+  match a with
+  | .AS_type t => onFirst perturbTypeName t (fun t' => .AS_type t')
+  | .AS_expr e => onFirst perturbExpr e (fun e' => .AS_expr e')
+
+private partial def perturbDeclarator (d : declarator) :
+    Option (declarator × String) :=
+  match d with
+  | .Declarator p dd =>
+    onFirst perturbDirectDeclarator dd (fun dd' => .Declarator p dd')
+
+private partial def perturbDirectDeclarator (d : direct_declarator) :
+    Option (direct_declarator × String) :=
+  match d with
+  | .DDecl_identifier _ _ => none
+  | .DDecl_declarator d =>
+    onFirst perturbDeclarator d (fun d' => .DDecl_declarator d')
+  | .DDecl_array dd arr =>
+    onFirst perturbDirectDeclarator dd (fun dd' => .DDecl_array dd' arr) <|>
+      onFirst perturbArrayDeclarator arr (fun arr' => .DDecl_array dd arr')
+  | .DDecl_function dd ptl =>
+    onFirst perturbDirectDeclarator dd (fun dd' => .DDecl_function dd' ptl) <|>
+      onFirst perturbParamTypeList ptl (fun ptl' => .DDecl_function dd ptl')
+
+private partial def perturbArrayDeclarator (a : array_declarator) :
+    Option (array_declarator × String) :=
+  match a with
+  | .ADecl loc attrs quals isStatic osize =>
+    onFirst (perturbOption perturbArraySize) osize
+      (fun osize' => .ADecl loc attrs quals isStatic osize')
+
+private partial def perturbArraySize (s : array_declarator_size) :
+    Option (array_declarator_size × String) :=
+  match s with
+  | .ADeclSize_expression e =>
+    onFirst perturbExpr e (fun e' => .ADeclSize_expression e')
+  | .ADeclSize_asterisk => none
+
+private partial def perturbParamTypeList (p : parameter_type_list) :
+    Option (parameter_type_list × String) :=
+  match p with
+  | .Params params variadic attrs =>
+    onFirst (perturbListWith perturbParameterDeclaration) params
+      (fun params' => .Params params' variadic attrs)
+
+private partial def perturbParameterDeclaration (d : parameter_declaration) :
+    Option (parameter_declaration × String) :=
+  match d with
+  | .PDeclaration_decl attrs specs d =>
+    onFirst perturbSpecifiers specs
+        (fun specs' => .PDeclaration_decl attrs specs' d) <|>
+      onFirst perturbDeclarator d (fun d' => .PDeclaration_decl attrs specs d')
+  | .PDeclaration_abs_decl attrs specs oabs =>
+    onFirst perturbSpecifiers specs
+        (fun specs' => .PDeclaration_abs_decl attrs specs' oabs) <|>
+      onFirst (perturbOption perturbAbstractDeclarator) oabs
+        (fun oabs' => .PDeclaration_abs_decl attrs specs oabs')
+
+private partial def perturbAbstractDeclarator (d : abstract_declarator) :
+    Option (abstract_declarator × String) :=
+  match d with
+  | .AbsDecl_pointer _ => none
+  | .AbsDecl_direct op dad =>
+    onFirst perturbDirectAbstractDeclarator dad
+      (fun dad' => .AbsDecl_direct op dad')
+
+private partial def perturbDirectAbstractDeclarator
+    (d : direct_abstract_declarator) :
+    Option (direct_abstract_declarator × String) :=
+  match d with
+  | .DAbs_abs_declarator a =>
+    onFirst perturbAbstractDeclarator a (fun a' => .DAbs_abs_declarator a')
+  | .DAbs_array odad arr =>
+    onFirst (perturbOption perturbDirectAbstractDeclarator) odad
+        (fun odad' => .DAbs_array odad' arr) <|>
+      onFirst perturbArrayDeclarator arr (fun arr' => .DAbs_array odad arr')
+  | .DAbs_function odad ptl =>
+    onFirst (perturbOption perturbDirectAbstractDeclarator) odad
+        (fun odad' => .DAbs_function odad' ptl) <|>
+      onFirst perturbParamTypeList ptl (fun ptl' => .DAbs_function odad ptl')
+
+private partial def perturbSpecifiers (s : specifiers) :
+    Option (specifiers × String) :=
+  onFirst (perturbListWith perturbTypeSpec) s.type_specifiers
+      (fun ts => { s with type_specifiers := ts }) <|>
+    onFirst (perturbListWith perturbAlignmentSpecifier) s.alignment_specifiers
+      (fun aligns => { s with alignment_specifiers := aligns })
+
+private partial def perturbInitDeclarator (d : init_declarator) :
+    Option (init_declarator × String) :=
+  match d with
+  | .InitDecl loc d oinit =>
+    onFirst perturbDeclarator d (fun d' => .InitDecl loc d' oinit) <|>
+      onFirst (perturbOption perturbInitializer) oinit
+        (fun oinit' => .InitDecl loc d oinit')
+
+private partial def perturbInitializer (i : initializer_) :
+    Option (initializer_ × String) :=
+  match i with
+  | .Init_expr e => onFirst perturbExpr e (fun e' => .Init_expr e')
+  | .Init_list loc pairs =>
+    onFirst perturbInitPairList pairs (fun pairs' => .Init_list loc pairs')
+
+private partial def perturbInitPairList :
+    List (Option (List designator) × initializer_) →
+      Option (List (Option (List designator) × initializer_) × String)
+  | [] => none
+  | (odesig, init) :: rest =>
+    onFirst (perturbOption (perturbListWith perturbDesignator)) odesig
+        (fun odesig' => (odesig', init) :: rest) <|>
+      onFirst perturbInitializer init
+        (fun init' => (odesig, init') :: rest) <|>
+      onFirst perturbInitPairList rest
+        (fun rest' => (odesig, init) :: rest')
+
+private partial def perturbDesignator (d : designator) :
+    Option (designator × String) :=
+  match d with
+  | .Desig_array e => onFirst perturbExpr e (fun e' => .Desig_array e')
+  | .Desig_member _ => none
+
+private partial def perturbDeclaration (d : cabs_declaration) :
+    Option (cabs_declaration × String) :=
+  match d with
+  | .Declaration_base attrs specs inits =>
+    onFirst perturbSpecifiers specs
+        (fun specs' => .Declaration_base attrs specs' inits) <|>
+      onFirst (perturbListWith perturbInitDeclarator) inits
+        (fun inits' => .Declaration_base attrs specs inits')
+  | .Declaration_static_assert sa =>
+    onFirst perturbStaticAssert sa (fun sa' => .Declaration_static_assert sa')
+  | .Declaration_attribute _ => none
+
+private partial def perturbStatement (s : cabs_statement) :
+    Option (cabs_statement × String) :=
+  match s with
+  | .CabsStatement loc attrs node =>
+    onFirst perturbStatementNode node (fun node' => .CabsStatement loc attrs node')
+
+private partial def perturbStatementNode :
+    cabs_statement_ → Option (cabs_statement_ × String)
+  | .CabsSlabel id s =>
+    onFirst perturbStatement s (fun s' => .CabsSlabel id s')
+  | .CabsScase e s =>
+    onFirst perturbExpr e (fun e' => .CabsScase e' s) <|>
+      onFirst perturbStatement s (fun s' => .CabsScase e s')
+  | .CabsSdefault s =>
+    onFirst perturbStatement s (fun s' => .CabsSdefault s')
+  | .CabsSblock ss =>
+    onFirst (perturbListWith perturbStatement) ss
+      (fun ss' => .CabsSblock ss')
+  | .CabsSdecl d =>
+    onFirst perturbDeclaration d (fun d' => .CabsSdecl d')
+  | .CabsSnull => none
+  | .CabsSexpr e => onFirst perturbExpr e (fun e' => .CabsSexpr e')
+  | .CabsSif e s os =>
+    onFirst perturbExpr e (fun e' => .CabsSif e' s os) <|>
+      onFirst perturbStatement s (fun s' => .CabsSif e s' os) <|>
+      onFirst (perturbOption perturbStatement) os
+        (fun os' => .CabsSif e s os')
+  | .CabsSswitch e s =>
+    onFirst perturbExpr e (fun e' => .CabsSswitch e' s) <|>
+      onFirst perturbStatement s (fun s' => .CabsSswitch e s')
+  | .CabsSwhile e s =>
+    onFirst perturbExpr e (fun e' => .CabsSwhile e' s) <|>
+      onFirst perturbStatement s (fun s' => .CabsSwhile e s')
+  | .CabsSdo e s =>
+    onFirst perturbExpr e (fun e' => .CabsSdo e' s) <|>
+      onFirst perturbStatement s (fun s' => .CabsSdo e s')
+  | .CabsSfor ofc oe1 oe2 s =>
+    onFirst (perturbOption perturbForClause) ofc
+        (fun ofc' => .CabsSfor ofc' oe1 oe2 s) <|>
+      onFirst (perturbOption perturbExpr) oe1
+        (fun oe1' => .CabsSfor ofc oe1' oe2 s) <|>
+      onFirst (perturbOption perturbExpr) oe2
+        (fun oe2' => .CabsSfor ofc oe1 oe2' s) <|>
+      onFirst perturbStatement s (fun s' => .CabsSfor ofc oe1 oe2 s')
+  | .CabsSgoto _ => none
+  | .CabsScontinue => none
+  | .CabsSbreak => none
+  | .CabsSreturn oe =>
+    onFirst (perturbOption perturbExpr) oe (fun oe' => .CabsSreturn oe')
+  | .CabsSpar ss =>
+    onFirst (perturbListWith perturbStatement) ss (fun ss' => .CabsSpar ss')
+  | .CabsSasm _ _ _ => none
+  | .CabsScaseGNU e1 e2 s =>
+    onFirst perturbExpr e1 (fun e1' => .CabsScaseGNU e1' e2 s) <|>
+      onFirst perturbExpr e2 (fun e2' => .CabsScaseGNU e1 e2' s) <|>
+      onFirst perturbStatement s (fun s' => .CabsScaseGNU e1 e2 s')
+  | .CabsSmarker s =>
+    onFirst perturbStatement s (fun s' => .CabsSmarker s')
+
+private partial def perturbForClause (c : for_clause) :
+    Option (for_clause × String) :=
+  match c with
+  | .FC_expr e => onFirst perturbExpr e (fun e' => .FC_expr e')
+  | .FC_decl loc d =>
+    onFirst perturbDeclaration d (fun d' => .FC_decl loc d')
+
+private partial def perturbFunctionDefinition (f : function_definition) :
+    Option (function_definition × String) :=
+  match f with
+  | .FunDef loc attrs specs d body =>
+    onFirst perturbSpecifiers specs
+        (fun specs' => .FunDef loc attrs specs' d body) <|>
+      onFirst perturbDeclarator d
+        (fun d' => .FunDef loc attrs specs d' body) <|>
+      onFirst perturbStatement body
+        (fun body' => .FunDef loc attrs specs d body')
+
+private partial def perturbExternal (d : external_declaration) :
+    Option (external_declaration × String) :=
+  match d with
+  | .EDecl_func f =>
+    onFirst perturbFunctionDefinition f (fun f' => .EDecl_func f')
+  | .EDecl_decl d =>
+    onFirst perturbDeclaration d (fun d' => .EDecl_decl d')
+  | .EDecl_magic _ => none
+  -- The CN declaration forms carry no `cabs_expression`.
+  | .EDecl_funcCN _ => none
+  | .EDecl_lemmaCN _ => none
+  | .EDecl_predCN _ => none
+  | .EDecl_datatypeCN _ => none
+  | .EDecl_type_synCN _ => none
+  | .EDecl_fun_specCN _ => none
+
+end
+
+private structure Perturbation where
+  original : String
+  perturbed : String
+  unit : translation_unit
+
+/-- Rewrite the first decimal integer constant of the unit. -/
+private def perturbFirstDecimal (tu : translation_unit) : Option Perturbation :=
+  match tu with
+  | .TUnit decls =>
+    match perturbListWith perturbExternal decls with
+    | some (decls', text) =>
+      some { original := text, perturbed := bumpLastDigit text,
+             unit := .TUnit decls' }
+    | none => none
+
+/-! ## control rows -/
+
+/-- The perturbed unit translates to a different, checkable program. -/
+private def negativeLiteralRow (orc : String) : Except String Unit := do
+  let tu ← oracleTuOf orc
+  let p ←
+    match perturbFirstDecimal tu with
+    | some p => pure p
+    | none => throw "the decoded oracle has no decimal integer constant"
+  if p.perturbed = p.original then
+    throw s!"the perturbation left the literal unchanged: {p.original}"
+  let prog ←
+    match translateUnit p.unit with
+    | .ok prog => pure prog
+    | .error e =>
+      throw s!"translate(perturbed) {errorKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+  if !checkProgram prog then
+    throw s!"the perturbed unit's program fails checkProgram ({p.original} -> {p.perturbed})"
+  if prog = Sealean.C.Frontend.Check.shippedProgramValue then
+    throw s!"the perturbed unit's program equals the shipped program ({p.original} -> {p.perturbed})"
+
+/-- A literal annotated with a type its value does not have is refused. -/
+private def negativeAnnotationRow : Except String Unit := do
+  let prog : Program :=
+    { funcs :=
+      [ { name := "f", ret := .long, params := [],
+          body := .ret (some (.num 0 .long)) } ] }
+  if checkProgram prog then
+    throw "checkProgram accepted a literal 0 annotated long, though numTy 0 is int"
+
+/-- The structural comparator rejects the perturbed unit. -/
+private def negativeComparatorRow (orc : String) : Except String Unit := do
+  let tu ← oracleTuOf orc
+  let p ←
+    match perturbFirstDecimal tu with
+    | some p => pure p
+    | none => throw "the decoded oracle has no decimal integer constant"
+  match compareTranslationUnit p.unit tu with
+  | .ok () =>
+    throw s!"the comparator accepted the perturbed unit ({p.original} -> {p.perturbed})"
+  | .error detail =>
+    if detail.isEmpty then
+      throw "the comparator rejected the perturbed unit with an empty message"
+    else pure ()
+
+private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
+  match (← readFileOr oraclePath) with
+  | .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | .ok orc =>
+    let mut t := t0
+    t ← pureRow t "negative-literal" (negativeLiteralRow orc)
+    t ← pureRow t "negative-annotation" negativeAnnotationRow
+    t ← pureRow t "negative-comparator" (negativeComparatorRow orc)
+    pure (.ok t)
+
 end TranslateRun
 
 def main (args : List String) : IO UInt32 := do
@@ -578,6 +1122,10 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .refusals =>
         match (← TranslateRun.runRefusals t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .controls =>
+        match (← TranslateRun.runControls t) with
         | .ok t' => t := t'
         | .error code => return code
     IO.println s!"{t.passed} passed, {t.failed} failed"
