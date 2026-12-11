@@ -73,12 +73,12 @@ fails the whole-literal comparison rather than passing on shape.
 | `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement: the body is `.skip` |
 | `admit-combined` | `admit-combined.c.i` | one unit exercises a partial array, a character initializer, a `for` with an inc update, a `sizeof` declaration and a true static assertion, and the whole literal names every step |
 
-Each row's expected red is its own `FAIL <row>` line: a mapped-form mutation
+Each row's expected failure is its own `FAIL <row>` line: a mapped-form mutation
 fails at `translated program differs from the expected literal`, while the
-plan-authorized cuts fail at the row's translate guard. Cut S3-A, which removes
-the `CabsSfor` mapping, fails `admit-for-expr` at `translate
-unsupportedConstruct … CabsSfor`; cut S3-B, which maps `sizeof(type)` to
-`.num 0 .u64`, fails `admit-sizeof` at `translate malformedUnit
+named mapping mutations fail at the row's translate guard. The first mutation
+removes the `CabsSfor` mapping and fails `admit-for-expr` at `translate
+unsupportedConstruct … CabsSfor`; the second maps `sizeof(type)` to
+`.num 0 .u64` and fails `admit-sizeof` at `translate malformedUnit
 construct=checkProgram`. Dropping the `for` update, wrapping the declaration
 initializer outside `.block`, flattening a block that has a declaration,
 dropping or reordering an array initializer, emitting a different layout node
@@ -95,8 +95,40 @@ The same group also runs adapter refusal rows: each parses a unit and requires
 `refuse-static-nonconst` (`typeError` `Declaration_static_assert`),
 `refuse-for-nocond` (`CabsSfor`), `refuse-array-param` (`DDecl_array`),
 `refuse-init-list` (`Init_list`), `refuse-struct-object` (`Declaration_base`)
-and `refuse-struct-unknown` (`TSpec_struct`). Each row's expected red is its
+and `refuse-struct-unknown` (`TSpec_struct`). Each row's expected failure is its
 own `FAIL` line when the corresponding refusal is dropped or renamed.
+
+## COV3 — Cabs differential rows
+
+Boundary: `bash tests/coverage-c/check.sh --cabs`. Each count row reads the
+named fixture from `tests/oracle/cabs/`, decodes it with `CabsDiff.parseJson`
+(the vendored `CabsImport.parseJson`), and compares `CabsDiff.tagCounts` on the
+decoded tree with the pinned counts for the sixteen tags of the plan's §3.2
+table. The three shape rows inspect decoded structure, so a count row cannot
+be satisfied by the right number of the wrong nodes.
+
+| row | fixture | observable |
+| --- | --- | --- |
+| `cabs-btree-layout-probe` | `btree_layout_probe.cabs.json` | the decoded counts equal the pinned row (62 static assertions, 32 `sizeof(type)`, 92 `offsetof`, 26 struct tags, …) |
+| `cabs-btree-native-probe` | `btree_native_probe.cabs.json` | the decoded counts equal the pinned row |
+| `cabs-btree-pin` | `btree_pin.cabs.json` | the decoded counts equal the pinned row |
+| `cabs-wal-layout-probe` | `wal_layout_probe.cabs.json` | the decoded counts equal the pinned row (52 static assertions, 22 `sizeof(type)`, 70 `offsetof`, 9 struct tags) |
+| `cabs-wal-native-reference` | `wal_native_reference.cabs.json` | the decoded counts equal the pinned row (5 `CabsSfor`, 14 `sizeof(expr)`, 1 character constant, 25 post-increments) |
+| `cabs-wal-pin` | `wal_pin.cabs.json` | the decoded counts equal the pinned row |
+| `cabs-for-shape` | `wal_native_reference.cabs.json` | a `CabsSfor` with an `FC_expr` initializer and a direct `CabsEpostincr` update exists |
+| `cabs-static-assert-shape` | `wal_layout_probe.cabs.json` | a `Declaration_static_assert` whose condition mentions `CabsEsizeof_type` exists |
+| `cabs-init-shape` | `wal_native_reference.cabs.json` | an `Init_list` of exactly eight undesignated `Init_expr` entries exists |
+
+The page carries the measured table and the fact that the counts are decoded
+nodes (`docs/planning/c-coverage.md` §3). `FC_decl` and `CabsEpredecr` are
+pinned at zero and their evidence is stated as a limit, not hidden. Each
+**count** row's expected failure is its own `FAIL` line naming the tag, the
+decoded count and the pinned count; the three shape rows fail with their own
+shape assertion — `no CabsSfor with an FC_expr initializer and a CabsEpostincr
+update`, `no Declaration_static_assert whose condition mentions
+CabsEsizeof_type`, and `no Init_list of eight undesignated Init_expr entries`.
+The `control-cabs-count` row applies the same count comparison to a perturbed
+pin and requires the perturbed tag to be named.
 
 ## COV4 — mutation controls
 
@@ -114,3 +146,32 @@ arm and an inverted rule flips one of the two.
 | `control-constEval-agreement` | the agreement detector accepts a matching value and rejects a mismatched one, so if the constant evaluator is inverted the agreement row fails rather than silently passing | the detector is replaced by the constant `true`, which the mismatched-value assertion catches |
 | `control-array-element-cast` | a pointer initializer for an integral element fails `checkProgram`, while the matching integral initializer passes | the `assignable` check of `initTypingB` is dropped, or its element type is ignored |
 | `control-exec-mutant` | the `for` program with `i = i + 2` returns 2, the `i++` program returns 3, and the mutant does not return 3 | the loop's update step is dropped, or the body/update order is swapped |
+| `control-array-zero-fill` | the partial initializer leaves the unnamed elements zero (the program returns 1) and an absent initializer leaves the block undefined (the read faults `uninitializedRead`) | `declArrayExec` omits the zero-fill, or zero-fills an absent initializer |
+| `control-block-scope` | a block-local declaration is accepted inside (the program returns 5), refused after the block, and a shadowing block declaration is refused | the two-site block cut of `source-block-scope`, or dropping `freshDecls`' freshness premise |
+| `control-cabs-count` | the decoded `wal_native_reference` histogram matches the pinned counts, and one perturbed count is rejected with the perturbed tag named | the count comparison ignores a tag, or a pinned count is changed |
+
+## COV5 — docs row
+
+Boundary: `bash tests/coverage-c/check.sh --docs`. The row reads
+`docs/planning/c-coverage.md` and requires every recorded token: the rule names
+`SStmt.block`, `SStmt.declArray`, `SExpr.sizeofType`, `SExpr.sizeofExpr`,
+`SExpr.alignofType`, `SExpr.offsetofField`, `constEval`, `SStmt.forLoop`,
+`Assignable.decay`, `LibAssignable.objArray` and `declArrayExec`, and the
+boundary words `break`, `continue`, `switch`, `goto`, `string`, `designator`,
+`array parameter`, `struct definition`, `file-scope object`, `member access`
+and `pointer depth`.
+
+The row's control deletes the first token from the same text in memory and
+requires the checker to report exactly that token missing, so a matcher that
+matches everything cannot pass. The row fails when a present page is missing
+a required token: `FAIL docs-coverage: boundary page is missing [...]`. A page
+that cannot be read, including an absent one, is the separate failure `FAIL
+docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
+
+The page's own measurement is pinned beside the row:
+`wc -l -c docs/planning/c-coverage.md` gives **271 lines, 16012 bytes** and
+`sha256sum` gives
+**`79a67be00df59dbebb3f15e78343b5d272c294ace3e6fc2ffe401bd613ff5268`**; the
+token list has **22** entries (11 rule names and 11 boundary words). A page
+edit that changes any of these is a pin update in this section and in the
+evidence recorded here.

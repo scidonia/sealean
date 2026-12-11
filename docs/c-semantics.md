@@ -316,6 +316,11 @@ expression forms it has:
   and inequality of pointers stay in `cmp` and use `Val.compare`.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
+- An array object is an assignable source: `Assignable.decay` admits the
+  conversion of `.array τ n` to `.ptr τ` in an assignment or an argument, and
+  the runtime passes the array's pointer through. Indexing an array object or a
+  pointer denotes the element type `indexElemTy` returns, and the address
+  stride is that element type's size.
 - `sizeofType t`, `sizeofExpr e`, `alignofType t` and
   `offsetofField base f off`, the layout forms. The first three are `u64` and
   evaluate through `STy.sizeOf`/`STy.alignOf`; `sizeofExpr` uses its operand's
@@ -402,7 +407,10 @@ and the two direct forms that follow them:
   binds `x` at the array type. `init = none` leaves the elements uninitialized,
   and a read faults `uninitializedRead`; `init = some xs` stores the listed
   elements and zero-fills the rest (`declArrayExec`). The element type is
-  integral and the length positive.
+  integral and the length positive. An index into the array denotes its element
+  type (`indexElemTy`), an assignment from the array to a pointer to its
+  element type is `Assignable.decay`, and a library argument carrying the array
+  uses `LibAssignable.objArray`.
 - `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
   and an operation that consumes the value faults `undefinedValue` when it
   needs a concrete value.
@@ -921,7 +929,12 @@ semantics it borrows is the same one a compiler would target.
   initializer, the `for` lowering and statement-position inc/dec — are modelled
   in `Sealean/C/Source` and checked by `checkProgram`; the Cabs adapter that
   produces them is tested rather than proved (`docs/planning/c-frontend.md`),
-  and the core `Stmt` relation and its theorems are unchanged.
+  and the core `Stmt` relation and its theorems are unchanged. The adapter's
+  boundary is exact: string expressions and string storage, designators,
+  array parameters, struct definitions, file-scope objects, general member
+  access, pointer depth beyond one, and `break`/`continue`/`switch`/`goto` have
+  no source-layer form and are refused before a term is built. The coverage
+  rows and the full boundary are recorded in `docs/planning/c-coverage.md`.
 - Pointer order in these theorems is the source layer's `pointerOrder`
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,

@@ -14,6 +14,7 @@ import Sealean.C.Source.Compose
 import Sealean.C.Source.Program
 import Sealean.C.Frontend.Parser
 import Sealean.C.Frontend.Translate
+import CabsDiff
 
 namespace CoverageRun
 
@@ -446,6 +447,132 @@ private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "source-array-element-reject" arrayElementRejectRow
   pure (.ok t)
 
+/-! ## Cabs differential helpers
+
+The decoded constructor counts and the three structural shapes the plan pins.
+`CabsDiff.tagCounts` walks the decoded tree, so a count is the number of nodes
+the decoder produced rather than a literal occurrence in the JSON text. -/
+
+private def oracleDir : String := "tests/oracle/cabs/"
+
+/-- Compare a decoded tag histogram with a pinned expectation, naming every
+tag whose count differs. -/
+private def checkCounts (counts : List (String × Nat))
+    (expected : List (String × Nat)) : Except String Unit := do
+  for (tag, n) in expected do
+    let got := CabsDiff.lookupCount tag counts
+    if got != n then
+      throw s!"{tag}: decoded {got}, pinned {n}"
+
+/-- A pinned fixture: the row name, the fixture file and the §3.2 counts. -/
+private structure FixtureRow where
+  row : String
+  file : String
+  expected : List (String × Nat)
+
+/-- One count perturbed, the in-memory cut the controls apply. -/
+private def bumpFirst : List (String × Nat) → List (String × Nat)
+  | [] => []
+  | (tag, n) :: rest => (tag, n + 1) :: rest
+
+/-- The Cabs statements of a statement tree, the statement itself included. -/
+private partial def stmtChildren : cabs_statement_ → List cabs_statement
+  | .CabsSblock ss => ss
+  | .CabsSif _ t e => t :: (match e with | none => [] | some e => [e])
+  | .CabsSswitch _ b => [b]
+  | .CabsSwhile _ b => [b]
+  | .CabsSdo _ b => [b]
+  | .CabsSfor _ _ _ b => [b]
+  | .CabsSlabel _ s => [s]
+  | .CabsScase _ s => [s]
+  | .CabsSdefault s => [s]
+  | .CabsScaseGNU _ _ s => [s]
+  | .CabsSpar ss => ss
+  | .CabsSmarker s => [s]
+  | _ => []
+
+private partial def stmtsIn (s : cabs_statement) : List cabs_statement :=
+  s :: (match s with
+        | .CabsStatement _ _ k => (stmtChildren k).flatMap stmtsIn)
+
+/-- The declarations a statement tree carries, including a `for` initializer's
+declaration. -/
+private partial def declsIn (s : cabs_statement) : List cabs_declaration :=
+  (stmtsIn s).filterMap fun
+    | .CabsStatement _ _ (.CabsSdecl d) => some d
+    | .CabsStatement _ _ (.CabsSfor (some (.FC_decl _ d)) _ _ _) => some d
+    | _ => none
+
+/-- The declarations of a translation unit: file-scope declarations and the
+declarations of every function body's statement tree. -/
+private def tuDecls (tu : translation_unit) : List cabs_declaration :=
+  match tu with
+  | .TUnit ds => ds.flatMap fun
+    | .EDecl_decl d => [d]
+    | .EDecl_func (.FunDef _ _ _ _ b) => declsIn b
+    | _ => []
+
+/-- The statements of a translation unit's function bodies. -/
+private def tuStatements (tu : translation_unit) : List cabs_statement :=
+  match tu with
+  | .TUnit ds => ds.flatMap fun
+    | .EDecl_func (.FunDef _ _ _ _ b) => stmtsIn b
+    | _ => []
+
+private def staticAssertsOf (d : cabs_declaration) : List static_assert_declaration :=
+  match d with
+  | .Declaration_static_assert sa => [sa]
+  | _ => []
+
+private def initializersOf (d : cabs_declaration) : List initializer_ :=
+  match d with
+  | .Declaration_base _ _ ids => ids.filterMap fun | .InitDecl _ _ i => i
+  | _ => []
+
+/-- A `for` whose initializer is an expression and whose update is a
+post-increment: the expression-clause shape `wal_native_reference` carries. -/
+private def isForShape (s : cabs_statement) : Bool :=
+  match s with
+  | .CabsStatement _ _ (.CabsSfor (some (.FC_expr _)) _
+      (some (.CabsExpression _ (.CabsEpostincr _))) _) => true
+  | _ => false
+
+/-- A static assertion whose condition mentions `sizeof(type)` anywhere. -/
+private def assertMentionsSizeofType (sa : static_assert_declaration) : Bool :=
+  match sa with
+  | .Static_assert cond _ =>
+    (CabsDiff.tagListExpression cond).contains "CabsEsizeof_type"
+
+/-- An `Init_list` of eight `Init_expr` entries, none of them designated. -/
+private def initListShape (i : initializer_) : Bool :=
+  match i with
+  | .Init_list _ pairs =>
+    pairs.length = 8 &&
+      pairs.all fun (desig, init) =>
+        desig.isNone &&
+          (match init with | .Init_expr _ => true | .Init_list _ _ => false)
+  | .Init_expr _ => false
+
+private def decodeOracle (file : String) : IO (Except String translation_unit) := do
+  try
+    let src ← IO.FS.readFile (oracleDir ++ file)
+    match CabsImport.parseJson src with
+    | .ok (_, tu) => pure (.ok tu)
+    | .error e => pure (.error s!"decode {file}: {e}")
+  catch e =>
+    pure (.error s!"cannot read {oracleDir ++ file}: {e}")
+
+/-- The §3.2 counts of `wal_native_reference`, the fixture the shape rows and
+the count control read. -/
+private def walNativeCounts : List (String × Nat) :=
+  [ ("CabsSfor", 5), ("FC_expr", 5), ("FC_decl", 0),
+    ("Declaration_static_assert", 0), ("CabsEsizeof_expr", 14),
+    ("CabsEsizeof_type", 2), ("CabsEalignof", 0), ("CabsEoffsetof", 2),
+    ("CabsEstring", 76), ("CabsCharacter_const", 1), ("Init_list", 22),
+    ("CabsEpostincr", 25), ("CabsEpostdecr", 0), ("CabsEpreincr", 0),
+    ("CabsEpredecr", 0), ("TSpec_struct", 28) ]
+
+
 /-! ## Controls: the rows fail when a rule is removed or inverted -/
 
 /-- Both size forms type their non-void operand and refuse `void`; removing
@@ -514,6 +641,40 @@ private def controlExecMutant : Except String Unit := do
   expect (returnsInt forExprFunc 3) "the i++ program does not reach 3"
   expect (!returnsInt forMutantFunc 3) "the mutant reaches the original value 3"
 
+/-- A partial initializer zero-fills the unnamed elements and an absent
+initializer leaves the block undefined: dropping either rule flips one arm. -/
+private def controlArrayZeroFill : Except String Unit := do
+  expect (programOK arrayPartialFunc) "the partially initialized array is refused"
+  expect (returnsInt arrayPartialFunc 1) "the zero-filled elements are not zero"
+  expect (programOK arrayUninitFunc) "the uninitialized array is refused"
+  expect (faults arrayUninitFunc .uninitializedRead)
+    "the uninitialized element read does not fault"
+
+/-- A block-local declaration is accepted inside the block and refused after
+it, and a shadowing declaration is refused: dropping the scope rule drops the
+second and third arms, and returning the body's environment flips them. -/
+private def controlBlockScope : Except String Unit := do
+  expect (programOK blockInsideFunc) "a block-local declaration is refused inside"
+  expect (returnsInt blockInsideFunc 5) "the block-local value is not 5"
+  expect (!programOK blockAfterFunc) "a block-local name is visible after the block"
+  expect (!programOK blockShadowFunc) "a shadowing block declaration is accepted"
+
+/-- The decoded count comparison accepts the pinned histogram and rejects one
+perturbed count, naming the perturbed tag. -/
+private def controlCabsCount : IO (Except String Unit) := do
+  match (← decodeOracle "wal_native_reference.cabs.json") with
+  | .error e => pure (.error e)
+  | .ok tu =>
+    let counts := CabsDiff.tagCounts tu
+    match checkCounts counts walNativeCounts with
+    | .error e => pure (.error s!"the pinned histogram does not match: {e}")
+    | .ok () =>
+      match checkCounts counts (bumpFirst walNativeCounts) with
+      | .ok () => pure (.error "a perturbed count is reported as matching")
+      | .error msg =>
+        if msg.startsWith "CabsSfor:" then pure (.ok ())
+        else pure (.error s!"the perturbed count is reported as {msg}")
+
 private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
   let mut t := t0
   t ← pureRow t "control-sizeof-typing" controlSizeofTyping
@@ -524,6 +685,9 @@ private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "control-constEval-agreement" controlConstEvalAgreement
   t ← pureRow t "control-array-element-cast" controlArrayElementCast
   t ← pureRow t "control-exec-mutant" controlExecMutant
+  t ← pureRow t "control-array-zero-fill" controlArrayZeroFill
+  t ← pureRow t "control-block-scope" controlBlockScope
+  t ← pureRow t "control-cabs-count" (← controlCabsCount)
   pure (.ok t)
 
 /-! ## Admit rows: focused units and whole-program literals -/
@@ -718,10 +882,123 @@ private def runAdmit (t0 : Tally) : IO (Except UInt32 Tally) := do
         (refuseUnitRow (unitDir ++ u.file) u.kind u.construct src)
   if setupError then pure (.error 2) else pure (.ok t)
 
-/-! ## Groups completed by later rows -/
+/-! ## Cabs rows: the decoded fixtures and their pinned shapes -/
 
-private def runCabs (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
-private def runDocs (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
+private def fixtureRows : List FixtureRow :=
+  [ { row := "cabs-btree-layout-probe", file := "btree_layout_probe.cabs.json",
+      expected :=
+        [ ("CabsSfor", 1), ("FC_expr", 1), ("FC_decl", 0),
+          ("Declaration_static_assert", 62), ("CabsEsizeof_expr", 3),
+          ("CabsEsizeof_type", 32), ("CabsEalignof", 0), ("CabsEoffsetof", 92),
+          ("CabsEstring", 82), ("CabsCharacter_const", 0), ("Init_list", 1),
+          ("CabsEpostincr", 19), ("CabsEpostdecr", 1), ("CabsEpreincr", 22),
+          ("CabsEpredecr", 0), ("TSpec_struct", 26) ] },
+    { row := "cabs-btree-native-probe", file := "btree_native_probe.cabs.json",
+      expected :=
+        [ ("CabsSfor", 1), ("FC_expr", 1), ("FC_decl", 0),
+          ("Declaration_static_assert", 1), ("CabsEsizeof_expr", 3),
+          ("CabsEsizeof_type", 2), ("CabsEalignof", 0), ("CabsEoffsetof", 0),
+          ("CabsEstring", 23), ("CabsCharacter_const", 0), ("Init_list", 1),
+          ("CabsEpostincr", 18), ("CabsEpostdecr", 1), ("CabsEpreincr", 22),
+          ("CabsEpredecr", 0), ("TSpec_struct", 29) ] },
+    { row := "cabs-btree-pin", file := "btree_pin.cabs.json",
+      expected :=
+        [ ("CabsSfor", 1), ("FC_expr", 1), ("FC_decl", 0),
+          ("Declaration_static_assert", 0), ("CabsEsizeof_expr", 0),
+          ("CabsEsizeof_type", 0), ("CabsEalignof", 0), ("CabsEoffsetof", 0),
+          ("CabsEstring", 0), ("CabsCharacter_const", 0), ("Init_list", 1),
+          ("CabsEpostincr", 18), ("CabsEpostdecr", 1), ("CabsEpreincr", 22),
+          ("CabsEpredecr", 0), ("TSpec_struct", 23) ] },
+    { row := "cabs-wal-layout-probe", file := "wal_layout_probe.cabs.json",
+      expected :=
+        [ ("CabsSfor", 0), ("FC_expr", 0), ("FC_decl", 0),
+          ("Declaration_static_assert", 52), ("CabsEsizeof_expr", 4),
+          ("CabsEsizeof_type", 22), ("CabsEalignof", 4), ("CabsEoffsetof", 70),
+          ("CabsEstring", 48), ("CabsCharacter_const", 0), ("Init_list", 2),
+          ("CabsEpostincr", 18), ("CabsEpostdecr", 0), ("CabsEpreincr", 0),
+          ("CabsEpredecr", 0), ("TSpec_struct", 9) ] },
+    { row := "cabs-wal-native-reference", file := "wal_native_reference.cabs.json",
+      expected := walNativeCounts },
+    { row := "cabs-wal-pin", file := "wal_pin.cabs.json",
+      expected :=
+        [ ("CabsSfor", 0), ("FC_expr", 0), ("FC_decl", 0),
+          ("Declaration_static_assert", 0), ("CabsEsizeof_expr", 0),
+          ("CabsEsizeof_type", 0), ("CabsEalignof", 0), ("CabsEoffsetof", 0),
+          ("CabsEstring", 0), ("CabsCharacter_const", 0), ("Init_list", 0),
+          ("CabsEpostincr", 18), ("CabsEpostdecr", 0), ("CabsEpreincr", 0),
+          ("CabsEpredecr", 0), ("TSpec_struct", 8) ] } ]
+
+private def cabsCountRow (f : FixtureRow) : IO (Except String Unit) := do
+  match (← decodeOracle f.file) with
+  | .error e => pure (.error e)
+  | .ok tu => pure (checkCounts (CabsDiff.tagCounts tu) f.expected)
+
+private def cabsForShapeRow (tu : translation_unit) : Except String Unit :=
+  expect ((tuStatements tu).any isForShape)
+    "no CabsSfor with an FC_expr initializer and a CabsEpostincr update"
+
+private def cabsStaticAssertShapeRow (tu : translation_unit) : Except String Unit :=
+  expect ((tuDecls tu).any fun d => (staticAssertsOf d).any assertMentionsSizeofType)
+    "no Declaration_static_assert whose condition mentions CabsEsizeof_type"
+
+private def cabsInitShapeRow (tu : translation_unit) : Except String Unit :=
+  expect ((tuDecls tu).any fun d => (initializersOf d).any initListShape)
+    "no Init_list of eight undesignated Init_expr entries"
+
+private def runCabs (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let mut t := t0
+  let mut setupError := false
+  for f in fixtureRows do
+    t ← pureRow t f.row (← cabsCountRow f)
+  let shapeRows : List (String × String × (translation_unit → Except String Unit)) :=
+    [ ("cabs-for-shape", "wal_native_reference.cabs.json", cabsForShapeRow),
+      ("cabs-static-assert-shape", "wal_layout_probe.cabs.json", cabsStaticAssertShapeRow),
+      ("cabs-init-shape", "wal_native_reference.cabs.json", cabsInitShapeRow) ]
+  for (row, file, check) in shapeRows do
+    match (← decodeOracle file) with
+    | .error e => IO.eprintln s!"setup: {e}"; setupError := true
+    | .ok tu => t ← pureRow t row (check tu)
+  if setupError then pure (.error 2) else pure (.ok t)
+
+/-! ## Docs row: the boundary page states every recorded token -/
+
+/-- The rule names and boundary words the boundary page must state. -/
+private def docTokens : List String :=
+  [ "SStmt.block", "SStmt.declArray", "SExpr.sizeofType", "SExpr.sizeofExpr",
+    "SExpr.alignofType", "SExpr.offsetofField", "constEval", "SStmt.forLoop",
+    "Assignable.decay", "LibAssignable.objArray", "declArrayExec",
+    "break", "continue", "switch", "goto", "string", "designator",
+    "array parameter", "struct definition", "file-scope object",
+    "member access", "pointer depth" ]
+
+private def containsToken (src token : String) : Bool :=
+  (src.splitOn token).length > 1
+
+private def missingTokens (src : String) (tokens : List String) : List String :=
+  tokens.filter fun t => !containsToken src t
+
+/-- The page states every token; deleting the first token from the same text
+in memory makes the checker report exactly that token missing. -/
+private def docsCoverageRow : IO (Except String Unit) := do
+  let src ← IO.FS.readFile "docs/planning/c-coverage.md"
+  let missing := missingTokens src docTokens
+  if !missing.isEmpty then
+    pure (.error s!"boundary page is missing {missing}")
+  else
+    let first := docTokens.head!
+    let cut := String.intercalate "" (src.splitOn first)
+    let cutMissing := missingTokens cut docTokens
+    pure (if cutMissing = [first] then .ok ()
+          else .error s!"deletion control reported {cutMissing}, not [{first}]")
+
+private def runDocs (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let r ←
+    try
+      docsCoverageRow
+    catch e =>
+      pure (.error s!"cannot read docs/planning/c-coverage.md: {e}")
+  let t ← pureRow t0 "docs-coverage" r
+  pure (.ok t)
 
 end CoverageRun
 

@@ -24,6 +24,17 @@ integer-to-integer conversion, or two identical pointer types. Whether a
 particular conversion preserves the value is a fact about a run, not a typing
 premise; the shipped bodies assign `int` expressions to `uint64_t` locals, and
 that conversion is an integer conversion whatever the value.
+
+The judgment also types the added forms: a `block` body under its declarations
+with the *enclosing* environment as the conclusion and a freshness side
+condition on those declarations; a `declArray` at `.array t n` with an integral
+element type and assignable initializer elements; the four layout expressions
+`sizeofType`/`sizeofExpr`/`alignofType`/`offsetofField` at `u64`, with a
+non-`void` operand rule and the registry premise of `offsetofCheck`; and
+array-to-pointer decay in `Assignable` and in `LibAssignable.objArray` for a
+library object-pointer parameter. `constEval` folds the constant fragment and
+`constTrue` decides a static assertion's condition; `constEval_sound` states
+that the constant value is the runtime value.
 -/
 
 import Sealean.C.Source.Syntax

@@ -14,11 +14,22 @@ shift converts the left operand to the result type and the right only to its
 own promotion, a cast converts with `castVal`, a conditional expression
 evaluates one arm and converts it to the result type, indexing addresses
 `base + index * sizeof element`, address-of an indexed lvalue evaluates that
-same address without a load, an undefined value is `Val.undef`, and a load or
+same address without a load, a `sizeof`/`_Alignof`/`offsetof` expression is its
+layout or registry value, an undefined value is `Val.undef`, and a load or
 store uses the element type's chunk. Statements are
 relational, so the semantics needs no termination proof and a derivation is
 data a proof can recurse on. Every function here is a structural recursion over
 the syntax, so the kernel can reduce the evaluator over a concrete program.
+
+The statement forms added by the coverage expansion are the block, the local
+array declaration and the `for` lowering. A `block` steps into its body with
+the same continuation and does not restore the run-time environment; freshness
+in the static scope makes the leftover binding unobservable. A `declArray`
+allocates one block, stores the braced initializer's values at their element
+offsets, zero-fills the unnamed elements and binds the name to the first
+element's address; with no initializer the block stays undefined, so a read
+faults `uninitializedRead`. `forLoop` is an exact lowering over `loop` and
+`seq`, and a static assertion contributes no statement.
 
 Every conversion the typing judgment promises is performed by the relation.
 A declaration and a local assignment convert the initializer or right-hand

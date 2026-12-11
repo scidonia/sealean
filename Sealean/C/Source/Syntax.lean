@@ -17,21 +17,35 @@ The admitted subset is what the translation units use: `void`, `uint8_t`,
 types (`struct` at the size and alignment its declaration recorded, and
 fixed-length arrays); decimal and hexadecimal literals, the hexadecimal form
 taking C's unsuffixed constant order (`int`, `unsigned int`, `long`,
-`unsigned long`); variables; indexing; casts between integral types or between
-object pointers; address-of an indexed lvalue; struct field loads
-(`fieldLoad`), struct field addresses (`addrOfField`) and array-field decay
-(`decay`); calls as statements, and library calls as the `externCall` statement
-over the front-end signature table (`memcpy` at this slice), with `memcmp` and
+`unsigned long`), and character constants as their integer value; variables;
+indexing; casts between integral types or between object pointers; address-of
+an indexed lvalue; struct field loads (`fieldLoad`), struct field addresses
+(`addrOfField`) and array-field decay (`decay`); `sizeof` of a type or an
+expression, `_Alignof` of a type and `offsetof` of a registry field
+(`sizeofType`, `sizeofExpr`, `alignofType`, `offsetofField`); calls as
+statements, and library calls as the `externCall` statement over the front-end
+signature table (`memcpy` at this slice), with `memcmp` and
 `__builtin_bswap32` as pure expression nodes; `+ - * / %`; `& | ^`; `<< >>`;
 `== != < <= > >=`, with relational ordering admitted on two identical pointer
 types; `&&`, `||`; the conditional expression; unary `!` and `-`;
-declarations with or without an initializer; assignment and the `+=` compound
-assignment; `if`/`else if`/`else`, `while`, `do`/`while`, compound statements,
-and `return` with or without a value. A local is declared at the top level of a
-function body only, the shape the shipped translation units have. A
-post-increment pointer dereference is an untyped reader form only: it is
-lowered to a load and a pointer store before typing, and never reaches the
-typed syntax.
+declarations with or without an initializer, a local array declaration with an
+optional braced initializer (`declArray`), and the block form (`block`) that
+scopes a compound statement's direct declarations; assignment and the `+=`
+compound assignment; `if`/`else if`/`else`, `while`, `do`/`while`, `for` as the
+exact lowering `forLoop`, compound statements, and `return` with or without a
+value. A declaration is admitted as a direct child of a compound statement or
+as a `for` initializer; a static assertion is decided at translation time and
+emits no statement. A post-increment pointer dereference is an untyped reader
+form only: it is lowered to a load and a pointer store before typing, and never
+reaches the typed syntax.
+
+The subset's boundary is the adapter's, not a widening of this syntax:
+`break`, `continue`, `switch` and `goto`; string expressions and string
+storage; designators and nested or non-integral initializer lists; array
+parameters; struct definitions, anonymous structs and unknown tags; file-scope
+objects; general member access; and pointer depth beyond one are refused
+before a term is built (`docs/planning/c-coverage.md` §4). The preprocessor is
+the parser's: this layer consumes preprocessed text.
 
 Bodies and compound statements are right-nested `seq` chains, with `skip` for
 the empty statement, which is the shape the core statement form (`Sealean.Stmt`)
