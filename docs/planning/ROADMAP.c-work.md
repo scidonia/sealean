@@ -247,6 +247,36 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 8,
+      "source": "#proposal",
+      "reason": "the C4 README's admitted-unit pin wording is inaccurate and the programme record must correct it at the file the reader sees; C4 is merged, so add the README to C7's shared surfaces",
+      "changes": [
+        {
+          "item": "C7",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "README.md",
+            "AGENTS.md",
+            "docs/planning/ROADMAP.md",
+            "docs/c-work.md",
+            "docs/planning/ROADMAP.c-work.md",
+            "docs/planning/cerberus-oracle.md"
+          ],
+          "to": [
+            "README.md",
+            "AGENTS.md",
+            "docs/planning/ROADMAP.md",
+            "docs/c-work.md",
+            "docs/planning/ROADMAP.c-work.md",
+            "docs/planning/cerberus-oracle.md",
+            "tests/frontend/README.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/c-work",
@@ -427,7 +457,8 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "docs/planning/ROADMAP.md",
         "docs/c-work.md",
         "docs/planning/ROADMAP.c-work.md",
-        "docs/planning/cerberus-oracle.md"
+        "docs/planning/cerberus-oracle.md",
+        "tests/frontend/README.md"
       ],
       "profile": "Focused",
       "workflow": "build-first",
