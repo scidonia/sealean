@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -19,8 +19,13 @@
   that the source checker accepts, requires the program checker to refuse a
   literal annotated with the wrong type, and requires the structural
   comparator to reject the perturbed unit.
+  `--docs` reads `refusal/manifest.tsv` and `docs/planning/c-frontend.md` and
+  requires the page to state every distinct manifest construct, every admitted
+  C spelling, and every `STy` constructor name the adapter uses; a control
+  deletes the first required token in memory and requires the same check to
+  report exactly that token missing.
 
-  With no argument all four groups run. Rows are `PASS <row>` or
+  With no argument all five groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -68,20 +73,22 @@ private inductive Mode where
   | unit
   | refusals
   | controls
+  | docs
 
 private inductive Request where
   | help
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit, .refusals, .controls])
+  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .docs])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
   | ["--refusals"] => .ok (.run [.refusals])
   | ["--controls"] => .ok (.run [.controls])
+  | ["--docs"] => .ok (.run [.docs])
   | ["--help"] => .ok .help
   | _ => .error usage
 
@@ -1098,6 +1105,88 @@ private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
     t ← pureRow t "negative-comparator" (negativeComparatorRow orc)
     pure (.ok t)
 
+/-! ## docs row
+
+The page's type section is the reader-facing record of what the adapter
+admits. This row reads it and the manifest together: every construct the
+manifest refuses, every admitted C spelling, and every `STy` constructor name
+the adapter uses must occur literally in the page. A control deletes the first
+required token's first occurrence in memory and runs the same check, so a page
+that has been truncated back to a partial table is not accepted merely because
+the checker's token list moved with it. -/
+
+private def docsPagePath : String := "docs/planning/c-frontend.md"
+
+/-- The admitted C spellings the page's reference list carries. -/
+private def admittedCSpellings : List String :=
+  ["void", "unsigned char", "int", "signed", "signed int", "unsigned",
+   "unsigned int", "long", "long int", "signed long", "signed long int",
+   "long long", "long long int", "signed long long", "signed long long int",
+   "unsigned long", "unsigned long int", "unsigned long long",
+   "unsigned long long int", "uint8_t", "uint32_t", "uint64_t", "int32_t",
+   "int64_t", "int8_t", "int16_t", "uint16_t"]
+
+/-- The `STy` constructor names the page's type table carries. -/
+private def styNames : List String :=
+  [".void", ".u8", ".u32", ".u64", ".int", ".long", ".ptr", ".array", ".struct"]
+
+/-- The distinct `construct` values of the manifest's data rows, in order. -/
+private def manifestConstructs (text : String) : List String :=
+  ((text.splitOn "\n").drop 1).filterMap fun line =>
+    match line.splitOn "\t" with
+    | _ :: _ :: construct :: _ => some construct
+    | _ => none
+
+private def dedup (xs : List String) : List String :=
+  xs.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+
+/-- The required tokens: manifest constructs, admitted spellings, `STy` names. -/
+private def requiredDocsTokens (manifest : String) : List String :=
+  dedup (manifestConstructs manifest ++ admittedCSpellings ++ styNames)
+
+/-- The required tokens that do not occur literally in `page`. -/
+private def missingTokens (page : String) (tokens : List String) : List String :=
+  tokens.filter fun t => !page.contains t
+
+private def joinWith (sep : String) : List String → String
+  | [] => ""
+  | [s] => s
+  | s :: rest => s ++ sep ++ joinWith sep rest
+
+/-- `s` with the first occurrence of `sub` deleted and every later occurrence
+left in place. -/
+private def removeFirstSubstring (s sub : String) : String :=
+  match s.splitOn sub with
+  | [] => s
+  | first :: rest => first ++ joinWith sub rest
+
+private def docsPageRow (tokens : List String) (page : String) :
+    Except String Unit := do
+  let missing := missingTokens page tokens
+  if !missing.isEmpty then
+    throw s!"page lacks {missing.length} required tokens: {repr missing}"
+  let first ←
+    match tokens with
+    | [] => throw "no required tokens"
+    | t :: _ => pure t
+  let mutated := removeFirstSubstring page first
+  if mutated == page then
+    throw s!"control: {repr first} does not occur in the page"
+  let controlMissing := missingTokens mutated tokens
+  if controlMissing != [first] then
+    throw s!"control: deleting {repr first} made the check report {repr controlMissing}"
+
+private def runDocs (t0 : Tally) : IO (Except UInt32 Tally) := do
+  match (← readFileOr refusalManifestPath) with
+  | .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | .ok manifest =>
+    match (← readFileOr docsPagePath) with
+    | .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+    | .ok page =>
+      let t ← pureRow t0 "docs-page"
+        (docsPageRow (requiredDocsTokens manifest) page)
+      pure (.ok t)
+
 end TranslateRun
 
 def main (args : List String) : IO UInt32 := do
@@ -1126,6 +1215,10 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .controls =>
         match (← TranslateRun.runControls t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .docs =>
+        match (← TranslateRun.runDocs t) with
         | .ok t' => t := t'
         | .error code => return code
     IO.println s!"{t.passed} passed, {t.failed} failed"

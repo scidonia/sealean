@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the frontend translation modules and run the translation driver.
 #
-# usage: check.sh [--admit | --unit | --refusals | --controls | --help]
+# usage: check.sh [--admit | --unit | --refusals | --controls | --docs | --help]
 #
 # With no argument the driver runs every group. The script builds the library
 # modules and the staged Cabs decoder, prints the driver's rows, and exits 0
@@ -14,11 +14,12 @@ cd "$root" || exit 2
 
 usage() {
   cat <<'EOF'
-usage: check.sh [--admit | --unit | --refusals | --controls | --help]
+usage: check.sh [--admit | --unit | --refusals | --controls | --docs | --help]
   --admit     translate units/signature.c.i and units/admitted.c.i
   --unit      check units/json_parser.c.i against the oracle fixture
   --refusals  refuse refusal/*.c.i per the manifest and check their twins
   --controls  perturb the decoded oracle Cabs and check the comparator
+  --docs      require docs/planning/c-frontend.md to state the admitted tokens
   (no args)   run every group
   --help      show this message
 EOF
@@ -30,7 +31,7 @@ case "${1:-}" in
     usage
     exit 0
     ;;
-  --admit|--unit|--refusals|--controls)
+  --admit|--unit|--refusals|--controls|--docs)
     [ $# -eq 1 ] || { usage >&2; exit 2; }
     ;;
   "")

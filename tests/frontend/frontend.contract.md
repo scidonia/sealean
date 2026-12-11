@@ -573,6 +573,154 @@ driver and control rows that selection reads. F1's `--admit` rows, F2's
 unchanged by this section. This section is documentation and gates nothing:
 `--controls` never reads this file.
 
+### F5 — docs page row (`--docs`)
+
+The normative page: it states the Cabs-to-source mapping, the admitted and
+refused boundary, the position and error convention, the trust boundary, the
+rows and the limits, and it carries every refused construct and admitted
+spelling the adapter's boundary covers. The row checks the page's text against
+the manifest and the adapter's own token lists.
+
+**Actor.** A developer running the frontend harness from the repository root.
+
+**External boundary.** The process boundary of `bash tests/frontend/check.sh
+--docs`. The observable is the command's exit status, its stdout rows and its
+stderr failure lines. The harness builds `Sealean.C.Frontend.Parser`,
+`Sealean.C.Frontend.Translate` and `Sealean.C.Source.Program`, stages the
+read-only `tests/parser/CabsDiff.lean` olean, and runs `lake env lean --run
+tests/frontend/TranslateRun.lean --docs`; the driver reads the checked-in
+refusal manifest and the page and checks the page's text. The row is never
+phrased as a call to `requiredDocsTokens`, `missingTokens` or any other
+internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 56 data rows, carrying 51 distinct `construct` values in row order |
+| `docs/planning/c-frontend.md` | the normative page under test: 919 lines, 47,925 bytes, sha256 `ad1c94825b28624dd600cf732549f7b362c568a2f18aa73eb1991e82d5c71446` |
+| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `76c5002ca54cd0a3fe2f51a9cf2d3e368117d13e31c80f208c480906e4c1d1ef`) |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `da4d9cba65ac013acb6bb59f57a84aa5b02f62dd295c26ff8b89f731ede6b1df`) |
+| `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |
+| `Sealean/C/Frontend/Parser.lean` | read-only; fixes which constructs can reach the adapter |
+
+**The token model.** The row derives 87 required tokens, in this order:
+
+1. the manifest's distinct `construct` values in row order — 51 values from the
+   56 rows, because `Declaration_base`, `Params`, `CabsEconst`, `TSpec_name`
+   and `inferProgram` each occur on more than one row. The first token is
+   `CabsSfor`, the manifest's first data row;
+2. the 27 C spellings the page's reference lists carry: the 19 accepted
+   specifier spellings — `void`,
+   `unsigned char`, `int`, `signed`, `signed int`, `unsigned`,
+   `unsigned int`, `long`, `long int`, `signed long`, `signed long int`,
+   `long long`, `long long int`, `signed long long`,
+   `signed long long int`, `unsigned long`, `unsigned long int`,
+   `unsigned long long`, `unsigned long long int` — and the eight fixed-width
+   typedef names `uint8_t`, `uint32_t`, `uint64_t`, `int32_t`, `int64_t`,
+   `int8_t`, `int16_t`, `uint16_t` (the last three recorded opaque and refused
+   on use);
+3. the nine `STy` constructor names `.void`, `.u8`, `.u32`, `.u64`, `.int`,
+   `.long`, `.ptr`, `.array`, `.struct`.
+
+Every token must occur **literally** in the page: the test is substring
+containment of the token's bytes, not a semantic reading of the page. A token
+that occurs anywhere in the page — a table cell, a code block or running prose
+— satisfies the row.
+
+**Observable outcome.** The command exits 0, stdout contains `PASS docs-page`,
+and the run's total line is `1 passed, 0 failed`. The driver's assertions, in
+order, are:
+
+1. the manifest and the page are readable; otherwise the harness exits 2 with a
+   setup error before running the row;
+2. every required token occurs literally in the page; otherwise the row fails
+   with `page lacks <n> required tokens: <list of the missing ones>`;
+3. the control: the page contains `CabsSfor` (otherwise `control: "CabsSfor"
+   does not occur in the page`); the page's first occurrence of that token is
+   deleted **in memory**, leaving every later occurrence in place; and the same
+   check must then report exactly `["CabsSfor"]`, otherwise `control: deleting
+   "CabsSfor" made the check report <list>`.
+
+A failed `docs-page` prints `FAIL docs-page: <detail>` on stderr, the run's
+total reports the row as failed, and the harness exits 1.
+
+**Green totals.** On the S5 tree, `--docs` is `1 passed, 0 failed`; the other
+selections are `--admit` 2/0, `--unit` 7/0, `--refusals` 56/0 and `--controls`
+3/0, and the no-argument run of all five groups is `69 passed, 0 failed`
+(2 + 7 + 56 + 3 + 1).
+
+**The copy used for the pre-change observation.** The row cannot fail on the
+page as written, so the observation removes one required token from a copy of
+the S5 tree: the tracked files at HEAD `b40a322` plus the S5 working changes —
+the modified `tests/frontend/TranslateRun.lean` and `tests/frontend/check.sh`
+and the new untracked `docs/planning/c-frontend.md` — copied into a temporary
+directory outside the repository, excluding `.git`. The copy carries its own
+non-shared warm `.lake`, which is accepted because the page and driver are read
+at run time and the library modules are unchanged. Exactly one edit separates
+the copy from the tree: the page's only `CabsSfor` occurrence — the `` `for` ``
+row of the §5.1 table — is deleted, and every other file is byte-identical
+(366 other files digest-identical; only the page differs). The diff is:
+
+```diff
+@@ -491,7 +491,6 @@
+ 
+ | row | kind | construct | refused form |
+ | --- | --- | --- | --- |
+-| `for` | `unsupportedConstruct` | `CabsSfor` | `for` statement |
+ | `break` | `unsupportedConstruct` | `CabsSbreak` | `break` statement |
+ | `continue` | `unsupportedConstruct` | `CabsScontinue` | `continue` statement |
+ | `nested-decl` | `unsupportedConstruct` | `CabsSdecl` | declaration inside a branch or loop |
+```
+
+Under that cut the command exits 1, stdout has no `PASS docs-page` and the
+total is `0 passed, 1 failed`, and stderr carries
+`FAIL docs-page: page lacks 1 required tokens: ["CabsSfor"]`. That is the
+row's own second assertion firing: the first missing-token check fails, so the
+in-memory control is not reached under the cut; the control is exercised on the
+complete page in every passing run. Removing the `for` row removes no other
+required token, because the row contains only `for`, `CabsSfor` and the words
+of its refused-form cell, none of which is another required token. The cut has
+a caller on the boundary path (the page ← `runDocs` ← `main` ← `check.sh`),
+fires the row's own assertion deterministically, and no clock, thread, network
+or scheduler is involved. The other selections in the same copy are unchanged:
+`--admit` `2 passed, 0 failed`, `--unit` `7 passed, 0 failed`, `--refusals`
+`56 passed, 0 failed`, `--controls` `3 passed, 0 failed`, and the no-argument
+run is `68 passed, 1 failed`.
+
+**Focused command** (from the repository root; identical for the passing run and
+the cut copy above):
+
+```sh
+bash tests/frontend/check.sh --docs
+```
+
+Invariance runs in the cut copy:
+
+```sh
+bash tests/frontend/check.sh --admit
+bash tests/frontend/check.sh --unit
+bash tests/frontend/check.sh --refusals
+bash tests/frontend/check.sh --controls
+```
+
+They need Lean and the staged decoder only; no gcc, runtime, oracle, network or
+model is involved.
+
+**Mock shape.** None. The inputs are two checked-in text files and the built
+library, and the only boundaries are `check.sh` invoking `lake` and the driver
+reading the page and the manifest. There is no clock, network, model, service
+or mutable global to fake; the control mutates a copy of the page text in
+memory, not the file.
+
+**Scope of this section.** It binds the `--docs` selection and the page and
+manifest that selection reads. F1's `--admit` rows, F2's `--unit` rows, F3's
+`--refusals` rows and F4's `--controls` rows keep their own contracts and are
+unchanged by this section. The row does not compare the page's refusal-row
+count or its table membership, so those counts are maintained by review rather
+than asserted by the row. This section is documentation and gates nothing:
+`--docs` never reads this file.
+
 This file is test-only documentation. It gates nothing: neither `--admit`,
-`--unit`, `--refusals` nor `--controls` reads it, and it records the rows'
-contracts and the pre-change failures rather than executing them.
+`--unit`, `--refusals`, `--controls` nor `--docs` reads it, and it records the
+rows' contracts and the pre-change failures rather than executing them.
