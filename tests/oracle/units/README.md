@@ -41,6 +41,10 @@ The `--negative` run replaces the triage row with `PASS negative`.
 - The pinned Lean 4.35.0 toolchain, so `lake env lean --run` resolves the
   package imports. The generated Lean uses `maxRecDepth 2000000` and
   `maxHeartbeats 4000000`.
+- The package elaborated with `lake build` before the harness runs. The
+  generated Lean's imports resolve only from the package's elaborated
+  `.olean`s under `.lake/build/lib/lean`; on a fresh checkout that step has not
+  run and `lake env lean --run` fails with `unknown module prefix 'Sealean'`.
 - A temporary work directory, or `--work DIR` to keep the generated C, Lean,
   logs and the negative control's projection copy.
 
@@ -107,12 +111,15 @@ decode <case> ok=<0|1> kind=<intKeyLeaf|intKeyInterior|indexLeaf|indexInterior|-
 <unit> <case> ub=<token>
 ```
 
-The last form is the harness's record for an engine that reports undefined
-behaviour, where no defined stdout row exists. `ctx` is the C decoder's running
-checksum after the call and is native evidence, not a compared field. `reads`,
-`attempt` and `error` are model-only. The harness parses each row into
-`key=value` fields and never satisfies a column by the presence of tokens in a
-concatenated line.
+The last form is the canonical encoding for an engine that reports undefined
+behaviour, where no defined stdout row exists; the harness does not print such
+a row. It folds a UB observation into the case's divergence detail instead —
+`oracle=ub=<token>` and `native=ub=<class>` beside the model's row — and the
+grammar keeps the form as the encoding those details use. `ctx` is the C
+decoder's running checksum after the call and is native evidence, not a
+compared field. `reads`, `attempt` and `error` are model-only. The harness
+parses each row into `key=value` fields and never satisfies a column by the
+presence of tokens in a concatenated line.
 
 | column | checksum | frame | decode | comparison |
 | --- | --- | --- | --- | --- |
@@ -125,6 +132,10 @@ concatenated line.
 | `reads` | - | - | model only | model memory evidence |
 | `attempt` | - | - | model only on the varint-overflow row | triage evidence |
 | `error` | - | - | model only | classification evidence |
+
+The `attempt` extent is reconstructed from the page's first cell pointer, so it
+is that cell's attempted varint extent; on the single-cell `lookahead-exact`
+row the first cell pointer is the failing cell.
 
 The defined/UB column records the oracle's `Defined`/`Undefined` status and
 token and the native process's exit class (`0`, `sanitizer`, `abort`). These
@@ -260,6 +271,8 @@ bash tools/cerberus_oracle/build.sh \
 
 export PATH=/nix/store/1pin5ppvqb4k98yms7xw7xpwb88gilwh-gcc-wrapper-15.3.0/bin:$PATH
 export PATH=/home/sa_109093299163291667573/lean-toolchain/leanprover--lean4---v4.35.0/bin:$PATH
+
+lake build
 
 bash tools/oracle_differential.sh \
   --oracle "$WORK/src/_build/default/backend/driver/main.exe" \

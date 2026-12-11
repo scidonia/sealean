@@ -699,6 +699,14 @@ compare_checksum() {
   local m
   m=$(model_row "$case")
   [ -n "$m" ] || die_setup "model row missing for checksum $case"
+  if [ "$ORACLE_KIND" = ub ] || [ "$NATIVE_KIND" = ub ]; then
+    detail="model $(printf '%s' "$m" | sed 's/^checksum [^ ]* //'); oracle="
+    if [ "$ORACLE_KIND" = ub ]; then detail+="ub=$ORACLE_UB"; else detail+="a=$(row_get "$ORACLE_ROW" a) b=$(row_get "$ORACLE_ROW" b)"; fi
+    detail+="; native="
+    if [ "$NATIVE_KIND" = ub ]; then detail+="ub=$NATIVE_UB"; else detail+="a=$(row_get "$NATIVE_ROW" a) b=$(row_get "$NATIVE_ROW" b)"; fi
+    report_case wal_checksum "$case" 1 "$detail"
+    return
+  fi
   oa=$(row_get "$ORACLE_ROW" a); ob=$(row_get "$ORACLE_ROW" b)
   na=$(row_get "$NATIVE_ROW" a); nb=$(row_get "$NATIVE_ROW" b)
   ma=$(row_get "$m" a); mb=$(row_get "$m" b)
