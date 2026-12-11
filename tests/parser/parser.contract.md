@@ -97,8 +97,9 @@ PASS fixtures-readonly
   outside it is a failed run, not a warning.
 - Every admitted tag must be either observed in at least one fixture or
   exercised by one focused row. The focused set is exactly `CabsScontinue`,
-  `CabsEpredecr`, `AS_type`, `FC_decl`; those four are the only admitted tags
-  allowed to have `fixture=0` in differential mode.
+  `CabsEpredecr`, `AS_type`, `FC_decl`, `SC_auto`, `SC_register`,
+  `SC_Thread_local`; those seven are the only admitted tags allowed to have
+  `fixture=0` in differential mode.
 - `CabsEpostdecr` and `TSpec_float` are fixture-evidenced and are not
   focused-only.
 
@@ -235,7 +236,7 @@ The checks are not vacuous:
   position rows and `PASS fixtures-readonly` fail for a parser that emits a
   parallel or partial AST, or that writes the fixtures;
 - the focused expected-term comparisons fail for a parser that does not build
-  those four constructs.
+  those seven constructs.
 
 ## Scope
 

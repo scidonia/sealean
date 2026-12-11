@@ -1200,18 +1200,8 @@ partial def cmpSpecifiers (path : String) (x y : specifiers) : Diff := do
   cmpAttributes (field path "specifier_attributes")
     x.specifier_attributes y.specifier_attributes
 
-partial def cmpStorageClass (path : String)
-    (x y : storage_class_specifier) : Diff :=
-  match x with
-  | .SC_Thread_local => unsupported "storage_class_specifier" "SC_Thread_local"
-  | .SC_auto => unsupported "storage_class_specifier" "SC_auto"
-  | .SC_register => unsupported "storage_class_specifier" "SC_register"
-  | .SC_typedef | .SC_extern | .SC_static =>
-    match y with
-    | .SC_Thread_local => unsupported "storage_class_specifier" "SC_Thread_local"
-    | .SC_auto => unsupported "storage_class_specifier" "SC_auto"
-    | .SC_register => unsupported "storage_class_specifier" "SC_register"
-    | _ => cmpEnum path "storage_class_specifier" x y
+partial def cmpStorageClass (path : String) (x y : storage_class_specifier) : Diff :=
+  cmpEnum path "storage_class_specifier" x y
 
 partial def cmpTypeQualifier (path : String) (x y : cabs_type_qualifier) : Diff :=
   match x, y with
@@ -2021,6 +2011,7 @@ def admittedTags : List String :=
     "Struct_declaration", "SDecl_simple", "AS_expr", "AS_type",
     "Q_const", "Q_restrict", "Q_volatile",
     "SC_typedef", "SC_extern", "SC_static",
+    "SC_Thread_local", "SC_auto", "SC_register",
     "FS_inline", "FS_Noreturn",
     "Declarator", "PDecl", "DDecl_identifier", "DDecl_function",
     "DDecl_array", "DDecl_declarator", "ADecl", "ADeclSize_expression",
@@ -2051,7 +2042,8 @@ def admittedTags : List String :=
     "CabsEncPrefix_u8", "CabsEncPrefix_u", "CabsEncPrefix_U", "CabsEncPrefix_L" ]
 
 def focusedTags : List String :=
-  ["CabsScontinue", "CabsEpredecr", "AS_type", "FC_decl"]
+  ["CabsScontinue", "CabsEpredecr", "AS_type", "FC_decl",
+   "SC_auto", "SC_register", "SC_Thread_local"]
 
 def enumFamilyTags : List String :=
   [ "CabsAddress", "CabsIndirection", "CabsPlus", "CabsMinus", "CabsBnot",

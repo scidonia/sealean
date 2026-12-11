@@ -191,12 +191,41 @@ private def expectedForDecl : translation_unit :=
         (some (expr (.CabsEpostincr (identE "i"))))
         (stmt .CabsSnull)) ]))
 
+private def specsWithStorage (sc : storage_class_specifier)
+    (ts : cabs_type_specifier_) : specifiers where
+  storage_classes := [sc]
+  type_specifiers := [tspec ts]
+  type_qualifiers := []
+  function_specifiers := []
+  alignment_specifiers := []
+  specifier_attributes := attrs0
+
+private def expectedRegister : translation_unit :=
+  voidFunBody (stmt (.CabsSblock
+    [ stmt (.CabsSdecl (.Declaration_base attrs0
+        (specsWithStorage .SC_register .TSpec_int)
+        [.InitDecl loc (.Declarator none (.DDecl_identifier attrs0 (iid "x"))) none])) ]))
+
+private def expectedAuto : translation_unit :=
+  voidFunBody (stmt (.CabsSblock
+    [ stmt (.CabsSdecl (.Declaration_base attrs0
+        (specsWithStorage .SC_auto .TSpec_int)
+        [.InitDecl loc (.Declarator none (.DDecl_identifier attrs0 (iid "y"))) none])) ]))
+
+private def expectedThreadLocal : translation_unit :=
+  .TUnit [.EDecl_decl (.Declaration_base attrs0
+    (specsWithStorage .SC_Thread_local .TSpec_int)
+    [.InitDecl loc (.Declarator none (.DDecl_identifier attrs0 (iid "z"))) none])]
+
 private def expectedFor (stem : String) : Option translation_unit :=
   match stem with
   | "continue" => some expectedContinue
   | "predecr" => some expectedPredecr
   | "alignas-type" => some expectedAlignas
   | "for-decl" => some expectedForDecl
+  | "register" => some expectedRegister
+  | "auto" => some expectedAuto
+  | "thread-local" => some expectedThreadLocal
   | _ => none
 
 /-! ## Row helpers -/
