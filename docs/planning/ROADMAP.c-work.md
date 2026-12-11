@@ -1,7 +1,7 @@
 # C work - semantics fidelity, front end and oracle
 
-The safety-law programme closed with S1-S4. The remaining C work has two
-independent tracks:
+The safety-law programme closed with S1-S7. The C work has two independent
+tracks:
 
 1. **Semantics fidelity.** The btree `DecodeSafetyClaim` was proved over a model
    whose varint, read set and four-byte cell-size clamp were the identified gaps.
@@ -9,14 +9,15 @@ independent tracks:
    and the four-byte clamp; the claim is re-proved and the native route/contract
    re-run. The native pager-shaped allocation is clean; the exact-512 ASan
    observation is the model's read-set gap.
-2. **Front end and oracle.** The cerberus-lean port has no Lean C parser: the
-   OCaml Menhir/ocamllex parser produces Cabs JSON, the Lean `CabsImport` and the
-   Cabs→Core pipeline consume it. The parser spike showed a bounded Lean
-   lexer/parser can match the OCaml Cabs structurally on a WAL-shaped unit and
-   refuted cheap wholesale replacement. Package the offline Cabs bridge as the
-   reference, then build a Lean parser for the admitted subset, an adapter to
-   `Sealean.C.Source`, and a differential oracle for the existing units; expand
-   coverage only as the reference and the adapter justify it.
+2. **Front end and oracle.** At the start of this work the cerberus-lean port
+   had no Lean C parser of its own: the OCaml Menhir/ocamllex parser produced
+   Cabs JSON, and the Lean `CabsImport` and the Cabs-to-Core pipeline consumed
+   it. C2 pinned and packaged the offline Cabs bridge as the reference. C3
+   vendored the fork's generated Cabs types and built the Lean lexer/parser for
+   the admitted subset, C4 added the adapter to `Sealean.C.Source`, C5 added
+   the differential oracle for the existing units, and C6 expanded coverage as
+   the reference and the adapter justified it. The oracle remains a development
+   reference.
 
 **Trust boundaries, stated up front.** The OCaml parser/oracle is a development
 reference, not a kernel component; the Lean parser/adapter is the delivery; the
@@ -35,6 +36,34 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
 | 3 | C4 Cabs→Source adapter |
 | 4 | C6 coverage expansion |
 | 5 | C7 record |
+
+### Delivered state and residuals
+
+Waves 1-4 are delivered; wave 5 is this record. The merge commits are C1
+`d569b4c04fd5f4b415c84194cd79a860f8fc3d16`, C2
+`d7c0b6e9c97dc0773117253f00bd9acf8f724b3c`, C3
+`9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, C4
+`f12b7c4693212b22a0a47f95ce39f805c686b8f4`, C5
+`999ac2a9a44ff2337ab6bb9350635bd4ae065114` and C6
+`e5d4e29287395f5f4be82385be6e395998c32a3c`. `docs/c-work.md` is the
+programme record. The `units/admitted.c.i` pin is recorded both in
+`tests/frontend/README.md` and in the §8.7 table of
+`docs/planning/c-frontend.md`.
+
+Residuals:
+
+- **Pointer `+=`.** `p += k` on a pointer variable with a literal index is
+  admitted by the source typing at `Sealean/C/Source/Typing.lean:1494-1499`
+  (the `.add` pointer arm; `.sub` mirrors it at `1508-1516`), translated by the
+  adapter at `Sealean/C/Frontend/Translate.lean:831-834`, and stated at
+  `docs/c-semantics.md:432-434`. Only `-=` is pinned, by `admit-pointer-sub` in
+  `tests/coverage-c/CoverageRun.lean:886`; the `+=` form is an open coverage
+  gap with no row.
+- **C3 parenthetical.** The C3 outcome above says "initializers and literals".
+  The Lean parser admits initializers, while the adapter refuses a `for`
+  declaration initializer (`refuse-for-decl`). C3's operative outcome is met;
+  the parenthetical is broader than the adapter and is recorded here as a note,
+  not by rewriting the outcome.
 
 ```json
 {

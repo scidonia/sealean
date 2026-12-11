@@ -4,8 +4,10 @@
 fixture. `units/manifest.tsv` records the bytes, sha256 and cpp vector of
 `units/json_parser.c.i` and of the handwritten `units/signature.c.i`;
 `oracle/manifest.tsv` records the same for `oracle/json_parser.cabs.json`.
-`units/admitted.c.i` has no manifest row: its pin is the one recorded only in
-this file. Paths under `units/` and `oracle/` are relative to this directory;
+`units/admitted.c.i` has no manifest row: its pin is recorded both in the
+`Pinned values` list below and in the pin table of
+`docs/planning/c-frontend.md` §8.7. Paths under `units/` and `oracle/` are
+relative to this directory;
 paths under `c/` and `docs/` are relative to the repository root.
 
 ## Pinned values

@@ -526,3 +526,24 @@ properties are outside the model and are not claimed. The btree case's theorem
 `decodeSafetyClaim` is over the model's page domain, and its native route is an
 access-level observation under the recorded allocation shapes rather than a
 claim about a binary or an exploit.
+
+## C work - semantics fidelity, front end and oracle
+
+The C-work programme followed the safety-law programme. Items C1-C6 are
+delivered and merged, and C7 records the programme; see
+[ROADMAP.c-work.md](ROADMAP.c-work.md) for the work breakdown and
+[../c-work.md](../c-work.md) for the record and its residuals. C1 closes the
+btree model gaps and re-proves `DecodeSafetyClaim` over big-endian varints, the
+recorded read set and the four-byte cell-size clamp. C2 packs the OCaml
+Cerberus Cabs bridge, C3 vendors the fork's generated Cabs types and builds the
+Lean lexer/parser, C4 translates the parsed Cabs into `Sealean.C.Source`, C5
+differentially tests the admitted units, and C6 expands the admitted subset and
+its coverage.
+
+The boundary is that the admitted subset is translated into the source
+semantics and tested, not proved: the kernel theorems are about the emitted
+`Sealean.C.Source` terms, the translation is tested, and no compiler, binary,
+ABI, exploit or reachability correspondence is claimed. The component records
+are [c-frontend.md](c-frontend.md), [lean-c-parser.md](lean-c-parser.md),
+[c-coverage.md](c-coverage.md), [cerberus-oracle.md](cerberus-oracle.md) and
+[../safety.md](../safety.md).
