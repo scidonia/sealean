@@ -136,7 +136,7 @@ oracle's: `prefix/lib/cerberus-lib/runtime` links to the supplied runtime tree
 and `repo` links to the repository, so no absolute path reaches a comparison.
 `-undef` removes the compiler's predefined macros. The `gcc` of the pinned
 toolchain must be on `PATH`; on a host whose shell carries no `gcc`, prefix the
-pinned wrapper directory from `docs/planning/cerberus-oracle.md` §3. The script
+pinned wrapper directory from `docs/planning/cerberus-oracle.md` §8. The script
 fails closed with a setup error when `gcc` or `--runtime` is missing and never
 silently skips a unit.
 
@@ -184,9 +184,9 @@ parity.
 `Parser.parseUnit (inputPath src : String) : Except ParseError
 translation_unit` is the single parser entry point. The admitted set is the
 **Cabs AST constructor vocabulary** in Lean spelling; the authoritative list is
-`admittedTags` in `tests/parser/CabsDiff.lean` (142 names). A construct outside
-that set is refused, never replaced by a partial AST or a hand-written parallel
-node.
+`admittedTags` in `tests/parser/CabsDiff.lean` (142 names), and the driver
+enforces it (§3.4). A construct outside that set is refused, never replaced by
+a partial AST or a hand-written parallel node.
 
 ### 3.1 Differentially evidenced
 
@@ -197,13 +197,13 @@ count rows equal on both sides:
   `FunDef`, `Declaration_base`, `Declaration_static_assert`, `InitDecl`,
   `specifiers` with its six fields `storage_classes`, `type_specifiers`,
   `type_qualifiers`, `function_specifiers`, `alignment_specifiers`,
-  `specifier_attrs`; `Attrs`, `attribute0`, `Identifier`.
+  `specifier_attributes` (the JSON key is `specifier_attrs`); `Attrs`,
+  `attribute0`, `Identifier`.
 - Specifiers and types: `TSpec`; `TSpec_void`, `TSpec_char`, `TSpec_short`,
   `TSpec_int`, `TSpec_long`, `TSpec_float`, `TSpec_double`, `TSpec_signed`,
   `TSpec_unsigned`, `TSpec_struct`, `TSpec_union`, `TSpec_name`;
   `Struct_declaration`, `SDecl_simple`, `AS_expr`; `Q_const`, `Q_restrict`,
-  `Q_volatile`; `SC_typedef`, `SC_extern`, `SC_static`, `FS_inline`,
-  `FS_Noreturn`.
+  `Q_volatile`; `SC_typedef`, `SC_extern`, `SC_static`, `FS_Noreturn`.
 - Declarators: `Declarator`, `PDecl`, `DDecl_identifier`, `DDecl_function`,
   `DDecl_array`, `DDecl_declarator`, `ADecl`, `ADeclSize_expression`, `Params`,
   `PDeclaration_decl`, `PDeclaration_abs_decl`, `Type_name`, `AbsDecl_pointer`.
@@ -222,8 +222,9 @@ count rows equal on both sides:
   production is uniform: `cabs_binary_operator`, `cabs_unary_operator`,
   `cabs_assignment_operator`, `cabs_integer_suffix`, `cabs_character_prefix`,
   `cabs_encoding_prefix`, `storage_class_specifier`, `cabs_type_qualifier`,
-  `function_specifier`. The rows report the members the fixtures exercise;
-  unexercised members are not claimed as observed.
+  `function_specifier`. The rows report the members the fixtures exercise.
+  Unexercised members are either exercised by a focused row (§3.2) or admitted
+  by the family exemption of §3.4; none is claimed as observed.
 
 `CabsEpostdecr`, `TSpec_float`, `CabsSnull` and `CabsSbreak` are
 fixture-evidenced (3, 2, 76 and 3 occurrences respectively) and need no focused
@@ -231,7 +232,7 @@ row.
 
 ### 3.2 Focused rows (not fixture-evidenced)
 
-Seven admitted tags have zero fixture occurrences and are exercised by one
+Eight admitted tags have zero fixture occurrences and are exercised by one
 preprocessed snippet each under `tests/parser/focused/`, compared against an
 expected Cabs term in `tests/parser/CabsRun.lean`:
 
@@ -244,11 +245,13 @@ expected Cabs term in `tests/parser/CabsRun.lean`:
 | `SC_auto` | `void f(void) { auto int y; }` |
 | `SC_register` | `void f(void) { register int x; }` |
 | `SC_Thread_local` | `_Thread_local int z;` |
+| `FS_inline` | `inline void f(void) { }` |
 
 These are focused checks, not oracle differential: no fixture exists for them.
 The three storage-class members belong to the admitted
-`storage_class_specifier` family; the focused rows give the previously
-unexercised members evidence. The `unit focused-<stem>` and
+`storage_class_specifier` family, and `FS_inline` belongs to the admitted
+`function_specifier` family; the focused rows give the previously unexercised
+members evidence. The `unit focused-<stem>` and
 `construct <tag> fixture=<expected> parser=<observed>` rows are the evidence;
 the `constructs` value is the parsed non-location histogram sum, which equals
 the sum of the expected `fixture=` counts.
@@ -260,6 +263,32 @@ carries `Params` with `is_variadic` true. Parenthesised **named** declarators
 (`DDecl_declarator`) are admitted because `stdlib.h`'s `qsort` parameter uses
 one. Abstract parenthesised and direct abstract declarator forms are refused
 (§4).
+
+### 3.4 Admitted-set rule (enforced)
+
+`tests/parser/CabsRun.lean` enforces three rules over a run's row tags, using
+`admittedTags`, `focusedTags` and `enumFamilyTags` from `CabsDiff.lean`:
+
+1. every tag observed in a fixture, or occurring in a focused row's expected or
+   parsed term, is in `admittedTags`;
+2. every `focusedTags` entry occurs in at least one focused row's expected or
+   parsed term;
+3. every `admittedTags` entry is observed, focused, or a member of an exempt
+   enum family.
+
+The exempt set is exactly the admitted constructors of the nine enum families
+`cabs_unary_operator`, `cabs_binary_operator`, `cabs_assignment_operator`,
+`cabs_integer_suffix`, `cabs_character_prefix`, `cabs_encoding_prefix`,
+`storage_class_specifier`, `cabs_type_qualifier` and `function_specifier`, as
+recorded in `enumFamilyTags` (58 names). `Q_Atomic` is refused and is not in
+the exempt set.
+
+A clean run that selected differential or focused rows prints
+`PASS admitted-set`. The row is guarded by a same-run synthetic control: the
+predicate is run over injected tags and must report one violation of each of
+the three classes, so a check that silently passed everything would fail the
+row. A violation prints `FAIL admitted-set: <detail>` and exits 1; a
+refusal-only run prints no such row.
 
 ## 4. Refused constructs
 
@@ -282,12 +311,14 @@ The refused parser constructs, by the outermost Cabs node of the alternative:
   `Q_Atomic`; `SDecl_bitfield`; `Declaration_attribute`; `Struct_assert`;
   `AbsDecl_direct`; `ADeclSize_asterisk`; `Desig_array`; all `EDecl_*CN`
   constructors.
-- Lexical/directive: `#<word>` for any directive other than a line marker
-  (`#pragma`, `#ident`, the keyword `#line`, bare `#`), `magic-comment`,
-  `switch`, `goto`, `enum`, `typeof`, `_Generic`, `_Bool`, `_Complex`,
-  `_Atomic`, `asm`, `__asm__`, `__volatile__`,
-  `__builtin_types_compatible_p`, `__builtin_choose_expr`, the `__cerb_va_*`
-  forms, `__cerb_printtype` and `__BMC_ASSUME`.
+- Lexical refusals (`kind = lexical`): `#<word>` for any directive other than a
+  line marker (`#pragma`, `#ident`, the keyword `#line`, bare `#`), and
+  `magic-comment`.
+- Parser-refused keywords (`kind = unsupportedConstruct`): `switch`, `goto`,
+  `enum`, `typeof`, `_Generic`, `_Bool`, `_Complex`, `_Atomic`, `asm`,
+  `__asm__`, `__volatile__`, `__builtin_types_compatible_p`,
+  `__builtin_choose_expr`, the `__cerb_va_*` forms, `__cerb_printtype` and
+  `__BMC_ASSUME`.
 
 Subsumed names: `DAbs_abs_declarator`, `DAbs_array`, `DAbs_function` are
 refused under `AbsDecl_direct`; `ADeclSize_asterisk` shares that direct
@@ -315,11 +346,14 @@ The six fixtures are `tests/oracle/cabs/<unit>.cabs.json` for
 fixtures-readonly row compares their sha256 values before and after a `--verify`
 run.
 
-`tests/parser/CabsDiff.lean` is the fork's `lean_frontend/CabsImport.lean` at
-fork commit `77229f8`, sha256
-`4c4d952aa5a23bb637d8498a6ea8b541fd75ad4853b8a55d530b4204259b8928`, copied
-verbatim except its provenance header and import block. The fork imports
-`Cabs` and `CerbLocation`; the vendored file carries both, so the imports are
+`tests/parser/CabsDiff.lean` begins with the fork's
+`lean_frontend/CabsImport.lean` at fork commit `77229f8`, sha256
+`4c4d952aa5a23bb637d8498a6ea8b541fd75ad4853b8a55d530b4204259b8928`. The decoder
+portion (the fork file minus its import block) is copied verbatim after a
+provenance header; the file then adds the comparator, histogram and perturbation
+code. The fork imports four modules — `Lean.Data.Json`, `Cabs`,
+`CerbLocation`, `Std.Data.HashSet`; `Cabs` and `CerbLocation` resolve to
+`Sealean.C.Frontend.Cabs`, so the import block is
 `Sealean.C.Frontend.Cabs`, `Lean.Data.Json` and `Std.Data.HashSet`. The
 `CabsImport` namespace and `parseJson : String → Except String (String ×
 translation_unit)` are unchanged; the returned digest is validated but not
@@ -376,6 +410,7 @@ position <unit> <index> file=<f> line=<n> lexingLine=<n> status=pass
 refuse <construct> file=<f> line=<n> status=pass
 PASS negative-comparator
 PASS fixtures-readonly
+PASS admitted-set
 ```
 
 `constructs` is the total number of Cabs AST constructor nodes counted by the
@@ -384,16 +419,17 @@ per-tag counts, not the number of distinct tags. A `construct` row is printed
 for each tag present in either side of a differential job, or in the focused
 expected term; counts must be equal.
 
-The observed integrated run on the item branch prints **921 passed, 0 failed**:
+The observed integrated run on the item branch prints **939 passed, 0 failed**:
 
 | rows | count |
 | --- | --- |
-| `unit` (6 fixtures + 7 focused) | 13 |
-| `construct` (fixtures + focused) | 725 |
+| `unit` (6 fixtures + 8 focused) | 14 |
+| `construct` (fixtures + focused) | 741 |
 | `position` | 138 |
 | `refuse` (43 manifest rows) | 43 |
 | `PASS negative-comparator` | 1 |
 | `PASS fixtures-readonly` | 1 |
+| `PASS admitted-set` | 1 |
 
 The six fixture `unit` rows are:
 
@@ -409,20 +445,21 @@ unit wal_pin           decls=85  constructs=4091  origin_unit=16 origin_prelude=
 Modes:
 
 - `--vendor` runs only the four vendor rows and combines with nothing.
-- `--verify --runtime DIR` runs the six differential jobs and the seven focused
+- `--verify --runtime DIR` runs the six differential jobs and the eight focused
   rows; it requires the pinned `gcc` on `PATH`.
 - `--refusals` runs the 43 manifest rows and their twins; it needs no runtime
   and no compiler because the snippets are checked-in preprocessed text.
 - `--negative` is a modifier requiring `--verify` or `--refusals`. With
-  `--verify` it perturbs a non-location scalar field of a decoded unit (an
+  `--verify` it perturbs a non-location scalar field of a parsed unit (an
   identifier name) and requires the comparator to report a mismatch, printing
   `PASS negative-comparator`; with `--refusals` the affirmative twins are the
   selective control.
 - `--verify` and `--refusals` combine; the gate uses both.
 - Exit status is 0 when every selected row passed, 1 on a row failure, and 2 on
-  a usage or setup error. The script resolves the repository root from its own
-  path, writes only in its staging directory, and never opens a fixture for
-  writing.
+  usage or setup error. The script resolves the repository root from its own
+  path; its only writes are its staging directory and the toolchain's build
+  output under the repository's `.lake`. It writes no tracked file and never
+  opens a fixture for writing.
 
 ## 6. Build and checks
 
@@ -453,7 +490,7 @@ the axioms script exited 0.
 - **Refusal twins are validated only through the gate.** A twin is evidence
   only when its `refuse` row runs; no oracle fixture exists for the refused or
   focused constructs.
-- **The admitted set is bounded by six fixtures plus seven focused snippets.**
+- **The admitted set is bounded by six fixtures plus eight focused snippets.**
   Enum-family members that neither side exercises are admitted by family and
   are not claimed as observed. A regenerated fixture with a different header
   set or unit surface changes the measured set and is a plan/contract revision,
@@ -462,7 +499,7 @@ the axioms script exited 0.
   vector is an external build step, and its implementation is not modeled or
   verified.
 - **No compiler or binary claim.** This route establishes structural agreement
-  of the parsed Cabs AST with the pinned oracle on six units and seven focused
+  of the parsed Cabs AST with the pinned oracle on six units and eight focused
   snippets. It does not establish C semantics, executable behavior, ABI
   compatibility, or a compiler correspondence.
 
