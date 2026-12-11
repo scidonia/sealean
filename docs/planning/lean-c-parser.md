@@ -349,9 +349,10 @@ run.
 `tests/parser/CabsDiff.lean` begins with the fork's
 `lean_frontend/CabsImport.lean` at fork commit `77229f8`, sha256
 `4c4d952aa5a23bb637d8498a6ea8b541fd75ad4853b8a55d530b4204259b8928`. The decoder
-portion (the fork file minus its import block) is copied verbatim after a
-provenance header; the file then adds the comparator, histogram and perturbation
-code. The fork imports four modules — `Lean.Data.Json`, `Cabs`,
+portion (the fork file through `end CabsImport`, minus its import block) is
+copied verbatim after a provenance header; the fork's post-namespace
+`runDigest` helper is not included, and the file then adds the comparator,
+histogram and perturbation code. The fork imports four modules — `Lean.Data.Json`, `Cabs`,
 `CerbLocation`, `Std.Data.HashSet`; `Cabs` and `CerbLocation` resolve to
 `Sealean.C.Frontend.Cabs`, so the import block is
 `Sealean.C.Frontend.Cabs`, `Lean.Data.Json` and `Std.Data.HashSet`. The

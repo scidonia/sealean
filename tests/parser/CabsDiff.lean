@@ -4,12 +4,13 @@
   Source: OathTech/cerberus-lean, `lean_frontend/CabsImport.lean`, fork commit
   77229f8463f27c86b9ed1fa8d9cfbd8888b7d070, sha256
   4c4d952aa5a23bb637d8498a6ea8b541fd75ad4853b8a55d530b4204259b8928.
-  Copied verbatim except this header and the import block below: the fork
-  imports `Cabs` and `CerbLocation`, which the vendored
-  `Sealean.C.Frontend.Cabs` contains, so the imports here are
+  Copied verbatim through the `CabsImport` namespace, except this header and
+  the import block below: the fork imports `Cabs` and `CerbLocation`, which the
+  vendored `Sealean.C.Frontend.Cabs` contains, so the imports here are
   `Sealean.C.Frontend.Cabs`, `Lean.Data.Json` and `Std.Data.HashSet`. The
   `CabsImport` namespace and its
-  `parseJson : String → Except String (String × translation_unit)` are unchanged.
+  `parseJson : String → Except String (String × translation_unit)` are unchanged;
+  the fork's post-namespace `runDigest` helper is not included.
 
   The fork is distributed under the BSD-2-Clause licence; the notice and the
   regeneration recipe are recorded in `docs/planning/lean-c-parser.md`.
