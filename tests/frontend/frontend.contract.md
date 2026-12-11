@@ -64,8 +64,7 @@ are the driver's own: a parse or translation failure prints the parser or transl
 `parameter lists differ: ...`. An unreadable fixture or a build failure exits 2
 without running the row.
 
-**Focused command** (from the repository root; identical for the passing run and
-the cut copy below):
+**Focused command** (from the repository root):
 
 ```sh
 bash tests/frontend/check.sh --admit
@@ -79,39 +78,24 @@ preprocessed text file, the typing authority is the built library, and the only
 boundaries are `check.sh` invoking `lake` and the driver reading the fixture.
 There is no clock, network, model, service or mutable global to fake.
 
-**The copy used for the pre-change observation.** The scenario cannot run
-at base revision `9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
-`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`, so the
-pre-change observation is made on a filesystem copy of the working tree that adds
-the adapter module and the frontend harness to that base — the tracked files at
-the base plus the adapter and harness files — into a temporary directory
-outside the repository, excluding `.git` and `.lake` so the copy
-cannot share or pollute build state. The copy is built and run with the same
-toolchain and the same command as the real tree, and only one localized edit is
-applied to the copy's `Sealean/C/Frontend/Translate.lean`: in `pointerType`,
-the single-`PDecl`, no-inner-pointer branch returns `pure base` instead of
-`pure (.ptr base)`, removing the one-level pointer mapping and nothing else.
-`tests/frontend/TranslateRun.lean`, `tests/frontend/check.sh`,
-`tests/frontend/units/signature.c.i` and every other file are byte-identical in
-the two runs.
-
-Under that cut the command exits 1, stdout has no `PASS admit-signature` and the
-total is `0 passed, 2 failed`, and stderr carries two failures.
-`FAIL admit-signature: parameter lists differ: …` names the observed parameter
-list with `p` at `.u8` and `n` at `.u64`, against the expected list with `p` at
-`.ptr .u8` and `n` at `.u64`: the row's own sixth assertion firing, while its
-earlier assertions (parse, translate, length, names, return types) still pass,
-so that failure is specifically the pointer-typed parameter. `FAIL
-admit-admitted: translate … typeError construct=inferProgram …` reports
-`address-of indexing applies to a pointer` at `f`'s definition, because the cut
-also turns the fixture's `uint64_t *a` into `.u64`, after which `&a[1]` has no
-pointer to index. The cut has a caller on the boundary path (`pointerType` ←
+**Non-vacuity.** The row cannot run at base revision
+`9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
+`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`. The behavior the
+row pins is the one-level pointer mapping: if `pointerType`'s single-`PDecl`,
+no-inner-pointer branch returns `pure base` instead of `pure (.ptr base)`,
+`admit-signature` fails at its sixth assertion (`parameter lists differ`,
+naming `p` at `.u8` against `.ptr .u8`) while its earlier assertions — parse,
+translate, length, names and return types — still pass, so the failure is
+specifically the pointer-typed parameter. `admit-admitted` shares that branch:
+its fixture's `uint64_t *a` then translates as `.u64`, after which `&a[1]` has
+no pointer to index, and the row refuses with a `typeError` constructed
+`inferProgram` at `f`'s definition; it is the selection's other row, not F1's
+assertion. The branch has a caller on the boundary path (`pointerType` ←
 `declaratorBinding` ← `paramsOf` ← `functionShape` ← `translateUnit` ← the
-driver ← `check.sh`), fires F1's own assertion deterministically, and
-`admit-admitted` is the selection's other row, not F1's assertion. No clock,
-thread, network or scheduler is involved.
+driver ← `check.sh`), and the failure is deterministic: no clock, thread,
+network or scheduler is involved.
 
-### F2 — S2 unit rows (`--unit`)
+### F2 — unit rows (`--unit`)
 
 The shipped unit: a checked-in preprocessed C file, its decoded oracle Cabs,
 and the compiled copy of `shippedProgram`. The rows compare the parser's Cabs
@@ -187,8 +171,7 @@ The census is a change detector pinned to the first passing run; the program's
 equality with the compiled copy of `shippedProgram` is its independent
 guarantee, not the histogram itself.
 
-**Focused command** (from the repository root; identical for the passing run and
-the cut copy below):
+**Focused command** (from the repository root):
 
 ```sh
 bash tests/frontend/check.sh --unit
@@ -201,50 +184,29 @@ model is involved.
 only boundaries are `check.sh` invoking `lake` and the driver reading the
 fixtures. There is no clock, network, model, service or mutable global to fake.
 
-**The copy used for the pre-change observation.** The scenario cannot run at the
-committed revision `cfd54ce`, which has no `--unit` mode, no unit rows and no
-unit fixtures, so a run there would fail at usage or setup rather than at a row.
-The pre-change observation is made on a filesystem copy of the S2 tree — the
-committed revision `cfd54ce` plus the S2 changes, patch sha256
-`2b5cb15340ca58814b9052367798f6cbe5774ecaf052ee2837e383d1aa6ae2c2` — into a
-temporary directory outside the repository, excluding `.git` and `.lake` so the
-copy cannot share or pollute build state. The copy is built and run with the
-same toolchain and the same command as the real tree, and only one localized
-edit is applied to the copy's `Sealean/C/Frontend/Translate.lean`: `baseTypeOf`
-refuses a `Q_const` in a translated declaration's type qualifiers with
-`unsupported loc "const qualifier"` instead of dropping it; `Q_restrict` and
-`Q_volatile` are still dropped. Every other file — driver, harness, fixtures,
-manifests and this contract file — is byte-identical in the two runs.
+**Non-vacuity.** The rows cannot run at committed revision `cfd54ce`, which has
+no `--unit` mode, no unit rows and no unit fixtures, so a run there would fail
+at usage or setup rather than at a row. The behavior the rows pin is the
+qualifier handling: if `baseTypeOf` refuses a `Q_const` in a translated
+declaration's type qualifiers with `unsupported loc "const qualifier"` instead
+of dropping it, while `Q_restrict` and `Q_volatile` are still dropped, then
+`unit-translate` fails at its `translate(parser)` step with the generic refusal
+(`unsupportedConstruct`, `construct = "unsupported"`) and detail
+`const qualifier` at the first function definition's `Loc`, before any equality
+comparison. `unit-shipped`, `unit-check`, `unit-signatures` and `unit-census`
+then fail because each needs the translated program that refusal prevents.
+`unit-cabs` still passes because it parses and compares without translating,
+and `fixtures-readonly` still passes because the bytes are unchanged, so the
+failure is not a fixture or build problem. `const` is the isolating construct:
+it appears in the unit's own definitions from the first definition on and in
+neither F1 fixture. The refusal has a caller on the boundary path (`baseTypeOf`
+← `paramsOf`/`functionShape`/`declaratorBinding` ← `translateUnit` ← the
+driver ← `check.sh`), and it is deterministic: no clock, thread, network or
+scheduler is involved. The change leaves the `--admit` selection's outcome
+unchanged, so `unit-cabs` and `fixtures-readonly` are the affirmative controls
+that keep passing.
 
-`const` is the isolating construct: it appears in the unit's own definitions
-from the first definition on and in neither F1 fixture. The cut's caller chain
-is `baseTypeOf` ← `paramsOf`/`functionShape`/`declaratorBinding` ←
-`translateUnit` ← the driver ← `check.sh`, and it is deterministic: no clock,
-thread, network or scheduler is involved.
-
-Under that cut the command exits 1 with `2 passed, 5 failed`:
-
-- `unit-cabs` PASS — it parses and compares, and does not translate;
-- `unit-translate` FAIL — `translate(parser)` returns the generic refusal
-  (`unsupportedConstruct`, `construct = "unsupported"`) with detail
-  `const qualifier` at the first function definition's `Loc`, which the row
-  reports before any equality comparison;
-- `unit-shipped`, `unit-check`, `unit-signatures`, `unit-census` FAIL — each
-  needs the translated program, which the same refusal prevents;
-- `fixtures-readonly` PASS — the bytes are unchanged, so the control rows stay
-  passing and show the failure is not a fixture or build problem.
-
-The fired assertion is `unit-translate`'s `translate(parser)` step; the four
-dependent failures are the same refusal seen by rows that need the program.
-`unit-cabs` and `fixtures-readonly` are the affirmative controls that keep
-passing.
-
-Running `bash tests/frontend/check.sh --admit` in the same cut copy exits 0
-with `PASS admit-signature`, `PASS admit-admitted` and `2 passed, 0 failed`,
-showing that the cut leaves the F1 row's outcome unchanged while the unit rows
-fail.
-
-### F3 — S3 refusal rows (`--refusals`)
+### F3 — refusal rows (`--refusals`)
 
 The refusal rows: one checked-in preprocessed snippet per construct the adapter
 refuses, each translated to an error of the pinned kind, constructor and
@@ -366,50 +328,30 @@ call attribute list are refused under constructs that rows already pin
 (`CabsEbinary` and its family, `CabsEassign`, `CabsEcall`, `Attrs`). They are
 limits of the row set, not separate rows.
 
-**The copy used for the pre-change observation.** The rows cannot run at base
-revision `9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
-`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`. The pre-change
-observation is made on a filesystem copy of the S3 tree at commit `debc568` —
-the S3 commit `2102e9a` plus the three block-scope refusal rows — in a temporary
-directory outside the repository, carrying a duplicated non-shared `.lake`, with
-exactly one file replaced. Its
-`Sealean/C/Frontend/Translate.lean` takes the S2 blob committed at `31dc7fa`,
-sha256 `1594cb0ab0796e63f0876fbc58e4803a37abd3048cb6615beb2e05feb15df68f`; the
-S3 module it replaces has sha256
-`40609474ea4b10fde85b9d35fdd455f8cac3b1482a8aee17c1bfabdadd14ddcc`. Every
-other file is byte-identical in the two trees: the sha256 set over the driver,
-the harness, the contract file as committed at the cut revision, the unit and
-oracle fixtures, the manifest, every snippet and every twin (72 paths) is
-identical, and `diff -rq --exclude=.lake` over the two trees reports exactly
-that one differing file. The copy's `.lake` is a duplicate, not shared; Lake
-rebuilt the replaced module, and the driver was compiled and run against that
-build.
+**Non-vacuity.** The rows cannot run at base revision
+`9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
+`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`. The behavior the
+rows pin is the specific kind, construct and position of each refusal: against
+a translation unit that reports the generic `unsupportedConstruct` with
+`construct = "unsupported"` instead of the pinned constructor, every row except
+the two pre-existing inference controls fails at its own comparison. The two
+controls, `cast-int-to-pointer` and `assign-pointer-to-int`, keep passing
+because they already refuse with `typeError` and `construct = inferProgram` at
+those positions. The construct rows report `unsupportedConstruct` `unsupported`
+instead of the pinned constructor at the pinned position — for example
+`CabsSfor` for the `for` statement — `unknown-typedef` and `opaque-typedef`
+report `unsupportedConstruct` instead of `typeError` `TSpec_name`, the three
+block-scope rows report `unsupported` instead of `SC_typedef`, `SC_extern` and
+`SC_static`, and `ptr-depth2` reports column `1:20` against the pinned `1:21`.
+No row reports `snippet translated instead of refusing`, so every failure is
+the kind, construct or position comparison the row itself asserts. The generic
+refusal has a caller on the boundary path the selection drives (`translateUnit`
+← the driver ← `check.sh`), the two passing rows are controls rather than this
+selection's outcome, and the failure is deterministic: no clock, thread,
+network or scheduler is involved. The change leaves the `--admit` and `--unit`
+selections' outcomes unchanged.
 
-Under that cut the command exits 1 with `2 passed, 54 failed`. The only passing
-rows are `PASS refuse cast-int-to-pointer` and `PASS refuse
-assign-pointer-to-int`, the two pre-existing inference controls: S2 already
-reported `typeError` with `construct = inferProgram` at those positions. Every
-other row fails at its own comparison. Fifty-two rows fail the construct
-comparison, e.g. `FAIL refuse for: construct: observed unsupportedConstruct
-unsupported at refusal/for.c:1:16, wanted unsupportedConstruct CabsSfor at
-refusal/for.c:1:16`; `unknown-typedef` and `opaque-typedef` fail the kind
-comparison with `observed unsupportedConstruct unsupported … wanted typeError
-TSpec_name …`; and `ptr-depth2` also reports the cut's column `1:20` against the
-pinned `1:21`. The three block-scope rows report the cut's generic
-`unsupportedConstruct unsupported` against the pinned `SC_typedef`, `SC_extern`
-and `SC_static` at `1:16`. No row reports `snippet translated instead of
-refusing`. The cut has a caller on the boundary path the selection drives
-(`translateUnit` ← the driver ← `check.sh`), and the two passing rows are
-controls, not S3's outcome.
-
-**Invariance of the other selections.** In the same cut copy, `bash
-tests/frontend/check.sh --admit` exits 0 with `PASS admit-signature`, `PASS
-admit-admitted` and `2 passed, 0 failed`, and `bash
-tests/frontend/check.sh --unit` exits 0 with `7 passed, 0 failed`; the cut
-changes no existing contract's outcome.
-
-**Focused command** (from the repository root; identical for the passing run and
-the cut copy above):
+**Focused command** (from the repository root):
 
 ```sh
 bash tests/frontend/check.sh --refusals
@@ -487,75 +429,42 @@ A failing row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 it failed, and the harness exits 1. An unreadable oracle or a build or staging
 failure exits 2 without running a row.
 
-**Passing-selection totals.** On the S4 tree, `--controls` is `3 passed, 0
-failed`; the other selections are `--admit` `2 passed, 0 failed`, `--unit`
-`7 passed, 0 failed` and `--refusals` `56 passed, 0 failed`, and the
-no-argument run of all four groups is `68 passed, 0 failed` (2 + 7 + 56 + 3).
-Every run exits 0.
+**Non-vacuity.** The rows are already sensitive, so each row's own guard is
+shown by neutralizing its stimulus in `tests/frontend/TranslateRun.lean` alone,
+with the adapter, the checker and the comparator unchanged and no other row's
+outcome affected.
 
-**The copies used for the pre-change observations.** The controls are already
-sensitive, so the pre-change observation neutralizes each row's *stimulus* in a
-throwaway copy, one row per copy, so the row fails at its own guard while the
-other two rows pass. Three filesystem copies of the S4 tree — whose driver has
-sha256 `5928e370be9c7c00cdc602234e55c48a5a71005aa74a0d114e47b7cd7bb1f2c7`
-and whose harness has sha256
-`50ea89b0b26bd8cffad836462030a55206d336ecb9569a49b3e0cd5ffada9777` — are made
-outside the repository, each with its own warm `.lake`, each with exactly one
-localized edit in `tests/frontend/TranslateRun.lean`
-(`diff -rq --exclude=.lake` against the tree reports only that file, and the
-sha256 set over the other 491 files is identical). Every other file is
-byte-identical to the tree.
+- **Literal stimulus.** If the body of `bumpLastDigit` returns its argument
+  unchanged, `perturbFirstDecimal` produces a unit equal to the decoded oracle
+  and reports the unchanged text, so the literal row fails at its own guard
+  with `the perturbation left the literal unchanged`; the comparator row then
+  fails with `the comparator accepted the perturbed unit`, which is the
+  expected behavior for two equal units. The literal row's own guard and the
+  comparator row's own guard are the two failures.
+- **Annotation stimulus.** If `negativeAnnotationRow`'s body literal is
+  `.num 0 .int` instead of `.num 0 .long`, the annotation `numTy 0` actually
+  gives, the annotation row fails with `checkProgram accepted a literal 0
+  annotated long, though numTy 0 is int`.
+- **Comparator stimulus.** If `negativeComparatorRow` is given the perturbed
+  unit twice (`compareTranslationUnit p.unit p.unit`) instead of the perturbed
+  unit and the originally decoded one, the comparator row fails with `the
+  comparator accepted the perturbed unit`.
 
-- **Copy A — literal stimulus cut.** The body of `bumpLastDigit` returns its
-  argument unchanged, so `perturbFirstDecimal` produces a unit equal to the
-  decoded oracle and reports the unchanged text: the perturbation is a no-op.
-  The command exits 1 with `1 passed, 2 failed`: `PASS negative-annotation`;
-  `FAIL negative-literal: the perturbation left the literal unchanged: 1`;
-  `FAIL negative-comparator: the comparator accepted the perturbed unit (1 ->
-  1)`. The comparator's acceptance of two equal units is the expected behavior
-  for an unchanged stimulus; the literal row's own guard and the comparator
-  row's own guard are the two failures.
-- **Copy B — annotation stimulus cut.** In `negativeAnnotationRow` the body's
-  `.num 0 .long` becomes `.num 0 .int`, the annotation `numTy 0` actually gives.
-  The command exits 1 with `2 passed, 1 failed`: `PASS negative-literal`,
-  `PASS negative-comparator`, and `FAIL negative-annotation: checkProgram
-  accepted a literal 0 annotated long, though numTy 0 is int`.
-- **Copy C — comparator stimulus cut.** In `negativeComparatorRow` the
-  comparator is given the perturbed unit twice (`compareTranslationUnit p.unit
-  p.unit`) instead of the perturbed unit and the originally decoded one. The
-  command exits 1 with `2 passed, 1 failed`: `PASS negative-literal`,
-  `PASS negative-annotation`, and `FAIL negative-comparator: the comparator
-  accepted the perturbed unit (1 -> 2)`.
-
-Each copy re-runs the earlier contracts for invariance: `--admit` `2 passed, 0
-failed`, `--unit` `7 passed, 0 failed`, `--refusals` `56 passed, 0 failed`.
-Every one of those runs exits 0, so the cuts change no existing contract's
-outcome.
-
-Each cut's behavior has a caller on the boundary path the selection drives
+Each such change has a caller on the boundary path the selection drives
 (`perturbFirstDecimal`/`negativeAnnotationRow`/`negativeComparatorRow` ←
-`runControls` ← `main` ← `check.sh`); the cuts touch only control-row code; no
+`runControls` ← `main` ← `check.sh`); each touches only control-row code; no
 clock, thread, network or scheduler is involved, so each is deterministic; and
-only the driver differs between each copy and the tree, so the row's assertion
-is identical in both. The cuts are stimulus cuts rather than adapter cuts
-because the two source modules the rows exercise — the checker and the
-comparator — are read-only: copy B makes the checker's input correct, copy C
-makes the comparator's operands equal, and copy A removes the perturbation, so
-each demonstrates that the row's own verdict depends on the stimulus.
+only the driver changes, so the row's assertion is identical in both cases. The
+stimulus changes are not adapter cuts because the two source modules the rows
+exercise — the checker and the comparator — are read-only: the annotation
+stimulus makes the checker's input correct, the comparator stimulus makes the
+comparator's operands equal, and the literal stimulus removes the perturbation,
+so each demonstrates that the row's own verdict depends on the stimulus.
 
-**Focused command** (from the repository root; identical for the passing run and
-each copy):
+**Focused command** (from the repository root):
 
 ```sh
 bash tests/frontend/check.sh --controls
-```
-
-Invariance runs in each copy:
-
-```sh
-bash tests/frontend/check.sh --admit
-bash tests/frontend/check.sh --unit
-bash tests/frontend/check.sh --refusals
 ```
 
 They need Lean and the staged decoder only; no gcc, runtime, network, oracle
@@ -598,7 +507,7 @@ internal function.
 | path | role |
 | --- | --- |
 | `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 56 data rows, carrying 51 distinct `construct` values in row order |
-| `docs/planning/c-frontend.md` | the normative page under test: 919 lines, 47,925 bytes, sha256 `ad1c94825b28624dd600cf732549f7b362c568a2f18aa73eb1991e82d5c71446` |
+| `docs/planning/c-frontend.md` | the normative page under test: 923 lines, 48,351 bytes, sha256 `ecde79f81e47980b60e66c0d6a6e165fb12b380b63d31bb1cc4a6cba0ff6a876` |
 | `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `76c5002ca54cd0a3fe2f51a9cf2d3e368117d13e31c80f208c480906e4c1d1ef`) |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `da4d9cba65ac013acb6bb59f57a84aa5b02f62dd295c26ff8b89f731ede6b1df`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |
@@ -645,63 +554,23 @@ order, are:
 A failed `docs-page` prints `FAIL docs-page: <detail>` on stderr, the run's
 total reports the row as failed, and the harness exits 1.
 
-**Green totals.** On the S5 tree, `--docs` is `1 passed, 0 failed`; the other
-selections are `--admit` 2/0, `--unit` 7/0, `--refusals` 56/0 and `--controls`
-3/0, and the no-argument run of all five groups is `69 passed, 0 failed`
-(2 + 7 + 56 + 3 + 1).
+**Non-vacuity.** The row cannot fail on the page as written, so its own guard
+is shown by removing one required token: if the page's only `CabsSfor`
+occurrence — the `` `for` `` row of the §5.1 table — is deleted, `docs-page`
+fails at its first missing-token assertion with `page lacks 1 required tokens:
+["CabsSfor"]`, before the in-memory control is reached; the control is
+exercised on the complete page in every passing run. Removing the `for` row
+removes no other required token, because the row contains only `for`,
+`CabsSfor` and the words of its refused-form cell, none of which is another
+required token. The page's text has a caller on the boundary path the
+selection drives (the page ← `runDocs` ← `main` ← `check.sh`), the failure is
+deterministic (no clock, thread, network or scheduler is involved), and the
+other selections' outcomes are unchanged.
 
-**The copy used for the pre-change observation.** The row cannot fail on the
-page as written, so the observation removes one required token from a copy of
-the S5 tree: the tracked files at HEAD `b40a322` plus the S5 working changes —
-the modified `tests/frontend/TranslateRun.lean` and `tests/frontend/check.sh`
-and the new untracked `docs/planning/c-frontend.md` — copied into a temporary
-directory outside the repository, excluding `.git`. The copy carries its own
-non-shared warm `.lake`, which is accepted because the page and driver are read
-at run time and the library modules are unchanged. Exactly one edit separates
-the copy from the tree: the page's only `CabsSfor` occurrence — the `` `for` ``
-row of the §5.1 table — is deleted, and every other file is byte-identical
-(366 other files digest-identical; only the page differs). The diff is:
-
-```diff
-@@ -491,7 +491,6 @@
- 
- | row | kind | construct | refused form |
- | --- | --- | --- | --- |
--| `for` | `unsupportedConstruct` | `CabsSfor` | `for` statement |
- | `break` | `unsupportedConstruct` | `CabsSbreak` | `break` statement |
- | `continue` | `unsupportedConstruct` | `CabsScontinue` | `continue` statement |
- | `nested-decl` | `unsupportedConstruct` | `CabsSdecl` | declaration inside a branch or loop |
-```
-
-Under that cut the command exits 1, stdout has no `PASS docs-page` and the
-total is `0 passed, 1 failed`, and stderr carries
-`FAIL docs-page: page lacks 1 required tokens: ["CabsSfor"]`. That is the
-row's own second assertion firing: the first missing-token check fails, so the
-in-memory control is not reached under the cut; the control is exercised on the
-complete page in every passing run. Removing the `for` row removes no other
-required token, because the row contains only `for`, `CabsSfor` and the words
-of its refused-form cell, none of which is another required token. The cut has
-a caller on the boundary path (the page ← `runDocs` ← `main` ← `check.sh`),
-fires the row's own assertion deterministically, and no clock, thread, network
-or scheduler is involved. The other selections in the same copy are unchanged:
-`--admit` `2 passed, 0 failed`, `--unit` `7 passed, 0 failed`, `--refusals`
-`56 passed, 0 failed`, `--controls` `3 passed, 0 failed`, and the no-argument
-run is `68 passed, 1 failed`.
-
-**Focused command** (from the repository root; identical for the passing run and
-the cut copy above):
+**Focused command** (from the repository root):
 
 ```sh
 bash tests/frontend/check.sh --docs
-```
-
-Invariance runs in the cut copy:
-
-```sh
-bash tests/frontend/check.sh --admit
-bash tests/frontend/check.sh --unit
-bash tests/frontend/check.sh --refusals
-bash tests/frontend/check.sh --controls
 ```
 
 They need Lean and the staged decoder only; no gcc, runtime, oracle, network or
@@ -722,5 +591,6 @@ than asserted by the row. This section is documentation and gates nothing:
 `--docs` never reads this file.
 
 This file is test-only documentation. It gates nothing: neither `--admit`,
-`--unit`, `--refusals`, `--controls` nor `--docs` reads it, and it records the
-rows' contracts and the pre-change failures rather than executing them.
+`--unit`, `--refusals`, `--controls` nor `--docs` reads it. It records the
+rows' contracts, including the behavior each row rules out, rather than
+executing them.

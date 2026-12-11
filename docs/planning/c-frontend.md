@@ -191,9 +191,12 @@ the type specifier's own `Loc`.
 An opaque reason is the refusal detail of the typedef's own underlying form
 (for example `plain or signed char is outside the source subset`), or the
 constructor name when that refusal carried no detail. Recording an opaque
-typedef is not an error by itself: `typedef` declarations that name an
-unadmitted underlying type are skipped from the emitted program and only fail
-on use.
+typedef is not an error by itself: `typedef` declarations whose underlying type
+or declarator cannot be resolved are skipped from the emitted program and only
+fail on use. A declarator-level refusal — an array declarator, a parenthesised
+declarator or a declarator attribute — therefore records the typedef opaque
+rather than refusing the declaration; the declarator rules below apply outside
+the typedef path.
 
 ### 2.5 Pointers, qualifiers and declarators
 
@@ -202,9 +205,9 @@ One `PDecl` maps to exactly one `.ptr` around the base type. Two or more nested
 pointer's own qualifiers are dropped except `Q_Atomic`, which is refused; a
 pointer's attribute list is refused as `Attrs`.
 
-- `DDecl_array` is refused everywhere, including in a parameter: the source
-  subset indexes pointers and never an array object, and no admitted
-  initializer form builds an array.
+- `DDecl_array` is refused in every translated declarator outside the typedef
+  path, including in a parameter: the source subset indexes pointers and never
+  an array object, and no admitted initializer form builds an array.
 - `DDecl_declarator` (a parenthesised named declarator) is refused inside a
   translated declaration.
 - `DDecl_identifier` is the only admitted direct declarator for an object, and
@@ -218,9 +221,10 @@ Type qualifiers `Q_const`, `Q_restrict` and `Q_volatile` are dropped wherever
 they appear on a translated declaration or type name. `Q_Atomic` is refused.
 Function specifiers `FS_inline` and `FS_Noreturn` are refused, and any
 alignment specifier `AS_type`/`AS_expr` is refused, on a translated
-declaration. A non-empty attribute list (`Attrs`) anywhere on a translated
-declaration is refused at that declaration's `Loc`, which is the only position
-an attribute list has.
+declaration. A non-empty attribute list (`Attrs`) on a translated declaration
+or its declarators is refused at that declaration's `Loc`, which is the only
+position an attribute list has; inside a typedef's own declarator it is part of
+the opaque-typedef reason instead.
 
 Storage classes: `SC_typedef` selects the typedef path, `SC_static` and
 `SC_extern` are dropped on a function definition, and every storage class is
@@ -590,9 +594,9 @@ Every refusal carries a non-empty `detail` that names the shape and the reason
 (for example `array declarator`, `pointer depth two or more`,
 `plain or signed char is outside the source subset`,
 `unknown typedef __cerbty_int32_t`). The detail is descriptive context and is
-not asserted by a refusal row, except that the row requires it to be non-empty
-and the `inferProgram` rows carry the inference message exactly. The asserted
-fields of a refusal row are kind, construct, file, line and column.
+not asserted by a refusal row, except that the row requires it to be non-empty;
+the `inferProgram` rows carry the inference message as that detail. The
+asserted fields of a refusal row are kind, construct, file, line and column.
 
 A refusal never carries a partial tree: the recursive translation returns
 `Except.error` from the point of refusal, and the caller propagates it
@@ -603,8 +607,8 @@ or truncates a block.
 
 ### 6.1 The `Loc` convention
 
-Every Cabs node carries `CerbLocation.Loc`. A refusal reports the `Loc` of the
-node named by `construct`:
+A Cabs node that carries a position carries it as `CerbLocation.Loc`. A
+refusal reports the `Loc` of the node named by `construct`:
 
 | `Loc` | reported triple |
 | --- | --- |
