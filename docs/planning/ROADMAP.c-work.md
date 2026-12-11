@@ -154,6 +154,47 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 6,
+      "source": "#proposal",
+      "reason": "Option A for C6: the typed constructors for array braced init, block-scoped for-init and sizeof/alignof/offsetof/char nodes break exhaustive matches in these merged surfaces; the coverage item must update them with the semantics and proofs, so authorize them as shared surfaces",
+      "changes": [
+        {
+          "item": "C6",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "tests/coverage-c",
+            "docs/planning/c-coverage.md",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/planning/c-frontend.md",
+            "tests/frontend/frontend.contract.md"
+          ],
+          "to": [
+            "Sealean/C/Source/Syntax.lean",
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Source/Exec.lean",
+            "tests/coverage-c",
+            "docs/planning/c-coverage.md",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/planning/c-frontend.md",
+            "tests/frontend/frontend.contract.md",
+            "Sealean/C/Source/Program.lean",
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/Contracts/Frame.lean",
+            "Sealean/Checks.lean",
+            "Sealean/Sqlite/Wal/Decoder.lean",
+            "Sealean/Sqlite/Wal/DecoderProof.lean",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/c-semantics.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/c-work",
@@ -293,7 +334,15 @@ fixtures; C4 needs C3; C5 needs C2; C6 needs C3/C4; C7 records the programme.
         "docs/planning/c-coverage.md",
         "Sealean/C/Frontend/Translate.lean",
         "docs/planning/c-frontend.md",
-        "tests/frontend/frontend.contract.md"
+        "tests/frontend/frontend.contract.md",
+        "Sealean/C/Source/Program.lean",
+        "Sealean/C/Source/Compose.lean",
+        "Sealean/Contracts/Frame.lean",
+        "Sealean/Checks.lean",
+        "Sealean/Sqlite/Wal/Decoder.lean",
+        "Sealean/Sqlite/Wal/DecoderProof.lean",
+        "Sealean/Sqlite/Wal/Program.lean",
+        "docs/c-semantics.md"
       ],
       "profile": "Assurance",
       "workflow": "build-first",
