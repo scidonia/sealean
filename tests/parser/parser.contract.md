@@ -65,7 +65,8 @@ PASS admitted-set
   the parsed top-level count, `origin_unit = decls`, `origin_prelude = 0`, and
   `constructs` is the parsed histogram sum equal to the sum of the expected
   `fixture=` counts.
-- `construct` — one per admitted tag. For differential rows `fixture=` is the
+- `construct` — one per tag in the union of the row's fixture or expected
+  histogram and its parsed histogram. For differential rows `fixture=` is the
   oracle count and `parser=` the parsed count, and they must be equal. For
   focused rows `fixture=` is the count in the expected term written in
   `tests/parser/CabsRun.lean` (`0` when the tag is not in the term) and

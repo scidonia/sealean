@@ -190,8 +190,8 @@ a partial AST or a hand-written parallel node.
 
 ### 3.1 Differentially evidenced
 
-The six fixtures exercise these constructors; each has `fixture <> parser`
-count rows equal on both sides:
+The six fixtures exercise these constructors; each has `fixture=` and
+`parser=` count rows equal on both sides:
 
 - Translation unit and declarations: `TUnit`, `EDecl_decl`, `EDecl_func`,
   `FunDef`, `Declaration_base`, `Declaration_static_assert`, `InitDecl`,
@@ -324,8 +324,11 @@ Subsumed names: `DAbs_abs_declarator`, `DAbs_array`, `DAbs_function` are
 refused under `AbsDecl_direct`; `ADeclSize_asterisk` shares that direct
 abstract production. `CabsSmarker` and `EDecl_magic` are refused lexically as
 `magic-comment` (a comment-only file never reaches the parser), so no parser
-error names them. The refusal manifest `tests/parser/refusal/manifest.tsv`
-carries **43 rows** over these constructs, each with a snippet, the exact
+error names them. The `EDecl_*CN` constructors are likewise unreachable through
+the admitted text: CN declarations live inside `/*@ … @*/` magic comments,
+which the lexer refuses as `magic-comment` before the parser runs. The refusal
+manifest `tests/parser/refusal/manifest.tsv` carries **43 rows** over these
+constructs, each with a snippet, the exact
 `kind`/`construct`, and an affirmative twin. `CabsSasm` and
 `CabsEbuiltinGNU` each have two rows with different spellings.
 
@@ -349,10 +352,10 @@ run.
 `tests/parser/CabsDiff.lean` begins with the fork's
 `lean_frontend/CabsImport.lean` at fork commit `77229f8`, sha256
 `4c4d952aa5a23bb637d8498a6ea8b541fd75ad4853b8a55d530b4204259b8928`. The decoder
-portion (the fork file through `end CabsImport`, minus its import block) is
-copied verbatim after a provenance header; the fork's post-namespace
-`runDigest` helper is not included, and the file then adds the comparator,
-histogram and perturbation code. The fork imports four modules — `Lean.Data.Json`, `Cabs`,
+portion — the whole fork file through `end CabsImport` and the post-namespace
+`runDigest` helper — is copied verbatim after a provenance header, except its
+import block; the file then adds the comparator, histogram and perturbation
+code. The fork imports four modules — `Lean.Data.Json`, `Cabs`,
 `CerbLocation`, `Std.Data.HashSet`; `Cabs` and `CerbLocation` resolve to
 `Sealean.C.Frontend.Cabs`, so the import block is
 `Sealean.C.Frontend.Cabs`, `Lean.Data.Json` and `Std.Data.HashSet`. The
@@ -484,7 +487,10 @@ the axioms script exited 0.
   regenerated closure against the tracked file.
 - **Locations are normalised.** `col`, end positions, cursors and nested-node
   locations are outside the differential. Only top-level declaration
-  `file`/`line`/`lexingLine` are compared by the position rows.
+  `file`/`line`/`lexingLine` are compared by the position rows. The parser's
+  use of `Loc.point` for every emitted node is established by inspection of
+  `Parser.lean`, not by a differential row, because the comparator ignores
+  locations.
 - **Pre-marker positions diverge by design.** The lexer uses `line = 1` before
   the first positive marker; the oracle falls back to the physical line. No
   admitted unit exercises the difference, and the page does not claim parity.
@@ -514,6 +520,9 @@ the axioms script exited 0.
   Public License** terms. The vendored `LemLib` text retains those notices.
 - The repository is **Apache-2.0**. Vendoring does not relicense the upstream
   bytes, and no relicensing is claimed.
+- The vendored LemLib text carries five upstream `sorry`s in its `Pset`
+  operations. They are unedited upstream bytes; no theorem in this repository
+  depends on them, and the axioms gate remains green.
 
 ## 9. Relationship to the C2 oracle bridge
 
