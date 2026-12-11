@@ -6,7 +6,7 @@ Work order: N0 pins the source and profile; N1 the policy and executable coverag
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "collector": "dag/newuidmap",
   "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh",
   "items": [
