@@ -190,6 +190,32 @@ def checkMagicComment : Option String :=
   | some m => some m
   | none => magicMismatch "/*$" "# 1 \"repo/c/demo.c\"\n/*$ magic $*/\nint b;\n"
 
+/-- A `# 0` pseudo-file line: consumed with no token and no remapping, so the
+line after it continues the previous marker's source line. -/
+def zeroSource : String := joinLines
+  [ "# 1 \"repo/c/demo.c\"", "int a;", "# 0 \"<built-in>\"", "int b;" ]
+
+def zeroExpected : List Expect :=
+  [ exp .keyword "int" 1 1 2,
+    exp .ident "a" 1 5 2,
+    exp .punct ";" 1 6 2,
+    exp .keyword "int" 3 1 4,
+    exp .ident "b" 3 5 4,
+    exp .punct ";" 3 6 4,
+    exp .eof "" 3 7 4 ]
+
+def checkZeroMarker : IO Bool := do
+  match lex inputPath zeroSource with
+  | .error e => do
+      let m := s!"lexer refused: {e.construct} {e.file}:{e.line}:{e.col}; expected 7 tokens"
+      let _ <- report "zero-marker-tokens" (some m)
+      let _ <- report "zero-marker-positions" (some m)
+      pure false
+  | .ok tokens => do
+      let okTokens <- report "zero-marker-tokens" (checkKindsTexts tokens zeroExpected 0)
+      let okPositions <- report "zero-marker-positions" (checkPositions tokens zeroExpected 0)
+      pure (okTokens && okPositions)
+
 end LexerRow
 
 open LexerRow in
@@ -203,4 +229,5 @@ def main : IO UInt32 := do
       let okPositions <- report "positions" (checkPositions tokens expected 0)
       let okRefusal <- checkRefusal
       let okMagic <- report "magic-comment" checkMagicComment
-      if okKinds && okPositions && okRefusal && okMagic then pure 0 else pure 1
+      let okZero <- checkZeroMarker
+      if okKinds && okPositions && okRefusal && okMagic && okZero then pure 0 else pure 1
