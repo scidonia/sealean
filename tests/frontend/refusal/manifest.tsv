@@ -52,3 +52,6 @@ fs-inline	unsupportedConstruct	FS_inline	refusal/fs-inline.c	1	1	decl	decl
 fs-noreturn	unsupportedConstruct	FS_Noreturn	refusal/fs-noreturn.c	1	1	decl	decl
 init-list	unsupportedConstruct	Init_list	refusal/init-list.c	1	24	decl	decl
 assert-expr	unsupportedConstruct	CabsEassert	refusal/assert-expr.c	1	16	arith	arith
+block-typedef	unsupportedConstruct	SC_typedef	refusal/block-typedef.c	1	16	decl	decl
+block-extern	unsupportedConstruct	SC_extern	refusal/block-extern.c	1	16	decl	decl
+block-static	unsupportedConstruct	SC_static	refusal/block-static.c	1	16	decl	decl
