@@ -26,10 +26,17 @@ TAB=$'\t'
 
 USAGE="usage: $PROG --help
        $PROG --fixtures [--work DIR]
+       $PROG --rows --source DIR [--reference EXE] [--cc CMD] [--work DIR]
+       $PROG --rows --reference EXE [--work DIR]
 
-  --fixtures   validate the tracked conversion and formatting fixture corpus
-  --work DIR   use DIR as the work directory instead of a fresh temporary one
-  --help       show this help"
+  --fixtures       validate the tracked conversion and formatting fixture corpus
+  --rows           compare conversion and formatting observations with the
+                   tracked expected rows
+  --source DIR     shadow-utils source tree at the pinned commit
+  --reference EXE  executable that prints the observation protocol
+  --cc CMD         C compiler command for the adapter (default: cc)
+  --work DIR       use DIR as the work directory instead of a fresh temporary one
+  --help           show this help"
 
 usage() {
   printf '%s\n' "$USAGE"
@@ -61,6 +68,18 @@ row_fail() {
   FAILS=$((FAILS + 1))
 }
 
+row_skip() {
+  printf 'SKIP %s: %s\n' "$1" "$2"
+  SKIPS=$((SKIPS + 1))
+}
+
+setup_error() {
+  printf '%s: %s\n' "$PROG" "$1" >&2
+  exit 2
+}
+
+ADAPTER_C_REL=$DIFF_DIR/adapter.c
+
 # Split one line into FIELDS on tabs, preserving empty first, middle and last
 # fields. The fields are used verbatim; nothing is trimmed or unquoted.
 split_tabs() {
@@ -81,6 +100,9 @@ fi
 
 MODE=
 WORK_ARG=
+SOURCE_ARG=
+REFERENCE_ARG=
+CC_ARG=
 HELP=0
 while [ "$#" -gt 0 ]; do
   case $1 in
@@ -93,6 +115,11 @@ while [ "$#" -gt 0 ]; do
       MODE=fixtures
       shift
       ;;
+    --rows)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=rows
+      shift
+      ;;
     --work)
       [ "$#" -ge 2 ] || die_usage "option --work requires a directory"
       WORK_ARG=$2
@@ -100,6 +127,33 @@ while [ "$#" -gt 0 ]; do
       ;;
     --work=*)
       WORK_ARG=${1#--work=}
+      shift
+      ;;
+    --source)
+      [ "$#" -ge 2 ] || die_usage "option --source requires a directory"
+      SOURCE_ARG=$2
+      shift 2
+      ;;
+    --source=*)
+      SOURCE_ARG=${1#--source=}
+      shift
+      ;;
+    --reference)
+      [ "$#" -ge 2 ] || die_usage "option --reference requires an executable"
+      REFERENCE_ARG=$2
+      shift 2
+      ;;
+    --reference=*)
+      REFERENCE_ARG=${1#--reference=}
+      shift
+      ;;
+    --cc)
+      [ "$#" -ge 2 ] || die_usage "option --cc requires a command"
+      CC_ARG=$2
+      shift 2
+      ;;
+    --cc=*)
+      CC_ARG=${1#--cc=}
       shift
       ;;
     -*)
@@ -118,6 +172,19 @@ fi
 
 if [ -z "$MODE" ]; then
   die_usage "no mode selected"
+fi
+
+if [ "$MODE" = rows ]; then
+  if [ -z "$SOURCE_ARG" ] && [ -z "$REFERENCE_ARG" ]; then
+    die_usage "--rows requires --source or --reference"
+  fi
+  if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
+    die_usage "--cc requires --source"
+  fi
+else
+  if [ -n "$SOURCE_ARG" ] || [ -n "$REFERENCE_ARG" ] || [ -n "$CC_ARG" ]; then
+    die_usage "--source, --reference and --cc require --rows"
+  fi
 fi
 
 if [ -n "$WORK_ARG" ]; then
@@ -734,9 +801,277 @@ run_fixtures() {
   run_check fixtures/canonical check_canonical
 }
 
+# --- --rows: adapter build and observation comparison ---------------------
+
+ADAPTER=$WORK/adapter
+EXPECTED_LOADED=0
+
+declare -A EXP_STATUS=() EXP_UPPER=() EXP_LOWER=() EXP_COUNT=() EXP_FIELD=()
+declare -A EXP_HEX=() EXP_BUF=()
+declare -a CONV_ORDER=() FMT_ORDER=()
+declare -A OBS_STATUS=() OBS_UPPER=() OBS_LOWER=() OBS_COUNT=() OBS_FIELD=()
+declare -A OBS_HEX=() OBS_BUF=()
+
+reset_obs() {
+  OBS_STATUS=()
+  OBS_UPPER=()
+  OBS_LOWER=()
+  OBS_COUNT=()
+  OBS_FIELD=()
+  OBS_HEX=()
+  OBS_BUF=()
+}
+
+setup_adapter() {
+  local out
+  local -a cc=(cc)
+
+  if [ -n "$CC_ARG" ]; then
+    read -r -a cc <<< "$CC_ARG"
+    [ "${#cc[@]}" -gt 0 ] || setup_error "--cc: empty compiler command"
+  fi
+
+  if ! out=$(bash "$ROOT/tools/newuidmap_source_pin.sh" --check \
+      --source "$SOURCE_ARG" 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    exit 2
+  fi
+
+  printf '%s\n' '/* generated for the differential adapter: no configuration macros */' \
+    > "$WORK/config.h" ||
+    setup_error "cannot write $WORK/config.h"
+
+  if ! out=$("${cc[@]}" -std=gnu2x -O2 -Wall -Wextra \
+      -I"$WORK" -I"$SOURCE_ARG/lib" -I"$SOURCE_ARG" \
+      -o "$ADAPTER" "$ROOT/$ADAPTER_C_REL" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtoi.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtou.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtou_noneg.c" \
+      "$SOURCE_ARG/lib/string/sprintf/seprintf.c" \
+      "$SOURCE_ARG/lib/string/sprintf/stprintf.c" 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    exit 2
+  fi
+}
+
+check_adapter_sites() {
+  local file=$SOURCE_ARG/lib/idmapping.c lit count
+  local -a literals=(
+    'a2i(unsigned long, &m->upper, argv[i + 0], NULL, 0, 0, UINT_MAX - 1)'
+    'a2i(unsigned long, &m->lower, argv[i + 1], NULL, 0, 0, UINT_MAX - 1)'
+    'a2i(unsigned long, &m->count, argv[i + 2], NULL, 0, 1, UINT_MAX - MAX(m->lower, m->upper))'
+    '"%lu %lu %lu\n"'
+    '(ULONG_DIGITS + 1) * 3 * ranges + 1'
+  )
+  [ -f "$file" ] || { printf 'missing pinned source file: %s' "$file"; return 1; }
+  for lit in "${literals[@]}"; do
+    count=$(grep -F -o -- "$lit" "$file" | wc -l | tr -d ' ')
+    if [ "$count" -ne 1 ]; then
+      printf 'transcription site occurs %s times in lib/idmapping.c: %s' \
+        "$count" "$lit"
+      return 1
+    fi
+  done
+  return 0
+}
+
+run_profile() {
+  local prof bits
+  prof=$("$ADAPTER" profile 2>&1) || setup_error "adapter profile failed: $prof"
+  case $prof in
+    profile"$TAB"*) bits=${prof#*"$TAB"} ;;
+    *) setup_error "adapter profile: unparseable output: $prof" ;;
+  esac
+  if [ "$bits" != "64" ]; then
+    setup_error "profile/ulong-64: expected 64, observed $bits"
+  fi
+  row_pass profile/ulong-64
+}
+
+load_expected() {
+  local line file n=0 id
+  [ "$EXPECTED_LOADED" -eq 1 ] && return 0
+
+  file=$ROOT/$CONV_EXPECTED_REL
+  [ -f "$file" ] || setup_error "expected file cannot be read: $CONV_EXPECTED_REL"
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 6 ] ||
+      setup_error "malformed expected row in $CONV_EXPECTED_REL"
+    id=${FIELDS[0]}
+    CONV_ORDER+=("$id")
+    EXP_STATUS[$id]=${FIELDS[1]}
+    EXP_UPPER[$id]=${FIELDS[2]}
+    EXP_LOWER[$id]=${FIELDS[3]}
+    EXP_COUNT[$id]=${FIELDS[4]}
+    EXP_FIELD[$id]=${FIELDS[5]}
+  done < "$file"
+
+  file=$ROOT/$FMT_EXPECTED_REL
+  [ -f "$file" ] || setup_error "expected file cannot be read: $FMT_EXPECTED_REL"
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 3 ] ||
+      setup_error "malformed expected row in $FMT_EXPECTED_REL"
+    id=${FIELDS[0]}
+    FMT_ORDER+=("$id")
+    EXP_HEX[$id]=${FIELDS[1]}
+    EXP_BUF[$id]=${FIELDS[2]}
+  done < "$file"
+
+  EXPECTED_LOADED=1
+  return 0
+}
+
+# Parse an observation stream of CLASS (conv or fmt) from FILE.  A duplicate
+# id, a malformed line or an id the expected files do not carry is a setup
+# error; a missing id is reported later as a failed row.
+parse_obs() {
+  local file=$1 class=$2 line n=0 id
+  local -A seen=()
+
+  [ -f "$file" ] || setup_error "observation output cannot be read: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    split_tabs "$line"
+    if [ "$class" = conv ]; then
+      [ "${#FIELDS[@]}" -eq 7 ] && [ "${FIELDS[0]}" = conv ] ||
+        setup_error "unparseable conv observation line: $line"
+      id=${FIELDS[1]}
+      [ -n "$id" ] || setup_error "unparseable conv observation line: $line"
+      [ -z "${seen[$id]+set}" ] ||
+        setup_error "duplicate conv case id in observation: $id"
+      seen[$id]=1
+      [ -n "${EXP_STATUS[$id]+set}" ] ||
+        setup_error "unexpected conv case id in observation: $id"
+      OBS_STATUS[$id]=${FIELDS[2]}
+      OBS_UPPER[$id]=${FIELDS[3]}
+      OBS_LOWER[$id]=${FIELDS[4]}
+      OBS_COUNT[$id]=${FIELDS[5]}
+      OBS_FIELD[$id]=${FIELDS[6]}
+    else
+      [ "${#FIELDS[@]}" -eq 4 ] && [ "${FIELDS[0]}" = fmt ] ||
+        setup_error "unparseable fmt observation line: $line"
+      id=${FIELDS[1]}
+      [ -n "$id" ] || setup_error "unparseable fmt observation line: $line"
+      [ -z "${seen[$id]+set}" ] ||
+        setup_error "duplicate fmt case id in observation: $id"
+      seen[$id]=1
+      [ -n "${EXP_HEX[$id]+set}" ] ||
+        setup_error "unexpected fmt case id in observation: $id"
+      OBS_HEX[$id]=${FIELDS[2]}
+      OBS_BUF[$id]=${FIELDS[3]}
+    fi
+  done < "$file"
+}
+
+compare_conv() {
+  local prefix=$1 missing=$2 id field exp obs bad
+  for id in "${CONV_ORDER[@]}"; do
+    if [ -z "${OBS_STATUS[$id]+set}" ]; then
+      row_fail "$prefix/$id" "$missing"
+      continue
+    fi
+    bad=
+    for field in status upper lower count field; do
+      case $field in
+        status) exp=${EXP_STATUS[$id]}; obs=${OBS_STATUS[$id]} ;;
+        upper) exp=${EXP_UPPER[$id]}; obs=${OBS_UPPER[$id]} ;;
+        lower) exp=${EXP_LOWER[$id]}; obs=${OBS_LOWER[$id]} ;;
+        count) exp=${EXP_COUNT[$id]}; obs=${OBS_COUNT[$id]} ;;
+        field) exp=${EXP_FIELD[$id]}; obs=${OBS_FIELD[$id]} ;;
+      esac
+      if [ "$exp" != "$obs" ]; then
+        bad=$field
+        row_fail "$prefix/$id" "expected $field $exp, observed $obs"
+        break
+      fi
+    done
+    [ -n "$bad" ] || row_pass "$prefix/$id"
+  done
+}
+
+compare_fmt() {
+  local prefix=$1 missing=$2 id
+  for id in "${FMT_ORDER[@]}"; do
+    if [ -z "${OBS_HEX[$id]+set}" ]; then
+      row_fail "$prefix/$id" "$missing"
+      continue
+    fi
+    if [ "${EXP_HEX[$id]}" != "${OBS_HEX[$id]}" ]; then
+      row_fail "$prefix/$id" \
+        "expected bytes ${EXP_HEX[$id]}, observed ${OBS_HEX[$id]}"
+      continue
+    fi
+    if [ "${EXP_BUF[$id]}" != "${OBS_BUF[$id]}" ]; then
+      row_fail "$prefix/$id" \
+        "expected bufsize ${EXP_BUF[$id]}, observed ${OBS_BUF[$id]}"
+      continue
+    fi
+    row_pass "$prefix/$id"
+  done
+}
+
+run_rows() {
+  local detail
+
+  if [ -n "$SOURCE_ARG" ]; then
+    setup_adapter
+    if detail=$(check_adapter_sites); then
+      row_pass adapter/sites
+    else
+      row_fail adapter/sites "$detail"
+    fi
+    run_profile
+    load_expected
+
+    reset_obs
+    "$ADAPTER" conv "$ROOT/$CONV_CASES_REL" > "$WORK/conv.obs" 2>&1 ||
+      setup_error "adapter conv failed"
+    parse_obs "$WORK/conv.obs" conv
+    compare_conv conv "adapter reported no row"
+
+    reset_obs
+    "$ADAPTER" fmt "$ROOT/$FMT_CASES_REL" > "$WORK/fmt.obs" 2>&1 ||
+      setup_error "adapter fmt failed"
+    parse_obs "$WORK/fmt.obs" fmt
+    compare_fmt fmt "adapter reported no row"
+  fi
+
+  if [ -n "$REFERENCE_ARG" ]; then
+    [ -x "$REFERENCE_ARG" ] ||
+      setup_error "reference is not executable: $REFERENCE_ARG"
+    load_expected
+
+    reset_obs
+    "$REFERENCE_ARG" conv "$ROOT/$CONV_CASES_REL" > "$WORK/ref.conv" 2>/dev/null ||
+      setup_error "reference conv failed: $REFERENCE_ARG"
+    parse_obs "$WORK/ref.conv" conv
+    compare_conv ref/conv "reference reported no row"
+
+    reset_obs
+    "$REFERENCE_ARG" fmt "$ROOT/$FMT_CASES_REL" > "$WORK/ref.fmt" 2>/dev/null ||
+      setup_error "reference fmt failed: $REFERENCE_ARG"
+    parse_obs "$WORK/ref.fmt" fmt
+    compare_fmt ref/fmt "reference reported no row"
+  else
+    row_skip ref/conv "no --reference supplied"
+    row_skip ref/fmt "no --reference supplied"
+  fi
+}
+
 case $MODE in
   fixtures)
     run_fixtures
+    ;;
+  rows)
+    run_rows
     ;;
 esac
 
