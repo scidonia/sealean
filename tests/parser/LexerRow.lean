@@ -171,6 +171,25 @@ def checkRefusal : IO Bool := do
           col={e.col}"
         pure false
 
+/-- A magic comment opener must be refused at the `/*`, not consumed as an
+ordinary comment: the snippet is marker, opener, then an identifier that would
+otherwise be returned. -/
+def magicMismatch (opener src : String) : Option String :=
+  match lex inputPath src with
+  | .ok _ => some s!"{opener}: expected a lexical refusal, got tokens"
+  | .error e =>
+      if e.kind == ParseErrorKind.lexical && e.construct == "magic-comment" &&
+          e.file == sourceFile && e.line == 1 && e.col == 1 then none
+      else
+        some s!"{opener}: expected lexical magic-comment at {sourceFile}:1:1, got \
+          kind={errorKindName e.kind} construct={e.construct} file={e.file} line={e.line} \
+          col={e.col}"
+
+def checkMagicComment : Option String :=
+  match magicMismatch "/*@" "# 1 \"repo/c/demo.c\"\n/*@ magic @*/\nint b;\n" with
+  | some m => some m
+  | none => magicMismatch "/*$" "# 1 \"repo/c/demo.c\"\n/*$ magic $*/\nint b;\n"
+
 end LexerRow
 
 open LexerRow in
@@ -183,4 +202,5 @@ def main : IO UInt32 := do
       let okKinds <- report "tokens" (checkKindsTexts tokens expected 0)
       let okPositions <- report "positions" (checkPositions tokens expected 0)
       let okRefusal <- checkRefusal
-      if okKinds && okPositions && okRefusal then pure 0 else pure 1
+      let okMagic <- report "magic-comment" checkMagicComment
+      if okKinds && okPositions && okRefusal && okMagic then pure 0 else pure 1

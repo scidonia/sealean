@@ -19,7 +19,8 @@
   line is 1.
 
   Refusals are structured: an unterminated comment, an unterminated string or
-  character constant, an invalid symbol, and any `#` directive that is not a
+  character constant, a CN/cppmem magic comment (`/*@`, `/*$`), an invalid
+  symbol, and any `#` directive that is not a
   `# <line> "<file>" [flags]` marker all return `Except.error` naming the
   construct and its position. No partial token list is returned. Literal
   escape sequences are not decoded here; the text is the source spelling.
@@ -161,6 +162,13 @@ private def dropLineComment : List Char → List Char
   | [] => []
   | '\n' :: cs => '\n' :: cs
   | _ :: cs => dropLineComment cs
+
+/-- A CN/cppmem magic comment opener: `/*@` or `/*$`, given the text starting
+at `*`. These carry CN syntax the parser does not build, so the opener is a
+refusal rather than an ordinary comment. -/
+private def isMagicOpen : List Char → Bool
+  | '*' :: m :: _ => m = '@' || m = '$'
+  | _ => false
 
 /-- The directive word after `#`, for the refusal's `construct`. -/
 private def directiveErr (inputPath : String) (ctx : Ctx) (rest : List Char) : ParseError :=
@@ -531,6 +539,8 @@ private def go (inputPath : String) : Nat → Ctx → List Token → List Char �
         go inputPath f { ctx with col := ctx.col + 1 } tokens cs
       else if c = '/' && headIs '/' cs then
         go inputPath f ctx tokens (dropLineComment (tailOrNil cs))
+      else if c = '/' && isMagicOpen cs then
+        .error (errAt inputPath .lexical "magic-comment" ctx)
       else if c = '/' && headIs '*' cs then
         match scanBlockComment inputPath ctx { ctx with col := ctx.col + 2 } (tailOrNil cs) with
         | .error e => .error e
