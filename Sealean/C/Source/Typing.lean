@@ -146,10 +146,10 @@ def lookupSig (sigs : List FuncSig) (f : String) : Option (STy × List STy) :=
 /-! ## Assignability and promotion -/
 
 /-- C's assignment conversion, as a relation: the identity, any
-integer-to-integer conversion, two identical pointer types (which the identity
-case covers, `const` having been dropped), and array-to-pointer decay of an
-array to a pointer to its element type. Integer/pointer mixing is not
-assignable, and an array is not assignable to an array. -/
+integer-to-integer conversion, two identical pointer types (`const` having
+been dropped), and array-to-pointer decay of an array to a pointer to its
+element type. Integer/pointer mixing is not assignable; identity is the only
+array-to-array pair, and no admitted lvalue has an array type. -/
 inductive Assignable : STy → STy → Prop where
   /-- A type is assignable to itself. -/
   | refl (t : STy) : Assignable t t

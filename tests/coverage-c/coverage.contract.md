@@ -42,12 +42,12 @@ Boundary: `bash tests/coverage-c/check.sh --source`.
 | `source-for-expr-run` | a `for (i = 0; i < 3; i++)` with an expression initializer is accepted and returns 3 | `SStmt.forLoop` drops the update, or the update runs before the body |
 | `source-for-decr-run` | a `for (i = 3; 0 < i; i--)` whose body accumulates `i` is accepted and returns 6; the untyped update is lowered by `inferStmt`'s `.assignOp .sub` arm | the `.sub` arm of `inferStmt.assignOp` drops the update or subtracts two |
 | `source-for-decl-run` | a `for (uint64_t i = 0; ...)` declaration initializer runs to 3, and the return of `i` after the loop is refused | the declaration initializer is not wrapped in a block, so the name stays visible |
-| `source-block-scope` | a block-local declaration is usable inside (the program returns 5), refused after the block, and a shadowing block declaration is refused | the two-site block cut: `StmtTyping.block` (`Typing.lean:547-549`) yields the conclusion `Γ'` and `checkStmt.block` (`Typing.lean:877-882`) returns `some Γ₁`; cutting a single site also fails `source-for-decl-run`, and `freshDecls` accepting a visible name is the isolating fallback |
+| `source-block-scope` | a block-local declaration is usable inside (the program returns 5), refused after the block, and a shadowing block declaration is refused | the two-site block cut: `StmtTyping.block` (`Typing.lean:558-560`) yields the conclusion `Γ'` and `checkStmt.block` (`Typing.lean:888-893`) returns `some Γ₁`; cutting a single site also fails `source-for-decl-run`, and `freshDecls` accepting a visible name is the isolating fallback |
 | `source-array-full-run` | `uint8_t a[4]={1,2,3,4}` is accepted and `a[2]` is 3 | `declArrayExec` stores every element at offset 0 (the index-scale cut is inert at `u8`, where the stride is 1, so it is not a mutation) |
 | `source-array-partial-run` | `uint8_t a[4]={1}` is accepted and `a[0]+a[2]+a[3]` is 1: the unnamed elements are zero | `declArrayExec` omits the zero-fill, so the read faults |
 | `source-array-uninit-fault` | `uint8_t a[2]; return a[0];` faults `uninitializedRead` | `declArrayExec` zero-fills an absent initializer |
 | `source-array-decay` | an array passes to `memcpy` and to a `uint8_t *` local; the decayed read returns 8 | the decision-procedure branch of `Assignable`/`LibAssignable` is deleted with its dead proof branch (deleting the constructor instead breaks `assignable_sound`/`libAssignable_sound`); `castVal` faults the array-to-pointer conversion only as an explicit `.error .invalidCast`, since removing its pass-through is inert because `Val.cast` passes a pointer through |
-| `source-array-element-reject` | a pointer initializer for an integral element and an array lvalue assignment are refused; the matching integral initializer is accepted | `initTypingB` accepts any element type, or the not-array test is dropped at `checkLValue.var` (`Typing.lean:850`) with that rule's premise and proof branch (`LValueTyping.var` dropping the premise alone is judgment-only and inert on `checkProgram`) |
+| `source-array-element-reject` | a pointer initializer for an integral element and an array lvalue assignment are refused; the matching integral initializer is accepted | `initTypingB` accepts any element type, or the not-array test is dropped at `checkLValue.var` (`Typing.lean:860`) with that rule's premise and proof branch (`LValueTyping.var` dropping the premise alone is judgment-only and inert on `checkProgram`) |
 
 ## COV2 — adapter admit rows
 
@@ -63,6 +63,7 @@ fails the whole-literal comparison rather than passing on shape.
 | --- | --- | --- |
 | `admit-for-expr` | `admit-for-expr.c.i` | `for (i = 0; i < 3; i++)` with an expression initializer becomes `seq init (loop c (seq body update))` |
 | `admit-block-decl` | `admit-block-decl.c.i` | a compound statement with a direct declaration becomes `.block`, not a flattened `seq` |
+| `admit-nested-block-decl` | `admit-nested-block-decl.c.i` | a direct declaration in an `if`, `while` or `do` body's compound statement becomes a scoped `.block` in that body, and the `do` body appears in both the lowered body and the loop |
 | `admit-array-full` | `admit-array-full.c.i` | `unsigned char a[4] = {1,2,3,4}` becomes `.declArray "a" .u8 4 (some [1,2,3,4])` |
 | `admit-array-partial` | `admit-array-partial.c.i` | `{1}` becomes `.declArray` with one element, not zero-filled at translation |
 | `admit-array-uninit` | `admit-array-uninit.c.i` | `unsigned char a[4]` becomes `.declArray … none` |
@@ -71,8 +72,10 @@ fails the whole-literal comparison rather than passing on shape.
 | `admit-offsetof` | `admit-offsetof.c.i` | `offsetof(struct Wal, hdr)` becomes `.offsetofField (.struct "Wal" 144 8) "hdr" 72` |
 | `admit-char` | `admit-char.c.i` | `'A'` and `'\n'` become `.num 65 .int` and `.num 10 .int` |
 | `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement: the body is `.skip` |
+| `admit-file-static` | `admit-file-static.c.i` | a true file-scope static assertion emits no program object: the emitted program is the following function alone |
 | `admit-combined` | `admit-combined.c.i` | one unit exercises a partial array, a character initializer, a `for` with an inc update, a `sizeof` declaration and a true static assertion, and the whole literal names every step |
 | `admit-update-arms` | `admit-update-arms.c.i` | statement-position `x++`, `x--` and `x -= 2;` become the `.add`, `.sub` and two-subtracted `.sub` steps of the lowering, compared as a whole `Program` literal |
+| `admit-pointer-sub` | `admit-pointer-sub.c.i` | statement-position pointer `p -= 1;` becomes `p = &p[-1]`, compared as a whole `Program` literal |
 
 Each row's expected failure is its own `FAIL <row>` line: a mapped-form mutation
 fails at `translated program differs from the expected literal`, while the
@@ -87,6 +90,15 @@ or value, translating the character as `.long`, emitting a statement for a
 true assertion, or omitting one of the combined unit's steps fail at the
 literal comparison.
 
+The four added rows are green at the current adapter and each fails under its
+own throwaway-copy cut. Keeping the file-scope static-assert check but refusing
+a true assertion fails `admit-file-static` at its translate guard; deleting
+that check makes `refuse-file-static-false` fail with `the unit translated
+instead of refusing`. Propagating the block case's child-map `top` flag fails
+`admit-nested-block-decl` at a `CabsSdecl` translate guard; dropping the
+negation from the pointer arm of statement `-=` fails `admit-pointer-sub` at
+the literal comparison.
+
 The same group also runs adapter refusal rows: each parses a unit and requires
 `translateUnit` to return exactly the pinned `TranslateErrorKind` and construct
 (non-empty detail). They are `refuse-sizeof-void` and `refuse-alignof-void`
@@ -94,6 +106,7 @@ The same group also runs adapter refusal rows: each parses a unit and requires
 `refuse-offsetof-field` (`CabsEoffsetof`), `refuse-char-multichar` and
 `refuse-char-prefix` (`CabsCharacter_const`), `refuse-static-false` and
 `refuse-static-nonconst` (`typeError` `Declaration_static_assert`),
+`refuse-file-static-false` (`typeError` `Declaration_static_assert`),
 `refuse-for-nocond` (`CabsSfor`), `refuse-for-decl` (`CabsSfor`),
 `refuse-array-param` (`DDecl_array`), `refuse-init-list` (`Init_list`),
 `refuse-struct-object` (`Declaration_base`) and `refuse-struct-unknown`
@@ -171,9 +184,9 @@ that cannot be read, including an absent one, is the separate failure `FAIL
 docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
 
 The page's own measurement is pinned beside the row:
-`wc -l -c docs/planning/c-coverage.md` gives **313 lines, 18853 bytes** and
+`wc -l -c docs/planning/c-coverage.md` gives **322 lines, 19541 bytes** and
 `sha256sum` gives
-**`bf93b1d722be05ce83f96f38e335e637cfb5bd3abbd63d5a9205e5c51c2cbc8e`**; the
+**`2487eea7a095f5f4ff2af7b424d933e8cbb74f52810cf1a4d4397fe9652f873f`**; the
 token list has **22** entries (11 rule names and 11 boundary words). A page
 edit that changes any of these is a pin update in this section and in the
 evidence recorded here.

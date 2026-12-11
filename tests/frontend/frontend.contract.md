@@ -258,10 +258,12 @@ are admitted), `static-assert-nonconst` and `shadow-block` were added,
 `predecr-for` pin the refused statement and `for`-clause update positions, and
 `for-update-assign`, `for-update-add`, `for-update-sub`, `for-init-compound`
 and `for-decl` pin the refused `for`-clause forms.
-`static-assert`, `array-decl`, the four inc/dec rows, `sizeof-type`, `alignof`
-and `char-const` take the value-position or refused-operand shape the page's
-§5.1 records, and `init-list` is a two-element scalar list. With no mode
-argument the harness runs every group the driver knows; the refusal rows
+`static-assert` is a false constant assertion and `static-assert-nonconst` a
+non-constant one, `array-decl` is an array parameter, the four pre-form inc/dec
+rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
+`char-const` are refused operands, and `init-list` is a two-element scalar
+list. With no mode argument the harness runs every group the driver knows; the
+refusal rows
 contribute the 66 rows above. The driver's assertions for each row, in order:
 
 1. the snippet is readable and `parseUnit <file>` returns `ok`;
@@ -520,7 +522,7 @@ internal function.
 | path | role |
 | --- | --- |
 | `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 66 data rows, carrying 49 distinct `construct` values in row order |
-| `docs/planning/c-frontend.md` | the normative page under test: 1,101 lines, 60,975 bytes, sha256 `86d64a6e35312676cbe76d584ac8bc19e5cc211e748382391845ab718f120a1a` |
+| `docs/planning/c-frontend.md` | the normative page under test: 1,104 lines, 61,172 bytes, sha256 `8258368d2b2c94be57504b939004aa26dbc773860efc35f23aa44fe9810123c0` |
 | `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `5941983e64e09e67594f141e62b5ddb318896ca13b033308465f8917a60fcc29`) |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `da4d9cba65ac013acb6bb59f57a84aa5b02f62dd295c26ff8b89f731ede6b1df`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |

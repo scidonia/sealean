@@ -76,7 +76,9 @@ forward direction. The rules the rows pin:
   indexable. The array-to-pointer stride is the element type's size.
 - `Assignable.decay`. The assignment relation admits the identity, any
   integral-to-integral conversion, and an array to a pointer to its element
-  type; array-to-array and integer/pointer mixing are not assignable.
+  type; the identity is the only array-to-array pair, and integer/pointer
+  mixing is not assignable. No admitted lvalue has an array type, so that
+  identity case is not observable as an assignment.
   `assignable_sound` proves the decision procedure only accepts the relation.
   At runtime `castVal` passes the decayed pointer through.
 - `LibAssignable.objArray`. A library argument with an array type is
@@ -170,7 +172,9 @@ loudly, with the construct name and a position. The boundary is exact:
   an unknown tag are refused.
 - File-scope objects are refused. File scope admits typedefs, function
   declarations and definitions, and static assertions; a file-scope object
-  declaration is a `Declaration_base` refusal.
+  declaration is a `Declaration_base` refusal (a true file-scope assertion
+  emits no program object; `admit-file-static` and
+  `refuse-file-static-false` pin the pair).
 - Member access is refused: `base.f` and `base->f` are `CabsEmemberof` and
   `CabsEmemberofptr` refusals. The source layer's explicit field nodes are
   emitted only for the registry fields the pinned units access, through the
@@ -189,25 +193,29 @@ loudly, with the construct name and a position. The boundary is exact:
   statement-constructor refusal in a `for` clause; `--i` is a `CabsEpredecr`
   refusal in statement position and the same `for` refusal in a clause;
   `i--` is the `for` refusal in a clause. All four are refused in value
-  position by their own constructors. The statement-position post-increment,
-  post-decrement and `-=` arms are pinned by `admit-update-arms`; the
-  `for`-clause post-increment arm is pinned by `admit-for-expr` and its
-  siblings. `source-for-decr-run` exercises the source layer's `.assignOp
-  .sub` typing and execution; it is not adapter evidence for a `for`-clause
-  C spelling.
+  position by their own constructors. The statement-position post-increment
+  and post-decrement arms and the integral arm of statement `-=` are pinned by
+  `admit-update-arms`; the pointer arm of statement `-=` (`p = &p[-k]`) is
+  pinned by `admit-pointer-sub`; the `for`-clause post-increment arm is pinned
+  by `admit-for-expr` and its siblings. `source-for-decr-run` exercises the
+  source layer's `.assignOp .sub` typing and execution; it is not adapter
+  evidence for a `for`-clause C spelling.
 - A `for` initializer admits a plain assignment only and an update a
   post-increment only; compound assignments, a plain assignment in the update
   and declaration initializers are refused by the `for` statement's
   constructor name. Statement `-=` is admitted:
   `c/pillow/jpegdecode_12.c:59` and `jpegdecode_13.c:59` are the unit
-  evidence, and `admit-update-arms` pins the lowering.
+  evidence, and `admit-update-arms` pins the integral lowering and
+  `admit-pointer-sub` the pointer lowering.
 - The preprocessor boundary is the parser's: the lexer and parser consume
   preprocessed `.i` text, expand no macro and model no `#include`. The adapter
   and the coverage harness inherit that boundary and change none of it.
 
 A declaration is admitted only as a direct child of a compound statement (or a
-`for` initializer). A declaration in a non-compound nested statement, such as
-the body of an `if` without braces, is a `CabsSdecl` refusal.
+`for` initializer). That includes a compound statement that is the body of an
+`if`, `while` or `do`, whose direct declarations are admitted and scoped
+(`admit-nested-block-decl`). A declaration in a non-compound nested statement,
+such as the body of an `if` without braces, is a `CabsSdecl` refusal.
 
 ## 5. Trust boundary
 
@@ -251,7 +259,7 @@ ends with `N passed, M failed`, and exits 0/1/2.
 | group | rows | what it pins |
 | --- | ---: | --- |
 | `--source` | 18 | typing and executable semantics through `sRunFun`: the layout forms and their rejections, constant evaluation, static assertions, character values, `for` (including the decrement update), block scope, local arrays and decay |
-| `--admit` | 26 | twelve focused units translated and compared as whole `Program` literals, and fourteen adapter refusals with their pinned kind and construct |
+| `--admit` | 30 | fifteen focused units translated and compared as whole `Program` literals, and fifteen adapter refusals with their pinned kind and construct |
 | `--cabs` | 9 | six decoded fixture histograms and three structural shapes |
 | `--controls` | 11 | mutations that must fail the row: the layout typing and execution cuts, `offsetof` annotation, static-assert inversion, constant-evaluation agreement, array element conversion, the `for` execution mutant, zero-fill, block scope and the decoded-count perturbation |
 | `--docs` | 1 | this page's rule tokens, boundary words and deletion control |
@@ -266,15 +274,16 @@ The source row names are `source-sizeof-values`, `source-sizeof-void-reject`,
 and `source-array-element-reject`.
 
 The admit rows are `admit-for-expr`, `admit-block-decl`,
-`admit-array-full`, `admit-array-partial`, `admit-array-uninit`,
-`admit-sizeof`, `admit-alignof`, `admit-offsetof`, `admit-char`,
-`admit-static-accept` and `admit-combined`, plus `admit-update-arms` and the
+`admit-nested-block-decl`, `admit-array-full`, `admit-array-partial`,
+`admit-array-uninit`, `admit-sizeof`, `admit-alignof`, `admit-offsetof`,
+`admit-char`, `admit-static-accept`, `admit-file-static` and
+`admit-combined`, plus `admit-update-arms` and `admit-pointer-sub`, and the
 refusal rows
 `refuse-sizeof-void`, `refuse-alignof-void`, `refuse-offsetof-nonstruct`,
 `refuse-offsetof-field`, `refuse-char-multichar`, `refuse-char-prefix`,
-`refuse-static-false`, `refuse-static-nonconst`, `refuse-for-nocond`,
-`refuse-for-decl`, `refuse-array-param`, `refuse-init-list`,
-`refuse-struct-object` and `refuse-struct-unknown`.
+`refuse-static-false`, `refuse-static-nonconst`, `refuse-file-static-false`,
+`refuse-for-nocond`, `refuse-for-decl`, `refuse-array-param`,
+`refuse-init-list`, `refuse-struct-object` and `refuse-struct-unknown`.
 
 The Cabs rows are `cabs-btree-layout-probe`, `cabs-btree-native-probe`,
 `cabs-btree-pin`, `cabs-wal-layout-probe`, `cabs-wal-native-reference`,

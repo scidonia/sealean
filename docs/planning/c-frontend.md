@@ -912,19 +912,22 @@ decoded oracle Cabs is `oracle/json_parser.cabs.json`. Seven rows:
 
 ### 8.4 The refusal rows and the twin rule
 
-There are 66 refusal rows. The row set grew by the five position rows while
-the admitted boundary moved: `nested-decl` and `sizeof-expr` are removed (a
-block declaration and `sizeof` of an expression are now admitted),
-`static-assert-nonconst` and `shadow-block` are added, and `preincr-stmt`,
-`preincr-for`, `postdecr-for`, `predecr-stmt` and `predecr-for` pin the
-refused statement and `for`-clause update positions. `for-update-assign`,
-`for-update-add`, `for-update-sub`, `for-init-compound` and `for-decl` pin the
-refused `for`-clause forms: a plain-assignment update, the two compound clause
-assignments and a declaration initializer. `for` keeps the
-condition-less snippet; `static-assert`, `array-decl`, the four inc/dec rows,
-`sizeof-type`, `alignof` and `char-const` take the value-position or
-refused-operand shape of §5.1; `init-list` uses a scalar list with several
-elements (the parser refuses an array designator before the adapter). Each row
+There are 66 refusal rows. The row set grew by ten while the admitted boundary
+moved: `nested-decl` and `sizeof-expr` are removed (a block declaration and
+`sizeof` of an expression are now admitted); `static-assert-nonconst` and
+`shadow-block` are added; `preincr-stmt`, `preincr-for`, `postdecr-for`,
+`predecr-stmt` and `predecr-for` pin the refused statement and `for`-clause
+update positions; and `for-update-assign`, `for-update-add`, `for-update-sub`,
+`for-init-compound` and `for-decl` pin the refused `for`-clause forms: a plain
+assignment in the update slot, compound assignments in the initializer and
+update slots, and a declaration initializer. That is twelve additions and two
+removals: 56 − 2 + 12 = 66. `for` keeps the condition-less snippet;
+`static-assert` is a false constant assertion and `static-assert-nonconst` a
+non-constant one; `array-decl` is an array parameter; the four pre-form inc/dec
+rows pin the statement and `for`-clause positions; `sizeof-type`, `alignof` and
+`char-const` are refused operands; and `init-list` is a scalar list with
+several elements (the parser refuses an array designator before the adapter).
+Each row
 requires, in order:
 
 1. the snippet parses;

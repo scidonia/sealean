@@ -763,6 +763,25 @@ private def blockDeclExpected : Program :=
       (.block (.seq (.decl "x" .int (.num 5 .int))
         (.assign (.var "y" .int) (.var "x" .int))))
 
+private def nestedBlockDeclExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.decl "y" .int (.num 0 .int))
+      (.seq
+        (.ite (.cmp .eq (.var "y" .int) (.num 0 .int))
+          (.block (.seq (.decl "a" .int (.num 1 .int))
+                        (.assign (.var "y" .int) (.var "a" .int))))
+          .skip)
+        (.seq
+          (.loop (.cmp .eq (.var "y" .int) (.num 1 .int))
+            (.block (.seq (.decl "b" .int (.num 2 .int))
+                          (.assign (.var "y" .int) (.var "b" .int)))))
+          (.seq
+            (.block (.seq (.decl "c" .int (.num 3 .int))
+                          (.assign (.var "y" .int) (.var "c" .int))))
+            (.loop (.cmp .eq (.var "y" .int) (.num 3 .int))
+              (.block (.seq (.decl "c" .int (.num 3 .int))
+                            (.assign (.var "y" .int) (.var "c" .int))))))))
+
 private def arrayFullExpected : Program :=
   funcProgram "f" .void [] <|
     .declArray "a" .u8 4
@@ -792,6 +811,9 @@ private def charExpected : Program :=
 private def staticAcceptExpected : Program :=
   funcProgram "f" .void [] .skip
 
+private def fileStaticExpected : Program :=
+  funcProgram "f" .void [] .skip
+
 private def combinedExpected : Program :=
   funcProgram "f" .void [] <|
     .seq (.declArray "a" .u8 2 (some [.num 1 .int]))
@@ -811,6 +833,14 @@ private def updateArmsExpected : Program :=
   funcProgram "f" .void [] <|
     .seq (.decl "x" .int (.undef .int))
       (.seq (updateAdd "x") (.seq (updateSub "x") (updateSub2 "x")))
+
+private def pointerSubExpected : Program :=
+  funcProgram "f" .void [] <|
+    .seq (.declArray "a" .u8 2 (some [.num 1 .int, .num 2 .int]))
+      (.seq (.decl "p" (.ptr .u8) (.var "a" (.array .u8 2)))
+        (.assign (.var "p" (.ptr .u8))
+          (.addrOfIndex (.var "p" (.ptr .u8))
+            (.un .neg (.num 1 .int) .int) (.ptr .u8))))
 
 private def admitRow (path : String) (expected : Program) (src : String) :
     Except String Unit := do
@@ -841,6 +871,7 @@ private structure AdmitUnit where
 private def admitUnits : List AdmitUnit :=
   [ { row := "admit-for-expr", file := "admit-for-expr.c.i", expected := forExprExpected },
     { row := "admit-block-decl", file := "admit-block-decl.c.i", expected := blockDeclExpected },
+    { row := "admit-nested-block-decl", file := "admit-nested-block-decl.c.i", expected := nestedBlockDeclExpected },
     { row := "admit-array-full", file := "admit-array-full.c.i", expected := arrayFullExpected },
     { row := "admit-array-partial", file := "admit-array-partial.c.i", expected := arrayPartialExpected },
     { row := "admit-array-uninit", file := "admit-array-uninit.c.i", expected := arrayUninitExpected },
@@ -849,8 +880,10 @@ private def admitUnits : List AdmitUnit :=
     { row := "admit-offsetof", file := "admit-offsetof.c.i", expected := offsetofExpected },
     { row := "admit-char", file := "admit-char.c.i", expected := charExpected },
     { row := "admit-static-accept", file := "admit-static-accept.c.i", expected := staticAcceptExpected },
+    { row := "admit-file-static", file := "admit-file-static.c.i", expected := fileStaticExpected },
     { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected },
-    { row := "admit-update-arms", file := "admit-update-arms.c.i", expected := updateArmsExpected } ]
+    { row := "admit-update-arms", file := "admit-update-arms.c.i", expected := updateArmsExpected },
+    { row := "admit-pointer-sub", file := "admit-pointer-sub.c.i", expected := pointerSubExpected } ]
 
 private structure RefusalUnit where
   row : String
@@ -874,6 +907,8 @@ private def refusalUnits : List RefusalUnit :=
     { row := "refuse-static-false", file := "refuse-static-false.c.i",
       kind := .typeError, construct := "Declaration_static_assert" },
     { row := "refuse-static-nonconst", file := "refuse-static-nonconst.c.i",
+      kind := .typeError, construct := "Declaration_static_assert" },
+    { row := "refuse-file-static-false", file := "refuse-file-static-false.c.i",
       kind := .typeError, construct := "Declaration_static_assert" },
     { row := "refuse-for-nocond", file := "refuse-for-nocond.c.i",
       kind := .unsupportedConstruct, construct := "CabsSfor" },
