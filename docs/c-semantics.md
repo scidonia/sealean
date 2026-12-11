@@ -417,21 +417,25 @@ and the two direct forms that follow them:
 - `for (init; c; post) body` lowers through `UStmt.forLoop`/`SStmt.forLoop`:
   the initializer once (a declaration initializer is wrapped in a `block`), the
   condition before each iteration, then the body followed by the update. The
-  lowering is exact because `break` and `continue` are outside the subset. A
-  `for` initializer or update is an assignment, `+=`, `-=` or an inc/dec of an
-  lvalue.
+  lowering is exact because `break` and `continue` are outside the subset. The
+  adapter admits only a plain-assignment initializer and a post-increment
+  update; `UStmt.forLoop`/`SStmt.forLoop` themselves accept any initializer and
+  update, but the adapter is the only producer.
 - `do body while (c)` lowers to `SStmt.doWhile body c = seq body (loop c body)`;
   the body runs once before the first test and no effect is dropped. A
-  declaration inside the body is refused at annotation, as for `while`.
+  declaration directly in the loop body (not inside a compound statement) is
+  refused at annotation, as for `while`; a block in the body is admitted and
+  scoped.
 - `lv += rhs` on an integral lvalue lowers to
   `assign lv (arith add lv.toExpr rhs t)` at the usual arithmetic conversion `t`
   of the lvalue's type and the right-hand side's type, so the result converts
   back to the lvalue's type on assignment. On a pointer variable `p` with a
   decimal literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`); `-=`
   mirrors this with `p = &p[-k]`. Every other compound operator is refused.
-- A statement-position increment or decrement (`x++;`, `--x;`) lowers to
-  `assignOp .add/.sub` with the literal `1`; value-position inc/dec has no
-  typed expression and is refused.
+- A post-increment or post-decrement in statement position (`x++;`, `x--;`)
+  lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
+  pre-decrement are refused in statement position and in a `for` clause, and
+  value-position inc/dec has no typed expression and is refused.
 - A static assertion is not a statement: `inferExpr`, `checkExpr` and
   `constTrue` decide its condition at translation time, a true assertion emits
   no statement (or `skip` inside a declaration list), and a false or
