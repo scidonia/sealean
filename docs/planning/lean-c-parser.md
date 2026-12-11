@@ -27,9 +27,10 @@ transitive import closure of the fork's generated `Cabs` module.
   `2220010bc25f0c5682d8200f016e786ee66d65c6`, the revision hard-pinned in the
   fork's `lean_frontend/lakefile.toml` as `LemLib`.
 - Tracked file sha256:
-  `77946276b16e084384c9087c13022274f6ea814bff490a7c2f70ee9bcd03c847`.
+  `9fbedf88cba5c2dfcd04ea9244736e65f9c13b5b9bda3b70dcf773493bf7cf53`.
 - Closure: **48 modules, 18,742 declaration lines**; the tracked file is
-  18,787 lines including the provenance header and the hoisted imports.
+  18,829 lines including the provenance and licence header and the hoisted
+  imports.
 - Module markers: exactly 48 lines matching
   `/- ===== vendored module <name> ===== -/`, in dependency order.
 
@@ -61,8 +62,8 @@ marker; every `import` line is removed (the single-file form makes them
 redundant) and the four core imports below are hoisted to the top. No
 constructor, structure, field, type, instance, definition, comment or proof is
 edited, renamed, reordered or dropped. Regenerating the closure and diffing it
-against the tracked file leaves exactly the provenance header and the hoisted
-import block as added bytes.
+against the tracked file leaves exactly the provenance and licence header and
+the hoisted import block as added bytes.
 
 The 48 modules, in dependency order:
 
@@ -512,8 +513,12 @@ the axioms script exited 0.
 
 ## 8. Licences
 
-- The `cerberus-lean` fork is distributed under the **BSD 2-Clause** licence;
-  the vendored header names the fork commit and retains the notice.
+- The `cerberus-lean` fork is distributed under the **BSD 2-Clause** licence,
+  apart from the exceptions listed in its `THIRD_PARTY_FILES.md`. The headers
+  of both vendored files (`Sealean/C/Frontend/Cabs.lean` and the decoder block
+  in `tests/parser/CabsDiff.lean`) carry the fork's copyright notice,
+  conditions and disclaimer verbatim, alongside the fork commit and generator
+  pins.
 - The Lem runtime modules (`LemLib` and its 29 runtime modules) come from
   `lem-lean`, distributed under the **BSD 3-Clause** licence except the
   Pset/Pmap translations, which retain the upstream **GNU Library General
