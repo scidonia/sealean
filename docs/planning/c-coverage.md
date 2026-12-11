@@ -126,18 +126,20 @@ satisfied by the right number of the wrong nodes:
   eight `Init_expr` entries, none of them designated: the `u8 group[8] = {0,
   …}` initializer.
 
-`FC_decl` has no fixture occurrence and no unit occurrence; the adapter
-refuses a declaration initializer by the `for` statement's constructor name.
-Its only evidence is the parser's focused `for (int i = …)` row. The adapter
-row is `refuse-for-decl`. `CabsEpreincr` occurs only as a nested value expression —
-22 per btree fixture, 66 total — so it has no occurrence in the statement
-or `for`-clause position the adapter admits, and it is refused in both
-update positions as well as in value position. `CabsEpredecr` has no
-fixture occurrence and is refused in every adapter position.
-`CabsEpostdecr` occurs three times, all as direct statements (one per
-btree fixture) and never as a `for` update; the adapter admits it in
-statement position and refuses a `for` clause. The pre forms' only
-evidence is the parser's focused rows.
+`FC_decl` has no fixture occurrence and no admitted unit; the adapter refuses
+a declaration initializer by the `for` statement's constructor name, and the
+refusal row `refuse-for-decl` pins that refusal over its own unit. No decoded
+histogram contains the node, so its occurrence is evidenced by the parser's
+focused `for (int i = …)` row.
+
+`CabsEpreincr` occurs only as a nested value expression — 22 per btree
+fixture, 66 total — so it has no occurrence in the statement or `for`-clause
+position the adapter admits, and it is refused in both update positions as
+well as in value position. `CabsEpredecr` has no fixture occurrence and is
+refused in every adapter position. `CabsEpostdecr` occurs three times, all as
+direct statements (one per btree fixture) and never as a `for` update; the
+adapter admits it in statement position and refuses a `for` clause. The pre
+forms' only evidence is the parser's focused rows.
 The layout probes carry the static-assert and layout evidence but are not
 translated as units: their fields are outside the accessed-field registry and
 they use member access and file-scope objects, so the evidence is
@@ -176,9 +178,11 @@ loudly, with the construct name and a position. The boundary is exact:
   emits no program object; `admit-file-static` and
   `refuse-file-static-false` pin the pair).
 - Member access is refused: `base.f` and `base->f` are `CabsEmemberof` and
-  `CabsEmemberofptr` refusals. The source layer's explicit field nodes are
-  emitted only for the registry fields the pinned units access, through the
-  adapter's own field mapping, not from a general member-access expression.
+  `CabsEmemberofptr` refusals, and the adapter builds no field-access node.
+  The registry's accessed-field projection supplies only the struct size and
+  alignment and the field offset that `offsetof` resolves; the source layer's
+  explicit `fieldLoad` and `addrOfField` nodes appear in the source terms
+  themselves, not in any adapter output.
 - Pointer depth is one. A declarator or type name with two or more pointer
   levels is a `PDecl` refusal (`pointer depth two or more`).
 - The four inc/dec tags are admitted by position: an update position is
@@ -203,19 +207,19 @@ loudly, with the construct name and a position. The boundary is exact:
 - A `for` initializer admits a plain assignment only and an update a
   post-increment only; compound assignments, a plain assignment in the update
   and declaration initializers are refused by the `for` statement's
-  constructor name. Statement `-=` is admitted:
-  `c/pillow/jpegdecode_12.c:59` and `jpegdecode_13.c:59` are the unit
-  evidence, and `admit-update-arms` pins the integral lowering and
-  `admit-pointer-sub` the pointer lowering.
+  constructor name. Statement `-=` is admitted: `admit-update-arms` pins the
+  integral lowering and `admit-pointer-sub` the pointer lowering, and the
+  pinned Pillow sources use the statement at `c/pillow/jpegdecode_12.c:59`
+  and `jpegdecode_13.c:59`.
 - The preprocessor boundary is the parser's: the lexer and parser consume
   preprocessed `.i` text, expand no macro and model no `#include`. The adapter
   and the coverage harness inherit that boundary and change none of it.
 
-A declaration is admitted only as a direct child of a compound statement (or a
-`for` initializer). That includes a compound statement that is the body of an
-`if`, `while` or `do`, whose direct declarations are admitted and scoped
-(`admit-nested-block-decl`). A declaration in a non-compound nested statement,
-such as the body of an `if` without braces, is a `CabsSdecl` refusal.
+A declaration is admitted only as a direct child of a compound statement. That
+includes a compound statement that is the body of an `if`, `while` or `do`,
+whose direct declarations are admitted and scoped (`admit-nested-block-decl`).
+A declaration in a non-compound nested statement, such as the body of an `if`
+without braces, is a `CabsSdecl` refusal.
 
 ## 5. Trust boundary
 
@@ -230,8 +234,15 @@ checker's clauses are the rules' premises), `constEval_sound` (a constant value
 is the runtime value), `offsetofCheck_sound` (an accepted offset is the
 registry entry), `assignable_sound` and `libAssignable_sound` (the decision
 procedures accept only the relations), and `SStep_iff_sStepFun` (the relational
-execution is the computable step function). Their `#print axioms` reports are
-the trust evidence checked by `tests/checks/axioms.sh`.
+execution is the computable step function). `tests/checks/axioms.sh`
+re-elaborates `Sealean/Checks.lean` and requires every `#print axioms` report
+it prints to name only `propext`, `Classical.choice` and `Quot.sound`.
+`Sealean/Checks.lean` prints `checkExpr_sound`, `checkStmt_sound`,
+`offsetofCheck_sound` and `constEval_sound` directly; the other four theorems
+carry their own `#print axioms` lines in `Sealean/C/Source/Typing.lean`
+(`assignable_sound`, `libAssignable_sound`, `checkProgram_sound`) and
+`Sealean/C/Source/Compose.lean` (`SStep_iff_sStepFun`), printed when those
+module sources are elaborated.
 
 The Cabs adapter is tested, not proved. `translateUnit` is a program; the
 admit rows compare its whole output `Program` against a literal, so a mapping
@@ -302,10 +313,11 @@ The docs row is `docs-coverage`.
 - The layout-probe coverage is construct-level. The probes are not translated
   as units because their fields are outside the accessed-field registry and
   they use member access and file-scope objects.
-- `FC_decl` has no fixture or unit occurrence; the adapter refuses a
-  declaration initializer by the `for` statement's constructor name, and its
-  only evidence is the parser's focused `for (int i = …)` row, stated here
-  rather than absorbed into a count.
+- `FC_decl` has no fixture occurrence and no admitted unit; the adapter
+  refuses a declaration initializer by the `for` statement's constructor
+  name, and `refuse-for-decl` pins that refusal. The parser's focused
+  `for (int i = …)` row is where the form's occurrence is evidenced, since no
+  decoded histogram contains it.
 - `CabsEpreincr` and `CabsEpredecr` have no fixture occurrence in an
   adapter-admitted update position: pre-increment's 66 occurrences are
   nested value expressions the adapter refuses in value position, and

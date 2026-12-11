@@ -522,7 +522,7 @@ internal function.
 | path | role |
 | --- | --- |
 | `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 66 data rows, carrying 49 distinct `construct` values in row order |
-| `docs/planning/c-frontend.md` | the normative page under test: 1,104 lines, 61,172 bytes, sha256 `8258368d2b2c94be57504b939004aa26dbc773860efc35f23aa44fe9810123c0` |
+| `docs/planning/c-frontend.md` | the normative page under test: 1,104 lines, 61,174 bytes, sha256 `860050e7b294604e129a48c857b2d1cb2b2ab6225fec2397837e8c2632981435` |
 | `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `5941983e64e09e67594f141e62b5ddb318896ca13b033308465f8917a60fcc29`) |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `da4d9cba65ac013acb6bb59f57a84aa5b02f62dd295c26ff8b89f731ede6b1df`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |

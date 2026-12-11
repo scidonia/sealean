@@ -662,7 +662,7 @@ reports the increment or decrement constructor; a `for` clause reports the
 `for` statement's own constructor name, the same construct as the `for` row
 above.
 
-The two `inferProgram` rows are failures of the source typing rather than of
+The three `inferProgram` rows are failures of the source typing rather than of
 the mapping: an integer-to-pointer cast, a pointer-to-integer assignment and a
 shadowing block declaration are all outside the source subset's conversions or
 freshness discipline, so they reach the checker and are reported as inference
