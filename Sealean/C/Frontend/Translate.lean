@@ -11,14 +11,20 @@ kernel-decidable checker accepts it. Every other form is refused with one
 
 The admitted subset is the one `Sealean.C.Source` states: `void`, the
 fixed-width integer names the unit declares, `unsigned char`, `int`, `long`,
-one pointer level, decimal and hexadecimal integer literals, variables,
-blocks, the null statement, declarations at a body's top level, and `return`.
-This module maps every admitted declaration, signature, statement and
-expression form. A form outside the subset is refused with one structured
+one pointer level, a registry-backed struct tag reference, decimal,
+hexadecimal and character literals, variables, blocks with scoped
+declarations, local arrays with braced initializers, the null statement,
+`if`/`else`, `while`, `do`/`while`, `for` (with a condition), `sizeof`,
+`_Alignof`, `offsetof`, static assertions whose condition is a true constant,
+assignment, `+=`/`-=`, statement-position increment and decrement, calls and
+`return`. This module maps every admitted declaration, signature, statement
+and expression form. A form outside the subset is refused with one structured
 error: `unsupportedConstruct` names the refused node's outermost Cabs
 constructor and carries that node's position. Type resolution failures are
 `typeError` (`TSpec_name` at the type node for an unknown or opaque typedef,
-`inferProgram` at the enclosing function definition for an inference failure).
+`inferProgram` at the enclosing function definition for an inference failure),
+and a false or non-constant static assertion is a `typeError` constructed
+`Declaration_static_assert` at the declaration's position.
 -/
 import Sealean.C.Frontend.Cabs
 import Sealean.C.Source.Typing
@@ -294,6 +300,8 @@ private structure SpecAcc where
   double : Nat := 0
   name : Option identifier := none
   nameLoc : Option CerbLocation.Loc := none
+  /-- A struct tag reference, with the specifier's position. -/
+  structTag : Option (identifier × CerbLocation.Loc) := none
   bad : Option (String × CerbLocation.Loc) := none
   entries : List (String × CerbLocation.Loc) := []
 deriving Inhabited
@@ -310,6 +318,7 @@ private def emptySpec : SpecAcc where
   double := 0
   name := none
   nameLoc := none
+  structTag := none
   bad := none
   entries := []
 
@@ -341,7 +350,15 @@ private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
     | .TSpec_Bool => { a with bad := some ("TSpec_Bool", loc) }
     | .TSpec_Complex => { a with bad := some ("TSpec_Complex", loc) }
     | .TSpec_Atomic _ => { a with bad := some ("TSpec_Atomic", loc) }
-    | .TSpec_struct _ _ _ => { a with bad := some ("TSpec_struct", loc) }
+    | .TSpec_struct attrs id fields =>
+      if hasAttrs attrs then { a with bad := some ("Attrs", loc) }
+      else
+        match id, fields with
+        | some id, none =>
+          match a.structTag with
+          | none => { a with structTag := some (id, loc) }
+          | some _ => { a with bad := some ("TSpec_struct", loc) }
+        | _, _ => { a with bad := some ("TSpec_struct", loc) }
     | .TSpec_union _ _ _ => { a with bad := some ("TSpec_union", loc) }
     | .TSpec_enum _ _ _ => { a with bad := some ("TSpec_enum", loc) }
     | .TSpec_typeof_expr _ => { a with bad := some ("TSpec_typeof_expr", loc) }
@@ -413,22 +430,33 @@ private def specType (env : List TypedefEntry) (ts : List cabs_type_specifier)
   match acc.bad with
   | some (what, badLoc) => unsupportedAt what badLoc s!"type specifier {what}"
   | none =>
-    match acc.name with
-    | some id =>
-      if acc.count > 0 then
-        unsupportedAt "TSpec_name" (acc.nameLoc.getD loc)
-          "a typedef name with another type specifier"
+    match acc.structTag with
+    | some (id, tagLoc) =>
+      if acc.count > 0 || acc.name.isSome then
+        unsupportedAt "TSpec_struct" tagLoc "a struct tag with another type specifier"
       else
-        let nameLoc := acc.nameLoc.getD loc
-        match lookupTypedef env (idName id) with
-        | some (some t, _) => pure t
-        | some (none, reason) =>
-          .error (errorAt .typeError "TSpec_name" nameLoc
-            s!"opaque typedef {idName id}: {reason}")
+        match structInfo (idName id) with
+        | some (size, align, _) => pure (.struct (idName id) size align)
         | none =>
-          .error (errorAt .typeError "TSpec_name" nameLoc
-            s!"unknown typedef {idName id}")
-    | none => classifySpec acc loc
+          unsupportedAt "TSpec_struct" tagLoc
+            s!"struct tag {idName id} is outside the layout registry"
+    | none =>
+      match acc.name with
+      | some id =>
+        if acc.count > 0 then
+          unsupportedAt "TSpec_name" (acc.nameLoc.getD loc)
+            "a typedef name with another type specifier"
+        else
+          let nameLoc := acc.nameLoc.getD loc
+          match lookupTypedef env (idName id) with
+          | some (some t, _) => pure t
+          | some (none, reason) =>
+            .error (errorAt .typeError "TSpec_name" nameLoc
+              s!"opaque typedef {idName id}: {reason}")
+          | none =>
+            .error (errorAt .typeError "TSpec_name" nameLoc
+              s!"unknown typedef {idName id}")
+      | none => classifySpec acc loc
 
 /-- The base type of a translated declaration: its specifiers are checked and
 its qualifiers dropped. -/
@@ -522,7 +550,12 @@ where
         unsupportedAt "Attrs" declLoc "parameter attribute"
       else do
         let base ← baseTypeOf env specs declLoc
-        declaratorBinding env base declLoc dcl
+        let (name, t) ← declaratorBinding env base declLoc dcl
+        match t with
+        | .struct _ _ _ =>
+          unsupportedAt "Declaration_base" declLoc
+            "a struct-typed object declaration"
+        | _ => pure (name, t)
     | .PDeclaration_abs_decl _ _ _ =>
       unsupportedAt "PDeclaration_abs_decl" declLoc "unnamed parameter"
 
@@ -575,6 +608,30 @@ private def integerLiteral (loc : CerbLocation.Loc) (text : String) :
     | some n => pure (.num n)
     | none => unsupportedAt "CabsEconst" loc "malformed decimal literal"
 
+/-- The value of a standard single-character escape sequence. -/
+private def charEscapeValue : Char → Option Nat
+  | 'n' => some 10
+  | 't' => some 9
+  | 'r' => some 13
+  | '0' => some 0
+  | '\\' => some 92
+  | '\'' => some 39
+  | '"' => some 34
+  | 'a' => some 7
+  | 'b' => some 8
+  | 'f' => some 12
+  | 'v' => some 11
+  | '?' => some 63
+  | _ => none
+
+/-- The value of a character constant's undecoded body: one basic ASCII
+character or one standard escape sequence, and nothing else. -/
+private def charValue (body : String) : Option Nat :=
+  match body.toList with
+  | [c] => if c.toNat < 128 && c ≠ '\\' && c ≠ '\'' then some c.toNat else none
+  | ['\\', c] => charEscapeValue c
+  | _ => none
+
 /-- The `STy` a cast's type name denotes: its specifiers after qualifiers are
 dropped, then at most one pointer level. The type name itself carries no
 location, so a refusal is reported at the enclosing cast. -/
@@ -597,6 +654,39 @@ private def typeNameType (env : List TypedefEntry) (loc : CerbLocation.Loc) :
           | some (.AbsDecl_direct _ _) =>
             unsupportedAt "AbsDecl_direct" loc "abstract declarator"
 
+/-- `sizeof t`: the type is resolved and `void` is refused. -/
+private def sizeofTypeExpr (env : List TypedefEntry) (loc : CerbLocation.Loc)
+    (tn : type_name) : Except TranslateError UExpr := do
+  let t ← typeNameType env loc tn
+  if t = .void then unsupportedAt "CabsEsizeof_type" loc "sizeof of void"
+  else pure (.sizeofType t)
+
+/-- `_Alignof t`: the type is resolved and `void` is refused. -/
+private def alignofTypeExpr (env : List TypedefEntry) (loc : CerbLocation.Loc)
+    (tn : type_name) : Except TranslateError UExpr := do
+  let t ← typeNameType env loc tn
+  if t = .void then unsupportedAt "CabsEalignof" loc "_Alignof of void"
+  else pure (.alignofType t)
+
+/-- `offsetof(t, field)`: the base must be a registered struct, the field must
+be in the registry, and the base's size and alignment must match the entry. -/
+private def offsetofExpr (loc : CerbLocation.Loc) (t : STy)
+    (fname : String) : Except TranslateError UExpr :=
+  match t with
+  | .struct name size align =>
+    match structInfo name with
+    | some (rSize, rAlign, fields) =>
+      if size = rSize && align = rAlign then
+        match fieldOf? fields fname with
+        | some (off, _) => pure (.offsetofField t fname off)
+        | none => unsupportedAt "CabsEoffsetof" loc
+            "offsetof of a field outside the layout registry"
+      else unsupportedAt "TSpec_struct" loc
+        "struct layout disagrees with the registry"
+    | none => unsupportedAt "TSpec_struct" loc
+        "struct tag is outside the layout registry"
+  | _ => unsupportedAt "CabsEoffsetof" loc "offsetof of a non-struct type"
+
 /-- Translate one expression of the admitted subset. -/
 private def translateExpr (env : List TypedefEntry) :
     cabs_expression → Except TranslateError UExpr
@@ -609,6 +699,15 @@ private def translateExpr (env : List TypedefEntry) :
         match suffix with
         | some _ => unsupportedAt "CabsEconst" loc "suffixed integer literal"
         | none => integerLiteral loc text
+      | .CabsCharacter_const (pref, body) =>
+        match pref with
+        | some _ => unsupportedAt "CabsCharacter_const" loc
+            "a prefixed character constant"
+        | none =>
+          match charValue body with
+          | some v => pure (.num v)
+          | none => unsupportedAt "CabsCharacter_const" loc
+              "a multi-character or non-standard character constant"
       | other =>
         unsupportedAt (constantConstruct other) loc
           "a non-integer constant is outside the source subset"
@@ -664,6 +763,14 @@ private def translateExpr (env : List TypedefEntry) :
       let a' ← translateExpr env a
       let b' ← translateExpr env b
       pure (.cond c' a' b')
+    | .CabsEsizeof_type tn => sizeofTypeExpr env loc tn
+    | .CabsEsizeof_expr e => do
+      let e' ← translateExpr env e
+      pure (.sizeofExpr e')
+    | .CabsEalignof tn => alignofTypeExpr env loc tn
+    | .CabsEoffsetof tn id => do
+      let t ← typeNameType env loc tn
+      offsetofExpr loc t (idName id)
     | other => unsupportedAt (refusedExprConstruct other) loc "expression form"
 
 /-- An assignment target: a variable or an indexed element. -/
@@ -725,6 +832,16 @@ private def translateExprStatement (env : List TypedefEntry) (e : cabs_expressio
       let lv ← translateLValue env lhs
       let r ← translateExpr env rhs
       pure (.assignOp .add lv r)
+    | .CabsEassign .Assign_Sub lhs rhs => do
+      let lv ← translateLValue env lhs
+      let r ← translateExpr env rhs
+      pure (.assignOp .sub lv r)
+    | .CabsEpostincr lv => do
+      let lv' ← translateLValue env lv
+      pure (.assignOp .add lv' (.num 1))
+    | .CabsEpostdecr lv => do
+      let lv' ← translateLValue env lv
+      pure (.assignOp .sub lv' (.num 1))
     | .CabsEassign _ _ _ => unsupportedAt "CabsEassign" eloc "assignment operator"
     | other => unsupportedAt (refusedExprConstruct other) eloc "expression statement"
 
@@ -735,19 +852,126 @@ private def seqOf : List UStmt → UStmt
   | [s] => s
   | s :: rest => .seq s (seqOf rest)
 
-/-- The declarations of one block declaration statement, in order. -/
-private def translateInits (env : List TypedefEntry) (base : STy) :
-    List init_declarator → Except TranslateError (List UStmt)
-  | [] => pure []
-  | .InitDecl iloc dcl init :: rest => do
+/-- Check a static assertion at translation time: its condition is translated,
+inferred in the empty type environment, checked, and constant-folded. A true
+condition emits no statement; a false or non-constant one is a type error at
+the declaration's position. The message string is not translated. -/
+private def checkStaticAssert (env : List TypedefEntry)
+    (loc : CerbLocation.Loc) (sa : static_assert_declaration) :
+    Except TranslateError Unit :=
+  match sa with
+  | .Static_assert cond _ => do
+    let u ← translateExpr env cond
+    let s ←
+      match inferExpr [] u with
+      | .ok s => pure s
+      | .error msg =>
+        .error (errorAt .typeError "Declaration_static_assert" loc
+          s!"static assertion condition: {msg}")
+    if !checkExpr [] s then
+      .error (errorAt .typeError "Declaration_static_assert" loc
+        "static assertion condition does not type-check")
+    else if constTrue s then pure ()
+    else .error (errorAt .typeError "Declaration_static_assert" loc
+      "static assertion condition is false or not constant")
+
+/-- The constant length of a local array declarator. A missing, asterisk,
+non-constant or non-positive size is refused as `DDecl_array`. -/
+private def arraySizeOf (env : List TypedefEntry) (aloc : CerbLocation.Loc)
+    (size : Option array_declarator_size) : Except TranslateError Nat :=
+  match size with
+  | none => unsupportedAt "DDecl_array" aloc "array size is not a constant expression"
+  | some .ADeclSize_asterisk =>
+    unsupportedAt "DDecl_array" aloc "array size is not a constant expression"
+  | some (.ADeclSize_expression e) => do
+    let u ← translateExpr env e
+    let s ←
+      match inferExpr [] u with
+      | .ok s => pure s
+      | .error _ =>
+        unsupportedAt "DDecl_array" aloc "array size is not a constant expression"
+    match checkExpr [] s, constEval s with
+    | true, some v =>
+      if 0 < v then pure v.toNat
+      else unsupportedAt "DDecl_array" aloc "array size is not positive"
+    | _, _ =>
+      unsupportedAt "DDecl_array" aloc "array size is not a constant expression"
+
+/-- A local array declarator: one dimension, a plain identifier, an optional
+initializer, and a positive constant size. The base type is the element type. -/
+private def arrayBinding (env : List TypedefEntry) (base : STy)
+    (declLoc : CerbLocation.Loc) (dcl : declarator) :
+    Except TranslateError (String × STy × Nat) :=
+  match dcl with
+  | .Declarator none (.DDecl_array inner (.ADecl aloc attrs quals isStatic size)) =>
+    if hasAttrs attrs then
+      unsupportedAt "Attrs" aloc "array declarator attribute"
+    else if !quals.isEmpty then
+      unsupportedAt "DDecl_array" aloc "qualified array declarator"
+    else if isStatic then
+      unsupportedAt "DDecl_array" aloc "static array declarator"
+    else
+      match inner with
+      | .DDecl_identifier iattrs id =>
+        if hasAttrs iattrs then unsupportedAt "Attrs" aloc "declarator attribute"
+        else do
+          let n ← arraySizeOf env aloc size
+          pure (idName id, base, n)
+      | _ => unsupportedAt "DDecl_array" aloc "multi-dimensional array declarator"
+  | _ => unsupportedAt "DDecl_array" declLoc "array declarator"
+
+/-- One initialized declarator of a block declaration: a scalar object with or
+without an initializer, or a local array with a braced initializer. -/
+private def translateInit (env : List TypedefEntry) (base : STy)
+    (iloc : CerbLocation.Loc) (dcl : declarator) (init : Option initializer_) :
+    Except TranslateError UStmt :=
+  match dcl with
+  | .Declarator none (.DDecl_array _ _) => do
+    let (name, elem, n) ← arrayBinding env base iloc dcl
+    match init with
+    | none => pure (.declArray name elem n none)
+    | some (.Init_expr _) =>
+      unsupportedAt "Init_expr" iloc
+        "an array initializer must be a braced list"
+    | some (.Init_list llist entries) => do
+      if !elem.isIntegral then
+        unsupportedAt "Init_list" llist "an array element type is not integral"
+      if entries.length > n then
+        unsupportedAt "Init_list" llist "too many array initializers"
+      let xs ← entries.mapM (fun entry =>
+        match entry with
+        | (none, .Init_expr e) => translateExpr env e
+        | (some _, _) =>
+          unsupportedAt "Init_list" llist "designated array initializer"
+        | (none, .Init_list _ _) =>
+          unsupportedAt "Init_list" llist "nested array initializer list")
+      pure (.declArray name elem n (some xs))
+  | _ => do
     let (name, t) ← declaratorBinding env base iloc dcl
-    let head ←
+    match t with
+    | .struct _ _ _ =>
+      unsupportedAt "Declaration_base" iloc "a struct-typed object declaration"
+    | _ =>
       match init with
       | none => pure (.declUninit name t)
       | some (.Init_expr e) => do
         let e' ← translateExpr env e
         pure (.decl name t e')
-      | some (.Init_list loc _) => unsupportedAt "Init_list" loc "initializer list"
+      | some (.Init_list loc entries) =>
+        match entries with
+        | [(none, .Init_expr e)] => do
+          let e' ← translateExpr env e
+          pure (.decl name t e')
+        | _ =>
+          unsupportedAt "Init_list" loc
+            "a scalar initializer list must have exactly one expression"
+
+/-- The declarations of one block declaration statement, in order. -/
+private def translateInits (env : List TypedefEntry) (base : STy) :
+    List init_declarator → Except TranslateError (List UStmt)
+  | [] => pure []
+  | .InitDecl iloc dcl init :: rest => do
+    let head ← translateInit env base iloc dcl init
     let tail ← translateInits env base rest
     pure (head :: tail)
 
@@ -769,10 +993,60 @@ private def translateDecl (env : List TypedefEntry) (loc : CerbLocation.Loc)
           let base ← baseTypeOf env specs loc
           let ss ← translateInits env base ids
           pure (seqOf ss)
-  | .Declaration_static_assert _ =>
-    unsupportedAt "Declaration_static_assert" loc "static assertion"
+  | .Declaration_static_assert sa => do
+    checkStaticAssert env loc sa
+    pure .skip
   | .Declaration_attribute _ =>
     unsupportedAt "Declaration_attribute" loc "attribute declaration"
+
+/-- A `for` initializer expression: a plain assignment of an lvalue. -/
+private def translateForInitExpr (env : List TypedefEntry)
+    (e : cabs_expression) : Except TranslateError UStmt :=
+  match e with
+  | .CabsExpression _ (.CabsEassign .Assign lhs rhs) => do
+    let lv ← translateLValue env lhs
+    let r ← translateExpr env rhs
+    pure (.assign lv r)
+  | .CabsExpression eloc _ =>
+    unsupportedAt "CabsSfor" eloc "for-clause initializer"
+
+/-- A `for` update expression: a post-increment of an lvalue. -/
+private def translateForUpdateExpr (env : List TypedefEntry)
+    (e : cabs_expression) : Except TranslateError UStmt :=
+  match e with
+  | .CabsExpression _ (.CabsEpostincr lv) => do
+    let lv' ← translateLValue env lv
+    pure (.assignOp .add lv' (.num 1))
+  | .CabsExpression eloc _ =>
+    unsupportedAt "CabsSfor" eloc "for-clause update"
+
+/-- Translate a `for` initializer: a plain assignment of an lvalue. -/
+private def translateForInit (env : List TypedefEntry)
+    (init : Option for_clause) : Except TranslateError (Option UStmt) :=
+  match init with
+  | none => pure none
+  | some (.FC_expr e) => do
+    let s ← translateForInitExpr env e
+    pure (some s)
+  | some (.FC_decl dloc _) =>
+    unsupportedAt "CabsSfor" dloc "for initializer declaration"
+
+/-- Translate a `for` update: a post-increment of an lvalue. -/
+private def translateForPost (env : List TypedefEntry)
+    (post : Option cabs_expression) : Except TranslateError (Option UStmt) :=
+  match post with
+  | none => pure none
+  | some e => do
+    let s ← translateForUpdateExpr env e
+    pure (some s)
+
+/-- Whether a statement list is a block whose direct children include an object
+declaration; such a block must be emitted as a `.block` so its names are scoped
+to it. A static-assert-only block has no such declaration and flattens. -/
+private def hasDirectObjectDecl : List cabs_statement → Bool
+  | [] => false
+  | .CabsStatement _ _ (.CabsSdecl (.Declaration_base _ _ (_ :: _))) :: _ => true
+  | _ :: rest => hasDirectObjectDecl rest
 
 private def translateStmt (env : List TypedefEntry) (top : Bool) :
     cabs_statement → Except TranslateError UStmt
@@ -782,8 +1056,9 @@ private def translateStmt (env : List TypedefEntry) (top : Bool) :
     else
       match body with
       | .CabsSblock ss => do
-        let ss' ← ss.mapM (translateStmt env false)
-        pure (seqOf ss')
+        let ss' ← ss.mapM (translateStmt env true)
+        let body' := seqOf ss'
+        if hasDirectObjectDecl ss then pure (.block body') else pure body'
       | .CabsSnull => pure .skip
       | .CabsSexpr e => translateExprStatement env e
       | .CabsSif c t none => do
@@ -803,6 +1078,15 @@ private def translateStmt (env : List TypedefEntry) (top : Bool) :
         let c' ← translateExpr env c
         let b' ← translateStmt env false b
         pure (.doWhile b' c')
+      | .CabsSfor init cond post b => do
+        let c' ←
+          match cond with
+          | none => unsupportedAt "CabsSfor" loc "for statement without a condition"
+          | some c => translateExpr env c
+        let init' ← translateForInit env init
+        let post' ← translateForPost env post
+        let b' ← translateStmt env false b
+        pure (UStmt.forLoop init' c' post' b')
       | .CabsSreturn none => pure (.ret none)
       | .CabsSreturn (some e) => do
         let e' ← translateExpr env e
@@ -928,8 +1212,9 @@ private def translateExternal (env : List TypedefEntry) :
         translateExternal env rest
       else
         unsupportedAt "Declaration_base" loc "file-scope object definition"
-    | .EDecl_decl (.Declaration_static_assert _) =>
-      unsupportedAt "Declaration_static_assert" .unknown "static assertion"
+    | .EDecl_decl (.Declaration_static_assert sa) => do
+      checkStaticAssert env .unknown sa
+      translateExternal env rest
     | .EDecl_decl (.Declaration_attribute _) =>
       unsupportedAt "Declaration_attribute" .unknown "attribute declaration"
     | .EDecl_magic (loc, _) =>

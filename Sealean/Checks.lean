@@ -529,6 +529,11 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.C.Source.shipped_json_parse_c_public_decode
 #print axioms Sealean.C.Source.shipped_json_parse_c_reference_agreement
 #print axioms Sealean.C.Source.shipped_json_parse_c_witness
+#print axioms Sealean.C.Source.checkExpr_sound
+#print axioms Sealean.C.Source.initTypingB_sound
+#print axioms Sealean.C.Source.checkStmt_sound
+#print axioms Sealean.C.Source.offsetofCheck_sound
+#print axioms Sealean.C.Source.constEval_sound
 
 /-! ## SQLite WAL checksum support (P1) -/
 
@@ -808,6 +813,9 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessBadA
 #print axioms Sealean.Sqlite.Wal.walDecoderAdmitted_witnessBadB
 #print axioms Sealean.Sqlite.Wal.checksum_ext
+#print axioms Sealean.Sqlite.Wal.storeArrayInits_oldMeta
+#print axioms Sealean.Sqlite.Wal.zeroFillArray_oldMeta
+#print axioms Sealean.Sqlite.Wal.declArrayExec_oldMeta
 #print axioms Sealean.Sqlite.Wal.checksum_beq_eq_true
 #print axioms Sealean.Sqlite.Wal.checksum_eq_of_beq
 #print axioms Sealean.Sqlite.Wal.accepts_eq_acceptedBy_of_magic

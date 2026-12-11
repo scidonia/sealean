@@ -490,6 +490,10 @@ private def exprTags : SExpr → List String
   | .decay b _ _ _ => "decay" :: exprTags b
   | .memcmp a b _ => "memcmp" :: exprTags a ++ exprTags b
   | .bswap32 a => "bswap32" :: exprTags a
+  | .sizeofType _ => ["sizeofType"]
+  | .sizeofExpr a => "sizeofExpr" :: exprTags a
+  | .alignofType _ => ["alignofType"]
+  | .offsetofField _ _ _ => ["offsetofField"]
   | .undef _ => ["undef"]
 
 private def lvalueTags : SLValue → List String
@@ -501,6 +505,11 @@ private def stmtTags : SStmt → List String
   | .seq a b => "seq" :: stmtTags a ++ stmtTags b
   | .decl _ _ e => "decl" :: exprTags e
   | .declCell _ _ => ["declCell"]
+  | .declArray _ _ _ init =>
+      "declArray" :: (match init with
+        | none => []
+        | some xs => xs.flatMap exprTags)
+  | .block b => "block" :: stmtTags b
   | .assign lv e => "assign" :: lvalueTags lv ++ exprTags e
   | .ite c a b => "ite" :: exprTags c ++ stmtTags a ++ stmtTags b
   | .loop c b => "loop" :: exprTags c ++ stmtTags b

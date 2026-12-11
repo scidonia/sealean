@@ -180,6 +180,8 @@ def sStepFun (s : SState) : Option SOutcome :=
   match s.stmt with
   | .skip => some (sResumeFun s.env s.mem s.prog s.retTy s.k)
   | .seq a b => some (.step ⟨s.env, s.mem, s.prog, s.retTy, a, .seq b s.k⟩)
+  | .block body =>
+      some (.step ⟨s.env, s.mem, s.prog, s.retTy, body, s.k⟩)
   | .decl x t e =>
       match evalExpr s.env s.mem e with
       | .ok v =>
@@ -190,6 +192,10 @@ def sStepFun (s : SState) : Option SOutcome :=
   | .declCell x t =>
       let r := Mem.alloc s.mem (STy.sizeOf t)
       some (sResumeFun (Env.update s.env x (.ptr r.2 0)) r.1 s.prog s.retTy s.k)
+  | .declArray x t n init =>
+      match declArrayExec s.env s.mem x t n init with
+      | .error f => some (.fault f)
+      | .ok (env', m') => some (sResumeFun env' m' s.prog s.retTy s.k)
   | .assign lv e =>
       match lv with
       | .var x t =>
@@ -258,6 +264,10 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
         simp only [sStepFun, Option.some.injEq] at h
         rw [← h]
         exact SStep.seqStep
+    | block body =>
+        simp only [sStepFun, Option.some.injEq] at h
+        rw [← h]
+        exact SStep.blockStep
     | decl x t e =>
         simp only [sStepFun] at h
         cases he : evalExpr env m e with
@@ -284,6 +294,19 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
             rw [← h]
             exact SStep.declCell hr
               ((SResume_iff_sResumeFun (Env.update env x (.ptr b 0)) m' p retTy k _).2 rfl)
+    | declArray x t n init =>
+        simp only [sStepFun] at h
+        cases hx : declArrayExec env m x t n init with
+        | error f =>
+            simp only [hx, Option.some.injEq] at h
+            rw [← h]
+            exact SStep.declArrayFault hx
+        | ok em =>
+            obtain ⟨env', m'⟩ := em
+            simp only [hx, Option.some.injEq] at h
+            rw [← h]
+            exact SStep.declArrayOk hx
+              ((SResume_iff_sResumeFun env' m' p retTy k _).2 rfl)
     | assign lv e =>
         cases lv with
         | var x t =>
@@ -427,6 +450,8 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
         exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
     | seqStep =>
         simp only [sStepFun]
+    | blockStep =>
+        simp only [sStepFun]
     | declOk he hc hres =>
         simp only [sStepFun, he, hc, Option.some.injEq]
         exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
@@ -437,6 +462,11 @@ theorem SStep_iff_sStepFun (s : SState) (o : SOutcome) :
     | declCell ha hres =>
         simp only [sStepFun, ha, Option.some.injEq]
         exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
+    | declArrayOk hx hres =>
+        simp only [sStepFun, hx, Option.some.injEq]
+        exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
+    | declArrayFault hx =>
+        simp only [sStepFun, hx]
     | assignLocal he hc hres =>
         simp only [sStepFun, he, hc, Option.some.injEq]
         exact (SResume_iff_sResumeFun _ _ _ _ _ _).1 hres
@@ -505,6 +535,9 @@ theorem sStepFun_none_iff (s : SState) :
     | seq a b =>
         simp only [sStepFun] at h
         simp at h
+    | block body =>
+        simp only [sStepFun] at h
+        simp at h
     | decl x t e =>
         simp only [sStepFun] at h
         cases he : evalExpr env m e with
@@ -516,6 +549,13 @@ theorem sStepFun_none_iff (s : SState) :
     | declCell x t =>
         simp only [sStepFun] at h
         simp at h
+    | declArray x t n init =>
+        simp only [sStepFun] at h
+        cases hx : declArrayExec env m x t n init with
+        | error f => simp only [hx] at h; cases h
+        | ok em =>
+            obtain ⟨env', m'⟩ := em
+            simp only [hx] at h; cases h
     | assign lv e =>
         cases lv with
         | var x t =>
@@ -1302,10 +1342,13 @@ theorem SStep_plug_step (k : SCont) {s s' : SState} (h : SStep s (.step s')) :
   cases h with
   | skipStep hres => exact SStep.skipStep (SResume_plug_step k _ _ _ _ _ hres _ rfl)
   | seqStep => exact SStep.seqStep
+  | blockStep => exact SStep.blockStep
   | declOk he hc hres =>
       exact SStep.declOk he hc (SResume_plug_step k _ _ _ _ _ hres _ rfl)
   | declCell ha hres =>
       exact SStep.declCell ha (SResume_plug_step k _ _ _ _ _ hres _ rfl)
+  | declArrayOk hx hres =>
+      exact SStep.declArrayOk hx (SResume_plug_step k _ _ _ _ _ hres _ rfl)
   | assignLocal he hc hres =>
       exact SStep.assignLocal he hc (SResume_plug_step k _ _ _ _ _ hres _ rfl)
   | assignHeap he hs hres =>

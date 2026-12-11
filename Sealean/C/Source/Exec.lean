@@ -14,11 +14,22 @@ shift converts the left operand to the result type and the right only to its
 own promotion, a cast converts with `castVal`, a conditional expression
 evaluates one arm and converts it to the result type, indexing addresses
 `base + index * sizeof element`, address-of an indexed lvalue evaluates that
-same address without a load, an undefined value is `Val.undef`, and a load or
+same address without a load, a `sizeof`/`_Alignof`/`offsetof` expression is its
+layout or registry value, an undefined value is `Val.undef`, and a load or
 store uses the element type's chunk. Statements are
 relational, so the semantics needs no termination proof and a derivation is
 data a proof can recurse on. Every function here is a structural recursion over
 the syntax, so the kernel can reduce the evaluator over a concrete program.
+
+The statement forms added by the coverage expansion are the block, the local
+array declaration and the `for` lowering. A `block` steps into its body with
+the same continuation and does not restore the run-time environment; freshness
+in the static scope makes the leftover binding unobservable. A `declArray`
+allocates one block, stores the braced initializer's values at their element
+offsets, zero-fills the unnamed elements and binds the name to the first
+element's address; with no initializer the block stays undefined, so a read
+faults `uninitializedRead`. `forLoop` is an exact lowering over `loop` and
+`seq`, and a static assertion contributes no statement.
 
 Every conversion the typing judgment promises is performed by the relation.
 A declaration and a local assignment convert the initializer or right-hand
@@ -57,42 +68,23 @@ namespace Sealean.C.Source
 
 /-! ## Expression evaluation -/
 
-/-- The core arithmetic operator of a source operator. -/
-def arithOpToVal : SArithOp → Val.ArithOp
-  | .add => .add
-  | .sub => .sub
-  | .mul => .mul
-  | .div => .div
-  | .mod => .mod
-  | .band => .band
-  | .bor => .bor
-  | .bxor => .bxor
-
-/-- The core shift operator of a source shift operator. -/
-def shiftOpToVal : SShiftOp → Val.ArithOp
-  | .shl => .shl
-  | .shr => .shr
-
-/-- The core comparison operator of a source operator. -/
-def cmpOpToVal : SCmpOp → Val.CmpOp
-  | .eq => .eq
-  | .ne => .ne
-  | .lt => .lt
-  | .le => .le
-  | .gt => .gt
-  | .ge => .ge
-
 /-- The conversion C applies from one source type to another. An integer-to-
 integer conversion is `Val.cast` at the target type (modulo the target's width
 for an unsigned target, sign-interpreted for a signed one); two identical
-pointer types are the identity; an integer/pointer mixing is the cast the model
-rejects, and the conversion faults. An undefined value stays undefined: a
-declaration with no initializer binds `Val.undef`, and every later operation
-that needs a concrete value faults `undefinedValue` at that operation. -/
+pointer types are the identity; an array decays to a pointer to its element
+type, passing the runtime pointer through; an integer/pointer mixing is the cast
+the model rejects, and the conversion faults. An undefined value stays
+undefined: a declaration with no initializer binds `Val.undef`, and every later
+operation that needs a concrete value faults `undefinedValue` at that
+operation. -/
 def castVal (src dst : STy) (v : Val) : Except Fault Val :=
   match v with
   | .undef => .ok .undef
-  | _ => Val.cast src.target dst.target v
+  | .ptr _ _ =>
+      match src, dst with
+      | .array _ _, .ptr _ => .ok v
+      | _, _ => Val.cast src.target dst.target v
+  | .int _ => Val.cast src.target dst.target v
 
 /-! ## Byte-level library operations -/
 
@@ -402,7 +394,269 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
           match v with
           | .int x => .ok (.int (bswap32Word x))
           | _ => .error .undefinedValue
+  | .sizeofType t => .ok (.int (STy.sizeOf t : Int))
+  | .sizeofExpr e => .ok (.int (STy.sizeOf e.ty : Int))
+  | .alignofType t => .ok (.int (STy.alignOf t : Int))
+  | .offsetofField _ _ off => .ok (.int (off : Int))
   | .undef _ => .ok .undef
+
+/-! ## Local array allocation -/
+
+/-- Store an array initializer list left to right at consecutive element
+offsets: each initializer is evaluated, converted to the element type and
+stored at `k * sizeof element`. A first fault stops the list. -/
+def storeArrayInits (env : Env) (m : Mem) (b : Block) (t : STy) (k : Nat) :
+    List SExpr → Except Fault Mem
+  | [] => .ok m
+  | e :: es =>
+      match evalExpr env m e with
+      | .error f => .error f
+      | .ok v =>
+          match castVal e.ty t v with
+          | .error f => .error f
+          | .ok v' =>
+              match Chunk.ofTy? t.target with
+              | none => .error .badChunk
+              | some c =>
+                  match m.store c b (k * STy.sizeOf t) v' with
+                  | .error f => .error f
+                  | .ok m' => storeArrayInits env m' b t (k + 1) es
+
+/-- Zero-fill `count` array elements starting at element `k`, with a converted
+zero of the element type: C's initialization of the elements a braced
+initializer does not name. -/
+def zeroFillArray (m : Mem) (b : Block) (t : STy) (k : Nat) :
+    Nat → Except Fault Mem
+  | 0 => .ok m
+  | c + 1 =>
+      match castVal .int t (.int 0) with
+      | .error f => .error f
+      | .ok v =>
+          match Chunk.ofTy? t.target with
+          | none => .error .badChunk
+          | some ch =>
+              match m.store ch b (k * STy.sizeOf t) v with
+              | .error f => .error f
+              | .ok m' => zeroFillArray m' b t (k + 1) c
+
+/-- A local array declaration: allocate `n` elements of type `t`, store the
+braced initializer's values left to right, zero-fill the elements it does not
+name, and bind `x` to the first element's address. With no initializer the
+allocation stays wholly undefined, C's indeterminate automatic array. -/
+def declArrayExec (env : Env) (m : Mem) (x : VarName) (t : STy) (n : Nat)
+    (init : Option (List SExpr)) : Except Fault (Env × Mem) :=
+  let r := Mem.alloc m (n * STy.sizeOf t)
+  let b := r.2
+  let m0 := r.1
+  match init with
+  | none => .ok (Env.update env x (.ptr b 0), m0)
+  | some xs =>
+      match storeArrayInits env m0 b t 0 xs with
+      | .error f => .error f
+      | .ok m1 =>
+          match zeroFillArray m1 b t xs.length (n - xs.length) with
+          | .error f => .error f
+          | .ok m2 => .ok (Env.update env x (.ptr b 0), m2)
+
+/-- `constEval` agrees with `evalExpr` on the constant fragment: whenever it
+returns an integer, evaluation returns that integer in every environment and
+memory. The static-assert checker rests on this: an accepted condition is the
+one the runtime computes. -/
+theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
+    ∀ (env : Env) (m : Mem), evalExpr env m e = .ok (.int n) := by
+  intro e
+  induction e with
+  | num k t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | hexNum k t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | var x t =>
+      intro n h env m
+      simp [constEval] at h
+  | index a i t iha ihi =>
+      intro n h env m
+      simp [constEval] at h
+  | un op a t iha =>
+      intro n h env m
+      cases op with
+      | not =>
+          simp only [constEval] at h
+          split at h
+          · simp at h
+          · rename_i av hav
+            simp only [Option.some.injEq] at h
+            subst h
+            by_cases h0 : av = 0
+            · simp [evalExpr, iha av hav env m, Val.unary, Val.truthy, h0]
+            · simp [evalExpr, iha av hav env m, Val.unary, Val.truthy, h0]
+      | neg =>
+          simp only [constEval] at h
+          split at h
+          · simp at h
+          · rename_i av hav
+            split at h
+            · rename_i v hv
+              split at h
+              · rename_i r hr
+                simp only [Option.some.injEq] at h
+                subst h
+                simp [evalExpr, iha av hav env m, castVal, hv, hr]
+              · simp at h
+            · simp at h
+  | arith op a b t iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · rename_i av bv hav hbv
+        split at h
+        · rename_i av' bv' hv hv'
+          split at h
+          · rename_i r hr
+            simp only [Option.some.injEq] at h
+            subst h
+            simp [evalExpr, iha av hav env m, ihb bv hbv env m, castVal, hv, hv', hr]
+          · simp at h
+        · simp at h
+      · simp at h
+  | cmp op a b iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i tc htc
+        split at h
+        · rename_i av bv hav hbv
+          split at h
+          · rename_i av' bv' hv hv'
+            split at h
+            · rename_i r hr
+              simp only [Option.some.injEq] at h
+              subst h
+              simp [evalExpr, htc, iha av hav env m, ihb bv hbv env m, castVal,
+                hv, hv', hr]
+            · simp at h
+          · simp at h
+        · simp at h
+  | ptrCmp op a b iha ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | land a b iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i av hav
+        by_cases h0 : av = 0
+        · rw [if_pos h0] at h
+          simp only [Option.some.injEq] at h
+          subst h
+          simp [evalExpr, iha av hav env m, Val.truthy, h0]
+        · rw [if_neg h0] at h
+          split at h
+          · rename_i bv hbv
+            simp only [Option.some.injEq] at h
+            subst h
+            by_cases hb0 : bv = 0
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+          · simp at h
+  | lor a b iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i av hav
+        by_cases h0 : av = 0
+        · rw [if_neg (by simpa using h0)] at h
+          split at h
+          · rename_i bv hbv
+            simp only [Option.some.injEq] at h
+            subst h
+            by_cases hb0 : bv = 0
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+          · simp at h
+        · rw [if_pos (by simpa using h0)] at h
+          simp only [Option.some.injEq] at h
+          subst h
+          simp [evalExpr, iha av hav env m, Val.truthy, h0]
+  | cond c a b t ihc iha ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | shift op a b t iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · rename_i av bv hav hbv
+        split at h
+        · rename_i av' bv' hv hv'
+          split at h
+          · rename_i r hr
+            simp only [Option.some.injEq] at h
+            subst h
+            simp [evalExpr, iha av hav env m, ihb bv hbv env m, castVal, hv, hv', hr]
+          · simp at h
+        · simp at h
+      · simp at h
+  | cast a t iha =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i av hav
+        split at h
+        · rename_i r hr
+          simp only [Option.some.injEq] at h
+          subst h
+          simp [evalExpr, iha av hav env m, castVal, hr]
+        · simp at h
+  | addrOfIndex a i t iha ihi =>
+      intro n h env m
+      simp [constEval] at h
+  | fieldLoad base fname off t ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | addrOfField base fname off t ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | decay base fname off t ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | memcmp a b n iha ihb =>
+      intro n' h env m
+      simp [constEval] at h
+  | bswap32 a iha =>
+      intro n h env m
+      simp [constEval] at h
+  | sizeofType t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | sizeofExpr e ih =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | alignofType t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | offsetofField base fname off =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | undef t =>
+      intro n h env m
+      simp [constEval] at h
 
 /-- Evaluate a library call's argument list against its parameter kinds, left
 to right. An object-pointer parameter passes a pointer value through, and
@@ -567,6 +821,13 @@ inductive SStep : SState → SOutcome → Prop where
       {k : SCont} :
       SStep ⟨env, m, p, retTy, .seq a b, k⟩
         (.step ⟨env, m, p, retTy, a, .seq b k⟩)
+  /-- A block runs its body at the same continuation. Its declarations stay in
+  the runtime environment, and freshness makes them unobservable to a
+  well-typed continuation. -/
+  | blockStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {body : SStmt}
+      {k : SCont} :
+      SStep ⟨env, m, p, retTy, .block body, k⟩
+        (.step ⟨env, m, p, retTy, body, k⟩)
   /-- A declaration binds its initializer's value converted to the declared
   type. -/
   | declOk {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
@@ -592,6 +853,22 @@ inductive SStep : SState → SOutcome → Prop where
       (ha : m.alloc (STy.sizeOf t) = (m', b))
       (h : SResume (Env.update env x (.ptr b 0)) m' p retTy k o) :
       SStep ⟨env, m, p, retTy, .declCell x t, k⟩ o
+  /-- A local array declaration allocates its elements, stores the initializer,
+  zero-fills the rest, and resumes with the name bound to the first element's
+  address. -/
+  | declArrayOk {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {n : Nat} {init : Option (List SExpr)}
+      {env' : Env} {m' : Mem} {k : SCont} {o : SOutcome}
+      (hx : declArrayExec env m x t n init = .ok (env', m'))
+      (h : SResume env' m' p retTy k o) :
+      SStep ⟨env, m, p, retTy, .declArray x t n init, k⟩ o
+  /-- A local array declaration's allocation, initializer evaluation, store or
+  conversion faulted. -/
+  | declArrayFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {n : Nat} {init : Option (List SExpr)}
+      {f : Fault} {k : SCont}
+      (hx : declArrayExec env m x t n init = .error f) :
+      SStep ⟨env, m, p, retTy, .declArray x t n init, k⟩ (.fault f)
   /-- A local assignment converts the right-hand side to the local's type and
   updates the environment. -/
   | assignLocal {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}

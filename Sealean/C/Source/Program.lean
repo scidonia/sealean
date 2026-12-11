@@ -778,6 +778,11 @@ private def SExpr.eqb : SExpr → SExpr → Bool
   | .memcmp a b n, .memcmp a' b' n' =>
       SExpr.eqb a a' && SExpr.eqb b b' && (n == n')
   | .bswap32 a, .bswap32 a' => SExpr.eqb a a'
+  | .sizeofType t, .sizeofType t' => (t == t')
+  | .sizeofExpr a, .sizeofExpr a' => SExpr.eqb a a'
+  | .alignofType t, .alignofType t' => (t == t')
+  | .offsetofField b f o, .offsetofField b' f' o' =>
+      (b == b') && (f == f') && (o == o')
   | .undef t, .undef t' => (t == t')
   | _, _ => false
 
@@ -793,6 +798,15 @@ private def SStmt.eqb : SStmt → SStmt → Bool
   | .seq a b, .seq a' b' => SStmt.eqb a a' && SStmt.eqb b b'
   | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && SExpr.eqb e e'
   | .declCell x t, .declCell x' t' => (x == x') && (t == t')
+  | .declArray x t n init, .declArray x' t' n' init' =>
+      (x == x') && (t == t') && (n == n') &&
+        (match init, init' with
+         | none, none => true
+         | some xs, some ys =>
+             (xs.length == ys.length) &&
+               (xs.zipWith (fun a b => SExpr.eqb a b) ys).all (fun b => b)
+         | _, _ => false)
+  | .block body, .block body' => SStmt.eqb body body'
   | .assign lv e, .assign lv' e' => SLValue.eqb lv lv' && SExpr.eqb e e'
   | .ite c t e, .ite c' t' e' =>
       SExpr.eqb c c' && SStmt.eqb t t' && SStmt.eqb e e'
@@ -926,6 +940,12 @@ private def emitExpr : SExpr → Lean.Expr
   | .memcmp a b n =>
       mkApp3 (mkConst ``SExpr.memcmp) (emitExpr a) (emitExpr b) (mkNatLit n)
   | .bswap32 a => mkApp (mkConst ``SExpr.bswap32) (emitExpr a)
+  | .sizeofType t => mkApp (mkConst ``SExpr.sizeofType) (emitSTy t)
+  | .sizeofExpr e => mkApp (mkConst ``SExpr.sizeofExpr) (emitExpr e)
+  | .alignofType t => mkApp (mkConst ``SExpr.alignofType) (emitSTy t)
+  | .offsetofField base fname off =>
+      mkApp3 (mkConst ``SExpr.offsetofField) (emitSTy base) (mkStrLit fname)
+        (mkNatLit off)
   | .undef t => mkApp (mkConst ``SExpr.undef) (emitSTy t)
 
 private def emitLValue : SLValue → Lean.Expr
@@ -945,6 +965,17 @@ private def emitStmt : SStmt → Lean.Expr
   | .decl x t e => mkApp3 (mkConst ``SStmt.decl) (mkStrLit x) (emitSTy t)
       (emitExpr e)
   | .declCell x t => mkApp2 (mkConst ``SStmt.declCell) (mkStrLit x) (emitSTy t)
+  | .declArray x t n init =>
+      mkApp4 (mkConst ``SStmt.declArray) (mkStrLit x) (emitSTy t) (mkNatLit n)
+        (match init with
+         | none =>
+             mkApp (mkConst ``Option.none [0])
+               (mkApp (mkConst ``List [0]) (mkConst ``SExpr))
+         | some xs =>
+             mkApp2 (mkConst ``Option.some [0])
+               (mkApp (mkConst ``List [0]) (mkConst ``SExpr))
+               (emitList (mkConst ``SExpr) (xs.map emitExpr)))
+  | .block body => mkApp (mkConst ``SStmt.block) (emitStmt body)
   | .assign lv rhs => mkApp2 (mkConst ``SStmt.assign) (emitLValue lv) (emitExpr rhs)
   | .ite c t e => mkApp3 (mkConst ``SStmt.ite) (emitExpr c) (emitStmt t) (emitStmt e)
   | .loop c body => mkApp2 (mkConst ``SStmt.loop) (emitExpr c) (emitStmt body)
@@ -1097,6 +1128,10 @@ def exprHasNum (n : Nat) : SExpr → Bool
   | .decay base _ _ _ => exprHasNum n base
   | .memcmp a b k => exprHasNum n a || exprHasNum n b || (k == n)
   | .bswap32 a => exprHasNum n a
+  | .sizeofType _ => false
+  | .sizeofExpr a => exprHasNum n a
+  | .alignofType _ => false
+  | .offsetofField _ _ _ => false
   | .undef _ => false
 
 /-- `s` contains an assignment into `arr` whose right-hand side mentions the
@@ -1168,6 +1203,10 @@ def exprHasCmpNum (n : Nat) : SExpr → Bool
   | .decay base _ _ _ => exprHasCmpNum n base
   | .memcmp a b _ => exprHasCmpNum n a || exprHasCmpNum n b
   | .bswap32 a => exprHasCmpNum n a
+  | .sizeofType _ => false
+  | .sizeofExpr a => exprHasCmpNum n a
+  | .alignofType _ => false
+  | .offsetofField _ _ _ => false
   | .undef _ => false
 
 /-- `s` contains a conditional whose test mentions `n`. -/

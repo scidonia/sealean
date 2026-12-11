@@ -511,9 +511,11 @@ example : evalExpr (fun _ => none) Mem.empty
 
 theorem frag_indexTyping_facts :
     (∀ {Γ : EnvT} {a i : SExpr} {t : STy},
-        ExprTyping Γ (.index a i t) t → a.ty = .ptr t ∧ i.ty.isIntegral = true) ∧
+        ExprTyping Γ (.index a i t) t → indexElemTy a.ty = some t ∧
+          i.ty.isIntegral = true) ∧
     (∀ {Γ : EnvT} {a i : SExpr} {t : STy},
-        LValueTyping Γ (.index a i t) t → a.ty = .ptr t ∧ i.ty.isIntegral = true)
+        LValueTyping Γ (.index a i t) t → indexElemTy a.ty = some t ∧
+          i.ty.isIntegral = true)
     := by
   refine ⟨?_, ?_⟩
   · intro Γ a i t h
@@ -929,7 +931,7 @@ theorem frag_typing_exclusions :
   · exact ExprTyping.num (by decide)
   · intro h
     cases h with
-    | index ha hi hp hk => simp [SExpr.ty] at hp
+    | index ha hi hp hk => simp [SExpr.ty, indexElemTy] at hp
   · exact ExprTyping.index (ExprTyping.var (by decide))
       (ExprTyping.num (by decide)) rfl rfl
 

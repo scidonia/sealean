@@ -542,6 +542,12 @@ private partial def hoistExpr (env : List (String × STy)) :
       let (sa, a', ua) ← hoistExpr env a
       let (si, i', ui) ← hoistExpr env i
       pure (sa ++ si, .addrOfIndex a' i', ua || ui)
+  | .sizeofType t => pure ([], .sizeofType t, false)
+  | .sizeofExpr e => do
+      let (se, e', ue) ← hoistExpr env e
+      pure (se, .sizeofExpr e', ue)
+  | .alignofType t => pure ([], .alignofType t, false)
+  | .offsetofField base fname off => pure ([], .offsetofField base fname off, false)
 
 private partial def hoistArgs (env : List (String × STy)) (acc : List UStmt)
     (args' : List UExpr) (u : Bool) :
@@ -550,6 +556,16 @@ private partial def hoistArgs (env : List (String × STy)) (acc : List UStmt)
   | a :: rest => do
       let (ss, a', ua) ← hoistExpr env a
       hoistArgs env (acc ++ ss) (a' :: args') (u || ua) rest
+
+/-- Hoist the initializer expressions of an array declaration left to right;
+their post-increment dereferences become statements before the declaration. -/
+private partial def hoistInitList (env : List (String × STy)) (acc : List UStmt)
+    (es' : List UExpr) (u : Bool) :
+    List UExpr → Except String (List UStmt × List UExpr × Bool)
+  | [] => pure (acc, es'.reverse, u)
+  | e :: rest => do
+      let (ss, e', ue) ← hoistExpr env e
+      hoistInitList env (acc ++ ss) (e' :: es') (u || ue) rest
 
 private partial def hoistStmt (env : List (String × STy)) :
     UStmt → Except String (List UStmt × Bool)
@@ -562,6 +578,15 @@ private partial def hoistStmt (env : List (String × STy)) :
       let (ss, init', u) ← hoistExpr env init
       pure (ss ++ [.decl x t init'], u)
   | .declUninit x t => pure ([.declUninit x t], false)
+  | .declArray x t n init =>
+      match init with
+      | none => pure ([.declArray x t n none], false)
+      | some es => do
+          let (ss, es', u) ← hoistInitList env [] [] false es
+          pure (ss ++ [.declArray x t n (some es')], u)
+  | .block body => do
+      let (lb, ub) ← hoistStmt env body
+      pure ([.block (seqOf lb)], ub)
   | .assign lv rhs => do
       let (ss, rhs', u) ← hoistExpr env rhs
       pure (ss ++ [.assign lv rhs'], u)
@@ -675,6 +700,7 @@ boundary, so the reader's fall-off normalization is observable here. -/
 def endsWithRetNone : SStmt → Bool
   | .ret none => true
   | .seq _ b => endsWithRetNone b
+  | .block body => endsWithRetNone body
   | _ => false
 
 /-- The emitted checksum body ends in the explicit `ret none` that C's
@@ -727,6 +753,10 @@ def exprHasShift : SExpr → Bool
   | .decay base _ _ _ => exprHasShift base
   | .memcmp a b _ => exprHasShift a || exprHasShift b
   | .bswap32 a => exprHasShift a
+  | .sizeofType _ => false
+  | .sizeofExpr a => exprHasShift a
+  | .alignofType _ => false
+  | .offsetofField _ _ _ => false
 
 /-- Whether an expression contains a bitwise-and node, one of the operators in
 the pinned `BYTESWAP32` expansion. -/
@@ -746,6 +776,10 @@ def exprHasBand : SExpr → Bool
   | .decay base _ _ _ => exprHasBand base
   | .memcmp a b _ => exprHasBand a || exprHasBand b
   | .bswap32 a => exprHasBand a
+  | .sizeofType _ => false
+  | .sizeofExpr a => exprHasBand a
+  | .alignofType _ => false
+  | .offsetofField _ _ _ => false
 
 /-- A `BYTESWAP32` expansion: the pinned macro's masks and shifts. -/
 def isByteswap (e : SExpr) : Bool := exprHasBand e && exprHasShift e
@@ -754,6 +788,7 @@ def hasSwapS1Update : SStmt → Bool
   | .seq a b => hasSwapS1Update a || hasSwapS1Update b
   | .ite _ t e => hasSwapS1Update t || hasSwapS1Update e
   | .loop _ body => hasSwapS1Update body
+  | .block body => hasSwapS1Update body
   | .assign (.var "s1" .u32) (.arith .add (.var "s1" .u32)
       (.arith .add e (.var "s2" .u32) .u32) .u32) => isByteswap e
   | _ => false
@@ -762,6 +797,7 @@ def hasSwapS2Update : SStmt → Bool
   | .seq a b => hasSwapS2Update a || hasSwapS2Update b
   | .ite _ t e => hasSwapS2Update t || hasSwapS2Update e
   | .loop _ body => hasSwapS2Update body
+  | .block body => hasSwapS2Update body
   | .assign (.var "s2" .u32) (.arith .add (.var "s2" .u32)
       (.arith .add e (.var "s1" .u32) .u32) .u32) => isByteswap e
   | _ => false
@@ -770,6 +806,7 @@ def hasPtrInc2 : SStmt → Bool
   | .seq a b => hasPtrInc2 a || hasPtrInc2 b
   | .ite _ t e => hasPtrInc2 t || hasPtrInc2 e
   | .loop _ body => hasPtrInc2 body
+  | .block body => hasPtrInc2 body
   | .assign (.var "aData" (.ptr .u32))
       (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 2 .int) (.ptr .u32)) => true
   | _ => false
@@ -782,18 +819,21 @@ def scanLoops (p : SStmt → Bool) : SStmt → Bool
   | .seq a b => scanLoops p a || scanLoops p b
   | .ite _ t e => scanLoops p t || scanLoops p e
   | .loop _ body => p body || scanLoops p body
+  | .block body => scanLoops p body
   | _ => false
 
 def scanLoopConds (q : SExpr → Bool) : SStmt → Bool
   | .seq a b => scanLoopConds q a || scanLoopConds q b
   | .ite c t e => q c || scanLoopConds q t || scanLoopConds q e
   | .loop c body => q c || scanLoopConds q body
+  | .block body => scanLoopConds q body
   | _ => false
 
 def countS1 : SStmt → Nat
   | .seq a b => countS1 a + countS1 b
   | .ite _ t e => countS1 t + countS1 e
   | .loop _ body => countS1 body
+  | .block body => countS1 body
   | .assign (.var "s1" .u32) (.arith .add (.var "s1" .u32)
       (.arith .add (.var "tmp" .u32) (.var "s2" .u32) .u32) .u32) => 1
   | _ => 0
@@ -802,6 +842,7 @@ def countS2 : SStmt → Nat
   | .seq a b => countS2 a + countS2 b
   | .ite _ t e => countS2 t + countS2 e
   | .loop _ body => countS2 body
+  | .block body => countS2 body
   | .assign (.var "s2" .u32) (.arith .add (.var "s2" .u32)
       (.arith .add (.var "tmp" .u32) (.var "s1" .u32) .u32) .u32) => 1
   | _ => 0
@@ -810,6 +851,7 @@ def countPtrInc1 : SStmt → Nat
   | .seq a b => countPtrInc1 a + countPtrInc1 b
   | .ite _ t e => countPtrInc1 t + countPtrInc1 e
   | .loop _ body => countPtrInc1 body
+  | .block body => countPtrInc1 body
   | .assign (.var "aData" (.ptr .u32))
       (.addrOfIndex (.var "aData" (.ptr .u32)) (.num 1 .int) (.ptr .u32)) => 1
   | _ => 0
@@ -864,6 +906,7 @@ def hasOut0 : SStmt → Bool
   | .seq a b => hasOut0 a || hasOut0 b
   | .ite _ t e => hasOut0 t || hasOut0 e
   | .loop _ body => hasOut0 body
+  | .block body => hasOut0 body
   | .assign (.index (.var "aOut" (.ptr .u32)) (.num 0 .int) .u32) (.var "s1" .u32) => true
   | _ => false
 
@@ -871,6 +914,7 @@ def hasOut1 : SStmt → Bool
   | .seq a b => hasOut1 a || hasOut1 b
   | .ite _ t e => hasOut1 t || hasOut1 e
   | .loop _ body => hasOut1 body
+  | .block body => hasOut1 body
   | .assign (.index (.var "aOut" (.ptr .u32)) (.num 1 .int) .u32) (.var "s2" .u32) => true
   | _ => false
 
@@ -890,6 +934,7 @@ def swapSeedOperand : SStmt → Option String
   | .seq a b => match swapSeedOperand a with | some x => some x | none => swapSeedOperand b
   | .ite _ t e => match swapSeedOperand t with | some x => some x | none => swapSeedOperand e
   | .loop _ body => swapSeedOperand body
+  | .block body => swapSeedOperand body
   | .assign (.var "s1" .u32) (.arith .add (.var "s1" .u32)
       (.arith .add e (.var o .u32) .u32) .u32) => if exprHasShift e then some o else none
   | _ => none
@@ -925,6 +970,11 @@ private def walExprEqb : SExpr → SExpr → Bool
   | .memcmp a b n, .memcmp a' b' n' =>
       walExprEqb a a' && walExprEqb b b' && (n == n')
   | .bswap32 a, .bswap32 a' => walExprEqb a a'
+  | .sizeofType t, .sizeofType t' => (t == t')
+  | .sizeofExpr a, .sizeofExpr a' => walExprEqb a a'
+  | .alignofType t, .alignofType t' => (t == t')
+  | .offsetofField b f o, .offsetofField b' f' o' =>
+      (b == b') && (f == f') && (o == o')
   | .undef t, .undef t' => (t == t')
   | _, _ => false
 
@@ -940,6 +990,15 @@ private def walStmtEqb : SStmt → SStmt → Bool
   | .seq a b, .seq a' b' => walStmtEqb a a' && walStmtEqb b b'
   | .decl x t e, .decl x' t' e' => (x == x') && (t == t') && walExprEqb e e'
   | .declCell x t, .declCell x' t' => (x == x') && (t == t')
+  | .declArray x t n init, .declArray x' t' n' init' =>
+      (x == x') && (t == t') && (n == n') &&
+        (match init, init' with
+         | none, none => true
+         | some xs, some ys =>
+             (xs.length == ys.length) &&
+               (xs.zipWith (fun a b => walExprEqb a b) ys).all (fun b => b)
+         | _, _ => false)
+  | .block body, .block body' => walStmtEqb body body'
   | .assign lv e, .assign lv' e' => walLValueEqb lv lv' && walExprEqb e e'
   | .ite c t e, .ite c' t' e' =>
       walExprEqb c c' && walStmtEqb t t' && walStmtEqb e e'

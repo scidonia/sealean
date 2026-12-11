@@ -485,10 +485,12 @@ namespace Sealean.C.Source
 def SStmt.callFree : SStmt → Bool
   | .call _ _ _ => false
   | .seq a b => a.callFree && b.callFree
+  | .block body => body.callFree
   | .ite _ t e => t.callFree && e.callFree
   | .loop _ body => body.callFree
   | .decl _ _ _ => true
   | .declCell _ _ => true
+  | .declArray _ _ _ _ => true
   | .assign _ _ => true
   | .ret _ => true
   | .externCall _ _ _ => true
@@ -656,12 +658,16 @@ theorem SStep_prog_irrel {s : SState} {o : SOutcome}
   | skipStep hres =>
       exact SStep.skipStep (SResume_prog_irrel hres p')
   | seqStep => exact SStep.seqStep
+  | blockStep => exact SStep.blockStep
   | declOk he hc hres =>
       exact SStep.declOk he hc (SResume_prog_irrel hres p')
   | declFault he => exact SStep.declFault he
   | declCastFault he hc => exact SStep.declCastFault he hc
   | declCell ha hres =>
       exact SStep.declCell ha (SResume_prog_irrel hres p')
+  | declArrayOk hx hres =>
+      exact SStep.declArrayOk hx (SResume_prog_irrel hres p')
+  | declArrayFault hx => exact SStep.declArrayFault hx
   | assignLocal he hc hres =>
       exact SStep.assignLocal he hc (SResume_prog_irrel hres p')
   | assignLocalFault he => exact SStep.assignLocalFault he
@@ -705,10 +711,17 @@ theorem SStep_callFree_step {s s' : SState}
       simp only [SState.callFree, SStmt.callFree, SCont.callFree,
         Bool.and_eq_true] at hcf ⊢
       simp_all
+  | blockStep =>
+      simp only [SState.callFree, SStmt.callFree, SCont.callFree,
+        Bool.and_eq_true] at hcf ⊢
+      simp_all
   | declOk he hc hres =>
       exact SResume_callFree_step hres
         (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
   | declCell ha hres =>
+      exact SResume_callFree_step hres
+        (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
+  | declArrayOk hx hres =>
       exact SResume_callFree_step hres
         (by simpa [SState.callFree, SStmt.callFree, Bool.and_eq_true] using hcf) rfl
   | assignLocal he hc hres =>
@@ -1692,6 +1705,81 @@ theorem storeLValue_oldMeta {env : Env} {m : Mem} {lv : SLValue} {src : STy}
       · cases h
       · exact store_oldMeta h hm
 
+/-- An array initializer's stores preserve the old blocks' metadata. -/
+theorem storeArrayInits_oldMeta {env : Env} {b : Block} {t : STy}
+    {es : List SExpr} {m0 : Mem} :
+    ∀ {k : Nat} {m : Mem} {m' : Mem},
+      Sealean.C.Source.storeArrayInits env m b t k es = .ok m' →
+      OldMeta m0 m → OldMeta m0 m' := by
+  induction es with
+  | nil =>
+      intro k m m' h hm
+      simp only [Sealean.C.Source.storeArrayInits, Except.ok.injEq] at h
+      subst h
+      exact hm
+  | cons e es ih =>
+      intro k m m' h hm
+      simp only [Sealean.C.Source.storeArrayInits] at h
+      split at h
+      · cases h
+      · rename_i v hv
+        split at h
+        · cases h
+        · rename_i v' hv'
+          split at h
+          · cases h
+          · rename_i c hc
+            split at h
+            · cases h
+            · rename_i m1 hst
+              exact ih h (store_oldMeta hst hm)
+
+/-- The zero fill preserves the old blocks' metadata. -/
+theorem zeroFillArray_oldMeta {b : Block} {t : STy} {m0 : Mem} :
+    ∀ {k c : Nat} {m : Mem} {m' : Mem},
+      Sealean.C.Source.zeroFillArray m b t k c = .ok m' →
+      OldMeta m0 m → OldMeta m0 m' := by
+  intro k c
+  induction c generalizing k with
+  | zero =>
+      intro m m' h hm
+      simp only [Sealean.C.Source.zeroFillArray, Except.ok.injEq] at h
+      subst h
+      exact hm
+  | succ c ih =>
+      intro m m' h hm
+      simp only [Sealean.C.Source.zeroFillArray] at h
+      split at h
+      · cases h
+      · rename_i v hv
+        split at h
+        · cases h
+        · rename_i ch hch
+          split at h
+          · cases h
+          · rename_i m1 hst
+            exact ih h (store_oldMeta hst hm)
+
+/-- A local array declaration preserves the old blocks' metadata. -/
+theorem declArrayExec_oldMeta {env : Env} {m : Mem} {x : VarName} {t : STy}
+    {n : Nat} {init : Option (List SExpr)} {env' : Env} {m' : Mem}
+    (h : Sealean.C.Source.declArrayExec env m x t n init = .ok (env', m'))
+    {m0 : Mem} (hm : OldMeta m0 m) : OldMeta m0 m' := by
+  simp only [Sealean.C.Source.declArrayExec] at h
+  split at h
+  · cases h
+    exact alloc_oldMeta m (n * STy.sizeOf t) hm
+  · rename_i xs
+    split at h
+    · cases h
+    · rename_i m1 hst
+      split at h
+      · cases h
+      · rename_i m2 hzf
+        cases h
+        exact zeroFillArray_oldMeta hzf
+          (storeArrayInits_oldMeta hst (alloc_oldMeta m (n * STy.sizeOf t) hm))
+
 /-- A resumption's continuing outcome keeps the heap it started from. -/
 theorem sResumeFun_mem (env : Env) (m : Mem) (p : Program) (rt : STy) :
     ∀ (k : SCont) {s' : SState}, sResumeFun env m p rt k = .step s' → s'.mem = m := by
@@ -1819,6 +1907,7 @@ theorem SStep_oldMeta {s : SState} {o : SOutcome} (h : SStep s o) {m0 : Mem}
   cases h with
   | skipStep hres => exact SResume_oldMeta hres hm
   | seqStep => exact hm
+  | blockStep => exact hm
   | declOk he hc hres => exact SResume_oldMeta hres hm
   | declFault he => trivial
   | declCastFault he hc => trivial
@@ -1826,6 +1915,9 @@ theorem SStep_oldMeta {s : SState} {o : SOutcome} (h : SStep s o) {m0 : Mem}
       injection ha with hm' hb'
       rw [← hm'] at hres
       exact SResume_oldMeta hres (alloc_oldMeta _ _ hm)
+  | declArrayOk hx hres =>
+      exact SResume_oldMeta hres (declArrayExec_oldMeta hx hm)
+  | declArrayFault hx => trivial
   | assignLocal he hc hres => exact SResume_oldMeta hres hm
   | assignLocalFault he => trivial
   | assignLocalCastFault he hc => trivial
@@ -2097,10 +2189,13 @@ theorem SStep_progOut {s : SState} {o : SOutcome} (h : SStep s o) :
   cases h with
   | skipStep hres => exact SResume_progOut hres
   | seqStep => rfl
+  | blockStep => rfl
   | declOk he hc hres => exact SResume_progOut hres
   | declFault he => trivial
   | declCastFault he hc => trivial
   | declCell ha hres => exact SResume_progOut hres
+  | declArrayOk hx hres => exact SResume_progOut hres
+  | declArrayFault hx => trivial
   | assignLocal he hc hres => exact SResume_progOut hres
   | assignLocalFault he => trivial
   | assignLocalCastFault he hc => trivial
@@ -2416,12 +2511,17 @@ theorem SStep_heapSame {s : SState} {o : SOutcome}
   cases h with
   | skipStep hres => exact SResume_heapSame hres
   | seqStep => exact HeapSame.refl _
+  | blockStep => exact HeapSame.refl _
   | declOk he hc hres => exact SResume_heapSame hres
   | declFault he => exact trivial
   | declCastFault he hc => exact trivial
   | declCell ha hres =>
       exact False.elim (by
         simpa [SState.cellFree, SStmt.cellFree] using hcell)
+  | declArrayOk hx hres =>
+      exact False.elim (by
+        simpa [SState.cellFree, SStmt.cellFree] using hcell)
+  | declArrayFault hx => exact trivial
   | assignLocal he hc hres => exact SResume_heapSame hres
   | assignLocalFault he => exact trivial
   | assignLocalCastFault he hc => exact trivial
@@ -2538,10 +2638,16 @@ theorem SStep_cellFree_step {s s' : SState}
       simp only [SState.cellFree, SStmt.cellFree, SCont.cellFree,
         Bool.and_eq_true] at hcell ⊢
       simp_all
+  | blockStep =>
+      simp only [SState.cellFree, SStmt.cellFree, SCont.cellFree,
+        Bool.and_eq_true] at hcell ⊢
+      simp_all
   | declOk he hc hres =>
       exact SResume_cellFree_step hres
         (by simpa [SState.cellFree, SStmt.cellFree, Bool.and_eq_true] using hcell) rfl
   | declCell ha hres =>
+      exact False.elim (by simpa [SState.cellFree, SStmt.cellFree] using hcell)
+  | declArrayOk hx hres =>
       exact False.elim (by simpa [SState.cellFree, SStmt.cellFree] using hcell)
   | assignLocal he hc hres =>
       exact SResume_cellFree_step hres
@@ -2647,6 +2753,7 @@ theorem walChecksumDecoder_call
   | skipStep hres => exact False.elim (SResume_not_ret hres)
   | declOk he hc hres => exact False.elim (SResume_not_ret hres)
   | declCell ha hres => exact False.elim (SResume_not_ret hres)
+  | declArrayOk hx hres => exact False.elim (SResume_not_ret hres)
   | assignLocal he hc hres => exact False.elim (SResume_not_ret hres)
   | assignHeap he hs hres => exact False.elim (SResume_not_ret hres)
   | loopEnter hres => exact False.elim (SResume_not_ret hres)

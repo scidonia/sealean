@@ -17,21 +17,35 @@ The admitted subset is what the translation units use: `void`, `uint8_t`,
 types (`struct` at the size and alignment its declaration recorded, and
 fixed-length arrays); decimal and hexadecimal literals, the hexadecimal form
 taking C's unsuffixed constant order (`int`, `unsigned int`, `long`,
-`unsigned long`); variables; indexing; casts between integral types or between
-object pointers; address-of an indexed lvalue; struct field loads
-(`fieldLoad`), struct field addresses (`addrOfField`) and array-field decay
-(`decay`); calls as statements, and library calls as the `externCall` statement
-over the front-end signature table (`memcpy` at this slice), with `memcmp` and
+`unsigned long`), and character constants as their integer value; variables;
+indexing; casts between integral types or between object pointers; address-of
+an indexed lvalue; struct field loads (`fieldLoad`), struct field addresses
+(`addrOfField`) and array-field decay (`decay`); `sizeof` of a type or an
+expression, `_Alignof` of a type and `offsetof` of a registry field
+(`sizeofType`, `sizeofExpr`, `alignofType`, `offsetofField`); calls as
+statements, and library calls as the `externCall` statement over the front-end
+signature table (`memcpy` at this slice), with `memcmp` and
 `__builtin_bswap32` as pure expression nodes; `+ - * / %`; `& | ^`; `<< >>`;
 `== != < <= > >=`, with relational ordering admitted on two identical pointer
 types; `&&`, `||`; the conditional expression; unary `!` and `-`;
-declarations with or without an initializer; assignment and the `+=` compound
-assignment; `if`/`else if`/`else`, `while`, `do`/`while`, compound statements,
-and `return` with or without a value. A local is declared at the top level of a
-function body only, the shape the shipped translation units have. A
-post-increment pointer dereference is an untyped reader form only: it is
-lowered to a load and a pointer store before typing, and never reaches the
-typed syntax.
+declarations with or without an initializer, a local array declaration with an
+optional braced initializer (`declArray`), and the block form (`block`) that
+scopes a compound statement's direct declarations; assignment and the `+=`
+compound assignment; `if`/`else if`/`else`, `while`, `do`/`while`, `for` as the
+exact lowering `forLoop`, compound statements, and `return` with or without a
+value. A declaration is admitted as a direct child of a compound statement or
+as a `for` initializer; a static assertion is decided at translation time and
+emits no statement. A post-increment pointer dereference is an untyped reader
+form only: it is lowered to a load and a pointer store before typing, and never
+reaches the typed syntax.
+
+The subset's boundary is the adapter's, not a widening of this syntax:
+`break`, `continue`, `switch` and `goto`; string expressions and string
+storage; designators and nested or non-integral initializer lists; array
+parameters; struct definitions, anonymous structs and unknown tags; file-scope
+objects; general member access; and pointer depth beyond one are refused
+before a term is built (`docs/planning/c-coverage.md` §4). The preprocessor is
+the parser's: this layer consumes preprocessed text.
 
 Bodies and compound statements are right-nested `seq` chains, with `skip` for
 the empty statement, which is the shape the core statement form (`Sealean.Stmt`)
@@ -120,6 +134,12 @@ def isIntegral : STy → Bool
 /-- Pointer type. -/
 def isPointer : STy → Bool
   | .ptr _ => true
+  | _ => false
+
+/-- Array type. An array is an object type, not a scalar: it is never
+assignable as an lvalue, though it takes part in array-to-pointer decay. -/
+def isArray : STy → Bool
+  | .array _ _ => true
   | _ => false
 
 /-- Scalar type: an integer or a pointer, the types a condition may have. -/
@@ -225,6 +245,31 @@ def isRelational : SCmpOp → Bool
 
 end SCmpOp
 
+/-- The core arithmetic operator of a source operator. -/
+def arithOpToVal : SArithOp → Val.ArithOp
+  | .add => .add
+  | .sub => .sub
+  | .mul => .mul
+  | .div => .div
+  | .mod => .mod
+  | .band => .band
+  | .bor => .bor
+  | .bxor => .bxor
+
+/-- The core shift operator of a source shift operator. -/
+def shiftOpToVal : SShiftOp → Val.ArithOp
+  | .shl => .shl
+  | .shr => .shr
+
+/-- The core comparison operator of a source operator. -/
+def cmpOpToVal : SCmpOp → Val.CmpOp
+  | .eq => .eq
+  | .ne => .ne
+  | .lt => .lt
+  | .le => .le
+  | .gt => .gt
+  | .ge => .ge
+
 /-- A typed source expression. Every node carries the C type of its result; the
 typing judgment checks that annotation rather than recomputing the term, so an
 expression is a term the kernel can reduce. -/
@@ -267,6 +312,16 @@ inductive SExpr where
   /-- The compiler builtin `__builtin_bswap32` on a `uint32_t`: the byte-reversed
   word, as the pinned `BYTESWAP32` macro computes it. -/
   | bswap32 (a : SExpr)
+  /-- The size in bytes of a type, `sizeof(t)`, as LP64 `size_t`. -/
+  | sizeofType (t : STy)
+  /-- The size in bytes of an expression's declared type, `sizeof e`. The
+  operand is not evaluated; its annotation fixes the result. -/
+  | sizeofExpr (e : SExpr)
+  /-- The alignment in bytes of a type, `_Alignof(t)`. -/
+  | alignofType (t : STy)
+  /-- The byte offset of a registered field, `offsetof(struct, field)`. The
+  base is the struct type itself and `off` the registry's offset. -/
+  | offsetofField (base : STy) (fname : String) (off : Nat)
   /-- An undefined value at type `t`, which an uninitialised declaration
   binds. -/
   | undef (t : STy)
@@ -295,6 +350,10 @@ def ty : SExpr → STy
   | .decay _ _ _ t => t
   | .memcmp _ _ _ => .int
   | .bswap32 _ => .u32
+  | .sizeofType _ => .u64
+  | .sizeofExpr _ => .u64
+  | .alignofType _ => .u64
+  | .offsetofField _ _ _ => .u64
   | .undef t => t
 
 end SExpr
@@ -341,6 +400,12 @@ inductive SStmt where
   /-- An addressable local: allocate a cell of type `t` and bind `x` to its
   address. -/
   | declCell (x : VarName) (t : STy)
+  /-- A local array declaration: allocate `n` objects of element type `t` and
+  bind `x` at the array type, with an optional braced initializer. -/
+  | declArray (x : VarName) (t : STy) (n : Nat) (init : Option (List SExpr))
+  /-- A block: its declarations are scoped to it, and its result environment is
+  the enclosing one. -/
+  | block (body : SStmt)
   | assign (lv : SLValue) (rhs : SExpr)
   | ite (c : SExpr) (t e : SStmt)
   | loop (c : SExpr) (body : SStmt)
@@ -357,6 +422,8 @@ branch. -/
 def declNames : SStmt → List String
   | .decl x _ _ => [x]
   | .declCell x _ => [x]
+  | .declArray x _ _ _ => [x]
+  | .block body => body.declNames
   | .seq a b => a.declNames ++ b.declNames
   | .ite _ t e => t.declNames ++ e.declNames
   | .loop _ body => body.declNames
@@ -365,9 +432,11 @@ def declNames : SStmt → List String
 /-- Every source-function call the statement makes, as its callee and argument
 count. A library call (`externCall`) names a `libSig` entry, not a function of
 the program, so it contributes no site here; its arity is the typing
-judgment's. -/
+judgment's. An array initializer is an expression list, and no expression
+contains a call. -/
 def callSites : SStmt → List (String × Nat)
   | .seq a b => a.callSites ++ b.callSites
+  | .block body => body.callSites
   | .ite _ t e => t.callSites ++ e.callSites
   | .loop _ body => body.callSites
   | .call f args _ => [(f, args.length)]
@@ -375,20 +444,27 @@ def callSites : SStmt → List (String × Nat)
   | _ => []
 
 /-- The local names a body declares at its top level, which is a `seq` chain up
-to the first statement that is not a sequence. -/
+to the first statement that is not a sequence. A block's declarations belong to
+the block, not to the enclosing statement. -/
 def topDeclNames : SStmt → List String
   | .decl x _ _ => [x]
   | .declCell x _ => [x]
+  | .declArray x _ _ _ => [x]
   | .seq a b => a.topDeclNames ++ b.topDeclNames
   | _ => []
 
-/-- The local names a body declares inside a loop or a branch, which the
-admitted subset does not allow. -/
-def innerDeclNames : SStmt → List String
-  | .seq a b => a.innerDeclNames ++ b.innerDeclNames
-  | .ite _ t e => t.declNames ++ e.declNames
-  | .loop _ body => body.declNames
-  | _ => []
+/-- `for (init; c; post) body` as its exact lowering: the initializer once,
+then the condition before each iteration and the body followed by the update.
+A declaration initializer is scoped to the loop, so it is wrapped in a block;
+an expression initializer is a `seq` at the enclosing scope. `break` and
+`continue` are outside the admitted subset, so no effect is dropped. -/
+def forLoop (init : Option SStmt) (c : SExpr) (post : Option SStmt)
+    (body : SStmt) : SStmt :=
+  let inner := .loop c (match post with | none => body | some p => .seq body p)
+  match init with
+  | none => inner
+  | some i => if i.topDeclNames.isEmpty then .seq i inner
+              else .block (.seq i inner)
 
 /-- `do body while (c)` as its exact lowering: the body once, then the `while`
 form. The body therefore runs before the first test, and no effect is dropped;
@@ -398,14 +474,16 @@ def doWhile (body : SStmt) (c : SExpr) : SStmt := .seq body (.loop c body)
 
 end SStmt
 
-/-- A statement declares no addressable-local cell. A promotion is the only
-source statement form whose step allocates, so this is the syntactic condition
-under which a step leaves the heap's block set and extents alone. -/
+/-- A statement declares no addressable-local cell. A promotion and an array
+declaration are the source forms whose step allocates, so this is the syntactic
+condition under which a step leaves the heap's block set and extents alone. -/
 def SStmt.cellFree : SStmt → Bool
   | .skip => true
   | .seq a b => a.cellFree && b.cellFree
   | .decl _ _ _ => true
   | .declCell _ _ => false
+  | .declArray _ _ _ _ => false
+  | .block body => body.cellFree
   | .assign _ _ => true
   | .ite _ t e => t.cellFree && e.cellFree
   | .loop _ body => body.cellFree
@@ -461,15 +539,47 @@ abbrev EnvT := List (String × STy)
 def lookupLocal (Γ : EnvT) (x : String) : Option STy :=
   (Γ.find? (fun p => p.1 = x)).map (·.2)
 
+/-- A block's own declarations are distinct and none is already visible in the
+enclosing environment: the static-scope side condition of the block rule. -/
+def freshDecls (Γ : EnvT) (body : SStmt) : Bool :=
+  distinct body.topDeclNames &&
+    body.topDeclNames.all (fun x => (lookupLocal Γ x).isNone)
+
+/-- Scoped freshness for a whole body: a block's declarations are distinct and
+absent from the enclosing scope, declarations inside a loop or a branch are
+not admitted except through a block, and a sequence makes the earlier
+declarations visible to the later ones. `scope` is the visible name list at the
+statement's position. -/
+def freshScopes (s : SStmt) (scope : List String) : Bool :=
+  match s with
+  | .skip => true
+  | .seq a b => freshScopes a scope && freshScopes b (scope ++ a.topDeclNames)
+  | .decl _ _ _ => true
+  | .declCell _ _ => true
+  | .declArray _ _ _ _ => true
+  | .block body =>
+      distinct body.topDeclNames &&
+        (body.topDeclNames.all (fun x => !scope.contains x) &&
+          freshScopes body (scope ++ body.topDeclNames))
+  | .assign _ _ => true
+  | .ite _ t e =>
+      t.topDeclNames.isEmpty && e.topDeclNames.isEmpty &&
+        (freshScopes t scope && freshScopes e scope)
+  | .loop _ body => body.topDeclNames.isEmpty && freshScopes body scope
+  | .ret _ => true
+  | .call _ _ _ => true
+  | .externCall _ _ _ => true
+
 /-- A function is well formed: its parameter names are distinct, its top-level
-locals are distinct and do not shadow a parameter, it declares no local inside
-a loop or a branch, every call names a defined function with the callee's
-argument count, and the program's function names are distinct. -/
+locals are distinct and do not shadow a parameter, every block's declarations
+are fresh in their enclosing scope, declarations outside a block do not sit
+inside a loop or a branch, every call names a defined function with the
+callee's argument count, and the program's function names are distinct. -/
 def wellFormedFunc (p : Program) (f : SFunc) : Bool :=
   distinct (f.params.map (·.1)) &&
     distinct f.body.topDeclNames &&
     (f.params.map (·.1)).all (fun x => !f.body.topDeclNames.contains x) &&
-    f.body.innerDeclNames.isEmpty &&
+    freshScopes f.body (f.params.map (·.1)) &&
     f.body.callSites.all (fun site =>
       match p.lookup site.1 with
       | some g => g.params.length == site.2

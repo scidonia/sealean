@@ -603,12 +603,20 @@ private theorem sStep_cellFree {s : SState} {o : SOutcome} (h : SStep s o)
       cases he
       simp only [SStmt.cellFree, Bool.and_eq_true] at hstmt
       simp [SState.cellFree, SCont.cellFree, hstmt.1, hstmt.2, hk]
+  | blockStep =>
+      cases he
+      simp only [SStmt.cellFree] at hstmt
+      simp [SState.cellFree, SCont.cellFree, hstmt, hk]
   | declOk he' hc hres => exact sResume_cellFree _ hk hres he
   | declFault he' => cases he
   | declCastFault he' hc => cases he
   | declCell ha hres =>
       simp only [SStmt.cellFree] at hstmt
       cases hstmt
+  | declArrayOk hx hres =>
+      simp only [SStmt.cellFree] at hstmt
+      cases hstmt
+  | declArrayFault hx => cases he
   | assignLocal he' hc hres => exact sResume_cellFree _ hk hres he
   | assignLocalFault he' => cases he
   | assignLocalCastFault he' hc => cases he
@@ -703,10 +711,13 @@ private theorem sStep_prog {s : SState} {o : SOutcome} (h : SStep s o) :
   cases h with
   | skipStep hres => exact sResume_step_prog _ hres he
   | seqStep => cases he; rfl
+  | blockStep => cases he; rfl
   | declOk he' hc hres => exact sResume_step_prog _ hres he
   | declFault he' => cases he
   | declCastFault he' hc => cases he
   | declCell ha hres => exact sResume_step_prog _ hres he
+  | declArrayOk hx hres => exact sResume_step_prog _ hres he
+  | declArrayFault hx => cases he
   | assignLocal he' hc hres => exact sResume_step_prog _ hres he
   | assignLocalFault he' => cases he
   | assignLocalCastFault he' hc => cases he
@@ -743,9 +754,13 @@ theorem SStep_writable {s s' : SState} (h : SStep s (.step s'))
   | skipStep hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
   | seqStep => rfl
+  | blockStep => rfl
   | declOk he hc hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
   | declCell ha hres =>
+      simp only [SStmt.cellFree] at hstmt
+      cases hstmt
+  | declArrayOk hx hres =>
       simp only [SStmt.cellFree] at hstmt
       cases hstmt
   | assignLocal he hc hres =>
@@ -782,9 +797,13 @@ theorem SStep_inBounds {s s' : SState} (h : SStep s (.step s'))
   | skipStep hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
   | seqStep => rfl
+  | blockStep => rfl
   | declOk he hc hres =>
       exact (sResume_step_mem_private _ hres rfl) ▸ rfl
   | declCell ha hres =>
+      simp only [SStmt.cellFree] at hstmt
+      cases hstmt
+  | declArrayOk hx hres =>
       simp only [SStmt.cellFree] at hstmt
       cases hstmt
   | assignLocal he hc hres =>
@@ -879,6 +898,7 @@ private theorem sStep_ret_mem_private {s : SState} {v : Val} {m' : Mem}
   | skipStep hres => exact absurd rfl (no_ret_resume _ hres v m')
   | declOk he hc hres => exact absurd rfl (no_ret_resume _ hres v m')
   | declCell ha hres => exact absurd rfl (no_ret_resume _ hres v m')
+  | declArrayOk hx hres => exact absurd rfl (no_ret_resume _ hres v m')
   | assignLocal he hc hres => exact absurd rfl (no_ret_resume _ hres v m')
   | assignHeap he hs hres => exact absurd rfl (no_ret_resume _ hres v m')
   | loopEnter hres => exact absurd rfl (no_ret_resume _ hres v m')

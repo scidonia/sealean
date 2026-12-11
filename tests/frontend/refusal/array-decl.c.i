@@ -1,2 +1,2 @@
 # 1 "refusal/array-decl.c"
-void f(void) { int a[2]; }
+void f(int a[2]) { }

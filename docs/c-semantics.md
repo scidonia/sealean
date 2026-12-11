@@ -166,6 +166,13 @@ and integral, so it promotes to itself and converts to `long` or `u64` in the
 usual arithmetic conversions; the new aggregate constructors add no rank and no
 conversion.
 
+A character constant is a source-layer literal: the reader translates one
+basic ASCII character or one standard escape sequence to the integer literal
+that is its value (`'A'` is `65`, `'\n'` is `10`), and the resulting `.num`
+node is typed `int` by the same rules as any other decimal literal. A
+prefixed or multi-character constant has no translated form and is refused by
+the adapter, so it never reaches the source syntax.
+
 ## 4. Memory
 
 Memory (`Core/Mem.lean`) is CompCert's block model without physical addresses.
@@ -309,6 +316,19 @@ expression forms it has:
   and inequality of pointers stay in `cmp` and use `Val.compare`.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
+- An array object is an assignable source: `Assignable.decay` admits the
+  conversion of `.array τ n` to `.ptr τ` in an assignment or an argument, and
+  the runtime passes the array's pointer through. Indexing an array object or a
+  pointer denotes the element type `indexElemTy` returns, and the address
+  stride is that element type's size.
+- `sizeofType t`, `sizeofExpr e`, `alignofType t` and
+  `offsetofField base f off`, the layout forms. The first three are `u64` and
+  evaluate through `STy.sizeOf`/`STy.alignOf`; `sizeofExpr` uses its operand's
+  declared type, so `sizeof` of a local array is the array's own size.
+  `offsetofField` carries the registry offset and is typed only when
+  `offsetofCheck` accepts the base struct, its size and alignment, the field
+  and the offset (`Typing.lean`); evaluation returns the offset. `constEval`
+  folds all four, which is what a static assertion reads.
 - `fieldLoad base fname off t`, a struct field's value. The base's type is
   `.ptr (.struct sname size align)`, the registry entry for `sname` matches the
   type's size and alignment, and `fieldOf? fields fname = some (off, t)`. It
@@ -369,23 +389,58 @@ overwrite a loop counter, and it makes the frame a heap frame. It is a real
 restriction on the admitted C, recorded in section 8.
 
 The source layer's `SStmt` is the typed statement form. The untyped statement
-surface (`UStmt`) adds three forms that lower to it, so the core statement form
-gains no constructor; `SStmt` itself gains only the two forms below, which a
-reader resolves from a declaration and a call it reads directly rather than
-lowering an untyped node:
+surface (`UStmt`) adds forms that lower to it, so the core statement form gains
+no constructor; `SStmt` itself gains the block and array declaration forms
+below, which the reader resolves from a compound statement and a declaration,
+and the two direct forms that follow them:
 
+- `block body` scopes the declarations of a compound statement. Typing returns
+  the enclosing environment, and `freshDecls` refuses a block declaration that
+  shadows a visible name (the check that rejects a re-declaration in a nested
+  block); execution steps into the body with the same continuation, so the
+  run-time environment is not restored when the block exits. The leftover
+  binding is unobservable: freshness forbids shadowing it, and later well-typed
+  code cannot name a declaration whose static scope has ended. A block with no
+  direct object declaration is flattened to its statement sequence by the
+  reader, so `block` appears only where a declaration actually needs the scope.
+- `declArray x t n init` allocates one block of `n` objects of type `t` and
+  binds `x` at the array type. `init = none` leaves the elements uninitialized,
+  and a read faults `uninitializedRead`; `init = some xs` stores the listed
+  elements and zero-fills the rest (`declArrayExec`). The element type is
+  integral and the length positive. An index into the array denotes its element
+  type (`indexElemTy`), an assignment from the array to a pointer to its
+  element type is `Assignable.decay`, and a library argument carrying the array
+  uses `LibAssignable.objArray`.
 - `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
   and an operation that consumes the value faults `undefinedValue` when it
   needs a concrete value.
+- `for (init; c; post) body` lowers through `UStmt.forLoop`/`SStmt.forLoop`:
+  the initializer once (a declaration initializer is wrapped in a `block`), the
+  condition before each iteration, then the body followed by the update. The
+  lowering is exact because `break` and `continue` are outside the subset. The
+  adapter admits only a plain-assignment initializer and a post-increment
+  update; `UStmt.forLoop`/`SStmt.forLoop` themselves accept any initializer and
+  update, but the adapter is the only producer.
 - `do body while (c)` lowers to `SStmt.doWhile body c = seq body (loop c body)`;
   the body runs once before the first test and no effect is dropped. A
-  declaration inside the body is refused at annotation, as for `while`.
+  declaration directly in the loop body (not inside a compound statement) is
+  refused at annotation, as for `while`; a block in the body is admitted and
+  scoped.
 - `lv += rhs` on an integral lvalue lowers to
   `assign lv (arith add lv.toExpr rhs t)` at the usual arithmetic conversion `t`
   of the lvalue's type and the right-hand side's type, so the result converts
   back to the lvalue's type on assignment. On a pointer variable `p` with a
-  decimal literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`). Every
-  other compound operator is refused.
+  decimal literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`); `-=`
+  mirrors this with `p = &p[-k]`. Every other compound operator is refused.
+- A post-increment or post-decrement in statement position (`x++;`, `x--;`)
+  lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
+  pre-decrement are refused in statement position and in a `for` clause, and
+  value-position inc/dec has no typed expression and is refused.
+- A static assertion is not a statement: `inferExpr`, `checkExpr` and
+  `constTrue` decide its condition at translation time, a true assertion emits
+  no statement (or `skip` inside a declaration list), and a false or
+  non-constant one is a `typeError`. Nothing about the assertion reaches the
+  execution relation.
 - `*p++` is not a typed expression: `UExpr.postIncDeref p` is refused by
   `inferExpr`. The reader lowers `lv += *p++ + rest` to a load of `p[0]`, the
   pointer store `p = &p[1]`, and the `+=` at `lv`, in that order, so the load's
@@ -873,6 +928,17 @@ semantics it borrows is the same one a compiler would target.
   not track the included file.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
+- The extended source forms of sections 5 and 6 — the four layout nodes,
+  character constants, `SStmt.block`, `SStmt.declArray` with its braced
+  initializer, the `for` lowering and statement-position inc/dec — are modelled
+  in `Sealean/C/Source` and checked by `checkProgram`; the Cabs adapter that
+  produces them is tested rather than proved (`docs/planning/c-frontend.md`),
+  and the core `Stmt` relation and its theorems are unchanged. The adapter's
+  boundary is exact: string expressions and string storage, designators,
+  array parameters, struct definitions, file-scope objects, general member
+  access, pointer depth beyond one, and `break`/`continue`/`switch`/`goto` have
+  no source-layer form and are refused before a term is built. The coverage
+  rows and the full boundary are recorded in `docs/planning/c-coverage.md`.
 - Pointer order in these theorems is the source layer's `pointerOrder`
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,
