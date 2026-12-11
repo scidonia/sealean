@@ -57,31 +57,6 @@ namespace Sealean.C.Source
 
 /-! ## Expression evaluation -/
 
-/-- The core arithmetic operator of a source operator. -/
-def arithOpToVal : SArithOp → Val.ArithOp
-  | .add => .add
-  | .sub => .sub
-  | .mul => .mul
-  | .div => .div
-  | .mod => .mod
-  | .band => .band
-  | .bor => .bor
-  | .bxor => .bxor
-
-/-- The core shift operator of a source shift operator. -/
-def shiftOpToVal : SShiftOp → Val.ArithOp
-  | .shl => .shl
-  | .shr => .shr
-
-/-- The core comparison operator of a source operator. -/
-def cmpOpToVal : SCmpOp → Val.CmpOp
-  | .eq => .eq
-  | .ne => .ne
-  | .lt => .lt
-  | .le => .le
-  | .gt => .gt
-  | .ge => .ge
-
 /-- The conversion C applies from one source type to another. An integer-to-
 integer conversion is `Val.cast` at the target type (modulo the target's width
 for an unsigned target, sign-interpreted for a signed one); two identical
@@ -402,7 +377,211 @@ def evalExpr (env : Env) (m : Mem) : SExpr → Except Fault Val
           match v with
           | .int x => .ok (.int (bswap32Word x))
           | _ => .error .undefinedValue
+  | .sizeofType t => .ok (.int (STy.sizeOf t : Int))
+  | .sizeofExpr e => .ok (.int (STy.sizeOf e.ty : Int))
+  | .alignofType t => .ok (.int (STy.alignOf t : Int))
+  | .offsetofField _ _ off => .ok (.int (off : Int))
   | .undef _ => .ok .undef
+
+/-- `constEval` agrees with `evalExpr` on the constant fragment: whenever it
+returns an integer, evaluation returns that integer in every environment and
+memory. The static-assert checker rests on this: an accepted condition is the
+one the runtime computes. -/
+theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
+    ∀ (env : Env) (m : Mem), evalExpr env m e = .ok (.int n) := by
+  intro e
+  induction e with
+  | num k t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | hexNum k t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | var x t =>
+      intro n h env m
+      simp [constEval] at h
+  | index a i t iha ihi =>
+      intro n h env m
+      simp [constEval] at h
+  | un op a t iha =>
+      intro n h env m
+      cases op with
+      | not =>
+          simp only [constEval] at h
+          split at h
+          · simp at h
+          · rename_i av hav
+            simp only [Option.some.injEq] at h
+            subst h
+            by_cases h0 : av = 0
+            · simp [evalExpr, iha av hav env m, Val.unary, Val.truthy, h0]
+            · simp [evalExpr, iha av hav env m, Val.unary, Val.truthy, h0]
+      | neg =>
+          simp only [constEval] at h
+          split at h
+          · simp at h
+          · rename_i av hav
+            split at h
+            · rename_i v hv
+              split at h
+              · rename_i r hr
+                simp only [Option.some.injEq] at h
+                subst h
+                simp [evalExpr, iha av hav env m, castVal, hv, hr]
+              · simp at h
+            · simp at h
+  | arith op a b t iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · rename_i av bv hav hbv
+        split at h
+        · rename_i av' bv' hv hv'
+          split at h
+          · rename_i r hr
+            simp only [Option.some.injEq] at h
+            subst h
+            simp [evalExpr, iha av hav env m, ihb bv hbv env m, castVal, hv, hv', hr]
+          · simp at h
+        · simp at h
+      · simp at h
+  | cmp op a b iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i tc htc
+        split at h
+        · rename_i av bv hav hbv
+          split at h
+          · rename_i av' bv' hv hv'
+            split at h
+            · rename_i r hr
+              simp only [Option.some.injEq] at h
+              subst h
+              simp [evalExpr, htc, iha av hav env m, ihb bv hbv env m, castVal,
+                hv, hv', hr]
+            · simp at h
+          · simp at h
+        · simp at h
+  | ptrCmp op a b iha ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | land a b iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i av hav
+        by_cases h0 : av = 0
+        · rw [if_pos h0] at h
+          simp only [Option.some.injEq] at h
+          subst h
+          simp [evalExpr, iha av hav env m, Val.truthy, h0]
+        · rw [if_neg h0] at h
+          split at h
+          · rename_i bv hbv
+            simp only [Option.some.injEq] at h
+            subst h
+            by_cases hb0 : bv = 0
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+          · simp at h
+  | lor a b iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i av hav
+        by_cases h0 : av = 0
+        · rw [if_neg (by simpa using h0)] at h
+          split at h
+          · rename_i bv hbv
+            simp only [Option.some.injEq] at h
+            subst h
+            by_cases hb0 : bv = 0
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+            · simp [evalExpr, iha av hav env m, ihb bv hbv env m, Val.truthy, h0, hb0]
+          · simp at h
+        · rw [if_pos (by simpa using h0)] at h
+          simp only [Option.some.injEq] at h
+          subst h
+          simp [evalExpr, iha av hav env m, Val.truthy, h0]
+  | cond c a b t ihc iha ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | shift op a b t iha ihb =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · rename_i av bv hav hbv
+        split at h
+        · rename_i av' bv' hv hv'
+          split at h
+          · rename_i r hr
+            simp only [Option.some.injEq] at h
+            subst h
+            simp [evalExpr, iha av hav env m, ihb bv hbv env m, castVal, hv, hv', hr]
+          · simp at h
+        · simp at h
+      · simp at h
+  | cast a t iha =>
+      intro n h env m
+      simp only [constEval] at h
+      split at h
+      · simp at h
+      · rename_i av hav
+        split at h
+        · rename_i r hr
+          simp only [Option.some.injEq] at h
+          subst h
+          simp [evalExpr, iha av hav env m, castVal, hr]
+        · simp at h
+  | addrOfIndex a i t iha ihi =>
+      intro n h env m
+      simp [constEval] at h
+  | fieldLoad base fname off t ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | addrOfField base fname off t ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | decay base fname off t ihb =>
+      intro n h env m
+      simp [constEval] at h
+  | memcmp a b n iha ihb =>
+      intro n' h env m
+      simp [constEval] at h
+  | bswap32 a iha =>
+      intro n h env m
+      simp [constEval] at h
+  | sizeofType t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | sizeofExpr e ih =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | alignofType t =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | offsetofField base fname off =>
+      intro n h env m
+      simp only [constEval, Option.some.injEq] at h
+      subst h
+      rfl
+  | undef t =>
+      intro n h env m
+      simp [constEval] at h
 
 /-- Evaluate a library call's argument list against its parameter kinds, left
 to right. An object-pointer parameter passes a pointer value through, and

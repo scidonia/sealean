@@ -490,6 +490,10 @@ private def exprTags : SExpr → List String
   | .decay b _ _ _ => "decay" :: exprTags b
   | .memcmp a b _ => "memcmp" :: exprTags a ++ exprTags b
   | .bswap32 a => "bswap32" :: exprTags a
+  | .sizeofType _ => ["sizeofType"]
+  | .sizeofExpr a => "sizeofExpr" :: exprTags a
+  | .alignofType _ => ["alignofType"]
+  | .offsetofField _ _ _ => ["offsetofField"]
   | .undef _ => ["undef"]
 
 private def lvalueTags : SLValue → List String

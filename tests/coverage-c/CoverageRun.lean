@@ -1,0 +1,326 @@
+/-
+The coverage driver for the admitted C subset. It exercises the source
+semantics' expression layer and, as later groups are added, the adapter
+mapping, the Cabs differential, the mutation controls and the boundary page.
+
+Each row prints `PASS <row>` or `FAIL <row>: <detail>`; the run ends with
+`N passed, M failed`. The exit status is 0 when every selected row passed, 1
+on a row failure and 2 on a usage or setup error. No external system is
+consulted: every row is a computed fact about a closed term.
+-/
+
+import Sealean.C.Source.Exec
+import Sealean.C.Source.Program
+
+namespace CoverageRun
+
+open Sealean.C.Source
+
+/-! ## Command line -/
+
+private inductive Mode where
+  | source
+  | admit
+  | cabs
+  | controls
+  | docs
+
+private inductive Request where
+  | run (modes : List Mode)
+  | help
+
+private def usage : String :=
+  "usage: CoverageRun.lean [--source | --admit | --cabs | --controls | --docs | --help]\n" ++
+  "  --source    typing and execution of the source expression layer\n" ++
+  "  --admit     translate focused C units and compare the whole Program\n" ++
+  "  --cabs      decode the Cabs fixtures and pin their construct counts\n" ++
+  "  --controls  mutation controls that fail when a rule is removed or inverted\n" ++
+  "  --docs      require the boundary page to state the recorded tokens\n" ++
+  "  (no args)   run every group\n" ++
+  "  --help      show this message"
+
+private def parseArgs : List String → Except String Request
+  | [] => .ok (.run [.source, .admit, .cabs, .controls, .docs])
+  | ["--source"] => .ok (.run [.source])
+  | ["--admit"] => .ok (.run [.admit])
+  | ["--cabs"] => .ok (.run [.cabs])
+  | ["--controls"] => .ok (.run [.controls])
+  | ["--docs"] => .ok (.run [.docs])
+  | ["--help"] => .ok .help
+  | _ => .error usage
+
+/-! ## Rows -/
+
+private structure Tally where
+  passed : Nat := 0
+  failed : Nat := 0
+
+private def passRow (t : Tally) (row : String) : IO Tally := do
+  IO.println s!"PASS {row}"
+  pure { t with passed := t.passed + 1 }
+
+private def failRow (t : Tally) (row : String) (detail : String) : IO Tally := do
+  IO.println s!"FAIL {row}: {detail}"
+  pure { t with failed := t.failed + 1 }
+
+private def pureRow (t : Tally) (row : String) (r : Except String Unit) : IO Tally :=
+  match r with
+  | .ok () => passRow t row
+  | .error detail => failRow t row detail
+
+private def expect (ok : Bool) (msg : String) : Except String Unit :=
+  if ok then .ok () else .error msg
+
+/-! ## Observers -/
+
+/-- Evaluation in the empty environment and memory reaches the integer `n`. -/
+private def evalInt (e : SExpr) (n : Int) : Bool :=
+  match evalExpr (fun _ => none) Sealean.Mem.empty e with
+  | .ok (.int m) => m = n
+  | _ => false
+
+/-- The checker accepts the expression in the empty type environment. -/
+private def typed (e : SExpr) : Bool := checkExpr [] e
+
+/-- The annotation algorithm refuses the untyped expression. -/
+private def inferFails (e : UExpr) : Bool :=
+  match inferExpr [] e with
+  | .error _ => true
+  | .ok _ => false
+
+/-- The constant evaluator and the runtime agree on this expression's value. -/
+private def agrees (e : SExpr) (n : Int) : Bool :=
+  constEval e = some n && evalInt e n
+
+/-- The `Wal` struct type as the layout registry records it. -/
+private def walTy : STy := .struct "Wal" 144 8
+
+/-- A type environment with a local `u32[4]` array. -/
+private def localΓ : EnvT := [("a", .array .u32 4)]
+
+/-! ## Source rows: the expression layer -/
+
+/-- The four size/offset forms are typed and evaluate to the LP64 layout and
+registry values; `sizeof` of a local array is its array size. -/
+private def sizeofValuesRow : Except String Unit := do
+  expect (typed (.sizeofType .u32)) "sizeof(u32) is not typed"
+  expect (typed (.sizeofType .u64)) "sizeof(u64) is not typed"
+  expect (checkExpr localΓ (.sizeofExpr (.var "a" (.array .u32 4))))
+    "sizeof of a local array expression is not typed"
+  expect (typed (.alignofType walTy)) "alignof(Wal) is not typed"
+  expect (typed (.offsetofField walTy "hdr" 72)) "offsetof(Wal, hdr) is not typed"
+  expect (evalInt (.sizeofType .u32) 4) "sizeof(u32) is not 4"
+  expect (evalInt (.sizeofType .u64) 8) "sizeof(u64) is not 8"
+  expect (evalInt (.sizeofType (.array .u32 4)) 16)
+    "sizeof(u32[4]) is not 16"
+  expect (evalInt (.sizeofExpr (.var "a" (.array .u32 4))) 16)
+    "sizeof of a local u32[4] is not its array size"
+  expect (evalInt (.alignofType walTy) 8) "alignof(Wal) is not 8"
+  expect (evalInt (.offsetofField walTy "hdr" 72) 72)
+    "offsetof(Wal, hdr) is not 72"
+
+/-- `sizeof` and `_Alignof` of `void` are refused, at the checker and at the
+annotation algorithm. -/
+private def sizeofVoidRejectRow : Except String Unit := do
+  expect (!typed (.sizeofType .void)) "checker accepted sizeof(void)"
+  expect (!typed (.alignofType .void)) "checker accepted _Alignof(void)"
+  expect (!typed (.sizeofExpr (.undef .void))) "checker accepted sizeof of a void expression"
+  expect (inferFails (.sizeofType .void)) "inference accepted sizeof(void)"
+  expect (inferFails (.alignofType .void)) "inference accepted _Alignof(void)"
+
+/-- A `void` operand is the only size rejection here; the non-void forms remain
+acceptable, so the reject row is not vacuous. -/
+private def sizeofAcceptControl : Except String Unit := do
+  expect (typed (.sizeofType .u8)) "checker rejected sizeof(u8)"
+  expect (typed (.alignofType .u8)) "checker rejected _Alignof(u8)"
+
+/-- A wrong `offsetof` offset, an unregistered field, a size-mismatched base
+and a non-struct base are refused; the registry entry is accepted. -/
+private def offsetofWrongRejectRow : Except String Unit := do
+  expect (typed (.offsetofField walTy "hdr" 72))
+    "checker rejected the registered offsetof(Wal, hdr)"
+  expect (!typed (.offsetofField walTy "hdr" 71))
+    "checker accepted offsetof(Wal, hdr) at 71"
+  expect (!typed (.offsetofField walTy "missing" 0))
+    "checker accepted an unregistered field"
+  expect (!typed (.offsetofField (.struct "Wal" 143 8) "hdr" 72))
+    "checker accepted a struct type whose size disagrees with the registry"
+  expect (!typed (.offsetofField .u32 "hdr" 72))
+    "checker accepted offsetof on a non-struct base"
+  expect (inferFails (.offsetofField walTy "hdr" 71))
+    "inference accepted a wrong offsetof offset"
+
+/-- The constant evaluator agrees with the runtime on the constant operators
+and refuses the variable fragment. -/
+private def constEvalAgreementRow : Except String Unit := do
+  expect (agrees (.arith .add (.num 2 .int) (.num 3 .int) .int) 5)
+    "2 + 3 disagrees"
+  expect (agrees (.cmp .eq (.sizeofType .u32) (.num 4 .int)) 1)
+    "sizeof(u32) == 4 disagrees"
+  expect (agrees (.un .not (.cmp .eq (.num 1 .int) (.num 1 .int)) .int) 0)
+    "!(1 == 1) disagrees"
+  expect (agrees (.shift .shl (.num 1 .u32) (.num 3 .int) .u32) 8)
+    "1u << 3 disagrees"
+  expect (agrees (.cast (.num 300 .int) .u8) 44)
+    "(uint8_t)300 disagrees"
+  expect (agrees (.land (.cmp .ne (.num 1 .int) (.num 0 .int)) (.num 7 .int)) 1)
+    "1 != 0 && 7 disagrees"
+  expect (agrees (.lor (.cmp .eq (.num 1 .int) (.num 0 .int)) (.num 7 .int)) 1)
+    "1 == 0 || 7 disagrees"
+  expect (constEval (.var "x" .int) = none) "constEval accepted a variable"
+  expect (constEval (.sizeofType .u64) = some 8) "constEval sizeof(u64) is not 8"
+  expect (constEval (.sizeofExpr (.var "a" (.array .u32 4))) = some 16)
+    "constEval sizeof of a local u32[4] is not 16"
+  expect (constEval (.alignofType walTy) = some 8) "constEval alignof(Wal) is not 8"
+  expect (constEval (.offsetofField walTy "hdr" 72) = some 72)
+    "constEval offsetof(Wal, hdr) is not 72"
+
+/-- A true static assertion is accepted: the condition is constant and
+nonzero, and the runtime computes the same nonzero value. -/
+private def staticAcceptRow : Except String Unit := do
+  let cond : SExpr := .cmp .eq (.sizeofType .u32) (.num 4 .int)
+  expect (constTrue cond) "a true constant assertion is not accepted"
+  expect (constEval cond = some 1) "the accepted condition does not evaluate to 1"
+  expect (evalInt cond 1) "the runtime does not compute the accepted condition"
+
+/-- A false constant assertion is refused, and its constant value is zero. -/
+private def staticFalseRejectRow : Except String Unit := do
+  let cond : SExpr := .cmp .eq (.sizeofType .u32) (.num 5 .int)
+  expect (constEval cond = some 0) "the false condition does not evaluate to 0"
+  expect (!constTrue cond) "a false constant assertion is accepted"
+
+/-- A non-constant assertion is refused rather than guessed. -/
+private def staticNonconstRejectRow : Except String Unit := do
+  expect (constEval (.var "x" .int) = none)
+    "constEval accepted a variable"
+  expect (!constTrue (.var "x" .int)) "a non-constant assertion is accepted"
+
+/-- A character constant's translated form is an `int` value: `'A'` is 65 and
+`'\n'` is 10. -/
+private def charValueRow : Except String Unit := do
+  expect (typed (.num 65 .int)) "'A' is not typed int"
+  expect (typed (.num 10 .int)) "'\\n' is not typed int"
+  expect (evalInt (.num 65 .int) 65) "'A' is not 65"
+  expect (evalInt (.num 10 .int) 10) "'\\n' is not 10"
+  expect (constEval (.num 65 .int) = some 65) "constEval 'A' is not 65"
+  expect (constEval (.num 10 .int) = some 10) "constEval '\\n' is not 10"
+
+private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let mut t := t0
+  t ← pureRow t "source-sizeof-values" sizeofValuesRow
+  t ← pureRow t "source-sizeof-void-reject" sizeofVoidRejectRow
+  t ← pureRow t "source-sizeof-accept-control" sizeofAcceptControl
+  t ← pureRow t "source-offsetof-wrong-reject" offsetofWrongRejectRow
+  t ← pureRow t "source-constEval-agreement" constEvalAgreementRow
+  t ← pureRow t "source-static-accept" staticAcceptRow
+  t ← pureRow t "source-static-false-reject" staticFalseRejectRow
+  t ← pureRow t "source-static-nonconst-reject" staticNonconstRejectRow
+  t ← pureRow t "source-char-value" charValueRow
+  pure (.ok t)
+
+/-! ## Controls: the rows fail when a rule is removed or inverted -/
+
+/-- Both size forms type their non-void operand and refuse `void`; removing
+the rule drops the accept arm and inverting the `void` premise flips one. -/
+private def controlSizeofTyping : Except String Unit := do
+  expect (typed (.sizeofType .u32)) "sizeof(u32) is not accepted"
+  expect (!typed (.sizeofType .void)) "sizeof(void) is accepted"
+  expect (typed (.sizeofExpr (.undef .u32))) "sizeof of a typed operand is not accepted"
+  expect (!typed (.sizeofExpr (.undef .void))) "sizeof of a void operand is accepted"
+
+/-- `_Alignof` types its non-void operand and refuses `void`. -/
+private def controlAlignofTyping : Except String Unit := do
+  expect (typed (.alignofType .u32)) "alignof(u32) is not accepted"
+  expect (!typed (.alignofType .void)) "alignof(void) is accepted"
+
+/-- `offsetof` accepts exactly the registry entry: the same field at another
+offset or a field outside the registry is refused. -/
+private def controlOffsetofAnnotation : Except String Unit := do
+  expect (typed (.offsetofField walTy "hdr" 72)) "the registry entry is refused"
+  expect (!typed (.offsetofField walTy "hdr" 73)) "an offset of 73 is accepted"
+  expect (!typed (.offsetofField walTy "szPage" 0))
+    "the wrong offset of a registered field is accepted"
+  expect (typed (.offsetofField walTy "szPage" 56))
+    "the registered szPage offset is refused"
+
+/-- The execution rules carry the layout values: a `sizeOf + 1` or a
+registry-offset mutation changes one of these. -/
+private def controlSizeofExec : Except String Unit := do
+  expect (evalInt (.sizeofType .u32) 4) "sizeof(u32) is not 4"
+  expect (evalInt (.sizeofExpr (.var "a" (.array .u32 4))) 16)
+    "sizeof of a u32[4] is not 16"
+  expect (evalInt (.alignofType walTy) 8) "alignof(Wal) is not 8"
+  expect (evalInt (.offsetofField walTy "hdr" 72) 72)
+    "offsetof(Wal, hdr) is not 72"
+
+/-- The static-assert predicate reads the constant's sign: a true condition is
+accepted, a false one and a non-constant one are refused. -/
+private def controlStaticInversion : Except String Unit := do
+  let tcond : SExpr := .cmp .eq (.sizeofType .u64) (.num 8 .int)
+  let fcond : SExpr := .cmp .eq (.sizeofType .u64) (.num 7 .int)
+  expect (constTrue tcond) "the true condition is refused"
+  expect (!constTrue fcond) "the false condition is accepted"
+  expect (constEval tcond = some 1) "the true condition is not 1"
+  expect (constEval fcond = some 0) "the false condition is not 0"
+  expect (constEval (.var "x" .int) = none) "a variable has a constant value"
+
+/-- The agreement detector distinguishes a matching value from a mismatched
+one, so an inverted `constEval` is caught rather than silently accepted. -/
+private def controlConstEvalAgreement : Except String Unit := do
+  expect (agrees (.num 65 .int) 65) "the detector rejected a matching value"
+  expect (!agrees (.num 65 .int) 64) "the detector accepted a mismatched value"
+  expect (agrees (.arith .sub (.num 9 .int) (.num 4 .int) .int) 5)
+    "9 - 4 disagrees"
+
+private def runControls (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let mut t := t0
+  t ← pureRow t "control-sizeof-typing" controlSizeofTyping
+  t ← pureRow t "control-alignof-typing" controlAlignofTyping
+  t ← pureRow t "control-offsetof-annotation" controlOffsetofAnnotation
+  t ← pureRow t "control-sizeof-exec" controlSizeofExec
+  t ← pureRow t "control-static-inversion" controlStaticInversion
+  t ← pureRow t "control-constEval-agreement" controlConstEvalAgreement
+  pure (.ok t)
+
+/-! ## Groups completed by later rows -/
+
+private def runAdmit (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
+private def runCabs (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
+private def runDocs (t : Tally) : IO (Except UInt32 Tally) := pure (.ok t)
+
+end CoverageRun
+
+def main (args : List String) : IO UInt32 := do
+  match CoverageRun.parseArgs args with
+  | .error msg =>
+      IO.eprintln msg
+      return 2
+  | .ok .help =>
+      IO.println CoverageRun.usage
+      return 0
+  | .ok (.run modes) =>
+      let mut t : CoverageRun.Tally := {}
+      for mode in modes do
+        match mode with
+        | .source =>
+            match (← CoverageRun.runSource t) with
+            | .ok t' => t := t'
+            | .error code => return code
+        | .admit =>
+            match (← CoverageRun.runAdmit t) with
+            | .ok t' => t := t'
+            | .error code => return code
+        | .cabs =>
+            match (← CoverageRun.runCabs t) with
+            | .ok t' => t := t'
+            | .error code => return code
+        | .controls =>
+            match (← CoverageRun.runControls t) with
+            | .ok t' => t := t'
+            | .error code => return code
+        | .docs =>
+            match (← CoverageRun.runDocs t) with
+            | .ok t' => t := t'
+            | .error code => return code
+      IO.println s!"{t.passed} passed, {t.failed} failed"
+      return if t.failed = 0 then 0 else 1

@@ -49,6 +49,14 @@ inductive UExpr where
   | shift (op : SShiftOp) (a b : UExpr)
   | cast (a : UExpr) (t : STy)
   | addrOfIndex (a i : UExpr)
+  /-- The size in bytes of a type. -/
+  | sizeofType (t : STy)
+  /-- The size in bytes of an expression's declared type. -/
+  | sizeofExpr (e : UExpr)
+  /-- The alignment in bytes of a type. -/
+  | alignofType (t : STy)
+  /-- The byte offset of a registered struct field. -/
+  | offsetofField (base : STy) (fname : String) (off : Nat)
   /-- `*p++` as a value, naming the incremented pointer. The source subset has
   no side-effecting expression, so the reader must lower it before typing;
   `inferExpr` refuses it. -/
@@ -388,6 +396,21 @@ inductive ExprTyping (Γ : EnvT) : SExpr → STy → Prop where
   /-- The byte-reversal builtin: a `uint32_t` operand, a `uint32_t` result. -/
   | bswap32 {a : SExpr} (ha : ExprTyping Γ a a.ty) (hu : a.ty = .u32) :
       ExprTyping Γ (.bswap32 a) .u32
+  /-- The size of a type, at LP64 `size_t`. `void` has no size. -/
+  | sizeofType {t : STy} (ht : t ≠ .void) : ExprTyping Γ (.sizeofType t) .u64
+  /-- The size of an expression's declared type. The operand is typed, and a
+  `void` operand has no size. -/
+  | sizeofExpr {e : SExpr} (he : ExprTyping Γ e e.ty) (ht : e.ty ≠ .void) :
+      ExprTyping Γ (.sizeofExpr e) .u64
+  /-- The alignment of a type, at LP64 `size_t`. `void` has no alignment. -/
+  | alignofType {t : STy} (ht : t ≠ .void) : ExprTyping Γ (.alignofType t) .u64
+  /-- The offset of a field in the layout registry, at LP64 `size_t`. -/
+  | offsetofField {base : STy} {fname : String} {off : Nat} {sname : String}
+      {size align : Nat} {fields : List Field} {ft : STy}
+      (hb : base = .struct sname size align)
+      (hs : structInfo sname = some (size, align, fields))
+      (hf : fieldOf? fields fname = some (off, ft)) :
+      ExprTyping Γ (.offsetofField base fname off) .u64
   /-- An undefined value has the type it is annotated with. -/
   | undef {t : STy} : ExprTyping Γ (.undef t) t
 
@@ -632,6 +655,48 @@ theorem decayCheck_sound {baseTy : STy} {fname : String} {off : Nat} {t : STy}
     · simp at h
   · simp at h
 
+/-- The registry check for an `offsetof`: the base is a struct whose recorded
+size and alignment agree with the type's and whose accessed-field entry for
+`fname` has the node's offset. -/
+def offsetofCheck (base : STy) (fname : String) (off : Nat) : Bool :=
+  match base with
+  | .struct sname size align =>
+      match structInfo sname with
+      | some (size', align', fields) =>
+          decide (size' = size) &&
+            (decide (align' = align) &&
+              match fieldOf? fields fname with
+              | some entry => decide (entry.1 = off)
+              | none => false)
+      | none => false
+  | _ => false
+
+/-- The `offsetof` check accepts only a registry entry at the node's offset. -/
+theorem offsetofCheck_sound {base : STy} {fname : String} {off : Nat}
+    (h : offsetofCheck base fname off = true) :
+    ∃ (sname : String) (size align : Nat) (fields : List Field) (ft : STy),
+      base = .struct sname size align ∧
+        structInfo sname = some (size, align, fields) ∧
+        fieldOf? fields fname = some (off, ft) := by
+  unfold offsetofCheck at h
+  split at h
+  · rename_i sname size align
+    cases hs : structInfo sname with
+    | none => simp [hs] at h
+    | some info =>
+        obtain ⟨size', align', fields⟩ := info
+        simp only [hs, Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨he1, he2, hf⟩ := h
+        rw [he1, he2] at hs
+        cases hfo : fieldOf? fields fname with
+        | none => simp [hfo] at hf
+        | some entry =>
+            obtain ⟨off', ft⟩ := entry
+            simp only [hfo, decide_eq_true_eq] at hf
+            rw [hf] at hfo
+            exact ⟨sname, size, align, fields, ft, rfl, hs, hfo⟩
+  · simp at h
+
 /-- Expression checking: the node's annotation and the annotations below it
 satisfy the judgment. -/
 def checkExpr (Γ : EnvT) : SExpr → Bool
@@ -670,6 +735,10 @@ def checkExpr (Γ : EnvT) : SExpr → Bool
   | .memcmp a b _ =>
       checkExpr Γ a && (checkExpr Γ b && (a.ty.isPointer && b.ty.isPointer))
   | .bswap32 a => checkExpr Γ a && decide (a.ty = .u32)
+  | .sizeofType t => decide (t ≠ .void)
+  | .sizeofExpr e => checkExpr Γ e && decide (e.ty ≠ .void)
+  | .alignofType t => decide (t ≠ .void)
+  | .offsetofField base fname off => offsetofCheck base fname off
   | .undef _ => true
 
 /-- Library argument checking. -/
@@ -848,6 +917,19 @@ theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
       simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨ha, hu⟩ := h
       exact ExprTyping.bswap32 (checkExpr_sound Γ a ha) hu
+  | .sizeofType t, h => by
+      simp only [checkExpr, decide_eq_true_eq] at h
+      exact ExprTyping.sizeofType h
+  | .sizeofExpr e, h => by
+      simp only [checkExpr, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨he, ht⟩ := h
+      exact ExprTyping.sizeofExpr (checkExpr_sound Γ e he) ht
+  | .alignofType t, h => by
+      simp only [checkExpr, decide_eq_true_eq] at h
+      exact ExprTyping.alignofType h
+  | .offsetofField base fname off, h => by
+      obtain ⟨sname, size, align, fields, ft, hty, hs, hfo⟩ := offsetofCheck_sound h
+      exact ExprTyping.offsetofField hty hs hfo
   | .undef t, _ => ExprTyping.undef
 
 /-- The lvalue checker accepts only typed lvalues. -/
@@ -1157,6 +1239,17 @@ def inferExpr (Γ : EnvT) : UExpr → Except String SExpr
           if i'.ty.isIntegral then .ok (.addrOfIndex a' i' (.ptr τ))
           else .error "index of an address-of is not an integer"
       | _ => .error "address-of indexing applies to a pointer"
+  | .sizeofType t =>
+      if t = .void then .error "sizeof of void" else .ok (.sizeofType t)
+  | .sizeofExpr e => do
+      let e' ← inferExpr Γ e
+      if e'.ty = .void then .error "sizeof of a void expression"
+      else .ok (.sizeofExpr e')
+  | .alignofType t =>
+      if t = .void then .error "_Alignof of void" else .ok (.alignofType t)
+  | .offsetofField base fname off =>
+      if offsetofCheck base fname off then .ok (.offsetofField base fname off)
+      else .error "offsetof of a field outside the layout registry"
   | .postIncDeref _ =>
       .error "post-increment pointer dereference must be lowered by the reader"
 
@@ -1281,6 +1374,104 @@ def inferProgram (fs : List UFunc) : Except String Program := do
   let fs' ← fs.mapM (inferFunc sigs)
   pure { funcs := fs' }
 
+/-! ## Constant evaluation -/
+
+/-- Evaluate the constant fragment of an expression: literals, unary `!`/`-`,
+`arith`, `shift`, `cmp`, `land`/`lor` with short-circuiting, an integral
+`cast`, and the four size/offset forms, each through the same `Val` operation
+`evalExpr` uses at the annotated types. `none` is an expression outside the
+fragment and any operation the runtime would fault. It is the decision
+procedure a static assertion uses before the checker: `constEval e = some v`
+together with `v ≠ 0` is a true assertion. -/
+def constEval : SExpr → Option Int
+  | .num n _ => some (n : Int)
+  | .hexNum n _ => some (n : Int)
+  | .un op a t =>
+      match constEval a with
+      | none => none
+      | some av =>
+          match op with
+          | .not => some (if av = 0 then 1 else 0)
+          | .neg =>
+              match Val.cast a.ty.target t.target (.int av) with
+              | .ok (.int v) =>
+                  match Val.unary t.target .neg (.int v) with
+                  | .ok (.int r) => some r
+                  | _ => none
+              | _ => none
+  | .arith op a b t =>
+      match constEval a, constEval b with
+      | some av, some bv =>
+          match Val.cast a.ty.target t.target (.int av),
+                Val.cast b.ty.target t.target (.int bv) with
+          | .ok (.int av'), .ok (.int bv') =>
+              match Val.arith t.target (arithOpToVal op) (.int av') (.int bv') with
+              | .ok (.int r) => some r
+              | _ => none
+          | _, _ => none
+      | _, _ => none
+  | .cmp op a b =>
+      match STy.usualConversion a.ty b.ty with
+      | none => none
+      | some tc =>
+          match constEval a, constEval b with
+          | some av, some bv =>
+              match Val.cast a.ty.target tc.target (.int av),
+                    Val.cast b.ty.target tc.target (.int bv) with
+              | .ok (.int av'), .ok (.int bv') =>
+                  match Val.compare tc.target (cmpOpToVal op) (.int av') (.int bv') with
+                  | .ok (.int r) => some r
+                  | _ => none
+              | _, _ => none
+          | _, _ => none
+  | .land a b =>
+      match constEval a with
+      | none => none
+      | some av =>
+          if av = 0 then some 0
+          else
+            match constEval b with
+            | some bv => some (if bv = 0 then 0 else 1)
+            | none => none
+  | .lor a b =>
+      match constEval a with
+      | none => none
+      | some av =>
+          if av ≠ 0 then some 1
+          else
+            match constEval b with
+            | some bv => some (if bv = 0 then 0 else 1)
+            | none => none
+  | .shift op a b t =>
+      match constEval a, constEval b with
+      | some av, some bv =>
+          match Val.cast a.ty.target t.target (.int av),
+                Val.cast b.ty.target b.ty.promote.target (.int bv) with
+          | .ok (.int av'), .ok (.int bv') =>
+              match Val.arith t.target (shiftOpToVal op) (.int av') (.int bv') with
+              | .ok (.int r) => some r
+              | _ => none
+          | _, _ => none
+      | _, _ => none
+  | .cast a t =>
+      match constEval a with
+      | none => none
+      | some av =>
+          match Val.cast a.ty.target t.target (.int av) with
+          | .ok (.int r) => some r
+          | _ => none
+  | .sizeofType t => some (STy.sizeOf t : Int)
+  | .sizeofExpr e => some (STy.sizeOf e.ty : Int)
+  | .alignofType t => some (STy.alignOf t : Int)
+  | .offsetofField _ _ off => some (off : Int)
+  | _ => none
+
+/-- A constant expression is nonzero: the static-assert condition predicate. -/
+def constTrue (e : SExpr) : Bool :=
+  match constEval e with
+  | some v => decide (v ≠ 0)
+  | none => false
+
 /-! ## Axiom census -/
 
 #print axioms assignable_sound
@@ -1290,6 +1481,7 @@ def inferProgram (fs : List UFunc) : Except String Program := do
 #print axioms fieldCheck_sound
 #print axioms addrFieldCheck_sound
 #print axioms decayCheck_sound
+#print axioms offsetofCheck_sound
 #print axioms checkExpr_sound
 #print axioms checkLValue_sound
 #print axioms checkArgs_sound

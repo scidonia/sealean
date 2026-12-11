@@ -542,6 +542,12 @@ private partial def hoistExpr (env : List (String × STy)) :
       let (sa, a', ua) ← hoistExpr env a
       let (si, i', ui) ← hoistExpr env i
       pure (sa ++ si, .addrOfIndex a' i', ua || ui)
+  | .sizeofType t => pure ([], .sizeofType t, false)
+  | .sizeofExpr e => do
+      let (se, e', ue) ← hoistExpr env e
+      pure (se, .sizeofExpr e', ue)
+  | .alignofType t => pure ([], .alignofType t, false)
+  | .offsetofField base fname off => pure ([], .offsetofField base fname off, false)
 
 private partial def hoistArgs (env : List (String × STy)) (acc : List UStmt)
     (args' : List UExpr) (u : Bool) :
@@ -727,6 +733,10 @@ def exprHasShift : SExpr → Bool
   | .decay base _ _ _ => exprHasShift base
   | .memcmp a b _ => exprHasShift a || exprHasShift b
   | .bswap32 a => exprHasShift a
+  | .sizeofType _ => false
+  | .sizeofExpr a => exprHasShift a
+  | .alignofType _ => false
+  | .offsetofField _ _ _ => false
 
 /-- Whether an expression contains a bitwise-and node, one of the operators in
 the pinned `BYTESWAP32` expansion. -/
@@ -746,6 +756,10 @@ def exprHasBand : SExpr → Bool
   | .decay base _ _ _ => exprHasBand base
   | .memcmp a b _ => exprHasBand a || exprHasBand b
   | .bswap32 a => exprHasBand a
+  | .sizeofType _ => false
+  | .sizeofExpr a => exprHasBand a
+  | .alignofType _ => false
+  | .offsetofField _ _ _ => false
 
 /-- A `BYTESWAP32` expansion: the pinned macro's masks and shifts. -/
 def isByteswap (e : SExpr) : Bool := exprHasBand e && exprHasShift e
@@ -925,6 +939,11 @@ private def walExprEqb : SExpr → SExpr → Bool
   | .memcmp a b n, .memcmp a' b' n' =>
       walExprEqb a a' && walExprEqb b b' && (n == n')
   | .bswap32 a, .bswap32 a' => walExprEqb a a'
+  | .sizeofType t, .sizeofType t' => (t == t')
+  | .sizeofExpr a, .sizeofExpr a' => walExprEqb a a'
+  | .alignofType t, .alignofType t' => (t == t')
+  | .offsetofField b f o, .offsetofField b' f' o' =>
+      (b == b') && (f == f') && (o == o')
   | .undef t, .undef t' => (t == t')
   | _, _ => false
 

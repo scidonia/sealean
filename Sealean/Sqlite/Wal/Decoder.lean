@@ -875,6 +875,10 @@ def exprAny (p : SExpr → Bool) : SExpr → Bool
   | e@(.decay base _ _ _) => p e || exprAny p base
   | e@(.memcmp a b _) => p e || exprAny p a || exprAny p b
   | e@(.bswap32 a) => p e || exprAny p a
+  | e@(.sizeofType _) => p e
+  | e@(.sizeofExpr a) => p e || exprAny p a
+  | e@(.alignofType _) => p e
+  | e@(.offsetofField _ _ _) => p e
   | e@(.undef _) => p e
 
 /-- Some expression node of a statement satisfies `p`. -/

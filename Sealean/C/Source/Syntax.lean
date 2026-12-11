@@ -225,6 +225,31 @@ def isRelational : SCmpOp → Bool
 
 end SCmpOp
 
+/-- The core arithmetic operator of a source operator. -/
+def arithOpToVal : SArithOp → Val.ArithOp
+  | .add => .add
+  | .sub => .sub
+  | .mul => .mul
+  | .div => .div
+  | .mod => .mod
+  | .band => .band
+  | .bor => .bor
+  | .bxor => .bxor
+
+/-- The core shift operator of a source shift operator. -/
+def shiftOpToVal : SShiftOp → Val.ArithOp
+  | .shl => .shl
+  | .shr => .shr
+
+/-- The core comparison operator of a source operator. -/
+def cmpOpToVal : SCmpOp → Val.CmpOp
+  | .eq => .eq
+  | .ne => .ne
+  | .lt => .lt
+  | .le => .le
+  | .gt => .gt
+  | .ge => .ge
+
 /-- A typed source expression. Every node carries the C type of its result; the
 typing judgment checks that annotation rather than recomputing the term, so an
 expression is a term the kernel can reduce. -/
@@ -267,6 +292,16 @@ inductive SExpr where
   /-- The compiler builtin `__builtin_bswap32` on a `uint32_t`: the byte-reversed
   word, as the pinned `BYTESWAP32` macro computes it. -/
   | bswap32 (a : SExpr)
+  /-- The size in bytes of a type, `sizeof(t)`, as LP64 `size_t`. -/
+  | sizeofType (t : STy)
+  /-- The size in bytes of an expression's declared type, `sizeof e`. The
+  operand is not evaluated; its annotation fixes the result. -/
+  | sizeofExpr (e : SExpr)
+  /-- The alignment in bytes of a type, `_Alignof(t)`. -/
+  | alignofType (t : STy)
+  /-- The byte offset of a registered field, `offsetof(struct, field)`. The
+  base is the struct type itself and `off` the registry's offset. -/
+  | offsetofField (base : STy) (fname : String) (off : Nat)
   /-- An undefined value at type `t`, which an uninitialised declaration
   binds. -/
   | undef (t : STy)
@@ -295,6 +330,10 @@ def ty : SExpr → STy
   | .decay _ _ _ t => t
   | .memcmp _ _ _ => .int
   | .bswap32 _ => .u32
+  | .sizeofType _ => .u64
+  | .sizeofExpr _ => .u64
+  | .alignofType _ => .u64
+  | .offsetofField _ _ _ => .u64
   | .undef t => t
 
 end SExpr
