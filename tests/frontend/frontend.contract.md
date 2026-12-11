@@ -429,6 +429,150 @@ snippets and twins that selection reads. The `--admit` rows are F1's and the
 section. This section is documentation and gates nothing: `--refusals` never
 reads this file.
 
+### F4 — mutation controls (`--controls`)
+
+Three mutation controls over the decoded oracle: a perturbed decimal literal
+must translate to a different program the checker still accepts, a term whose
+literal annotation disagrees with its value must be refused, and the structural
+comparator must reject the perturbed unit. The rows show that the differential
+fixture and the checker's verdict are sensitive to a change that should matter,
+rather than a translation and comparison that agree by construction.
+
+**Actor.** A developer running the frontend harness from the repository root.
+
+**External boundary.** The process boundary of `bash tests/frontend/check.sh
+--controls`. The observable is the command's exit status, its stdout rows and
+its stderr failure lines. The harness builds `Sealean.C.Frontend.Parser`,
+`Sealean.C.Frontend.Translate` and `Sealean.C.Source.Program`, stages the
+read-only `tests/parser/CabsDiff.lean` olean, and runs `lake env lean --run
+tests/frontend/TranslateRun.lean --controls`; the driver decodes the oracle,
+perturbs it, translates, checks and compares, and prints the rows. The rows are
+never phrased as a call to the perturbator, `checkProgram` or
+`compareTranslationUnit`.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/oracle/json_parser.cabs.json` | the decoded oracle Cabs the controls perturb, 1,155,455 bytes, sha256 `0a471777631d7a204cfd78f6a43e0101b5ee54c3b8b8c4fc95dd9f33cb3864ee` |
+| `tests/frontend/TranslateRun.lean` | `perturbFirstDecimal`, `bumpLastDigit`, the three control rows and `runControls` |
+| `tests/frontend/check.sh` | the harness: builds the three modules and stages the decoder, then runs the driver |
+| `tests/parser/CabsDiff.lean` | read-only staged decoder and `compareTranslationUnit` |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (`translateUnit`) |
+| `Sealean/C/Source/Program.lean` | `shippedProgram`, whose compiled copy `Sealean.C.Frontend.Check.shippedProgramValue` the literal row compares against |
+
+**Observable outcome.** The command exits 0, stdout carries `PASS
+negative-literal`, `PASS negative-annotation` and `PASS negative-comparator`,
+and the total line is `3 passed, 0 failed`. The rows assert, in order:
+
+1. **`negative-literal`** — the decoded oracle's first decimal integer literal
+   is rewritten (the observed run rewrites `1` to `2`; the row requires the
+   text to change, so any bump is acceptable), `translateUnit` of the perturbed
+   unit returns `ok`, `checkProgram` is true for that program, and the program
+   is *not* equal to `Sealean.C.Frontend.Check.shippedProgramValue`. A failure
+   names which of those four facts broke: an unchanged literal (`the
+   perturbation left the literal unchanged: <original>`), a translation error,
+   a checker failure, or equality with the compiled copy.
+2. **`negative-annotation`** — the driver-built program `f : long → []` whose
+   body is `ret (num 0 .long)` is refused by `checkProgram`: a literal 0
+   annotated `.long` is not `numTy 0 = .int`, so the checker must accept no
+   term carrying that annotation. A failure means `checkProgram` accepted it.
+3. **`negative-comparator`** — the perturbed unit differs from the decoded
+   oracle, and `compareTranslationUnit` of (perturbed, original) returns
+   `.error` with a non-empty detail. A failure means the comparator returned
+   `ok` for two structurally different units; an empty detail is also a
+   failure.
+
+A failing row prints `FAIL <row>: <detail>` on stderr, the run's total reports
+it failed, and the harness exits 1. An unreadable oracle or a build or staging
+failure exits 2 without running a row.
+
+**Passing-selection totals.** On the S4 tree, `--controls` is `3 passed, 0
+failed`; the other selections are `--admit` `2 passed, 0 failed`, `--unit`
+`7 passed, 0 failed` and `--refusals` `56 passed, 0 failed`, and the
+no-argument run of all four groups is `68 passed, 0 failed` (2 + 7 + 56 + 3).
+Every run exits 0.
+
+**The copies used for the pre-change observations.** The controls are already
+sensitive, so the pre-change observation neutralizes each row's *stimulus* in a
+throwaway copy, one row per copy, so the row fails at its own guard while the
+other two rows pass. Three filesystem copies of the S4 tree — whose driver has
+sha256 `5928e370be9c7c00cdc602234e55c48a5a71005aa74a0d114e47b7cd7bb1f2c7`
+and whose harness has sha256
+`50ea89b0b26bd8cffad836462030a55206d336ecb9569a49b3e0cd5ffada9777` — are made
+outside the repository, each with its own warm `.lake`, each with exactly one
+localized edit in `tests/frontend/TranslateRun.lean`
+(`diff -rq --exclude=.lake` against the tree reports only that file, and the
+sha256 set over the other 491 files is identical). Every other file is
+byte-identical to the tree.
+
+- **Copy A — literal stimulus cut.** The body of `bumpLastDigit` returns its
+  argument unchanged, so `perturbFirstDecimal` produces a unit equal to the
+  decoded oracle and reports the unchanged text: the perturbation is a no-op.
+  The command exits 1 with `1 passed, 2 failed`: `PASS negative-annotation`;
+  `FAIL negative-literal: the perturbation left the literal unchanged: 1`;
+  `FAIL negative-comparator: the comparator accepted the perturbed unit (1 ->
+  1)`. The comparator's acceptance of two equal units is the expected behavior
+  for an unchanged stimulus; the literal row's own guard and the comparator
+  row's own guard are the two failures.
+- **Copy B — annotation stimulus cut.** In `negativeAnnotationRow` the body's
+  `.num 0 .long` becomes `.num 0 .int`, the annotation `numTy 0` actually gives.
+  The command exits 1 with `2 passed, 1 failed`: `PASS negative-literal`,
+  `PASS negative-comparator`, and `FAIL negative-annotation: checkProgram
+  accepted a literal 0 annotated long, though numTy 0 is int`.
+- **Copy C — comparator stimulus cut.** In `negativeComparatorRow` the
+  comparator is given the perturbed unit twice (`compareTranslationUnit p.unit
+  p.unit`) instead of the perturbed unit and the originally decoded one. The
+  command exits 1 with `2 passed, 1 failed`: `PASS negative-literal`,
+  `PASS negative-annotation`, and `FAIL negative-comparator: the comparator
+  accepted the perturbed unit (1 -> 2)`.
+
+Each copy re-runs the earlier contracts for invariance: `--admit` `2 passed, 0
+failed`, `--unit` `7 passed, 0 failed`, `--refusals` `56 passed, 0 failed`.
+Every one of those runs exits 0, so the cuts change no existing contract's
+outcome.
+
+Each cut's behavior has a caller on the boundary path the selection drives
+(`perturbFirstDecimal`/`negativeAnnotationRow`/`negativeComparatorRow` ←
+`runControls` ← `main` ← `check.sh`); the cuts touch only control-row code; no
+clock, thread, network or scheduler is involved, so each is deterministic; and
+only the driver differs between each copy and the tree, so the row's assertion
+is identical in both. The cuts are stimulus cuts rather than adapter cuts
+because the two source modules the rows exercise — the checker and the
+comparator — are read-only: copy B makes the checker's input correct, copy C
+makes the comparator's operands equal, and copy A removes the perturbation, so
+each demonstrates that the row's own verdict depends on the stimulus.
+
+**Focused command** (from the repository root; identical for the passing run and
+each copy):
+
+```sh
+bash tests/frontend/check.sh --controls
+```
+
+Invariance runs in each copy:
+
+```sh
+bash tests/frontend/check.sh --admit
+bash tests/frontend/check.sh --unit
+bash tests/frontend/check.sh --refusals
+```
+
+They need Lean and the staged decoder only; no gcc, runtime, network, oracle
+model or service is involved.
+
+**Mock shape.** None. The inputs are the checked-in oracle JSON and the built
+library; the only boundaries are `check.sh` invoking `lake` and the driver
+reading the oracle. There is no clock, network, model, service or mutable
+global to fake; the controls deliberately perturb data rather than mock a
+boundary.
+
+**Scope of this section.** It binds the `--controls` selection and the oracle,
+driver and control rows that selection reads. F1's `--admit` rows, F2's
+`--unit` rows and F3's `--refusals` rows keep their own contracts and are
+unchanged by this section. This section is documentation and gates nothing:
+`--controls` never reads this file.
+
 This file is test-only documentation. It gates nothing: neither `--admit`,
-`--unit` nor `--refusals` reads it, and it records the rows' contracts and the
-pre-change failures rather than executing them.
+`--unit`, `--refusals` nor `--controls` reads it, and it records the rows'
+contracts and the pre-change failures rather than executing them.
