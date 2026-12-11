@@ -118,9 +118,11 @@ own `FAIL` line when the corresponding refusal is dropped or renamed.
 Boundary: `bash tests/coverage-c/check.sh --cabs`. Each count row reads the
 named fixture from `tests/oracle/cabs/`, decodes it with `CabsDiff.parseJson`
 (the vendored `CabsImport.parseJson`), and compares `CabsDiff.tagCounts` on the
-decoded tree with the pinned counts for the sixteen tags of the plan's §3.2
-table. The three shape rows inspect decoded structure, so a count row cannot
-be satisfied by the right number of the wrong nodes.
+decoded tree with the pinned counts for its sixteen tags: the `fixtureRows`
+expected lists and `walNativeCounts` in `tests/coverage-c/CoverageRun.lean`,
+whose values the boundary page's §3 table records. The three shape rows inspect
+decoded structure, so a count row cannot be satisfied by the right number of
+the wrong nodes.
 
 | row | fixture | observable |
 | --- | --- | --- |
@@ -184,9 +186,9 @@ that cannot be read, including an absent one, is the separate failure `FAIL
 docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
 
 The page's own measurement is pinned beside the row:
-`wc -l -c docs/planning/c-coverage.md` gives **334 lines, 20294 bytes** and
+`wc -l -c docs/planning/c-coverage.md` gives **335 lines, 20371 bytes** and
 `sha256sum` gives
-**`4f17573fb253fcaec92b1d006c99e291dbdfe102e539b90fef6a9373f5baf325`**; the
+**`07bfb5b698f08bd784e2ad9bdcd2699cbb779ba89d92a1612de4298c80bb36c2`**; the
 token list has **22** entries (11 rule names and 11 boundary words). A page
 edit that changes any of these is a pin update in this section and in the
 evidence recorded here.

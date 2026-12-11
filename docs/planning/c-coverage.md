@@ -91,9 +91,10 @@ forward direction. The rules the rows pin:
 The Cabs rows decode the six checked-in oracle fixtures with
 `CabsDiff.parseJson` (the vendored `CabsImport.parseJson`) and count the
 constructors with `CabsDiff.tagCounts`, which walks the decoded tree and counts
-decoded nodes. The counts below are the decoded counts; the plan's §3.2 table
-was a literal-occurrence cross-check over the same fixture bytes and agrees on
-every cell.
+decoded nodes. The counts below are the decoded counts, and they are the same
+values `fixtureRows` and `walNativeCounts` pin in
+`tests/coverage-c/CoverageRun.lean` for the fixtures whose bytes and digests
+`tests/oracle/cabs/manifest.tsv` records.
 
 | tag | btree_layout_probe | btree_native_probe | btree_pin | wal_layout_probe | wal_native_reference | wal_pin |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
