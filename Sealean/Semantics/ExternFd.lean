@@ -1626,6 +1626,402 @@ theorem path_witness :
   · rfl
   · rfl
 
+/-! ## passwd/group contracts -/
+
+/-- The block identity of the static passwd record the non-`_r` lookups return;
+the record is reused across calls. -/
+def passwdStaticBlock : Block := 2 ^ 20 + 2
+
+/-- Byte offset of `pw_name` in the passwd record. -/
+def pwNameOff : Offset := 0
+/-- Byte offset of `pw_uid` in the passwd record. -/
+def pwUidOff : Offset := 16
+/-- Byte offset of `pw_gid` in the passwd record. -/
+def pwGidOff : Offset := 20
+
+/-- The caller's buffer holds the passwd record for `row`. -/
+def passwdRecordAt (m : Mem) (buf : Block) (bo : Offset) (row : PasswdRow) : Prop :=
+  memBytesEq m buf (bo + pwNameOff) row.name ∧
+    m.cell? buf (bo + pwNameOff + row.name.length) = some (.byte 0) ∧
+    memBytesEq m buf (bo + pwUidOff) (encodeU32 row.uid) ∧
+    memBytesEq m buf (bo + pwGidOff) (encodeU32 row.gid)
+
+/-- `getpwnam`'s precondition: a name pointer. -/
+def getpwnamPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `getpwnam`'s post: the static record pointer for a snapshot row with that
+name, or null with `ENOENT`. The snapshot is never changed. -/
+def getpwnamPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
+      args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
+      w.passwd.find? (fun r => r.name = name) = some row ∧
+      v = .ptr passwdStaticBlock 0 ∧ w' = w) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8,
+      args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
+      w.passwd.find? (fun r => r.name = name) = none ∧
+      v = .ptr 0 0 ∧ failedFrom w .enoent w')
+
+/-- The `getpwnam` contract. -/
+def getpwnamCore : Core where
+  pre := getpwnamPre
+  post := getpwnamPost
+  effect := { Effect.empty with db := .staticRecord, errno := .onFailure .enoent }
+
+def getpwnamContract : Contract := getpwnamCore.toContract "getpwnam" .passwdGroup ⟨1, false⟩
+
+/-- `getpwuid`'s precondition: a uid argument. -/
+def getpwuidPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB && (match args with | [.int _] => true | _ => false)
+
+/-- `getpwuid`'s post: the static record pointer for the snapshot row with that
+uid, or null with `ENOENT`. -/
+def getpwuidPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ uid : Nat, ∃ row : PasswdRow,
+      args = [.int (uid : Int)] ∧
+      w.passwd.find? (fun r => r.uid = uid) = some row ∧
+      v = .ptr passwdStaticBlock 0 ∧ w' = w) ∨
+    (∃ uid : Nat, args = [.int (uid : Int)] ∧
+      w.passwd.find? (fun r => r.uid = uid) = none ∧
+      v = .ptr 0 0 ∧ failedFrom w .enoent w')
+
+/-- The `getpwuid` contract. -/
+def getpwuidCore : Core where
+  pre := getpwuidPre
+  post := getpwuidPost
+  effect := { Effect.empty with db := .staticRecord, errno := .onFailure .enoent }
+
+def getpwuidContract : Contract := getpwuidCore.toContract "getpwuid" .passwdGroup ⟨1, false⟩
+
+/-- The `_r` lookup's precondition: a key, a writable record buffer, a length and
+a writable result cell. -/
+def passwdLookupPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [_, .ptr buf bo, .int bl, .ptr res ro] =>
+         decide (0 ≤ bl) && decide (buf ≠ 0) && decide (res ≠ 0) &&
+           w.mem.inBounds buf bo bl.toNat && w.mem.writable buf bo bl.toNat &&
+           w.mem.inBounds res ro 8 && w.mem.writable res ro 8
+     | _ => false)
+
+/-- `getpwuid_r`'s post: status `0` and `*result` pointing at the caller buffer
+holding the row's record; status `ENOENT` with a null result for an absent key;
+status `ERANGE` with a null result for a short buffer. The snapshot is
+unchanged. -/
+def passwdUidLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat, ∃ res : Block,
+    ∃ ro : Offset, ∃ row : PasswdRow,
+      args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+      w.passwd.find? (fun r => r.uid = uid) = some row ∧
+      row.name.length + 1 ≤ bl ∧
+      v = .int 0 ∧ memPtrAt w'.mem res ro (.ptr buf bo) ∧
+      passwdRecordAt w'.mem buf bo row ∧
+      w'.passwd = w.passwd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+      w'.mem.next = w.mem.next ∧ w'.errno = w.errno) ∨
+    (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat, ∃ res : Block,
+      ∃ ro : Offset,
+      args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+      w.passwd.find? (fun r => r.uid = uid) = none ∧
+      v = .int (Errno.enoent.number) ∧
+      memPtrAt w'.mem res ro (.ptr 0 0) ∧ failedFrom w .enoent w') ∨
+    (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat, ∃ res : Block,
+      ∃ ro : Offset, ∃ row : PasswdRow,
+      args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+      w.passwd.find? (fun r => r.uid = uid) = some row ∧
+      bl < row.name.length + 1 ∧
+      v = .int (Errno.erange.number) ∧
+      memPtrAt w'.mem res ro (.ptr 0 0) ∧ failedFrom w .erange w')
+
+/-- The `getpwuid_r` contract. -/
+def getpwuidrCore : Core where
+  pre := passwdLookupPre
+  post := passwdUidLookupPost
+  effect := { Effect.empty with db := .resultRecord, errno := .onFailure .enoent }
+
+def getpwuidrContract : Contract :=
+  getpwuidrCore.toContract "getpwuid_r" .passwdGroup ⟨4, false⟩
+
+/-- `getpwnam_r`'s post: the name-keyed counterpart of `passwdUidLookupPost`. -/
+def passwdNameLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+    ∃ res : Block, ∃ ro : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
+      args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+      CStringAt w.mem b o name ∧
+      w.passwd.find? (fun r => r.name = name) = some row ∧
+      row.name.length + 1 ≤ bl ∧
+      v = .int 0 ∧ memPtrAt w'.mem res ro (.ptr buf bo) ∧
+      passwdRecordAt w'.mem buf bo row ∧
+      w'.passwd = w.passwd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+      w'.mem.next = w.mem.next ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+      ∃ res : Block, ∃ ro : Offset, ∃ name : List UInt8,
+      args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+      CStringAt w.mem b o name ∧
+      w.passwd.find? (fun r => r.name = name) = none ∧
+      v = .int (Errno.enoent.number) ∧
+      memPtrAt w'.mem res ro (.ptr 0 0) ∧ failedFrom w .enoent w') ∨
+    (∃ b : Block, ∃ o : Offset, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+      ∃ res : Block, ∃ ro : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
+      args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+      CStringAt w.mem b o name ∧
+      w.passwd.find? (fun r => r.name = name) = some row ∧
+      bl < row.name.length + 1 ∧
+      v = .int (Errno.erange.number) ∧
+      memPtrAt w'.mem res ro (.ptr 0 0) ∧ failedFrom w .erange w')
+
+/-- The `getpwnam_r` contract. -/
+def getpwnamrCore : Core where
+  pre := passwdLookupPre
+  post := passwdNameLookupPost
+  effect := { Effect.empty with db := .resultRecord, errno := .onFailure .enoent }
+
+def getpwnamrContract : Contract :=
+  getpwnamrCore.toContract "getpwnam_r" .passwdGroup ⟨4, false⟩
+
+/-- `lckpwdf`'s precondition: no arguments. -/
+def lckpwdfPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB && decide (args = [])
+
+/-- `lckpwdf`'s post: `0` and the lock held, or `-1` with `EAGAIN`. -/
+def lckpwdfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (args = [] ∧ v = .int 0 ∧ w' = { w with lock := true }) ∨
+    (args = [] ∧ v = .int (-1) ∧ failedFrom w .eagain w')
+
+/-- The `lckpwdf` contract. -/
+def lckpwdfCore : Core where
+  pre := lckpwdfPre
+  post := lckpwdfPost
+  effect := { Effect.empty with db := .lockChange, errno := .onFailure .eagain }
+
+def lckpwdfContract : Contract := lckpwdfCore.toContract "lckpwdf" .passwdGroup ⟨0, false⟩
+
+/-- `ulckpwdf`'s precondition: no arguments. -/
+def ulckpwdfPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB && decide (args = [])
+
+/-- `ulckpwdf`'s post: `0` and the lock cleared, or `-1` with `EPERM`. -/
+def ulckpwdfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (args = [] ∧ v = .int 0 ∧ w' = { w with lock := false }) ∨
+    (args = [] ∧ v = .int (-1) ∧ failedFrom w .eperm w')
+
+/-- The `ulckpwdf` contract. -/
+def ulckpwdfCore : Core where
+  pre := ulckpwdfPre
+  post := ulckpwdfPost
+  effect := { Effect.empty with db := .lockChange, errno := .onFailure .eperm }
+
+def ulckpwdfContract : Contract := ulckpwdfCore.toContract "ulckpwdf" .passwdGroup ⟨0, false⟩
+
+/-- A failing call leaves the passwd snapshot unchanged. -/
+theorem failedFrom_passwd {w w' : World} {e : Errno} (h : failedFrom w e w') :
+    w'.passwd = w.passwd := by
+  rcases h with ⟨-, -, -, -, hpasswd, -⟩
+  exact hpasswd
+
+/-! ## passwd/group laws -/
+
+/-- A `_r` lookup is a snapshot read plus a caller-buffer record: a found row
+returns status `0` and the record, an absent key returns `ENOENT`, a short buffer
+returns `ERANGE`, and the snapshot is never changed. -/
+theorem passwd_lookup_laws :
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getpwuidrCore.post w args w' v →
+        (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat, ∃ res : Block,
+            ∃ ro : Offset, ∃ row : PasswdRow,
+            args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+            w.passwd.find? (fun r => r.uid = uid) = some row ∧
+            v = .int 0 ∧ memPtrAt w'.mem res ro (.ptr buf bo) ∧
+            passwdRecordAt w'.mem buf bo row ∧ w'.passwd = w.passwd) ∨
+          (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+            ∃ res : Block, ∃ ro : Offset,
+            args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+            w.passwd.find? (fun r => r.uid = uid) = none ∧
+            v = .int (Errno.enoent.number) ∧
+            memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd) ∨
+          (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+            ∃ res : Block, ∃ ro : Offset, ∃ row : PasswdRow,
+            args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+            w.passwd.find? (fun r => r.uid = uid) = some row ∧
+            bl < row.name.length + 1 ∧
+            v = .int (Errno.erange.number) ∧
+            memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd)) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getpwnamrCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+            ∃ res : Block, ∃ ro : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
+            args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+            CStringAt w.mem b o name ∧
+            w.passwd.find? (fun r => r.name = name) = some row ∧
+            v = .int 0 ∧ memPtrAt w'.mem res ro (.ptr buf bo) ∧
+            passwdRecordAt w'.mem buf bo row ∧ w'.passwd = w.passwd) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+            ∃ res : Block, ∃ ro : Offset, ∃ name : List UInt8,
+            args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+            CStringAt w.mem b o name ∧
+            w.passwd.find? (fun r => r.name = name) = none ∧
+            v = .int (Errno.enoent.number) ∧
+            memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat,
+            ∃ res : Block, ∃ ro : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
+            args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
+            CStringAt w.mem b o name ∧
+            w.passwd.find? (fun r => r.name = name) = some row ∧
+            bl < row.name.length + 1 ∧
+            v = .int (Errno.erange.number) ∧
+            memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd)) := by
+  refine ⟨?_, ?_⟩
+  · intro w args w' v h
+    simp only [getpwuidrCore, passwdUidLookupPost] at h
+    rcases h with hf | hf | hf
+    · obtain ⟨uid, buf, bo, bl, res, ro, row, hargs, hfind, -, hv, hptr, hrec,
+        hpasswd, -, -, -, -⟩ := hf
+      exact Or.inl ⟨uid, buf, bo, bl, res, ro, row, hargs, hfind, hv, hptr, hrec,
+        hpasswd⟩
+    · obtain ⟨uid, buf, bo, bl, res, ro, hargs, hfind, hv, hptr, hfail⟩ := hf
+      exact Or.inr (Or.inl ⟨uid, buf, bo, bl, res, ro, hargs, hfind, hv, hptr,
+        failedFrom_passwd hfail⟩)
+    · obtain ⟨uid, buf, bo, bl, res, ro, row, hargs, hfind, hlen, hv, hptr,
+        hfail⟩ := hf
+      exact Or.inr (Or.inr ⟨uid, buf, bo, bl, res, ro, row, hargs, hfind, hlen, hv,
+        hptr, failedFrom_passwd hfail⟩)
+  · intro w args w' v h
+    simp only [getpwnamrCore, passwdNameLookupPost] at h
+    rcases h with hf | hf | hf
+    · obtain ⟨b, o, buf, bo, bl, res, ro, name, row, hargs, hcs, hfind, -, hv,
+        hptr, hrec, hpasswd, -, -, -, -⟩ := hf
+      exact Or.inl ⟨b, o, buf, bo, bl, res, ro, name, row, hargs, hcs, hfind, hv,
+        hptr, hrec, hpasswd⟩
+    · obtain ⟨b, o, buf, bo, bl, res, ro, name, hargs, hcs, hfind, hv, hptr,
+        hfail⟩ := hf
+      exact Or.inr (Or.inl ⟨b, o, buf, bo, bl, res, ro, name, hargs, hcs, hfind, hv,
+        hptr, failedFrom_passwd hfail⟩)
+    · obtain ⟨b, o, buf, bo, bl, res, ro, name, row, hargs, hcs, hfind, hlen, hv,
+        hptr, hfail⟩ := hf
+      exact Or.inr (Or.inr ⟨b, o, buf, bo, bl, res, ro, name, row, hargs, hcs, hfind,
+        hlen, hv, hptr, failedFrom_passwd hfail⟩)
+
+/-- The passwd lock is an observable: `lckpwdf` takes it and `ulckpwdf` releases
+it, each reporting failure by `-1` with the named errno and leaving the lock
+state unchanged. -/
+theorem passwd_lock_laws :
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      lckpwdfCore.post w args w' v →
+        (args = [] ∧ v = .int 0 ∧ w'.lock = true) ∨
+          (args = [] ∧ v = .int (-1) ∧ w'.lock = w.lock ∧
+            w'.errno = some .eagain)) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      ulckpwdfCore.post w args w' v →
+        (args = [] ∧ v = .int 0 ∧ w'.lock = false) ∨
+          (args = [] ∧ v = .int (-1) ∧ w'.lock = w.lock ∧
+            w'.errno = some .eperm)) := by
+  refine ⟨?_, ?_⟩
+  · intro w args w' v h
+    simp only [lckpwdfCore, lckpwdfPost] at h
+    rcases h with ⟨hargs, hv, hw⟩ | ⟨hargs, hv, hfail⟩
+    · exact Or.inl ⟨hargs, hv, by rw [hw]⟩
+    · rcases hfail with ⟨-, -, -, -, -, -, -, -, -, -, hlock, -, herrno⟩
+      exact Or.inr ⟨hargs, hv, hlock, herrno⟩
+  · intro w args w' v h
+    simp only [ulckpwdfCore, ulckpwdfPost] at h
+    rcases h with ⟨hargs, hv, hw⟩ | ⟨hargs, hv, hfail⟩
+    · exact Or.inl ⟨hargs, hv, by rw [hw]⟩
+    · rcases hfail with ⟨-, -, -, -, -, -, -, -, -, -, hlock, -, herrno⟩
+      exact Or.inr ⟨hargs, hv, hlock, herrno⟩
+
+/-! ## passwd/group witnesses -/
+
+/-- The snapshot row the passwd witnesses resolve. -/
+def aliceRow : PasswdRow := { name := [97, 108, 105, 99, 101], uid := 1000, gid := 1000 }
+
+/-- A heap with block `1` holding alice's passwd record and block `2` the eight
+fragment cells of `ptr`. -/
+def heapAliceRecord (ptr : Val) : Mem where
+  blocks := fun x =>
+    if x = 1 then
+      some { size := 24
+             data := fun j =>
+               if j < 5 then MemVal.byte ([97, 108, 105, 99, 101].getD j 0)
+               else if j = 5 then MemVal.byte 0
+               else if j < 20 then MemVal.byte ((encodeU32 1000).getD (j - 16) 0)
+               else MemVal.byte ((encodeU32 1000).getD (j - 20) 0)
+             writable := fun _ => true }
+    else if x = 2 then
+      some { size := 8, data := fun j => MemVal.frag ptr 8 j, writable := fun _ => true }
+    else none
+  next := 3
+
+theorem heapAliceRecord_record :
+    passwdRecordAt (heapAliceRecord (.ptr 1 0)) 1 0 aliceRow := by
+  unfold passwdRecordAt
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro i hi
+    have hi5 : i < 5 := by simpa [aliceRow] using hi
+    have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 := by omega
+    rcases h with rfl | rfl | rfl | rfl | rfl <;>
+      simp [heapAliceRecord, aliceRow, Mem.cell?, pwNameOff]
+  · simp [heapAliceRecord, aliceRow, Mem.cell?, pwNameOff]
+  · intro i hi
+    have hi4 : i < 4 := by simpa [encodeU32] using hi
+    have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
+    rcases h with rfl | rfl | rfl | rfl <;>
+      simp [heapAliceRecord, aliceRow, Mem.cell?, encodeU32, pwUidOff]
+  · intro i hi
+    have hi4 : i < 4 := by simpa [encodeU32] using hi
+    have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
+    rcases h with rfl | rfl | rfl | rfl <;>
+      simp [heapAliceRecord, aliceRow, Mem.cell?, encodeU32, pwGidOff]
+
+theorem heapAliceRecord_ptr :
+    memPtrAt (heapAliceRecord (.ptr 1 0)) 2 0 (.ptr 1 0) := by
+  intro i hi
+  have hi8 : i < 8 := hi
+  simp [heapAliceRecord, Mem.cell?, hi8]
+
+/-- The world the passwd witnesses start from: alice's row in the snapshot. -/
+def passwdWitnessWorld : World :=
+  { World.empty with mem := heapAliceRecord (.ptr 1 0), passwd := [aliceRow] }
+
+/-- `getpwuid_r(1000)` returns status `0` and points the result at the caller
+buffer holding alice's record. -/
+theorem passwd_found_witness :
+    passwdLookupPre passwdWitnessWorld
+        [.int 1000, .ptr 1 0, .int 24, .ptr 2 0] = true ∧
+      passwdUidLookupPost passwdWitnessWorld
+        [.int 1000, .ptr 1 0, .int 24, .ptr 2 0] passwdWitnessWorld (.int 0) := by
+  refine ⟨by decide, Or.inl ⟨1000, 1, 0, 24, 2, 0, aliceRow, rfl, rfl, by decide,
+    rfl, heapAliceRecord_ptr, heapAliceRecord_record, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+/-- The world the absent-key witness starts from: a null pointer cell at the
+result block. -/
+def passwdAbsentWorld : World :=
+  { passwdWitnessWorld with mem := heapAliceRecord (.ptr 0 0) }
+
+/-- `getpwuid_r(42)` returns `ENOENT` and a null result for an absent key. -/
+theorem passwd_absent_witness :
+    passwdLookupPre passwdAbsentWorld
+        [.int 42, .ptr 1 0, .int 24, .ptr 2 0] = true ∧
+      passwdUidLookupPost passwdAbsentWorld
+        [.int 42, .ptr 1 0, .int 24, .ptr 2 0]
+        { passwdAbsentWorld with errno := some .enoent } (.int 2) := by
+  refine ⟨by decide, ?_⟩
+  refine Or.inr (Or.inl ⟨42, 1, 0, 24, 2, 0, rfl, by decide, rfl, ?_, ?_⟩)
+  · intro i hi
+    have hi8 : i < 8 := hi
+    simp [passwdAbsentWorld, passwdWitnessWorld, heapAliceRecord, Mem.cell?, hi8]
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- `lckpwdf` takes the lock and `ulckpwdf` releases it. -/
+theorem passwd_lock_witness :
+    lckpwdfPre World.empty [] = true ∧
+      lckpwdfPost World.empty [] { World.empty with lock := true } (.int 0) ∧
+      ulckpwdfPre { World.empty with lock := true } [] = true ∧
+      ulckpwdfPost { World.empty with lock := true } []
+        { World.empty with lock := false } (.int 0) := by
+  exact ⟨by decide, Or.inl ⟨rfl, rfl, rfl⟩, by decide, Or.inl ⟨rfl, rfl, rfl⟩⟩
+
 /-! ## Axiom report -/
 
 #print axioms open_laws
@@ -1635,6 +2031,8 @@ theorem path_witness :
 #print axioms fstat_laws
 #print axioms stdio_laws
 #print axioms path_laws
+#print axioms passwd_lookup_laws
+#print axioms passwd_lock_laws
 #print axioms open_witness
 #print axioms read_witness
 #print axioms fstat_witness
