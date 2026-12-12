@@ -432,6 +432,136 @@ private theorem encoded_ptr_eq (t : OTy) (b : Block) (o : Offset) :
   simp only [encoded, chunkOf?]
   exact Chunk.decode_encode_ptr b o
 
+/-! ## Bitfield arithmetic
+
+The one-byte arithmetic the bitfield laws rest on: clearing and replacing a
+field's bits, and the byte round trip the read-modify-write relies on. -/
+
+/-- Clearing the field's bit leaves `0` in that position. -/
+private theorem clear_bit_div (cur bit : Nat) :
+    (cur - (cur / 2 ^ bit % 2) * 2 ^ bit) / 2 ^ bit % 2 = 0 := by
+  generalize hq : cur / 2 ^ bit = q
+  generalize hr : cur % 2 ^ bit = r
+  have hpos : 0 < 2 ^ bit := Nat.two_pow_pos bit
+  have hqr : q * 2 ^ bit + r = cur := by
+    rw [← hq, ← hr, Nat.mul_comm]
+    exact Nat.div_add_mod cur (2 ^ bit)
+  have hrlt : r < 2 ^ bit := by
+    rw [← hr]
+    exact Nat.mod_lt _ hpos
+  have hble : q % 2 ≤ q := Nat.mod_le _ _
+  have hBA : q % 2 * 2 ^ bit ≤ q * 2 ^ bit := Nat.mul_le_mul_right _ hble
+  have hsplit : cur - q % 2 * 2 ^ bit = (q - q % 2) * 2 ^ bit + r := by
+    rw [← hqr, Nat.sub_add_comm hBA, Nat.sub_mul]
+  rw [hsplit]
+  have hdiv : ((q - q % 2) * 2 ^ bit + r) / 2 ^ bit = q - q % 2 := by
+    rw [Nat.mul_comm (q - q % 2) (2 ^ bit), Nat.mul_add_div hpos,
+      Nat.div_eq_of_lt hrlt, Nat.add_zero]
+  have hsub : q - q % 2 = q / 2 * 2 := by
+    have h := Nat.div_add_mod q 2
+    omega
+  rw [hdiv, hsub]
+  simp
+
+/-- Replacing the field's bit with `v` reads back as `v`. -/
+private theorem extract_core (cur bit v : Nat) (hv : v < 2) :
+    ((cur - (cur / 2 ^ bit % 2) * 2 ^ bit + v * 2 ^ bit) / 2 ^ bit) % 2 = v := by
+  have hv01 : v = 0 ∨ v = 1 := by omega
+  rcases hv01 with rfl | rfl
+  · simp only [Nat.zero_mul, Nat.add_zero]
+    exact clear_bit_div cur bit
+  · simp only [Nat.one_mul]
+    generalize hq : cur / 2 ^ bit = q
+    generalize hr : cur % 2 ^ bit = r
+    have hpos : 0 < 2 ^ bit := Nat.two_pow_pos bit
+    have hqr : q * 2 ^ bit + r = cur := by
+      rw [← hq, ← hr, Nat.mul_comm]
+      exact Nat.div_add_mod cur (2 ^ bit)
+    have hrlt : r < 2 ^ bit := by
+      rw [← hr]
+      exact Nat.mod_lt _ hpos
+    have hble : q % 2 ≤ q := Nat.mod_le _ _
+    have hBA : q % 2 * 2 ^ bit ≤ q * 2 ^ bit := Nat.mul_le_mul_right _ hble
+    have hsplit : cur - q % 2 * 2 ^ bit + 2 ^ bit =
+        (q - q % 2 + 1) * 2 ^ bit + r := by
+      rw [← hqr, Nat.sub_add_comm hBA, Nat.add_mul, Nat.sub_mul, Nat.one_mul]
+      omega
+    rw [hsplit]
+    have hdiv : ((q - q % 2 + 1) * 2 ^ bit + r) / 2 ^ bit = q - q % 2 + 1 := by
+      rw [Nat.mul_comm (q - q % 2 + 1) (2 ^ bit), Nat.mul_add_div hpos,
+        Nat.div_eq_of_lt hrlt, Nat.add_zero]
+    have hsub : q - q % 2 = q / 2 * 2 := by
+      have h := Nat.div_add_mod q 2
+      omega
+    rw [hdiv, hsub]
+    simp
+
+/-- A one-byte store of an integer loads back as its low byte. -/
+private theorem u8_decode_encode (n : Nat) :
+    Chunk.decode .u8 (Chunk.encode .u8 (.int (n : Int))) = .int ((n % 256 : Nat) : Int) := by
+  simp [Chunk.encode, Chunk.encodeInt, Chunk.decode, Chunk.decodeBytes, Chunk.interpret,
+    Val.normalize]
+  have h1 : 0 ≤ (n : Int) % 256 := Int.emod_nonneg _ (by decide)
+  have h2 : (n : Int) % 256 < 256 := Int.emod_lt_of_pos _ (by decide)
+  rw [Int.max_eq_left h1, Int.emod_eq_of_lt h1 h2]
+
+/-- The low byte carries the same bit at `bit`. -/
+private theorem mod256_extract (n bit : Nat) (hbit : bit < 8) :
+    (n % 256 / 2 ^ bit) % 2 = (n / 2 ^ bit) % 2 := by
+  have h := Nat.testBit_mod_two_pow (x := n) (j := 8) (i := bit)
+  simp [hbit, Nat.pow_succ] at h
+  rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq] at h
+  have ha := Nat.mod_two_eq_zero_or_one ((n % 256) / 2 ^ bit)
+  have hb := Nat.mod_two_eq_zero_or_one (n / 2 ^ bit)
+  rcases ha with ha | ha <;> rcases hb with hb | hb <;> rw [ha, hb] at h ⊢ <;> simp_all
+
+/-- The read-modify-write stores the field's new bit. -/
+private theorem extract_mod256 (cur bit v : Nat) (hbit : bit < 8) (hv : v < 2) :
+    ((((cur - (cur >>> bit &&& 1) <<< bit) + (v <<< bit)) % 256) >>> bit) &&& 1 = v := by
+  simp only [Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow, Nat.and_one_is_mod]
+  rw [mod256_extract _ bit hbit]
+  exact extract_core cur bit v hv
+
+/-- Replacing one field's bit leaves every other bit unchanged. -/
+private theorem replace_other (cur bit v j : Nat) (hv : v < 2) (hbit : bit < 8) (hj : j < 8)
+    (hne : j ≠ bit) :
+    ((cur - (cur / 2 ^ bit % 2) * 2 ^ bit + v * 2 ^ bit) / 2 ^ j) % 2 = (cur / 2 ^ j) % 2 := by
+  have hb : bit = 0 ∨ bit = 1 ∨ bit = 2 ∨ bit = 3 ∨ bit = 4 ∨ bit = 5 ∨ bit = 6 ∨ bit = 7 := by omega
+  rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+  · have hjk : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hjk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
+
+/-- The read-modify-write leaves every other bit unchanged. -/
+private theorem frame_core (cur bit v j : Nat) (hbit : bit < 8) (hj : j < 8) (hne : j ≠ bit) :
+    ((((cur - (cur >>> bit &&& 1) <<< bit) + ((v &&& 1) <<< bit)) % 256) >>> j) &&& 1 =
+      (cur >>> j) &&& 1 := by
+  have hw : v % 2 < 2 := Nat.mod_lt _ (by decide)
+  simp only [Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow, Nat.and_one_is_mod]
+  rw [mod256_extract _ j hj, replace_other cur bit (v % 2) j hw hbit hj hne]
+
+/-- A `u8` encoding of an integer has no undefined cell. -/
+private theorem Chunk.encode_u8_int_no_undef (n : Int) :
+    ∀ cell, cell ∈ Chunk.encode .u8 (.int n) → cell ≠ MemVal.undef := by
+  intro cell hc
+  simp only [Chunk.encode, Chunk.encodeInt, Chunk.size_u8, List.range_one] at hc
+  rw [List.mem_singleton.mp hc]
+  intro hbad
+  cases hbad
+
 /-- The shape a fresh allocation has and every write into it keeps: the next
 identity is the block after `b`, and `b` is live at the requested size,
 writable throughout. -/
@@ -676,12 +806,75 @@ theorem storeBit_loadBit {m : ObjMem} {b : Block} {o : Offset} {bit v : Nat}
     {m' : ObjMem} (hbit : bit < 8) (hv : v < 2)
     (h : storeBit m b o bit 1 v = .ok m') :
     loadBit m' b o bit 1 = .ok v := by
-  sorry
+  have hfit : bitFits bit 1 = true := by
+    unfold bitFits
+    simp
+    omega
+  have hfield : (v &&& 1) = v := by
+    rw [Nat.and_one_is_mod, Nat.mod_eq_of_lt hv]
+  unfold storeBit at h
+  rw [ite_eq_right (by simp [hfit])] at h
+  cases hload : m.mem.load .u8 b o with
+  | error f => simp [hload] at h
+  | ok cell =>
+      simp only [hload] at h
+      cases cell with
+      | int x =>
+          simp only at h
+          rw [show (1 <<< 1) - 1 = 1 from by decide] at h
+          split at h
+          · simp at h
+          · rename_i xc mem'' hstore
+            simp only [Except.ok.injEq] at h
+            subst m'
+            have hload' := Mem.store_load (c := .u8) hstore
+              (Chunk.encode_u8_int_no_undef _)
+            simp only [loadBit, hfit, Bool.not_true, Bool.false_eq_true, reduceIte]
+            simp only [hload']
+            simp only [u8_decode_encode]
+            rw [show (1 <<< 1) - 1 = 1 from by decide]
+            rw [hfield]
+            exact congrArg Except.ok (extract_mod256 x.toNat bit v hbit hv)
+      | undef => simp at h
+      | ptr b0 o0 => simp at h
 
 theorem storeBit_frame {m : ObjMem} {b : Block} {o : Offset} {bit v : Nat}
     {m' : ObjMem} (hbit : bit < 8) (h : storeBit m b o bit 1 v = .ok m') :
     ∀ j, j < 8 → j ≠ bit → loadBit m' b o j 1 = loadBit m b o j 1 := by
-  sorry
+  intro j hj hne
+  have hfit : bitFits bit 1 = true := by
+    unfold bitFits
+    simp
+    omega
+  have hjfit : bitFits j 1 = true := by
+    unfold bitFits
+    simp
+    omega
+  unfold storeBit at h
+  rw [ite_eq_right (by simp [hfit])] at h
+  cases hload : m.mem.load .u8 b o with
+  | error f => simp [hload] at h
+  | ok cell =>
+      simp only [hload] at h
+      cases cell with
+      | int x =>
+          simp only at h
+          rw [show (1 <<< 1) - 1 = 1 from by decide] at h
+          split at h
+          · simp at h
+          · rename_i xc mem'' hstore
+            simp only [Except.ok.injEq] at h
+            subst m'
+            have hload' := Mem.store_load (c := .u8) hstore
+              (Chunk.encode_u8_int_no_undef _)
+            simp only [loadBit, hjfit, Bool.not_true, Bool.false_eq_true, reduceIte]
+            simp only [hload']
+            simp only [hload]
+            rw [show (1 <<< 1) - 1 = 1 from by decide]
+            simp only [u8_decode_encode]
+            exact congrArg Except.ok (frame_core x.toNat bit v j hbit hj hne)
+      | undef => simp at h
+      | ptr b0 o0 => simp at h
 
 theorem enum_store_load {m : ObjMem} {r : Ref} {name : String} {base : OTy}
     {v : Val} {m' : ObjMem}
