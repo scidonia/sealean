@@ -253,8 +253,8 @@ evidenced by the kernel census.
 | `resolveType_sound` / `checkTypeofLocal_sound` | the resolved type is the checked operand's type; the initializer is typed and assignable | `typeof(x)` at `.u32` accepted; a mismatched initializer refused |
 | `resolveType_named` | a named type form resolves to itself | kernel census; the `typeof` controls |
 | `resolveType_typeof` | a checked `typeof` operand resolves to its inferred type | `typeof` row |
-| `checkTypeofLocal_typeof` | an accepted local resolves the operand and checks the initializer | `typeof` row |
-| `checkTypeofImport_sound` | an importer operand carries `ExprTyping` and `Assignable` | kernel census; `typeof` row |
+| `checkTypeofLocal_typeof` | an accepted local's resolved type is the operand's type and the operand is typed | `typeof` row |
+| `checkTypeofImport_sound` | the import's operand is typed and its initializer is typed and assignable | kernel census; `typeof` row |
 | `checkTypeofLocal_objTy` | the resolved type embeds with `ofSTy` size and alignment | `ofsty` row + kernel census |
 
 The axiom policy is the repository's: `propext`, `Classical.choice` and
