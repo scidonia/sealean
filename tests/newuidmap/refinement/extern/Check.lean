@@ -207,8 +207,8 @@ reject every one. `#guard checkRows rows` above is the affirmative control. -/
   { (World.heapOnly (Sealean.Mem.alloc Sealean.Mem.empty 4).1) with
     mem := (Sealean.Mem.alloc Sealean.Mem.empty 4).1 }
   [.ptr 1 0]
-#guard passwdLookupPre passwdWitnessWorld [.int 1000, .ptr 1 0, .int 24, .ptr 2 0]
-#guard passwdLookupPre passwdAbsentWorld [.int 42, .ptr 1 0, .int 24, .ptr 2 0]
+#guard passwdLookupPre passwdWitnessWorld [.int 1000, .ptr 1 0, .int 40, .ptr 2 0]
+#guard passwdLookupPre passwdAbsentWorld [.int 42, .ptr 1 0, .int 40, .ptr 2 0]
 #guard lckpwdfPre World.empty []
 #guard strlenCore.pre strWorld [.ptr 1 0]
 #guard strcmpCore.pre strWorld [.ptr 1 0, .ptr 1 0]

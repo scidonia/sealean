@@ -52,7 +52,7 @@ def openPre (w : World) (args : List Val) : Bool :=
      | _ => false)
 
 /-- `open`'s post: a fresh descriptor at the table's next identity, offset `0`,
-file bytes unchanged, or `-1` with `ENOENT`. -/
+file bytes and heap unchanged, or `-1` with `ENOENT` or `EACCES`. -/
 def openPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int, ∃ path : List UInt8,
       args = [.ptr b o, .int fl, .int md] ∧ CStringAt w.mem b o path ∧
@@ -61,10 +61,10 @@ def openPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       w'.fds = w.fds.install
         { path := path, off := 0, readable := true, writable := true,
           append := false, eof := false } ∧
-      w'.files = w.files ∧ w'.errno = w.errno) ∨
+      w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
     (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int,
       args = [.ptr b o, .int fl, .int md] ∧ v = .int (-1) ∧
-      failedFrom w .enoent w')
+      (failedFrom w .enoent w' ∨ failedFrom w .eacces w'))
 
 /-- The `open` contract. -/
 def openCore : Core where
@@ -784,8 +784,9 @@ def mkostempContract : Contract := mkostempCore.toContract "mkostemp" .fdFile �
 
 /-! ## fd/file laws -/
 
-/-- `open` returns a descriptor that was not live, at offset `0`, and does not
-change the file table; or it reports `ENOENT` with the table unchanged. -/
+/-- `open` returns a descriptor that was not live, at offset `0`, changes
+neither the file table nor the heap; or it reports `ENOENT` or `EACCES` with the
+table and heap unchanged. -/
 theorem open_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : openCore.post w args w' v) :
     (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int, ∃ path : List UInt8,
@@ -795,19 +796,25 @@ theorem open_laws {w : World} {args : List Val} {w' : World} {v : Val}
         w'.fds.lookup w.fds.next =
           some { path := path, off := 0, readable := true, writable := true,
                  append := false, eof := false } ∧
-        w'.files = w.files) ∨
+        w'.files = w.files ∧ w'.mem = w.mem) ∨
       (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int,
         args = [.ptr b o, .int fl, .int md] ∧ v = .int (-1) ∧
-        w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .enoent) := by
+        w'.fds = w.fds ∧ w'.files = w.files ∧ w'.mem = w.mem ∧
+        (w'.errno = some .enoent ∨ w'.errno = some .eacces)) := by
   simp only [openCore, openPost] at h
-  rcases h with ⟨b, o, fl, md, path, hargs, hcs, hlk, hv, hfds, hfiles, herr⟩ |
+  rcases h with
+      ⟨b, o, fl, md, path, hargs, hcs, hlk, hv, hfds, hfiles, hmem, herr⟩ |
     ⟨b, o, fl, md, hargs, hv, hfail⟩
-  · refine Or.inl ⟨b, o, fl, md, path, hargs, hcs, hlk, hv, ?_, ?_, hfiles⟩
+  · refine Or.inl ⟨b, o, fl, md, path, hargs, hcs, hlk, hv, ?_, ?_, hfiles, hmem⟩
     · rw [hfds, FdTable.install_next]
     · rw [hfds, FdTable.lookup_install]
-  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
-      hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨b, o, fl, md, hargs, hv, hfds, hfiles, herrno⟩
+  · rcases hfail with hfail | hfail
+    · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+        hpid, hdl, hlog, hlock, hexit, herrno⟩
+      exact Or.inr ⟨b, o, fl, md, hargs, hv, hfds, hfiles, hmem, Or.inl herrno⟩
+    · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+        hpid, hdl, hlog, hlock, hexit, herrno⟩
+      exact Or.inr ⟨b, o, fl, md, hargs, hv, hfds, hfiles, hmem, Or.inr herrno⟩
 
 /-- `close` removes exactly the named descriptor from a success; a failure
 leaves the table unchanged and names `EBADF`. -/
@@ -1468,7 +1475,7 @@ theorem open_witness :
         (.int 3) := by
   refine ⟨by decide,
     Or.inl ⟨1, 0, 0, 0, subuidPath, rfl, heapWithString_cstring subuidPath, rfl, rfl,
-      rfl, rfl, rfl⟩⟩
+      rfl, rfl, rfl, rfl⟩⟩
 
 /-- `close` on the live descriptor `3` removes exactly that descriptor. -/
 theorem close_witness :
@@ -1627,17 +1634,23 @@ theorem path_witness :
 the record is reused across calls. -/
 def passwdStaticBlock : Block := 2 ^ 20 + 2
 
-/-- Byte offset of `pw_name` in the passwd record. -/
+/-- Byte offset of the `pw_name` pointer in the passwd record. -/
 def pwNameOff : Offset := 0
+/-- Byte offset of the name bytes the `pw_name` pointer names, after the record's
+fixed 32-byte part. -/
+def pwNameBytesOff : Offset := 32
 /-- Byte offset of `pw_uid` in the passwd record. -/
 def pwUidOff : Offset := 16
 /-- Byte offset of `pw_gid` in the passwd record. -/
 def pwGidOff : Offset := 20
 
-/-- The caller's buffer holds the passwd record for `row`. -/
+/-- The caller's buffer holds the passwd record for `row`: the `pw_name` pointer
+at the record's offset `0` names the name bytes and NUL at `pwNameBytesOff`, and
+the ids are at their declared offsets. -/
 def passwdRecordAt (m : Mem) (buf : Block) (bo : Offset) (row : PasswdRow) : Prop :=
-  memBytesEq m buf (bo + pwNameOff) row.name ∧
-    m.cell? buf (bo + pwNameOff + row.name.length) = some (.byte 0) ∧
+  memPtrAt m buf (bo + pwNameOff) (.ptr buf (bo + pwNameBytesOff)) ∧
+    memBytesEq m buf (bo + pwNameBytesOff) row.name ∧
+    m.cell? buf (bo + pwNameBytesOff + row.name.length) = some (.byte 0) ∧
     memBytesEq m buf (bo + pwUidOff) (encodeU32 row.uid) ∧
     memBytesEq m buf (bo + pwGidOff) (encodeU32 row.gid)
 
@@ -1711,7 +1724,7 @@ def passwdUidLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : P
     ∃ ro : Offset, ∃ row : PasswdRow,
       args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
       w.passwd.find? (fun r => r.uid = uid) = some row ∧
-      row.name.length + 1 ≤ bl ∧
+      pwNameBytesOff + row.name.length + 1 ≤ bl ∧
       v = .int 0 ∧ memPtrAt w'.mem res ro (.ptr buf bo) ∧
       passwdRecordAt w'.mem buf bo row ∧
       w'.passwd = w.passwd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
@@ -1726,7 +1739,7 @@ def passwdUidLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : P
       ∃ ro : Offset, ∃ row : PasswdRow,
       args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
       w.passwd.find? (fun r => r.uid = uid) = some row ∧
-      bl < row.name.length + 1 ∧
+      bl < pwNameBytesOff + row.name.length + 1 ∧
       v = .int (Errno.erange.number) ∧
       memPtrAt w'.mem res ro (.ptr 0 0) ∧ failedFrom w .erange w')
 
@@ -1746,7 +1759,7 @@ def passwdNameLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : 
       args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
       CStringAt w.mem b o name ∧
       w.passwd.find? (fun r => r.name = name) = some row ∧
-      row.name.length + 1 ≤ bl ∧
+      pwNameBytesOff + row.name.length + 1 ≤ bl ∧
       v = .int 0 ∧ memPtrAt w'.mem res ro (.ptr buf bo) ∧
       passwdRecordAt w'.mem buf bo row ∧
       w'.passwd = w.passwd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
@@ -1763,7 +1776,7 @@ def passwdNameLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : 
       args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
       CStringAt w.mem b o name ∧
       w.passwd.find? (fun r => r.name = name) = some row ∧
-      bl < row.name.length + 1 ∧
+      bl < pwNameBytesOff + row.name.length + 1 ∧
       v = .int (Errno.erange.number) ∧
       memPtrAt w'.mem res ro (.ptr 0 0) ∧ failedFrom w .erange w')
 
@@ -1840,7 +1853,7 @@ theorem passwd_lookup_laws :
             ∃ res : Block, ∃ ro : Offset, ∃ row : PasswdRow,
             args = [.int (uid : Int), .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
             w.passwd.find? (fun r => r.uid = uid) = some row ∧
-            bl < row.name.length + 1 ∧
+            bl < pwNameBytesOff + row.name.length + 1 ∧
             v = .int (Errno.erange.number) ∧
             memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd)) ∧
     (∀ (w : World) (args : List Val) (w' : World) (v : Val),
@@ -1864,7 +1877,7 @@ theorem passwd_lookup_laws :
             args = [.ptr b o, .ptr buf bo, .int (bl : Int), .ptr res ro] ∧
             CStringAt w.mem b o name ∧
             w.passwd.find? (fun r => r.name = name) = some row ∧
-            bl < row.name.length + 1 ∧
+            bl < pwNameBytesOff + row.name.length + 1 ∧
             v = .int (Errno.erange.number) ∧
             memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd)) := by
   refine ⟨?_, ?_⟩
@@ -1931,17 +1944,21 @@ theorem passwd_lock_laws :
 /-- The snapshot row the passwd witnesses resolve. -/
 def aliceRow : PasswdRow := { name := [97, 108, 105, 99, 101], uid := 1000, gid := 1000 }
 
-/-- A heap with block `1` holding alice's passwd record and block `2` the eight
+/-- A heap with block `1` holding alice's passwd record (the `pw_name` pointer at
+`0`, the ids at 16 and 20, the name bytes and NUL at 32) and block `2` the eight
 fragment cells of `ptr`. -/
 def heapAliceRecord (ptr : Val) : Mem where
   blocks := fun x =>
     if x = 1 then
-      some { size := 24
+      some { size := 40
              data := fun j =>
-               if j < 5 then MemVal.byte ([97, 108, 105, 99, 101].getD j 0)
-               else if j = 5 then MemVal.byte 0
+               if j < 8 then MemVal.frag (.ptr 1 32) 8 j
+               else if j < 16 then MemVal.byte 0
                else if j < 20 then MemVal.byte ((encodeU32 1000).getD (j - 16) 0)
-               else MemVal.byte ((encodeU32 1000).getD (j - 20) 0)
+               else if j < 24 then MemVal.byte ((encodeU32 1000).getD (j - 20) 0)
+               else if j < 32 then MemVal.byte 0
+               else if j < 37 then MemVal.byte ([97, 108, 105, 99, 101].getD (j - 32) 0)
+               else MemVal.byte 0
              writable := fun _ => true }
     else if x = 2 then
       some { size := 8, data := fun j => MemVal.frag ptr 8 j, writable := fun _ => true }
@@ -1951,13 +1968,17 @@ def heapAliceRecord (ptr : Val) : Mem where
 theorem heapAliceRecord_record :
     passwdRecordAt (heapAliceRecord (.ptr 1 0)) 1 0 aliceRow := by
   unfold passwdRecordAt
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro i hi
+    have hi8 : i < 8 := hi
+    have hi40 : i < 40 := by omega
+    simp [heapAliceRecord, Mem.cell?, hi8, hi40, pwNameOff, pwNameBytesOff]
   · intro i hi
     have hi5 : i < 5 := by simpa [aliceRow] using hi
     have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 := by omega
     rcases h with rfl | rfl | rfl | rfl | rfl <;>
-      simp [heapAliceRecord, aliceRow, Mem.cell?, pwNameOff]
-  · simp [heapAliceRecord, aliceRow, Mem.cell?, pwNameOff]
+      simp [heapAliceRecord, aliceRow, Mem.cell?, pwNameBytesOff]
+  · simp [heapAliceRecord, aliceRow, Mem.cell?, pwNameBytesOff]
   · intro i hi
     have hi4 : i < 4 := by simpa [encodeU32] using hi
     have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
@@ -1983,10 +2004,10 @@ def passwdWitnessWorld : World :=
 buffer holding alice's record. -/
 theorem passwd_found_witness :
     passwdLookupPre passwdWitnessWorld
-        [.int 1000, .ptr 1 0, .int 24, .ptr 2 0] = true ∧
+        [.int 1000, .ptr 1 0, .int 40, .ptr 2 0] = true ∧
       passwdUidLookupPost passwdWitnessWorld
-        [.int 1000, .ptr 1 0, .int 24, .ptr 2 0] passwdWitnessWorld (.int 0) := by
-  refine ⟨by decide, Or.inl ⟨1000, 1, 0, 24, 2, 0, aliceRow, rfl, rfl, by decide,
+        [.int 1000, .ptr 1 0, .int 40, .ptr 2 0] passwdWitnessWorld (.int 0) := by
+  refine ⟨by decide, Or.inl ⟨1000, 1, 0, 40, 2, 0, aliceRow, rfl, rfl, by decide,
     rfl, heapAliceRecord_ptr, heapAliceRecord_record, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- The world the absent-key witness starts from: a null pointer cell at the
@@ -1997,12 +2018,12 @@ def passwdAbsentWorld : World :=
 /-- `getpwuid_r(42)` returns `ENOENT` and a null result for an absent key. -/
 theorem passwd_absent_witness :
     passwdLookupPre passwdAbsentWorld
-        [.int 42, .ptr 1 0, .int 24, .ptr 2 0] = true ∧
+        [.int 42, .ptr 1 0, .int 40, .ptr 2 0] = true ∧
       passwdUidLookupPost passwdAbsentWorld
-        [.int 42, .ptr 1 0, .int 24, .ptr 2 0]
+        [.int 42, .ptr 1 0, .int 40, .ptr 2 0]
         { passwdAbsentWorld with errno := some .enoent } (.int 2) := by
   refine ⟨by decide, ?_⟩
-  refine Or.inr (Or.inl ⟨42, 1, 0, 24, 2, 0, rfl, by decide, rfl, ?_, ?_⟩)
+  refine Or.inr (Or.inl ⟨42, 1, 0, 40, 2, 0, rfl, by decide, rfl, ?_, ?_⟩)
   · intro i hi
     have hi8 : i < 8 := hi
     simp [passwdAbsentWorld, passwdWitnessWorld, heapAliceRecord, Mem.cell?, hi8]
@@ -2112,17 +2133,17 @@ def freePreW (w : World) (args : List Val) : Bool :=
   w.wellFormedB && freePre args w.mem
 
 /-- `free`'s post: the released block, every other block and the next identity
-unchanged, or the named failure with the heap unchanged. -/
+unchanged, and no other world field touched. The precondition already requires a
+live block, so the contract is the release only. -/
 def freePostW (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
-  (freePost args w.mem v w'.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
-      w'.errno = w.errno) ∨
-    (∃ err : Errno, v = .undef ∧ w'.mem = w.mem ∧ w'.errno = some err)
+  freePost args w.mem v w'.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+    w'.errno = w.errno
 
 /-- The `free` contract. -/
 def freeCore : Core where
   pre := freePreW
   post := freePostW
-  effect := { Effect.empty with alloc := .release, errno := .onFailure .einval }
+  effect := { Effect.empty with alloc := .release }
 
 def freeContract : Contract := freeCore.toContract "free" .alloc ⟨1, false⟩
 
@@ -2218,23 +2239,21 @@ theorem realloc_laws {w : World} {args : List Val} {w' : World} {v : Val}
 and the next identity are unchanged. -/
 theorem free_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : freeCore.post w args w' v) :
-    (∃ a : Val, ∃ b : Block,
+    ∃ a : Val, ∃ b : Block,
         args = [a] ∧ freeTarget a = some b ∧
         (∃ blk : Alloc, w.mem.blocks b = some blk) ∧ v = .undef ∧
         w'.mem.blocks b = none ∧
         (∀ x : Block, x ≠ b → w'.mem.blocks x = w.mem.blocks x) ∧
-        w'.mem.next = w.mem.next) ∨
-      (∃ err : Errno, v = .undef ∧ w'.mem = w.mem ∧ w'.errno = some err) := by
-  rcases h with ⟨hpost, -, -, -⟩ | ⟨err, hv, hmem, herr⟩
-  · cases args with
-    | nil => exact absurd hpost (by simp [freePost])
-    | cons a rest =>
-        cases rest with
-        | nil =>
-            obtain ⟨b, ht, hblk, hv, hfree, hframe, hnext⟩ := freePost_release hpost
-            exact Or.inl ⟨a, b, rfl, ht, hblk, hv, hfree, hframe, hnext⟩
-        | cons a' rest' => exact absurd hpost (by simp [freePost])
-  · exact Or.inr ⟨err, hv, hmem, herr⟩
+        w'.mem.next = w.mem.next := by
+  rcases h with ⟨hpost, -, -, -⟩
+  cases args with
+  | nil => exact absurd hpost (by simp [freePost])
+  | cons a rest =>
+      cases rest with
+      | nil =>
+          obtain ⟨b, ht, hblk, hv, hfree, hframe, hnext⟩ := freePost_release hpost
+          exact ⟨a, b, rfl, ht, hblk, hv, hfree, hframe, hnext⟩
+      | cons a' rest' => exact absurd hpost (by simp [freePost])
 
 /-- `strdup`'s copy: a fresh `len + 1` block holds the source string's bytes and
 a NUL, the next identity advances, and no other world field changes. -/
@@ -2328,7 +2347,7 @@ theorem free_witness :
       freeCore.post { (World.heapOnly (Mem.alloc Mem.empty 4).1) with mem := (Mem.alloc Mem.empty 4).1 } [.ptr 1 0]
         { (World.heapOnly (Mem.alloc Mem.empty 4).1) with
           mem := Mem.free (Mem.alloc Mem.empty 4).1 1 } .undef := by
-  refine ⟨by decide, Or.inl ⟨?_, rfl, rfl, rfl⟩⟩
+  refine ⟨by decide, ?_, rfl, rfl, rfl⟩
   obtain ⟨v, m', hexec, hpost⟩ := freeKernel_satisfies [.ptr 1 0]
     (Mem.alloc Mem.empty 4).1 (by decide)
   have hexec' : freeKernel.exec [.ptr 1 0] (Mem.alloc Mem.empty 4).1 =
