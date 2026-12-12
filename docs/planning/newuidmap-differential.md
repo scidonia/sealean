@@ -2,22 +2,30 @@
 
 This page records `tools/newuidmap_differential.sh`, the local check that
 compares the pinned shadow-utils conversion and formatting code with
-independently written fixture rows. It states the scope, the command line, the
-row grammar, the fixture schema and corpus, the observation protocol, the three
-mutation controls, the adapter build, the limits of the claim and the commands
-that reproduce a run.
+independently written fixture rows, and the end-to-end group that compares the
+bytes the pinned C slice hands to `write_full` with the bytes the Lean model's
+`requestBytes` produces. It states the scope, the command line, the row
+grammar, the fixture schema and corpus, the observation protocol, the three
+expected-side mutation controls, the adapter build, the end-to-end corpus and
+trace, the trace and C drivers, the three subject-side mutation controls, the
+limits of each claim and the commands that reproduce a run.
 
-The harness is an ordinary unprivileged shell script and a small C adapter. It
-does not fetch a tree or use the network, needs no privilege, never writes to
-procfs, does not build Lean and does not start a nix shell. It compiles against
-a shadow-utils source tree supplied by the caller. No shadow-utils tree,
+The harness is an ordinary unprivileged shell script with two compiled C
+observation drivers, `tests/newuidmap/differential/adapter.c` for the
+conversion and formatting rows and `tests/newuidmap/differential/e2e.c` for
+the end-to-end rows. It does not fetch a tree or use the network, needs no
+privilege, never writes to procfs, does not build Lean and does not start a nix
+shell. It compiles against a shadow-utils source tree supplied by the caller;
+`--e2e-fixtures` alone reads only tracked files. No shadow-utils tree,
 tarball or generated header is committed: the manifest in
 `c/newuidmap/pins.tsv` is the recorded identity of the source, and
-`tools/newuidmap_source_pin.sh` verifies a supplied tree against it.
+`tools/newuidmap_source_pin.sh` verifies a supplied tree against it. The model
+side of the end-to-end comparison is the tracked trace; the shell harness never
+builds or runs Lean, and section 13 documents the separate trace route.
 
 ## 1. Scope
 
-The check covers two observable sides of the `newuidmap` mapping step:
+Sections 1–10 cover two observable sides of the `newuidmap` mapping step:
 
 - conversion of three argv tokens (`upper`, `lower`, `count`) through the
   pinned `a2i` helpers, including which field is rejected first;
@@ -29,6 +37,11 @@ reference executable produce observed rows, and the harness compares the two
 without needing privilege or a mapping write. This is a check of the source
 tree supplied at run time, not a proof of C or Lean correctness; section 9
 states the limits.
+
+Section 11 adds a third comparison at the parser and formatter boundary: the
+bytes the compiled C slice hands to `write_full` against the bytes the model's
+`requestBytes` produces for the same case. Sections 11–16 state its corpus,
+trace, drivers, controls, provenance limits and reproduction commands.
 
 ## 2. First run
 
@@ -45,7 +58,8 @@ bash tools/newuidmap_differential.sh --docs
 Each prints one row per checked unit and one summary line. The first validates
 the tracked corpus, the second and third exercise the supplied tree, and the
 fourth checks that this page still records the harness's commands, fixture
-files and control case ids.
+files and control case ids. The two end-to-end modes have their own commands,
+listed in section 16.
 
 ## 3. Fixture files
 
@@ -246,6 +260,8 @@ usage: newuidmap_differential.sh --help
        newuidmap_differential.sh --rows --reference EXE [--work DIR]
        newuidmap_differential.sh --controls --source DIR [--cc CMD] [--work DIR]
        newuidmap_differential.sh --docs [--work DIR]
+       newuidmap_differential.sh --e2e-fixtures [--work DIR]
+       newuidmap_differential.sh --e2e --source DIR [--trace EXE] [--cc CMD] [--work DIR]
 ```
 
 | Mode | Inputs | What runs |
@@ -254,28 +270,35 @@ usage: newuidmap_differential.sh --help
 | `--rows` | `--source` or `--reference` | the adapter build and/or the reference comparison |
 | `--controls` | `--source` | the three mutation controls |
 | `--docs` | none | the token check of this page |
-| no mode | none required | every group whose inputs are available |
+| `--e2e-fixtures` | none | the end-to-end corpus and trace checks of section 12 |
+| `--e2e` | `--source` | the end-to-end corpus and trace checks of section 12, the rows and failure rows of section 14, the controls of section 15, and the `--trace` comparison |
+| no mode | none required | the fixtures, rows, controls and docs groups, never the end-to-end groups |
 
 | Option | Meaning |
 | --- | --- |
-| `--source DIR` | supplied shadow-utils tree at the pinned commit; valid with `--rows`, `--controls` and no mode, invalid with `--fixtures` and `--docs` |
-| `--reference EXE` | executable that prints the observation protocol; valid with `--rows` and no mode, invalid with `--controls` and `--docs` |
-| `--cc CMD` | compiler command for the adapter (default `cc`); requires `--source`, invalid with `--fixtures` and `--docs` |
+| `--source DIR` | supplied shadow-utils tree at the pinned commit; valid with `--rows`, `--controls`, `--e2e` and no mode, invalid with `--fixtures`, `--docs` and `--e2e-fixtures` |
+| `--reference EXE` | executable that prints the observation protocol; valid with `--rows` and no mode, invalid with `--controls`, `--docs`, `--e2e` and `--e2e-fixtures` |
+| `--cc CMD` | compiler command for the adapter and the end-to-end driver (default `cc`); requires `--source`, invalid with `--fixtures`, `--docs` and `--e2e-fixtures` |
+| `--trace EXE` | executable that prints the live trace of section 13; valid only with `--e2e` |
 | `--work DIR` | existing writable work directory; without it a fresh temporary directory is created and removed on exit |
 | `--help` | print the usage block and exit 0 |
 
 With no mode, the harness runs `--fixtures` always, `--rows` when `--source` or
 `--reference` is given, `--controls` only when `--source` is given, and
 `--docs` always, after the other groups. `--reference` alone therefore runs the
-fixtures, rows and docs groups and leaves the controls to their own mode. A
-no-mode invocation never fails merely because an optional input is absent.
+fixtures, rows and docs groups and leaves the controls to their own mode. The
+two end-to-end groups run only in their own modes, so even `--source` in a
+no-mode invocation prints no `e2e/` row. A no-mode invocation never fails
+merely because an optional input is absent.
 
 These are usage errors: an unknown option or argument, a duplicate mode,
 `--rows` without `--source` or `--reference`, `--controls` without `--source`,
-`--cc` without `--source`, `--fixtures` with `--source`, `--reference` or
-`--cc`, `--docs` with `--source`, `--reference` or `--cc`, `--reference` with
-`--controls`, and `--work` naming a missing or unwritable directory. A usage
-error exits 2 with no row and no summary.
+`--cc` without `--source`, `--e2e` without `--source`, `--fixtures` with
+`--source`, `--reference` or `--cc`, `--docs` with `--source`, `--reference`
+or `--cc`, `--e2e-fixtures` with `--source`, `--reference`, `--cc` or
+`--trace`, `--e2e` with `--reference`, `--reference` with `--controls`,
+`--trace` without `--e2e`, and `--work` naming a missing or unwritable
+directory. A usage error exits 2 with no row and no summary.
 
 Each checked unit prints one of:
 
@@ -293,16 +316,22 @@ and the run ends with one summary line:
 
 Row ids are `fixtures/<check>`, `adapter/sites`, `profile/ulong-64`,
 `conv/<case>`, `fmt/<case>`, `ref/conv/<case>`, `ref/fmt/<case>`,
-`control/<name>` and `docs/tokens`. Rows are deterministic: fixtures by id and
-cases in file order. The three summary numbers are the counts of the printed
-`PASS`, `FAIL` and `SKIP` rows.
+`control/<name>`, `docs/tokens`, `e2e/cases-schema`, `e2e/cases-ids`,
+`e2e/trace-schema`, `e2e/trace-coverage`, `e2e/trace-bytes`,
+`e2e/trace-extent`, `e2e/trace-failures`, `e2e/profile`, `e2e/sites`,
+`e2e/<case>`, `e2e/alloc`, `e2e/writeerr`, `e2e/control/<name>` and
+`e2e/trace`. Rows are deterministic: fixtures by id and cases in file order.
+The three summary numbers are the counts of the printed `PASS`, `FAIL` and
+`SKIP` rows.
 
 Exit 0 means every selected row passed; skipped rows are allowed and counted.
 Exit 1 means a row failed. Exit 2 means a usage error or a setup error: a
 missing or unusable named input, a pin-check failure, a missing compiler, an
-adapter compile failure, an unsupported `unsigned long` width, malformed
-reference output, a tracked fixture file that cannot be read, or a tracked
-fixture changed during the run. A setup error detected before its group prints
+adapter or end-to-end driver compile failure, an unsupported `unsigned long`
+width, malformed reference or end-to-end observation output, an end-to-end
+case id the tracked trace does not carry, a `--trace` command that is not
+executable, a tracked fixture file that cannot be read, or a tracked fixture
+changed during the run. A setup error detected before its group prints
 its first row prints the diagnostic on stderr and exits 2 with no row and no
 summary; one detected after some rows have printed leaves those rows on stdout
 and exits 2 without a summary. Where the expected files are read depends on
@@ -642,8 +671,14 @@ or runs Lean; the tracked trace is its default model side.
 `--print` can share stdout between the Lake build log and the driver, so
 `tests/newuidmap/differential/trace/live.sh` runs it, filters stdout to the
 header and the seven-field records, and passes `run.sh`'s exit status through.
-The harness treats a `--trace` executable as opaque, ignores its stderr, and
-compares its stdout byte for byte with the tracked trace.
+The harness invokes a `--trace` executable as
+`EXE CASES ALLOC-CASE WRITE-CASE`, passing the tracked cases path and the alloc
+and write case ids the tracked trace names, and ignores its stderr. A value
+that is not executable is a setup error with exit 2; a non-zero exit is a
+failed `e2e/trace` row reading `trace executable exited non-zero`; otherwise
+its stdout is compared byte for byte with the tracked trace, and a difference
+fails the row reading
+`trace output differs from tests/newuidmap/differential/e2e.trace.tsv`.
 
 The tracked trace was produced and checked with Lean `4.35.0` (commit
 `eb6cafb`), with the check command
@@ -669,8 +704,18 @@ e2e	request	<case>	ok	<hex>	<length>	<extent>
 e2e	request	<case>	rejected	-	-	-
 ```
 
-The accepted bytes are read back from the pipe recipient after `write_full` and
-hex-encoded, so the observation describes what crossed the write boundary.
+The `alloc` and `write` actions print one line for the case they name:
+
+```text
+e2e	alloc	<case>	<extent>
+e2e	alloc	<case>	rejected
+e2e	write	<case>	<res>	<hex>	<length>	<extent>	<fd>
+e2e	write	<case>	rejected	-	-	-	-
+```
+
+The accepted request bytes are read back from the pipe recipient after
+`write_full` and hex-encoded, so the observation describes what crossed the
+write boundary.
 An observed case that the tracked trace does not carry is a setup error — after
 the fixtures rows, `e2e/profile` and `e2e/sites` the run exits 2 with
 `unexpected e2e case id in observation: <id>`, printing no per-case row and no
