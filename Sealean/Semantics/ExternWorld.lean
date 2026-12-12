@@ -562,6 +562,13 @@ def failedFrom (w : World) (e : Errno) (w' : World) : Prop :=
   w'.pid = w.pid ∧ w'.dlHandles = w.dlHandles ∧ w'.log = w.log ∧
   w'.lock = w.lock ∧ w'.exitHandlers = w.exitHandlers ∧ w'.errno = some e
 
+/-- A failed call names its errno. -/
+theorem failedFrom_errno {w w' : World} {e : Errno} (h : failedFrom w e w') :
+    w'.errno = some e := by
+  unfold failedFrom at h
+  exact h.2.2.2.2.2.2.2.2.2.2.2.2
+
+
 /-! ## Contract vocabulary -/
 
 /-- A family core: a computable precondition, a post relation and a declared
