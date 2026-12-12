@@ -1,0 +1,11 @@
+record	case	outcome	bytes	length	bufsize	fd
+request	e2e-count-zero	rejected	-	-	-	-
+request	e2e-distinct	ok	31323334352036373820390a	12	67	-
+request	e2e-hex	ok	3136203020310a	7	67	-
+request	e2e-max	ok	34323934393637323933203432393439363732393420310a	24	67	-
+request	e2e-single	ok	31303030203130303020310a	12	67	-
+request	e2e-syntax	rejected	-	-	-	-
+request	e2e-two-rows	ok	31203220330a34303030203520360a	15	133	-
+request	e2e-upper-edge	ok	34323934393637323934203020310a	15	67	-
+alloc	e2e-single	allocFailure	-	-	67	-
+write	e2e-distinct	writeError	31323334352036373820390a	12	67	3
