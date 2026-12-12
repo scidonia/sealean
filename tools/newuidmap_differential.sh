@@ -28,13 +28,20 @@ USAGE="usage: $PROG --help
        $PROG --fixtures [--work DIR]
        $PROG --rows --source DIR [--reference EXE] [--cc CMD] [--work DIR]
        $PROG --rows --reference EXE [--work DIR]
+       $PROG --controls --source DIR [--cc CMD] [--work DIR]
 
   --fixtures       validate the tracked conversion and formatting fixture corpus
   --rows           compare conversion and formatting observations with the
                    tracked expected rows
+  --controls       apply the expected-side mutations to temporary copies and
+                   require each to fail exactly the case it names (requires
+                   --source)
   --source DIR     shadow-utils source tree at the pinned commit
-  --reference EXE  executable that prints the observation protocol
-  --cc CMD         C compiler command for the adapter (default: cc)
+  --reference EXE  executable that prints the observation protocol; not valid
+                   with --controls, which compares the adapter's own
+                   observations
+  --cc CMD         C compiler command for the adapter (default: cc); requires
+                   --source
   --work DIR       use DIR as the work directory instead of a fresh temporary one
   --help           show this help"
 
@@ -120,6 +127,11 @@ while [ "$#" -gt 0 ]; do
       MODE=rows
       shift
       ;;
+    --controls)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=controls
+      shift
+      ;;
     --work)
       [ "$#" -ge 2 ] || die_usage "option --work requires a directory"
       WORK_ARG=$2
@@ -181,9 +193,16 @@ if [ "$MODE" = rows ]; then
   if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
     die_usage "--cc requires --source"
   fi
+elif [ "$MODE" = controls ]; then
+  if [ -z "$SOURCE_ARG" ]; then
+    die_usage "--controls requires --source"
+  fi
+  if [ -n "$REFERENCE_ARG" ]; then
+    die_usage "--reference is not valid with --controls"
+  fi
 else
   if [ -n "$SOURCE_ARG" ] || [ -n "$REFERENCE_ARG" ] || [ -n "$CC_ARG" ]; then
-    die_usage "--source, --reference and --cc require --rows"
+    die_usage "--source, --reference and --cc are not valid with --fixtures"
   fi
 fi
 
@@ -812,6 +831,12 @@ declare -a CONV_ORDER=() FMT_ORDER=()
 declare -A OBS_STATUS=() OBS_UPPER=() OBS_LOWER=() OBS_COUNT=() OBS_FIELD=()
 declare -A OBS_HEX=() OBS_BUF=()
 
+COMPARE_QUIET=0
+COMPARE_TOTAL=0
+COMPARE_PASSES=0
+COMPARE_STATUS=0
+declare -a COMPARE_FAILED_IDS=() COMPARE_PASSED_IDS=()
+
 reset_obs() {
   OBS_STATUS=()
   OBS_UPPER=()
@@ -875,7 +900,7 @@ check_adapter_sites() {
   return 0
 }
 
-run_profile() {
+check_profile() {
   local prof bits
   prof=$("$ADAPTER" profile 2>&1) || setup_error "adapter profile failed: $prof"
   case $prof in
@@ -885,22 +910,37 @@ run_profile() {
   if [ "$bits" != "64" ]; then
     setup_error "profile/ulong-64: expected 64, observed $bits"
   fi
+}
+
+run_profile() {
+  check_profile
   row_pass profile/ulong-64
 }
 
-load_expected() {
-  local line file n=0 id
-  [ "$EXPECTED_LOADED" -eq 1 ] && return 0
+reset_expected() {
+  EXPECTED_LOADED=0
+  EXP_STATUS=()
+  EXP_UPPER=()
+  EXP_LOWER=()
+  EXP_COUNT=()
+  EXP_FIELD=()
+  EXP_HEX=()
+  EXP_BUF=()
+  CONV_ORDER=()
+  FMT_ORDER=()
+}
 
-  file=$ROOT/$CONV_EXPECTED_REL
-  [ -f "$file" ] || setup_error "expected file cannot be read: $CONV_EXPECTED_REL"
+load_expected_files() {
+  local conv_file=$1 fmt_file=$2 line n=0 id
+
+  [ -f "$conv_file" ] || setup_error "expected file cannot be read: $conv_file"
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [ "$n" -eq 1 ] && continue
     split_tabs "$line"
     [ "${#FIELDS[@]}" -eq 6 ] ||
-      setup_error "malformed expected row in $CONV_EXPECTED_REL"
+      setup_error "malformed expected row in $conv_file"
     id=${FIELDS[0]}
     CONV_ORDER+=("$id")
     EXP_STATUS[$id]=${FIELDS[1]}
@@ -908,25 +948,29 @@ load_expected() {
     EXP_LOWER[$id]=${FIELDS[3]}
     EXP_COUNT[$id]=${FIELDS[4]}
     EXP_FIELD[$id]=${FIELDS[5]}
-  done < "$file"
+  done < "$conv_file"
 
-  file=$ROOT/$FMT_EXPECTED_REL
-  [ -f "$file" ] || setup_error "expected file cannot be read: $FMT_EXPECTED_REL"
+  [ -f "$fmt_file" ] || setup_error "expected file cannot be read: $fmt_file"
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [ "$n" -eq 1 ] && continue
     split_tabs "$line"
     [ "${#FIELDS[@]}" -eq 3 ] ||
-      setup_error "malformed expected row in $FMT_EXPECTED_REL"
+      setup_error "malformed expected row in $fmt_file"
     id=${FIELDS[0]}
     FMT_ORDER+=("$id")
     EXP_HEX[$id]=${FIELDS[1]}
     EXP_BUF[$id]=${FIELDS[2]}
-  done < "$file"
+  done < "$fmt_file"
 
   EXPECTED_LOADED=1
   return 0
+}
+
+load_expected() {
+  [ "$EXPECTED_LOADED" -eq 1 ] && return 0
+  load_expected_files "$ROOT/$CONV_EXPECTED_REL" "$ROOT/$FMT_EXPECTED_REL"
 }
 
 # Parse an observation stream of CLASS (conv or fmt) from FILE.  A duplicate
@@ -971,11 +1015,33 @@ parse_obs() {
   done < "$file"
 }
 
+compare_result() {
+  local status=$1 id=$2 detail=${3-}
+
+  COMPARE_TOTAL=$((COMPARE_TOTAL + 1))
+  if [ "$status" = pass ]; then
+    COMPARE_PASSES=$((COMPARE_PASSES + 1))
+    COMPARE_PASSED_IDS+=("$id")
+    [ "$COMPARE_QUIET" -eq 1 ] || row_pass "$id"
+  else
+    COMPARE_FAILED_IDS+=("$id")
+    [ "$COMPARE_QUIET" -eq 1 ] || row_fail "$id" "$detail"
+  fi
+}
+
+reset_compare() {
+  COMPARE_TOTAL=0
+  COMPARE_PASSES=0
+  COMPARE_STATUS=0
+  COMPARE_FAILED_IDS=()
+  COMPARE_PASSED_IDS=()
+}
+
 compare_conv() {
   local prefix=$1 missing=$2 id field exp obs bad
   for id in "${CONV_ORDER[@]}"; do
     if [ -z "${OBS_STATUS[$id]+set}" ]; then
-      row_fail "$prefix/$id" "$missing"
+      compare_result fail "$prefix/$id" "$missing"
       continue
     fi
     bad=
@@ -989,11 +1055,11 @@ compare_conv() {
       esac
       if [ "$exp" != "$obs" ]; then
         bad=$field
-        row_fail "$prefix/$id" "expected $field $exp, observed $obs"
+        compare_result fail "$prefix/$id" "expected $field $exp, observed $obs"
         break
       fi
     done
-    [ -n "$bad" ] || row_pass "$prefix/$id"
+    [ -n "$bad" ] || compare_result pass "$prefix/$id"
   done
 }
 
@@ -1001,20 +1067,20 @@ compare_fmt() {
   local prefix=$1 missing=$2 id
   for id in "${FMT_ORDER[@]}"; do
     if [ -z "${OBS_HEX[$id]+set}" ]; then
-      row_fail "$prefix/$id" "$missing"
+      compare_result fail "$prefix/$id" "$missing"
       continue
     fi
     if [ "${EXP_HEX[$id]}" != "${OBS_HEX[$id]}" ]; then
-      row_fail "$prefix/$id" \
+      compare_result fail "$prefix/$id" \
         "expected bytes ${EXP_HEX[$id]}, observed ${OBS_HEX[$id]}"
       continue
     fi
     if [ "${EXP_BUF[$id]}" != "${OBS_BUF[$id]}" ]; then
-      row_fail "$prefix/$id" \
+      compare_result fail "$prefix/$id" \
         "expected bufsize ${EXP_BUF[$id]}, observed ${OBS_BUF[$id]}"
       continue
     fi
-    row_pass "$prefix/$id"
+    compare_result pass "$prefix/$id"
   done
 }
 
@@ -1066,12 +1132,227 @@ run_rows() {
   fi
 }
 
+# --- --controls: expected-side mutation controls ------------------------
+
+# Count the lines of FILE whose complete text equals LINE.
+exact_line_count() {
+  awk -v line="$2" '$0 == line { n++ } END { print n + 0 }' "$1"
+}
+
+expected_digest() {
+  sha256sum -- "$ROOT/$CONV_EXPECTED_REL" "$ROOT/$FMT_EXPECTED_REL"
+}
+
+# Compare the adapter observations captured for the control run against the
+# expected rows in CONV_FILE and FMT_FILE.  No rows are printed and the global
+# counters are untouched; the outcome is in the COMPARE_* arrays.
+compare_expected_files() {
+  reset_expected
+  load_expected_files "$1" "$2"
+  COMPARE_QUIET=1
+  reset_compare
+  compare_conv conv "adapter reported no row"
+  compare_fmt fmt "adapter reported no row"
+  COMPARE_QUIET=0
+  if [ "${#COMPARE_FAILED_IDS[@]}" -eq 0 ]; then
+    COMPARE_STATUS=0
+  else
+    COMPARE_STATUS=1
+  fi
+}
+
+run_control() { # NAME REL CASE_ID ORIGINAL MUTATED REQUIRED_ID
+  local name=$1 rel=$2 case_id=$3 original=$4 mutated=$5 required=$6
+  local dir target tmp
+  local conv_file fmt_file detail
+  local lines_before lines_after old_before new_before old_after new_after
+  local expected_total found passed_required id
+  local -a missing=() unexpected=()
+
+  if [[ $original != "$case_id"$'\t'* ]]; then
+    row_fail "control/$name" "original literal does not begin with case id $case_id"
+    return
+  fi
+
+  dir=$WORK/controls/$name
+  conv_file=$dir/conversion.expected.tsv
+  fmt_file=$dir/formatting.expected.tsv
+
+  if ! mkdir -p -- "$dir"; then
+    row_fail "control/$name" "cannot create $dir"
+    return
+  fi
+  if ! cp -- "$ROOT/$CONV_EXPECTED_REL" "$conv_file"; then
+    row_fail "control/$name" "cannot copy $CONV_EXPECTED_REL"
+    return
+  fi
+  if ! cp -- "$ROOT/$FMT_EXPECTED_REL" "$fmt_file"; then
+    row_fail "control/$name" "cannot copy $FMT_EXPECTED_REL"
+    return
+  fi
+
+  compare_expected_files "$conv_file" "$fmt_file"
+  expected_total=$(( ${#CONV_ORDER[@]} + ${#FMT_ORDER[@]} ))
+  if [ "${#COMPARE_FAILED_IDS[@]}" -ne 0 ] ||
+     [ "$COMPARE_TOTAL" -ne "$expected_total" ] ||
+     [ "$COMPARE_PASSES" -ne "$expected_total" ] ||
+     [ "$COMPARE_STATUS" -ne 0 ]; then
+    detail="unmutated expected copy did not compare green"
+    detail+=" (${COMPARE_PASSES}/${expected_total} rows passed"
+    detail+=", ${#COMPARE_FAILED_IDS[@]} failed"
+    if [ "${#COMPARE_FAILED_IDS[@]}" -gt 0 ]; then
+      detail+=": ${COMPARE_FAILED_IDS[*]}"
+    fi
+    detail+=")"
+    row_fail "control/$name" "$detail"
+    return
+  fi
+
+  target=$dir/$(basename -- "$rel")
+  lines_before=$(wc -l < "$target")
+  old_before=$(exact_line_count "$target" "$original")
+  new_before=$(exact_line_count "$target" "$mutated")
+  if [ "$old_before" -ne 1 ]; then
+    row_fail "control/$name" \
+      "original literal occurs $old_before times in $(basename -- "$rel"), expected exactly 1"
+    return
+  fi
+  if [ "$new_before" -ne 0 ]; then
+    row_fail "control/$name" \
+      "mutated literal already occurs $new_before times in $(basename -- "$rel"), expected 0"
+    return
+  fi
+
+  tmp=$target.mut
+  if ! awk -v old="$original" -v new="$mutated" '
+      $0 == old { print new; n++; next }
+      { print }
+      END { exit (n == 1 ? 0 : 3) }
+    ' "$target" > "$tmp"; then
+    rm -f -- "$tmp"
+    row_fail "control/$name" \
+      "mutation did not rewrite exactly one line in $(basename -- "$rel")"
+    return
+  fi
+  lines_after=$(wc -l < "$tmp")
+  old_after=$(exact_line_count "$tmp" "$original")
+  new_after=$(exact_line_count "$tmp" "$mutated")
+  if [ "$old_after" -ne 0 ] || [ "$new_after" -ne 1 ] ||
+     [ "$lines_after" -ne "$lines_before" ]; then
+    rm -f -- "$tmp"
+    row_fail "control/$name" \
+      "mutation verification failed: original $old_after, mutated $new_after, lines $lines_after/$lines_before"
+    return
+  fi
+  if ! mv -- "$tmp" "$target"; then
+    rm -f -- "$tmp"
+    row_fail "control/$name" "cannot replace the mutated copy"
+    return
+  fi
+
+  compare_expected_files "$conv_file" "$fmt_file"
+  expected_total=$(( ${#CONV_ORDER[@]} + ${#FMT_ORDER[@]} ))
+
+  found=0
+  passed_required=0
+  for id in "${COMPARE_FAILED_IDS[@]}"; do
+    [ "$id" = "$required" ] && found=1
+  done
+  for id in "${COMPARE_PASSED_IDS[@]}"; do
+    [ "$id" = "$required" ] && passed_required=1
+  done
+  for id in "${COMPARE_FAILED_IDS[@]}"; do
+    [ "$id" = "$required" ] || unexpected+=("$id")
+  done
+  if [ "$found" -eq 0 ]; then
+    missing+=("$required")
+  fi
+
+  if [ "${#missing[@]}" -eq 0 ] &&
+     [ "${#unexpected[@]}" -eq 0 ] &&
+     [ "$found" -eq 1 ] &&
+     [ "$passed_required" -eq 0 ] &&
+     [ "${#COMPARE_FAILED_IDS[@]}" -eq 1 ] &&
+     [ "$COMPARE_TOTAL" -eq "$expected_total" ] &&
+     [ "$COMPARE_STATUS" -eq 1 ]; then
+    row_pass "control/$name"
+    return
+  fi
+
+  detail="missing ids: "
+  if [ "${#missing[@]}" -gt 0 ]; then
+    detail+="${missing[*]}"
+  else
+    detail+="<none>"
+  fi
+  detail+="; unexpected ids: "
+  if [ "${#unexpected[@]}" -gt 0 ]; then
+    detail+="${unexpected[*]}"
+  else
+    detail+="<none>"
+  fi
+  detail+="; observed failure rows: ${#COMPARE_FAILED_IDS[@]}"
+  if [ "${#COMPARE_FAILED_IDS[@]}" -gt 0 ]; then
+    detail+=" (${COMPARE_FAILED_IDS[*]})"
+  fi
+  row_fail "control/$name" "$detail"
+}
+
+run_controls() {
+  local digest_before digest_after sites_detail
+
+  if ! digest_before=$(expected_digest); then
+    setup_error "cannot hash the tracked expected files before the control run"
+  fi
+
+  setup_adapter
+  if ! sites_detail=$(check_adapter_sites); then
+    printf '%s: adapter/sites: %s\n' "$PROG" "$sites_detail" >&2
+    exit 2
+  fi
+  check_profile
+
+  load_expected
+  reset_obs
+  "$ADAPTER" conv "$ROOT/$CONV_CASES_REL" > "$WORK/conv.obs" 2>&1 ||
+    setup_error "adapter conv failed"
+  parse_obs "$WORK/conv.obs" conv
+  "$ADAPTER" fmt "$ROOT/$FMT_CASES_REL" > "$WORK/fmt.obs" 2>&1 ||
+    setup_error "adapter fmt failed"
+  parse_obs "$WORK/fmt.obs" fmt
+
+  run_control swap-columns "$FMT_EXPECTED_REL" fmt-distinct \
+    $'fmt-distinct\t31323334352036373820390a\t67' \
+    $'fmt-distinct\t36373820313233343520390a\t67' \
+    fmt/fmt-distinct
+
+  run_control weakened-count "$CONV_EXPECTED_REL" conv-count-zero \
+    $'conv-count-zero\terr\t-\t-\t-\tcount' \
+    $'conv-count-zero\tok\t1000\t0\t0\t-' \
+    conv/conv-count-zero
+
+  run_control altered-bound "$CONV_EXPECTED_REL" conv-upper-max \
+    $'conv-upper-max\terr\t-\t-\t-\tupper' \
+    $'conv-upper-max\tok\t4294967295\t0\t1\t-' \
+    conv/conv-upper-max
+
+  if ! digest_after=$(expected_digest); then
+    setup_error "cannot hash the tracked expected files after the control run"
+  fi
+  if [ "$digest_before" != "$digest_after" ]; then
+    setup_error "a tracked expected file changed during the control run"
+  fi
+}
+
 case $MODE in
   fixtures)
     run_fixtures
     ;;
   rows)
     run_rows
+    ;;
+  controls)
+    run_controls
     ;;
 esac
 
