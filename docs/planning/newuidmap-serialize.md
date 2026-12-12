@@ -75,7 +75,7 @@ which is the C loop's `mapping->upper, mapping->lower, mapping->count`
 decimal: no sign, no leading zeros, `0` for zero, most significant digit first.
 
 The decoder is an independent byte-level run parser. Its `digitsRun`, `parseField`,
-`parseRow` and `decodeRowsAux` mention no formatting function, so the round trip is not
+`parseRowBytes` and `decodeRowsAux` mention no formatting function, so the round trip is not
 circular: the decoder's meaning comes from the grammar alone. The decisions taken are:
 
 - **No whitespace tolerance.** Exactly one `0x20` between fields, exactly one `0x0A`
@@ -238,7 +238,7 @@ def expectByte (b : UInt8) : List UInt8 → Option (List UInt8)
   | b' :: bs' => if b' = b then some bs' else none
 
 /-- One row: `upper` space `lower` space `count` newline. -/
-def parseRow (bs : List UInt8) : Option (CMapRange × List UInt8) :=
+def parseRowBytes (bs : List UInt8) : Option (CMapRange × List UInt8) :=
   match parseField bs with
   | none => none
   | some (u, r1) =>
@@ -264,7 +264,7 @@ def decodeRowsAux : Nat → List UInt8 → Option (List CMapRange)
   | 0, _ :: _ => none
   | _ + 1, [] => some []
   | n + 1, b :: bs =>
-      match parseRow (b :: bs) with
+      match parseRowBytes (b :: bs) with
       | none => none
       | some (r, rest) => (decodeRowsAux n rest).map (fun rs => r :: rs)
 
@@ -413,7 +413,7 @@ parses back to its value.
 
 ```lean
 theorem parseRow_encodeRow (r : CMapRange) (rest : List UInt8) :
-    parseRow (encodeRow r ++ rest) = some (r, rest)
+    parseRowBytes (encodeRow r ++ rest) = some (r, rest)
 
 theorem decodeRowsAux_encode (rows : List CMapRange) (k : Nat) :
     decodeRowsAux ((encode rows).length + k) (encode rows) = some rows
