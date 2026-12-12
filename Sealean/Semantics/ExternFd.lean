@@ -464,6 +464,7 @@ def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       blk = w.mem.next ∧
       v = .int (line.length : Int) ∧
       w'.mem.next = blk + 1 ∧
+      w'.mem.blocks blk = some (stringBlock line) ∧
       memPtrAt w'.mem pp po (.ptr blk 0) ∧
       memU64At w'.mem np no (line.length + 1) ∧
       memBytesEq w'.mem blk 0 line ∧
@@ -475,12 +476,18 @@ def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
       failedFrom w err w')
 
-/-- The `getline` contract. -/
+/-- `getline`'s core. The post states the allocation's effect: the block the call
+allocates is `stringBlock line`, holding the line's bytes and its NUL. The
+residual gap is stated rather than implied: the cell reached through the caller's
+`char **` (pointer), the cell reached through the caller's size pointer, and
+every block other than the allocated one are not framed by this contract; a call
+site binds them, and the frame is a later refinement obligation. -/
 def getlineCore : Core where
   pre := getlinePre
   post := getlinePost
   effect := { Effect.empty with fd := .readPrefix, alloc := .fresh, errno := .onFailure .enomem, bufferWrites := [0]}
 
+/-- The `getline` contract. -/
 def getlineContract : Contract := getlineCore.toContract "getline" .fdFile ⟨3, false⟩
 
 /-- `getc`'s precondition: a live handle. -/
@@ -1094,7 +1101,9 @@ theorem getline_laws :
             args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧
             hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
             blk = w.mem.next ∧ v = .int (line.length : Int) ∧
-            w'.mem.next = blk + 1 ∧ memPtrAt w'.mem pp po (.ptr blk 0) ∧
+            w'.mem.next = blk + 1 ∧
+            w'.mem.blocks blk = some (stringBlock line) ∧
+            memPtrAt w'.mem pp po (.ptr blk 0) ∧
             memU64At w'.mem np no (line.length + 1) ∧
             w'.fds.lookup ho = some { e with off := e.off + line.length }) ∨
           (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
@@ -1104,10 +1113,10 @@ theorem getline_laws :
   intro w args w' v h
   simp only [getlineCore, getlinePost] at h
   rcases h with ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
-      hv, hnext, hptr, hn, hbytes, hcell, hfds, hfiles, herr⟩ |
+      hv, hnext, hblocks, hptr, hn, hbytes, hcell, hfds, hfiles, herr⟩ |
     ⟨pp, po, np, no, hb, ho, err, hargs, hv, hfail⟩
   · refine Or.inl ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
-      hv, hnext, hptr, hn, ?_⟩
+      hv, hnext, hblocks, hptr, hn, ?_⟩
     rw [hfds, FdTable.lookup_update_self]
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
