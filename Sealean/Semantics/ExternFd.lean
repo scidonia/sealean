@@ -132,7 +132,7 @@ def readPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def readCore : Core where
   pre := readPre
   post := readPost
-  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf }
+  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf, bufferWrites := [1]}
 
 def readContract : Contract := readCore.toContract "read" .fdFile ⟨3, false⟩
 
@@ -197,11 +197,13 @@ def fstatPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       args = [.int (fd : Int), .ptr b o] ∧ v = .int (-1) ∧
       failedFrom w .ebadf w')
 
-/-- The `fstat` contract. -/
+/-- The `fstat` contract. `bufferWrites` names the caller's stat record
+(argument 1); the record's region is reached through the argument pointer, so it
+is not part of the fixed-region `writes` footprint. -/
 def fstatCore : Core where
   pre := fstatPre
   post := fstatPost
-  effect := { Effect.empty with fd := .statRecord, errno := .onFailure .ebadf }
+  effect := { Effect.empty with fd := .statRecord, errno := .onFailure .ebadf, bufferWrites := [1]}
 
 def fstatContract : Contract := fstatCore.toContract "fstat" .fdFile ⟨2, false⟩
 
@@ -222,15 +224,21 @@ def statPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       v = .int 0 ∧
       memBytesEq w'.mem sb (so + statUidOff) (encodeU32 (w.stats path).uid) ∧
       memBytesEq w'.mem sb (so + statGidOff) (encodeU32 (w.stats path).gid) ∧
+      (∀ i : Offset, ¬ (so + statUidOff ≤ i ∧ i < so + statUidOff + 4) →
+        ¬ (so + statGidOff ≤ i ∧ i < so + statGidOff + 4) →
+        w'.mem.cell? sb i = w.mem.cell? sb i) ∧
+      (∀ x : Block, x ≠ sb → w'.mem.blocks x = w.mem.blocks x) ∧
       w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
     (∃ b : Block, ∃ o : Offset, ∃ sb : Block, ∃ so : Offset,
       args = [.ptr b o, .ptr sb so] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
 
-/-- The `stat` contract. -/
+/-- The `stat` contract. `bufferWrites` names the caller's stat record
+(argument 1); as with `fstat`, the record's region is reached through the
+argument pointer and is not part of the fixed-region `writes` footprint. -/
 def statCore : Core where
   pre := statPre
   post := statPost
-  effect := { Effect.empty with fd := .statRecord, errno := .onFailure .enoent }
+  effect := { Effect.empty with fd := .statRecord, errno := .onFailure .enoent, bufferWrites := [1]}
 
 def statContract : Contract := statCore.toContract "stat" .fdFile ⟨2, false⟩
 
@@ -429,7 +437,7 @@ def fgetsPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def fgetsCore : Core where
   pre := fgetsPre
   post := fgetsPost
-  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf }
+  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf, bufferWrites := [0]}
 
 def fgetsContract : Contract := fgetsCore.toContract "fgets" .fdFile ⟨3, false⟩
 
@@ -471,7 +479,7 @@ def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def getlineCore : Core where
   pre := getlinePre
   post := getlinePost
-  effect := { Effect.empty with fd := .readPrefix, alloc := .fresh, errno := .onFailure .enomem }
+  effect := { Effect.empty with fd := .readPrefix, alloc := .fresh, errno := .onFailure .enomem, bufferWrites := [0]}
 
 def getlineContract : Contract := getlineCore.toContract "getline" .fdFile ⟨3, false⟩
 
@@ -1717,7 +1725,7 @@ def passwdUidLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : P
 def getpwuidrCore : Core where
   pre := passwdLookupPre
   post := passwdUidLookupPost
-  effect := { Effect.empty with db := .resultRecord, errno := .onFailure .enoent }
+  effect := { Effect.empty with db := .resultRecord, errno := .onFailure .enoent, bufferWrites := [1, 3]}
 
 def getpwuidrContract : Contract :=
   getpwuidrCore.toContract "getpwuid_r" .passwdGroup ⟨4, false⟩
@@ -1754,7 +1762,7 @@ def passwdNameLookupPost (w : World) (args : List Val) (w' : World) (v : Val) : 
 def getpwnamrCore : Core where
   pre := passwdLookupPre
   post := passwdNameLookupPost
-  effect := { Effect.empty with db := .resultRecord, errno := .onFailure .enoent }
+  effect := { Effect.empty with db := .resultRecord, errno := .onFailure .enoent, bufferWrites := [1, 3]}
 
 def getpwnamrContract : Contract :=
   getpwnamrCore.toContract "getpwnam_r" .passwdGroup ⟨4, false⟩

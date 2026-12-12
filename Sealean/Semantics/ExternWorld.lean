@@ -288,7 +288,12 @@ process fields it touches. The heap part is the existing `Footprint`; no second
 frame vocabulary is introduced. -/
 structure Effect where
   reads : Footprint
+  /-- The footprint of locations the contract can name independently of its
+  arguments; a range reached through a pointer argument is named by
+  `bufferWrites` and by the post. -/
   writes : Footprint
+  /-- The argument indices whose pointed-to range the call writes. -/
+  bufferWrites : List Nat
   fd : FdEffect
   fileGrowth : Bool
   errno : ErrnoPolicy
@@ -306,6 +311,7 @@ namespace Effect
 def empty : Effect where
   reads := Footprint.empty
   writes := Footprint.empty
+  bufferWrites := []
   fd := .none
   fileGrowth := false
   errno := .none
@@ -606,8 +612,10 @@ def WorldFrame (_c : Contract) (w w' : World) : Prop :=
   w'.creds = w.creds ∧ w'.pid = w.pid ∧ w'.dlHandles = w.dlHandles ∧
   w'.log = w.log ∧ w'.lock = w.lock ∧ w'.exitHandlers = w.exitHandlers
 
-/-- The heap frame: the next allocation identity is kept and every cell outside
-the declared write footprint keeps its value. -/
+/-- The heap frame for the fixed-region footprint: the next allocation identity
+is kept and every cell outside the contract's argument-independent `writes`
+footprint keeps its value. A range reached through a pointer argument is not in
+`writes`; it is named by `bufferWrites` and bounded by the contract's post. -/
 def HeapFrame (c : Contract) (w w' : World) : Prop :=
   w'.mem.next = w.mem.next ∧
     ∀ l : Loc, l ∉ c.effect.writes →

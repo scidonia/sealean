@@ -197,7 +197,7 @@ def strcpyPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def strcpyCore : Core where
   pre := strcpyPre
   post := strcpyPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def strcpyContract : Contract := strcpyCore.toContract "strcpy" .stringFormat ⟨2, false⟩
 
@@ -216,7 +216,7 @@ def stpcpyPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def stpcpyCore : Core where
   pre := strcpyPre
   post := stpcpyPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def stpcpyContract : Contract := stpcpyCore.toContract "stpcpy" .stringFormat ⟨2, false⟩
 
@@ -276,11 +276,12 @@ def strsepPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
     w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno ∧
     w'.mem.next = w.mem.next
 
-/-- The `strsep` contract. -/
+/-- The `strsep` contract. `bufferWrites` names the `char **` whose cell the call
+advances (argument 0). -/
 def strsepCore : Core where
   pre := strsepPre
   post := strsepPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def strsepContract : Contract := strsepCore.toContract "strsep" .stringFormat ⟨2, false⟩
 
@@ -308,7 +309,7 @@ def memcpyPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def memcpyCore : Core where
   pre := memcpyPre
   post := memcpyPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def memcpyContract : Contract := memcpyCore.toContract "memcpy" .stringFormat ⟨3, false⟩
 
@@ -332,7 +333,7 @@ def bzeroPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def bzeroCore : Core where
   pre := bzeroPre
   post := bzeroPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def bzeroContract : Contract := bzeroCore.toContract "bzero" .stringFormat ⟨2, false⟩
 
@@ -341,7 +342,7 @@ is outside this layer's claim. -/
 def explicitBzeroCore : Core where
   pre := bzeroPre
   post := bzeroPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def explicitBzeroContract : Contract :=
   explicitBzeroCore.toContract "explicit_bzero" .stringFormat ⟨2, false⟩
@@ -422,11 +423,13 @@ def sscanfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
     args = [.ptr b o, .ptr fb fo] ∧ CStringAt w.mem b o s ∧
     CStringAt w.mem fb fo fmt ∧ v = .int (vals.length : Int) ∧ w' = w
 
-/-- The `sscanf` contract; the argument list is variadic. -/
+/-- The `sscanf` contract; the argument list is variadic. `bufferWrites` records
+the first assignment-pointer slot (index 2) as an approximation: the assignment
+pointers are the call site's varargs, bound by the later refinement items. -/
 def sscanfCore : Core where
   pre := sscanfPre
   post := sscanfPost
-  effect := Effect.empty
+  effect := { Effect.empty with bufferWrites := [2] }
 
 def sscanfContract : Contract := sscanfCore.toContract "sscanf" .stringFormat ⟨2, true⟩
 
@@ -462,7 +465,7 @@ def vsnprintfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def vsnprintfCore : Core where
   pre := vsnprintfPre
   post := vsnprintfPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def vsnprintfContract : Contract :=
   vsnprintfCore.toContract "vsnprintf" .stringFormat ⟨4, false⟩
@@ -492,11 +495,12 @@ def vasprintfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       args = [.ptr sb so, .ptr fb fo, .ptr ap apo] ∧ v = .int (-1) ∧
       memPtrAt w'.mem sb so (.ptr 0 0) ∧ failedFrom w .enomem w')
 
-/-- The `vasprintf` contract. -/
+/-- The `vasprintf` contract. `bufferWrites` names the result cell the call
+stores the fresh block's base in (argument 0). -/
 def vasprintfCore : Core where
   pre := vasprintfPre
   post := vasprintfPost
-  effect := { Effect.empty with alloc := .fresh, errno := .onFailure .enomem }
+  effect := { Effect.empty with alloc := .fresh, errno := .onFailure .enomem, bufferWrites := [0]}
 
 def vasprintfContract : Contract :=
   vasprintfCore.toContract "vasprintf" .stringFormat ⟨3, false⟩

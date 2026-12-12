@@ -397,7 +397,7 @@ def qsortPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def qsortCore : Core where
   pre := qsortPre
   post := qsortPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def qsortContract : Contract := qsortCore.toContract "qsort" .other ⟨4, false⟩
 
@@ -420,7 +420,7 @@ def vaStartPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def vaStartCore : Core where
   pre := vaStartPre
   post := vaStartPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def vaStartContract : Contract :=
   vaStartCore.toContract "__builtin_c23_va_start" .compilerBuiltin ⟨2, false⟩
@@ -444,7 +444,7 @@ def vaEndPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 def vaEndCore : Core where
   pre := vaEndPre
   post := vaEndPost
-  effect := { Effect.empty with writes := Footprint.empty }
+  effect := { Effect.empty with writes := Footprint.empty, bufferWrites := [0]}
 
 def vaEndContract : Contract :=
   vaEndCore.toContract "__builtin_va_end" .compilerBuiltin ⟨1, false⟩
