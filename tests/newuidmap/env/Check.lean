@@ -455,4 +455,97 @@ example : ¬ SnapshotCoherent (rowsOf dupnamedb [line "alice:100:2"]) (snapOf du
   have huid := h.mp hname
   exact absurd huid (by decide)
 
+/-! ## F16: a numeric login name -/
+
+/-- A passwd entry whose login name is the decimal string `"1000"`. -/
+def envDb1000 : List PwEntry := [⟨"1000", 7⟩]
+
+private theorem colonFree_7 : ColonFree "7".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
+private theorem colonFree_1000 : ColonFree "1000".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
+private theorem envDb1000_unique : PwNamesUnique envDb1000 := by
+  intro e1 h1 e2 h2 _
+  simp only [envDb1000, List.mem_cons, List.mem_nil_iff, or_false] at h1 h2
+  rw [h1, h2]
+
+private theorem splitColon_numeric : splitColon (line "7:100:2") =
+    ["7".toList, "100".toList, "2".toList] :=
+  splitColon_of_three (by rfl) colonFree_7 colonFree_100 colonFree_2
+
+private theorem splitColon_numericField : splitColon (line "1000:100:2") =
+    ["1000".toList, "100".toList, "2".toList] :=
+  splitColon_of_three (by rfl) colonFree_1000 colonFree_100 colonFree_2
+
+private theorem parseLine_numeric : parseLine (line "7:100:2") = some ⟨"7", 100, 2⟩ := by
+  refine parseLine_complete (f0 := "7".toList) (f1 := "100".toList) (f2 := "2".toList)
+    (st := 100) (ct := 2) splitColon_numeric (by simp) (by simp) (by simp) ?_
+    accepts_digits_100 accepts_digits_2
+  simp [line]
+
+private theorem parseLine_numericField :
+    parseLine (line "1000:100:2") = some ⟨"1000", 100, 2⟩ := by
+  refine parseLine_complete (f0 := "1000".toList) (f1 := "100".toList) (f2 := "2".toList)
+    (st := 100) (ct := 2) splitColon_numericField (by simp) (by simp) (by simp) ?_
+    accepts_digits_100 accepts_digits_2
+  simp [line]
+
+private theorem resolveName_numeric : resolveName envDb1000 "7" = some ⟨7, "1000"⟩ := rfl
+
+private theorem resolveName_numericField : resolveName envDb1000 "1000" = none := rfl
+
+private theorem loadRows_numeric : loadRows [line "7:100:2"] = [⟨"7", 100, 2⟩] := by
+  unfold loadRows
+  have hf : List.filter (fun l => !nisLine l) [line "7:100:2"] = [line "7:100:2"] := by
+    simp [line, nisLine]
+  rw [hf]
+  simp [parseLine_numeric]
+
+private theorem loadRows_numericField : loadRows [line "1000:100:2"] = [⟨"1000", 100, 2⟩] := by
+  unfold loadRows
+  have hf : List.filter (fun l => !nisLine l) [line "1000:100:2"] = [line "1000:100:2"] := by
+    simp [line, nisLine]
+  rw [hf]
+  simp [parseLine_numericField]
+
+private theorem rows_numeric : rowsOf envDb1000 [line "7:100:2"] = [⟨⟨7, "1000"⟩, 100, 2⟩] := by
+  unfold rowsOf
+  rw [loadRows_numeric]
+  simp [resolveName_numeric]
+
+private theorem rows_numericField : rowsOf envDb1000 [line "1000:100:2"] = [] := by
+  unfold rowsOf
+  rw [loadRows_numericField]
+  simp [resolveName_numericField]
+
+/-- F16a: the owner field `"7"` is a decimal numeral, so `get_uid` reads it as
+uid 7, `pwByUid` answers the entry `⟨"1000", 7⟩`, and the row is snapshot-owned
+by the caller `7` under its canonical name `"1000"`. -/
+example : Covers (rowsOf envDb1000 [line "7:100:2"]) (snapOf envDb1000 7) ⟨0, 100, 2⟩ := by
+  have hcov : Covers (rowsOf envDb1000 [line "7:100:2"]) (snapOf envDb1000 7) ⟨0, 100, 2⟩ := by
+    rw [rows_numeric]
+    intro u hu
+    exact ⟨⟨⟨7, "1000"⟩, 100, 2⟩, by simp,
+      ⟨rfl, by
+        show "1000" ∈ (snapOf envDb1000 7).names
+        simp [snapOf, namesOfUid, envDb1000]⟩, hu⟩
+  exact env_scan_covers (db := envDb1000) (ls := [line "7:100:2"]) (u := 7)
+    (owner := "1000") (start := 100) (count := 2) envDb1000_unique
+    (by simp [snapOf, namesOfUid, envDb1000])
+    (scanBackend_complete (rows := rowsOf envDb1000 [line "7:100:2"])
+      (snap := snapOf envDb1000 7) (owner := "1000") (start := 100) (count := 2)
+      (by simp [snapOf, namesOfUid, envDb1000]) (by decide) hcov)
+
+/-- F16b: the owner field `"1000"` is also a decimal numeral, so `get_uid` reads
+it as uid 1000; `pwByUid` holds no such uid, so `resolveName` answers `none` and
+the row contributes nothing — the field is never compared with a login name. -/
+example : rowsOf envDb1000 [line "1000:100:2"] = [] := rows_numericField
+
+
 end Sealean.Newuidmap

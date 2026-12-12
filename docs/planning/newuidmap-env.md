@@ -111,7 +111,8 @@ models; the ones marked *not modelled* are consumed from another layer.
 | `commonio_next` skipping a `NULL` `eptr` (`lib/commonio.c:1173-1197`) | a refused line contributes no row; the load continues |
 | `getpw_uid_or_nam` (`lib/shadow/passwd/getpw.h:21-27`) | `resolveName` (`Env.lean:137-140`) |
 | `get_uid` = `a2i(uid_t, …, base 10, …, …)` with type defaults (`lib/atoi/getnum.h:43-47`) | `NumField`/`numField` (`Env.lean:116-135`) |
-| `is_same_user` (`lib/subordinateio.c:160-179`) and `find_range`'s two passes (`:211-273`) | *not modelled here*: `File.lean`'s `findRange`; the store compares the resolved principal's name, not the stored bytes, so a numeric login-name field never survives to be compared as text (section 12, A5) |
+| `find_range` first pass (`lib/subordinateio.c:224-236`, `streq` at `:232`) | *not modelled here*: `File.lean`'s `findRange` compares the resolved principal's name and the snapshot's names, not the stored bytes. At `db = [⟨"1000",7⟩]`, line `1000:100:2`: the model stores no row and denies, while `streq("1000","1000")` grants; line `7:100:2` under caller `"1000"`: the model stores `⟨7,"1000"⟩` and grants, while `streq("7","1000")` refuses (section 12, A5; F16) |
+| `find_range` second pass and `is_same_user` (`lib/subordinateio.c:254-269`, `:160-179`) | *not modelled here*: the model matches the resolved principal's name against the snapshot's names; C resolves both strings through `getpw_uid_or_nam` and compares uids. For caller `"1000"` on line `7:100:2`, C resolves `"1000"` to uid `1000`, `getpwuid` returns `NULL`, and `is_same_user` refuses where the model grants (section 12, A5; F16) |
 | `subordinate_put` (`lib/subordinateio.c:132-150`) | *not modelled here*: serialization is `docs/planning/newuidmap-serialize.md` |
 
 Two details of the mapping matter.
@@ -124,8 +125,8 @@ Two details of the mapping matter.
 - **Resolution moves to load time.** C resolves a row's owner string when
   `find_range` queries it; `rowsOf` resolves it while the store is built. The
   model is faithful while the passwd database is stable between the load and the
-  query; section 12, A5 states that admission and the one direction in which the
-  model's store denies a request C would grant.
+  query; section 12, A5 states that admission and the two-sided disagreement the
+  numeric-login-name regime produces.
 
 ## 4. Vocabulary
 
@@ -454,7 +455,12 @@ marker below and requires it to equal the number of `#guard` lines in
 
 guard rows: 23
 
-The rest of the file is `example`s, which are not counted:
+| fixture | values | checked proposition |
+| --- | --- | --- |
+| F16 | numeric login name, model side of both directions | with `db₁ = [⟨"1000",7⟩]`: `Covers (rowsOf db₁ [line "7:100:2"]) (snapOf db₁ 7) ⟨0,100,2⟩` via `env_scan_covers`, and `rowsOf db₁ [line "1000:100:2"] = []` |
+
+F16 is an `example`, so the guard count stays 23. The rest of the file is
+`example`s, which are not counted:
 
 - `not_covers_nil` at the empty store, so the negative control is stated;
 - `loadRows_sound` at the `"alice:100:2"` line, `rowsOf_complete` at that line and
@@ -511,7 +517,7 @@ The recorded evidence is a build log reporting `Build completed successfully
 exited 0 with no diagnostics, a census log containing the 16 reports above and
 `run.sh exit=0`, and a kernel
 receipt. The receipt names the module `Sealean/Newuidmap/Env.lean`, its source
-sha256 `4c847ba2…`, its olean sha256 `095af912…`, and toolchain
+sha256 `c58777f6…`, its olean sha256 `5777af13…`, and toolchain
 `leanprover/lean4:v4.35.0`, and records a fresh build. Its `sha256` field equals
 `sha256sum Sealean/Newuidmap/Env.lean` in the checkout. The receipt and the logs
 are external, uncommitted evidence produced by the kernel-receipt tool; they are
@@ -592,36 +598,57 @@ not theorems; none is proved, and each names the surface it covers.
   (`rowsOf`) and the caller's name is checked against the *same* `db` (`snapOf`).
   C resolves at query time, so the model is faithful only while the passwd
   database is stable between `commonio_open` and `find_range`; that stability is
-  admitted. The store is not C's store, in one direction. `rowsOf` omits a row
-  whose owner field does not resolve, and it resolves the field *before* any
-  comparison, whereas C's first pass compares the stored bytes with the caller's
-  `pw_name` before resolving anything (`lib/subordinateio.c:232`). The two differ
-  when a login name is itself a decimal numeral: with `db = [⟨"1000", 7⟩]` and
-  caller name `"1000"` (uid `7`), the line `1000:100:2` gives
-  `rowsOf db … = []`, because `numField` reads the field as uid `1000` and no
-  entry carries that uid, while `find_range`'s first pass matches
-  `streq("1000", "1000")` and `have_range` grants. The theorem premises still
-  hold there — `PwNamesUnique` is satisfied and
-  `"1000" ∈ (snapOf db 7).names` — so the example is inside the admitted domain
-  and the difference is the approximation, not a defect. The model therefore
-  *denies* a request C would grant; it never asserts one, because every stored
-  row is a parsed line (`rowsOf_sound`, `rowsOf_complete`) whose principal is a
-  database entry (`resolveName_spec`), and a positive scan only reports rows it
-  stored (`env_scan_covers`). The headline is
-  soundness-only: no statement here claims the model answers `true` whenever
-  `have_range` does, and store equality with the C `commonio` store stays
-  unclaimed (A6). A caller whose own name is absent from the snapshot is outside
-  every statement, exactly as `docs/planning/newuidmap-file.md` §8 records.
+  admitted.
+
+  The store is not C's store. `rowsOf` resolves the owner field before
+  any comparison and omits a row whose field does not resolve, while `find_range`
+  compares the stored bytes with the caller's `pw_name` in its first pass
+  (`lib/subordinateio.c:232`) and, in its second, resolves *both* strings through
+  `getpw_uid_or_nam` and compares the resulting uids
+  (`lib/subordinateio.c:211-273`). The model instead carries the resolved
+  principal's name and matches it against the snapshot's names. Where a login
+  name is itself a decimal numeral the two disagree in **both** directions, at
+  one observed database `db = [⟨"1000", 7⟩]` — an entry named `"1000"` with uid
+  `7`:
+
+  - line `1000:100:2`: `numField` reads the field as uid `1000`, no entry
+    carries that uid, so `rowsOf db … = []` and the model denies, while
+    `streq("1000", "1000")` matches in C's first pass and `have_range` grants.
+  - line `7:100:2` under the same caller `"1000"` (uid `7`): `numField` reads
+    the field as uid `7`, resolves it to `⟨"1000", 7⟩`, so
+    `rowsOf db … = [⟨⟨7,"1000"⟩,100,2⟩]`, `"1000" ∈ (snapOf db 7).names`,
+    `File.findRange`'s first pass matches the stored name, and the model grants;
+    C's first pass compares `streq("7","1000")`, false, and its second resolves
+    the caller's string `"1000"` through `get_uid` to uid `1000`, whose
+    `getpwuid` is NULL, so `is_same_user` is false and `have_range` refuses.
+  Both examples satisfy every theorem premise (`PwNamesUnique` holds, and
+  `"1000"` is a name of uid `7` in the snapshot), so neither is a
+  counterexample to the coherence and environment theorems: the `Covers` and
+  `Authorized` conclusions are about the model's own rows and snapshot relation,
+  whose `NameHit` compares the resolved principal's name, while C's
+  `is_same_user` resolves the *caller's own name* numerically instead of using
+  its `pw_uid`. What must not be read into the module is a correspondence:
+  **no grant-or-refusal agreement with `have_range` or `verify_range` is claimed
+  for a snapshot whose login name is a numeric string, in either direction**,
+  and store equality with the C `commonio` store is likewise unclaimed (A6). A
+  future correspondence claim would have to exclude numeric login names — an
+  assumption about the passwd source that A3 does not make — or model the
+  numeric-first resolution of the caller's own name, which this module does not.
+  F16 pins both model-side facts at that database. A caller whose own name is
+  absent from the snapshot is outside every statement, exactly as
+  `docs/planning/newuidmap-file.md` §8 records.
 - **A6 — observed versus admitted.** Observed inputs: the text `ls` and the
   passwd snapshot `db`. Proved: the split's two directions, the line format's
   soundness and completeness, the conversion bounds, the resolution rule, the
   store's provenance and bounds, the coherence, and the two environment
   theorems. Admitted: A1's newline termination, no-NUL and ASCII-decoding
   limits, A2's width, A3's uniqueness and the passwd tie, A4's `getpwuid` tie,
-  A5's stability and its resolution-before-comparison denial. Unclaimed
-  entirely: store equality with
-  the C `commonio` store (a refinement), source execution, compiler/binary
-  correspondence, kernel application, and the NSS backend.
+  A5's stability and its two-sided disagreement with `have_range` in the
+  numeric-login-name regime. Unclaimed entirely: store equality with the C
+  `commonio` store (a refinement), grant-or-refusal correspondence with
+  `have_range`/`verify_range` in the numeric-login-name regime, source
+  execution, compiler/binary correspondence, kernel application, and the NSS
+  backend.
 - **A7 — arithmetic.** The model is over `Nat`; `idMax + 1 - st` does not wrap
   because `st ≤ idMax`. No representability claim is made for an arbitrary row
   beyond `rowsOf_bounds`.

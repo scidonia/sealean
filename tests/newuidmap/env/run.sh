@@ -79,7 +79,7 @@ if [ ! -f "$doc" ]; then
   echo "run.sh: missing $doc" >&2
   status=1
 else
-  expected=$(grep -oE 'guard rows: [0-9]+' "$doc" | awk '{print $3}')
+  expected=$(grep -oE 'guard rows: [0-9]+' "$doc" | awk '{print $3}' || true)
   if [ "$(printf '%s\n' "$expected" | grep -c . || true)" -ne 1 ]; then
     echo "run.sh: expected exactly one 'guard rows: <n>' line in $doc" >&2
     status=1
