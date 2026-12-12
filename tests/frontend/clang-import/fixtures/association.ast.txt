@@ -1,0 +1,7 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-VarDecl 0x1001 </src/lib/xtest.c:20:1, col:30> col:12 g 'int' cinit
+| `-ImplicitCastExpr 0x1002 <col:16> 'int' <LValueToRValue>
+|   `-GenericSelectionExpr 0x1003 <col:16, col:40> 'int'
+|     |-DeclRefExpr 0x1004 <col:25> 'int' lvalue Var 0x1001 'g' 'int'
+|     `-case  'int' selected
+|       `-IntegerLiteral 0x1005 <col:30> 'int' 1

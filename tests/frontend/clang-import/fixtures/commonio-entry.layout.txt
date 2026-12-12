@@ -1,0 +1,8 @@
+*** Dumping AST Record Layout
+         0 | struct commonio_entry
+         0 |   char * line
+         8 |   void * eptr
+        16 |   struct commonio_entry * prev
+        24 |   struct commonio_entry * next
+    32:0-0 |   _Bool changed
+           | [sizeof=40, align=8]

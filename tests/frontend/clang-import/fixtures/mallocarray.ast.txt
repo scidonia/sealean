@@ -1,0 +1,7 @@
+TranslationUnitDecl 0x5f8aa6338818 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x5f8aa648e2b8 </src/lib/alloc/malloc.h:33:1, col:51> col:14 used mallocarray 'void *(size_t, size_t)' inline
+| |-ParmVarDecl 0x5f8aa648e1a0 <col:26, col:33> col:33 nmemb 'size_t':'unsigned long'
+| |-ParmVarDecl 0x5f8aa648e218 <col:40, col:47> col:47 size 'size_t':'unsigned long'
+| |-AllocSizeAttr 0x5f8aa648e370 </src/lib/alloc/malloc.h:31:3, col:23> 1 2
+| `-RestrictAttr 0x5f8aa648e3d0 <line:32:3, col:19> malloc 1
+|   `-DeclRefExpr 0x5f8aa648e170 <col:15> 'void (void *)' Function 0x5f8aa6479528 'free' 'void (void *)'

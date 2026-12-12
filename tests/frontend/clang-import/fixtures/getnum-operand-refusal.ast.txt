@@ -1,0 +1,2 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-VarDecl 0x1001 </src/lib/atoi/getnum.h:33:2, col:20> col:14 used endp_ 'typeof (sizeof (int)) **'

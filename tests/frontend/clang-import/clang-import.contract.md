@@ -10,22 +10,36 @@ line on stderr, and the run ends with `N passed, M failed`. The harness exits
 `0` when every selected row passed, `1` on a row failure and `2` on a usage,
 setup or build error.
 
-The harness has one mode. `--read` reads the two committed excerpts and runs the
-four rows below; with no argument it runs `--read`; `--help` prints the usage and
-exits 0; any other argument, or more than one argument after a mode, prints the
-usage on stderr and exits 2 without building or running a row.
+The harness has two modes. `--read` reads the three committed reader excerpts and
+runs the five reader rows; `--decls` reads the S2 fixtures and runs the seven
+declaration rows; the modes may be given together, and the total line counts the
+union. With no argument it runs `--read`; `--help` prints the usage and exits 0;
+any other argument prints the usage on stderr and exits 2 without building or
+running a row.
 
 ## Scope of this section
 
-This section binds slice S1: the reader (`Sealean/C/Frontend/ClangAst.lean`), the
-harness (`check.sh`), the driver (`ImportRun.lean`) and the two excerpts plus
-their manifest. It states the input grammar as built, by exercising it.
+The sections below bind slices S1 and S2. S1 binds the reader
+(`Sealean/C/Frontend/ClangAst.lean`), the harness (`check.sh`), the driver
+(`ImportRun.lean`) and its excerpts plus their manifest, and states the input
+grammar as built, by exercising it. S2 binds the type environment and the
+declaration mapping (`Sealean/C/Frontend/ClangImport.lean`) and its fixtures.
 
-CL2 and CL3 are pinned here. **CL1** — the input and trusted-frontend boundary as
-a stated claim — is pinned with the page at slice S6, because S1 ships no
-normative document beyond the reader's module comment; the rows here fix the
-input grammar those words will describe, and CL1's statement must not contradict
-them. Later slices append their own `### CL<n>` sections to this file.
+CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's. **CL1** — the input and
+trusted-frontend boundary as a stated claim — is pinned with the page at slice
+S6, because the slices ship no normative document beyond the module comments;
+the rows here fix the grammar those words will describe, and CL1's statement
+must not contradict them. Later slices append their own `### CL<n>` sections to
+this file.
+
+One revision is recorded rather than silently absorbed. The S1 sections carry
+the filter's **containment clause** — a loc-less node whose nearest located
+ancestor is project is project — and its `read-association` row. They were added
+after S2 found that the original rule dropped every `GenericSelectionExpr`'s
+association blocks, which are printed as loc-less lowercase `case` lines, in
+eight of the eighteen units. The clause is a subject fix: the reader's behavior
+changed and this record changed with it, and the S1 rows and cuts were re-run on
+the changed bytes.
 
 ### CL2 — project census and resolved locations
 
@@ -48,27 +62,36 @@ committed excerpt, calls `parseDump`, `projectNodes "/src" "/build"` and
 | path | role |
 | --- | --- |
 | `tests/frontend/clang-import/fixtures/open-decls.ast.txt` | the checked-in excerpt: `open.ast.txt` lines 1-19, the translation unit's five implicit `<invalid sloc>` typedefs with their type children, and the `samedev_openat` declaration with its three parameters; the recording host's source and build roots rewritten to `/src` and `/build` |
-| `tests/frontend/clang-import/fixtures/manifest.tsv` | the excerpt's provenance: unit `open`, selector `FunctionDecl samedev_openat`, line range, the substitution, and the excerpt's project-node count (4) |
-| `tests/frontend/clang-import/extract-excerpts.sh` | the only producer of that excerpt; it selects the first top-level `samedev_openat` declaration, stops at the next line at the same or a shallower depth, and rewrites `$HOME/shadow-src` and `$HOME/r0-build2` to `/src` and `/build` |
+| `tests/frontend/clang-import/fixtures/typedef-decl.ast.txt` | a real excerpt of `lib/prototypes.h:66`'s `TypedefDecl cleanup_function` and its `PointerType`/`ParenType`/`FunctionProtoType` children: one project-located node and three kept loc-less capitalised children, the shape that exercises the located-census rule. The dump prints that line's location as the relative `<line:66:1, col:45>`, inheriting its file from preceding lines, so the extractor rewrites the first endpoint to the absolute `/src/lib/prototypes.h:66:1` the document-order context establishes; a fixture whose location stayed relative would have no file, would be filtered out, and the row would see an empty forest |
+| `tests/frontend/clang-import/fixtures/manifest.tsv` | both excerpts' provenance: unit, selector, line range, the substitution and the project-node count (`open-decls` 4, `typedef-decl` 1) |
+| `tests/frontend/clang-import/extract-excerpts.sh` | the only producer of both extracted excerpts; it selects the named declaration, stops at the next line at the same or a shallower depth, rewrites `$HOME/shadow-src` and `$HOME/r0-build2` to `/src` and `/build`, and absolutizes a relative `line:`/`col:` first endpoint against the dump's document-order context |
 | `tests/frontend/clang-import/ImportRun.lean` | the rows: `expectedCensus`, `readCensusRow`, `readLocationRow`, `onlyFunction`, `checkPositions` |
 | `tests/frontend/clang-import/check.sh` | the harness: builds the reader, then runs the driver |
 | `Sealean/C/Frontend/ClangAst.lean` | the subject under test (public `Pos`, `Node`, `Dump`, `ParseError`, `parseDump`, `census`, `projectNodes`, `Projection`, `DropViolation`, `subtree`) |
 
 **Observable outcome.** The command exits 0, stdout contains `PASS read-census`
 and `PASS read-location`, and the run's total line on stdout is
-`4 passed, 0 failed`. The two rows' assertions, in order:
+`5 passed, 0 failed`. The two rows this section binds assert, in order:
 
-1. **`read-census`** — `census` of the filtered forest equals
-   `[("FunctionDecl", 1), ("ParmVarDecl", 3)]`, in that order. The expected
-   histogram is derived from the excerpt, not from the reader: the excerpt
+1. **`read-census`** — two assertions, one per excerpt. First, `census` of
+   `open-decls.ast.txt`'s filtered forest equals
+   `[("FunctionDecl", 1), ("ParmVarDecl", 3)]`, in that order: the excerpt
    prints five implicit `TypedefDecl`s, their `BuiltinType`/`RecordType`/
    `Record`/`PointerType`/`ConstantArrayType` children, one `FunctionDecl` and
    three `ParmVarDecl`s, and exactly four of those nodes carry a location under
-   `/src`, which is also the `project_nodes` column of the manifest. The row
-   therefore asserts the filter (the five typedef subtrees are excluded), the
-   kind rule (a kind is the capitalised word Clang prints) and the
-   `TranslationUnitDecl` exclusion in one relation. A failure prints
-   `census differs: expected …, got …` with both lists.
+   `/src`, which is also the `project_nodes` column of the manifest. Second,
+   `census` of `typedef-decl.ast.txt`'s filtered forest equals
+   `[("TypedefDecl", 1)]` alone: the containment clause keeps the typedef's
+   loc-less `PointerType`/`ParenType`/`FunctionProtoType` children, and the
+   located rule excludes every one of them from the count. That assertion
+   carries its own guard — the typedef is project-located and has exactly one
+   `PointerType` child — so a fixture whose child had been dropped fails
+   `expected one type child, found 0` rather than passing on an empty count. The
+   row therefore
+   asserts the filter (the five implicit typedef subtrees are excluded), the
+   kind rule, the located-node rule, and the `TranslationUnitDecl` exclusion in
+   two relations. A failure prints `census differs: expected …, got …` with both
+   lists, and names the excerpt.
 2. **`read-location`** — the single project `FunctionDecl` is `samedev_openat`,
    and the row asserts, each against its own field and its own printed form:
    the span begins at `/src/lib/fs/open/open.h:13:1` and ends at
@@ -106,13 +129,16 @@ global to fake.
 subject, reachable from the harness's own action and deterministic. A cut that
 is named below is run in an isolated copy of the worktree served outside the
 repository; the row named beside it is the one that must fail at its own
-assertion, and the rows listed as controls must keep passing.
+assertion, and the rows listed as controls must keep passing. Line numbers are
+as of the approved S1 bytes; after the containment fix they shift, so locate a
+cut by its quoted text.
 
 | cut | edit | row that must fail | controls that must pass |
 | --- | --- | --- | --- |
-| A | `ClangAst.lean` line 419: delete `&& k != "TranslationUnitDecl"` from `census`'s kind filter | `read-census` (`census differs: …` with `("TranslationUnitDecl", 1)` appended) | `read-location`, `read-boundary`, `read-invariant` |
-| B | `ClangAst.lean` line 473: change `droppedRest + 1` to `droppedRest` in `filterChildren` | `read-boundary` (`no non-project subtree in the excerpt: the filter was not exercised`) | `read-census`, `read-location`, `read-invariant` |
-| C | `ClangAst.lean` line 469: change `collectProject …` to `[]` in `filterChildren`'s dropped branch | `read-invariant` (`expected one dropped subtree with a project descendant, got 0`) | `read-census`, `read-location`, `read-boundary` |
+| A | `ClangAst.lean`, `census`: remove the located-node requirement, so every capitalised node in the kept forest is counted | `read-census` at its `typedef-decl.ast.txt` assertion (`census differs: expected [("TypedefDecl", 1)], got [("FunctionProtoType", 1), ("ParenType", 1), ("PointerType", 1), ("TypedefDecl", 1)]` — the observed run, all three kept loc-less type children) | `read-location`, `read-boundary`, `read-invariant`, `read-association` |
+| B | `ClangAst.lean` line 473: change `droppedRest + 1` to `droppedRest` in `filterChildren` | `read-boundary` (`no non-project subtree in the excerpt: the filter was not exercised`) | `read-census`, `read-location`, `read-invariant`, `read-association` |
+| C | `ClangAst.lean` line 469: change `collectProject …` to `[]` in `filterChildren`'s dropped branch | `read-invariant` (`expected one dropped subtree with a project descendant, got 0`) | `read-census`, `read-location`, `read-boundary`, `read-association` |
+| D | neutralize the containment clause: a loc-less node stays non-project (the project test becomes `loc.isSome` alone) | `read-association` (`… case drops IntegerLiteral …`) **and** `read-census` (its typedef guard: `expected one type child, found 0`) | `read-location`, `read-invariant`, `read-boundary` |
 
 Neutralizing the project test itself (`isProjectNode` returning `true`) is the
 coarse form of cut B: it makes `read-boundary` fail at the same assertion and
@@ -122,15 +148,18 @@ isolating cut, and it is not the cut used to establish either row on its own.
 ### CL3 — the filter's boundary and the drop invariant
 
 The reader drops a non-project node with its subtree and reports every drop that
-would have lost a project node. Two rows pin the two halves: the ordinary case
-must show the filter was exercised and lost nothing, and the crafted case must
-show the report firing.
+would have lost a project-located node. Three rows pin the boundaries: the
+ordinary case must show the filter was exercised and lost nothing, the crafted
+negative case must show the report firing, and the crafted positive case must
+show a loc-less association block kept with its project parent rather than
+reported.
 
 **Actor.** A developer running the harness from the repository root.
 
 **External boundary.** The same process boundary, the same command and the same
-driver as CL2. The observables are the same four rows; this section binds the
-two rows above that read `Projection.droppedSubtrees` and `Projection.violations`.
+driver as CL2. The observables are the same five rows; this section binds the
+three rows above that read `Projection.droppedSubtrees` and
+`Projection.violations`.
 
 **Inputs.**
 
@@ -138,11 +167,12 @@ two rows above that read `Projection.droppedSubtrees` and `Projection.violations
 | --- | --- |
 | `tests/frontend/clang-import/fixtures/open-decls.ast.txt` | as in CL2: five implicit typedef subtrees outside both roots, four project nodes, and no project node beneath a dropped one |
 | `tests/frontend/clang-import/fixtures/nested-project.ast.txt` | crafted, not extracted: a `TranslationUnitDecl`, a `TypedefDecl` at `/usr/include/types.h:31:1` with a `FunctionDecl` child at `/src/lib/nested/nested.c:5:1` (own position `col:5`), so exactly one project node sits beneath a non-project node |
+| `tests/frontend/clang-import/fixtures/association.ast.txt` | crafted, not extracted: a project `GenericSelectionExpr` whose association block is a loc-less lowercase `case` line holding a project `DeclRefExpr`, so the containment clause has a shape the pinned dumps do contain but only inside a projection |
 | `tests/frontend/clang-import/fixtures/manifest.tsv` | labels the second excerpt `crafted`, so a reader can always tell a recorded instance from an invented one |
 | `Sealean/C/Frontend/ClangAst.lean` | `projectNodes`, `Projection`, `DropViolation` |
 | `tests/frontend/clang-import/ImportRun.lean` | `readBoundaryRow`, `readInvariantRow`, `violationText` |
 
-**Observable outcome.** Both rows pass, and the run's total is `4 passed, 0
+**Observable outcome.** All three rows pass, and the run's total is `5 passed, 0
 failed`. The assertions:
 
 1. **`read-boundary`** — on the committed excerpt, `droppedSubtrees` is not zero
@@ -162,18 +192,219 @@ failed`. The assertions:
    the dropped node, got N`, and the position comparison). The row therefore
    asserts both that the report fires and what it reports, which is the difference
    between a detector and a detector that names the right node.
+3. **`read-association`** — on the crafted association excerpt, the selection's
+   `case` child survives the filter with the selection's project membership
+   (the same resolved file, and a line inherited from its parent, since it
+   prints no location of its own), its `DeclRefExpr` branch is reachable as a
+   child of that block, and `violations` is empty. The row fails with the
+   dropped `case` block named if the containment clause is absent, so it is the
+   positive counterpart of `read-invariant`: one asserts that a located survivor
+   under a system node is *reported*, the other that a loc-less structural child
+   under a project node is *kept*.
 
 **Focused command.** `bash tests/frontend/clang-import/check.sh --read`.
 
 **Mock shape.** None, as in CL2.
 
-**Non-vacuity.** Cuts B and C in CL2's table are this section's: cut B makes
-`read-boundary` fail at its own guard, cut C makes `read-invariant` fail at its
-own expectation, and each leaves the other's row passing, together with
-`read-census` and `read-location`. The crafted excerpt is what makes
-`read-invariant` falsifiable at all: on the committed excerpt the correct report
-is empty, which no assertion of presence could distinguish from a detector that
-never fires.
+**Non-vacuity.** Cuts B, C and D in CL2's table are this section's: cut B makes
+`read-boundary` fail at its own guard; cut C makes `read-invariant` fail at its
+own expectation; and cut D — the containment clause neutralized — makes
+`read-association` fail with the dropped `case` block and its `IntegerLiteral`
+named, and `read-census` fail at its own typedef guard (`expected one type
+child, found 0`), while `read-boundary` stays green because `open-decls` has no
+loc-less node above a project descendant. `read-location` and `read-invariant`
+pass under D. The two crafted excerpts are what make
+the two rows falsifiable at all: on the committed excerpt the correct report is
+empty, which no assertion of presence could distinguish from a detector that
+never fires, and a `case` block that was never printed could not show the clause
+working.
+
+### CL4 — printed type strings and the typedef environment
+
+Three rows pin the type layer: a system typedef expands through the dump's
+`TypedefDecl` environment, a project typedef stays a name, and a type form
+outside the grammar is refused with its string and position.
+
+**Actor.** A developer running `bash tests/frontend/clang-import/check.sh
+--decls` from the repository root.
+
+**External boundary.** The process boundary of that command. The harness builds
+`Sealean.C.Frontend.ClangAst` and `Sealean.C.Frontend.ClangImport` and runs
+`lake env lean --run tests/frontend/clang-import/ImportRun.lean --decls`; the
+driver imports each fixture with `importUnit roots astText layoutText` and reads
+the imported `translation_unit`'s declarations. The rows are never phrased as a
+call to `parseTypeString`, `lookupTypedef` or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/clang-import/fixtures/mallocarray.ast.txt` | `commonio`'s `mallocarray` prototype: two `size_t` parameters, 6 project nodes |
+| `tests/frontend/clang-import/fixtures/prototypes-typedef.ast.txt` | `commonio`'s `TypedefDecl cleanup_function` through `FunctionDecl del_cleanup`: the closure's only project typedef, 6 project nodes |
+| `tests/frontend/clang-import/fixtures/system-typedef.ast.txt` | crafted: a chained system typedef in a larger type and an opaque `FILE *`, 2 project nodes |
+| `tests/frontend/clang-import/fixtures/system-typedef-project.ast.txt` | crafted twin: the same shape carrying `cleanup_function`, 2 project nodes |
+| `tests/frontend/clang-import/fixtures/field-anonymous.ast.txt` | crafted: a record whose field type is an anonymous struct (refusal), 2 project nodes |
+| `tests/frontend/clang-import/fixtures/field-named.ast.txt` | crafted twin: the same record with a named struct field, 2 project nodes |
+| `tests/frontend/clang-import/fixtures/manifest.tsv` | each excerpt's unit, selector, line range, substitution and project-node count; the crafted ones labelled `crafted` |
+| `Sealean/C/Frontend/ClangImport.lean` | the subject: `parseTypeString`, the environment, `importUnit` |
+| `tests/frontend/clang-import/ImportRun.lean` | `typeExpansionRow`, `systemTypedefRow`, `typeGrammarRefusalRow`, `expectedRefusal` |
+
+**Observable outcome.** The run exits 0 and stdout carries `PASS type-expansion`,
+`PASS type-system-typedef` and `PASS type-grammar-refusal`; the total line
+belongs to the whole `--decls` set (see CL5 and CL13). The assertions:
+
+1. **`type-expansion`** — `mallocarray.ast.txt` imports, `mallocarray`'s
+   declarator has exactly two parameters, and each parameter's specifier list is
+   exactly `[TSpec_unsigned, TSpec_long]`: the whole-type `size_t` resolved. Then
+   `prototypes-typedef.ast.txt` imports and `add_cleanup`'s first parameter's
+   specifier list is exactly `[TSpec_name "cleanup_function"]`. A failure names
+   the declaration, the parameter and both sides
+   (`expected both parameters to expand to [unsigned long]`,
+   `expected the first parameter's specifier to be TSpec_name cleanup_function`).
+2. **`type-system-typedef`** — `system-typedef.ast.txt` imports; `data`'s
+   specifier list is exactly `[TSpec_struct "__user_cap_data_struct" none]` at
+   pointer depth 2 (a system typedef name resolved through a chain, inside a
+   larger type), and `fp`'s is exactly `[TSpec_struct "_IO_FILE" none]` at depth
+   1 (an opaque struct: a tag and no field list). Then
+   `system-typedef-project.ast.txt` imports and `cleanup`'s is exactly
+   `[TSpec_name "cleanup_function"]`. Failures name the declaration and the
+   observed depth or specifiers.
+3. **`type-grammar-refusal`** — `field-anonymous.ast.txt` is refused with kind
+   `unresolvedType`, construct
+   `struct (unnamed struct at /src/lib/prototypes.h:21:9)` and position
+   `/src/lib/prototypes.h:21:36`; the twin `field-named.ast.txt` imports and
+   `anon_holder`'s single field has specifier list
+   `[TSpec_struct "anon_inner" none]`. A returned program prints `expected a
+   unresolvedType refusal, the import succeeded`; a mismatched kind, construct or
+   position prints both sides.
+
+A fixture read failure is a setup error: `setup: …` on stderr and exit 2 before
+any row runs. A failed row prints `FAIL <row>: <detail>` and the harness exits 1.
+
+**Focused command.** `bash tests/frontend/clang-import/check.sh --decls`, run on
+the worker after `~/.elan/bin/lake build`.
+
+**Mock shape.** None. The inputs are checked-in text files and the built
+library; there is no clock, network, model, service or mutable global.
+
+**Non-vacuity.** Three cuts, each one line of `ClangImport.lean`, each in an
+isolated copy outside the repository:
+
+| cut | edit | row that must fail | controls that must pass |
+| --- | --- | --- | --- |
+| E | the environment lookup returns `TSpec_name n` for a system entry (D9's rejected option A) | `type-system-typedef` at `data`/`fp`; `type-expansion` stays green because `mallocarray`'s parameter prints the whole-type canonical spelling and never consults the environment | `type-expansion`, `type-grammar-refusal`, `typeof-operand`, `typeof-operand-refusal`, `decls-enums`, `decls-tu` |
+| F | the environment marks every entry system, so a project typedef is expanded too | `type-system-typedef` at `cleanup`, and `type-expansion` at `add_cleanup` | `type-grammar-refusal`, `typeof-operand`, `typeof-operand-refusal`, `decls-enums`, `decls-tu` |
+| G | `parseTypeString` accepts an anonymous struct as `TSpec_struct none none` | `type-grammar-refusal` (`the import succeeded`) | the other six |
+
+Cut F reds two rows because two fixtures pin one mechanism from opposite sides —
+the system expansion and the project name — and each row still fails at its own
+assertion. Cut E reds only `type-system-typedef`: a whole-type `size_t` parameter
+carries its canonical spelling, so the name-expansion path is not on that row's
+path at all, and it is cut F that reds `type-expansion`'s project half. The
+environment's cycle guard carries no criterion: Clang rejects a `typedef` cycle,
+so no dump can contain one.
+
+### CL5 — declaration mapping and the layout-dump bitfield
+
+Two rows pin the declaration layer end to end: the imported `translation_unit`
+of a record, compared structurally, and of the generated subid enums.
+
+**Actor, boundary and mock shape.** As CL4.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/clang-import/fixtures/commonio-entry.ast.txt` | `commonio`'s `struct commonio_entry` definition, 8 project nodes |
+| `tests/frontend/clang-import/fixtures/commonio-entry.layout.txt` | the matching record-layout block: `line`, `eptr`, `prev`, `next`, and `changed` at `32:0-0`, so the width is 1 |
+| `tests/frontend/clang-import/fixtures/subid-enums.ast.txt` | `subordinateio`'s two generated `EnumDecl`s, 20 project nodes |
+| `tests/frontend/clang-import/ImportRun.lean` | `compareTU`, `expectedCommonioEntry`, `expectedSubidEnums`, `declsTuRow`, `declsEnumsRow` |
+| `Sealean/C/Frontend/ClangImport.lean` | the subject: the declaration mapping and the layout reader |
+| `Sealean/C/Frontend/Cabs.lean` | read-only: the constructors compared |
+
+**Observable outcome.** `PASS decls-tu` and `PASS decls-enums`; the assertions:
+
+1. **`decls-tu`** — `commonio-entry.ast.txt` with its layout excerpt imports to
+   a `translation_unit` that `compareTU` finds equal to exactly one record
+   declaration: `struct commonio_entry` with `line` (`char *`), `eptr`
+   (`void *`), `prev` and `next` (`struct commonio_entry *`) as `SDecl_simple`,
+   and `changed` as `SDecl_bitfield` whose width expression is the integer `1`,
+   taken from the layout excerpt. A difference is reported at its path
+   (`decls[0].decl…`), naming the first constructor or field where the two sides
+   diverge.
+2. **`decls-enums`** — `subid-enums.ast.txt` imports to exactly two enum
+   declarations: `subid_type` = `ID_TYPE_UID 1`, `ID_TYPE_GID 2`;
+   `subid_status` = `SUBID_STATUS_SUCCESS 0`, `SUBID_STATUS_UNKNOWN_USER 1`,
+   `SUBID_STATUS_ERROR_CONN 2`, `SUBID_STATUS_ERROR 3`, each enumerator's value
+   bound to its own initializer.
+
+**Comparator.** `compareTU` is the driver's own structural comparator, not
+`tests/parser/CabsDiff.lean`'s `compareTranslationUnit`, because that read-only
+module has no constructors for `SDecl_bitfield`, `AbsDecl_direct`,
+`CabsEgeneric` or `CabsEcompound`. It is fail-closed: a constructor it does not
+compare, a designator list, or a mismatched external form throws with the path,
+so a construct outside its set is a row failure rather than a silent pass.
+`CabsDiff.lean` is untouched.
+
+**Focused command.** `bash tests/frontend/clang-import/check.sh --decls`.
+
+**Non-vacuity.** Cut I: enumerator initializers emitted as `none` →
+`decls-enums` reds at the first differing enumerator; controls the other six.
+Cut J: `SDecl_bitfield` emitted as `SDecl_simple` → `decls-tu` reds at the
+`changed` field; controls the other six. Each isolates its row.
+
+### CL13 — the printed-expression operand grammar
+
+Two rows pin the operand layer: the structure of a mapped `typeof(<expr>)` and
+the refusal of a shape outside the grammar.
+
+**Actor, boundary and mock shape.** As CL4.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/clang-import/fixtures/getnum-typeof.ast.txt` | crafted: a file-scope `VarDecl` carrying the dump's `typeof (_Generic(gidstr, …))` spelling, 1 project node |
+| `tests/frontend/clang-import/fixtures/getnum-plain.ast.txt` | crafted twin: the same declaration with an `int` type, 1 project node |
+| `tests/frontend/clang-import/fixtures/getnum-operand-refusal.ast.txt` | crafted: the same declaration whose `typeof` operand is a `sizeof` form — a keyword-led operand the grammar refuses rather than reading as a call |
+| `tests/frontend/clang-import/fixtures/getnum-operand-twin.ast.txt` | crafted twin: the same declaration whose operand is the plain identifier `gidstr`, in the grammar |
+| `tests/frontend/clang-import/ImportRun.lean` | `typeofOperandRow`, `checkAssocType`, `checkCompound`, `expectedRefusal` |
+| `Sealean/C/Frontend/ClangImport.lean` | the subject: `parsePrintedExpr`, `parseTypeString` |
+
+**Observable outcome.** `PASS typeof-operand` and `PASS typeof-operand-refusal`;
+the assertions:
+
+1. **`typeof-operand`** — `getnum-typeof.ast.txt` imports; `endp_` is a
+   two-level pointer whose specifier is `TSpec_typeof_expr e`, and `e` is
+   `CabsEgeneric` with controlling `CabsEident "gidstr"` and exactly **four**
+   `GA_type` associations, each binding its own type and its own expression:
+   `const char *` ↔ `(const char){0}`, `const void *` ↔ `(const char){0}`,
+   `char *` ↔ `(char){0}`, `void *` ↔ `(char){0}`. Every association type is one
+   pointer to an optionally-`const` `char` or `void`, and every association
+   expression is a one-entry compound literal holding the integer `0`. The twin
+   `getnum-plain.ast.txt` has specifier list `[TSpec_int]`.
+2. **`typeof-operand-refusal`** — `getnum-operand-refusal.ast.txt` is refused
+   with kind `unresolvedType`, the operand string as construct and the
+   declaration's position. The operand is a `sizeof` form: the grammar's
+   keyword check runs on a primary operand before the identifier branch, so
+   `sizeof (int)` can never read as a call of `sizeof` — the refusal is the
+   rule, not an incidental parse failure, and the row fails with `expected a
+   unresolvedType refusal, the import succeeded` if that check is dropped. The
+   twin `getnum-operand-twin.ast.txt` — the same declaration whose operand is
+   the plain identifier `gidstr` — imports as `endp_ 'typeof (gidstr) **'`, a
+   two-level pointer whose specifier is `TSpec_typeof_expr` of
+   `CabsEident "gidstr"`, so the refusal is the grammar's boundary rather than
+   the construct's absence, and the twin also shows the pointer levels applied
+   around the resolved operand.
+
+**Focused command.** `bash tests/frontend/clang-import/check.sh --decls`.
+
+**Non-vacuity.** Cut H: the `_Generic` branch of `parsePrintedExpr` emits only
+the controlling expression → `typeof-operand` reds with `the typeof operand is
+not a _Generic selection`; controls the other six. Cut H2: `parsePrintedExpr`
+grows a catch-all that accepts any parenthesised text as `CabsEident` →
+`typeof-operand-refusal` reds with `expected a unresolvedType refusal, the
+import succeeded`; controls the other six.
 
 This file is test-only documentation. It gates nothing: `check.sh` does not read
 it. It records the rows' contracts, including the behavior each row rules out,

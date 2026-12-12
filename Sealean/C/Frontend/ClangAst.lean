@@ -18,13 +18,17 @@
   are single-quoted and quote-aware: a `:` inside one is not a location and not
   a type/canonical separator.
 
-  `projectNodes` keeps a node exactly when its resolved location lies under the
-  source root or the build root. The dump's root translation unit carries no
-  location and is kept; filtering starts at its children. A node outside both
-  roots is dropped with its subtree, and the reader counts the dropped subtrees
-  and reports every dropped subtree that nevertheless contained a
-  project-located descendant, so a future Clang that nests a project node under
-  a system node is reported instead of silently losing it.
+  `projectNodes` keeps a located node exactly when its resolved location lies
+  under the source root or the build root. A node with no own location — a
+  printed type node, or the lowercase `case` block of a `_Generic` selection —
+  is kept exactly when its nearest located ancestor is kept, so a structural
+  child survives under a project parent while a loc-less node under a dropped
+  one stays dropped with that subtree. The dump's root translation unit carries
+  no location and is kept; filtering starts at its children. A dropped subtree
+  is reported when it nevertheless contained a project-located descendant, so a
+  future Clang that nests a project node under a system node is reported
+  instead of silently losing it. `census` counts only located nodes, so the
+  loc-less children kept for the mapper do not inflate the kind histogram.
 -/
 
 namespace Sealean.C.Frontend.ClangAst
@@ -403,9 +407,11 @@ private partial def allNodes (nodes : List Node) : List Node :=
 
 /-- The kind histogram of a node forest, using the census rule: a kind is the
 capitalised C++-style word Clang prints (`[A-Z][A-Za-z]*`), so a `case`
-association block is a node for the mapper but not a kind for the census. The
-translation unit is not a construct and is not counted. The result is sorted by
-kind, so two readers' histograms compare directly. -/
+association block is a node for the mapper but not a kind for the census. Only
+nodes with a resolved location count: the loc-less children the filter keeps
+under a project node are structural, and counting them would inflate the
+histogram. The translation unit is not a construct and is not counted. The
+result is sorted by kind, so two readers' histograms compare directly. -/
 def census (nodes : List Node) : List (String × Nat) :=
   let bump (acc : List (String × Nat)) (k : String) : List (String × Nat) :=
     let rec go : List (String × Nat) → List (String × Nat)
@@ -413,7 +419,8 @@ def census (nodes : List Node) : List (String × Nat) :=
       | (k', n) :: rest =>
         if k' = k then (k', n + 1) :: rest else (k', n) :: go rest
     go acc
-  let kinds := (allNodes nodes).map (fun n => n.kind) |>.filter
+  let kinds := (allNodes nodes).filter (fun n => n.loc.isSome)
+    |>.map (fun n => n.kind) |>.filter
     (fun k => match k.toList with
       | [] => false
       | c :: rest => isUpper c && rest.all isLetter && k != "TranslationUnitDecl")
@@ -453,16 +460,31 @@ private partial def collectProject (sourceRoot buildRoot : String) (n : Node) :
   let here := if isProjectNode sourceRoot buildRoot n then [n] else []
   here ++ n.children.flatMap (collectProject sourceRoot buildRoot)
 
-/-- Keep the project children of a kept node; drop a non-project child with its
-subtree and report it when the subtree held a project node. -/
-private partial def filterChildren (sourceRoot buildRoot : String) :
+/-- Keep a child when it is located under the roots, or when it has no own
+location and its nearest located ancestor (`parentProject`) is kept. Drop a
+non-project child with its subtree and report it when the subtree held a
+project-located node; a loc-less descendant of a dropped node is not itself a
+project node and is not reported. -/
+private partial def filterChildren (sourceRoot buildRoot : String)
+    (parentProject : Bool) :
     List Node → List Node × Nat × List DropViolation
   | [] => ([], 0, [])
   | n :: rest =>
-    let (keptRest, droppedRest, violRest) := filterChildren sourceRoot buildRoot rest
-    if isProjectNode sourceRoot buildRoot n then
+    let (keptRest, droppedRest, violRest) :=
+      filterChildren sourceRoot buildRoot parentProject rest
+    let selfProject : Option Bool :=
+      match n.loc with
+      | some p => some (isProjectLoc sourceRoot buildRoot p)
+      | none => none
+    let keep := match selfProject with
+      | some b => b
+      | none => parentProject
+    let childParent := match selfProject with
+      | some b => b
+      | none => parentProject
+    if keep then
       let (keptKids, droppedKids, violKids) :=
-        filterChildren sourceRoot buildRoot n.children
+        filterChildren sourceRoot buildRoot childParent n.children
       ({ n with children := keptKids } :: keptRest,
        droppedKids + droppedRest, violKids ++ violRest)
     else
@@ -476,17 +498,22 @@ private def filterRoots (sourceRoot buildRoot : String) :
     List Node → List Node × Nat × List DropViolation
   | [] => ([], 0, [])
   | root :: rest =>
+    let rootProject : Bool :=
+      match root.loc with
+      | some p => isProjectLoc sourceRoot buildRoot p
+      | none => false
     let (keptKids, droppedKids, violKids) :=
-      filterChildren sourceRoot buildRoot root.children
+      filterChildren sourceRoot buildRoot rootProject root.children
     let (keptRest, droppedRest, violRest) := filterRoots sourceRoot buildRoot rest
     ({ root with children := keptKids } :: keptRest,
      droppedKids + droppedRest, violKids ++ violRest)
 
 /-- Apply the project/system filter. The dump root is always kept and filtering
-starts at its children. A node is project when its own resolved location lies
-under the source root or the build root; a non-project node is dropped with its
-subtree, and the returned `violations` name every dropped subtree that
-contained a project node. -/
+starts at its children. A located node is kept when its resolved location lies
+under the source root or the build root; a node with no location is kept when
+its nearest located ancestor is kept. A dropped node takes its subtree with it,
+and `violations` names every dropped subtree that contained a project-located
+node. -/
 def projectNodes (sourceRoot buildRoot : String) (dump : Dump) : Projection :=
   let (nodes, dropped, violations) := filterRoots sourceRoot buildRoot dump.nodes
   { nodes := nodes, droppedSubtrees := dropped, violations := violations }
