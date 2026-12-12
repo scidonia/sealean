@@ -298,6 +298,7 @@ private structure SpecAcc where
   void : Nat := 0
   float : Nat := 0
   double : Nat := 0
+  bool : Nat := 0
   name : Option identifier := none
   nameLoc : Option CerbLocation.Loc := none
   /-- A struct tag reference, with the specifier's position. -/
@@ -316,6 +317,7 @@ private def emptySpec : SpecAcc where
   void := 0
   float := 0
   double := 0
+  bool := 0
   name := none
   nameLoc := none
   structTag := none
@@ -324,7 +326,7 @@ private def emptySpec : SpecAcc where
 
 private def SpecAcc.count (a : SpecAcc) : Nat :=
   a.signed + a.unsigned + a.long + a.short + a.int + a.char + a.void +
-    a.float + a.double
+    a.float + a.double + a.bool
 
 private def addEntry (a : SpecAcc) (name : String)
     (loc : CerbLocation.Loc) : SpecAcc :=
@@ -347,7 +349,7 @@ private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
       match a.name with
       | none => { a with name := some id, nameLoc := some loc }
       | some _ => { a with bad := some ("TSpec_name", loc) }
-    | .TSpec_Bool => { a with bad := some ("TSpec_Bool", loc) }
+    | .TSpec_Bool => { a with bool := a.bool + 1 }
     | .TSpec_Complex => { a with bad := some ("TSpec_Complex", loc) }
     | .TSpec_Atomic _ => { a with bad := some ("TSpec_Atomic", loc) }
     | .TSpec_struct attrs id fields =>
@@ -379,7 +381,16 @@ private def firstOf (a : SpecAcc) (names : List String) :
 /-- The `STy` a list of C type specifiers denotes, after dropping qualifiers. -/
 private def classifySpec (a : SpecAcc) (loc : CerbLocation.Loc) :
     Except TranslateError STy :=
-  if a.void > 0 then
+  if a.bool > 0 then
+    if a.bool = 1 && a.count = 1 then pure .u8
+    else
+      match firstOf a ["TSpec_void", "TSpec_char", "TSpec_short", "TSpec_int",
+          "TSpec_long", "TSpec_float", "TSpec_double", "TSpec_signed",
+          "TSpec_unsigned", "TSpec_name"] with
+      | some (n, l) => unsupportedAt n l "_Bool with another type specifier"
+      | none => unsupportedAt "TSpec_Bool" (specLoc a "TSpec_Bool" loc)
+          "_Bool with another type specifier"
+  else if a.void > 0 then
     if a.void = 1 && a.count = 1 then pure .void
     else
       match firstOf a ["TSpec_char", "TSpec_short", "TSpec_int", "TSpec_long",
@@ -632,6 +643,30 @@ private def charValue (body : String) : Option Nat :=
   | ['\\', c] => charEscapeValue c
   | _ => none
 
+/-- The bytes of a string literal: its `s_char` chunks decoded with the
+character-constant rules. A non-empty encoding prefix is refused. -/
+private def stringBytes (loc : CerbLocation.Loc) (lit : cabs_string_literal) :
+    Except TranslateError (List UExpr) :=
+  match lit.1 with
+  | some _ => unsupportedAt "CabsEstring" loc "a prefixed string literal"
+  | none =>
+    (lit.2.foldl (fun acc c => acc ++ c.2) []).mapM (fun body =>
+      match charValue body with
+      | some v => pure (.num v)
+      | none => unsupportedAt "CabsEstring" loc
+          "a non-standard character in a string literal")
+
+/-- A string literal in library-call argument position: a hoisted local byte
+array with its terminating NUL, and the address of its first element. -/
+private def translateStringArg (loc : CerbLocation.Loc)
+    (lit : cabs_string_literal) :
+    Except TranslateError (List UStmt × UExpr) := do
+  let bytes ← stringBytes loc lit
+  let (_, line, col) := posOf loc
+  let name := s!"@str:{line}:{col}"
+  pure ([.declArray name .u8 (bytes.length + 1) (some (bytes ++ [.num 0]))],
+    .addrOfIndex (.var name) (.num 0))
+
 /-- The `STy` a cast's type name denotes: its specifiers after qualifiers are
 dropped, then at most one pointer level. The type name itself carries no
 location, so a refusal is reported at the enclosing cast. -/
@@ -771,6 +806,9 @@ private def translateExpr (env : List TypedefEntry) :
     | .CabsEoffsetof tn id => do
       let t ← typeNameType env loc tn
       offsetofExpr loc t (idName id)
+    | .CabsEmemberofptr base id => do
+      let b' ← translateExpr env base
+      pure (.fieldLoad b' (idName id))
     | other => unsupportedAt (refusedExprConstruct other) loc "expression form"
 
 /-- An assignment target: a variable or an indexed element. -/
@@ -785,30 +823,109 @@ private def translateLValue (env : List TypedefEntry) :
       pure (.index a' i')
     | other => unsupportedAt (refusedExprConstruct other) loc "assignment target"
 
+/-- The statements of a list, joined by `seq`. -/
+private def seqOf : List UStmt → UStmt
+  | [] => .skip
+  | [s] => s
+  | s :: rest => .seq s (seqOf rest)
+
+/-- A statement list emitted as one statement: a block when the list hoists a
+declaration alongside its core statement, the bare statement otherwise. -/
+private def wrapHoists : List UStmt → UStmt
+  | [] => .skip
+  | [s] => s
+  | s :: rest => .block (seqOf (s :: rest))
+
 /-- Whether a call's attribute list is empty. -/
 private def noAttrs : Option attributes → Bool
   | none => true
   | some a => !(hasAttrs a)
 
-/-- A call statement whose result is discarded. -/
+/-- A call's arguments: a string literal in a library call is lowered to a
+hoisted byte array; every other argument is an ordinary expression. -/
+private def translateCallArgs (env : List TypedefEntry) (loc : CerbLocation.Loc)
+    (isLib : Bool) : List cabs_expression →
+    Except TranslateError (List UStmt × List UExpr)
+  | [] => pure ([], [])
+  | a :: rest => do
+    let (hoists, arg) ←
+      if isLib then
+        match a with
+        | .CabsExpression sloc (.CabsEstring lit) => translateStringArg sloc lit
+        | _ => do
+          let v ← translateExpr env a
+          pure ([], v)
+      else do
+        let v ← translateExpr env a
+        pure ([], v)
+    let (hoists', args') ← translateCallArgs env loc isLib rest
+    pure (hoists ++ hoists', arg :: args')
+
+/-- A call statement whose result is discarded: the hoisted declarations of its
+arguments followed by the call, dispatched on the library table. -/
 private def translateCall (env : List TypedefEntry) (loc : CerbLocation.Loc)
     (f : cabs_expression) (args : List cabs_expression) :
-    Except TranslateError UStmt :=
+    Except TranslateError (List UStmt) :=
   match f with
-  | .CabsExpression _ (.CabsEident id) => do
-    let args' ← args.mapM (translateExpr env)
-    pure (.call (idName id) args' none)
+  | .CabsExpression _ (.CabsEident id) =>
+    let name := idName id
+    match libSig name with
+    | some _ => do
+      let (hoists, args') ← translateCallArgs env loc true args
+      pure (hoists ++ [.externCall name args' none])
+    | none => do
+      let (hoists, args') ← translateCallArgs env loc false args
+      pure (hoists ++ [.call name args' none])
   | _ => unsupportedAt "CabsEcall" loc "call callee"
 
 /-- A call statement that stores its result in a local. -/
 private def translateCallDest (env : List TypedefEntry) (loc : CerbLocation.Loc)
     (lhs f : cabs_expression) (args : List cabs_expression) :
-    Except TranslateError UStmt :=
+    Except TranslateError (List UStmt) :=
   match lhs, f with
-  | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) => do
-    let args' ← args.mapM (translateExpr env)
-    pure (.call (idName fy) args' (some (idName x)))
+  | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) =>
+    let name := idName fy
+    match libSig name with
+    | some _ => do
+      let (hoists, args') ← translateCallArgs env loc true args
+      pure (hoists ++ [.externCall name args' (some (idName x))])
+    | none => do
+      let (hoists, args') ← translateCallArgs env loc false args
+      pure (hoists ++ [.call name args' (some (idName x))])
   | _, _ => unsupportedAt "CabsEassign" loc "call destination"
+
+/-- A condition that is wholly a library call with a scalar result, hoisted to a
+fresh local: the argument declarations, the destination's uninitialized local,
+and the call storing into it. -/
+private def hoistIfCall (env : List TypedefEntry) (c : cabs_expression) :
+    Except TranslateError (Option (UExpr × List UStmt)) :=
+  match c with
+  | .CabsExpression cloc (.CabsEcall f args attrs) =>
+    match f with
+    | .CabsExpression _ (.CabsEident id) =>
+      let name := idName id
+      match libSig name with
+      | some (_, ret) =>
+        if noAttrs attrs && ret.isScalar then do
+          let (hoists, args') ← translateCallArgs env cloc true args
+          let (_, line, col) := posOf cloc
+          let tmp := s!"@{name}:{line}:{col}"
+          pure (some (.var tmp,
+            hoists ++ [.declUninit tmp ret,
+              .externCall name args' (some tmp)]))
+        else pure none
+      | none => pure none
+    | _ => pure none
+  | _ => pure none
+
+/-- An `if` condition and the declarations its hoist introduces, if any. -/
+private def translateIfHead (env : List TypedefEntry) (c : cabs_expression) :
+    Except TranslateError (UExpr × List UStmt) := do
+  match ← hoistIfCall env c with
+  | some head => pure head
+  | none => do
+    let c' ← translateExpr env c
+    pure (c', [])
 
 /-- An expression statement: the call and assignment shapes the source admits. -/
 private def translateExprStatement (env : List TypedefEntry) (e : cabs_expression) :
@@ -817,12 +934,16 @@ private def translateExprStatement (env : List TypedefEntry) (e : cabs_expressio
   | .CabsExpression eloc e_ =>
     match e_ with
     | .CabsEcall f args attrs =>
-      if noAttrs attrs then translateCall env eloc f args
+      if noAttrs attrs then do
+        let ss ← translateCall env eloc f args
+        pure (wrapHoists ss)
       else unsupportedAt "Attrs" eloc "call attribute"
     | .CabsEassign .Assign lhs rhs =>
       match rhs with
       | .CabsExpression _ (.CabsEcall f args attrs) =>
-        if noAttrs attrs then translateCallDest env eloc lhs f args
+        if noAttrs attrs then do
+          let ss ← translateCallDest env eloc lhs f args
+          pure (wrapHoists ss)
         else unsupportedAt "Attrs" eloc "call attribute"
       | _ => do
         let lv ← translateLValue env lhs
@@ -846,11 +967,6 @@ private def translateExprStatement (env : List TypedefEntry) (e : cabs_expressio
     | other => unsupportedAt (refusedExprConstruct other) eloc "expression statement"
 
 /-! ## Statements -/
-
-private def seqOf : List UStmt → UStmt
-  | [] => .skip
-  | [s] => s
-  | s :: rest => .seq s (seqOf rest)
 
 /-- Check a static assertion at translation time: its condition is translated,
 inferred in the empty type environment, checked, and constant-folded. A true
@@ -1017,6 +1133,10 @@ private def translateForUpdateExpr (env : List TypedefEntry)
   | .CabsExpression _ (.CabsEpostincr lv) => do
     let lv' ← translateLValue env lv
     pure (.assignOp .add lv' (.num 1))
+  | .CabsExpression _ (.CabsEcomma a b) => do
+    let a' ← translateForUpdateExpr env a
+    let b' ← translateForUpdateExpr env b
+    pure (.seq a' b')
   | .CabsExpression eloc _ =>
     unsupportedAt "CabsSfor" eloc "for-clause update"
 
@@ -1062,14 +1182,14 @@ private def translateStmt (env : List TypedefEntry) (top : Bool) :
       | .CabsSnull => pure .skip
       | .CabsSexpr e => translateExprStatement env e
       | .CabsSif c t none => do
-        let c' ← translateExpr env c
+        let (c', hoists) ← translateIfHead env c
         let t' ← translateStmt env false t
-        pure (.ite c' t' .skip)
+        pure (wrapHoists (hoists ++ [.ite c' t' .skip]))
       | .CabsSif c t (some e) => do
-        let c' ← translateExpr env c
+        let (c', hoists) ← translateIfHead env c
         let t' ← translateStmt env false t
         let e' ← translateStmt env false e
-        pure (.ite c' t' e')
+        pure (wrapHoists (hoists ++ [.ite c' t' e']))
       | .CabsSwhile c b => do
         let c' ← translateExpr env c
         let b' ← translateStmt env false b

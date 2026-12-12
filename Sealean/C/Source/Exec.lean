@@ -680,6 +680,7 @@ def evalLibArgs (env : Env) (m : Mem) : List SExpr → List LibParam → Except 
               match castVal a.ty .u64 v with
               | .error f => .error f
               | .ok v' => evalLibArgs env m as ps >>= fun vs => .ok (v' :: vs)
+          | .varargs => evalLibArgs env m as [.varargs] >>= fun vs => .ok (v :: vs)
   | _, _ => .ok []
 
 /-- A library call's heap outcome: the argument list evaluated against the

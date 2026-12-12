@@ -8,7 +8,6 @@ attr-args	attr-args.c.i	parser	attribute0	twin/attr-args.c.i	attribute0
 bare-hash	bare-hash.c.i	lexer	#	twin/bare-hash.c.i	EDecl_decl
 bitfield	bitfield.c.i	parser	SDecl_bitfield	twin/bitfield.c.i	SDecl_simple
 bmc-assume	bmc-assume.c.i	parser	CabsEbmc_assume	twin/bmc-assume.c.i	CabsEconst
-bool	bool.c.i	parser	TSpec_Bool	twin/bool.c.i	TSpec_int
 builtin-choose	builtin-choose.c.i	parser	CabsEbuiltinGNU	twin/builtin-choose.c.i	CabsEconst
 builtin-compat	builtin-compat.c.i	parser	CabsEbuiltinGNU	twin/builtin-compat.c.i	CabsEconst
 case	case.c.i	parser	CabsScase	twin/case.c.i	CabsSif

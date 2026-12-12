@@ -186,9 +186,9 @@ that cannot be read, including an absent one, is the separate failure `FAIL
 docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
 
 The page's own measurement is pinned beside the row:
-`wc -l -c docs/planning/c-coverage.md` gives **335 lines, 20371 bytes** and
+`wc -l -c docs/planning/c-coverage.md` gives **338 lines, 20642 bytes** and
 `sha256sum` gives
-**`07bfb5b698f08bd784e2ad9bdcd2699cbb779ba89d92a1612de4298c80bb36c2`**; the
+**`117ebf6ed703854516ab384f457ef64261fa6b0b13b315c32ae7be5016e0af80`**; the
 token list has **22** entries (11 rule names and 11 boundary words). A page
 edit that changes any of these is a pin update in this section and in the
 evidence recorded here.

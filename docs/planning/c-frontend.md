@@ -83,6 +83,7 @@ are dropped. The accepted spellings, and only these, are:
 | C specifiers | `STy` | target type |
 | --- | --- | --- |
 | `void` | `.void` | `Ty.void` |
+| `_Bool` | `.u8` | `Ty.u8` |
 | `unsigned char` | `.u8` | `Ty.u8` |
 | `char`, `signed char` | refused (`TSpec_char`) | — |
 | `int`, `signed`, `signed int` | `.int` | `Ty.i32` |
@@ -109,7 +110,11 @@ The spellings may occur in any order, as C permits: `unsigned long int` and
 `void` with another specifier is refused at the first conflicting specifier in
 source order, and a repeated `void` is refused at the `void` specifier.
 `char` is admitted only as `unsigned char`; plain `char` and `signed char` are
-refused at the `char` specifier. `short`, `float` and `double` are refused at
+refused at the `char` specifier. `_Bool` is admitted only alone: it maps to
+`u8`, one byte with `int` promotion, and its C store normalization to 0/1 is
+not modelled. `_Bool` combined with another type specifier is refused at the
+first conflicting specifier in source order, with `_Bool` itself as the
+fallback position. `short`, `float` and `double` are refused at
 their own specifier. A specifier list with no type specifier is refused as
 `TSpec`. A typedef name combined with another type specifier is refused as
 `TSpec_name`.
@@ -128,6 +133,7 @@ allocates struct objects.
 The reference list of admitted C spellings is therefore:
 
 ```text
+_Bool
 void  unsigned char
 int  signed  signed int
 unsigned  unsigned int
@@ -172,7 +178,8 @@ sizeless.
 The data model is LP64, stated as the target's rather than as a machine claim:
 `unsigned` is four bytes (`Ty.u32`), `unsigned long` and
 `unsigned long long` are eight bytes (`Ty.u64`), `int` is four bytes
-(`Ty.i32`), and `long` and `long long` are eight bytes (`Ty.i64`). This is the
+(`Ty.i32`), `long` and `long long` are eight bytes (`Ty.i64`), and `_Bool` is
+one byte (`Ty.u8`), whose store normalization to 0/1 is not modelled. This is the
 model `STy.target` is stated over and the model the source semantics, its typing
 and its shipped theorems are stated over. It is not a claim about any hosted
 compiler or any particular machine.
@@ -397,8 +404,11 @@ construct `inferProgram` at the enclosing function's `Loc`.
 
 A `for` statement is admitted only with a condition: `for (;;)` is refused
 by the statement's constructor name. A `for` initializer admits only a plain
-assignment of an lvalue; an update admits only a post-increment of an lvalue.
-A compound assignment, a plain assignment in the update, a declaration
+assignment of an lvalue; an update admits a post-increment of an lvalue or a
+comma-separated list of them, joined in source order with `UStmt.seq`. A
+non-post-increment operand of a comma update is refused at that operand's `Loc`
+by the `for` statement's constructor name. A compound assignment, a plain
+assignment in the update, a declaration
 initializer, post-decrement, pre-increment and pre-decrement are refused by
 the `for` statement's constructor name. Any other clause expression is refused
 by the same constructor name. The lowering
@@ -452,11 +462,27 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | `x += e;` | `.assignOp .add lv e` |
 | `x -= e;` | `.assignOp .sub lv e` |
 | `x++;` / `x--;` | `.assignOp .add/.sub lv 1` |
-| `f(args);` where `f` is an identifier | `.call f args none` |
-| `x = f(args);` where both are identifiers | `.call f args (some x)` |
+| `f(args);` where `f` is an identifier outside `libSig` | `.call f args none` |
+| `x = f(args);` where both are identifiers and `f` is outside `libSig` | `.call f args (some x)` |
+| `f(args);` where `f` is a `libSig` name | `.externCall f args none` |
+| `x = f(args);` where `f` is a `libSig` name | `.externCall f args (some x)` |
 
 - The destination and the callee must be identifiers; any other call callee or
   destination is refused as `CabsEcall` or `CabsEassign` respectively.
+- A callee in `libSig` is a library call; any other identifier is a program
+  call. A library call's destination is the variable name, and the source
+  typing looks its type up and requires the result assignable to it.
+- A string literal argument of a library call is lowered to a fresh local byte
+  array, `declArray name .u8 (len + 1) (some (bytes ++ [0]))`, and the argument
+  is `&name[0]` (`addrOfIndex`); a prefixed literal or an unrecognised escape
+  is refused as `CabsEstring`. The hoisted declaration makes the statement a
+  `.block` around the declaration sequence and the call. A string literal
+  argument of a non-library call is refused as `CabsEstring`.
+- An `if` whose condition is wholly a call to a `libSig` name with a scalar
+  result is hoisted: a fresh uninitialized local of the result type, the call
+  storing into it, and the `ite` on that local, wrapped in a `.block` when the
+  call also hoists declarations. A call in any other condition position — an
+  operand of `&&`/`||`/`?:`, or a loop condition — is refused as `CabsEcall`.
 - The destination of `.call` is the variable name together with the type the
   source layer infers for it; the adapter supplies the name and the source
   typing supplies the type.
@@ -499,6 +525,7 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | `CabsEsizeof_expr e` | `.sizeofExpr e` (a `void` operand is refused at inference) |
 | `CabsEalignof tn` | `.alignofType t` (`void` refused) |
 | `CabsEoffsetof tn id` | `.offsetofField t f off` (registry resolved) |
+| `CabsEmemberofptr base id` | `.fieldLoad base idName` (inference resolves the registry offset and field type) |
 | anything else | refused by its outermost constructor (a unary's operator constructor, a constant's payload constructor) |
 
 The binary operators are:
@@ -521,6 +548,13 @@ its abstract declarator is either empty or one pointer level. A nested
 abstract pointer is refused as `PDecl`; an abstract direct declarator
 (`AbsDecl_direct`) is refused. Because a `type_name` carries no `Loc`, a
 refusal of the type name itself is reported at the enclosing cast's `Loc`.
+
+Arrow member access `base->f` is admitted for a base whose type is a pointer to
+a registered struct: the adapter is type-blind, so it emits the name-only
+`.fieldLoad base f` and inference resolves the offset and field type from
+`structInfo`. Dotted access `base.f` (`CabsEmemberof`), address-of a field
+(`&p->f`, `CabsAddress`), array-field decay and a field of an unregistered
+struct remain refused.
 
 The unary `+` is the identity of its operand, exactly as the source layer's
 own reader treats it. Address-of is admitted only over a subscript, producing
@@ -564,9 +598,10 @@ decimal digits or `0x`/`0X` hexadecimal digits:
 - any suffix is refused as `CabsEconst`;
 - a malformed hexadecimal or decimal spelling is refused as `CabsEconst`;
 - a floating constant is refused as `CabsFloating_const`.
-- a string literal in expression position is refused as `CabsEstring`. The one
-  position a string is not translated is a static assertion's message
-  (§3.1); the message is ignored, so no storage or value is assigned to it.
+- a string literal is admitted only as a library-call argument, where §4.3
+  lowers it to a fresh local byte array; in every other expression position it
+  is refused as `CabsEstring`. A static assertion's message is not translated
+  (§3.1), so it is not a refusal.
 
 The untyped literal's annotation is fixed by `numTy`/`hexNumTy` during
 inference, and `checkProgram` verifies the annotation. A value with no
@@ -578,7 +613,7 @@ representable type has no annotation and is an inference failure
 ### 5.1 The refusal manifest
 
 `tests/frontend/refusal/manifest.tsv` carries one row per parser-reachable
-refused form, **66 rows**. Columns:
+refused form, **65 rows**. Columns:
 
 ```text
 row  kind  construct  file  line  col  twin  twin_tag
@@ -624,7 +659,6 @@ after the table:
 | `preincr` | `unsupportedConstruct` | `CabsEpreincr` | pre-increment in value position |
 | `predecr` | `unsupportedConstruct` | `CabsEpredecr` | pre-decrement in value position |
 | `memberof` | `unsupportedConstruct` | `CabsEmemberof` | member access on an object |
-| `memberofptr` | `unsupportedConstruct` | `CabsEmemberofptr` | member access through a pointer |
 | `indirection` | `unsupportedConstruct` | `CabsIndirection` | pointer indirection |
 | `bitwise-not` | `unsupportedConstruct` | `CabsBnot` | bitwise negation |
 | `address-nonsubscript` | `unsupportedConstruct` | `CabsAddress` | address-of a non-subscript operand |
@@ -686,7 +720,7 @@ covers, in addition to §5.1:
   constructors `EDecl_magic`, `EDecl_funcCN`, `EDecl_lemmaCN`,
   `EDecl_predCN`, `EDecl_datatypeCN`, `EDecl_type_synCN`,
   `EDecl_fun_specCN`;
-- type specifiers `TSpec_enum`, `TSpec_Bool`, `TSpec_Complex`,
+- type specifiers `TSpec_enum`, `TSpec_Complex`,
   `TSpec_Atomic`, `TSpec_typeof_expr`, `TSpec_typeof_type`, and the qualifier
   `Q_Atomic`;
 - initializers and designators: `Desig_array` (the parser refuses it before the
@@ -834,7 +868,7 @@ temporary stage and `.lake`; it opens no tracked file for writing.
 bash tests/frontend/check.sh            # every group
 bash tests/frontend/check.sh --admit    # signature and admitted rows
 bash tests/frontend/check.sh --unit     # the seven shipped-unit rows
-bash tests/frontend/check.sh --refusals # the 66 refusal rows and their twins
+bash tests/frontend/check.sh --refusals # the 65 refusal rows and their twins
 bash tests/frontend/check.sh --controls # the three mutation controls
 bash tests/frontend/check.sh --docs     # the page-completeness row
 ```
@@ -912,16 +946,16 @@ decoded oracle Cabs is `oracle/json_parser.cabs.json`. Seven rows:
 
 ### 8.4 The refusal rows and the twin rule
 
-There are 66 refusal rows. The row set grew by ten while the admitted boundary
-moved: `nested-decl` and `sizeof-expr` are removed (a block declaration and
+There are 65 refusal rows. The row set grew by nine while the admitted boundary
+moved: `memberofptr`, `nested-decl` and `sizeof-expr` are removed (a block declaration and
 `sizeof` of an expression are now admitted); `static-assert-nonconst` and
 `shadow-block` are added; `preincr-stmt`, `preincr-for`, `postdecr-for`,
 `predecr-stmt` and `predecr-for` pin the refused statement and `for`-clause
 update positions; and `for-update-assign`, `for-update-add`, `for-update-sub`,
 `for-init-compound` and `for-decl` pin the refused `for`-clause forms: a plain
 assignment in the update slot, compound assignments in the initializer and
-update slots, and a declaration initializer. That is twelve additions and two
-removals: 56 − 2 + 12 = 66. `for` keeps the condition-less snippet;
+update slots, and a declaration initializer. That is twelve additions and three
+removals: 56 − 3 + 12 = 65. `for` keeps the condition-less snippet;
 `static-assert` is a false constant assertion and `static-assert-nonconst` a
 non-constant one; `array-decl` is an array parameter; the four pre-form inc/dec
 rows pin the statement and `for`-clause positions; `sizeof-type`, `alignof` and
@@ -975,8 +1009,8 @@ validated only through the harness, not against the oracle Cabs.
 
 ### 8.6 The docs row
 
-`--docs` runs `docs-page`, which requires 85 tokens of this page, each
-literally: the 49 distinct `construct` values of
+`--docs` runs `docs-page`, which requires 84 tokens of this page, each
+literally: the 48 distinct `construct` values of
 `tests/frontend/refusal/manifest.tsv` in row order, the 27 C spellings (the 19
 specifier spellings of §2.1 and the 8 fixed-width typedef names of §2.4), and
 the 9 `STy` names of §2.2. The row also runs an in-memory control: it deletes
@@ -1064,12 +1098,14 @@ needs the oracle binary, the gcc wrapper and the runtime, and neither
   fixtures contain three post-decrement statements and no post-decrement in
   a `for` update; the adapter refuses `i--` in a `for` clause by the `for`
   statement's constructor name.
-- **A `for` initializer admits only a plain assignment and an update only a
-  post-increment.** A compound assignment, a plain assignment in the update
+- **A `for` initializer admits only a plain assignment and an update only
+  post-increments.** A compound assignment, a plain assignment in the update
   and a declaration initializer are refused by the `for` statement's
   constructor name. Every unit `for` clause uses a plain-assignment
-  initializer and a post-increment update: the eight decoded-fixture clauses
-  and the tracked Pillow projections' clauses agree.
+  initializer and a single post-increment update: the eight decoded-fixture
+  clauses and the tracked Pillow projections' clauses agree. The
+  comma-separated update is admitted by §4.1 and exercised by the newuidmap
+  grammar fixtures.
 - **The census is a change detector.** The node histogram is pinned to the
   first passing run and detects drift; it is not an independent semantic
   guarantee. The guarantee is the equality with the compiled copy.
@@ -1081,16 +1117,20 @@ needs the oracle binary, the gcc wrapper and the runtime, and neither
 - **Struct layout is the registry's accessed-field projection.** A struct tag
   resolves only through `structInfo`; a tag outside it, a struct definition, an
   anonymous struct, a field outside the accessed projection and a struct-typed
-  object are refused. No general layout function or member-access mapping is
-  added.
+  object are refused. Arrow member access on a pointer to a registered struct
+  is the admitted registry-backed `.fieldLoad`; dotted access, `&p->f`,
+  array-field decay and struct definitions remain refused. No general layout
+  function is added.
 - **Arrays are local objects only.** A local array declarator is one
   dimension with a positive constant length; array parameters, file-scope
   arrays, multi-dimensional arrays and qualified, attributed or `static` array
   declarators remain refused, and the initializer rules are the scalar and
   integral-element lists of §4.2.
-- **String literals have no storage.** A string in expression position is
-  refused as `CabsEstring`; the adapter translates no string object, and the
-  only position it ignores is a static assertion's message (§3.1, §4.5).
+- **String storage is the library-call argument only.** A string literal is
+  lowered to a fresh local byte array only as a library-call argument (§4.3);
+  in every other expression position it is refused as `CabsEstring`, and the
+  only position the adapter ignores is a static assertion's message
+  (§3.1, §4.5).
 - **The shipped unit exercises less than the mapping.** `units/admitted.c.i`
   is the affirmative evidence for the admitted spellings and statement and
   expression forms the shipped unit does not use, and it is compared as a whole

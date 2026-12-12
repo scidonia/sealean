@@ -158,11 +158,13 @@ loudly, with the construct name and a position. The boundary is exact:
 
 - `break`, `continue`, `switch` and `goto` are refused as their own constructs.
   The `for` lowering is exact because no `break` or `continue` can escape it.
-- String expression storage is outside the subset: a string literal in
-  expression position is refused as `CabsEstring`. The one string position that
-  is accepted is a static assertion's message, and the adapter does not
-  translate or store it. There is no string object, no pointer to string data
-  and no string-valued source expression.
+- String expression storage is the library-call argument only: a string
+  literal argument of a call to a name in the front-end signature table
+  `libSig` is lowered to a fresh local byte array with its terminating NUL,
+  and the argument is `&name[0]`; a string literal in any other expression
+  position is refused as `CabsEstring`. A static assertion's message is
+  accepted and not translated or stored. No string object is otherwise
+  created and no string-typed source expression exists.
 - Designators are refused: an `Init_list` entry with a designator, a nested
   initializer list, a non-integral element type and too many initializers are
   each an `Init_list` refusal. `{1}` and `{1,2,3,4}` are the admitted shapes.
@@ -178,12 +180,13 @@ loudly, with the construct name and a position. The boundary is exact:
   declaration is a `Declaration_base` refusal (a true file-scope assertion
   emits no program object; `admit-file-static` and
   `refuse-file-static-false` pin the pair).
-- Member access is refused: `base.f` and `base->f` are `CabsEmemberof` and
-  `CabsEmemberofptr` refusals, and the adapter builds no field-access node.
-  The registry's accessed-field projection supplies only the struct size and
-  alignment and the field offset that `offsetof` resolves; the source layer's
-  explicit `fieldLoad` and `addrOfField` nodes appear in the source terms
-  themselves, not in any adapter output.
+- Dotted member access is refused: `base.f` is a `CabsEmemberof` refusal, and
+  the adapter builds no field-access node for it. A pointer member access
+  `base->f` on a base whose struct is in the layout registry is admitted: the
+  adapter emits the name-only `fieldLoad`, and inference resolves its registry
+  offset and field type. The registry's accessed-field projection supplies the
+  struct size and alignment and each accessed field's offset; address-of a
+  field, array-field decay and a field outside the projection remain refused.
 - Pointer depth is one. A declarator or type name with two or more pointer
   levels is a `PDecl` refusal (`pointer depth two or more`).
 - The four inc/dec tags are admitted by position: an update position is

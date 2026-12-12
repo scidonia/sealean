@@ -145,7 +145,13 @@ accessed fields (`docs/planning/pillow-source-pin.md` §2, §11):
 fields with `buffer` at 56 and `context` at 64), `JPEGSTATE` (size 1080,
 align 8; `cinfo` at 16 as a `jpeg_decompress_struct`) and
 `jpeg_decompress_struct` (size 632, align 8; `output_width` at 136 as `u32`,
-`output_components` at 148 as `int`). The two codec-state keys carry a release
+`output_components` at 148 as `int`). Beside the Pillow structs it records the
+newuidmap slice's two entries: `passwd` (size 48, align 8; `pw_name` at 0 as
+`u8 *`, `pw_uid` at 16 as `u32`), the host C library's LP64 `pwd.h` record,
+and `map_range` (size 24, align 8; `upper` at 0, `lower` at 8 and `count` at
+16, each `u64`), the pinned `lib/idmapping.h:14-18` declaration. Those offsets
+rest on the LP64 widths `docs/planning/newuidmap-source-pin.md` §2 records.
+The two codec-state keys carry a release
 suffix because the registry is keyed by name and one C tag carries two pinned
 layouts: each suffix names the release whose layout probe recorded the entry,
 so the 13.0.0 and 12.3.0 forms are distinct keys rather than one entry
@@ -459,18 +465,25 @@ directly:
   reads and writes are the existing indexed lvalue at offset 0; `SStmt` needs
   no dereference lvalue and the core relation is unchanged.
 - `externCall name args dest` is a library call statement. Its typing uses the
-  front end's signature table `libSig`, which has three entries: `memcpy` (two
+  front end's signature table `libSig`, which has five entries: `memcpy` (two
   object-pointer parameters and a size parameter, returning `void`),
   `jpeg_read_scanlines` (two object-pointer parameters and a size parameter,
-  returning `int`) and `jpeg_destroy_decompress` (one object-pointer
-  parameter, returning `void`). An object-pointer argument must have a pointer
-  type and a size argument an integral type (`LibAssignable`); a call to a
-  name outside the table is untyped. Execution evaluates the arguments left to
-  right with those conversions, runs the library transition (`externExec`:
-  byte copy for `memcpy`), binds the result into the destination when the call
-  names one, and resumes. A name in `libSig` with no `externExec` transition —
-  the two JPEG entries — is typed, but its execution faults `undefinedValue`;
-  the P2 slice reaches the read and does not execute it. The step relation has
+  returning `int`), `jpeg_destroy_decompress` (one object-pointer
+  parameter, returning `void`), `have_sub_uids` (one object-pointer parameter
+  and two size parameters, returning a one-byte unsigned result) and
+  `seprintf` (three object-pointer parameters and a trailing varargs
+  position, returning a pointer to `u8`). An object-pointer argument must have
+  a pointer type and a size argument an integral type (`LibAssignable`); a
+  trailing varargs position accepts any number of further arguments, each
+  typed at its own type with no declared conversion (`LibVarArgsTyping`); a
+  call to a name outside the table is untyped. Execution evaluates the
+  arguments left to right with those conversions, runs the library transition
+  (`externExec`: byte copy for `memcpy`), binds the result into the destination
+  when the call names one, and resumes. A name in `libSig` with no
+  `externExec` transition — the two JPEG entries and the two newuidmap
+  entries — is typed, but its execution faults `undefinedValue`; the Pillow
+  slice reaches the read and does not execute it, and the newuidmap extern
+  transitions belong to the extern contracts. The step relation has
   one rule per outcome: success, an argument or transition fault, a destination
   conversion fault, and a name outside the table (which faults
   `unboundVariable`).
@@ -833,9 +846,9 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
-| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`, `have_sub_uids`, `seprintf`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
-| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), holding the `Wal`/`WalIndexHdr` entries and the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries; every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
+| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`); every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
 | Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
@@ -1060,15 +1073,18 @@ semantics it borrows is the same one a compiler would target.
    Allocation and release are extern kernels with freshness, extent and release
    contracts (section 4); allocation is total, with no out-of-memory outcome.
 4. The struct layout is delivered as the front end's accessed-field registry:
-   `structInfo` holds the pinned `Wal`/`WalIndexHdr` and Pillow JPEG
+   `structInfo` holds the pinned `Wal`/`WalIndexHdr`, Pillow JPEG
    (`ImagingCodecStateInstance130`, `ImagingCodecStateInstance123`,
-   `JPEGSTATE`, `jpeg_decompress_struct`) entries, every field rule
-   checks its node against the entry, and `layoutOK` checks the registry's
-   consistency. What remains open is a complete layout function for arbitrary
-   structs, deriving the full size/offset table from declarations instead of
-   holding the accessed projection; the complete pinned tables stay in
+   `JPEGSTATE`, `jpeg_decompress_struct`) and newuidmap (`passwd`,
+   `map_range`) entries, every field rule checks its node against the entry,
+   and `layoutOK` checks the registry's consistency. What remains open is a
+   complete layout function for arbitrary structs, deriving the full
+   size/offset table from declarations instead of holding the accessed
+   projection; the complete pinned tables stay in
    `docs/planning/wal-source-pin.md` §2 and `docs/planning/pillow-source-pin.md`
-   §2.
+   §2, and the newuidmap entries rest on the pinned `lib/idmapping.h:14-18`
+   declaration and the host C library's LP64 `pwd.h` record
+   (`docs/planning/newuidmap-source-pin.md` §2).
 5. Addressable locals are closed: a local whose address is taken is promoted by
    the reader to a cell (`declCell`), and its reads, writes and address are the
    indexed lvalue at 0 and the cell pointer, so `&x` no longer restricts the

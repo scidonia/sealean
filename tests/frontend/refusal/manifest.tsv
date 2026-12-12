@@ -26,7 +26,6 @@ postdecr	unsupportedConstruct	CabsEpostdecr	refusal/postdecr.c	1	35	assign	assig
 preincr	unsupportedConstruct	CabsEpreincr	refusal/preincr.c	1	34	assign	assign
 predecr	unsupportedConstruct	CabsEpredecr	refusal/predecr.c	1	34	assign	assign
 memberof	unsupportedConstruct	CabsEmemberof	refusal/memberof.c	1	24	index	index
-memberofptr	unsupportedConstruct	CabsEmemberofptr	refusal/memberofptr.c	1	24	index	index
 indirection	unsupportedConstruct	CabsIndirection	refusal/indirection.c	1	23	index	index
 bitwise-not	unsupportedConstruct	CabsBnot	refusal/bitwise-not.c	1	23	index	index
 address-nonsubscript	unsupportedConstruct	CabsAddress	refusal/address-nonsubscript.c	1	23	index	index
