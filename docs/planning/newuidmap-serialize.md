@@ -354,7 +354,7 @@ because `ULONG_DIGITS` is `((64 + 9) / 10) * 3`.
 ### 6.3 Row and text length
 
 ```lean
-theorem ulongDigits_eq : ulongDigits = 21
+-- `ulongDigits_eq : ulongDigits = 21` is imported from `Sealean.Newuidmap.Alloc`.
 
 theorem bufsize_eq (ranges : Nat) : bufsize ranges = 66 * ranges + 1
 
@@ -517,8 +517,9 @@ those observations are not the contract.
 
 ## 8. Axiom footprint
 
-Every theorem above was reported by `#print axioms`. The forty-two reports partition as
-follows, as the kernel reported them for these definitions:
+Every theorem above was reported by `#print axioms`. The census carries forty-two reports
+— this module's forty-one theorems and the imported `ulongDigits_eq` — and they partition
+as follows, as the kernel reported them for these definitions:
 
 | footprint | count | theorems |
 | --- | ---: | --- |
