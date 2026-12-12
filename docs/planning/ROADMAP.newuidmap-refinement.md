@@ -145,6 +145,7 @@ machine-code and kernel-application correspondence remain excluded.
       "outcome": "The whole link closure parses through the importer, types and executes under SeaLean with the unsupported list empty or explicitly scoped, and the admission gate reproduces the pinned closure deterministically.",
       "dependsOn": ["R1", "R2", "R3"],
       "ownedPaths": [
+        "Sealean/C/Source",
         "tests/newuidmap/refinement",
         "docs/planning/newuidmap-refinement-admission.md"
       ],
