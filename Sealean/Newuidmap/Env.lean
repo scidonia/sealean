@@ -2,12 +2,13 @@
 The environment the file backend scans: the `/etc/subuid` line parse and owner
 resolution.
 
-`subordinate_parse` (lib/subordinateio.c:90-131) turns one line into a
-`struct subordinate_range`, and `getpw_uid_or_nam` (lib/shadow/passwd/getpw.h:19-27)
+`subordinate_parse` (lib/subordinateio.c:97-130) turns one line into a
+`struct subordinate_range`, and `getpw_uid_or_nam` (lib/shadow/passwd/getpw.h:21-27)
 resolves the stored owner field through `getpwuid` or `getpwnam`. This module
-builds the row store `commonio_open` loads and the passwd snapshot the caller is
-resolved against, so that `SnapshotCoherent` and the store's bounds are derived
-from a text and a passwd snapshot rather than assumed.
+builds the row store the file backend scans, as `commonio_open` would load it,
+and the passwd snapshot the caller is resolved against, so that
+`SnapshotCoherent` and the store's bounds are derived from a text and a passwd
+snapshot rather than assumed.
 -/
 
 import Sealean.Newuidmap.Conversion

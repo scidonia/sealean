@@ -1,7 +1,7 @@
 /-
 The axiom census and non-triviality fixtures for `newuidmap`'s environment layer.
 
-Every theorem of the module is reported here with the axioms it depends on, and
+Every public theorem of the module is reported here with the axioms it depends on, and
 the fixture set below exercises the line format (fields, refusals, the length
 bound, the NIS skip), the numeric field's accepted language, owner resolution's
 two branches with their canonical names, the store's provenance and bounds, the
@@ -167,6 +167,16 @@ private theorem colonFree_5 : ColonFree "5".toList := by
   subst hcol
   simp at hc
 
+private theorem colonFree_max : ColonFree "4294967295".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
+private theorem colonFree_1 : ColonFree "1".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
 private theorem splitColon_alice1002 :
     splitColon (line "alice:100:2") = ["alice".toList, "100".toList, "2".toList] :=
   splitColon_of_three (by rfl) colonFree_alice colonFree_100 colonFree_2
@@ -252,6 +262,55 @@ private theorem rows_dupname :
   rw [loadRows_alice]
   simp [resolveName_dupname]
 
+private theorem splitColon_max1 : splitColon (line "alice:4294967295:1") =
+    ["alice".toList, "4294967295".toList, "1".toList] :=
+  splitColon_of_three (by rfl) colonFree_alice colonFree_max colonFree_1
+
+private theorem splitColon_max2 : splitColon (line "alice:4294967295:2") =
+    ["alice".toList, "4294967295".toList, "2".toList] :=
+  splitColon_of_three (by rfl) colonFree_alice colonFree_max colonFree_2
+
+private theorem parseLine_max1 : parseLine (line "alice:4294967295:1") =
+    some ⟨"alice", 4294967295, 1⟩ := by
+  simp only [parseLine]
+  rw [splitColon_max1]
+  simp [line, idMax, convU32Max, convU64Max, parseRef, scanSignedNum, okValue, stripSign,
+    scanBody, isDig, isSpace, decVal, valOf, digVal]
+
+private theorem parseLine_max2 : parseLine (line "alice:4294967295:2") = none := by
+  simp only [parseLine]
+  rw [splitColon_max2]
+  simp [line, idMax, convU32Max, convU64Max, parseRef, scanSignedNum, okValue, stripSign,
+    scanBody, isDig, isSpace, decVal, valOf, digVal]
+
+private theorem loadRows_max1 : loadRows [line "alice:4294967295:1"] =
+    [⟨"alice", 4294967295, 1⟩] := by
+  unfold loadRows
+  have hf : List.filter (fun l => !nisLine l) [line "alice:4294967295:1"] =
+      [line "alice:4294967295:1"] := by
+    simp [line, nisLine]
+  rw [hf]
+  simp [parseLine_max1]
+
+private theorem loadRows_max2 : loadRows [line "alice:4294967295:2"] = [] := by
+  unfold loadRows
+  have hf : List.filter (fun l => !nisLine l) [line "alice:4294967295:2"] =
+      [line "alice:4294967295:2"] := by
+    simp [line, nisLine]
+  rw [hf]
+  simp [parseLine_max2]
+
+private theorem rows_max1 : rowsOf pwdb [line "alice:4294967295:1"] =
+    [⟨⟨1000, "alice"⟩, 4294967295, 1⟩] := by
+  unfold rowsOf
+  rw [loadRows_max1]
+  simp [resolveName_alice]
+
+private theorem rows_max2 : rowsOf pwdb [line "alice:4294967295:2"] = [] := by
+  unfold rowsOf
+  rw [loadRows_max2]
+  simp
+
 /-! ## The store's provenance and bounds -/
 
 example : ∃ l ∈ [line "alice:100:2"], nisLine l = false ∧ parseLine l = some ⟨"alice", 100, 2⟩ :=
@@ -265,14 +324,17 @@ example : ∀ d ∈ rowsOf pwdb [line "alice:4294967295:1"],
     d.start ≤ idMax ∧ d.count ≤ idMax ∧ d.count ≤ idMax + 1 - d.start :=
   fun _ hd => rowsOf_bounds hd
 
+example : (⟨⟨1000, "alice"⟩, 4294967295, 1⟩ : Delegation) ∈
+    rowsOf pwdb [line "alice:4294967295:1"] := by
+  rw [rows_max1]
+  simp
+
+example : rowsOf pwdb [line "alice:4294967295:2"] = [] := rows_max2
+
 /-! ## The environment theorem -/
 
 /-- The stored row's range does not reach a third uid. -/
 private theorem not_inRange_102 : ¬ InRange 100 2 102 := by
-  unfold InRange
-  omega
-
-private theorem not_inRange_102' : ¬ InRange 98 5 103 := by
   unfold InRange
   omega
 

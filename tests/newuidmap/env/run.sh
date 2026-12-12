@@ -70,14 +70,28 @@ if grep -q "sorryAx" <<<"$out"; then
   status=1
 fi
 
-# The fixture table's guard rows. `#guard` is used only for the structural
-# functions (`splitColon`'s lemmas, `parseLine`, `loadRows`, `rowsOf`,
-# `resolveName`, `numField`); a scan answer is never guarded.
-declared_guards=23
-guards=$(grep -c '^#guard' tests/newuidmap/env/Check.lean || true)
-if [ "$guards" -ne "$declared_guards" ]; then
-  echo "fixtures: expected ${declared_guards} #guard lines, found ${guards}" >&2
+# Fixture census: the normative page records the guard-row count, and the
+# evidence file must carry exactly that many. A deleted fixture row, or a page
+# whose count drifted from the file, fails here. `#guard` is used only for the
+# structural functions; a scan answer is never guarded.
+doc="$root/docs/planning/newuidmap-env.md"
+if [ ! -f "$doc" ]; then
+  echo "run.sh: missing $doc" >&2
   status=1
+else
+  expected=$(grep -oE 'guard rows: [0-9]+' "$doc" | awk '{print $3}')
+  if [ "$(printf '%s\n' "$expected" | grep -c . || true)" -ne 1 ]; then
+    echo "run.sh: expected exactly one 'guard rows: <n>' line in $doc" >&2
+    status=1
+  else
+    actual=$(grep -cE '^[[:space:]]*#guard' "$root/tests/newuidmap/env/Check.lean" || true)
+    if [ "$expected" != "$actual" ]; then
+      echo "run.sh: documented guard rows $expected != Check.lean $actual" >&2
+      status=1
+    else
+      echo "run.sh: guard rows $expected match Check.lean"
+    fi
+  fi
 fi
 
 exit "$status"

@@ -97,21 +97,21 @@ models; the ones marked *not modelled* are consumed from another layer.
 
 | C construct | Lean model |
 | --- | --- |
-| `subordinate_parse` (`lib/subordinateio.c:97-130`) | `parseLine` (`Sealean/Newuidmap/Env.lean:80-93`) |
+| `subordinate_parse` (`lib/subordinateio.c:97-130`) | `parseLine` (`Sealean/Newuidmap/Env.lean:81-94`) |
 | `strlen(line) >= sizeof(rangebuf)` with `rangebuf[1024]` (`:107`) | `parseLine`'s `l.length < 1024` guard |
 | `strcpy (rangebuf, line)` (`:109`) | the line is already a `List Char`; no copy is modelled |
-| `strsep2arr_a(rangebuf, ":", fields)` (`:111`) | `splitColon` (`Env.lean:60-71`) |
+| `strsep2arr_a(rangebuf, ":", fields)` (`:111`) | `splitColon` (`Env.lean:61-72`) |
 | `SUBID_NFIELDS = 3` (`libsubid/subid.h.in:178`) | exactly three fields: `[f0, f1, f2]` |
 | the three `streq(fields[i], "")` refusals (`:114-119`) | `f0 = [] ∨ f1 = [] ∨ f2 = [] ⇒ none` |
-| `range.owner = fields[0]` (`:120`) | `RawRow.ownerField` (`Env.lean:29-33`) |
+| `range.owner = fields[0]` (`:120`) | `RawRow.ownerField` (`Env.lean:30-34`) |
 | `a2i(unsigned long, &range.start, fields[1], NULL, 0, 0, maxof(id_t))` (`:121`) | `Accepts f1 0 idMax st` through `parseRef`/`okValue` |
 | `a2i(…, &range.count, fields[2], …, MIN(maxof(id_t) + 1LL - range.start, maxof(id_t)))` (`:123-124`) | `Accepts f2 0 (Nat.min (idMax + 1 - st) idMax) ct` |
-| `name_is_nis` (`lib/commonio.c:486-489`) | `nisLine` (`Env.lean:74-76`) |
-| `commonio_open`'s `getline` loop, `stpsep`, NIS skip and `cio_parse` (`lib/commonio.c:601-635`) | `loadRows`: filter NIS lines, then `filterMap parseLine` (`Env.lean:97-98`) |
+| `name_is_nis` (`lib/commonio.c:486-489`) | `nisLine` (`Env.lean:75-77`) |
+| `commonio_open`'s `getline` loop, `stpsep`, NIS skip and `cio_parse` (`lib/commonio.c:601-635`) | `loadRows`: filter NIS lines, then `filterMap parseLine` (`Env.lean:98-99`) |
 | `commonio_next` skipping a `NULL` `eptr` (`lib/commonio.c:1173-1197`) | a refused line contributes no row; the load continues |
-| `getpw_uid_or_nam` (`lib/shadow/passwd/getpw.h:21-27`) | `resolveName` (`Env.lean:136-139`) |
-| `get_uid` = `a2i(uid_t, …, base 10, …, …)` with type defaults (`lib/atoi/getnum.h:43-47`) | `NumField`/`numField` (`Env.lean:115-134`) |
-| `is_same_user` (`lib/subordinateio.c:160-179`) and `find_range`'s two passes (`:211-273`) | *not modelled here*: `File.lean`'s `findRange`; the store's owner carries the principal resolved at load |
+| `getpw_uid_or_nam` (`lib/shadow/passwd/getpw.h:21-27`) | `resolveName` (`Env.lean:137-140`) |
+| `get_uid` = `a2i(uid_t, …, base 10, …, …)` with type defaults (`lib/atoi/getnum.h:43-47`) | `NumField`/`numField` (`Env.lean:116-135`) |
+| `is_same_user` (`lib/subordinateio.c:160-179`) and `find_range`'s two passes (`:211-273`) | *not modelled here*: `File.lean`'s `findRange`; the store compares the resolved principal's name, not the stored bytes, so a numeric login-name field never survives to be compared as text (section 12, A5) |
 | `subordinate_put` (`lib/subordinateio.c:132-150`) | *not modelled here*: serialization is `docs/planning/newuidmap-serialize.md` |
 
 Two details of the mapping matter.
@@ -124,13 +124,13 @@ Two details of the mapping matter.
 - **Resolution moves to load time.** C resolves a row's owner string when
   `find_range` queries it; `rowsOf` resolves it while the store is built. The
   model is faithful while the passwd database is stable between the load and the
-  query; section 12, A5 states that admission and why dropping an unresolvable
-  row loses no match.
+  query; section 12, A5 states that admission and the one direction in which the
+  model's store denies a request C would grant.
 
 ## 4. Vocabulary
 
 The module's public definitions, without their proof bodies
-(`Sealean/Newuidmap/Env.lean:20-153`):
+(`Sealean/Newuidmap/Env.lean:21-154`):
 
 ```lean
 structure PwEntry where
@@ -353,7 +353,8 @@ canonical name (`"1000"` under a snapshot `⟨"alice", 1000⟩` yields
 principal's name is the field itself. `"carol"` resolves to nothing.
 
 An unresolvable owner field contributes no row. That is how `rowsOf` treats a
-name absent from the snapshot, and section 12, A5 records why it loses no match.
+name absent from the snapshot; section 12, A5 states the difference this makes
+when a login name is itself a decimal numeral.
 
 ## 8. The snapshot and the store
 
@@ -417,7 +418,7 @@ theorem env_authorized {db : List PwEntry} {ls : List (List Char)} {u : Nat}
 ```
 
 `env_scan_covers` composes `snapshotCoherent_rowsOf` with
-`scanBackend_covers` (`Sealean/Newuidmap/File.lean:325-330`): the premise that
+`scanBackend_covers` (`Sealean/Newuidmap/File.lean:325-328`): the premise that
 the store is coherent with the snapshot, which `File.lean` took, is now produced
 from the text and the snapshot. `env_authorized` is the same composition at
 `pilot_file_authorized` (`Sealean/Newuidmap/Pilot.lean:166-177`): a granted
@@ -433,8 +434,9 @@ row's interval, and the fixtures record both answers.
 ## 10. Fixtures
 
 The census and the fixtures are `tests/newuidmap/env/Check.lean`. The `#guard`
-rows are exactly **23**, the `declared_guards` value `tests/newuidmap/env/run.sh`
-checks:
+rows are exactly **23**: `tests/newuidmap/env/run.sh` reads the `guard rows`
+marker below and requires it to equal the number of `#guard` lines in
+`Check.lean`:
 
 | group | rows | `#guard` count |
 | --- | --- | --- |
@@ -448,13 +450,17 @@ checks:
 | the numeric rule | `"1000"`, `"010"`, `"-1"`, `"0x10"` | 4 |
 | canonical name | `"1000:100:2"` stores `⟨⟨1000, "alice"⟩, 100, 2⟩` | 1 |
 | unresolvable owner | `"carol:100:2"` stores nothing | 1 |
-| **total** | `grep -c '^#guard' tests/newuidmap/env/Check.lean` | **23** |
+| **total** | `grep -cE '^[[:space:]]*#guard' tests/newuidmap/env/Check.lean` | **23** |
+
+guard rows: 23
 
 The rest of the file is `example`s, which are not counted:
 
 - `not_covers_nil` at the empty store, so the negative control is stated;
 - `loadRows_sound` at the `"alice:100:2"` line, `rowsOf_complete` at that line and
   principal, and `rowsOf_bounds` over the maximal row;
+- the maximal row's store: `rowsOf pwdb ["alice:4294967295:1"]` is that one row,
+  while `rowsOf pwdb ["alice:4294967295:2"]` is `[]`;
 - `Covers (rowsOf pwdb [line "alice:100:2"]) (snapOf pwdb 1000) ⟨0, 100, 2⟩`
   through `env_scan_covers`, with the scan answer obtained from
   `scanBackend_complete` at a hand-proved coverage, not from `decide` on the
@@ -480,7 +486,8 @@ for each of the 14 theorems and the two interface propositions `PwNamesUnique`
 and `NumField` — 16 names. `tests/newuidmap/env/run.sh` builds
 `Sealean.Newuidmap.Env`, elaborates the census, requires exactly one report per
 name, rejects any axiom outside `propext`, `Classical.choice`, `Quot.sound`,
-fails on `sorryAx`, and requires the 23 `#guard` rows of section 10.
+fails on `sorryAx`, and requires the page's `guard rows` count to equal the
+`#guard` rows of section 10.
 
 | group | declarations | observed footprint |
 | --- | --- | --- |
@@ -500,8 +507,9 @@ further, and the module introduces no axiom of its own. No report names
 `Classical.choice`.
 
 The recorded evidence is a build log reporting `Build completed successfully
-(25 jobs)` for `Sealean.Newuidmap.Env`, a single-file elaboration of the module,
-a census log containing the 16 reports above and `run.sh exit=0`, and a kernel
+(25 jobs)` for `Sealean.Newuidmap.Env`, `lake env lean Sealean/Newuidmap/Env.lean`
+exited 0 with no diagnostics, a census log containing the 16 reports above and
+`run.sh exit=0`, and a kernel
 receipt. The receipt names the module `Sealean/Newuidmap/Env.lean`, its source
 sha256 `4c847ba2…`, its olean sha256 `095af912…`, and toolchain
 `leanprover/lean4:v4.35.0`, and records a fresh build. Its `sha256` field equals
@@ -584,20 +592,34 @@ not theorems; none is proved, and each names the surface it covers.
   (`rowsOf`) and the caller's name is checked against the *same* `db` (`snapOf`).
   C resolves at query time, so the model is faithful only while the passwd
   database is stable between `commonio_open` and `find_range`; that stability is
-  admitted. The store `rowsOf` omits a row whose owner field does not resolve.
-  This loses no match under the stated premises: `find_range`'s first pass
-  compares the stored field with the caller's name, and the caller's name
-  resolves (`howner`), so an equal field resolves too; the second pass calls
-  `is_same_user`, which fails for an unresolvable field. A caller whose own name
-  is absent from the snapshot is outside every statement, exactly as
-  `docs/planning/newuidmap-file.md` §8 records.
+  admitted. The store is not C's store, in one direction. `rowsOf` omits a row
+  whose owner field does not resolve, and it resolves the field *before* any
+  comparison, whereas C's first pass compares the stored bytes with the caller's
+  `pw_name` before resolving anything (`lib/subordinateio.c:232`). The two differ
+  when a login name is itself a decimal numeral: with `db = [⟨"1000", 7⟩]` and
+  caller name `"1000"` (uid `7`), the line `1000:100:2` gives
+  `rowsOf db … = []`, because `numField` reads the field as uid `1000` and no
+  entry carries that uid, while `find_range`'s first pass matches
+  `streq("1000", "1000")` and `have_range` grants. The theorem premises still
+  hold there — `PwNamesUnique` is satisfied and
+  `"1000" ∈ (snapOf db 7).names` — so the example is inside the admitted domain
+  and the difference is the approximation, not a defect. The model therefore
+  *denies* a request C would grant; it never asserts one, because every stored
+  row is a parsed line (`rowsOf_sound`, `rowsOf_complete`) whose principal is a
+  database entry (`resolveName_spec`), and a positive scan only reports rows it
+  stored (`env_scan_covers`). The headline is
+  soundness-only: no statement here claims the model answers `true` whenever
+  `have_range` does, and store equality with the C `commonio` store stays
+  unclaimed (A6). A caller whose own name is absent from the snapshot is outside
+  every statement, exactly as `docs/planning/newuidmap-file.md` §8 records.
 - **A6 — observed versus admitted.** Observed inputs: the text `ls` and the
   passwd snapshot `db`. Proved: the split's two directions, the line format's
   soundness and completeness, the conversion bounds, the resolution rule, the
   store's provenance and bounds, the coherence, and the two environment
   theorems. Admitted: A1's newline termination, no-NUL and ASCII-decoding
   limits, A2's width, A3's uniqueness and the passwd tie, A4's `getpwuid` tie,
-  A5's stability. Unclaimed entirely: store equality with
+  A5's stability and its resolution-before-comparison denial. Unclaimed
+  entirely: store equality with
   the C `commonio` store (a refinement), source execution, compiler/binary
   correspondence, kernel application, and the NSS backend.
 - **A7 — arithmetic.** The model is over `Nat`; `idMax + 1 - st` does not wrap
