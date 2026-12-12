@@ -309,7 +309,7 @@ The refused parser constructs, by the outermost Cabs node of the alternative:
   `CabsEcondGNU`, `CabsEbuiltinGNU`, `CabsFloating_const`; `attribute0` with a
   non-empty `attr_args`.
 - Declarations and types: `TSpec_enum`; `TSpec_typeof_expr`,
-  `TSpec_typeof_type`; `TSpec_Bool`, `TSpec_Complex`, `TSpec_Atomic`;
+  `TSpec_typeof_type`; `TSpec_Complex`, `TSpec_Atomic`;
   `Q_Atomic`; `SDecl_bitfield`; `Declaration_attribute`; `Struct_assert`;
   `AbsDecl_direct`; `ADeclSize_asterisk`; `Desig_array`; all `EDecl_*CN`
   constructors.
@@ -317,7 +317,7 @@ The refused parser constructs, by the outermost Cabs node of the alternative:
   line marker (`#pragma`, `#ident`, the keyword `#line`, bare `#`), and
   `magic-comment`.
 - Parser-refused keywords (`kind = unsupportedConstruct`): `switch`, `goto`,
-  `enum`, `typeof`, `_Generic`, `_Bool`, `_Complex`, `_Atomic`, `asm`,
+  `enum`, `typeof`, `_Generic`, `_Complex`, `_Atomic`, `asm`,
   `__asm__`, `__volatile__`, `__builtin_types_compatible_p`,
   `__builtin_choose_expr`, the `__cerb_va_*` forms, `__cerb_printtype` and
   `__BMC_ASSUME`.
@@ -329,7 +329,7 @@ abstract production. `CabsSmarker` and `EDecl_magic` are refused lexically as
 error names them. The `EDecl_*CN` constructors are likewise unreachable through
 the admitted text: CN declarations live inside `/*@ … @*/` magic comments,
 which the lexer refuses as `magic-comment` before the parser runs. The refusal
-manifest `tests/parser/refusal/manifest.tsv` carries **43 rows** over these
+manifest `tests/parser/refusal/manifest.tsv` carries **42 rows** over these
 constructs, each with a snippet, the exact
 `kind`/`construct`, and an affirmative twin. `CabsSasm` and
 `CabsEbuiltinGNU` each have two rows with different spellings.
@@ -425,14 +425,14 @@ per-tag counts, not the number of distinct tags. A `construct` row is printed
 for each tag present in either side of a differential job, or in the focused
 expected term; counts must be equal.
 
-The observed integrated run on the item branch prints **939 passed, 0 failed**:
+The observed integrated run on the item branch prints **938 passed, 0 failed**:
 
 | rows | count |
 | --- | --- |
 | `unit` (6 fixtures + 8 focused) | 14 |
 | `construct` (fixtures + focused) | 741 |
 | `position` | 138 |
-| `refuse` (43 manifest rows) | 43 |
+| `refuse` (42 manifest rows) | 42 |
 | `PASS negative-comparator` | 1 |
 | `PASS fixtures-readonly` | 1 |
 | `PASS admitted-set` | 1 |
@@ -453,7 +453,7 @@ Modes:
 - `--vendor` runs only the four vendor rows and combines with nothing.
 - `--verify --runtime DIR` runs the six differential jobs and the eight focused
   rows; it requires the pinned `gcc` on `PATH`.
-- `--refusals` runs the 43 manifest rows and their twins; it needs no runtime
+- `--refusals` runs the 42 manifest rows and their twins; it needs no runtime
   and no compiler because the snippets are checked-in preprocessed text.
 - `--negative` is a modifier requiring `--verify` or `--refusals`. With
   `--verify` it perturbs a non-location scalar field of a parsed unit (an

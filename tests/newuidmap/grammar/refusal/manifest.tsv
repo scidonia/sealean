@@ -1,0 +1,15 @@
+row	kind	construct	file	line	col	twin	twin_tag
+bool-mixed	unsupportedConstruct	TSpec_unsigned	refusal/bool-mixed.c	1	22	decl	decl
+dotted-field	unsupportedConstruct	CabsEmemberof	refusal/dotted-field.c	1	29	decl	decl
+unknown-field	typeError	inferProgram	refusal/unknown-field.c	1	1	decl	decl
+unregistered-struct	unsupportedConstruct	TSpec_struct	refusal/unregistered-struct.c	1	16	decl	decl
+field-address	unsupportedConstruct	CabsAddress	refusal/field-address.c	1	28	decl	decl
+string-position	unsupportedConstruct	CabsEstring	refusal/string-position.c	1	16	decl	decl
+call-in-land	unsupportedConstruct	CabsEcall	refusal/call-in-land.c	1	78	call	call
+call-in-cond	unsupportedConstruct	CabsEcall	refusal/call-in-cond.c	1	74	assign	assign
+call-in-loop	unsupportedConstruct	CabsEcall	refusal/call-in-loop.c	1	69	loop	loop
+call-in-arg	unsupportedConstruct	CabsEcall	refusal/call-in-arg.c	1	76	call	call
+call-in-return	unsupportedConstruct	CabsEcall	refusal/call-in-return.c	1	70	decl	decl
+lib-arg-type	typeError	inferProgram	refusal/lib-arg-type.c	1	1	call	call
+lib-arg-count	typeError	inferProgram	refusal/lib-arg-count.c	1	1	call	call
+for-update-comma-nonincr	unsupportedConstruct	CabsSfor	refusal/for-update-comma-nonincr.c	1	57	loop	loop

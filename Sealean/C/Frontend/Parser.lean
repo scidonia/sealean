@@ -202,6 +202,7 @@ private def basicTypeOf : String → Option cabs_type_specifier_
   | "double" => some TSpec_double
   | "signed" => some TSpec_signed
   | "unsigned" => some TSpec_unsigned
+  | "_Bool" => some TSpec_Bool
   | _ => none
 
 private def qualifierOf : String → Option cabs_type_qualifier
@@ -529,7 +530,6 @@ private partial def specLoop (allowStorage : Bool) (acc : SpecAcc) : P SpecAcc :
                       | some x => if x.text = "(" then refuse "TSpec_Atomic"
                                   else refuse "Q_Atomic"
                       | none => refuse "Q_Atomic"
-                    else if t.text = "_Bool" then refuse "TSpec_Bool"
                     else if t.text = "_Complex" then refuse "TSpec_Complex"
                     else if t.text = "enum" then refuse "TSpec_enum"
                     else if t.text = "typeof" then do

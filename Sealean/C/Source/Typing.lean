@@ -356,6 +356,12 @@ def libSig : String → Option (List LibParam × STy)
   | "seprintf" => some ([.objPtr, .objPtr, .objPtr, .varargs], .ptr .u8)
   | _ => none
 
+example : libSig "have_sub_uids" = some ([.objPtr, .size, .size], .u8) := by
+  decide
+example : libSig "seprintf" =
+    some ([.objPtr, .objPtr, .objPtr, .varargs], .ptr .u8) := by
+  decide
+
 /-- The element type an indexed expression or lvalue denotes: the pointed-to
 type of a pointer, or the element type of an array object. Anything else is
 not indexable. -/
@@ -395,6 +401,9 @@ theorem libAssignable_sound {p : LibParam} {t : STy} (h : libAssignable p t = tr
       | _ => simp [STy.isArray] at h
   · exact LibAssignable.size h
   · simp at h
+
+example : libAssignable .size .u64 = true := by decide
+example : libAssignable .varargs .u64 = false := by decide
 
 /-! ## The typing judgment -/
 
@@ -1194,6 +1203,14 @@ theorem checkLibArgs_sound (Γ : EnvT) : ∀ (args : List SExpr) (ps : List LibP
                     (LibVarArgsTyping.cons (checkExpr_sound Γ a h.1)
                       (bridge as (ih [.varargs] h.2)))
               | cons _ _ => simp [checkLibArgs, libAssignable] at h
+
+example : LibVarArgsTyping [] [.num 7 .int] :=
+  .cons (ExprTyping.num rfl) .nil
+example : checkVarArgs [] [.num 7 .int] = true := by decide
+example : LibArgsTyping [] [.num 7 .int] [.varargs] :=
+  .varargs (.cons (ExprTyping.num rfl) .nil)
+example : checkLibArgs [] [.num 7 .int] [.varargs] = true := by decide
+example : checkLibArgs [] [.num 7 .int] [.objPtr] = false := by decide
 
 /-- The array-initializer checker accepts only typed initializers. -/
 theorem initTypingB_sound {Γ : EnvT} {t : STy} {n : Nat} {init : Option (List SExpr)}
