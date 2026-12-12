@@ -17,8 +17,8 @@
 #   --update-page     rewrite the page's generated digest lines from the
 #                     committed tables; a no-op on an up-to-date page
 #   --self-test       run one mutation control per assertion group and require
-#                     each to flip its own group (C10 is not mutated; C5 and
-#                     C7 each add a second control)
+#                     each to flip its own group (C10 is not mutated; C2, C5
+#                     and C7 each add a second control)
 #
 # One PASS/FAIL line per assertion, a final "N passed, M failed", and exit 0
 # iff every assertion passed.  Exit 2 is reserved for the harness's own usage
@@ -175,9 +175,8 @@ c1b_check() {
           <(grep -P '^(declare|tool|command|digest)\t' "$TMP/out/profile.tsv") >/dev/null
 }
 
-c2_check() {
+c2_units_check() {
   local t=$1 kind subject path origin note ln line flag f bad=0
-  cmp_table_at "$t" C2 closure.tsv || return 1
   while IFS=$'\t' read -r kind subject path origin note; do
     [ "$kind" = unit ] || continue
     case "$note" in
@@ -206,6 +205,7 @@ c2_check() {
   done <"$t/closure.tsv"
   [ "$bad" -eq 0 ]
 }
+c2_check() { cmp_table_at "$1" C2 closure.tsv && c2_units_check "$1"; }
 c2b_check() { cmp_table_at "$1" C2b reconcile.tsv; }
 c2c_check() { cmp_table_at "$1" C2c includes.tsv; }
 c3_check()  { cmp_table_at "$1" C3 constructs.tsv; }
@@ -474,6 +474,8 @@ if [ "$SELF_TEST" -eq 1 ]; then
   fi
   d=$(mut_dir c2);  mut_py "$d/closure.tsv" 'drop:tu\tget_pid'
   expect_flip M2 "C2" c2_check "$d"
+  d=$(mut_dir c2u); mut_py "$d/closure.tsv" 'edit:(src/Makefile.am:92)=(src/Makefile.am:93)'
+  expect_flip M2b "C2 citation" c2_units_check "$d"
   d=$(mut_dir c2b); mut_py "$d/reconcile.tsv" 'edit:\tincluded header\t=\tnot linked\t'
   expect_flip M3 "C2b" c2b_check "$d"
   d=$(mut_dir c2c); mut_py "$d/includes.tsv" 'drop:lib/'

@@ -387,8 +387,8 @@ because the closure is not the pin's six units. The load-bearing gaps:
   `T **`; a file-scope object definition is refused (`:1334`), which is how
   the `static struct commonio_ops` table in `subordinateio.c` and the string
   tables are written; aggregate initializers beyond a flat integral array are refused
-  (`:1053`, the `if !elem.isIntegral` guard; a struct or mixed list is refused
-  at `:1083`).
+  (`:1053`, the `if !elem.isIntegral` guard; a mixed or nested scalar list is
+  refused at `:1083`, and a struct-typed object declaration at `:1069`).
 - **Interface.** `Assignable` requires identical pointer types
   (`Sealean/C/Source/Typing.lean:159`), so the allocator family's `void *`
   does not assign to a `T *`. `libSig` knows five names
@@ -571,8 +571,8 @@ against its `lib/Makefile.am` line or the link line, the gap anchors and invento
 references, the unsupported list's coverage, the target coverage in both
 directions, the page digests and the existing pin contract, and with
 `--self-test` runs one mutation control per assertion group (C10 is not
-mutated; C5 and C7 each add a second control, so fourteen controls run under
-`--recorded-host`).
+mutated; C2, C5 and C7 each add a second control, so fifteen controls run
+under `--recorded-host`).
 
 ## 13. What this page does not claim
 
