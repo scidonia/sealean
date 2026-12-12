@@ -16,10 +16,11 @@ pinned `newuidmap` program calls. The layer consists of six modules:
 
 The layer is a specification, not a proof of libc. Each of the 85 symbols has a
 contract: a computable precondition, a post relation, and a declared effect, all
-stated over a process world rather than over a library implementation. The
-contracts are inhabited by the trusted-interface predicate
-`Contract.Realized` (`Sealean/Semantics/ExternWorld.lean:604`), which is an
-assumption about the runtime and never a proof.
+stated over a process world rather than over a library implementation.
+`Contract.Realized` (`Sealean/Semantics/ExternWorld.lean:604`) is the interface
+predicate a consumer may assume for a returning contract; no theorem in this
+layer establishes it, and the fail-stop contracts (`exit`, `abort`,
+`__assert_fail`) are excluded from it.
 
 Three boundaries are explicit:
 
@@ -123,7 +124,8 @@ The environment assumptions, each stated at the contract that uses it:
 - **Subid backends.** Only the file-backed path is modeled; the NSS branch and
   the plugin behind it are the environment's.
 - **Credentials.** `World.creds` holds `uid`, `gid`, `euid`, `egid` and the
-  login name; `seteuid` and the `syscall` call change the effective id.
+  login name; `seteuid` changes the effective id. The `syscall` call is the
+  capability-set request, whose capability state is outside the world model.
 - **Single thread.** The world has one descriptor table, one errno, one lock
   and one log; no concurrency is modeled.
 - **Stable errno cell.** `__errno_location` returns one fixed pointer
@@ -160,10 +162,10 @@ The vocabulary is in `Sealean/Semantics/ExternWorld.lean`:
   the world and the argument list), `post` (a relation on the old world, the
   arguments, the new world and the value) and `effect`. `Core` (`:583`) is a
   family core from which `Core.toContract` builds a row's contract.
-- `Realized` (`:604`) is the trusted-interface predicate:
+- `Realized` (`:604`) is the interface predicate a consumer may assume:
   `noReturn = false` and every call meeting the precondition has a value and a
-  world satisfying the post. Fail-stop contracts are excluded by the first
-  conjunct.
+  world satisfying the post. No theorem in this layer establishes it, and
+  fail-stop contracts are excluded by the first conjunct.
 - `WorldFrame` (`:609`) is the non-heap frame: all twelve non-heap fields are
   unchanged.
 - `HeapFrame` (`:619`) is the **fixed-region** frame: `mem.next` is preserved
@@ -173,9 +175,9 @@ The vocabulary is in `Sealean/Semantics/ExternWorld.lean`:
 
 Two consequences follow from that split:
 
-- every row in the table declares `writes := Footprint.empty`; the fixed
-  region is empty for the whole layer, and all heap writes the table declares
-  are argument buffers (`bufferWrites`) or allocation effects;
+- every row in the table declares `writes := Footprint.empty` in this layer;
+  the fixed region is empty here, and all heap writes the table declares are
+  argument buffers (`bufferWrites`) or allocation effects;
 - `HeapFrame` alone therefore does not frame a caller buffer. The post
   relation states the buffer's bytes, and `bufferWrites` names which argument
   reaches them.
@@ -183,9 +185,8 @@ Two consequences follow from that split:
 The declared `bufferWrites` values are: `read [1]`, `fstat [1]`, `stat [1]`,
 `fgets [0]`, `getline [0]`, `getpwuid_r [1,3]`, `getpwnam_r [1,3]`,
 `strcpy [0]`, `stpcpy [0]`, `memcpy [0]`, `bzero [0]`, `explicit_bzero [0]`,
-`vsnprintf [0]`, `vasprintf [0]`, `sscanf [2]` (the one approximate entry: the
-variadic argument list is not modeled, so the index names the first variadic
-argument and the post states the conversions), `strsep [0]`, `qsort [0]`,
+`vsnprintf [0]`, `vasprintf [0]`, `sscanf [2]` (the pinned `%d` call site's
+destination; the post states the conversion), `strsep [0]`, `qsort [0]`,
 `va_start [0]`, `va_end [0]`. The readers declare `[]`.
 
 ## 5. The inventory table
@@ -233,7 +234,7 @@ indices), `reads=`. A dash means the row declares `Effect.empty`.
 | `fopen` | fd/file | 2 | `ExternFd` | fd=openFresh; errno↑ENOENT |
 | `fprintf` | string/format | 2 (variadic) | `ExternString` | grow |
 | `fputs` | string/format | 2 | `ExternString` | grow |
-| `free` | alloc | 1 | `ExternFd` | errno↑EINVAL; alloc=release |
+| `free` | alloc | 1 | `ExternFd` | alloc=release |
 | `fseek` | fd/file | 3 | `ExternFd` | fd=readPrefix; errno↑EINVAL |
 | `fstat` | fd/file | 2 | `ExternFd` | fd=statRecord; errno↑EBADF; buf=[1] |
 | `fsync` | fd/file | 1 | `ExternFd` | errno↑EBADF |
@@ -264,7 +265,7 @@ indices), `reads=`. A dash means the row declares `Effect.empty`.
 | `rename` | fd/file | 2 | `ExternFd` | fd=pathChange; errno↑ENOENT |
 | `seteuid` | process | 1 | `ExternProcess` | errno↑EPERM; creds=change |
 | `sleep` | process | 1 | `ExternProcess` | — |
-| `sscanf` | string/format | 2 (variadic) | `ExternString` | buf=[2] |
+| `sscanf` | string/format | 3 | `ExternString` | buf=[2] |
 | `stat` | fd/file | 2 | `ExternFd` | fd=statRecord; errno↑ENOENT; buf=[1] |
 | `stpcpy` | string/format | 2 | `ExternString` | buf=[0] |
 | `strcasecmp` | string/format | 2 | `ExternString` | — |
@@ -280,7 +281,7 @@ indices), `reads=`. A dash means the row declares `Effect.empty`.
 | `strspn` | string/format | 2 | `ExternString` | — |
 | `strtoimax` | string/format | 3 | `ExternString` | errno↑ERANGE |
 | `strtoumax` | string/format | 3 | `ExternString` | errno↑ERANGE |
-| `syscall` | process | 3 | `ExternProcess` | errno↑EPERM; creds=change |
+| `syscall` | process | 3 | `ExternProcess` | errno↑EPERM |
 | `syslog` | syslog | 2 (variadic) | `ExternProcess` | log |
 | `ulckpwdf` | passwd/group | 0 | `ExternFd` | errno↑EPERM; db=lock |
 | `unlink` | fd/file | 1 | `ExternFd` | fd=pathChange; errno↑ENOENT |
@@ -337,8 +338,9 @@ libc proof.
 - **Precondition.** A well-formed world; a live descriptor for the descriptor
   calls and an existing path for the path calls; caller buffers in bounds and
   writable; offsets within the file; supported flags.
-- **Postcondition.** Per operation: a fresh descriptor at offset 0 (`open`,
-  `fopen`, `mkostemp`), the descriptor removed (`close`, `fclose`), the read
+- **Postcondition.** Per operation: a fresh descriptor at offset 0 with the heap
+  unchanged (`open`), a fresh descriptor (`fopen`, `mkostemp`), the descriptor
+  removed (`close`, `fclose`), the read
   prefix stored with the offset advanced and eof at end of file (`read`,
   `fgets`, `getline`, `getc`), the write splice with zero fill and growth
   (`write`, `putc`, the stream appends), the stat row's ids at their offsets
@@ -350,9 +352,10 @@ libc proof.
   `writePrefix`, `statRecord`, `pathChange`, `streamWrap`; `fileGrowth` on the
   writers; `bufferWrites` `read [1]`, `fstat [1]`, `stat [1]`, `fgets [0]`,
   `getline [0]`.
-- **Failure.** The named errno in the table (`EBADF`, `ENOENT`, `EIO`,
-  `EINVAL`, `EPERM`, `EEXIST`) and `failedFrom`: the heap and every non-heap
-  field except `errno` are unchanged (`failedFrom`, `ExternWorld.lean:565`).
+- **Failure.** The named errno in the table (`EBADF`, `ENOENT`, `EACCES`,
+  `EIO`, `EINVAL`, `EPERM`, `EEXIST`) and `failedFrom`: the heap and every
+  non-heap field except `errno` are unchanged (`failedFrom`,
+  `ExternWorld.lean:565`).
 - **Laws.** `open_laws`, `close_laws`, `read_laws`, `write_laws`,
   `fstat_laws`, `fopen_laws`, `fdopen_laws`, `fileno_laws`, `fclose_laws`,
   `fflush_laws`, `ferror_laws`, `getc_laws`, `putc_laws`, `fgets_laws`,
@@ -360,7 +363,7 @@ libc proof.
   `unlink_laws`, `rename_laws`, `utime_laws`, `fchmod_laws`, `fchown_laws`,
   `mkostemp_laws`, `path_laws`.
 
-The stat record is 144 bytes, with `pw_uid` at offset 28 and `pw_gid` at
+The stat record is 144 bytes, with `st_uid` at offset 28 and `st_gid` at
 offset 32 (`statUidOff`, `statGidOff`, `statSize` in `ExternFd.lean:39-43`).
 Those are the offsets the admission study's stat model uses, so the two layers
 agree. The `fstat` and `stat` posts add the complement frame inside the record
@@ -386,15 +389,16 @@ docstring records.
 ### string/format (23 symbols, `ExternString`)
 
 - **Precondition.** C strings via `CStringAt` (bytes then NUL) or bounded byte
-  lists; writable destinations in bounds; a format descriptor; a base in range
-  for `strto*`; writable output pointers.
+  lists; writable destinations in bounds; a format descriptor; base `10` for
+  `strto*`, the literal the pinned call sites pass; writable output pointers.
 - **Postcondition.** The length (`strlen`), the comparison sign (`strcmp`,
   `strncmp`, `strcasecmp`, `strncasecmp`), the found pointer (`strchr`), the
   span (`strspn`), the split pointer (`strsep`), the destination bytes and NUL
   (`strcpy`, `stpcpy`), the copied bytes (`memcpy`), the zeroed destination
-  (`bzero`, `explicit_bzero`), the parsed value
-  with `*endp` and `ERANGE` (`strtoimax`, `strtoumax`), the assignments and
-  return count (`sscanf`), and the rendering with its required length
+  (`bzero`, `explicit_bzero`), the base-10 decimal value
+  with `*endp` and `ERANGE` (`strtoimax`, `strtoumax`), the `%d` destination
+  cell and return count of the pinned `sscanf` call site, and the rendering
+  with its required length
   (`vsnprintf`, `vasprintf`, `printf`, `fprintf`, `vfprintf`, `fputs`,
   `strerror`).
 - **Effect.** `bufferWrites` `strcpy [0]`, `stpcpy [0]`, `memcpy [0]`,
@@ -410,6 +414,17 @@ needs; when `size > 0` the buffer holds the NUL-terminated prefix that fits and
 nothing beyond `size`. `vasprintf` allocates a fresh block and stores its base
 in the caller's pointer.
 
+`sscanf`'s contract is the observed `sscanf(owner, "%d", &owner_uid)` call: the
+format is exactly `%d`, and the post writes the parsed signed 32-bit value of
+the input's optional `-` plus at least one decimal digit to a writable four-byte
+cell with result `1`, leaving every other cell and process field unchanged, or
+reports `0` with no digit and no write. Another format or argument binding is a
+later refinement obligation.
+
+`strtoimax`/`strtoumax` state the base-10 decimal instance of the parse, with
+the end pointer at the first unparsed byte; another base or a negative sign is
+a per-call-site obligation this contract does not model.
+
 ### process (14 symbols, `ExternProcess`)
 
 - **Precondition.** A well-formed world; a supported operation; a valid signal
@@ -417,16 +432,19 @@ in the caller's pointer.
 - **Postcondition.** The credential value (`getuid`, `geteuid`, `getgid`,
   `getlogin`, `getpid`), the effective-id change or `EPERM` (`seteuid`), the
   `prctl` and `kill` results, no modeled clock change (`sleep`, `usleep`), the
-  `syscall` result for the named operation, the appended exit handler
-  (`atexit`), and fail-stop for `exit`, `abort` and `__assert_fail`.
-- **Effect.** `creds=read` on the readers, `creds=change` on `seteuid` and
-  `syscall`, `noReturn` on the three fail-stop calls, `errno↑` codes as in the
-  table.
+  pinned capset request's result, the appended exit handler (`atexit`), and
+  fail-stop for `exit`, `abort` and `__assert_fail`.
+- **Effect.** `creds=read` on the readers, `creds=change` on `seteuid`,
+  `noReturn` on the three fail-stop calls, `errno↑` codes as in the table.
 - **Laws.** `credential_laws`, `fail_stop_laws`, `atexit_laws`, `time_laws`,
   `syscall_laws`.
 
-The `syscall` contract is selected by the named operation at the observed call
-site; the fixture exercises `SYS_capset` (number 91) with the world unchanged.
+The `syscall` contract is the observed call site
+`syscall(SYS_capset, hdrp, datap)`, with the number pinned to x86-64
+`__NR_capset` (126); the fixture exercises it and the modeled world is
+unchanged on success. The capability state is outside the world model: the N5
+layer excludes the capability transition, so the effect declares no credential
+change.
 
 ### passwd/group (6 symbols, `ExternFd`)
 
@@ -435,7 +453,10 @@ site; the fixture exercises `SYS_capset` (number 91) with the world unchanged.
 - **Postcondition.** The found row in the caller buffer with status `0`; an
   absent key with `ENOENT`; a short buffer with `ERANGE`; the static-record
   variant returns a pointer into a reused block; the lock acquired or released.
-  The snapshot is unchanged in every case.
+  The snapshot is unchanged in every case. The found record is the `pw_name`
+  pointer at the record's offset `0`, the name bytes and NUL at offset 32, and
+  `pw_uid`/`pw_gid` at offsets 16 and 20; the buffer bound covers the record's
+  fixed 32-byte part plus the name and its NUL.
 - **Effect.** `db=static` on `getpwnam`/`getpwuid`, `db=result` on the `_r`
   variants, `db=lock` on `lckpwdf`/`ulckpwdf`; `bufferWrites [1,3]` on the `_r`
   lookups; `errno↑ENOENT`, `errno↑EAGAIN`, `errno↑EPERM`.
@@ -448,11 +469,12 @@ site; the fixture exercises `SYS_capset` (number 91) with the world unchanged.
 - **Postcondition.** A fresh block with its extent (`malloc`), the zeroed bytes
   (`calloc`), the copied prefix with the old block released
   (`reallocarray`), the release without heap corruption (`free`), or the copy
-  with its NUL (`strdup`); on failure a null result with the named errno
-  (`ENOMEM` for the allocators, `EINVAL` for `free`) and the old heap
-  unchanged.
+  with its NUL (`strdup`); on failure a null result with `ENOMEM` for the
+  allocating calls and the old heap unchanged. `free` has no failure
+  alternative: its precondition requires a live block, so the contract is the
+  release only.
 - **Effect.** `alloc=fresh`, `alloc=zeroed`, `alloc=prefix`, `alloc=release`;
-  `errno↑ENOMEM`/`errno↑EINVAL`.
+  `errno↑ENOMEM`.
 - **Laws.** `malloc_laws`, `calloc_laws`, `realloc_laws`, `free_laws`,
   `strdup_laws`.
 
@@ -507,10 +529,11 @@ The log is an append-only list; no daemon or socket semantics are claimed.
 - **Precondition.** A non-zero array pointer, a non-zero comparator pointer, a
   non-negative element count and element size, and an in-bounds writable array
   of `count * size` bytes.
-- **Postcondition.** The array is a permutation of the input bytes
-  (`multisetEqB`) and sorted in byte order (`sortedB`); the comparator pointer
-  is passed through as an argument and is not constrained by the post. The call
-  site's function pointer is the object-model item's concern.
+- **Postcondition.** The bytes in the buffer are a permutation of the input
+  bytes (`multisetEqB`) with the same length; orderedness is by the call site's
+  comparator, a function pointer outside this layer, and the comparator is not
+  constrained by the post. The comparator-determined order is an object-model
+  item, deferred.
 - **Effect.** `bufferWrites [0]`.
 - **Law.** `qsort_laws`.
 
@@ -529,9 +552,10 @@ except `errno` are unchanged. The observed codes:
 | Code | Calls |
 |---|---|
 | `ENOENT` | `open`, `fopen`, `stat`, `access`, `link`, `unlink`, `rename`, `utime`, `dlopen`, `dlsym`, `getpwnam`, `getpwnam_r`, `getpwuid`, `getpwuid_r` |
+| `EACCES` | `open` |
 | `EBADF` | `close`, `fclose`, `read`, `fstat`, `fflush`, `fdopen`, `fileno`, `fsync`, `fdatasync`, `putc`, `fchmod` |
 | `EIO` | `write` |
-| `EINVAL` | `fseek`, `dlclose`, `prctl`, `free` |
+| `EINVAL` | `fseek`, `dlclose`, `prctl` |
 | `EPERM` | `kill`, `seteuid`, `fchown`, `syscall`, `ulckpwdf` |
 | `EAGAIN` | `lckpwdf` |
 | `EEXIST` | `mkostemp` |
@@ -559,7 +583,7 @@ establishes:
 
 | Law | Observable |
 |---|---|
-| `open_laws` | the returned descriptor was not live, sits at offset 0, and the file bytes are unchanged; on failure the table and files are unchanged with a named errno |
+| `open_laws` | the returned descriptor was not live, sits at offset 0, and the file bytes and heap are unchanged; on failure the table, files and heap are unchanged with `ENOENT` or `EACCES` |
 | `close_laws` | exactly the named descriptor is removed and the other entries are unchanged |
 | `read_laws` | the returned count is at most the request, the buffer holds the file prefix, the offset advances by the count, eof is set exactly at end of file, and cells outside the buffer are unchanged |
 | `write_laws` | the file becomes the old bytes with the written bytes at the offset (zero-filling a gap), the offset advances, and the descriptor entries are unchanged |
@@ -572,10 +596,10 @@ establishes:
 | `passwd_lock_laws` | the lock acquired or released, with the failure alternative |
 | `strlen_length` | the result is the first-NUL index and the memory is unchanged |
 | `strcmp_laws`, `strcpy_laws`, `strchr_spn_laws`, `memcpy_laws` | the comparison sign, the copied bytes and NUL, the found pointer, the span, the split pointer, and the destination footprint |
-| `strto_laws`, `sscanf_laws`, `format_laws` | the parsed value and end pointer, `ERANGE`, the conversion assignments and return count, the rendered bytes and required length, the stream append |
-| `credential_laws`, `atexit_laws`, `time_laws`, `syscall_laws` | the credential value, the effective-id change, the appended handler, the unchanged clock, the named operation's result |
+| `strto_laws`, `sscanf_laws`, `format_laws` | the base-10 parsed value and end pointer, `ERANGE`, the `%d` destination and result, the rendered bytes and required length, the stream append |
+| `credential_laws`, `atexit_laws`, `time_laws`, `syscall_laws` | the credential value, the effective-id change, the appended handler, the unchanged clock, the capset request's result |
 | `fail_stop_laws` | the three fail-stop contracts have no returning post |
-| `dl_laws`, `syslog_laws`, `qsort_laws`, `builtin_laws` | the handle/address/error results, the appended log record, the permutation and sorted array, the `va_list` write and clear |
+| `dl_laws`, `syslog_laws`, `qsort_laws`, `builtin_laws` | the handle/address/error results, the appended log record, the permutation with the array's extent, the `va_list` write and clear |
 | `World.empty_wellFormed`, `errnoLocation_stable` | the world invariant is inhabited; the errno pointer is stable |
 | `rows_*`, `row_spec`, `role_counts`, `getopt_empty`, `time_random_empty`, `group_calls_empty` | the table's structure and the frozen role distribution |
 
@@ -605,7 +629,7 @@ witnesses are theorems, so their posts are checked, and the check file's
 | string parse | `strPtrWorld "1000"` | `strtoumax("1000", …, 10)` | `1000`, end pointer at 4 |
 | string range | `strPtrWorld` of twenty nines | `strtoumax(…, 10)` | `ERANGE`, saturated value |
 | format | `strBufWorld "alice"` | `vsnprintf(buf, 4, "%s", "alice")` | `5`, buffer `ali\0` |
-| sscanf | `strTwoWorld "100 2" "%u %u"` | `sscanf` | `2` assignments |
+| sscanf | `strScanfWorld "1000" "%d"` | `sscanf` | `1` assignment, `1000` in the cell |
 | process | `credWorld` (1000/1000) | `getuid()` | `1000` |
 | process fail-stop | `World.empty` | `exit(1)` | `noReturn`, no post state |
 | process exit handler | `World.empty` | `atexit(f)` | handler list `[1]`, result `0` |
@@ -614,7 +638,7 @@ witnesses are theorems, so their posts are checked, and the check file's
 | syslog | `World.empty` | `syslog(6, fmt, 42)` | one log record, no value |
 | qsort | `procWorld [3, 1, 2]` | `qsort(arr, 3, 1, cmp)` | `[1, 2, 3]`, same multiset |
 | builtin | `procWorld []` | `__builtin_c23_va_start(obj, …)` | 24 zero bytes written, no value |
-| syscall | `World.empty` | `syscall(91, …, …)` | `0`, world unchanged |
+| syscall | `World.empty` | `syscall(126, …, …)` | `0`, world unchanged |
 
 The check file's four Lean-side mutation guards show the table detector is not
 vacuous: dropping the first row, appending a row that is not in the table,
@@ -760,10 +784,10 @@ observation.
   and consumes.
 - No getopt contract and no time/random contract: both families are empty in
   the frozen inventory.
-- No per-call-site guarantee beyond the symbol-level family. A call site with a
-  different format, flag or buffer binding is a later refinement obligation,
-  and `sscanf`'s variadic buffer index is the one approximate entry named in
-  section 4.
+- No per-call-site guarantee beyond the pinned contracts. A call site with a
+  different format, flag or buffer binding is a later refinement obligation;
+  `sscanf` is stated for the observed `%d` call site, and the `strto*` parses
+  are the base-10 instance of those call sites.
 - No `Step` wiring for the effectful calls: only the world-preserving `strlen`
   instance steps under the existing extern rule.
 - No claim that the kernel tables alone equal the frozen TSVs: that equality is
