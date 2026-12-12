@@ -432,6 +432,150 @@ private theorem encoded_ptr_eq (t : OTy) (b : Block) (o : Offset) :
   simp only [encoded, chunkOf?]
   exact Chunk.decode_encode_ptr b o
 
+/-- The shape a fresh allocation has and every write into it keeps: the next
+identity is the block after `b`, and `b` is live at the requested size,
+writable throughout. -/
+private def FreshInv (mem : Mem) (b : Block) (size : Nat) : Prop :=
+  mem.next = b + 1 ∧
+    ∃ blk, mem.blocks b = some blk ∧ blk.size = size ∧ blk.writable = fun _ => true
+
+/-- A store keeps the fresh-block shape at the block it writes. -/
+private theorem Mem.store_freshInv {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
+    {v : Val} (h : m.store c b o v = .ok m') {size : Nat}
+    (hinv : FreshInv m b size) : FreshInv m' b size := by
+  obtain ⟨hnext, blk, hblk, hsize, hwr⟩ := hinv
+  obtain ⟨blk', hblk', _hle, _hmod, _hcan, hm'⟩ := Mem.store_ok h
+  subst m'
+  have hbk : blk' = blk := by
+    rw [hblk] at hblk'
+    exact (Option.some.inj hblk').symm
+  subst blk'
+  exact ⟨by simpa using hnext, blk.writeRange o (c.encode v), by simp,
+    by simpa [Alloc.writeRange_size] using hsize, hwr⟩
+
+/-- An allocation has the fresh-block shape at its new block. -/
+private theorem Mem.alloc_freshInv (m : Mem) (size : Nat) :
+    FreshInv (m.alloc size).1 (m.alloc size).2 size := by
+  refine ⟨rfl, Alloc.fresh size, ?_, rfl, rfl⟩
+  simp [Mem.alloc]
+
+/-- A byte-view write keeps the fresh-block shape at the block it writes. -/
+private theorem storeBytes_freshInv {m m' : ObjMem} {r : Ref} {vals : List MemVal}
+    (h : storeBytes m r vals = .ok m') {size : Nat}
+    (hinv : FreshInv m.mem r.block size) : FreshInv m'.mem r.block size := by
+  obtain ⟨hnext, blk0, hblk0, hsize, hwr⟩ := hinv
+  unfold storeBytes at h
+  cases hblk : m.mem.blocks r.block with
+  | none => simp [hblk] at h
+  | some blk =>
+      simp only [hblk] at h
+      by_cases hb : r.off + vals.length > blk.size
+      · simp [hb] at h
+      · by_cases hw : !blk.canWrite r.off vals.length
+        · simp [hb, hw] at h
+        · simp only [hb, hw, Bool.false_eq_true, reduceIte, Except.ok.injEq] at h
+          subst m'
+          have hbk : blk0 = blk := by
+            rw [hblk] at hblk0
+            exact (Option.some.inj hblk0).symm
+          subst blk0
+          exact ⟨by simpa using hnext, blk.writeRange r.off vals, by simp,
+            by simpa [Alloc.writeRange_size] using hsize, hwr⟩
+
+/-- A scalar store keeps the fresh-block shape at the block it writes. -/
+private theorem storeScalar_freshInv {m : ObjMem} {r : Ref} {t : OTy} {v : Val}
+    {m' : ObjMem} (h : storeScalar m r t v = .ok m') {size : Nat}
+    (hinv : FreshInv m.mem r.block size) : FreshInv m'.mem r.block size := by
+  obtain ⟨c, mem', hc, hstore, rfl⟩ := storeScalar_ok h
+  exact Mem.store_freshInv hstore hinv
+
+/-- A bitfield write keeps the fresh-block shape at the block it writes. -/
+private theorem storeBit_freshInv {m : ObjMem} {b : Block} {o : Offset} {bit width v : Nat}
+    {m' : ObjMem} (h : storeBit m b o bit width v = .ok m') {size : Nat}
+    (hinv : FreshInv m.mem b size) : FreshInv m'.mem b size := by
+  unfold storeBit at h
+  by_cases hfit : !bitFits bit width
+  · rw [ite_eq_left hfit] at h
+    simp at h
+  · rw [ite_eq_right hfit] at h
+    cases hload : m.mem.load .u8 b o with
+    | error f => simp [hload] at h
+    | ok cell =>
+        rw [hload] at h
+        cases cell with
+        | int x =>
+            simp only at h
+            split at h
+            · simp at h
+            · rename_i xc mem'' hstore
+              simp only [Except.ok.injEq] at h
+              subst m'
+              exact Mem.store_freshInv hstore hinv
+        | undef => simp at h
+        | ptr b0 o0 => simp at h
+
+/-- One initializer member keeps the fresh-block shape at the member's block. -/
+private theorem storeField_freshInv {m : ObjMem} {r : Ref} {fl : FieldLayout} {v : Val}
+    {m' : ObjMem} (h : storeField m r fl v = .ok m') {size : Nat}
+    (hinv : FreshInv m.mem r.block size) : FreshInv m'.mem r.block size := by
+  unfold storeField at h
+  cases hbw : fl.bitWidth with
+  | none =>
+      simp only [hbw] at h
+      exact storeScalar_freshInv h hinv
+  | some w =>
+      simp only [hbw] at h
+      cases hbo : fl.bitOffset with
+      | none => simp [hbo] at h
+      | some bit =>
+          simp only [hbo] at h
+          cases v with
+          | int x => exact storeBit_freshInv h hinv
+          | undef => simp at h
+          | ptr b0 o0 => simp at h
+
+/-- The initializer list keeps the fresh-block shape at the object's block. -/
+private theorem initEntries_freshInv {r : Ref} {d : RecordDef} :
+    ∀ (es : List InitEntry) (pos : Nat) (m m' : ObjMem),
+      initEntries m r d pos es = .ok m' →
+      ∀ (size : Nat), FreshInv m.mem r.block size → FreshInv m'.mem r.block size := by
+  intro es
+  induction es with
+  | nil =>
+      intro pos m m' h size hinv
+      simp only [initEntries, Except.ok.injEq] at h
+      subst m'
+      exact hinv
+  | cons e rest ih =>
+      intro pos m m' h size hinv
+      simp only [initEntries] at h
+      cases hr : resolvePath? d pos e.path with
+      | none => simp [hr] at h
+      | some p =>
+          obtain ⟨fl, pos'⟩ := p
+          simp only [hr] at h
+          cases hsf : storeField m r fl e.value with
+          | error f => simp [hsf] at h
+          | ok m1 =>
+              simp only [hsf] at h
+              exact ih pos' m1 m' h size (storeField_freshInv hsf hinv)
+
+/-- Initializing a record keeps the fresh-block shape at the object's block. -/
+private theorem initRecord_freshInv {m m' : ObjMem} {r : Ref} {d : RecordDef}
+    {es : List InitEntry} (h : initRecord m r d es = .ok m') {size : Nat}
+    (hinv : FreshInv m.mem r.block size) : FreshInv m'.mem r.block size := by
+  unfold initRecord at h
+  cases hp : packRecord d with
+  | none => simp [hp] at h
+  | some p =>
+      obtain ⟨n, a, fls⟩ := p
+      simp only [hp] at h
+      cases hsb : storeBytes m r (List.replicate n (.byte 0)) with
+      | error f => simp [hsb] at h
+      | ok m0 =>
+          simp only [hsb] at h
+          exact initEntries_freshInv es 0 m0 m' h size (storeBytes_freshInv hsb hinv)
+
 /-! ## Approved memory statements
 
 The statements below are the checked form of the operations above; the
@@ -570,7 +714,77 @@ theorem initRecord_zero {m m' : ObjMem} {r : Ref} {d : RecordDef} {size align : 
     {fls : List FieldLayout} (hp : packRecord d = some (size, align, fls))
     (h : initRecord m r d [] = .ok m') :
     byteView m' r size = .ok (List.replicate size (.byte 0)) := by
-  sorry
+  unfold initRecord at h
+  simp only [hp] at h
+  cases hsb : storeBytes m r (List.replicate size (.byte 0)) with
+  | error f => simp [hsb] at h
+  | ok m0 =>
+      simp only [hsb] at h
+      simp only [initEntries, Except.ok.injEq] at h
+      subst m'
+      unfold storeBytes at hsb
+      cases hblk : m.mem.blocks r.block with
+      | none => simp [hblk] at hsb
+      | some blk =>
+          simp only [hblk] at hsb
+          by_cases hb : r.off + (List.replicate size (MemVal.byte 0)).length > blk.size
+          · rw [ite_eq_left hb] at hsb
+            simp at hsb
+          · rw [ite_eq_right hb] at hsb
+            by_cases hw : !blk.canWrite r.off (List.replicate size (MemVal.byte 0)).length
+            · rw [ite_eq_left hw] at hsb
+              simp at hsb
+            · rw [ite_eq_right hw] at hsb
+              simp only [Except.ok.injEq] at hsb
+              subst m0
+              have hlen : (List.replicate size (MemVal.byte 0)).length = size := by simp
+              have hbound : r.off + size ≤ blk.size := by
+                have hle : r.off + (List.replicate size (MemVal.byte 0)).length ≤ blk.size :=
+                  Nat.le_of_not_gt hb
+                simpa [hlen] using hle
+              have hcells : (List.range size).map (fun i =>
+                    ({ m.mem with
+                       blocks := fun x =>
+                         if x = r.block then
+                           some (blk.writeRange r.off (List.replicate size (MemVal.byte 0)))
+                         else m.mem.blocks x } : Mem).cell? r.block (r.off + i)) =
+                  (List.range size).map (fun _ => some (MemVal.byte 0)) := by
+                apply List.map_congr_left
+                intro i hi
+                have hi' : i < size := by simpa using hi
+                have hlt : r.off + i < blk.size :=
+                  Nat.lt_of_lt_of_le (Nat.add_lt_add_left hi' r.off) hbound
+                have hdata : (blk.writeRange r.off (List.replicate size (MemVal.byte 0))).data
+                    (r.off + i) = MemVal.byte 0 := by
+                  rw [Alloc.writeRange_at blk r.off (List.replicate size (MemVal.byte 0))
+                    (by simpa using hi')]
+                  rw [List.getD_eq_getElem?_getD,
+                    List.getElem?_eq_getElem (l := List.replicate size (MemVal.byte 0))
+                      (i := i) (by simpa using hi')]
+                  simp only [Option.getD_some]
+                  exact List.getElem_replicate (by simpa using hi')
+                simp [Mem.cell?, Alloc.writeRange_size, hlt, hdata]
+              have hanyNone : ((List.range size).map
+                    (fun _ => (some (MemVal.byte 0) : Option MemVal))).any
+                  (fun x => x == none) = false := by
+                rw [List.any_map]
+                exact List.any_eq_false.mpr (fun i _ => by intro hc; cases hc)
+              have hvalEq : ((List.range size).map (fun _ => some (MemVal.byte 0))).map
+                    (fun x => x.getD MemVal.undef) = List.replicate size (.byte 0) := by
+                rw [List.map_map]
+                have hfun : ((fun x => x.getD MemVal.undef) ∘
+                    (fun (_ : Nat) => some (MemVal.byte 0))) =
+                    (fun (_ : Nat) => MemVal.byte 0) := rfl
+                rw [hfun, List.map_const']
+                simp
+              have hanyUndef : (List.replicate size (MemVal.byte 0)).any
+                    (fun x => x == MemVal.undef) = false := by
+                refine List.any_eq_false.mpr (fun cell hcell => ?_)
+                intro hbeq
+                rw [List.eq_of_mem_replicate hcell] at hbeq
+                cases hbeq
+              simp only [byteView, hcells, hanyNone, hvalEq, hanyUndef,
+                Bool.false_eq_true, reduceIte]
 
 theorem initRecord_designated {m m' : ObjMem} {r : Ref} {d : RecordDef}
     {name : String} {v : Val} {fl : FieldLayout}
@@ -578,7 +792,26 @@ theorem initRecord_designated {m m' : ObjMem} {r : Ref} {d : RecordDef}
     (hv : Encodable fl.ty v)
     (h : initRecord m r d [⟨[.field name], v⟩] = .ok m') :
     loadScalar m' ⟨r.block, r.off + fl.offset⟩ fl.ty = .ok (encoded fl.ty v) := by
-  sorry
+  unfold initRecord at h
+  cases hp : packRecord d with
+  | none => simp [fieldLayout?, hp] at hf
+  | some p =>
+      obtain ⟨n, a, fls⟩ := p
+      simp only [hp] at h
+      cases hsb : storeBytes m r (List.replicate n (.byte 0)) with
+      | error f => simp [hsb] at h
+      | ok m0 =>
+          simp only [hsb] at h
+          have hres : resolvePath? d 0 [InitPath.field name] = some (fl, 0) := by
+            simp [resolvePath?, hf]
+          simp only [initEntries, hres] at h
+          cases hsf : storeField m0 r fl v with
+          | error f => simp [hsf] at h
+          | ok m1 =>
+              simp only [hsf, Except.ok.injEq] at h
+              subst m'
+              simp only [storeField, hbf] at hsf
+              exact storeScalar_load hsf hv
 
 theorem initRecord_designated_canonical {m m' : ObjMem} {r : Ref} {d : RecordDef}
     {name : String} {v : Val} {fl : FieldLayout}
@@ -586,7 +819,26 @@ theorem initRecord_designated_canonical {m m' : ObjMem} {r : Ref} {d : RecordDef
     (hv : Canonical fl.ty v)
     (h : initRecord m r d [⟨[.field name], v⟩] = .ok m') :
     loadScalar m' ⟨r.block, r.off + fl.offset⟩ fl.ty = .ok v := by
-  sorry
+  unfold initRecord at h
+  cases hp : packRecord d with
+  | none => simp [fieldLayout?, hp] at hf
+  | some p =>
+      obtain ⟨n, a, fls⟩ := p
+      simp only [hp] at h
+      cases hsb : storeBytes m r (List.replicate n (.byte 0)) with
+      | error f => simp [hsb] at h
+      | ok m0 =>
+          simp only [hsb] at h
+          have hres : resolvePath? d 0 [InitPath.field name] = some (fl, 0) := by
+            simp [resolvePath?, hf]
+          simp only [initEntries, hres] at h
+          cases hsf : storeField m0 r fl v with
+          | error f => simp [hsf] at h
+          | ok m1 =>
+              simp only [hsf, Except.ok.injEq] at h
+              subst m'
+              simp only [storeField, hbf] at hsf
+              exact storeScalar_load_canonical hsf hv
 
 theorem compoundLit_fresh {m m' : ObjMem} {d : RecordDef} {es : List InitEntry}
     {r : Ref} {size align : Nat} {fls : List FieldLayout}
@@ -596,7 +848,30 @@ theorem compoundLit_fresh {m m' : ObjMem} {d : RecordDef} {es : List InitEntry}
       m.mem.block? r.block = none ∧
       (∃ blk, m'.mem.block? r.block = some blk ∧ blk.size = size ∧
         blk.canWrite 0 size = true) := by
-  sorry
+  unfold compoundLit at h
+  cases hblk : m.mem.block? m.mem.next with
+  | some x => simp [hblk] at h
+  | none =>
+      simp only [hblk, hp] at h
+      split at h
+      · simp at h
+      · rename_i m0 hir
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨hm, hr⟩ := h
+        subst m0
+        subst r
+        have hfinv : FreshInv m'.mem (m.mem.alloc size).snd size :=
+          initRecord_freshInv hir (Mem.alloc_freshInv m.mem size)
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · rfl
+        · have hnext := hfinv.1
+          rw [show (m.mem.alloc size).snd = m.mem.next from rfl] at hnext
+          exact hnext
+        · show m.mem.block? (m.mem.alloc size).snd = none
+          rw [show (m.mem.alloc size).snd = m.mem.next from rfl]
+          exact hblk
+        · obtain ⟨blk, hblocks, hsize', hwr⟩ := hfinv.2
+          exact ⟨blk, hblocks, hsize', by simp [Alloc.canWrite, hwr]⟩
 
 set_option linter.unusedVariables false in
 theorem vaArg_advance {vl : VaList} {t : OTy} {v : Val} {vl' : VaList}
