@@ -258,6 +258,10 @@ case_bufsize(size_t ranges)
 /*
  * Format the mapping lines exactly as write_mapping does.  The buffer must be
  * the extent-sized allocation case_bufsize names.
+ *
+ * E2E_MUT_SWAP_COLUMNS is a mutation-control switch: when it is defined the
+ * formatter passes the columns in the other order.  A normal build leaves it
+ * undefined, and the format string and extent expression stay unique.
  */
 static size_t
 format_mappings(char *buf, size_t bufsize, const struct map_range *mappings,
@@ -268,7 +272,11 @@ format_mappings(char *buf, size_t bufsize, const struct map_range *mappings,
 
 	for (k = 0; k < ranges; k++) {
 		pos = seprintf(pos, end, "%lu %lu %lu\n",
+#ifdef E2E_MUT_SWAP_COLUMNS
+		    mappings[k].lower, mappings[k].upper,
+#else
 		    mappings[k].upper, mappings[k].lower,
+#endif
 		    mappings[k].count);
 	}
 	if (pos == NULL || pos == end) {

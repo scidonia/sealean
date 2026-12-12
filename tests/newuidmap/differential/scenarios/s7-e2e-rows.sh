@@ -27,36 +27,42 @@
 # absent mode as a prerequisite-blocked exit 2 with a named diagnostic, so the
 # pre-slice observation is never a silent pass.
 #
-# A1  Unmutated: exit 0; exactly nineteen "PASS e2e/..." rows in the order
+# A1  Unmutated: exit 0; exactly twenty-two "PASS e2e/..." rows in the order
 #     cases-schema, cases-ids, trace-schema, trace-coverage, trace-bytes,
 #     trace-extent, trace-failures, profile, sites, then the eight case rows in
-#     the trace's request order, then alloc and writeerr; the single SKIP row
+#     the trace's request order, then alloc, writeerr, control/swap-columns,
+#     control/weakened-predicate and control/altered-bound; the single SKIP row
 #     "SKIP e2e/trace: no --trace supplied"; last line exactly
-#     "19 passed, 0 failed, 1 skipped", equal to the counts recomputed from
+#     "22 passed, 0 failed, 1 skipped", equal to the counts recomputed from
 #     the printed rows.
 # A2  Byte cut C1: with the driver's seprintf arguments swapped, exit 1;
-#     exactly six FAIL rows, e2e/e2e-distinct, e2e/e2e-hex, e2e/e2e-max,
-#     e2e/e2e-two-rows, e2e/e2e-upper-edge and e2e/writeerr, each with its
+#     exactly nine FAIL rows, e2e/e2e-distinct, e2e/e2e-hex, e2e/e2e-max,
+#     e2e/e2e-two-rows, e2e/e2e-upper-edge and e2e/writeerr each with its
 #     exact "expected bytes ..." detail (the write record carries
-#     e2e-distinct's bytes); thirteen PASS e2e/ rows; the SKIP row; last line
-#     exactly "13 passed, 6 failed, 1 skipped".
+#     e2e-distinct's bytes), plus the three control rows, whose
+#     unmutated-green precondition fails against the swapped base driver and
+#     lists the six observed ids; thirteen PASS e2e/ rows; the SKIP row; last
+#     line exactly "13 passed, 9 failed, 1 skipped".
 # A3  Rejection cut C2: with the request rejection output formatted as an
 #     accepted observation, exit 1; exactly e2e/e2e-count-zero and
-#     e2e/e2e-syntax FAIL with detail "expected outcome rejected, observed ok";
-#     the mandated write rejection line is untouched; seventeen PASS e2e/ rows;
-#     the SKIP row; last line exactly "17 passed, 2 failed, 1 skipped".
+#     e2e/e2e-syntax FAIL with detail "expected outcome rejected, observed ok",
+#     and the three control rows fail the same precondition listing those two
+#     ids; the mandated write rejection line is untouched; seventeen PASS e2e/
+#     rows; the SKIP row; last line exactly
+#     "17 passed, 5 failed, 1 skipped".
 # A4  Trace route: four generated doubles. A protocol-only double and a
 #     protocol-plus-stderr-log double each make e2e/trace PASS with the exact
-#     "20 passed, 0 failed, 0 skipped"; a double with one extra stdout line
+#     "23 passed, 0 failed, 0 skipped"; a double with one extra stdout line
 #     fails e2e/trace with detail "trace output differs from
 #     tests/newuidmap/differential/e2e.trace.tsv", and a double exiting 3 fails
 #     it with detail "trace executable exited non-zero"; each failing run is
-#     exactly "19 passed, 1 failed, 0 skipped" with exit 1.
+#     exactly "22 passed, 1 failed, 0 skipped" with exit 1.
 # A5  Sites cut C3: with one comment line carrying the format literal again,
 #     exit 1; exactly e2e/sites FAIL with detail "transcription site occurs 2
-#     times in tests/newuidmap/differential/e2e.c: "%lu %lu %lu\n""; eighteen
-#     PASS e2e/ rows; the SKIP row; last line exactly
-#     "18 passed, 1 failed, 1 skipped".
+#     times in tests/newuidmap/differential/e2e.c: "%lu %lu %lu\n""; the three
+#     control rows stay green because the appended comment changes no
+#     behaviour; twenty-one PASS e2e/ rows; the SKIP row; last line exactly
+#     "21 passed, 1 failed, 1 skipped".
 # A6  Boundary conditions: a copy without e2e.cases.tsv and a copy without
 #     e2e.trace.tsv each exit 2 under --e2e with no PASS, FAIL or SKIP row and
 #     no summary line, and carry "cannot read fixture file: <the affected
@@ -325,7 +331,7 @@ check_setup_error() { # BASE REL
   fi
 }
 
-# The nineteen rows, in order, of the unmutated command.
+# The twenty-two rows, in order, of the unmutated command.
 EXPECTED_ROWS=(
   e2e/cases-schema
   e2e/cases-ids
@@ -346,6 +352,9 @@ EXPECTED_ROWS=(
   e2e/e2e-upper-edge
   e2e/alloc
   e2e/writeerr
+  e2e/control/swap-columns
+  e2e/control/weakened-predicate
+  e2e/control/altered-bound
 )
 
 SKIP_LINE='SKIP e2e/trace: no --trace supplied'
@@ -372,8 +381,8 @@ check_green_e2e() { # BASE
   if [ "$STATUS1" -ne 0 ]; then
     add_problem "exit $STATUS1 instead of 0"
   fi
-  if [ "$(count_rows '^PASS e2e/' "$out")" -ne 19 ]; then
-    add_problem "$(count_rows '^PASS e2e/' "$out") PASS e2e/... row(s) instead of 19"
+  if [ "$(count_rows '^PASS e2e/' "$out")" -ne 22 ]; then
+    add_problem "$(count_rows '^PASS e2e/' "$out") PASS e2e/... row(s) instead of 22"
   fi
   if [ "$(count_rows '^FAIL ' "$out")" -ne 0 ]; then
     add_problem "$(count_rows '^FAIL ' "$out") FAIL row(s) instead of 0"
@@ -383,7 +392,7 @@ check_green_e2e() { # BASE
   fi
   grep -Fxq -- "$SKIP_LINE" "$out" ||
     add_problem "no SKIP row '$SKIP_LINE'"
-  check_summary "$out" '19 passed, 0 failed, 1 skipped'
+  check_summary "$out" '22 passed, 0 failed, 1 skipped'
   check_row_order "$out"
 }
 
@@ -446,10 +455,13 @@ pass_assertion() { # LABEL
 
 # Replace exactly one occurrence of a literal fragment inside a disposable
 # copy, and verify the result: one line rewritten, the old fragment gone, the
-# new fragment present once, and the line count unchanged. The fragment passes
+# new fragment present NEW_COUNT times (default 1), and the line count
+# unchanged. The swapped-column cut lands on the #else arm of the driver's
+# format switch, so its rewritten line carries the same text as the mutant
+# arm's line and the new fragment is expected twice. The fragment passes
 # through the environment so that backslashes are taken literally.
-rewrite_fragment() { # FILE OLD NEW
-  local file=$1 old=$2 new=$3 before after
+rewrite_fragment() { # FILE OLD NEW [NEW_COUNT]
+  local file=$1 old=$2 new=$3 want=${4:-1} before after
 
   before=$(wc -l < "$file") || return 1
   OLD=$old NEW=$new awk '
@@ -469,7 +481,7 @@ rewrite_fragment() { # FILE OLD NEW
   after=$(wc -l < "$file") || return 1
   [ "$before" -eq "$after" ] || return 1
   [ "$(grep -Fc -- "$old" "$file" || true)" -eq 0 ] || return 1
-  [ "$(grep -Fc -- "$new" "$file" || true)" -eq 1 ]
+  [ "$(grep -Fc -- "$new" "$file" || true)" -eq "$want" ]
 }
 
 append_line() { # FILE LINE
@@ -527,7 +539,7 @@ check_green_e2e "$tmp/unmutated"
 
 if [ -n "$problem" ]; then
   fail_assertion 'A1 unmutated rows are green' "$tmp/unmutated" \
-    'exit 0, the nineteen PASS e2e/ rows in order, the SKIP row for e2e/trace, last line "19 passed, 0 failed, 1 skipped"'
+    'exit 0, the twenty-two PASS e2e/ rows in order, the SKIP row for e2e/trace, last line "22 passed, 0 failed, 1 skipped"'
 fi
 pass_assertion 'A1 unmutated rows are green'
 
@@ -542,7 +554,7 @@ run_pair "$dest/tools/newuidmap_differential.sh" "$tmp/a2-control" \
   --e2e --source "$SOURCE"
 check_green_e2e "$tmp/a2-control"
 if [ -n "$problem" ]; then
-  fail_assertion 'A2 swapped columns fail exactly six case rows' "$tmp/a2-control" \
+  fail_assertion 'A2 swapped columns fail exactly six case rows and the three controls' "$tmp/a2-control" \
     'the unmutated control copy is green before any cut'
 fi
 
@@ -551,11 +563,11 @@ dest=$tmp/cut-c1
 stage_copy "$dest" || die_setup "cannot stage the C1 copy"
 rewrite_fragment "$dest/$E2E_C_REL" \
   'mappings[k].upper, mappings[k].lower,' \
-  'mappings[k].lower, mappings[k].upper,' ||
+  'mappings[k].lower, mappings[k].upper,' 2 ||
   die_setup "cannot swap the seprintf columns in the driver copy"
 run_pair "$dest/tools/newuidmap_differential.sh" "$tmp/cut-c1" \
   --e2e --source "$SOURCE"
-check_failing_run "$tmp/cut-c1" '13 passed, 6 failed, 1 skipped' 13 6 1
+check_failing_run "$tmp/cut-c1" '13 passed, 9 failed, 1 skipped' 13 9 1
 out=$tmp/cut-c1.1.out
 check_fail_line "$out" 'FAIL e2e/e2e-distinct: expected bytes 31323334352036373820390a, observed 36373820313233343520390a'
 check_fail_line "$out" 'FAIL e2e/e2e-hex: expected bytes 3136203020310a, observed 3020313620310a'
@@ -563,11 +575,15 @@ check_fail_line "$out" 'FAIL e2e/e2e-two-rows: expected bytes 31203220330a343030
 check_fail_line "$out" 'FAIL e2e/e2e-max: expected bytes 34323934393637323933203432393439363732393420310a, observed 34323934393637323934203432393439363732393320310a'
 check_fail_line "$out" 'FAIL e2e/e2e-upper-edge: expected bytes 34323934393637323934203020310a, observed 30203432393439363732393420310a'
 check_fail_line "$out" 'FAIL e2e/writeerr: expected bytes 31323334352036373820390a, observed 36373820313233343520390a'
+CONTROL_C1_DETAIL='the unmutated driver did not compare green against tests/newuidmap/differential/e2e.trace.tsv (e2e/e2e-distinct e2e/e2e-hex e2e/e2e-max e2e/e2e-two-rows e2e/e2e-upper-edge e2e/writeerr)'
+check_fail_line "$out" "FAIL e2e/control/swap-columns: $CONTROL_C1_DETAIL"
+check_fail_line "$out" "FAIL e2e/control/weakened-predicate: $CONTROL_C1_DETAIL"
+check_fail_line "$out" "FAIL e2e/control/altered-bound: $CONTROL_C1_DETAIL"
 if [ -n "$problem" ]; then
-  fail_assertion 'A2 swapped columns fail exactly six case rows' "$tmp/cut-c1" \
-    'exit 1, the six named FAIL rows with their expected-bytes details, thirteen PASS e2e/ rows, the SKIP row, last line "13 passed, 6 failed, 1 skipped"'
+  fail_assertion 'A2 swapped columns fail exactly six case rows and the three controls' "$tmp/cut-c1" \
+    'exit 1, the six named FAIL rows with their expected-bytes details, the three control rows failing their unmutated-green precondition with the six observed ids, thirteen PASS e2e/ rows, the SKIP row, last line "13 passed, 9 failed, 1 skipped"'
 fi
-pass_assertion 'A2 swapped columns fail exactly six case rows'
+pass_assertion 'A2 swapped columns fail exactly six case rows and the three controls'
 
 # --- A3: the rejection-output cut ---------------------------------------
 
@@ -580,13 +596,17 @@ rewrite_fragment "$dest/$E2E_C_REL" \
   die_setup "cannot rewrite the rejection output in the driver copy"
 run_pair "$dest/tools/newuidmap_differential.sh" "$tmp/cut-c2" \
   --e2e --source "$SOURCE"
-check_failing_run "$tmp/cut-c2" '17 passed, 2 failed, 1 skipped' 17 2 1
+check_failing_run "$tmp/cut-c2" '17 passed, 5 failed, 1 skipped' 17 5 1
 out=$tmp/cut-c2.1.out
 check_fail_line "$out" 'FAIL e2e/e2e-count-zero: expected outcome rejected, observed ok'
 check_fail_line "$out" 'FAIL e2e/e2e-syntax: expected outcome rejected, observed ok'
+CONTROL_C2_DETAIL='the unmutated driver did not compare green against tests/newuidmap/differential/e2e.trace.tsv (e2e/e2e-count-zero e2e/e2e-syntax)'
+check_fail_line "$out" "FAIL e2e/control/swap-columns: $CONTROL_C2_DETAIL"
+check_fail_line "$out" "FAIL e2e/control/weakened-predicate: $CONTROL_C2_DETAIL"
+check_fail_line "$out" "FAIL e2e/control/altered-bound: $CONTROL_C2_DETAIL"
 if [ -n "$problem" ]; then
   fail_assertion 'A3 a rejection reported as acceptance fails both rejection rows' "$tmp/cut-c2" \
-    'exit 1, e2e/e2e-count-zero and e2e/e2e-syntax FAIL with "expected outcome rejected, observed ok", seventeen PASS e2e/ rows, last line "17 passed, 2 failed, 1 skipped"'
+    'exit 1, e2e/e2e-count-zero and e2e/e2e-syntax FAIL with "expected outcome rejected, observed ok", the three control rows failing the same precondition with those ids, seventeen PASS e2e/ rows, last line "17 passed, 5 failed, 1 skipped"'
 fi
 pass_assertion 'A3 a rejection reported as acceptance fails both rejection rows'
 
@@ -601,8 +621,8 @@ run_pair "$TOOL" "$tmp/trace-protocol" \
 check_stability "$tmp/trace-protocol"
 out=$tmp/trace-protocol.1.out
 [ "$STATUS1" -eq 0 ] || add_problem "protocol-only: exit $STATUS1 instead of 0"
-if [ "$(count_rows '^PASS e2e/' "$out")" -ne 20 ]; then
-  add_problem "protocol-only: $(count_rows '^PASS e2e/' "$out") PASS e2e/... row(s) instead of 20"
+if [ "$(count_rows '^PASS e2e/' "$out")" -ne 23 ]; then
+  add_problem "protocol-only: $(count_rows '^PASS e2e/' "$out") PASS e2e/... row(s) instead of 23"
 fi
 if [ "$(count_rows '^FAIL ' "$out")" -ne 0 ]; then
   add_problem "protocol-only: $(count_rows '^FAIL ' "$out") FAIL row(s) instead of 0"
@@ -612,15 +632,15 @@ if [ "$(count_rows '^SKIP ' "$out")" -ne 0 ]; then
 fi
 grep -Fxq -- 'PASS e2e/trace' "$out" ||
   add_problem "protocol-only: no PASS row for e2e/trace"
-check_summary "$out" '20 passed, 0 failed, 0 skipped'
+check_summary "$out" '23 passed, 0 failed, 0 skipped'
 
 run_pair "$TOOL" "$tmp/trace-stderr" \
   --e2e --source "$SOURCE" --trace "$tmp/doubles/protocol-stderr.sh"
 check_stability "$tmp/trace-stderr"
 out=$tmp/trace-stderr.1.out
 [ "$STATUS1" -eq 0 ] || add_problem "protocol with stderr log: exit $STATUS1 instead of 0"
-if [ "$(count_rows '^PASS e2e/' "$out")" -ne 20 ]; then
-  add_problem "protocol with stderr log: $(count_rows '^PASS e2e/' "$out") PASS e2e/... row(s) instead of 20"
+if [ "$(count_rows '^PASS e2e/' "$out")" -ne 23 ]; then
+  add_problem "protocol with stderr log: $(count_rows '^PASS e2e/' "$out") PASS e2e/... row(s) instead of 23"
 fi
 if [ "$(count_rows '^FAIL ' "$out")" -ne 0 ]; then
   add_problem "protocol with stderr log: $(count_rows '^FAIL ' "$out") FAIL row(s) instead of 0"
@@ -630,29 +650,29 @@ if [ "$(count_rows '^SKIP ' "$out")" -ne 0 ]; then
 fi
 grep -Fxq -- 'PASS e2e/trace' "$out" ||
   add_problem "protocol with stderr log: no PASS row for e2e/trace"
-check_summary "$out" '20 passed, 0 failed, 0 skipped'
+check_summary "$out" '23 passed, 0 failed, 0 skipped'
 
 if [ -n "$problem" ]; then
   fail_assertion 'A4 a matching trace executable passes the trace row' "$tmp/trace-protocol" \
-    'exit 0, twenty PASS e2e/ rows including e2e/trace, no SKIP row, last line "20 passed, 0 failed, 0 skipped"'
+    'exit 0, twenty-three PASS e2e/ rows including e2e/trace, no SKIP row, last line "23 passed, 0 failed, 0 skipped"'
 fi
 
 problem=
 run_pair "$TOOL" "$tmp/trace-extra" \
   --e2e --source "$SOURCE" --trace "$tmp/doubles/extra-stdout.sh"
-check_failing_run "$tmp/trace-extra" '19 passed, 1 failed, 0 skipped' 19 1 0
+check_failing_run "$tmp/trace-extra" '22 passed, 1 failed, 0 skipped' 22 1 0
 check_fail_line "$tmp/trace-extra.1.out" \
   "FAIL e2e/trace: trace output differs from $E2E_TRACE_REL"
 
 run_pair "$TOOL" "$tmp/trace-exit3" \
   --e2e --source "$SOURCE" --trace "$tmp/doubles/exit-3.sh"
-check_failing_run "$tmp/trace-exit3" '19 passed, 1 failed, 0 skipped' 19 1 0
+check_failing_run "$tmp/trace-exit3" '22 passed, 1 failed, 0 skipped' 22 1 0
 check_fail_line "$tmp/trace-exit3.1.out" \
   'FAIL e2e/trace: trace executable exited non-zero'
 
 if [ -n "$problem" ]; then
   fail_assertion 'A4 a diverging trace executable fails the trace row' "$tmp/trace-extra" \
-    'exit 1, one FAIL e2e/trace row naming the byte difference or the non-zero exit, nineteen PASS e2e/ rows, last line "19 passed, 1 failed, 0 skipped"'
+    'exit 1, one FAIL e2e/trace row naming the byte difference or the non-zero exit, twenty-two PASS e2e/ rows, last line "22 passed, 1 failed, 0 skipped"'
 fi
 pass_assertion 'A4 the trace route is pinned by the protocol doubles'
 
@@ -667,12 +687,12 @@ append_line "$dest/$E2E_C_REL" '/* transcribed again: "%lu %lu %lu\n" */' ||
   die_setup "the duplicated format literal does not occur twice after the cut"
 run_pair "$dest/tools/newuidmap_differential.sh" "$tmp/cut-c3" \
   --e2e --source "$SOURCE"
-check_failing_run "$tmp/cut-c3" '18 passed, 1 failed, 1 skipped' 18 1 1
+check_failing_run "$tmp/cut-c3" '21 passed, 1 failed, 1 skipped' 21 1 1
 check_fail_line "$tmp/cut-c3.1.out" \
   "FAIL e2e/sites: transcription site occurs 2 times in $E2E_C_REL: \"%lu %lu %lu\\n\""
 if [ -n "$problem" ]; then
   fail_assertion 'A5 a duplicated format literal fails the sites row' "$tmp/cut-c3" \
-    'exit 1, one FAIL e2e/sites row naming the twice-seen format literal, eighteen PASS e2e/ rows, last line "18 passed, 1 failed, 1 skipped"'
+    'exit 1, one FAIL e2e/sites row naming the twice-seen format literal, twenty-one PASS e2e/ rows with the three control rows green, last line "21 passed, 1 failed, 1 skipped"'
 fi
 pass_assertion 'A5 a duplicated format literal fails the sites row'
 

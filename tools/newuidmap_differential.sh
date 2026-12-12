@@ -2063,18 +2063,20 @@ load_e2e_trace() {
   done < "$ROOT/$E2E_TRACE_REL"
 }
 
-# Build the observation driver against the supplied tree with the recipe the
-# driver was written for: the pinned get_map_ranges, write_full and the
-# formatting units, with a generated config.h and force-included proto.h.
-setup_e2e() {
+E2E_CC=()
+E2E_CC_READY=0
+
+# Establish the compiler command and the generated headers the driver needs.
+# The pinned-tree check runs once, before any driver is built.
+setup_e2e_toolchain() {
   local out
-  local -a cc=(cc)
 
-  [ "$E2E_BUILT" -eq 0 ] || return 0
+  [ "$E2E_CC_READY" -eq 0 ] || return 0
 
+  E2E_CC=(cc)
   if [ -n "$CC_ARG" ]; then
-    read -r -a cc <<< "$CC_ARG"
-    [ "${#cc[@]}" -gt 0 ] || setup_error "--cc: empty compiler command"
+    read -r -a E2E_CC <<< "$CC_ARG"
+    [ "${#E2E_CC[@]}" -gt 0 ] || setup_error "--cc: empty compiler command"
   fi
 
   if ! out=$(bash "$ROOT/tools/newuidmap_source_pin.sh" --check \
@@ -2101,12 +2103,24 @@ setup_e2e() {
     > "$WORK/proto.h" ||
     setup_error "cannot write $WORK/proto.h"
 
-  if ! out=$("${cc[@]}" -std=gnu2x -O2 -Wall -Wextra \
+  E2E_CC_READY=1
+}
+
+# Compile the observation driver against IDMAPPING in place of the supplied
+# tree's lib/idmapping.c, with any extra compiler flags. A build failure is a
+# setup error.
+e2e_compile() { # OUT IDMAPPING [EXTRA...]
+  local driver_out=$1 idmap=$2
+  shift 2
+  local out
+
+  if ! out=$("${E2E_CC[@]}" -std=gnu2x -O2 -Wall -Wextra \
+      "$@" \
       -Wl,--wrap=reallocarray \
       -D_PROTOTYPES_H -include "$WORK/proto.h" \
       -I"$WORK" -I"$SOURCE_ARG/lib" -I"$SOURCE_ARG" \
-      -o "$E2E_DRIVER" "$ROOT/$E2E_C_REL" \
-      "$SOURCE_ARG/lib/idmapping.c" \
+      -o "$driver_out" "$ROOT/$E2E_C_REL" \
+      "$idmap" \
       "$SOURCE_ARG/lib/write_full.c" \
       "$SOURCE_ARG/lib/io/fprintf.c" \
       "$SOURCE_ARG/lib/atoi/strtoi/strtoi.c" \
@@ -2115,8 +2129,19 @@ setup_e2e() {
       "$SOURCE_ARG/lib/string/sprintf/seprintf.c" \
       "$SOURCE_ARG/lib/string/sprintf/stprintf.c" 2>&1); then
     [ -n "$out" ] && printf '%s\n' "$out" >&2
-    exit 2
+    return 1
   fi
+  return 0
+}
+
+# Build the observation driver against the supplied tree with the recipe the
+# driver was written for: the pinned get_map_ranges, write_full and the
+# formatting units, with a generated config.h and force-included proto.h.
+setup_e2e() {
+  [ "$E2E_BUILT" -eq 0 ] || return 0
+  setup_e2e_toolchain
+  e2e_compile "$E2E_DRIVER" "$SOURCE_ARG/lib/idmapping.c" ||
+    setup_error "cannot build the e2e observation driver"
   E2E_BUILT=1
 }
 
@@ -2399,6 +2424,506 @@ run_e2e_writeerr() {
   row_pass e2e/writeerr
 }
 
+# --- --e2e: subject-side mutation controls ------------------------------
+
+# The controls rebuild the subject with one defect each and require the
+# comparison to reject exactly the named rows. These comparisons print no row
+# and leave the global counters untouched; the outcome is in the CONTROL_*
+# arrays.
+declare -a CONTROL_FAILED_IDS=()
+declare -A CONTROL_KIND=() CONTROL_DETAIL=()
+CONTROL_STATUS=0
+CONTROL_PARSE_ERROR=
+
+control_reset() {
+  CONTROL_FAILED_IDS=()
+  CONTROL_KIND=()
+  CONTROL_DETAIL=()
+  CONTROL_STATUS=0
+  CONTROL_PARSE_ERROR=
+}
+
+control_fail() { # ID KIND DETAIL
+  CONTROL_FAILED_IDS+=("$1")
+  CONTROL_KIND[$1]=$2
+  CONTROL_DETAIL[$1]=$3
+  CONTROL_STATUS=1
+}
+
+# Parse the driver's request observations into E2E_OBS_*. Returns 1 with
+# CONTROL_PARSE_ERROR set on a malformed line, a duplicate id or an id the
+# trace does not carry.
+control_parse_request() { # FILE
+  local file=$1 line id
+  local -A seen=()
+
+  E2E_OBS_OUTCOME=()
+  E2E_OBS_HEX=()
+  E2E_OBS_LEN=()
+  E2E_OBS_BUF=()
+  if [ ! -f "$file" ]; then
+    CONTROL_PARSE_ERROR="observation output cannot be read: $file"
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    split_tabs "$line"
+    if [ "${#FIELDS[@]}" -ne 7 ] ||
+       [ "${FIELDS[0]}" != e2e ] ||
+       [ "${FIELDS[1]}" != request ] ||
+       [ -z "${FIELDS[2]}" ]; then
+      CONTROL_PARSE_ERROR="unparseable e2e observation line: $line"
+      return 1
+    fi
+    id=${FIELDS[2]}
+    if [ -n "${seen[$id]+set}" ]; then
+      CONTROL_PARSE_ERROR="duplicate e2e case id in observation: $id"
+      return 1
+    fi
+    seen[$id]=1
+    if [ -z "${E2E_TRACE_OUTCOME[$id]+set}" ]; then
+      CONTROL_PARSE_ERROR="unexpected e2e case id in observation: $id"
+      return 1
+    fi
+    E2E_OBS_OUTCOME[$id]=${FIELDS[3]}
+    E2E_OBS_HEX[$id]=${FIELDS[4]}
+    E2E_OBS_LEN[$id]=${FIELDS[5]}
+    E2E_OBS_BUF[$id]=${FIELDS[6]}
+  done < "$file"
+  return 0
+}
+
+# Run DRIVER's request action and parse the result. Returns 1 with
+# CONTROL_PARSE_ERROR set when the action exits non-zero or its output is
+# malformed.
+control_observe_requests() { # DRIVER
+  local driver=$1 status
+
+  "$driver" request "$ROOT/$E2E_CASES_REL" \
+    > "$WORK/e2e.control.obs" 2> "$WORK/e2e.control.obs.err"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    CONTROL_PARSE_ERROR="request action exited $status"
+    return 1
+  fi
+  control_parse_request "$WORK/e2e.control.obs"
+}
+
+control_compare_request() { # ID
+  local id=$1 exp obs
+
+  if [ -z "${E2E_OBS_OUTCOME[$id]+set}" ]; then
+    control_fail "e2e/$id" missing "driver reported no row"
+    return
+  fi
+  exp=${E2E_TRACE_OUTCOME[$id]}
+  obs=${E2E_OBS_OUTCOME[$id]}
+  if [ "$exp" != "$obs" ]; then
+    control_fail "e2e/$id" outcome "expected outcome $exp, observed $obs"
+    return
+  fi
+  case $exp in
+    ok)
+      if [ "${E2E_TRACE_HEX[$id]}" != "${E2E_OBS_HEX[$id]}" ]; then
+        control_fail "e2e/$id" bytes \
+          "expected bytes ${E2E_TRACE_HEX[$id]}, observed ${E2E_OBS_HEX[$id]}"
+        return
+      fi
+      if [ "${E2E_TRACE_LEN[$id]}" != "${E2E_OBS_LEN[$id]}" ]; then
+        control_fail "e2e/$id" length \
+          "expected length ${E2E_TRACE_LEN[$id]}, observed ${E2E_OBS_LEN[$id]}"
+        return
+      fi
+      if [ "${E2E_TRACE_BUF[$id]}" != "${E2E_OBS_BUF[$id]}" ]; then
+        control_fail "e2e/$id" extent \
+          "expected extent ${E2E_TRACE_BUF[$id]}, observed ${E2E_OBS_BUF[$id]}"
+        return
+      fi
+      ;;
+    rejected)
+      if [ "${E2E_OBS_HEX[$id]}" != "-" ] ||
+         [ "${E2E_OBS_LEN[$id]}" != "-" ] ||
+         [ "${E2E_OBS_BUF[$id]}" != "-" ]; then
+        control_fail "e2e/$id" rejected-fields \
+          "rejected row must carry no bytes, length or extent"
+        return
+      fi
+      ;;
+    *)
+      control_fail "e2e/$id" trace \
+        "trace request outcome $exp is not ok or rejected"
+      return
+      ;;
+  esac
+}
+
+control_compare_requests() {
+  local id
+
+  for id in "${E2E_TRACE_CASES[@]}"; do
+    control_compare_request "$id"
+  done
+}
+
+# Run DRIVER's write action for the trace's write case and compare it
+# quietly, reporting any failure as e2e/writeerr.
+control_compare_write() { # DRIVER
+  local driver=$1 status=0 line count res hex len buf fd
+
+  if [ -z "$E2E_TRACE_WRITE_CASE" ]; then
+    control_fail e2e/writeerr trace "trace has no write record"
+    return
+  fi
+  "$driver" write "$ROOT/$E2E_CASES_REL" "$E2E_TRACE_WRITE_CASE" \
+    > "$WORK/e2e.control.write" 2> "$WORK/e2e.control.write.err"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    control_fail e2e/writeerr status "expected exit 0, observed $status"
+    return
+  fi
+  count=$(wc -l < "$WORK/e2e.control.write" | tr -d ' ')
+  if [ "$count" -ne 1 ]; then
+    control_fail e2e/writeerr unparseable \
+      "expected one stdout line, observed $count"
+    return
+  fi
+  line=$(cat "$WORK/e2e.control.write")
+  split_tabs "$line"
+  if [ "${#FIELDS[@]}" -ne 8 ] ||
+     [ "${FIELDS[0]}" != e2e ] ||
+     [ "${FIELDS[1]}" != write ] ||
+     [ "${FIELDS[2]}" != "$E2E_TRACE_WRITE_CASE" ]; then
+    control_fail e2e/writeerr unparseable \
+      "unparseable write observation: $line"
+    return
+  fi
+  if [ "$E2E_TRACE_WRITE_OUTCOME" = rejected ]; then
+    if [ "${FIELDS[3]}" != rejected ]; then
+      control_fail e2e/writeerr outcome \
+        "expected outcome rejected, observed ${FIELDS[3]}"
+    fi
+    return
+  fi
+  if [ "$E2E_TRACE_WRITE_OUTCOME" != writeError ]; then
+    control_fail e2e/writeerr trace \
+      "trace write outcome $E2E_TRACE_WRITE_OUTCOME is not writeError"
+    return
+  fi
+  res=${FIELDS[3]}
+  hex=${FIELDS[4]}
+  len=${FIELDS[5]}
+  buf=${FIELDS[6]}
+  fd=${FIELDS[7]}
+  if [ "$res" != -1 ]; then
+    control_fail e2e/writeerr res \
+      "expected outcome writeError (res -1), observed res $res"
+    return
+  fi
+  if [ "$hex" != "$E2E_TRACE_WRITE_HEX" ]; then
+    control_fail e2e/writeerr bytes \
+      "expected bytes $E2E_TRACE_WRITE_HEX, observed $hex"
+    return
+  fi
+  if [ "$len" != "$E2E_TRACE_WRITE_LEN" ]; then
+    control_fail e2e/writeerr length \
+      "expected length $E2E_TRACE_WRITE_LEN, observed $len"
+    return
+  fi
+  if [ "$buf" != "$E2E_TRACE_WRITE_BUF" ]; then
+    control_fail e2e/writeerr extent \
+      "expected extent $E2E_TRACE_WRITE_BUF, observed $buf"
+    return
+  fi
+  case $fd in
+    ''|*[!0-9]*)
+      control_fail e2e/writeerr fd \
+        "expected a non-negative descriptor, observed $fd"
+      return
+      ;;
+  esac
+}
+
+# The required failing set for one control: id -> expected detail class, and
+# optionally the exact detail text.
+declare -A CONTROL_EXPECT_KIND=() CONTROL_EXPECT_DETAIL=()
+
+control_expect() { # ID KIND [DETAIL]
+  CONTROL_EXPECT_KIND[$1]=$2
+  if [ "$#" -ge 3 ]; then
+    CONTROL_EXPECT_DETAIL[$1]=$3
+  fi
+}
+
+control_verdict() { # NAME
+  local name=$1 id detail
+  local -a missing=() unexpected=()
+
+  for id in "${!CONTROL_EXPECT_KIND[@]}"; do
+    if [ -z "${CONTROL_KIND[$id]+set}" ]; then
+      missing+=("$id")
+      continue
+    fi
+    if [ "${CONTROL_KIND[$id]}" != "${CONTROL_EXPECT_KIND[$id]}" ]; then
+      missing+=("$id: ${CONTROL_KIND[$id]} (expected ${CONTROL_EXPECT_KIND[$id]})")
+      continue
+    fi
+    if [ -n "${CONTROL_EXPECT_DETAIL[$id]:-}" ] &&
+       [ "${CONTROL_DETAIL[$id]}" != "${CONTROL_EXPECT_DETAIL[$id]}" ]; then
+      missing+=("$id: ${CONTROL_DETAIL[$id]}")
+    fi
+  done
+  for id in "${CONTROL_FAILED_IDS[@]}"; do
+    if [ -z "${CONTROL_EXPECT_KIND[$id]+set}" ]; then
+      unexpected+=("$id")
+    fi
+  done
+
+  if [ "${#missing[@]}" -eq 0 ] && [ "${#unexpected[@]}" -eq 0 ] &&
+     [ "${#CONTROL_FAILED_IDS[@]}" -eq "${#CONTROL_EXPECT_KIND[@]}" ]; then
+    row_pass "e2e/control/$name"
+    return
+  fi
+  detail="missing or mismatched: "
+  if [ "${#missing[@]}" -gt 0 ]; then
+    detail+="${missing[*]}"
+  else
+    detail+="<none>"
+  fi
+  detail+="; unexpected: "
+  if [ "${#unexpected[@]}" -gt 0 ]; then
+    detail+="${unexpected[*]}"
+  else
+    detail+="<none>"
+  fi
+  detail+="; observed failures: ${#CONTROL_FAILED_IDS[@]}"
+  if [ "${#CONTROL_FAILED_IDS[@]}" -gt 0 ]; then
+    detail+=" (${CONTROL_FAILED_IDS[*]})"
+  fi
+  row_fail "e2e/control/$name" "$detail"
+}
+
+# Rewrite exactly one line of COPY, the line matching ANCHOR: ORIGINAL must
+# occur exactly once on it and MUTATED replaces it. PINNED is the unmodified
+# file the copy came from, used to confirm exactly one line differs. NOVEL=1
+# additionally requires MUTATED to be absent from the whole file beforehand.
+# On success returns 0; on failure prints the detail and returns 1.
+mutate_copy_line() { # COPY PINNED ORIGINAL MUTATED ANCHOR NOVEL
+  local copy=$1 pinned=$2 original=$3 mutated=$4 anchor=$5 novel=$6
+  local base matched count oldline newline oc
+  local lines_before lines_after old_before new_before old_after new_after
+  local sub_before sub_after msub_before msub_after changed tmp
+
+  base=$(basename -- "$copy")
+  if ! matched=$(grep -n -F -- "$anchor" "$copy"); then
+    printf 'the %s anchor matches no line in %s, expected exactly 1' \
+      "$anchor" "$base"
+    return 1
+  fi
+  count=$(printf '%s\n' "$matched" | wc -l | tr -d ' ')
+  if [ "$count" -ne 1 ]; then
+    printf 'the %s anchor matches %s lines in %s, expected exactly 1' \
+      "$anchor" "$count" "$base"
+    return 1
+  fi
+  oldline=${matched#*:}
+  oc=$(printf '%s\n' "$oldline" | grep -F -o -- "$original" | wc -l | tr -d ' ')
+  if [ "$oc" -ne 1 ]; then
+    printf 'the %s line carries %s %s times in %s, expected exactly 1' \
+      "$anchor" "$original" "$oc" "$base"
+    return 1
+  fi
+  newline=${oldline/"$original"/"$mutated"}
+
+  lines_before=$(wc -l < "$copy" | tr -d ' ')
+  old_before=$(exact_line_count "$copy" "$oldline")
+  new_before=$(exact_line_count "$copy" "$newline")
+  sub_before=$(grep -F -o -- "$original" "$copy" | wc -l | tr -d ' ')
+  msub_before=$(grep -F -o -- "$mutated" "$copy" | wc -l | tr -d ' ')
+  if [ "$old_before" -ne 1 ]; then
+    printf 'the original line occurs %s times in %s, expected exactly 1' \
+      "$old_before" "$base"
+    return 1
+  fi
+  if [ "$new_before" -ne 0 ]; then
+    printf 'the mutated line already occurs %s times in %s, expected 0' \
+      "$new_before" "$base"
+    return 1
+  fi
+  if [ "$novel" -eq 1 ] && [ "$msub_before" -ne 0 ]; then
+    printf 'the mutated literal %s already occurs %s times in %s, expected 0' \
+      "$mutated" "$msub_before" "$base"
+    return 1
+  fi
+
+  tmp=$copy.mut
+  if ! awk -v old="$oldline" -v new="$newline" '
+      $0 == old { print new; n++; next }
+      { print }
+      END { exit (n == 1 ? 0 : 3) }
+    ' "$copy" > "$tmp"; then
+    rm -f -- "$tmp"
+    printf 'the %s rewrite did not change exactly one line in %s' \
+      "$anchor" "$base"
+    return 1
+  fi
+  changed=$(diff --old-line-format='-%L' --new-line-format='+%L' \
+    --unchanged-line-format='' "$pinned" "$tmp" | wc -l | tr -d ' ')
+  lines_after=$(wc -l < "$tmp" | tr -d ' ')
+  old_after=$(exact_line_count "$tmp" "$oldline")
+  new_after=$(exact_line_count "$tmp" "$newline")
+  sub_after=$(grep -F -o -- "$original" "$tmp" | wc -l | tr -d ' ')
+  msub_after=$(grep -F -o -- "$mutated" "$tmp" | wc -l | tr -d ' ')
+  if [ "$changed" -ne 2 ] ||
+     [ "$lines_after" -ne "$lines_before" ] ||
+     [ "$old_after" -ne 0 ] || [ "$new_after" -ne 1 ] ||
+     [ "$sub_after" -ne $((sub_before - 1)) ] ||
+     [ "$msub_after" -ne $((msub_before + 1)) ]; then
+    rm -f -- "$tmp"
+    printf 'mutation verification failed in %s: changed lines %s, original line %s, mutated line %s, literal %s/%s, lines %s/%s' \
+      "$base" "$changed" "$old_after" "$new_after" "$sub_after" "$sub_before" \
+      "$lines_after" "$lines_before"
+    return 1
+  fi
+  if ! mv -- "$tmp" "$copy"; then
+    rm -f -- "$tmp"
+    printf 'cannot replace the mutated copy %s' "$copy"
+    return 1
+  fi
+  return 0
+}
+
+run_e2e_control_swap() { # UNMUTATED_OK DETAIL
+  local ok=$1 detail=$2 driver=$WORK/mut/e2e-swap
+
+  if [ "$ok" -ne 1 ]; then
+    row_fail e2e/control/swap-columns "$detail"
+    return
+  fi
+  e2e_compile "$driver" "$SOURCE_ARG/lib/idmapping.c" \
+    -DE2E_MUT_SWAP_COLUMNS ||
+    setup_error "cannot build the swapped-column mutant"
+
+  control_reset
+  if ! control_observe_requests "$driver"; then
+    row_fail e2e/control/swap-columns "$CONTROL_PARSE_ERROR"
+    return
+  fi
+  control_compare_requests
+  control_compare_write "$driver"
+
+  CONTROL_EXPECT_KIND=()
+  CONTROL_EXPECT_DETAIL=()
+  control_expect e2e/e2e-distinct bytes
+  control_expect e2e/e2e-hex bytes
+  control_expect e2e/e2e-two-rows bytes
+  control_expect e2e/e2e-max bytes
+  control_expect e2e/e2e-upper-edge bytes
+  control_expect e2e/writeerr bytes
+  control_verdict swap-columns
+}
+
+run_e2e_control_weakened() { # UNMUTATED_OK DETAIL
+  local ok=$1 detail=$2 driver=$WORK/mut/e2e-weakened
+  local dir=$WORK/mut/weakened copy=$WORK/mut/weakened/idmapping.c
+
+  if [ "$ok" -ne 1 ]; then
+    row_fail e2e/control/weakened-predicate "$detail"
+    return
+  fi
+  mkdir -p -- "$dir" || setup_error "cannot create $dir"
+  cp -- "$SOURCE_ARG/lib/idmapping.c" "$copy" ||
+    setup_error "cannot copy the supplied tree's lib/idmapping.c"
+  cmp -s -- "$SOURCE_ARG/lib/idmapping.c" "$copy" ||
+    setup_error "cannot copy the supplied tree's lib/idmapping.c faithfully"
+  if ! detail=$(mutate_copy_line "$copy" "$SOURCE_ARG/lib/idmapping.c" \
+      'NULL, 0, 1,' 'NULL, 0, 0,' '&m->count' 0); then
+    row_fail e2e/control/weakened-predicate "$detail"
+    return
+  fi
+  e2e_compile "$driver" "$copy" ||
+    setup_error "cannot build the weakened-predicate mutant"
+
+  control_reset
+  if ! control_observe_requests "$driver"; then
+    row_fail e2e/control/weakened-predicate "$CONTROL_PARSE_ERROR"
+    return
+  fi
+  control_compare_requests
+
+  CONTROL_EXPECT_KIND=()
+  CONTROL_EXPECT_DETAIL=()
+  control_expect e2e/e2e-count-zero outcome \
+    'expected outcome rejected, observed ok'
+  control_verdict weakened-predicate
+}
+
+run_e2e_control_altered() { # UNMUTATED_OK DETAIL
+  local ok=$1 detail=$2 driver=$WORK/mut/e2e-altered
+  local dir=$WORK/mut/altered copy=$WORK/mut/altered/idmapping.c
+
+  if [ "$ok" -ne 1 ]; then
+    row_fail e2e/control/altered-bound "$detail"
+    return
+  fi
+  mkdir -p -- "$dir" || setup_error "cannot create $dir"
+  cp -- "$SOURCE_ARG/lib/idmapping.c" "$copy" ||
+    setup_error "cannot copy the supplied tree's lib/idmapping.c"
+  cmp -s -- "$SOURCE_ARG/lib/idmapping.c" "$copy" ||
+    setup_error "cannot copy the supplied tree's lib/idmapping.c faithfully"
+  if ! detail=$(mutate_copy_line "$copy" "$SOURCE_ARG/lib/idmapping.c" \
+      'UINT_MAX - 1' 'UINT_MAX - 2' '&m->upper' 1); then
+    row_fail e2e/control/altered-bound "$detail"
+    return
+  fi
+  e2e_compile "$driver" "$copy" ||
+    setup_error "cannot build the altered-bound mutant"
+
+  control_reset
+  if ! control_observe_requests "$driver"; then
+    row_fail e2e/control/altered-bound "$CONTROL_PARSE_ERROR"
+    return
+  fi
+  control_compare_requests
+
+  CONTROL_EXPECT_KIND=()
+  CONTROL_EXPECT_DETAIL=()
+  control_expect e2e/e2e-upper-edge outcome \
+    'expected outcome ok, observed rejected'
+  control_verdict altered-bound
+}
+
+run_e2e_controls() {
+  local digest_before digest_after unmutated_ok=0 unmutated_detail=
+
+  digest_before=$(sha256sum -- "$SOURCE_ARG/lib/idmapping.c") ||
+    setup_error "cannot hash the supplied tree's lib/idmapping.c"
+  mkdir -p -- "$WORK/mut" || setup_error "cannot create $WORK/mut"
+
+  # The unmutated driver must compare green before any mutant is judged.
+  control_reset
+  if control_observe_requests "$E2E_DRIVER"; then
+    control_compare_requests
+    control_compare_write "$E2E_DRIVER"
+    if [ "$CONTROL_STATUS" -eq 0 ]; then
+      unmutated_ok=1
+    else
+      unmutated_detail="the unmutated driver did not compare green against $E2E_TRACE_REL"
+      unmutated_detail+=" (${CONTROL_FAILED_IDS[*]})"
+    fi
+  else
+    unmutated_detail=$CONTROL_PARSE_ERROR
+  fi
+
+  run_e2e_control_swap "$unmutated_ok" "$unmutated_detail"
+  run_e2e_control_weakened "$unmutated_ok" "$unmutated_detail"
+  run_e2e_control_altered "$unmutated_ok" "$unmutated_detail"
+
+  digest_after=$(sha256sum -- "$SOURCE_ARG/lib/idmapping.c") ||
+    setup_error "cannot hash the supplied tree's lib/idmapping.c after the control run"
+  if [ "$digest_before" != "$digest_after" ]; then
+    setup_error "the supplied tree's lib/idmapping.c changed during the control run"
+  fi
+}
+
 run_e2e_trace() {
   if [ -z "$TRACE_ARG" ]; then
     row_skip e2e/trace "no --trace supplied"
@@ -2435,6 +2960,7 @@ run_e2e() {
   run_e2e_requests
   run_e2e_alloc
   run_e2e_writeerr
+  run_e2e_controls
   run_e2e_trace
 }
 
