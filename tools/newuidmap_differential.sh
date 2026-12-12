@@ -30,6 +30,7 @@ FIXTURE_RELS=("$CONV_CASES_REL" "$CONV_EXPECTED_REL" "$FMT_CASES_REL" "$FMT_EXPE
 
 E2E_CASES_REL=$DIFF_DIR/e2e.cases.tsv
 E2E_TRACE_REL=$DIFF_DIR/e2e.trace.tsv
+E2E_C_REL=$DIFF_DIR/e2e.c
 
 DOCS_REL=docs/planning/newuidmap-differential.md
 DOCS_TOKENS=(
@@ -57,6 +58,7 @@ USAGE="usage: $PROG --help
        $PROG --controls --source DIR [--cc CMD] [--work DIR]
        $PROG --docs [--work DIR]
        $PROG --e2e-fixtures [--work DIR]
+       $PROG --e2e --source DIR [--trace EXE] [--cc CMD] [--work DIR]
 
   With no mode, every group whose inputs are available runs in this order: the
   fixtures group always; the rows group when --source or --reference is given;
@@ -71,6 +73,10 @@ USAGE="usage: $PROG --help
   --docs           check that docs/planning/newuidmap-differential.md records
                    the harness's commands, fixture files and control case ids
   --e2e-fixtures   validate the tracked end-to-end corpus and trace
+  --e2e            compare the end-to-end byte observations with the tracked
+                   trace (requires --source)
+  --trace EXE      executable that prints the live trace protocol; valid only
+                   with --e2e and required to equal the tracked trace
   --source DIR     shadow-utils source tree at the pinned commit
   --reference EXE  executable that prints the observation protocol; not valid
                    with --controls, which compares the adapter's own
@@ -145,6 +151,7 @@ WORK_ARG=
 SOURCE_ARG=
 REFERENCE_ARG=
 CC_ARG=
+TRACE_ARG=
 HELP=0
 while [ "$#" -gt 0 ]; do
   case $1 in
@@ -175,6 +182,11 @@ while [ "$#" -gt 0 ]; do
     --e2e-fixtures)
       [ -z "$MODE" ] || die_usage "duplicate mode: $1"
       MODE=e2e-fixtures
+      shift
+      ;;
+    --e2e)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=e2e
       shift
       ;;
     --work)
@@ -213,6 +225,15 @@ while [ "$#" -gt 0 ]; do
       CC_ARG=${1#--cc=}
       shift
       ;;
+    --trace)
+      [ "$#" -ge 2 ] || die_usage "option --trace requires an executable"
+      TRACE_ARG=$2
+      shift 2
+      ;;
+    --trace=*)
+      TRACE_ARG=${1#--trace=}
+      shift
+      ;;
     -*)
       die_usage "unknown option: $1"
       ;;
@@ -229,6 +250,10 @@ fi
 
 if [ -z "$MODE" ]; then
   MODE=all
+fi
+
+if [ -n "$TRACE_ARG" ] && [ "$MODE" != e2e ] && [ "$MODE" != e2e-fixtures ]; then
+  die_usage "--trace requires --e2e"
 fi
 
 if [ "$MODE" = docs ]; then
@@ -264,6 +289,16 @@ elif [ "$MODE" = e2e-fixtures ]; then
   fi
   if [ -n "$CC_ARG" ]; then
     die_usage "--cc is not valid with --e2e-fixtures"
+  fi
+  if [ -n "$TRACE_ARG" ]; then
+    die_usage "--trace is not valid with --e2e-fixtures"
+  fi
+elif [ "$MODE" = e2e ]; then
+  if [ -z "$SOURCE_ARG" ]; then
+    die_usage "--e2e requires --source"
+  fi
+  if [ -n "$REFERENCE_ARG" ]; then
+    die_usage "--reference is not valid with --e2e"
   fi
 elif [ "$MODE" = all ]; then
   if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
@@ -1956,6 +1991,294 @@ run_e2e_fixtures() {
   run_check e2e/trace-failures check_e2e_trace_failures
 }
 
+# --- --e2e: the end-to-end byte comparison ------------------------------
+
+E2E_DRIVER=$WORK/e2e
+E2E_BUILT=0
+
+declare -a E2E_TRACE_CASES=()
+declare -A E2E_TRACE_OUTCOME=() E2E_TRACE_HEX=() E2E_TRACE_LEN=()
+declare -A E2E_TRACE_BUF=()
+E2E_TRACE_ALLOC_CASE=
+E2E_TRACE_WRITE_CASE=
+
+declare -A E2E_OBS_OUTCOME=() E2E_OBS_HEX=() E2E_OBS_LEN=()
+declare -A E2E_OBS_BUF=()
+
+# Read the tracked trace into E2E_TRACE_*: the request cases in file order,
+# their reported outcome, bytes, length and extent, and the case ids the alloc
+# and write records name. A line that is not a seven-field record is skipped;
+# the fixtures group reports it.
+load_e2e_trace() {
+  local line n=0 rec id
+
+  E2E_TRACE_CASES=()
+  E2E_TRACE_OUTCOME=()
+  E2E_TRACE_HEX=()
+  E2E_TRACE_LEN=()
+  E2E_TRACE_BUF=()
+  E2E_TRACE_ALLOC_CASE=
+  E2E_TRACE_WRITE_CASE=
+  require_fixture "$E2E_TRACE_REL"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 7 ] || continue
+    rec=${FIELDS[0]}
+    id=${FIELDS[1]}
+    case $rec in
+      request)
+        E2E_TRACE_CASES+=("$id")
+        E2E_TRACE_OUTCOME[$id]=${FIELDS[2]}
+        E2E_TRACE_HEX[$id]=${FIELDS[3]}
+        E2E_TRACE_LEN[$id]=${FIELDS[4]}
+        E2E_TRACE_BUF[$id]=${FIELDS[5]}
+        ;;
+      alloc)
+        E2E_TRACE_ALLOC_CASE=$id
+        ;;
+      write)
+        E2E_TRACE_WRITE_CASE=$id
+        ;;
+    esac
+  done < "$ROOT/$E2E_TRACE_REL"
+}
+
+# Build the observation driver against the supplied tree with the recipe the
+# driver was written for: the pinned get_map_ranges, write_full and the
+# formatting units, with a generated config.h and force-included proto.h.
+setup_e2e() {
+  local out
+  local -a cc=(cc)
+
+  [ "$E2E_BUILT" -eq 0 ] || return 0
+
+  if [ -n "$CC_ARG" ]; then
+    read -r -a cc <<< "$CC_ARG"
+    [ "${#cc[@]}" -gt 0 ] || setup_error "--cc: empty compiler command"
+  fi
+
+  if ! out=$(bash "$ROOT/tools/newuidmap_source_pin.sh" --check \
+      --source "$SOURCE_ARG" 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    exit 2
+  fi
+
+  printf '%s\n' '/* generated for the differential e2e driver: no configuration macros */' \
+    > "$WORK/config.h" ||
+    setup_error "cannot write $WORK/config.h"
+
+  printf '%s\n' \
+    '#ifndef NEWUIDMAP_E2E_PROTO_H' \
+    '#define NEWUIDMAP_E2E_PROTO_H' \
+    '' \
+    '#include <stddef.h>' \
+    '' \
+    '#define _(String) (String)' \
+    '' \
+    'int write_full(int fd, const void *buf, size_t count);' \
+    '' \
+    '#endif' \
+    > "$WORK/proto.h" ||
+    setup_error "cannot write $WORK/proto.h"
+
+  if ! out=$("${cc[@]}" -std=gnu2x -O2 -Wall -Wextra \
+      -D_PROTOTYPES_H -include "$WORK/proto.h" \
+      -I"$WORK" -I"$SOURCE_ARG/lib" -I"$SOURCE_ARG" \
+      -o "$E2E_DRIVER" "$ROOT/$E2E_C_REL" \
+      "$SOURCE_ARG/lib/idmapping.c" \
+      "$SOURCE_ARG/lib/write_full.c" \
+      "$SOURCE_ARG/lib/io/fprintf.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtoi.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtou.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtou_noneg.c" \
+      "$SOURCE_ARG/lib/string/sprintf/seprintf.c" \
+      "$SOURCE_ARG/lib/string/sprintf/stprintf.c" 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    exit 2
+  fi
+  E2E_BUILT=1
+}
+
+# The driver transcribes write_mapping's glue; its format literal and extent
+# expression must occur exactly once, and lib/idmapping.c's five anchors must
+# each occur exactly once in the supplied tree.
+check_e2e_sites() {
+  local detail file=$ROOT/$E2E_C_REL lit count
+  local -a literals=(
+    '"%lu %lu %lu\n"'
+    '(ULONG_DIGITS + 1) * 3 * ranges + 1'
+  )
+
+  if ! detail=$(check_adapter_sites); then
+    printf '%s' "$detail"
+    return 1
+  fi
+  [ -f "$file" ] || {
+    printf 'missing driver source file: %s' "$E2E_C_REL"
+    return 1
+  }
+  for lit in "${literals[@]}"; do
+    count=$(grep -F -o -- "$lit" "$file" | wc -l | tr -d ' ')
+    if [ "$count" -ne 1 ]; then
+      printf 'transcription site occurs %s times in %s: %s' \
+        "$count" "$E2E_C_REL" "$lit"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_e2e_profile() {
+  local out bits
+
+  out=$("$E2E_DRIVER" profile 2>&1) || {
+    printf 'e2e profile failed: %s' "$out"
+    return 1
+  }
+  case $out in
+    profile"$TAB"*) bits=${out#*"$TAB"} ;;
+    *)
+      printf 'e2e profile: unparseable output: %s' "$out"
+      return 1
+      ;;
+  esac
+  if [ "$bits" != 64 ]; then
+    printf 'e2e profile: expected 64, observed %s' "$bits"
+    return 1
+  fi
+  return 0
+}
+
+# Parse the driver's request observations. A malformed line, a duplicate case
+# id or a case id the trace does not carry is a setup error.
+parse_e2e_obs() { # FILE
+  local file=$1 line id
+  local -A seen=()
+
+  [ -f "$file" ] || setup_error "observation output cannot be read: $file"
+  E2E_OBS_OUTCOME=()
+  E2E_OBS_HEX=()
+  E2E_OBS_LEN=()
+  E2E_OBS_BUF=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    split_tabs "$line"
+    { [ "${#FIELDS[@]}" -eq 7 ] &&
+      [ "${FIELDS[0]}" = e2e ] &&
+      [ "${FIELDS[1]}" = request ]; } ||
+      setup_error "unparseable e2e observation line: $line"
+    id=${FIELDS[2]}
+    [ -n "$id" ] || setup_error "unparseable e2e observation line: $line"
+    [ -z "${seen[$id]+set}" ] ||
+      setup_error "duplicate e2e case id in observation: $id"
+    seen[$id]=1
+    [ -n "${E2E_TRACE_OUTCOME[$id]+set}" ] ||
+      setup_error "unexpected e2e case id in observation: $id"
+    E2E_OBS_OUTCOME[$id]=${FIELDS[3]}
+    E2E_OBS_HEX[$id]=${FIELDS[4]}
+    E2E_OBS_LEN[$id]=${FIELDS[5]}
+    E2E_OBS_BUF[$id]=${FIELDS[6]}
+  done < "$file"
+}
+
+compare_e2e_request() { # CASE
+  local id=$1 exp obs
+
+  if [ -z "${E2E_OBS_OUTCOME[$id]+set}" ]; then
+    row_fail "e2e/$id" "driver reported no row"
+    return
+  fi
+  exp=${E2E_TRACE_OUTCOME[$id]}
+  obs=${E2E_OBS_OUTCOME[$id]}
+  if [ "$exp" != "$obs" ]; then
+    row_fail "e2e/$id" "expected outcome $exp, observed $obs"
+    return
+  fi
+  case $exp in
+    ok)
+      if [ "${E2E_TRACE_HEX[$id]}" != "${E2E_OBS_HEX[$id]}" ]; then
+        row_fail "e2e/$id" \
+          "expected bytes ${E2E_TRACE_HEX[$id]}, observed ${E2E_OBS_HEX[$id]}"
+        return
+      fi
+      if [ "${E2E_TRACE_LEN[$id]}" != "${E2E_OBS_LEN[$id]}" ]; then
+        row_fail "e2e/$id" \
+          "expected length ${E2E_TRACE_LEN[$id]}, observed ${E2E_OBS_LEN[$id]}"
+        return
+      fi
+      if [ "${E2E_TRACE_BUF[$id]}" != "${E2E_OBS_BUF[$id]}" ]; then
+        row_fail "e2e/$id" \
+          "expected extent ${E2E_TRACE_BUF[$id]}, observed ${E2E_OBS_BUF[$id]}"
+        return
+      fi
+      ;;
+    rejected)
+      if [ "${E2E_OBS_HEX[$id]}" != "-" ] ||
+         [ "${E2E_OBS_LEN[$id]}" != "-" ] ||
+         [ "${E2E_OBS_BUF[$id]}" != "-" ]; then
+        row_fail "e2e/$id" \
+          "rejected row must carry no bytes, length or extent"
+        return
+      fi
+      ;;
+    *)
+      row_fail "e2e/$id" "trace request outcome $exp is not ok or rejected"
+      return
+      ;;
+  esac
+  row_pass "e2e/$id"
+}
+
+run_e2e_requests() {
+  local id
+
+  "$E2E_DRIVER" request "$ROOT/$E2E_CASES_REL" \
+    > "$WORK/e2e.obs" 2> "$WORK/e2e.err" ||
+    setup_error "e2e request driver failed"
+  parse_e2e_obs "$WORK/e2e.obs"
+  for id in "${E2E_TRACE_CASES[@]}"; do
+    compare_e2e_request "$id"
+  done
+}
+
+run_e2e_trace() {
+  if [ -z "$TRACE_ARG" ]; then
+    row_skip e2e/trace "no --trace supplied"
+    return
+  fi
+  [ -x "$TRACE_ARG" ] || setup_error "trace is not executable: $TRACE_ARG"
+  if ! "$TRACE_ARG" "$ROOT/$E2E_CASES_REL" \
+      "$E2E_TRACE_ALLOC_CASE" "$E2E_TRACE_WRITE_CASE" \
+      > "$WORK/e2e.trace" 2> "$WORK/e2e.trace.err"; then
+    row_fail e2e/trace "trace executable exited non-zero"
+    return
+  fi
+  if ! cmp -s -- "$ROOT/$E2E_TRACE_REL" "$WORK/e2e.trace"; then
+    row_fail e2e/trace "trace output differs from $E2E_TRACE_REL"
+    return
+  fi
+  row_pass e2e/trace
+}
+
+run_e2e() {
+  local rel
+
+  for rel in "$E2E_CASES_REL" "$E2E_TRACE_REL"; do
+    require_fixture "$rel"
+    { : <"$ROOT/$rel"; } 2>/dev/null || setup_error "cannot read fixture file: $rel"
+  done
+
+  setup_e2e
+  load_e2e_trace
+
+  run_e2e_fixtures
+  run_check e2e/profile check_e2e_profile
+  run_check e2e/sites check_e2e_sites
+  run_e2e_requests
+  run_e2e_trace
+}
+
 # --- no mode: every group whose inputs are available --------------------
 
 run_all() {
@@ -1984,6 +2307,9 @@ case $MODE in
     ;;
   e2e-fixtures)
     run_e2e_fixtures
+    ;;
+  e2e)
+    run_e2e
     ;;
   all)
     run_all
