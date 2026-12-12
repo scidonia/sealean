@@ -708,8 +708,7 @@ private theorem initRecord_freshInv {m m' : ObjMem} {r : Ref} {d : RecordDef}
 
 /-! ## Approved memory statements
 
-The statements below are the checked form of the operations above; the
-remaining proofs are the next slice's work. -/
+The statements below are the checked form of the operations above. -/
 
 theorem storeScalar_eff {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {m' : ObjMem}
     (h : storeScalar m r t v = .ok m') :

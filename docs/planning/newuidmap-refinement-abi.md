@@ -219,6 +219,12 @@ cursor, not a byte layout.
 
 ## 7. Laws and witnesses
 
+Every law in this table is kernel-checked at the delivered revision. The item
+runner `bash tests/frontend/abi/check.sh` exits 0, and its `Check.lean` census
+reports each of the 30 theorem names within the allowed axiom set below, with
+no `sorryAx`; the concrete witnesses in the table are the runner's `--laws`
+rows, and the mutation controls are its `--controls` rows.
+
 | Law | Statement | Witness |
 |---|---|---|
  | `packStruct_sound` | alignment divides size; members in bounds, aligned; bitfields fit | the `commonio_db` and `commonio_entry` pins; the zero-alignment counterexample is refused |
