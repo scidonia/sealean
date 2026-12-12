@@ -274,7 +274,7 @@ def rows : List SymbolSpec :=
     mkRowC .symRename .fdFile ⟨2, false⟩ renameCore,
     mkRowC .symSeteuid .process ⟨1, false⟩ seteuidCore,
     mkRowC .symSleep .process ⟨1, false⟩ sleepCore,
-    mkRowC .symSscanf .stringFormat ⟨2, true⟩ sscanfCore,
+    mkRowC .symSscanf .stringFormat ⟨3, false⟩ sscanfCore,
     mkRowC .symStat .fdFile ⟨2, false⟩ statCore,
     mkRowC .symStpcpy .stringFormat ⟨2, false⟩ stpcpyCore,
     mkRowC .symStrcasecmp .stringFormat ⟨2, false⟩ strcasecmpCore,

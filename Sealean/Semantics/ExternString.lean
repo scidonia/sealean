@@ -72,11 +72,47 @@ def parseU : List UInt8 → Nat → Option (Nat × Nat)
           | some (v, k) => some (d * 10 ^ k + v, k + 1)
           | none => none
 
+/-- Parse at least one decimal digit: the value and the number of digits
+consumed. A non-digit or the end ends the parse; `none` before any digit. -/
+def parseDigits : List UInt8 → Nat → Option (Nat × Nat)
+  | [], _ => none
+  | _ :: _, 0 => none
+  | c :: cs, fuel + 1 =>
+      match digitOf c with
+      | none => none
+      | some d =>
+          match parseDigits cs fuel with
+          | some (v, k) => some (d * 10 ^ k + v, k + 1)
+          | none => some (d, 1)
+
+/-- The signed decimal parse `%d` performs: an optional `-`, then at least one
+decimal digit. `none` when the string does not begin with a digit. -/
+def parseS32 : List UInt8 → Option (Int × Nat)
+  | [] => none
+  | 45 :: cs =>
+      match parseDigits cs cs.length with
+      | some (v, k) => some (-(v : Int), k + 1)
+      | none => none
+  | s =>
+      match parseDigits s s.length with
+      | some (v, k) => some ((v : Int), k)
+      | none => none
+
 /-- The unsigned 64-bit maximum, the range of `strtoumax`. -/
 def umaxValue : Nat := 2 ^ 64 - 1
 
 /-- The signed 64-bit maximum, the range of `strtoimax`. -/
 def imaxValue : Nat := 2 ^ 63 - 1
+
+/-- The signed 32-bit minimum, the range `%d` writes into an `int`. -/
+def i32Min : Int := -2147483648
+
+/-- The signed 32-bit maximum, the range `%d` writes into an `int`. -/
+def i32Max : Int := 2147483647
+
+/-- The four little-endian bytes of a signed 32-bit value. -/
+def encodeI32 (n : Int) : List UInt8 :=
+  encodeU32 (if n < 0 then (n + 4294967296).toNat else n.toNat)
 
 /-- The block identity of the static message `strerror` returns. -/
 def messageBlock : Block := 2 ^ 20 + 3
@@ -347,29 +383,30 @@ def explicitBzeroCore : Core where
 def explicitBzeroContract : Contract :=
   explicitBzeroCore.toContract "explicit_bzero" .stringFormat ⟨2, false⟩
 
-/-- `strtoimax`/`strtoumax`'s precondition: a string pointer and a writable end
-cell. -/
+/-- `strtoimax`/`strtoumax`'s precondition: a string pointer, a writable end
+cell, and the base `10` the pinned call sites pass. -/
 def strtoPre (w : World) (args : List Val) : Bool :=
   w.wellFormedB &&
     (match args with
-     | [.ptr b _, .ptr eb eo, .int _] =>
+     | [.ptr b _, .ptr eb eo, .int 10] =>
          decide (b ≠ 0) && decide (eb ≠ 0) && w.mem.inBounds eb eo 8 &&
            w.mem.writable eb eo 8
      | _ => false)
 
-/-- `strtoumax`'s post: the parsed value and the first unparsed byte at
-`*endp`, `ERANGE` and the saturated value when out of range, or `0` with the
-input position for no digits. -/
+/-- `strtoumax`'s post: the base-10 decimal parse's value and the first unparsed
+byte at `*endp`, `ERANGE` and the saturated value when out of range, or `0` with
+the input position for no digits. The pinned call sites pass base `10`; another
+base is a per-call-site obligation this contract does not model. -/
 def strtoumaxPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
-  (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset, ∃ base : Int,
+  (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
     ∃ s : List UInt8, ∃ val : Nat, ∃ cnt : Nat,
-      args = [.ptr b o, .ptr eb eo, .int base] ∧ CStringAt w.mem b o s ∧
+      args = [.ptr b o, .ptr eb eo, .int 10] ∧ CStringAt w.mem b o s ∧
       parseU s s.length = some (val, cnt) ∧ val ≤ umaxValue ∧
       v = .int (val : Int) ∧ memPtrAt w'.mem eb eo (.ptr b (o + cnt)) ∧
       w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
-    (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset, ∃ base : Int,
+    (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
       ∃ s : List UInt8, ∃ val : Nat, ∃ cnt : Nat,
-      args = [.ptr b o, .ptr eb eo, .int base] ∧ CStringAt w.mem b o s ∧
+      args = [.ptr b o, .ptr eb eo, .int 10] ∧ CStringAt w.mem b o s ∧
       parseU s s.length = some (val, cnt) ∧ umaxValue < val ∧
       v = .int (umaxValue : Int) ∧ memPtrAt w'.mem eb eo (.ptr b (o + cnt)) ∧
       w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .erange)
@@ -383,18 +420,19 @@ def strtoumaxCore : Core where
 def strtoumaxContract : Contract :=
   strtoumaxCore.toContract "strtoumax" .stringFormat ⟨3, false⟩
 
-/-- `strtoimax`'s post: the unsigned parse's value saturated into the signed
-maximum, with `ERANGE` past it. -/
+/-- `strtoimax`'s post: the base-10 decimal parse's value saturated into the
+signed maximum, with `ERANGE` past it. A negative sign or another base is a
+per-call-site obligation this contract does not model. -/
 def strtoimaxPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
-  (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset, ∃ base : Int,
+  (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
     ∃ s : List UInt8, ∃ val : Nat, ∃ cnt : Nat,
-      args = [.ptr b o, .ptr eb eo, .int base] ∧ CStringAt w.mem b o s ∧
+      args = [.ptr b o, .ptr eb eo, .int 10] ∧ CStringAt w.mem b o s ∧
       parseU s s.length = some (val, cnt) ∧ val ≤ imaxValue ∧
       v = .int (val : Int) ∧ memPtrAt w'.mem eb eo (.ptr b (o + cnt)) ∧
       w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
-    (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset, ∃ base : Int,
+    (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
       ∃ s : List UInt8, ∃ val : Nat, ∃ cnt : Nat,
-      args = [.ptr b o, .ptr eb eo, .int base] ∧ CStringAt w.mem b o s ∧
+      args = [.ptr b o, .ptr eb eo, .int 10] ∧ CStringAt w.mem b o s ∧
       parseU s s.length = some (val, cnt) ∧ imaxValue < val ∧
       v = .int (imaxValue : Int) ∧ memPtrAt w'.mem eb eo (.ptr b (o + cnt)) ∧
       w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .erange)
@@ -408,30 +446,45 @@ def strtoimaxCore : Core where
 def strtoimaxContract : Contract :=
   strtoimaxCore.toContract "strtoimax" .stringFormat ⟨3, false⟩
 
-/-- `sscanf`'s precondition: the input and format strings. -/
+/-- `sscanf`'s precondition: the observed call site `sscanf(owner, "%d",
+&owner_uid)`. The input and format are strings, the format is exactly `%d` (bytes
+`[37, 100]`), and the third argument is a writable four-byte destination cell. -/
 def sscanfPre (w : World) (args : List Val) : Bool :=
   w.wellFormedB &&
     (match args with
-     | [.ptr b _, .ptr fb _] => decide (b ≠ 0) && decide (fb ≠ 0)
+     | [.ptr b _, .ptr fb fo, .ptr dq dqo] =>
+         decide (b ≠ 0) && decide (fb ≠ 0) && decide (dq ≠ 0) &&
+           CStringAtB w.mem fb fo [37, 100] &&
+           w.mem.inBounds dq dqo 4 && w.mem.writable dq dqo 4
      | _ => false)
 
-/-- `sscanf`'s post: the number of assignments. The assigned values are the
-call site's varargs, bound by the later refinement items. -/
+/-- `sscanf`'s post at the pinned `%d` call site: either one assignment, with the
+destination cell holding the parsed signed 32-bit value of the input's optional
+`-` and at least one decimal digit and every other heap cell and process field
+unchanged, or no assignment when the input has no digit, with the world
+unchanged. -/
 def sscanfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
-  ∃ b : Block, ∃ o : Offset, ∃ fb : Block, ∃ fo : Offset,
-  ∃ s : List UInt8, ∃ fmt : List UInt8, ∃ vals : List Int,
-    args = [.ptr b o, .ptr fb fo] ∧ CStringAt w.mem b o s ∧
-    CStringAt w.mem fb fo fmt ∧ v = .int (vals.length : Int) ∧ w' = w
+  (∃ b : Block, ∃ o : Offset, ∃ fb : Block, ∃ fo : Offset,
+    ∃ dq : Block, ∃ dqo : Offset, ∃ s : List UInt8, ∃ val : Int, ∃ cnt : Nat,
+      args = [.ptr b o, .ptr fb fo, .ptr dq dqo] ∧
+      CStringAt w.mem b o s ∧ CStringAt w.mem fb fo [37, 100] ∧
+      parseS32 s = some (val, cnt) ∧ i32Min ≤ val ∧ val ≤ i32Max ∧
+      v = .int 1 ∧
+      w' = { w with mem := memWriteBytes w.mem dq dqo (encodeI32 val) }) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ fb : Block, ∃ fo : Offset,
+      ∃ dq : Block, ∃ dqo : Offset, ∃ s : List UInt8,
+      args = [.ptr b o, .ptr fb fo, .ptr dq dqo] ∧
+      CStringAt w.mem b o s ∧ CStringAt w.mem fb fo [37, 100] ∧
+      parseS32 s = none ∧ v = .int 0 ∧ w' = w)
 
-/-- The `sscanf` contract; the argument list is variadic. `bufferWrites` records
-the first assignment-pointer slot (index 2) as an approximation: the assignment
-pointers are the call site's varargs, bound by the later refinement items. -/
+/-- The `sscanf` contract at the pinned call site; the destination is the third
+argument, so `bufferWrites [2]` names the cell the post writes. -/
 def sscanfCore : Core where
   pre := sscanfPre
   post := sscanfPost
   effect := { Effect.empty with bufferWrites := [2] }
 
-def sscanfContract : Contract := sscanfCore.toContract "sscanf" .stringFormat ⟨2, true⟩
+def sscanfContract : Contract := sscanfCore.toContract "sscanf" .stringFormat ⟨3, false⟩
 
 /-- `vsnprintf`'s precondition: a writable buffer, a format and a `va_list`. -/
 def vsnprintfPre (w : World) (args : List Val) : Bool :=
@@ -779,23 +832,41 @@ theorem strto_laws :
   refine ⟨?_, ?_⟩
   · intro w args w' v h
     rcases h with
-        ⟨-, -, -, -, -, s, val, cnt, -, -, hparse, hle, hv, -, -, -, -⟩ |
-      ⟨-, -, -, -, -, s, val, cnt, -, -, hparse, hlt, hv, -, -, -, herr⟩
+        ⟨-, -, -, -, s, val, cnt, -, -, hparse, hle, hv, -, -, -, -⟩ |
+      ⟨-, -, -, -, s, val, cnt, -, -, hparse, hlt, hv, -, -, -, herr⟩
     · exact Or.inl ⟨s, val, cnt, hparse, hle, hv⟩
     · exact Or.inr ⟨s, val, cnt, hparse, hlt, hv, herr⟩
   · intro w args w' v h
     rcases h with
-        ⟨-, -, -, -, -, s, val, cnt, -, -, hparse, hle, hv, -, -, -, -⟩ |
-      ⟨-, -, -, -, -, s, val, cnt, -, -, hparse, hlt, hv, -, -, -, herr⟩
+        ⟨-, -, -, -, s, val, cnt, -, -, hparse, hle, hv, -, -, -, -⟩ |
+      ⟨-, -, -, -, s, val, cnt, -, -, hparse, hlt, hv, -, -, -, herr⟩
     · exact Or.inl ⟨s, val, cnt, hparse, hle, hv⟩
     · exact Or.inr ⟨s, val, cnt, hparse, hlt, hv, herr⟩
 
-/-- `sscanf` reports the number of assignments and changes nothing. -/
+/-- `sscanf` at the pinned `%d` call site: one assignment with the parsed signed
+32-bit value in the destination cell, or no assignment with the world
+unchanged. -/
 theorem sscanf_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : sscanfCore.post w args w' v) :
-    ∃ vals : List Int, v = .int (vals.length : Int) ∧ w' = w := by
-  obtain ⟨-, -, -, -, -, -, vals, -, -, -, hv, hw⟩ := h
-  exact ⟨vals, hv, hw⟩
+    (∃ b : Block, ∃ o : Offset, ∃ fb : Block, ∃ fo : Offset,
+      ∃ dq : Block, ∃ dqo : Offset, ∃ s : List UInt8, ∃ val : Int, ∃ cnt : Nat,
+        args = [.ptr b o, .ptr fb fo, .ptr dq dqo] ∧
+        CStringAt w.mem b o s ∧ CStringAt w.mem fb fo [37, 100] ∧
+        parseS32 s = some (val, cnt) ∧ i32Min ≤ val ∧ val ≤ i32Max ∧
+        v = .int 1 ∧
+        w' = { w with mem := memWriteBytes w.mem dq dqo (encodeI32 val) }) ∨
+      (∃ b : Block, ∃ o : Offset, ∃ fb : Block, ∃ fo : Offset,
+        ∃ dq : Block, ∃ dqo : Offset, ∃ s : List UInt8,
+        args = [.ptr b o, .ptr fb fo, .ptr dq dqo] ∧
+        CStringAt w.mem b o s ∧ CStringAt w.mem fb fo [37, 100] ∧
+        parseS32 s = none ∧ v = .int 0 ∧ w' = w) := by
+  rcases h with hf | hf
+  · obtain ⟨b, o, fb, fo, dq, dqo, s, val, cnt, hargs, hcs, hfmt, hparse, hmin,
+      hmax, hv, hw⟩ := hf
+    exact Or.inl ⟨b, o, fb, fo, dq, dqo, s, val, cnt, hargs, hcs, hfmt, hparse,
+      hmin, hmax, hv, hw⟩
+  · obtain ⟨b, o, fb, fo, dq, dqo, s, hargs, hcs, hfmt, hparse, hv, hw⟩ := hf
+    exact Or.inr ⟨b, o, fb, fo, dq, dqo, s, hargs, hcs, hfmt, hparse, hv, hw⟩
 
 /-- The format and stream family: the required length of a rendering, the
 allocated rendering for `vasprintf`, and the stream append's offset advance. -/
@@ -853,18 +924,6 @@ def strPtrHeap (s : List UInt8) (p : Val) : Mem where
 def strPtrWorld (s : List UInt8) (p : Val) : World :=
   { World.empty with mem := strPtrHeap s p }
 
-/-- A heap with `a` in block `1` and `b` in block `2`. -/
-def strTwoHeap (a b : List UInt8) : Mem where
-  blocks := fun x =>
-    if x = 1 then some (stringBlock a)
-    else if x = 2 then some (stringBlock b)
-    else none
-  next := 3
-
-/-- The world with two strings. -/
-def strTwoWorld (a b : List UInt8) : World :=
-  { World.empty with mem := strTwoHeap a b }
-
 theorem strWorld_wf : strWorld.wellFormedB = true := by
   simp [strWorld, heapWithString, stringBlock, World.wellFormedB, World.empty, Mem.empty]
 
@@ -875,10 +934,6 @@ theorem strBufWorld_wf (s : List UInt8) (cap : Nat) :
 theorem strPtrWorld_wf (s : List UInt8) (p : Val) :
     (strPtrWorld s p).wellFormedB = true := by
   simp [strPtrWorld, strPtrHeap, stringBlock, World.wellFormedB, World.empty, Mem.empty]
-
-theorem strTwoWorld_wf (a b : List UInt8) :
-    (strTwoWorld a b).wellFormedB = true := by
-  simp [strTwoWorld, strTwoHeap, stringBlock, World.wellFormedB, World.empty, Mem.empty]
 
 /-- `strlen("alice") = 5`. -/
 theorem strlen_witness :
@@ -939,7 +994,7 @@ theorem strto_witness :
       strtoumaxPost (strPtrWorld [49, 48, 48, 48] (.ptr 1 4))
         [.ptr 1 0, .ptr 2 0, .int 10] (strPtrWorld [49, 48, 48, 48] (.ptr 1 4))
         (.int 1000) := by
-  refine ⟨?_, Or.inl ⟨1, 0, 2, 0, 10, [49, 48, 48, 48], 1000, 4, rfl,
+  refine ⟨?_, Or.inl ⟨1, 0, 2, 0, [49, 48, 48, 48], 1000, 4, rfl,
     cstringAt_stringBlock (by simp [strPtrWorld, strPtrHeap]), by decide, by decide,
     rfl, ?_, rfl, rfl, rfl⟩⟩
   · simp only [strtoPre]
@@ -955,7 +1010,7 @@ theorem strto_erange_witness :
       [.ptr 1 0, .ptr 2 0, .int 10]
       { strPtrWorld (List.replicate 20 57) (.ptr 1 20) with errno := some .erange }
       (.int (umaxValue : Int)) := by
-  refine Or.inr ⟨1, 0, 2, 0, 10, List.replicate 20 57,
+  refine Or.inr ⟨1, 0, 2, 0, List.replicate 20 57,
     99999999999999999999, 20, rfl,
     cstringAt_stringBlock (by simp [strPtrWorld, strPtrHeap]), by decide, by decide,
     rfl, ?_, rfl, rfl, rfl⟩
@@ -995,17 +1050,41 @@ theorem vsnprintf_witness :
       (by rw [List.length_append]; exact Nat.lt_succ_self _)
     simpa using hcell
 
-/-- `sscanf("100 2", "%u %u", ...)` reports two assignments. -/
+/-- A heap with `s` in block `1`, `fmt` in block `2` and a fresh four-byte
+destination cell in block `3`. -/
+def strScanfHeap (s fmt : List UInt8) : Mem where
+  blocks := fun x =>
+    if x = 1 then some (stringBlock s)
+    else if x = 2 then some (stringBlock fmt)
+    else if x = 3 then some (Alloc.fresh 4)
+    else none
+  next := 4
+
+/-- The world the `sscanf` witness starts from. -/
+def strScanfWorld (s fmt : List UInt8) : World :=
+  { World.empty with mem := strScanfHeap s fmt }
+
+theorem strScanfWorld_wf (s fmt : List UInt8) :
+    (strScanfWorld s fmt).wellFormedB = true := by
+  simp [strScanfWorld, strScanfHeap, stringBlock, World.wellFormedB, World.empty,
+    Mem.empty]
+
+/-- `sscanf("1000", "%d", &cell)` makes one assignment and stores `1000`. -/
 theorem sscanf_witness :
-    sscanfCore.pre (strTwoWorld [49, 48, 48, 32, 50] [37, 117, 32, 37, 117])
-        [.ptr 1 0, .ptr 2 0] = true ∧
-      sscanfPost (strTwoWorld [49, 48, 48, 32, 50] [37, 117, 32, 37, 117])
-        [.ptr 1 0, .ptr 2 0]
-        (strTwoWorld [49, 48, 48, 32, 50] [37, 117, 32, 37, 117]) (.int 2) := by
-  refine ⟨?_, 1, 0, 2, 0, [49, 48, 48, 32, 50], [37, 117, 32, 37, 117],
-    [100, 2], rfl, cstringAt_stringBlock (by simp [strTwoWorld, strTwoHeap]),
-    cstringAt_stringBlock (by simp [strTwoWorld, strTwoHeap]), rfl, rfl⟩
-  simp [sscanfCore, sscanfPre, strTwoWorld_wf, decide_eq_true_eq]
+    sscanfCore.pre (strScanfWorld [49, 48, 48, 48] [37, 100])
+        [.ptr 1 0, .ptr 2 0, .ptr 3 0] = true ∧
+      sscanfPost (strScanfWorld [49, 48, 48, 48] [37, 100])
+        [.ptr 1 0, .ptr 2 0, .ptr 3 0]
+        { strScanfWorld [49, 48, 48, 48] [37, 100] with
+          mem := memWriteBytes (strScanfWorld [49, 48, 48, 48] [37, 100]).mem 3 0
+            (encodeI32 1000) } (.int 1) := by
+  refine ⟨?_, Or.inl ⟨1, 0, 2, 0, 3, 0, [49, 48, 48, 48], 1000, 4, rfl,
+    cstringAt_stringBlock (by simp [strScanfWorld, strScanfHeap]),
+    cstringAt_stringBlock (by simp [strScanfWorld, strScanfHeap]),
+    by decide, by decide, by decide, rfl, rfl⟩⟩
+  · simp only [sscanfCore, sscanfPre]
+    rw [strScanfWorld_wf]
+    decide
 
 /-! ## Axiom report -/
 
