@@ -37,6 +37,20 @@
 #     stderr carries "cannot read fixture file: <the affected path>". The
 #     mode-000 case reports itself not applicable, counting no pass, when the
 #     file stays readable for the run's user.
+# A6  Malformed corpus is refused: three fresh copies, each built from the
+#     tracked bytes and run twice with byte-identical output. In the first the
+#     conv-zero-triple row of conversion.cases.tsv carries a fifth field, so
+#     exit 1, exactly eleven PASS fixtures/ rows, the single FAIL row
+#     "FAIL fixtures/schema-conversion-cases: <path>: schema-conversion-cases:
+#     case conv-zero-triple: expected 4 fields, found 5", and last line
+#     "11 passed, 1 failed, 0 skipped". In the second the fmt-single-zero count
+#     field ends with a space, and in the third the same line carries a
+#     carriage return inside its last field: each exits 1 with the single FAIL
+#     row "FAIL fixtures/bytes: <path>: bytes: case fmt-single-zero: <reason>"
+#     for "field ends with a space" and "carriage return is not permitted", and
+#     the same 11 passed, 1 failed, 0 skipped summary. The unmutated copy is
+#     re-run as the control: twelve PASS fixtures/ rows, "12 passed, 0 failed,
+#     0 skipped", exit 0.
 #
 # Each temporary copy is run twice; both runs must print byte-identical stdout
 # and return the same exit status.
@@ -58,8 +72,8 @@ usage: bash tests/newuidmap/differential/scenarios/s1-fixtures.sh
 Observes the fixture gate of tools/newuidmap_differential.sh at the command
 line, in temporary copies of the tool and the four tracked fixtures.
 
-Prints PASS S1 <assertion> or FAIL S1 <assertion>: <problems> for the five
-assertions, then "5 passed, 0 failed". Exits 0 when every assertion held, 1 at
+Prints PASS S1 <assertion> or FAIL S1 <assertion>: <problems> for the six
+assertions, then "6 passed, 0 failed". Exits 0 when every assertion held, 1 at
 the first unmet assertion, and 2 for its own usage or setup errors, including
 tracked fixtures that changed or cannot be digested during the run.
 EOF
@@ -308,6 +322,33 @@ transpose_rows() { # FILE A B
   ' "$file" >"$file.mut" && mv -- "$file.mut" "$file" || return 1
 }
 
+# A6's mutations rewrite one line of a disposable copy, and each verifies its
+# own result so a copy that did not change cannot be judged.
+
+append_field() { # FILE CASE EXTRA
+  local file=$1 id=$2 extra=$3
+
+  awk -F'\t' -v id="$id" -v extra="$extra" '
+    $1 == id { print $0 "\t" extra; next }
+    { print }
+  ' "$file" >"$file.mut" && mv -- "$file.mut" "$file" || return 1
+  [ "$(awk -F'\t' -v id="$id" -v extra="$extra" '
+    $1 == id && $NF == extra { n++ } END { print n + 0 }
+  ' "$file")" -eq 1 ]
+}
+
+append_to_count() { # FILE CASE SUFFIX
+  local file=$1 id=$2 suffix=$3
+
+  awk -F'\t' -v OFS='\t' -v id="$id" -v suffix="$suffix" '
+    $1 == id { $4 = $4 suffix; print; next }
+    { print }
+  ' "$file" >"$file.mut" && mv -- "$file.mut" "$file" || return 1
+  [ "$(awk -F'\t' -v id="$id" -v want="1$suffix" '
+    $1 == id && $4 == want { n++ } END { print n + 0 }
+  ' "$file")" -eq 1 ]
+}
+
 # --- A1: the unmutated corpus -------------------------------------------
 
 problem=
@@ -451,6 +492,102 @@ else
 fi
 
 pass_assertion 'unreadable fixture is a setup error'
+
+# --- A6: a malformed corpus is refused ----------------------------------
+
+problem=
+a6_expectation='exit 1, eleven PASS fixtures/ rows, exactly one FAIL row naming the malformed case and its defect, last line "11 passed, 1 failed, 0 skipped"'
+
+dest=$tmp/five-fields
+stage_copy "$dest" || die_setup "cannot stage the five-field copy"
+append_field "$dest/$DIFF_DIR/conversion.cases.tsv" conv-zero-triple extra ||
+  die_setup "cannot append a fifth field to the conv-zero-triple row"
+run_pair "$dest" "$tmp/five-fields" --fixtures
+check_stability "$tmp/five-fields"
+
+out=$tmp/five-fields.1.out
+a6_row="FAIL fixtures/schema-conversion-cases: $DIFF_DIR/conversion.cases.tsv: schema-conversion-cases: case conv-zero-triple: expected 4 fields, found 5"
+[ "$STATUS1" -eq 1 ] || add_problem "exit $STATUS1 instead of 1"
+if [ "$(count_rows '^PASS fixtures/' "$out")" -ne 11 ]; then
+  add_problem "$(count_rows '^PASS fixtures/' "$out") PASS fixtures/... row(s) instead of 11"
+fi
+if [ "$(count_rows '^FAIL ' "$out")" -ne 1 ]; then
+  add_problem "$(count_rows '^FAIL ' "$out") FAIL row(s) instead of 1"
+fi
+grep -Fxq -- "$a6_row" "$out" ||
+  add_problem "no FAIL row '$a6_row'"
+check_summary "$out" '11 passed, 1 failed, 0 skipped'
+if [ -n "$problem" ]; then
+  fail_assertion 'five-field row' "$tmp/five-fields" "$a6_expectation"
+fi
+
+problem=
+dest=$tmp/trailing-space
+stage_copy "$dest" || die_setup "cannot stage the trailing-space copy"
+append_to_count "$dest/$DIFF_DIR/formatting.cases.tsv" fmt-single-zero ' ' ||
+  die_setup "cannot append a space to the fmt-single-zero count field"
+run_pair "$dest" "$tmp/trailing-space" --fixtures
+check_stability "$tmp/trailing-space"
+
+out=$tmp/trailing-space.1.out
+a6_row="FAIL fixtures/bytes: $DIFF_DIR/formatting.cases.tsv: bytes: case fmt-single-zero: field ends with a space"
+[ "$STATUS1" -eq 1 ] || add_problem "exit $STATUS1 instead of 1"
+if [ "$(count_rows '^PASS fixtures/' "$out")" -ne 11 ]; then
+  add_problem "$(count_rows '^PASS fixtures/' "$out") PASS fixtures/... row(s) instead of 11"
+fi
+if [ "$(count_rows '^FAIL ' "$out")" -ne 1 ]; then
+  add_problem "$(count_rows '^FAIL ' "$out") FAIL row(s) instead of 1"
+fi
+grep -Fxq -- "$a6_row" "$out" ||
+  add_problem "no FAIL row '$a6_row'"
+check_summary "$out" '11 passed, 1 failed, 0 skipped'
+if [ -n "$problem" ]; then
+  fail_assertion 'trailing space in a field' "$tmp/trailing-space" "$a6_expectation"
+fi
+
+problem=
+dest=$tmp/carriage-return
+stage_copy "$dest" || die_setup "cannot stage the carriage-return copy"
+append_to_count "$dest/$DIFF_DIR/formatting.cases.tsv" fmt-single-zero $'\r' ||
+  die_setup "cannot append a carriage return to the fmt-single-zero count field"
+run_pair "$dest" "$tmp/carriage-return" --fixtures
+check_stability "$tmp/carriage-return"
+
+out=$tmp/carriage-return.1.out
+a6_row="FAIL fixtures/bytes: $DIFF_DIR/formatting.cases.tsv: bytes: case fmt-single-zero: carriage return is not permitted"
+[ "$STATUS1" -eq 1 ] || add_problem "exit $STATUS1 instead of 1"
+if [ "$(count_rows '^PASS fixtures/' "$out")" -ne 11 ]; then
+  add_problem "$(count_rows '^PASS fixtures/' "$out") PASS fixtures/... row(s) instead of 11"
+fi
+if [ "$(count_rows '^FAIL ' "$out")" -ne 1 ]; then
+  add_problem "$(count_rows '^FAIL ' "$out") FAIL row(s) instead of 1"
+fi
+grep -Fxq -- "$a6_row" "$out" ||
+  add_problem "no FAIL row '$a6_row'"
+check_summary "$out" '11 passed, 1 failed, 0 skipped'
+if [ -n "$problem" ]; then
+  fail_assertion 'carriage return in a field' "$tmp/carriage-return" "$a6_expectation"
+fi
+
+problem=
+run_pair "$tmp/unmutated" "$tmp/a6-control" --fixtures
+check_stability "$tmp/a6-control"
+
+out=$tmp/a6-control.1.out
+[ "$STATUS1" -eq 0 ] || add_problem "exit $STATUS1 instead of 0"
+if [ "$(count_rows '^PASS fixtures/' "$out")" -ne 12 ]; then
+  add_problem "$(count_rows '^PASS fixtures/' "$out") PASS fixtures/... row(s) instead of 12"
+fi
+if [ "$(count_rows '^FAIL ' "$out")" -ne 0 ]; then
+  add_problem "$(count_rows '^FAIL ' "$out") FAIL row(s) instead of 0"
+fi
+check_summary "$out" '12 passed, 0 failed, 0 skipped'
+if [ -n "$problem" ]; then
+  fail_assertion 'unmutated control' "$tmp/a6-control" \
+    'exit 0, twelve PASS fixtures/ rows, no FAIL row, last line "12 passed, 0 failed, 0 skipped"'
+fi
+
+pass_assertion 'malformed corpus is refused'
 
 # --- footprint and summary ----------------------------------------------
 

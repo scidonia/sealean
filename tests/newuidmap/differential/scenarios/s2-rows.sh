@@ -14,8 +14,8 @@
 # exercised. The tracked fixtures are read only: they are digested before and
 # after the run and must be byte-identical, and a changed or unreadable digest
 # is a broken precondition reported on stderr with exit 2 rather than counted
-# as an assertion. The protocol doubles used by A3 and A4 are generated into a
-# temporary directory outside the repository; none of them is tracked.
+# as an assertion. The protocol doubles used by A3, A4, A5 and A6 are generated
+# into a temporary directory outside the repository; none of them is tracked.
 #
 # A1  Source only: exit 0; PASS adapter/sites, PASS profile/ulong-64, one
 #     PASS conv/<id> for every tracked conversion case and one PASS fmt/<id>
@@ -38,6 +38,20 @@
 #     "ref/conv/conv-upper-max" and detail exactly "reference reported no row";
 #     last line exactly "47 passed, 1 failed, 0 skipped", equal to the
 #     recomputed counts.
+# A5  A changed field that is not the status: three scenario-local doubles,
+#     each replaying the tracked expected rows with one field changed, run with
+#     --reference and no --source. The upper of the ok row conv-zero-triple is
+#     observed as 1, the field of the err row conv-count-zero as "upper", and
+#     the bufsize of fmt-distinct as 68. Each exits 1 with exactly one FAIL row
+#     -- "ref/conv/conv-zero-triple: expected upper 0, observed 1",
+#     "ref/conv/conv-count-zero: expected field count, observed upper" and
+#     "ref/fmt/fmt-distinct: expected bufsize 67, observed 68" -- and last line
+#     exactly "22 passed, 1 failed, 0 skipped", equal to the recomputed counts.
+# A6  The two reference classifications: a non-executable regular file given to
+#     --reference and a double emitting one unparseable conv line each exit 2
+#     with no PASS, FAIL or SKIP row and no summary line on stdout. The stderr
+#     carries "reference is not executable: <the path>" and "unparseable conv
+#     observation line: conv<TAB>conv-zero-triple<TAB>ok" respectively.
 #
 # Every run is performed twice; both runs must print byte-identical stdout and
 # return the same exit status.
@@ -59,8 +73,8 @@ usage: bash tests/newuidmap/differential/scenarios/s2-rows.sh
 Observes the rows gate of tools/newuidmap_differential.sh at the command line,
 from the repository root, against the pinned source tree at /tmp/shadow-src.
 
-Prints PASS S2 <assertion> or FAIL S2 <assertion>: <problems> for the four
-assertions, then "4 passed, 0 failed". Exits 0 when every assertion held, 1 at
+Prints PASS S2 <assertion> or FAIL S2 <assertion>: <problems> for the six
+assertions, then "6 passed, 0 failed". Exits 0 when every assertion held, 1 at
 the first unmet assertion, and 2 for its own usage or setup errors, including
 an absent pinned source tree or tracked fixtures that changed during the run.
 EOF
@@ -250,6 +264,23 @@ check_pass_row() { # FILE ID
   fi
 }
 
+check_no_rows() { # FILE
+  local file=$1
+
+  if [ "$(count_rows '^PASS ' "$file")" -ne 0 ]; then
+    add_problem "$(count_rows '^PASS ' "$file") PASS row(s) on stdout"
+  fi
+  if [ "$(count_rows '^FAIL ' "$file")" -ne 0 ]; then
+    add_problem "$(count_rows '^FAIL ' "$file") FAIL row(s) on stdout"
+  fi
+  if [ "$(count_rows '^SKIP ' "$file")" -ne 0 ]; then
+    add_problem "$(count_rows '^SKIP ' "$file") SKIP row(s) on stdout"
+  fi
+  if grep -Eq '^[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped$' "$file"; then
+    add_problem "stdout carries a summary line"
+  fi
+}
+
 show_run() { # BASE
   local f
 
@@ -326,12 +357,22 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$FILE"
 
 emit() {
-  [ -n "${ROWS[$1]+set}" ] || exit 2
-  rest=${ROWS[$1]}
+  local id=$1 rest status upper lower count field bytes bufsize
+
+  [ -n "${ROWS[$id]+set}" ] || exit 2
+  rest=${ROWS[$id]}
   if [ "$OP" = conv ]; then
-    printf 'conv\t%s\t%s\n' "$1" "$rest"
+    IFS=$TAB read -r status upper lower count field <<< "$rest"
+    case $MODE in
+      upper) [ "$id" = conv-zero-triple ] && upper=1 ;;
+      field) [ "$id" = conv-count-zero ] && field=upper ;;
+    esac
+    printf 'conv\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$id" "$status" "$upper" "$lower" "$count" "$field"
   else
-    printf 'fmt\t%s\t%s\t%s\n' "$1" "${rest%%"$TAB"*}" "${rest#*"$TAB"}"
+    IFS=$TAB read -r bytes bufsize <<< "$rest"
+    [ "$MODE" = bufsize ] && [ "$id" = fmt-distinct ] && bufsize=68
+    printf 'fmt\t%s\t%s\t%s\n' "$id" "$bytes" "$bufsize"
   fi
 }
 
@@ -352,6 +393,14 @@ for id in "${ids[@]}"; do
     missing)
       [ "$id" = conv-upper-max ] || emit "$id"
       ;;
+    upper|field|bufsize) emit "$id" ;;
+    unparseable)
+      if [ "$id" = conv-zero-triple ]; then
+        printf 'conv\t%s\tok\n' "$id"
+      else
+        emit "$id"
+      fi
+      ;;
     *) exit 2 ;;
   esac
 done
@@ -363,6 +412,18 @@ BODY
   chmod +x -- "$dest"
 }
 
+# An ordinary regular file that is not executable but carries a protocol body,
+# so only the executable guard distinguishes it from a usable reference.
+make_nonexecutable() { # DEST
+  local dest=$1
+
+  cat >"$dest" <<'EOF' || return 1
+#!/usr/bin/env bash
+printf 'conv\tconv-zero-triple\tok\t0\t0\t1\t-\n'
+EOF
+  chmod 0644 -- "$dest" || return 1
+}
+
 mkdir -p -- "$tmp/doubles" || die_setup "cannot create the doubles directory"
 make_double "$tmp/doubles/extra-id.sh" extra ||
   die_setup "cannot generate the extra-id double"
@@ -370,6 +431,16 @@ make_double "$tmp/doubles/duplicate-id.sh" duplicate ||
   die_setup "cannot generate the duplicate-id double"
 make_double "$tmp/doubles/missing-row.sh" missing ||
   die_setup "cannot generate the missing-row double"
+make_double "$tmp/doubles/upper.sh" upper ||
+  die_setup "cannot generate the changed-upper double"
+make_double "$tmp/doubles/field.sh" field ||
+  die_setup "cannot generate the changed-field double"
+make_double "$tmp/doubles/bufsize.sh" bufsize ||
+  die_setup "cannot generate the changed-bufsize double"
+make_double "$tmp/doubles/unparseable.sh" unparseable ||
+  die_setup "cannot generate the unparseable double"
+make_nonexecutable "$tmp/doubles/not-executable" ||
+  die_setup "cannot generate the non-executable reference"
 
 # The tracked case ids, derived from the corpus so the expectations cannot
 # silently disagree with the fixtures.
@@ -517,6 +588,82 @@ if [ -n "$problem" ]; then
     'exit 1, one FAIL row with id ref/conv/conv-upper-max and detail "reference reported no row", last line "47 passed, 1 failed, 0 skipped"'
 fi
 pass_assertion 'missing row'
+
+# --- A5: a changed field that is not the status -------------------------
+
+problem=
+for spec in \
+  "$tmp/doubles/upper.sh|ref/conv/conv-zero-triple|expected upper 0, observed 1|upper of an ok row" \
+  "$tmp/doubles/field.sh|ref/conv/conv-count-zero|expected field count, observed upper|field of an err row" \
+  "$tmp/doubles/bufsize.sh|ref/fmt/fmt-distinct|expected bufsize 67, observed 68|bufsize of a fmt row"
+do
+  double=${spec%%|*}
+  rest=${spec#*|}
+  fail_id=${rest%%|*}
+  rest=${rest#*|}
+  detail=${rest%%|*}
+  label=${rest#*|}
+
+  base=$tmp/mutated-${double##*/}
+  run_pair "$base" --rows --reference "$double"
+  check_stability "$base"
+
+  out=$base.1.out
+  [ "$STATUS1" -eq 1 ] || add_problem "$label: exit $STATUS1 instead of 1"
+  check_single_fail_row "$out" "$fail_id" "$detail"
+  check_summary "$out" '22 passed, 1 failed, 0 skipped'
+  if [ -n "$problem" ]; then
+    fail_assertion "changed $label" "$base" \
+      "exit 1, one FAIL row with id $fail_id and detail \"$detail\", last line \"22 passed, 1 failed, 0 skipped\""
+  fi
+  problem=
+done
+pass_assertion 'changed observation field'
+
+# --- A6: the two reference classifications ------------------------------
+
+problem=
+base=$tmp/not-executable
+run_pair "$base" --rows --reference "$tmp/doubles/not-executable"
+check_stability "$base"
+
+out=$base.1.out
+[ "$STATUS1" -eq 2 ] || add_problem "non-executable reference: exit $STATUS1 instead of 2"
+check_no_rows "$out"
+if ! cmp -s -- "$base.1.err" "$base.2.err"; then
+  add_problem "non-executable reference: stderr differs between the two runs"
+fi
+for run in 1 2; do
+  grep -Fq -- "reference is not executable: $tmp/doubles/not-executable" "$base.$run.err" ||
+    add_problem "non-executable reference: run $run stderr does not name 'reference is not executable: $tmp/doubles/not-executable'"
+done
+if [ -n "$problem" ]; then
+  fail_assertion 'non-executable reference' "$base" \
+    'exit 2, no PASS, FAIL or SKIP row and no summary on stdout, stderr carrying "reference is not executable: <the path>"'
+fi
+
+problem=
+base=$tmp/unparseable
+unparseable_line=$'conv\tconv-zero-triple\tok'
+run_pair "$base" --rows --reference "$tmp/doubles/unparseable.sh"
+check_stability "$base"
+
+out=$base.1.out
+[ "$STATUS1" -eq 2 ] || add_problem "unparseable observation: exit $STATUS1 instead of 2"
+check_no_rows "$out"
+if ! cmp -s -- "$base.1.err" "$base.2.err"; then
+  add_problem "unparseable observation: stderr differs between the two runs"
+fi
+for run in 1 2; do
+  grep -Fq -- "unparseable conv observation line: $unparseable_line" "$base.$run.err" ||
+    add_problem "unparseable observation: run $run stderr does not name 'unparseable conv observation line: $unparseable_line'"
+done
+if [ -n "$problem" ]; then
+  fail_assertion 'unparseable observation' "$base" \
+    'exit 2, no PASS, FAIL or SKIP row and no summary on stdout, stderr carrying "unparseable conv observation line: conv<TAB>conv-zero-triple<TAB>ok"'
+fi
+
+pass_assertion 'reference classifications'
 
 # --- footprint and summary ----------------------------------------------
 

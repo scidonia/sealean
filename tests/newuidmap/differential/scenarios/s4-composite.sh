@@ -50,6 +50,10 @@
 #     copy's --fixtures run keeps the twelve fixtures rows and its --controls
 #     run keeps the three control rows, so the one removed call reaches no
 #     other group.
+# A5  Exactly one summary line: in the no-argument run and the --source run,
+#     the number of lines matching ^[0-9]+ passed, [0-9]+ failed, [0-9]+
+#     skipped$ over the whole stdout is exactly 1, and that line is the last
+#     line. Both runs are the pairs A1 and A2 already drive and repeat.
 #
 # Temporary trees live under mktemp -d and are removed when every assertion
 # holds. Exit status: 0 when every assertion held, 1 at the first unmet
@@ -69,8 +73,8 @@ Observes the composite run of tools/newuidmap_differential.sh at the command
 line, from the repository root, against the pinned source tree at
 /tmp/shadow-src.
 
-Prints PASS S4 <assertion> or FAIL S4 <assertion>: <problems> for the four
-assertions, then "4 passed, 0 failed". Exits 0 when every assertion held, 1 at
+Prints PASS S4 <assertion> or FAIL S4 <assertion>: <problems> for the five
+assertions, then "5 passed, 0 failed". Exits 0 when every assertion held, 1 at
 the first unmet assertion, and 2 for its own usage or setup errors, including
 an absent pinned source tree, absent inputs, or tracked fixtures that changed
 during the run.
@@ -323,6 +327,20 @@ check_pass_row() { # FILE ID
   fi
 }
 
+check_one_summary() { # FILE LABEL
+  local file=$1 label=$2 n last
+
+  n=$(grep -Ec '^[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped$' "$file" || true)
+  if [ "${n:-0}" -ne 1 ]; then
+    add_problem "$label: ${n:-0} summary line(s) instead of 1"
+  fi
+  last=$(tail -n 1 -- "$file")
+  if ! printf '%s\n' "$last" |
+       grep -Eq '^[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped$'; then
+    add_problem "$label: last line '$last' is not a summary line"
+  fi
+}
+
 check_no_group_rows() { # FILE PREFIX...
   local file=$1 prefix n
 
@@ -417,6 +435,8 @@ pass_assertion() { # LABEL
 
 problem=
 run_pair "$tmp/no-args" "$ROOT" "$TOOL"
+NOARGS_STATUS1=$STATUS1
+NOARGS_STATUS2=$STATUS2
 check_stability "$tmp/no-args"
 
 out=$tmp/no-args.1.out
@@ -439,6 +459,8 @@ pass_assertion 'no arguments'
 
 problem=
 run_pair "$tmp/source" "$ROOT" "$TOOL" --source "$SOURCE"
+SRC_STATUS1=$STATUS1
+SRC_STATUS2=$STATUS2
 check_stability "$tmp/source"
 
 out=$tmp/source.1.out
@@ -700,6 +722,20 @@ if [ -n "$problem" ]; then
     "$tmp/cut-source" "$tmp/cut-fixtures" "$tmp/cut-controls"
 fi
 pass_assertion 'usage, determinism and the staged cut'
+
+# --- A5: exactly one summary line --------------------------------------
+
+problem=
+check_one_summary "$tmp/no-args.1.out" 'no arguments'
+check_one_summary "$tmp/source.1.out" '--source'
+
+if [ -n "$problem" ]; then
+  fail_assertion 'exactly one summary line' \
+    'each no-mode run prints exactly one summary-shaped line, and that line is the last line' \
+    "exit statuses: no arguments $NOARGS_STATUS1 and $NOARGS_STATUS2; --source $SRC_STATUS1 and $SRC_STATUS2" \
+    "$tmp/no-args" "$tmp/source"
+fi
+pass_assertion 'exactly one summary line'
 
 # --- footprint and summary ----------------------------------------------
 
