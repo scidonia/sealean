@@ -38,3 +38,8 @@ subid_nss_ops	struct	40	8	list_owner_ranges	8	enum subid_status (*)(const char *
 subid_nss_ops	struct	40	8	find_subid_owners	16	enum subid_status (*)(unsigned long, enum subid_type, uid_t **, int *)	128	
 subid_nss_ops	struct	40	8	free	24	void (*)(void *)	192	
 subid_nss_ops	struct	40	8	handle	32	void *	256	
+subid_range	struct	16	8	start	0	unsigned long	0	
+subid_range	struct	16	8	count	8	unsigned long	64	
+subordinate_range	struct	24	8	owner	0	const char *	0	
+subordinate_range	struct	24	8	start	8	unsigned long	64	
+subordinate_range	struct	24	8	count	16	unsigned long	128	

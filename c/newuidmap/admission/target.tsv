@@ -217,10 +217,12 @@ unit	freezero.c	lib/freezero.c	off-profile	WITH_LIBBSD=0 (lib/Makefile.am:317)
 unit	libsubid/api.c	libsubid/api.c	off-profile	in the pin closure, not in newuidmap_LDADD
 unit	log.c	lib/log.c	off-profile	ENABLE_LASTLOG off (lib/Makefile.am:307)
 unit	logind.c	lib/logind.c	off-profile	ENABLE_LOGIND off (lib/Makefile.am:311)
+unit	nscd.c	lib/nscd.c	off-profile	USE_NSCD off; empty unit (lib/Makefile.am:146)
 unit	pam_pass.c	lib/pam_pass.c	off-profile	USE_PAM off; unreferenced
 unit	pam_pass_non_interactive.c	lib/pam_pass_non_interactive.c	off-profile	USE_PAM off; unreferenced
 unit	readpassphrase.c	lib/readpassphrase.c	off-profile	WITH_LIBBSD=0 (lib/Makefile.am:317)
 unit	selinux.c	lib/selinux.c	off-profile	WITH_SELINUX off; unreferenced
 unit	semanage.c	lib/semanage.c	off-profile	WITH_SELINUX off; unreferenced
+unit	sssd.c	lib/sssd.c	off-profile	USE_SSSD off; empty unit (lib/Makefile.am:219)
 unit	tcbfuncs.c	lib/tcbfuncs.c	off-profile	WITH_TCB off (lib/Makefile.am:299)
 unit	utmp.c	lib/utmp.c	off-profile	ENABLE_LOGIND off selects it (lib/Makefile.am:314)

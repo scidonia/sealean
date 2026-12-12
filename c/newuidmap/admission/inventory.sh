@@ -156,7 +156,9 @@ cat >"$WORK/invtext.py" <<'PY'
 import re, sys, os, collections
 
 srcroot, unit, path = sys.argv[1], sys.argv[2], sys.argv[3]
+buildroot = sys.argv[4]
 srcdir = os.path.realpath(srcroot) + '/'
+builddir = os.path.realpath(buildroot) + '/'
 LINE = re.compile(r'^([|`\- ]*)([A-Z][A-Za-z]*) ')
 LOC = re.compile(r'<([^<>]*)>')
 QELEM = re.compile(r"([A-Za-z_]\w*) '([^']*)'")
@@ -172,7 +174,15 @@ def rel(f):
     if not f or not os.path.isabs(f):
         return None
     f = os.path.realpath(f)
-    return f[len(srcdir):] if f.startswith(srcdir) else None
+    if f.startswith(srcdir):
+        return f[len(srcdir):]
+    if f.startswith(builddir):
+        # A header configure generates from a pinned template (for example
+        # libsubid/subid.h from libsubid/subid.h.in) is part of the compiled
+        # unit.  Its anchor is the build-relative generated path, the same
+        # form normdecl uses for a declaring header.
+        return 'generated/' + f[len(builddir):]
+    return None
 
 def parse_loc(line):
     global cur_file, cur_line
@@ -357,7 +367,7 @@ PY
 
 : >"$WORK/raw.tsv"
 while IFS=$'\t' read -r name path; do
-  python3 "$WORK/invtext.py" "$SOURCE" "$name" "$WORK/ast/$name.ast.txt" \
+  python3 "$WORK/invtext.py" "$SOURCE" "$name" "$WORK/ast/$name.ast.txt" "$BUILD" \
     >>"$WORK/raw.tsv" || die "AST walk failed: $name"
 done <"$WORK/members.tsv"
 

@@ -22,11 +22,13 @@ pin is [newuidmap-source-pin.md](newuidmap-source-pin.md).
 
 - **Input.** The pinned shadow-utils source, commit
   `038dee1daf6f100f1c5f290d70c0f2aff79c6b37` (`newuidmap-source-pin.md` §1).
-- **Profile.** The declared configuration of
-  `newuidmap-source-pin.md` §3, now realised as a configured build: SELinux,
-  audit, TCB, PAM, NLS, NSCD, SSSD, btrfs, ACL, libbsd, skey, lastlog and
-  logind are off; SUBIDS, SHADOWGRP and SYSLOG are on; the `typeof` and
-  `[[gnu::malloc]]` compiler branches are the selected ones.
+- **Profile.** The declared configuration of `newuidmap-source-pin.md` §3,
+  now realised as a configured build. SELinux, audit, TCB, PAM, NLS, NSCD,
+  SSSD, btrfs, ACL, libbsd, skey, lastlog and logind are off; SUBIDS,
+  SHADOWGRP and SYSLOG are on; the `typeof` and `[[gnu::malloc]]` compiler
+  branches are the selected ones. Btrfs, ACL, libbsd and skey are not among
+  the eleven rows the pin declares; this build forces them off as well so the
+  closure does not vary with the host's libraries.
 - **Closure.** The translation units the `newuidmap` link actually pulls from
   `libshadow.a`, plus `src/newuidmap.c` — eighteen units, not the pin's
   six-unit include closure.
@@ -54,6 +56,11 @@ modified: `build.sh` bootstraps a copy. The recorded toolchain is
 | gettext | autopoint (GNU gettext-tools) 1.0 |
 | C library | glibc 2.42-103, via `nixpkgs#gcc` |
 | libxcrypt | 4.5.2, because this glibc has no `crypt()` |
+
+The C library and libxcrypt versions are observed from the build's `nixpkgs`
+and the libxcrypt prefix; they are not individual asserted rows.
+`profile.tsv` records the libxcrypt use as the `crypt-prefix` tool row and the
+`config.h` digest covers the headers it supplied.
 
 A different gcc changes the compiler branches `lib/typetraits.h:14-24` and
 `lib/attr.h:43-47` select; a different clang changes the AST text and layout
@@ -165,11 +172,13 @@ closure or out of the archive: `tcbfuncs.c` (TCB off), `btrfs.c` (btrfs off),
 `log.c` (lastlog off), `logind.c` (logind off; `utmp.c` is selected instead),
 and the compiled-but-unpulled `selinux.c`, `semanage.c`, `audit_help.c`,
 `pam_pass.c`, `pam_pass_non_interactive.c`, `freezero.c`,
-`readpassphrase.c` and `utmp.c`. `closure.tsv` records each with its flag.
+`readpassphrase.c`, `nscd.c`, `sssd.c` and `utmp.c`. `closure.tsv` records
+each with its flag; `nscd.c` and `sssd.c` are empty units under `USE_NSCD`
+and `USE_SSSD` off.
 
 `closure.tsv` (committed):
 
-<!-- generated: closure.tsv sha256=69ae356cd7d7ec3bd8feb8b532f95c900597a9e553cbb1f1daac2f1e87c05b18 rows=35 -->
+<!-- generated: closure.tsv sha256=8349d3022dee758d2054833ca367f4439c85a982fd8f42f57f1847747010f69b rows=37 -->
 
 ### The pin's include closure is not the link closure
 
@@ -203,9 +212,11 @@ generated-header template, 1 build input. The differences run both ways.
 
 ## 5. Construct and type inventory
 
-The inventory preprocesses each unit with the build's own gcc line (so the
-profile's `typeof` and `[[gnu::malloc]]` branches are the built ones) and lets
-Clang parse the preprocessed text as C23. Two shims are part of the method and
+The inventory preprocesses each unit with the same include and define flags
+the build uses, through the build's own gcc (so the profile's `typeof` and
+`[[gnu::malloc]]` branches are the built ones), and lets Clang parse the
+preprocessed text as C23. It reconstructs those flags from the recorded
+include roots rather than reading a per-unit `V=1` line. Two shims are part of the method and
 are recorded here: gcc's `_FloatN`/`_FloatNx` spellings in the glibc headers
 are rewritten to their C equivalents before Clang sees them (no project type
 uses them), and the C23 mode matches the gcc default that selected the
@@ -232,7 +243,9 @@ that includes its header, so `units` is the count of units it was seen in):
 | member access through `.` | 11 | 35 | struct value access |
 | implicit conversion | 10 | 5697 | Clang's own `ImplicitCastExpr` |
 | bitfield | 6 | 6 | `commonio_db.changed..setname`, `commonio_entry.changed` |
-| struct definition | 7 | 63 | the closure's own records |
+| enum constant | 6 | 72 | `ID_TYPE_UID`..`SUBID_STATUS_ERROR`, from `libsubid/subid.h` |
+| enum declaration | 2 | 24 | `enum subid_type`, `enum subid_status` |
+| struct definition | 9 | 87 | the closure's own records and the two in `libsubid/subid.h` |
 | function pointer | 5 | 28 | `commonio_ops`, `subid_nss_ops` members |
 | compound assignment | 5 | 5 | `+=` in the serializers |
 | switch | 4 | 4 | `subordinateio` range lookup, make and release |
@@ -245,15 +258,19 @@ There is no project union, no inline assembly and no designated initializer in
 the profile: the union search over `lib`, `src` and the pinned headers finds
 only `lib/selinux.c:192`, which the profile excludes, and the designated
 initializer search finds only files outside the link closure (as the pin page
-already recorded).
+already recorded). The two enums and the two records in `libsubid/subid.h` are
+generated from the pinned `libsubid/subid.h.in`; their construct anchors name
+the build-relative generated path (`generated/libsubid/subid.h:...`), the same
+form the call inventory uses for a declaring header, and the pinned template
+carries the same lines.
 
-`constructs.tsv` (committed, 483 rows):
+`constructs.tsv` (committed, 493 rows):
 
-<!-- generated: constructs.tsv sha256=7b13e059bd1c891186d575d6cb93b415c8f201f84cc94ed7dc54db0ab712eb56 rows=483 -->
+<!-- generated: constructs.tsv sha256=ad718c291bfd407424d0dbcf6b114ff28af6e9ce68e722a84506ae77ddc94441 rows=493 -->
 
 ## 6. Layout facts
 
-The closure defines seven records; their LP64 layout is the frozen input for
+The closure defines nine records; their LP64 layout is the frozen input for
 the ABI and object-model item:
 
 | Record | Size | Align | Defining anchor |
@@ -265,22 +282,27 @@ the ABI and object-model item:
 | `map_range` | 24 | 8 | `lib/idmapping.h:12` |
 | `cleanup_info_mod` | 24 | 8 | `lib/prototypes.h:72` |
 | `itemdef` | 16 | 8 | `lib/getdef.c:45` |
+| `subid_range` | 16 | 8 | `libsubid/subid.h.in:17` |
+| `subordinate_range` | 24 | 8 | `libsubid/subid.h.in:25` |
 
 `commonio_db`'s five bitfields pack into one word at byte offset 1080: `changed`
 at bit 0, `isopen` at 1, `locked` at 2, `readonly` at 3, `setname` at 4;
-`commonio_entry.changed` is bit 0 of its own word. The full
+`commonio_entry.changed` is bit 0 of its own word. `subid_range` is two
+`unsigned long`s and `subordinate_range` an owner pointer and two
+`unsigned long`s, both in the generated `libsubid/subid.h`. The full
 field/offset/bit table is `layouts.tsv`.
 
-`layouts.tsv` (committed, 39 rows over the seven records):
+`layouts.tsv` (committed, 44 rows over the nine records):
 
-<!-- generated: layouts.tsv sha256=8d8dec2c920a606df4989a39f23e23ded62ab95f08a1a96860b46f0362264fab rows=39 -->
+<!-- generated: layouts.tsv sha256=dcf1dfb7dd94edaec160724a33af96449f74d8c09f088412b6205e51d386d106 rows=44 -->
 
 ## 7. libc and syscall inventory
 
-Every call site resolves to a callee declaration; a callee defined by the
-closure is `internal`, one declared only by a project header is
-`extern-project`, and one declared by a system header is `external` (a call
-through a function-pointer member is `indirect`). Roles come from the
+Every call symbol resolves to a class; a callee defined by the closure is
+`internal`, one declared only by a project header is `extern-project`, and one
+declared by a system header is `external`. A call through a variable or a
+function-pointer member is `indirect`; those four rows name a call site and
+carry no declaring header. Roles come from the
 committed `roles.tsv` allowlist; `inventory.sh` refuses an external symbol that
 is not in it.
 
@@ -309,9 +331,10 @@ By role, over the non-internal classes:
 | other (`qsort`) | 1 | 1 |
 | getopt | 0 | 0 |
 
-`getopt` is declared by the preprocessed text (because `lib/getopt/getopt.h`
-is included by units the closure pulls) but `newuidmap` never calls it, so the
-getopt row is empty. `errno` is the single `__errno_location` symbol, at 175
+`getopt` is declared by the preprocessed text (the closure pulls
+`lib/prototypes.h`, which includes the system `<getopt.h>`; the separate
+`lib/getopt/getopt.h` is included only by units outside the link) but
+`newuidmap` never calls it, so the getopt row is empty. `errno` is the single `__errno_location` symbol, at 175
 sites; every `errno` test in the closure reads it that way.
 
 `calls.tsv` (committed, 192 rows):
@@ -336,8 +359,9 @@ because the closure is not the pin's six units. The load-bearing gaps:
   message in the closure is `char *`.
 - **Enums, records with fields, bitfields.** `STy` has no enum and carries a
   struct only as `(name, size, align)` (`Sealean/C/Source/Syntax.lean:73-84`);
-  the layout registry has eight entries, none of the closure's seven records
-  (`Sealean/C/Source/Typing.lean:300`); `Translate` refuses a struct with
+  the layout registry has eight entries, and of the closure's nine records
+  only `map_range` is registered (`Sealean/C/Source/Typing.lean:300`);
+  `Translate` refuses a struct with
   fields and an enum specifier
   (`Sealean/C/Frontend/Translate.lean:363,365`). Bitfields have no storage
   rule at all.
@@ -348,16 +372,18 @@ because the closure is not the pin's six units. The load-bearing gaps:
 - **Statement forms.** `switch`, `goto`, labels, `break` and `continue` all
   fall through one refusal (`Translate.lean:1217`); the file backend and the
   subid lookup use them, and the cleanup paths are built on `goto`.
-- **Expressions.** String literals (`:651`), compound literals,
-  statement expressions and `_Generic` (`:812`), and `typeof` (`:366`) are
-  refused. Calls exist only as statements with a destination
+- **Expressions.** A prefixed string literal (`:651`) is refused, and a plain
+  literal has a form only in a library-call argument position
+  (`translateStringArg`); compound literals, statement expressions and
+  `_Generic` (`:812`), and `typeof` (`:366`) are refused. Calls exist only as
+  statements with a destination
   (`Sealean/C/Source/Syntax.lean:413`), so a call in a condition, an argument
   or a nested expression has no form.
 - **Types and objects.** Pointer depth two or more is refused
   (`Translate.lean:504`) although `argv` and several parameters are
   `T **`; a file-scope object definition is refused (`:1334`), which is how
-  the five `static struct commonio_ops` tables and the string tables are
-  written; aggregate initializers beyond a flat integral array are refused
+  the `static struct commonio_ops` table in `subordinateio.c` and the string
+  tables are written; aggregate initializers beyond a flat integral array are refused
   (`:1083`).
 - **Interface.** `Assignable` requires identical pointer types
   (`Sealean/C/Source/Typing.lean:159`), so the allocator family's `void *`
@@ -383,8 +409,8 @@ which is what the repository's own parser produces and what `Translate`
 consumes. It does not invent a second AST and does not bypass Cabs: one
 front-end boundary keeps the Cabs round-trip fixtures and the existing
 front-end tests meaningful, and the new constructs are added as Cabs
-constructors the vendored grammar already defines (`cabs_struct_declarator`'s
-`SDecl_bitfield`, `CabsEva_start`, `CabsSgeneric`, ...). `Translate` is then
+constructors the vendored grammar already defines (`struct_declarator`'s
+`SDecl_bitfield`, `CabsEva_start`, `CabsEgeneric`, ...). `Translate` is then
 extended per gap; the typing, layout, execution and kernel stay SeaLean's.
 
 **Mapping conventions.**
@@ -404,11 +430,10 @@ extended per gap; the typing, layout, execution and kernel stay SeaLean's.
 | enum constant | integer constant | enums are compile-time values in C; the constant is the value, not a Clang fold of a non-constant |
 | source location | `CerbLocation.Loc` from Clang's presumed file/line/col | the text AST prints presumed locations; offsets are not preserved |
 
-**Trusted-frontend boundary.** Clang is trusted for the *preprocessing* of the
-pinned text — the preprocessor is the build's gcc, and Clang is given its
-output — and for the *syntactic shape* of the tree it emits, including the
-canonical type spelling used only where a system typedef, `typeof` or
-`_Generic` is desugared. SeaLean owns typing, layout, constant expressions,
+**Trusted-frontend boundary.** The preprocessor is the build's gcc, and Clang
+is given its output. Clang is trusted for the *syntactic shape* of the tree it
+emits, including the canonical type spelling used only where a system typedef,
+`typeof` or `_Generic` is desugared. SeaLean owns typing, layout, constant expressions,
 execution and every fault rule; no Clang diagnostic, computed record layout or
 folded constant is imported as a fact. The layout values in §6 are read from
 Clang as an observation and are checked by the ABI item's laws, not assumed by
@@ -423,12 +448,12 @@ checked against the rule that decides them:
 | `commonio_db.changed` bitfield (`lib/commonio.h:111`) | `SDecl_bitfield` | `Syntax.lean:84` has no bit storage | rejected, R2 |
 | `cio_free` function-pointer member (`lib/commonio.h:33-61`) | `DDecl_function` in object position | `Translate.lean:522` refuses it | rejected, R2 |
 | `a2i` statement expression (`lib/atoi/a2i.h:22-44`, expanded at `lib/idmapping.c:59`) | `CabsEgcc_statement` | `Translate.lean:812` has no term | rejected, R2 |
-| `sizeof (typeof (struct map_range))` (`lib/sizeof.h:19`) | `TSpec_typeof_expr` | `Translate.lean:366` refuses it | rejected, R1 desugars |
+| `sizeof (typeof T)` through `malloc_T_` (`lib/alloc/malloc.h:22`, expanded in `lib/subordinateio.c`) | `TSpec_typeof_expr` | `Translate.lean:366` refuses it | rejected, R1 desugars |
 | `subordinate_ops` initializer (`lib/subordinateio.c:150`) | file-scope `Init_list` | `Translate.lean:1334` refuses file-scope objects | rejected, R2 |
 | `va_start` in `seprintf` (`lib/string/sprintf/seprintf.h:37`) | `CabsEva_start`/`CabsEva_arg` | `Translate.lean:967` refuses the statement (`:812` in expression position) | rejected, R2 |
 | `switch` in `list_owner_ranges` (`lib/subordinateio.c:903`) | `CabsSswitch` | `Translate.lean:1217` refuses statement forms | rejected, R2 |
-| `"/etc/subuid"` macro literal (`lib/defines.h:95`) | `CabsEstring` | `Translate.lean:651` refuses prefixed literals | rejected, R2 |
-| nested call in an argument (`lib/commonio.c:601`) | `CabsEcall` in expression position | `Syntax.lean:413` has no call expression | rejected, R2 |
+| `"/etc/subuid"` macro literal (`lib/defines.h:95`) | `CabsEstring` | `Translate.lean:812` has no general string expression (a prefixed literal is refused at `:651`) | rejected, R2 |
+| call in a `while` condition (`lib/commonio.c:601`) | `CabsEcall` in expression position | `Syntax.lean:413` has no call expression | rejected, R2 |
 
 Every probe row is rejected today, which is the expected result: the study's
 job is to name the rule, not to pass it. The probe did establish that the
@@ -439,17 +464,27 @@ JSON dump, whose main-file nodes omit `file` and `line`.
 
 ## 10. Unsupported and off-profile list
 
-`unsupported.tsv` is a first-class artifact with 22 rows: 12 profile features,
-5 interfaces, 4 constructs and 1 unit. It records:
+`unsupported.tsv` is a first-class artifact with 149 rows: 85 external calls,
+15 units, 15 constructs, 12 profile features, 11 types, 10 interfaces and 1
+layout. 113 rows are `deferred to a later item` and 36 are `off-profile`. It
+records:
 
-- every feature the declared profile forces off, with the configure flag and
-  the unit it removes (SELinux, audit, TCB, PAM, NLS, btrfs, ACL, NSCD, SSSD,
-  libbsd, lastlog, logind);
-- `libsubid/api.c`, in the pin's include closure but not in the link;
-- `getopt`, declared but never called, so no contract is owed;
+- every external or compiler-builtin call in `calls.tsv` without a contract
+  yet, closed by the libc contract item (85 rows);
+- every profile-excluded or compiled-not-pulled unit in `closure.tsv`
+  (15 rows), and every feature the declared profile forces off, with the
+  configure flag and the unit it removes (SELinux, audit, TCB, PAM, NLS,
+  btrfs, ACL, NSCD, SSSD, libbsd, lastlog, logind);
+- every construct, type and layout a *present* inventory row uses but SeaLean
+  does not admit today, one row per non-covered gap in `gaps.tsv` (statement
+  expressions, compound literals, `_Generic`, `typeof`, bitfields,
+  function-pointer types, varargs and `va_list`, switch/goto, `char`/`short`,
+  enums, pointer depth, file-scope objects, aggregate initializers, atomics),
+  each naming its closing item;
 - the excluded interfaces: compiler/binary/ABI/linker/machine-code
   correspondence, kernel application of a mapping, the dynamically loaded NSS
-  plugin, and `commonio` store equality beyond the write request;
+  plugin, `commonio` store equality beyond the write request, and `getopt`
+  declared but never called;
 - the constructs the profile does not contain: designated initializer,
   assembly, union, and gcc's `_FloatN` keywords.
 
@@ -458,7 +493,7 @@ is frozen in §11.
 
 ## 11. Frozen R4 admission target
 
-`target.tsv` is the interface the whole-program item must honour. It has 225
+`target.tsv` is the interface the whole-program item must honour. It has 227
 rows and covers the closure universe exactly once:
 
 - **18 translation units** — every linked unit is `admit`.
@@ -468,7 +503,7 @@ rows and covers the closure universe exactly once:
   and 4 indirect calls; every one is `admit`, the external ones through the
   libc contract layer. `calls.tsv` has four compiler-builtin rows because the
   two builtins are each declared in two headers.
-- **13 units** — the excluded and compiled-not-pulled units are `off-profile`,
+- **15 units** — the excluded and compiled-not-pulled units are `off-profile`,
   each with the flag or link reason in §4.
 
 The implied admission predicate:
@@ -498,22 +533,28 @@ Risks of freezing it now:
    item; if that item cannot model the table, the target must widen to the
    dynamic plugin, which the scope decision excludes.
 5. **`nss.c` does not fully parse under Clang.** Clang 21 rejects gcc's
-   `atomic_load` on `_Atomic(bool)` at four sites (`lib/nss.c:41,63,78,160`);
-   the AST still carries the declarations and the one atomic expression, but a
-   later item that needs the atomic calls must either use Clang's own
-   preprocessing for that unit or model the builtins directly.
+   `atomic_load`/`atomic_store` on `_Atomic(bool)` at four sites
+   (`lib/nss.c:41,63,78,160`) with "address argument to atomic operation must
+   be a pointer to a trivially-copyable type". The committed tables carry those
+   four anchors as the `__atomic_load`/`__atomic_store` declarations and their
+   `typeof` temporaries, and one atomic expression at `lib/nss.c:61`; the
+   rejected calls themselves have no expression row. A later item that needs
+   them must either use Clang's own preprocessing for that unit or model the
+   builtins directly.
 
 ## 12. Reproduction
 
 The study is reproduced by the three scripts and the committed tables. The
 commands below are the observed ones; `${crypt}` is a libxcrypt prefix when
-the host C library has no `crypt()`.
+the host C library has no `crypt()`, and `WORK` and `OUT` are a scratch build
+directory and a scratch output directory.
 
 ```sh
 export CPPFLAGS="-I${crypt}/include" LDFLAGS="-L${crypt}/lib"
 bash c/newuidmap/admission/build.sh --source "$SHADOW_SRC" --build WORK --out OUT
 bash c/newuidmap/admission/inventory.sh --source "$SHADOW_SRC" --build WORK --out OUT
-bash c/newuidmap/admission/contract.sh --source "$SHADOW_SRC" --build WORK
+bash c/newuidmap/admission/contract.sh --source "$SHADOW_SRC" --build WORK \
+  --recorded-host --self-test
 ```
 
 `build.sh` copies the source, bootstraps it, configures with the profile line,
@@ -521,9 +562,12 @@ builds `libshadow.la` and `src/newuidmap`, relinks under a linker map, and
 writes `profile.tsv` and `closure.tsv`. `inventory.sh` preprocesses the
 closure, parses it with Clang, and writes `constructs.tsv`, `layouts.tsv`,
 `calls.tsv`, `reconcile.tsv` and `includes.tsv`. `contract.sh` recomputes all
-of them, compares them with the committed tables, checks the gap anchors, the
-unsupported list, the target coverage, the page digests and the existing pin
-contract, and with `--self-test` runs three mutation controls.
+of them, compares them with the committed tables, checks each excluded unit
+against its `lib/Makefile.am` conditional, the gap anchors and inventory
+references, the unsupported list's coverage, the target coverage in both
+directions, the page digests and the existing pin contract, and with
+`--self-test` runs one mutation control per assertion group (thirteen controls
+under `--recorded-host`).
 
 ## 13. What this page does not claim
 

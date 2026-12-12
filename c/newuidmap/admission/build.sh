@@ -254,6 +254,8 @@ define_source() {
   printf 'unit\tbtrfs.c\tlib/btrfs.c\texcluded\tWITH_BTRFS off (lib/Makefile.am:303)\n'
   printf 'unit\tlog.c\tlib/log.c\texcluded\tENABLE_LASTLOG off (lib/Makefile.am:307)\n'
   printf 'unit\tlogind.c\tlib/logind.c\texcluded\tENABLE_LOGIND off (lib/Makefile.am:311)\n'
+  printf 'unit\tnscd.c\tlib/nscd.c\tcompiled-not-pulled\tUSE_NSCD off; empty unit (lib/Makefile.am:146)\n'
+  printf 'unit\tsssd.c\tlib/sssd.c\tcompiled-not-pulled\tUSE_SSSD off; empty unit (lib/Makefile.am:219)\n'
   printf 'unit\tutmp.c\tlib/utmp.c\tcompiled-not-pulled\tENABLE_LOGIND off selects it (lib/Makefile.am:314)\n'
   printf 'unit\tfreezero.c\tlib/freezero.c\tcompiled-not-pulled\tWITH_LIBBSD=0 (lib/Makefile.am:317)\n'
   printf 'unit\treadpassphrase.c\tlib/readpassphrase.c\tcompiled-not-pulled\tWITH_LIBBSD=0 (lib/Makefile.am:317)\n'
