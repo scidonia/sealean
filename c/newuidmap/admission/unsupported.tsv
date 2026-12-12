@@ -1,0 +1,150 @@
+kind	subject	anchor	why	disposition	closing_item
+construct	GNU statement expression	constructs.tsv:stmt-expr	No block-valued expression; the macro helpers are built from ({ ... })	deferred to a later item	R2
+construct	_FloatN keywords	none	appear only in gcc-preprocessed glibc headers; inventory.sh normalises them for Clang and no project type uses them	off-profile	R1
+construct	_Generic selection	constructs.tsv:generic-selection	No generic-selection expression; the type-directed macro dispatch is unmodelled	deferred to a later item	R1
+construct	aggregate initializer list	constructs.tsv:init-list	Only a scalar one-expression list and a flat integral array list are admitted; a struct or nested list is refused	deferred to a later item	R2
+construct	asm	none	none in the profile; the closure contains no inline assembly	off-profile	R2
+construct	break and continue	constructs.tsv:break	SStmt has no break or continue; only while/do/for with a single exit are admitted	deferred to a later item	R2
+construct	call in an expression	calls.tsv:external	A call is a statement with a destination; conditions, nested calls and call arguments have no expression form	deferred to a later item	R2
+construct	compound literal	constructs.tsv:compound-literal	No temporary object expression; a compound literal has no SExpr constructor	deferred to a later item	R2
+construct	designated initializer	none	none in the profile; the searched positions are outside the link closure	off-profile	R2
+construct	file-scope object definition	lib/subordinateio.c:150	Program holds function definitions only; a file-scope object with an aggregate initializer is refused	deferred to a later item	R2
+construct	goto and labels	constructs.tsv:goto	SStmt has no goto, label or case; the cleanup paths rely on goto	deferred to a later item	R2
+construct	string literal	constructs.tsv:string-literal	A prefixed literal is refused, and a plain literal has a form only in a library-call argument position (translateStringArg); no general string expression or string storage	deferred to a later item	R2
+construct	switch statement	constructs.tsv:switch	SStmt has no switch; the file backend and subid lookup dispatch on an enum	deferred to a later item	R2
+construct	union	lib/selinux.c:192	none in the profile; the only project union is lib/selinux.c, excluded above	off-profile	R2
+construct	variadic function definition	constructs.tsv:varargs-fn	SFunc.params is a fixed list; no variadic signature	deferred to a later item	R2
+extern	__assert_fail	calls.tsv:__assert_fail	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	__builtin_c23_va_start	calls.tsv:__builtin_c23_va_start	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	__builtin_va_end	calls.tsv:__builtin_va_end	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	__errno_location	calls.tsv:__errno_location	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	abort	calls.tsv:abort	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	access	calls.tsv:access	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	atexit	calls.tsv:atexit	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	bzero	calls.tsv:bzero	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	calloc	calls.tsv:calloc	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	close	calls.tsv:close	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	dlclose	calls.tsv:dlclose	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	dlerror	calls.tsv:dlerror	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	dlopen	calls.tsv:dlopen	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	dlsym	calls.tsv:dlsym	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	exit	calls.tsv:exit	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	explicit_bzero	calls.tsv:explicit_bzero	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fchmod	calls.tsv:fchmod	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fchown	calls.tsv:fchown	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fclose	calls.tsv:fclose	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fdatasync	calls.tsv:fdatasync	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fdopen	calls.tsv:fdopen	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	ferror	calls.tsv:ferror	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fflush	calls.tsv:fflush	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fgets	calls.tsv:fgets	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fileno	calls.tsv:fileno	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fopen	calls.tsv:fopen	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fprintf	calls.tsv:fprintf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fputs	calls.tsv:fputs	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	free	calls.tsv:free	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fseek	calls.tsv:fseek	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fstat	calls.tsv:fstat	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	fsync	calls.tsv:fsync	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getc	calls.tsv:getc	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	geteuid	calls.tsv:geteuid	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getgid	calls.tsv:getgid	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getline	calls.tsv:getline	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getlogin	calls.tsv:getlogin	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getpid	calls.tsv:getpid	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getpwnam	calls.tsv:getpwnam	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getpwnam_r	calls.tsv:getpwnam_r	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getpwuid	calls.tsv:getpwuid	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getpwuid_r	calls.tsv:getpwuid_r	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	getuid	calls.tsv:getuid	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	kill	calls.tsv:kill	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	lckpwdf	calls.tsv:lckpwdf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	link	calls.tsv:link	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	malloc	calls.tsv:malloc	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	memcpy	calls.tsv:memcpy	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	mkostemp	calls.tsv:mkostemp	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	open	calls.tsv:open	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	prctl	calls.tsv:prctl	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	printf	calls.tsv:printf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	putc	calls.tsv:putc	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	qsort	calls.tsv:qsort	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	read	calls.tsv:read	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	reallocarray	calls.tsv:reallocarray	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	rename	calls.tsv:rename	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	seteuid	calls.tsv:seteuid	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	sleep	calls.tsv:sleep	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	sscanf	calls.tsv:sscanf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	stat	calls.tsv:stat	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	stpcpy	calls.tsv:stpcpy	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strcasecmp	calls.tsv:strcasecmp	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strchr	calls.tsv:strchr	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strcmp	calls.tsv:strcmp	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strcpy	calls.tsv:strcpy	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strdup	calls.tsv:strdup	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strerror	calls.tsv:strerror	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strlen	calls.tsv:strlen	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strncasecmp	calls.tsv:strncasecmp	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strncmp	calls.tsv:strncmp	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strsep	calls.tsv:strsep	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strspn	calls.tsv:strspn	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strtoimax	calls.tsv:strtoimax	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	strtoumax	calls.tsv:strtoumax	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	syscall	calls.tsv:syscall	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	syslog	calls.tsv:syslog	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	ulckpwdf	calls.tsv:ulckpwdf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	unlink	calls.tsv:unlink	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	usleep	calls.tsv:usleep	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	utime	calls.tsv:utime	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	vasprintf	calls.tsv:vasprintf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	vfprintf	calls.tsv:vfprintf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	vsnprintf	calls.tsv:vsnprintf	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+extern	write	calls.tsv:write	no contract yet; the target admits it through the libc contract layer	deferred to a later item	R3
+interface	commonio store equality	lib/commonio.c	the on-disk record store beyond the write request is not claimed equal	off-profile	R8
+interface	compiler correspondence	docs/planning/ROADMAP.md:582	the scope decision excludes compiler, binary, ABI, machine-code and linker correspondence	off-profile	R8
+interface	errno channel	calls.tsv:errno	No errno value in the state or the fault vocabulary; C code branches on (errno) after a failed call	deferred to a later item	R3
+interface	file and descriptor state	calls.tsv:fd/file	The execution has no file or descriptor state; externCallExec models only memcpy	deferred to a later item	R3
+interface	getopt	lib/prototypes.h:24	declared through the system <getopt.h> the closure includes, never called by newuidmap; no contract needed	off-profile	R3
+interface	kernel application	docs/planning/ROADMAP.md:583	the scope decision excludes the kernel applying a mapping	off-profile	R8
+interface	libc and syscall interface	calls.tsv:external	libSig knows memcpy, jpeg_read_scanlines, jpeg_destroy_decompress, have_sub_uids and seprintf only	deferred to a later item	R3
+interface	nss plugin	lib/nss.c:120	the dynamically loaded subid NSS plugin is a trusted environment boundary, not admitted	off-profile	R3
+interface	one translation unit	closure.tsv:tu	Program is one unit's function list; there is no module, link or cross-unit call layer	deferred to a later item	R4
+interface	passwd and group lookup	calls.tsv:passwd/group	No passwd/group contract or struct layout; myname.c and subordinateio.c depend on both	deferred to a later item	R3
+layout	bitfield storage	constructs.tsv:bitfield	A struct carries size and alignment only; fieldLoad and addrOfField are byte-granular, with no bit extraction or insertion	deferred to a later item	R2
+profile feature	ENABLE_LASTLOG=off	lib/log.c	the declared profile disables lastlog; the unit is not in libshadow.a	off-profile	R8
+profile feature	ENABLE_LOGIND=off	lib/logind.c	the declared profile disables logind; lib/Makefile.am selects utmp.c instead	off-profile	R8
+profile feature	ENABLE_NLS=off	lib/defines.h:23	the declared profile disables gettext; _() is the identity and SYSLOG_ is syslog	off-profile	R8
+profile feature	USE_NSCD=off	lib/nscd.c	the declared profile forces --without-nscd; the unit compiles empty	off-profile	R8
+profile feature	USE_PAM=off	lib/pam_pass.c	the declared profile forces --without-libpam; both PAM units are compiled but unreferenced	off-profile	R8
+profile feature	USE_SSSD=off	lib/sssd.c	the declared profile forces --without-sssd; the unit compiles empty	off-profile	R8
+profile feature	WITH_ACL=off	configure.ac:375	the declared profile forces --without-acl; no ACL call is reachable	off-profile	R8
+profile feature	WITH_AUDIT=off	lib/audit_help.c	the declared profile forces --without-audit; audit_help bodies are empty	off-profile	R8
+profile feature	WITH_BTRFS=off	lib/btrfs.c	the declared profile forces --without-btrfs; the unit is not in libshadow.a	off-profile	R8
+profile feature	WITH_LIBBSD=off	lib/freezero.c	the declared profile sets WITH_LIBBSD=0; freezero and readpassphrase are compiled empty	off-profile	R8
+profile feature	WITH_SELINUX=off	lib/selinux.c	the declared profile forces --without-selinux; the two units are compiled but unreferenced	off-profile	R8
+profile feature	WITH_TCB=off	lib/tcbfuncs.c	the declared profile forces --without-tcb; the unit is not in libshadow.a	off-profile	R8
+type	atomic type and operations	constructs.tsv:atomic-expr	No _Atomic type and no atomic operation; nss.c guards its handle with atomics	deferred to a later item	R2
+type	enum type	constructs.tsv:enum	STy has no enum type; subid_status is a function result and subid_type a switch selector	deferred to a later item	R2
+type	function pointer type	constructs.tsv:function-pointer	STy.ptr points at objects only; SStmt.call names a function, so a call through a table member has no term	deferred to a later item	R2
+type	plain and signed char type	layouts.tsv:cleanup_info_mod/audit_msg	STy has no plain or signed char; every string, buffer and file path in the closure is char *	deferred to a later item	R2
+type	pointer depth two or more	layouts.tsv:subid_nss_ops	Translate refuses a second pointer level; the closure uses pointer-to-pointer parameters and locals	deferred to a later item	R2
+type	short type	lib/commonio.h:122	STy has no short or unsigned short; a linked declaration still names short	deferred to a later item	R2
+type	struct definition with fields	constructs.tsv:struct-def	Only registry-backed tags are admitted, and the registry holds map_range only among the closure's records	deferred to a later item	R2
+type	system typedef names	layouts.tsv:commonio_db	The typedef environment is unit-local; a typedef declared by a system header is an unknown name, not an opaque one	deferred to a later item	R1
+type	typeof type	constructs.tsv:typeof-decl	No type-of form in STy or the type parser; the macros are built on it	deferred to a later item	R1
+type	va_list and va_start/va_arg/va_end	constructs.tsv:varargs-fn	No va_list type and no va_start/va_arg/va_end term; the C23 builtins are compiler-specific	deferred to a later item	R2
+type	void pointer assignment	constructs.tsv:implicit-cast	Assignable admits the identity, integer-to-integer and array decay only; void * to T * is refused	deferred to a later item	R2
+unit	audit_help.c	closure.tsv:audit_help.c	WITH_AUDIT off; empty bodies	off-profile	R8
+unit	btrfs.c	closure.tsv:btrfs.c	WITH_BTRFS off (lib/Makefile.am:303)	off-profile	R8
+unit	freezero.c	closure.tsv:freezero.c	WITH_LIBBSD=0 (lib/Makefile.am:317)	off-profile	R8
+unit	libsubid/api.c	closure.tsv:libsubid/api.c	in the pin closure, not in newuidmap_LDADD	off-profile	R8
+unit	log.c	closure.tsv:log.c	ENABLE_LASTLOG off (lib/Makefile.am:307)	off-profile	R8
+unit	logind.c	closure.tsv:logind.c	ENABLE_LOGIND off (lib/Makefile.am:311)	off-profile	R8
+unit	nscd.c	closure.tsv:nscd.c	USE_NSCD off; empty unit (lib/Makefile.am:146)	off-profile	R8
+unit	pam_pass.c	closure.tsv:pam_pass.c	USE_PAM off; unreferenced	off-profile	R8
+unit	pam_pass_non_interactive.c	closure.tsv:pam_pass_non_interactive.c	USE_PAM off; unreferenced	off-profile	R8
+unit	readpassphrase.c	closure.tsv:readpassphrase.c	WITH_LIBBSD=0 (lib/Makefile.am:317)	off-profile	R8
+unit	selinux.c	closure.tsv:selinux.c	WITH_SELINUX off; unreferenced	off-profile	R8
+unit	semanage.c	closure.tsv:semanage.c	WITH_SELINUX off; unreferenced	off-profile	R8
+unit	sssd.c	closure.tsv:sssd.c	USE_SSSD off; empty unit (lib/Makefile.am:219)	off-profile	R8
+unit	tcbfuncs.c	closure.tsv:tcbfuncs.c	WITH_TCB off (lib/Makefile.am:299)	off-profile	R8
+unit	utmp.c	closure.tsv:utmp.c	ENABLE_LOGIND off selects it (lib/Makefile.am:314)	off-profile	R8
