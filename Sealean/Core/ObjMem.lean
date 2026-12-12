@@ -409,31 +409,103 @@ private theorem storeScalar_ok {m : ObjMem} {r : Ref} {t : OTy} {v : Val}
           simp only [hstore, Except.ok.injEq] at h
           exact ⟨c, mem', rfl, hstore, h.symm⟩
 
+/-! ## Proof helpers
+
+The chunk-level facts the scalar laws rest on: a pointer chunk decodes its own
+encoding, and an enum type is its base type's chunk. -/
+
+/-- A pointer chunk's own encoding decodes back to the pointer. -/
+private theorem Chunk.decode_encode_ptr (b : Block) (o : Offset) :
+    Chunk.decode .ptr (Chunk.encode .ptr (.ptr b o)) = .ptr b o := by
+  have hlist : Chunk.encode .ptr (.ptr b o) =
+      [MemVal.frag (.ptr b o) 8 0, MemVal.frag (.ptr b o) 8 1,
+       MemVal.frag (.ptr b o) 8 2, MemVal.frag (.ptr b o) 8 3,
+       MemVal.frag (.ptr b o) 8 4, MemVal.frag (.ptr b o) 8 5,
+       MemVal.frag (.ptr b o) 8 6, MemVal.frag (.ptr b o) 8 7] := rfl
+  rw [hlist]
+  simp only [Chunk.decode]
+  rw [ite_eq_left (by rfl)]
+
+/-- The decoded value of a pointer at a pointer type is the pointer itself. -/
+private theorem encoded_ptr_eq (t : OTy) (b : Block) (o : Offset) :
+    encoded (.ptr t) (.ptr b o) = .ptr b o := by
+  simp only [encoded, chunkOf?]
+  exact Chunk.decode_encode_ptr b o
+
 /-! ## Approved memory statements
 
-The statements below are the checked form of the operations above. Their proofs
-are the next slice's work. -/
+The statements below are the checked form of the operations above; the
+remaining proofs are the next slice's work. -/
 
 theorem storeScalar_eff {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {m' : ObjMem}
     (h : storeScalar m r t v = .ok m') :
     ∀ o, r.off ≤ o → o < r.off + sizeOf t → m'.eff r.block o = some t := by
-  sorry
+  obtain ⟨c, mem', hc, hstore, rfl⟩ := storeScalar_ok h
+  intro o h1 h2
+  show (if r.block = r.block ∧ r.off ≤ o ∧ o < r.off + sizeOf t then some t
+      else m.eff r.block o) = some t
+  rw [ite_eq_left (show r.block = r.block ∧ r.off ≤ o ∧ o < r.off + sizeOf t
+    from ⟨rfl, h1, h2⟩)]
 
 theorem storeScalar_load {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {m' : ObjMem}
     (h : storeScalar m r t v = .ok m') (hv : Encodable t v) :
     loadScalar m' r t = .ok (encoded t v) := by
-  sorry
+  obtain ⟨c, mem', hc, hstore, rfl⟩ := storeScalar_ok h
+  have hno : ∀ cell, cell ∈ c.encode v → cell ≠ MemVal.undef := by
+    have hv' := hv
+    simp only [Encodable, hc] at hv'
+    exact hv'.2
+  have hload : mem'.load c r.block r.off = .ok (c.decode (c.encode v)) :=
+    Mem.store_load (c := c) (b := r.block) (o := r.off) (v := v) hstore hno
+  simpa only [loadScalar, hc, encoded] using hload
 
 theorem storeScalar_load_canonical {m : ObjMem} {r : Ref} {t : OTy} {v : Val}
     {m' : ObjMem} (h : storeScalar m r t v = .ok m') (hv : Canonical t v) :
     loadScalar m' r t = .ok v := by
-  sorry
+  obtain ⟨henc, hfix⟩ := hv
+  rw [storeScalar_load h henc]
+  exact congrArg Except.ok hfix.symm
 
 theorem byteView_storeScalar {m : ObjMem} {r : Ref} {t : OTy} {v : Val}
     {m' : ObjMem} {c : Chunk} (hc : chunkOf? t = some c)
     (h : storeScalar m r t v = .ok m') (hv : Encodable t v) :
     byteView m' r c.size = .ok (c.encode v) := by
-  sorry
+  obtain ⟨c', mem', hc', hstore, rfl⟩ := storeScalar_ok h
+  have hcc : c' = c := Option.some.inj (hc'.symm.trans hc)
+  subst c'
+  have hno : ∀ cell, cell ∈ c.encode v → cell ≠ MemVal.undef := by
+    have hv' := hv
+    simp only [Encodable, hc] at hv'
+    exact hv'.2
+  have hcell : ∀ i, i ∈ List.range c.size →
+      mem'.cell? r.block (r.off + i) = some ((c.encode v).getD i MemVal.undef) := by
+    intro i hi
+    exact Mem.store_cell_at hstore (by simpa using hi)
+  have hsome : (List.range c.size).map (fun i => mem'.cell? r.block (r.off + i)) =
+      (List.range c.size).map (fun i => some ((c.encode v).getD i MemVal.undef)) :=
+    List.map_congr_left hcell
+  have hanyNone :
+      ((List.range c.size).map (fun i => some ((c.encode v).getD i MemVal.undef))).any
+        (fun x => x == none) = false := by
+    rw [List.any_map]
+    exact List.any_eq_false.mpr (fun i _ => by intro h; cases h)
+  have hvalEq :
+      ((List.range c.size).map (fun i => some ((c.encode v).getD i MemVal.undef))).map
+        (fun x => x.getD MemVal.undef) = c.encode v := by
+    rw [List.map_map]
+    have hfun : ((fun x => x.getD MemVal.undef) ∘
+        (fun i => some ((c.encode v).getD i MemVal.undef))) =
+          (fun i => (c.encode v).getD i MemVal.undef) := rfl
+    rw [hfun, ← Chunk.encode_length (c := c) (v := v)]
+    exact range_map_getD (c.encode v) MemVal.undef
+  have hanyUndef : (c.encode v).any (fun x => x == MemVal.undef) = false := by
+    refine List.any_eq_false.mpr (fun cell hcell => ?_)
+    intro hbeq
+    cases cell with
+    | undef => exact absurd rfl (hno _ hcell)
+    | byte b => cases hbeq
+    | frag v' q i => cases hbeq
+  simp only [byteView, hsome, hanyNone, hvalEq, hanyUndef, Bool.false_eq_true, reduceIte]
 
 theorem storeScalar_frame {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {m' : ObjMem}
     (h : storeScalar m r t v = .ok m') :
@@ -442,7 +514,19 @@ theorem storeScalar_frame {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {m' : ObjMe
       m'.mem.cell? r.block o = m.mem.cell? r.block o) ∧
     (∀ b o, ¬ (b = r.block ∧ r.off ≤ o ∧ o < r.off + sizeOf t) →
       m'.eff b o = m.eff b o) := by
-  sorry
+  obtain ⟨c, mem', hc, hstore, rfl⟩ := storeScalar_ok h
+  have hsize : sizeOf t = c.size := sizeOf_of_chunkOf? t c hc
+  refine ⟨?_, ?_, ?_⟩
+  · intro b o hne
+    exact Mem.store_cell_other hstore hne
+  · intro o hout
+    apply Mem.store_cell_same_out hstore
+    rintro ⟨h1, h2⟩
+    exact hout ⟨h1, by rw [hsize]; exact h2⟩
+  · intro b o hnot
+    show (if b = r.block ∧ r.off ≤ o ∧ o < r.off + sizeOf t then some t
+      else m.eff b o) = m.eff b o
+    rw [ite_eq_right hnot]
 
 theorem storeBit_loadBit {m : ObjMem} {b : Block} {o : Offset} {bit v : Nat}
     {m' : ObjMem} (hbit : bit < 8) (hv : v < 2)
@@ -459,21 +543,28 @@ theorem enum_store_load {m : ObjMem} {r : Ref} {name : String} {base : OTy}
     {v : Val} {m' : ObjMem}
     (h : storeScalar m r (.enum name base) v = .ok m')
     (hv : Encodable (.enum name base) v) :
-    loadScalar m' r (.enum name base) = .ok (encoded (.enum name base) v) := by
-  sorry
+    loadScalar m' r (.enum name base) = .ok (encoded (.enum name base) v) :=
+  storeScalar_load h hv
 
 theorem enum_store_load_canonical {m : ObjMem} {r : Ref} {name : String}
     {base : OTy} {v : Val} {m' : ObjMem}
     (h : storeScalar m r (.enum name base) v = .ok m')
     (hv : Canonical base v) :
-    loadScalar m' r (.enum name base) = .ok v := by
-  sorry
+    loadScalar m' r (.enum name base) = .ok v :=
+  storeScalar_load_canonical (t := .enum name base) h hv
 
 theorem funcPtr_store_load {m : ObjMem} {r : Ref} {ret : OTy} {ps : List OTy}
     {va : Bool} {b : Block} {o : Offset} {m' : ObjMem}
     (h : storeScalar m r (.ptr (.func ret ps va)) (.ptr b o) = .ok m') :
     loadScalar m' r (.ptr (.func ret ps va)) = .ok (.ptr b o) := by
-  sorry
+  have hv : Encodable (.ptr (.func ret ps va)) (.ptr b o) := by
+    refine ⟨?_, ?_⟩
+    · intro h; cases h
+    · intro cell hcell
+      simp only [Chunk.encode] at hcell
+      obtain ⟨i, -, rfl⟩ := List.mem_map.mp hcell
+      intro h; cases h
+  rw [storeScalar_load h hv, encoded_ptr_eq]
 
 theorem initRecord_zero {m m' : ObjMem} {r : Ref} {d : RecordDef} {size align : Nat}
     {fls : List FieldLayout} (hp : packRecord d = some (size, align, fls))
@@ -507,14 +598,24 @@ theorem compoundLit_fresh {m m' : ObjMem} {d : RecordDef} {es : List InitEntry}
         blk.canWrite 0 size = true) := by
   sorry
 
+set_option linter.unusedVariables false in
 theorem vaArg_advance {vl : VaList} {t : OTy} {v : Val} {vl' : VaList}
     (hlt : vl.idx < vl.args.length) (hv : vl.args[vl.idx]? = some v)
     (h : vaArg vl t = .ok (v, vl')) :
     vl'.args = vl.args ∧ vl'.idx = vl.idx + 1 := by
-  sorry
+  unfold vaArg at h
+  rw [hv] at h
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨-, hvl'⟩ := h
+  subst vl'
+  exact ⟨rfl, rfl⟩
 
 theorem vaArg_exhausted {vl : VaList} {t : OTy} (h : vl.args.length ≤ vl.idx) :
     vaArg vl t = .error .undefinedValue := by
-  sorry
+  unfold vaArg
+  have hnone : vl.args[vl.idx]? = none := by
+    rw [List.getElem?_eq_none]
+    exact h
+  rw [hnone]
 
 end Sealean.C.Obj
