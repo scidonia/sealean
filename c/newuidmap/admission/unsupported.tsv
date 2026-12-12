@@ -1,0 +1,23 @@
+kind	subject	anchor	why	disposition	closing_item
+construct	_FloatN keywords	libxcrypt/include	appear only in gcc-preprocessed glibc headers; inventory.sh normalises them for Clang and no project type uses them	off-profile	R1
+construct	asm	GCCAsmStmt	none in the profile; the closure contains no inline assembly	off-profile	R2
+construct	designated initializer	constructs.tsv	none in the profile; the searched positions are outside the link closure	off-profile	R2
+construct	union	constructs.tsv	none in the profile; the only project union is lib/selinux.c, excluded above	off-profile	R2
+interface	commonio store equality	lib/commonio.c	the on-disk record store beyond the write request is not claimed equal	off-profile	R8
+interface	compiler correspondence	docs/planning/ROADMAP.md:582	the scope decision excludes compiler, binary, ABI, machine-code and linker correspondence	off-profile	R8
+interface	getopt	calls.tsv	declared by the preprocessed text, never called by newuidmap; no contract needed	off-profile	R3
+interface	kernel application	docs/planning/ROADMAP.md:583	the scope decision excludes the kernel applying a mapping	off-profile	R8
+interface	nss plugin	lib/nss.c:120-154	the dynamically loaded subid NSS plugin is a trusted environment boundary, not admitted	off-profile	R3
+profile feature	ENABLE_LASTLOG=off	lib/log.c	the declared profile disables lastlog; the unit is not in libshadow.a	off-profile	R8
+profile feature	ENABLE_LOGIND=off	lib/logind.c	the declared profile disables logind; lib/Makefile.am selects utmp.c instead	off-profile	R8
+profile feature	ENABLE_NLS=off	lib/defines.h:23	the declared profile disables gettext; _() is the identity and SYSLOG_ is syslog	off-profile	R8
+profile feature	USE_NSCD=off	lib/nscd.c	the declared profile forces --without-nscd; nscd_flush_cache is an empty inline	off-profile	R8
+profile feature	USE_PAM=off	lib/pam_pass.c	the declared profile forces --without-libpam; both PAM units are compiled but unreferenced	off-profile	R8
+profile feature	USE_SSSD=off	lib/sssd.c	the declared profile forces --without-sssd; sssd_flush_cache is an empty inline	off-profile	R8
+profile feature	WITH_ACL=off	configure.ac:375	the declared profile forces --without-acl; no ACL call is reachable	off-profile	R8
+profile feature	WITH_AUDIT=off	lib/audit_help.c	the declared profile forces --without-audit; audit_help bodies are empty	off-profile	R8
+profile feature	WITH_BTRFS=off	lib/btrfs.c	the declared profile forces --without-btrfs; the unit is not in libshadow.a	off-profile	R8
+profile feature	WITH_LIBBSD=off	lib/freezero.c	the declared profile sets WITH_LIBBSD=0; freezero and readpassphrase are compiled from the shim units	off-profile	R8
+profile feature	WITH_SELINUX=off	lib/selinux.c	the declared profile forces --without-selinux; the two unit is compiled but unreferenced	off-profile	R8
+profile feature	WITH_TCB=off	lib/tcbfuncs.c	the declared profile forces --without-tcb; the unit is not in libshadow.a	off-profile	R8
+unit	libsubid/api.c	libsubid/api.c	the pinned include closure's libsubid entry points are not in newuidmap_LDADD	off-profile	R8

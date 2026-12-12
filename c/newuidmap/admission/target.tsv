@@ -1,0 +1,226 @@
+kind	subject	path	disposition	reason
+extern	__assert_fail	<assert.h>	admit	libc/system call, R3 contract
+extern	__builtin_c23_va_start	lib/io/fprintf.h	admit	compiler builtin, R2 varargs
+extern	__builtin_va_end	lib/io/fprintf.h	admit	compiler builtin, R2 varargs
+extern	__errno_location	<errno.h>	admit	libc/system call, R3 contract
+extern	__pw_dup	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	abort	<stdlib.h>	admit	libc/system call, R3 contract
+extern	access	<unistd.h>	admit	libc/system call, R3 contract
+extern	add_one_entry	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	add_one_entry_nis	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	add_range	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	append_range	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	append_uids	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	aprintf	lib/string/sprintf/aprintf.h	admit	closure-defined function, R2 call graph
+extern	atexit	<stdlib.h>	admit	libc/system call, R3 contract
+extern	bzero	<strings.h>	admit	libc/system call, R3 contract
+extern	calloc	<stdlib.h>	admit	libc/system call, R3 contract
+extern	check_link_count	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	close	<unistd.h>	admit	libc/system call, R3 contract
+extern	commonio_append	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_close	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_del_entry	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_lock	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_lock_nowait	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_next	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_open	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_present	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_rewind	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_setname	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_sort	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	commonio_unlock	lib/commonio.h	admit	closure-defined function, R2 call graph
+extern	create_backup	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	db	-	admit	function-pointer call, R2 object model
+extern	dec_lock_count	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	def_find	lib/getdef.c	admit	closure-defined function, R2 call graph
+extern	def_load	lib/getdef.c	admit	closure-defined function, R2 call graph
+extern	dlclose	<dlfcn.h>	admit	libc/system call, R3 contract
+extern	dlerror	<dlfcn.h>	admit	libc/system call, R3 contract
+extern	dlopen	<dlfcn.h>	admit	libc/system call, R3 contract
+extern	dlsym	<dlfcn.h>	admit	libc/system call, R3 contract
+extern	do_lock_file	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	exit	<stdlib.h>	admit	libc/system call, R3 contract
+extern	exit_if_null_	lib/exit_if_null.h	admit	closure-defined function, R2 call graph
+extern	explicit_bzero	<string.h>	admit	libc/system call, R3 contract
+extern	fchmod	<sys/stat.h>	admit	libc/system call, R3 contract
+extern	fchown	<unistd.h>	admit	libc/system call, R3 contract
+extern	fclose	<stdio.h>	admit	libc/system call, R3 contract
+extern	fdatasync	<unistd.h>	admit	libc/system call, R3 contract
+extern	fdopen	<stdio.h>	admit	libc/system call, R3 contract
+extern	ferror	<stdio.h>	admit	libc/system call, R3 contract
+extern	fflush	<stdio.h>	admit	libc/system call, R3 contract
+extern	fgets	<stdio.h>	admit	libc/system call, R3 contract
+extern	fileno	<stdio.h>	admit	libc/system call, R3 contract
+extern	find_entry_by_name	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	find_free_range	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	find_range	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	fmkomstemp	lib/fs/mkstemp/fmkomstemp.h	admit	closure-defined function, R2 call graph
+extern	fmkstemp_set_perms	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	fopen	<stdio.h>	admit	libc/system call, R3 contract
+extern	fprintec	lib/io/fprintf.h	admit	closure-defined function, R2 call graph
+extern	fprintf	<stdio.h>	admit	libc/system call, R3 contract
+extern	fputs	<stdio.h>	admit	libc/system call, R3 contract
+extern	free	<stdlib.h>	admit	libc/system call, R3 contract
+extern	free_linked_list	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	fseek	<stdio.h>	admit	libc/system call, R3 contract
+extern	fstat	<sys/stat.h>	admit	libc/system call, R3 contract
+extern	fsync	<unistd.h>	admit	libc/system call, R3 contract
+extern	get_map_ranges	lib/idmapping.h	admit	closure-defined function, R2 call graph
+extern	get_my_pwent	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	get_pid	lib/atoi/getnum.h	admit	closure-defined function, R2 call graph
+extern	get_subid_nss_handle	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	get_uid	lib/atoi/getnum.h	admit	closure-defined function, R2 call graph
+extern	getc	<stdio.h>	admit	libc/system call, R3 contract
+extern	getdef_bool	lib/getdef.h	admit	closure-defined function, R2 call graph
+extern	getdef_ulong	lib/getdef.h	admit	closure-defined function, R2 call graph
+extern	geteuid	<unistd.h>	admit	libc/system call, R3 contract
+extern	getgid	<unistd.h>	admit	libc/system call, R3 contract
+extern	getline	<stdio.h>	admit	libc/system call, R3 contract
+extern	getlogin	<unistd.h>	admit	libc/system call, R3 contract
+extern	getpid	<unistd.h>	admit	libc/system call, R3 contract
+extern	getpw_uid_or_nam	lib/shadow/passwd/getpw.h	admit	closure-defined function, R2 call graph
+extern	getpwnam	<pwd.h>	admit	libc/system call, R3 contract
+extern	getpwnam_r	<pwd.h>	admit	libc/system call, R3 contract
+extern	getpwuid	<pwd.h>	admit	libc/system call, R3 contract
+extern	getpwuid_r	<pwd.h>	admit	libc/system call, R3 contract
+extern	getuid	<unistd.h>	admit	libc/system call, R3 contract
+extern	h	-	admit	function-pointer call, R2 object model
+extern	have_range	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	have_sub_uids	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	is_same_user	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	kill	<signal.h>	admit	libc/system call, R3 contract
+extern	lckpwdf	<shadow.h>	admit	libc/system call, R3 contract
+extern	link	<unistd.h>	admit	libc/system call, R3 contract
+extern	log_get_logfd	lib/shadowlog.h	admit	closure-defined function, R2 call graph
+extern	log_get_progname	lib/shadowlog.h	admit	closure-defined function, R2 call graph
+extern	log_set_logfd	lib/shadowlog.h	admit	closure-defined function, R2 call graph
+extern	log_set_progname	lib/shadowlog.h	admit	closure-defined function, R2 call graph
+extern	malloc	<stdlib.h>	admit	libc/system call, R3 contract
+extern	mallocarray	lib/alloc/malloc.h	admit	closure-defined function, R2 call graph
+extern	maps_lower_root	lib/idmapping.c	admit	closure-defined function, R2 call graph
+extern	memcpy	<string.h>	admit	libc/system call, R3 contract
+extern	memdup	lib/memory/memdup/memdup.h	admit	closure-defined function, R2 call graph
+extern	memzero_explicit	lib/memory/memset/memzero.h	admit	closure-defined function, R2 call graph
+extern	mkomstemp	lib/fs/mkstemp/mkomstemp.h	admit	closure-defined function, R2 call graph
+extern	mkostemp	<stdlib.h>	admit	libc/system call, R3 contract
+extern	my_capset	lib/idmapping.c	admit	closure-defined function, R2 call graph
+extern	my_openat2__	lib/fs/open/open.c	admit	closure-defined function, R2 call graph
+extern	name_is_nis	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	next_entry_by_name	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	nscd_flush_cache	lib/nscd.h	admit	closure-defined function, R2 call graph
+extern	nss_init	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	nss_is_initialized	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	open	<fcntl.h>	admit	libc/system call, R3 contract
+extern	open_pidfd	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	passwd	-	admit	function-pointer call, R2 object model
+extern	prctl	<sys/prctl.h>	admit	libc/system call, R3 contract
+extern	printf	<stdio.h>	admit	libc/system call, R3 contract
+extern	putc	<stdio.h>	admit	libc/system call, R3 contract
+extern	putdef_str	lib/getdef.h	admit	closure-defined function, R2 call graph
+extern	pw_free	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	qsort	<stdlib.h>	admit	libc/system call, R3 contract
+extern	range_exists	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	read	<unistd.h>	admit	libc/system call, R3 contract
+extern	reallocarray	<stdlib.h>	admit	libc/system call, R3 contract
+extern	reallocarrayf	lib/alloc/reallocf.h	admit	closure-defined function, R2 call graph
+extern	remove_range	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	rename	<stdio.h>	admit	libc/system call, R3 contract
+extern	samedev_openat	lib/fs/open/open.h	admit	closure-defined function, R2 call graph
+extern	seprintf	lib/string/sprintf/seprintf.h	admit	closure-defined function, R2 call graph
+extern	seteuid	<unistd.h>	admit	libc/system call, R3 contract
+extern	shadow	-	admit	function-pointer call, R2 object model
+extern	sleep	<unistd.h>	admit	libc/system call, R3 contract
+extern	sscanf	<stdio.h>	admit	libc/system call, R3 contract
+extern	sssd_flush_cache	lib/sssd.h	admit	closure-defined function, R2 call graph
+extern	stat	<sys/stat.h>	admit	libc/system call, R3 contract
+extern	stpcpy	<string.h>	admit	libc/system call, R3 contract
+extern	stprintf	lib/string/sprintf/stprintf.h	admit	closure-defined function, R2 call graph
+extern	stpsep	lib/string/strtok/stpsep.h	admit	closure-defined function, R2 call graph
+extern	strcasecmp	<strings.h>	admit	libc/system call, R3 contract
+extern	strcaseprefix_	lib/string/strcmp/strcaseprefix.h	admit	closure-defined function, R2 call graph
+extern	strchr	<string.h>	admit	libc/system call, R3 contract
+extern	strcmp	<string.h>	admit	libc/system call, R3 contract
+extern	strcpy	<string.h>	admit	libc/system call, R3 contract
+extern	strdup	<string.h>	admit	libc/system call, R3 contract
+extern	strerror	<string.h>	admit	libc/system call, R3 contract
+extern	strlen	<string.h>	admit	libc/system call, R3 contract
+extern	strncasecmp	<strings.h>	admit	libc/system call, R3 contract
+extern	strncmp	<string.h>	admit	libc/system call, R3 contract
+extern	strprefix_	lib/string/strcmp/strprefix.h	admit	closure-defined function, R2 call graph
+extern	strrspn_	lib/string/strspn/strrspn.h	admit	closure-defined function, R2 call graph
+extern	strsep	<string.h>	admit	libc/system call, R3 contract
+extern	strsep2arr	lib/string/strtok/strsep2arr.h	admit	closure-defined function, R2 call graph
+extern	strspn	<string.h>	admit	libc/system call, R3 contract
+extern	strtoi_	lib/atoi/strtoi/strtoi.h	admit	closure-defined function, R2 call graph
+extern	strtoimax	<inttypes.h>	admit	libc/system call, R3 contract
+extern	strtou_	lib/atoi/strtoi/strtou.h	admit	closure-defined function, R2 call graph
+extern	strtoumax	<inttypes.h>	admit	libc/system call, R3 contract
+extern	strzero	lib/string/strzero/strzero.h	admit	closure-defined function, R2 call graph
+extern	sub_gid_close	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_gid_lock	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_gid_open	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_gid_unlock	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_uid_close	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_uid_dbname	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_uid_lock	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_uid_open	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	sub_uid_unlock	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	subordinate_free	lib/subordinateio.c	admit	closure-defined function, R2 call graph
+extern	syscall	<unistd.h>	admit	libc/system call, R3 contract
+extern	syslog	<sys/syslog.h>	admit	libc/system call, R3 contract
+extern	ulckpwdf	<shadow.h>	admit	libc/system call, R3 contract
+extern	unlink	<unistd.h>	admit	libc/system call, R3 contract
+extern	usage	src/newuidmap.c	admit	closure-defined function, R2 call graph
+extern	usleep	<unistd.h>	admit	libc/system call, R3 contract
+extern	utime	<utime.h>	admit	libc/system call, R3 contract
+extern	vaprintf	lib/string/sprintf/aprintf.h	admit	closure-defined function, R2 call graph
+extern	vasprintf	<stdio.h>	admit	libc/system call, R3 contract
+extern	verify_range	src/newuidmap.c	admit	closure-defined function, R2 call graph
+extern	verify_ranges	src/newuidmap.c	admit	closure-defined function, R2 call graph
+extern	vfprintec	lib/io/fprintf.h	admit	closure-defined function, R2 call graph
+extern	vfprintf	<stdio.h>	admit	libc/system call, R3 contract
+extern	vseprintf	lib/string/sprintf/seprintf.h	admit	closure-defined function, R2 call graph
+extern	vsnprintf	<stdio.h>	admit	libc/system call, R3 contract
+extern	vstprintf	lib/string/sprintf/stprintf.h	admit	closure-defined function, R2 call graph
+extern	want_subuid_file	lib/subordinateio.h	admit	closure-defined function, R2 call graph
+extern	write	<unistd.h>	admit	libc/system call, R3 contract
+extern	write_all	lib/commonio.c	admit	closure-defined function, R2 call graph
+extern	write_full	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	write_mapping	lib/idmapping.h	admit	closure-defined function, R2 call graph
+extern	xgetpwnam	lib/prototypes.h	admit	closure-defined function, R2 call graph
+extern	xgetpwuid	lib/prototypes.h	admit	closure-defined function, R2 call graph
+library	ld-linux-x86-64.so.2	/system	admit	trusted runtime boundary
+library	libc.so.6	libc.so.6	admit	trusted runtime boundary
+library	libdl.so.2	libdl.so.2	admit	trusted runtime boundary
+library	libshadow.a	lib/.libs/libshadow.a	admit	trusted runtime boundary
+tu	aprintf	lib/string/sprintf/aprintf.c	admit	linked translation unit
+tu	commonio	lib/commonio.c	admit	linked translation unit
+tu	fprintf	lib/io/fprintf.c	admit	linked translation unit
+tu	get_pid	lib/get_pid.c	admit	linked translation unit
+tu	getdef	lib/getdef.c	admit	linked translation unit
+tu	idmapping	lib/idmapping.c	admit	linked translation unit
+tu	myname	lib/myname.c	admit	linked translation unit
+tu	newuidmap	src/newuidmap.c	admit	linked translation unit
+tu	nss	lib/nss.c	admit	linked translation unit
+tu	open	lib/fs/open/open.c	admit	linked translation unit
+tu	pwmem	lib/pwmem.c	admit	linked translation unit
+tu	seprintf	lib/string/sprintf/seprintf.c	admit	linked translation unit
+tu	shadowlog	lib/shadowlog.c	admit	linked translation unit
+tu	stprintf	lib/string/sprintf/stprintf.c	admit	linked translation unit
+tu	subordinateio	lib/subordinateio.c	admit	linked translation unit
+tu	write_full	lib/write_full.c	admit	linked translation unit
+tu	xgetpwnam	lib/xgetpwnam.c	admit	linked translation unit
+tu	xgetpwuid	lib/xgetpwuid.c	admit	linked translation unit
+unit	audit_help.c	lib/audit_help.c	off-profile	WITH_AUDIT off; empty bodies
+unit	btrfs.c	lib/btrfs.c	off-profile	WITH_BTRFS off (lib/Makefile.am:303)
+unit	freezero.c	lib/freezero.c	off-profile	WITH_LIBBSD=0 (lib/Makefile.am:317)
+unit	libsubid/api.c	libsubid/api.c	off-profile	in the pin closure, not in newuidmap_LDADD
+unit	log.c	lib/log.c	off-profile	ENABLE_LASTLOG off (lib/Makefile.am:307)
+unit	logind.c	lib/logind.c	off-profile	ENABLE_LOGIND off (lib/Makefile.am:311)
+unit	pam_pass.c	lib/pam_pass.c	off-profile	USE_PAM off; unreferenced
+unit	pam_pass_non_interactive.c	lib/pam_pass_non_interactive.c	off-profile	USE_PAM off; unreferenced
+unit	readpassphrase.c	lib/readpassphrase.c	off-profile	WITH_LIBBSD=0 (lib/Makefile.am:317)
+unit	selinux.c	lib/selinux.c	off-profile	WITH_SELINUX off; unreferenced
+unit	semanage.c	lib/semanage.c	off-profile	WITH_SELINUX off; unreferenced
+unit	tcbfuncs.c	lib/tcbfuncs.c	off-profile	WITH_TCB off (lib/Makefile.am:299)
+unit	utmp.c	lib/utmp.c	off-profile	ENABLE_LOGIND off selects it (lib/Makefile.am:314)
