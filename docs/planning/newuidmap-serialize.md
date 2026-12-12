@@ -5,8 +5,10 @@ it writes the mapping request, as stated and proved in
 `Sealean/Newuidmap/Serialize.lean` (namespace `Sealean.Newuidmap`): an encoder for the
 three-field row format, an independent decoder, the exact encode/decode round trip, the
 buffer extent and byte count, and the formatting loop that carries the emitted bytes.
-The twenty-four definitions and forty-two theorems below are the module's public surface;
-the axiom footprint in section 8 is the one the kernel reported for these bytes.
+The twenty-three definitions and forty-one theorems below are the module's public
+surface; `ulongDigits` and its value theorem `ulongDigits_eq` are imported from
+`Sealean/Newuidmap/Alloc.lean` rather than defined here. The axiom footprint in
+section 8 is the one the kernel reported for these bytes.
 
 The handoff `docs/planning/sealean-newuidmap-theory-handoff.md` splits the work into
 three layers — policy, C source and representation, environment. This page belongs to the
@@ -45,11 +47,12 @@ spans it cites are locating windows, not refinement evidence.
   encoder's image (leading zeros, section 2). The theorems state the image direction and
   the column observability it supports; the accepted language is prose, not a
   completeness result.
-- **Module shape.** One file, importing exactly `Sealean.Newuidmap.Policy`,
-  `Init.Data.Nat.ToString`, `Init.Data.Nat.Lemmas`, `Init.Data.Char.Lemmas`,
-  `Init.Data.UInt.Lemmas`, `Init.Data.List.Lemmas` and `Init.Omega`: no Mathlib, no Lake
-  dependency, no added axiom. The two `Prop`-valued definitions `ULongBounded` and
-  `RowsBounded` carry `attribute [reducible]`, following the policy module's convention
+- **Module shape.** One file, importing exactly `Sealean.Newuidmap.Alloc`,
+  `Sealean.Newuidmap.Policy`, `Init.Data.Nat.ToString`, `Init.Data.Nat.Lemmas`,
+  `Init.Data.Char.Lemmas`, `Init.Data.UInt.Lemmas`, `Init.Data.List.Lemmas` and
+  `Init.Omega`: no Mathlib, no Lake dependency, no added axiom. The two `Prop`-valued
+  definitions `ULongBounded` and `RowsBounded` carry `attribute [reducible]`, following
+  the policy module's convention
   for its `Prop`-valued definitions, whose decisions need the annotation because
   instance search does not unfold a plain `def` in Lean 4.35.0. No proof in this module
   depends on either predicate being reducible; the annotation changes no declaration,
@@ -72,7 +75,7 @@ which is the C loop's `mapping->upper, mapping->lower, mapping->count`
 decimal: no sign, no leading zeros, `0` for zero, most significant digit first.
 
 The decoder is an independent byte-level run parser. Its `digitsRun`, `parseField`,
-`parseRow` and `decodeRowsAux` mention no formatting function, so the round trip is not
+`parseRowBytes` and `decodeRowsAux` mention no formatting function, so the round trip is not
 circular: the decoder's meaning comes from the grammar alone. The decisions taken are:
 
 - **No whitespace tolerance.** Exactly one `0x20` between fields, exactly one `0x0A`
@@ -94,7 +97,6 @@ circular: the decoder's meaning comes from the grammar alone. The decisions take
 ## 3. The buffer arithmetic
 
 ```lean
-def ulongDigits : Nat := ((64 + 9) / 10) * 3
 def bufsize (ranges : Nat) : Nat := (ulongDigits + 1) * 3 * ranges + 1
 ```
 
@@ -181,8 +183,7 @@ The definitions in source order; the theorems follow in section 6.
 ```lean
 namespace Sealean.Newuidmap
 
-/-- C `ULONG_DIGITS` for a 64-bit `unsigned long`: `((WIDTHOF(unsigned long) + 9) / 10) * 3`. -/
-def ulongDigits : Nat := ((64 + 9) / 10) * 3
+-- `ulongDigits` and `ulongDigits_eq` are imported from `Sealean.Newuidmap.Alloc`.
 
 /-- C `bufsize = (ULONG_DIGITS + 1) * 3 * ranges + 1`. -/
 def bufsize (ranges : Nat) : Nat := (ulongDigits + 1) * 3 * ranges + 1
@@ -237,7 +238,7 @@ def expectByte (b : UInt8) : List UInt8 → Option (List UInt8)
   | b' :: bs' => if b' = b then some bs' else none
 
 /-- One row: `upper` space `lower` space `count` newline. -/
-def parseRow (bs : List UInt8) : Option (CMapRange × List UInt8) :=
+def parseRowBytes (bs : List UInt8) : Option (CMapRange × List UInt8) :=
   match parseField bs with
   | none => none
   | some (u, r1) =>
@@ -263,7 +264,7 @@ def decodeRowsAux : Nat → List UInt8 → Option (List CMapRange)
   | 0, _ :: _ => none
   | _ + 1, [] => some []
   | n + 1, b :: bs =>
-      match parseRow (b :: bs) with
+      match parseRowBytes (b :: bs) with
       | none => none
       | some (r, rest) => (decodeRowsAux n rest).map (fun rs => r :: rs)
 
@@ -353,7 +354,7 @@ because `ULONG_DIGITS` is `((64 + 9) / 10) * 3`.
 ### 6.3 Row and text length
 
 ```lean
-theorem ulongDigits_eq : ulongDigits = 21
+-- `ulongDigits_eq : ulongDigits = 21` is imported from `Sealean.Newuidmap.Alloc`.
 
 theorem bufsize_eq (ranges : Nat) : bufsize ranges = 66 * ranges + 1
 
@@ -412,7 +413,7 @@ parses back to its value.
 
 ```lean
 theorem parseRow_encodeRow (r : CMapRange) (rest : List UInt8) :
-    parseRow (encodeRow r ++ rest) = some (r, rest)
+    parseRowBytes (encodeRow r ++ rest) = some (r, rest)
 
 theorem decodeRowsAux_encode (rows : List CMapRange) (k : Nat) :
     decodeRowsAux ((encode rows).length + k) (encode rows) = some rows
@@ -516,8 +517,9 @@ those observations are not the contract.
 
 ## 8. Axiom footprint
 
-Every theorem above was reported by `#print axioms`. The forty-two reports partition as
-follows, as the kernel reported them for these definitions:
+Every theorem above was reported by `#print axioms`. The census carries forty-two reports
+— this module's forty-one theorems and the imported `ulongDigits_eq` — and they partition
+as follows, as the kernel reported them for these definitions:
 
 | footprint | count | theorems |
 | --- | ---: | --- |
@@ -536,8 +538,9 @@ report names; no report names `sorryAx` or any other axiom.
 ## 9. What this does not claim
 
 - **No refinement.** This page does not claim that the pinned C `write_mapping` produces
-  these bytes. That source-execution claim belongs to the write-request work (N10), which
-  consumes the loop's pair result and the emitted-text law.
+  these bytes. That source-execution claim belongs to the pilot composition (N11), built on
+  the write-request boundary (N10), which consumes the loop's pair result and the
+  emitted-text law.
 - **No buffer contents.** That the allocation's initialized prefix holds the emitted
   bytes is a memory statement for the allocation contracts (N3) and the `write_full`
   boundary (N10), not a claim here.

@@ -30,7 +30,7 @@ functions are modelled, not executed.
   functions and proves propositions about them. It makes no claim that
   `src/newuidmap.c` compiles to these definitions, that the binary reaches them,
   or that the kernel applies the resulting mapping. Source execution is the
-  write-request work's obligation.
+  pilot composition's obligation (N11), which consumes the write request (N10).
 - **No C module is imported.** The parser's triples come from N2's `parseRows`;
   the check is restated here over N5's `haveSubUids`. Nothing under `Sealean/C/`
   is imported, so no admitted `Program` is a premise of any theorem below
@@ -421,9 +421,9 @@ theorem twoRowKernelPost :
 
 **What is not proved here.** The post itself is the extern call rule's output at
 the call site — `haveSubUidsKernel_satisfies` and the effectful step of
-`Sealean/Semantics/Extern.lean` — and it belongs to the write-request layer,
-which supplies it together with the byte tie. This page proves only the
-implication from that post to `Covers` and `Authorized`.
+`Sealean/Semantics/Extern.lean` — and it belongs to the source-execution
+composition (N11), which supplies it together with the byte tie. This page
+proves only the implication from that post to `Covers` and `Authorized`.
 
 ## 8. Fixtures
 
