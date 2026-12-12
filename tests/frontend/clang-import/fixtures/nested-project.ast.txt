@@ -1,0 +1,3 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-TypedefDecl 0x1001 </usr/include/types.h:31:1, col:23> col:23 __u_char 'unsigned char'
+| `-FunctionDecl 0x1002 </src/lib/nested/nested.c:5:1, col:10> col:5 nested_open 'int (void)'

@@ -1,0 +1,3 @@
+# fixture	unit	selector	lines	substitution	project_nodes
+open-decls.ast.txt	open	FunctionDecl samedev_openat	1-19	source->/src,build->/build	4
+nested-project.ast.txt	crafted	TypedefDecl with a project FunctionDecl child	-	-	1
