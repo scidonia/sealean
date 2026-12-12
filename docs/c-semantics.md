@@ -459,18 +459,25 @@ directly:
   reads and writes are the existing indexed lvalue at offset 0; `SStmt` needs
   no dereference lvalue and the core relation is unchanged.
 - `externCall name args dest` is a library call statement. Its typing uses the
-  front end's signature table `libSig`, which has three entries: `memcpy` (two
+  front end's signature table `libSig`, which has five entries: `memcpy` (two
   object-pointer parameters and a size parameter, returning `void`),
   `jpeg_read_scanlines` (two object-pointer parameters and a size parameter,
-  returning `int`) and `jpeg_destroy_decompress` (one object-pointer
-  parameter, returning `void`). An object-pointer argument must have a pointer
-  type and a size argument an integral type (`LibAssignable`); a call to a
-  name outside the table is untyped. Execution evaluates the arguments left to
-  right with those conversions, runs the library transition (`externExec`:
-  byte copy for `memcpy`), binds the result into the destination when the call
-  names one, and resumes. A name in `libSig` with no `externExec` transition —
-  the two JPEG entries — is typed, but its execution faults `undefinedValue`;
-  the P2 slice reaches the read and does not execute it. The step relation has
+  returning `int`), `jpeg_destroy_decompress` (one object-pointer
+  parameter, returning `void`), `have_sub_uids` (one object-pointer parameter
+  and two size parameters, returning a one-byte unsigned result) and
+  `seprintf` (three object-pointer parameters and a trailing varargs
+  position, returning a pointer to `u8`). An object-pointer argument must have
+  a pointer type and a size argument an integral type (`LibAssignable`); a
+  trailing varargs position accepts any number of further arguments, each
+  typed at its own type with no declared conversion (`LibVarArgsTyping`); a
+  call to a name outside the table is untyped. Execution evaluates the
+  arguments left to right with those conversions, runs the library transition
+  (`externExec`: byte copy for `memcpy`), binds the result into the destination
+  when the call names one, and resumes. A name in `libSig` with no
+  `externExec` transition — the two JPEG entries and the two newuidmap
+  entries — is typed, but its execution faults `undefinedValue`; the Pillow
+  slice reaches the read and does not execute it, and the newuidmap extern
+  transitions belong to the extern contracts. The step relation has
   one rule per outcome: success, an argument or transition fault, a destination
   conversion fault, and a name outside the table (which faults
   `unboundVariable`).
@@ -833,7 +840,7 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
-| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`, `have_sub_uids`, `seprintf`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
 | Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`); every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
 | Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |

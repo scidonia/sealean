@@ -70,8 +70,10 @@ types. The admissions are:
   sequence of post-increment statements (`CabsEcomma`); a non-post-increment
   operand, and every other update form, stays the `CabsSfor` refusal.
 
-Synthesized locals carry the callee (or `str`) and the call's source line and
-column with a leading `@`, a character no translated C identifier can contain.
+Synthesized locals carry the callee (or `str`) and a source position with a
+leading `@`, a character no translated C identifier can contain: a hoisted
+condition call's temp carries the call expression's line and column (the
+call's `(`), and a string argument's temp carries the literal's.
 
 ## The layout registry
 

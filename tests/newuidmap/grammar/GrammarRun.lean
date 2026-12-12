@@ -350,6 +350,10 @@ private def varargsEvalRow : Except String Unit := do
   match evalLibArgs env Mem.empty [.num 5 .u8] [.varargs] with
   | .ok [.int 5] => pure ()
   | other => throw s!"evalLibArgs [5:u8] [.varargs] = {repr other}"
+  let penv : Env := fun x => if x = "p" then some (.ptr 1 0) else none
+  match evalLibArgs penv Mem.empty [.var "p" (.ptr .u8)] [.varargs] with
+  | .ok [.ptr 1 0] => pure ()
+  | other => throw s!"evalLibArgs [p:ptr u8] [.varargs] = {repr other}"
 
 private def runExec (t0 : Tally) : IO (Except UInt32 Tally) := do
   let t ← pureRow t0 "varargs-eval" varargsEvalRow

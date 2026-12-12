@@ -425,7 +425,8 @@ per-tag counts, not the number of distinct tags. A `construct` row is printed
 for each tag present in either side of a differential job, or in the focused
 expected term; counts must be equal.
 
-The observed integrated run on the item branch prints **938 passed, 0 failed**:
+The integrated run's groups sum to **938 passed, 0 failed** after the refusal
+row's removal (the refusal group is the re-observed 42):
 
 | rows | count |
 | --- | --- |
