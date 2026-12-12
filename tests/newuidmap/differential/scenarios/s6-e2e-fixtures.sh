@@ -26,11 +26,13 @@
 #     trace-extent, trace-failures; no FAIL or SKIP row; the last line is
 #     exactly "7 passed, 0 failed, 0 skipped" and its three numbers equal those
 #     recomputed from the printed rows.
-# A2  Usage refusals: four invocations of the staged tool exit 2, print no
+# A2  Usage refusals: eight invocations of the staged tool exit 2, print no
 #     PASS, FAIL or SKIP row and no summary line, and carry on stderr
 #     "--source is not valid with --e2e-fixtures", "--reference is not valid
-#     with --e2e-fixtures", "--cc is not valid with --e2e-fixtures" and
-#     "duplicate mode: --e2e-fixtures" respectively.
+#     with --e2e-fixtures", "--cc is not valid with --e2e-fixtures",
+#     "duplicate mode: --e2e-fixtures", "--e2e requires --source",
+#     "--reference is not valid with --e2e", "--trace requires --e2e" and
+#     "--trace is not valid with --e2e-fixtures" respectively.
 # A3  Unreadable inputs: a copy without e2e.cases.tsv, a copy without
 #     e2e.trace.tsv, and a copy whose e2e.cases.tsv is mode 000 each exit 2,
 #     print no row and no summary, and carry "cannot read fixture file:
@@ -42,11 +44,12 @@
 #     the recorded text, and the exact summary "6 passed, 1 failed, 0 skipped".
 #     C6 appends a fifth field to the e2e-single cases row; C7 appends a
 #     six-field line after the write record.
-# A5  Single-row cuts: five fresh copies, each exiting 1 with exactly six PASS
+# A5  Single-row cuts: seven fresh copies, each exiting 1 with exactly six PASS
 #     e2e/ rows and one FAIL of the named row and exact detail, and the same
 #     summary. C1 changes the e2e-single request bytes prefix; C2 its length;
 #     C3 its extent; C4 deletes its request record; C5 deletes the alloc
-#     record.
+#     record; C8 moves the e2e-single cases row and request record after the
+#     e2e-syntax pair; C9 rewrites the e2e-single alloc outcome to ok.
 # A6  Invariants: every run was performed twice with byte-identical stdout and
 #     the same exit status (stderr too for A2 and A3); the tool and the six
 #     tracked fixtures are byte-identical before and after; git status is
@@ -458,6 +461,38 @@ delete_trace_record() { # FILE RECORD CASE
   ' "$file")" -eq 0 ]
 }
 
+cases_line() { # FILE ID
+  local file=$1 id=$2 line
+
+  line=$(awk -F'\t' -v id="$id" '
+    $1 == id { print; n++ } END { if (n != 1) exit 1 }
+  ' "$file") || return 1
+  printf '%s\n' "$line"
+}
+
+move_line_after() { # FILE MOVE ANCHOR
+  local file=$1 move=$2 anchor=$3 before after
+
+  [ "$move" != "$anchor" ] || return 1
+  [ "$(grep -Fxc -- "$move" "$file" || true)" -eq 1 ] || return 1
+  [ "$(grep -Fxc -- "$anchor" "$file" || true)" -eq 1 ] || return 1
+  before=$(wc -l < "$file")
+  awk -v move="$move" -v anchor="$anchor" '
+    $0 == anchor { print anchor; print move; next }
+    $0 == move { next }
+    { print }
+  ' "$file" >"$file.mut" && mv -- "$file.mut" "$file" || return 1
+  after=$(wc -l < "$file")
+  [ "$before" -eq "$after" ] || return 1
+  [ "$(grep -Fxc -- "$move" "$file" || true)" -eq 1 ] || return 1
+  [ "$(grep -Fxc -- "$anchor" "$file" || true)" -eq 1 ] || return 1
+  awk -v move="$move" -v anchor="$anchor" '
+    $0 == anchor { seen = 1; next }
+    $0 == move && seen { ok = 1 }
+    END { exit !ok }
+  ' "$file"
+}
+
 # --- A1: the unmutated corpus -------------------------------------------
 
 problem=
@@ -488,6 +523,18 @@ check_usage_refusal "$tmp/usage-cc" '--cc is not valid with --e2e-fixtures'
 
 run_pair "$tmp/unmutated" "$tmp/usage-duplicate" --e2e-fixtures --e2e-fixtures
 check_usage_refusal "$tmp/usage-duplicate" 'duplicate mode: --e2e-fixtures'
+
+run_pair "$tmp/unmutated" "$tmp/usage-e2e-no-source" --e2e
+check_usage_refusal "$tmp/usage-e2e-no-source" '--e2e requires --source'
+
+run_pair "$tmp/unmutated" "$tmp/usage-e2e-reference" --e2e --source /tmp/shadow-src --reference /bin/true
+check_usage_refusal "$tmp/usage-e2e-reference" '--reference is not valid with --e2e'
+
+run_pair "$tmp/unmutated" "$tmp/usage-trace" --trace /bin/true
+check_usage_refusal "$tmp/usage-trace" '--trace requires --e2e'
+
+run_pair "$tmp/unmutated" "$tmp/usage-trace-e2e-fixtures" --e2e-fixtures --trace /bin/true
+check_usage_refusal "$tmp/usage-trace-e2e-fixtures" '--trace is not valid with --e2e-fixtures'
 
 if [ -n "$problem" ]; then
   fail_assertion 'A2 usage refusals are named setup errors' "$tmp/usage-source" \
@@ -693,6 +740,51 @@ check_cut_run "$tmp/cut-c5" \
 if [ -n "$problem" ]; then
   fail_assertion 'A5 single-row cuts fail their named row' "$tmp/cut-c5" \
     'exit 1, six PASS e2e/ rows, one FAIL e2e/trace-coverage naming the missing alloc record, last line "6 passed, 1 failed, 0 skipped"'
+fi
+
+problem=
+dest=$tmp/cut-c8
+stage_copy "$dest" || die_setup "cannot stage the C8 copy"
+cases_file=$dest/$E2E_CASES_REL
+trace_file=$dest/$E2E_TRACE_REL
+cases_single=$(cases_line "$cases_file" e2e-single) ||
+  die_setup "cannot locate the e2e-single cases row"
+cases_syntax=$(cases_line "$cases_file" e2e-syntax) ||
+  die_setup "cannot locate the e2e-syntax cases row"
+trace_single=$(trace_line "$trace_file" request e2e-single) ||
+  die_setup "cannot locate the e2e-single request record"
+trace_syntax=$(trace_line "$trace_file" request e2e-syntax) ||
+  die_setup "cannot locate the e2e-syntax request record"
+move_line_after "$cases_file" "$cases_single" "$cases_syntax" ||
+  die_setup "cannot move the e2e-single cases row after the e2e-syntax row"
+move_line_after "$trace_file" "$trace_single" "$trace_syntax" ||
+  die_setup "cannot move the e2e-single request record after the e2e-syntax record"
+run_pair "$dest" "$tmp/cut-c8" --e2e-fixtures
+check_cut_run "$tmp/cut-c8" \
+  "FAIL e2e/cases-ids: $E2E_CASES_REL: ids-e2e-cases: case e2e-single: case ids are not strictly ascending"
+if [ -n "$problem" ]; then
+  fail_assertion 'A5 single-row cuts fail their named row' "$tmp/cut-c8" \
+    'exit 1, six PASS e2e/ rows, one FAIL e2e/cases-ids naming the out-of-order case, last line "6 passed, 1 failed, 0 skipped"'
+fi
+
+problem=
+dest=$tmp/cut-c9
+stage_copy "$dest" || die_setup "cannot stage the C9 copy"
+trace_file=$dest/$E2E_TRACE_REL
+old_line=$(trace_line "$trace_file" alloc e2e-single) ||
+  die_setup "cannot locate the e2e-single alloc record"
+IFS=$'\t' read -r rec id outcome old_bytes old_length old_bufsize old_fd <<<"$old_line"
+new_line=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+  "$rec" "$id" ok "$old_bytes" "$old_length" "$old_bufsize" "$old_fd") ||
+  die_setup "cannot build the C9 trace line"
+replace_trace_line "$trace_file" "$old_line" "$new_line" ||
+  die_setup "cannot rewrite the e2e-single alloc outcome"
+run_pair "$dest" "$tmp/cut-c9" --e2e-fixtures
+check_cut_run "$tmp/cut-c9" \
+  "FAIL e2e/trace-failures: $E2E_TRACE_REL: failures-e2e-trace: case e2e-single: alloc outcome ok, expected allocFailure"
+if [ -n "$problem" ]; then
+  fail_assertion 'A5 single-row cuts fail their named row' "$tmp/cut-c9" \
+    'exit 1, six PASS e2e/ rows, one FAIL e2e/trace-failures naming the alloc outcome, last line "6 passed, 1 failed, 0 skipped"'
 fi
 
 pass_assertion 'A5 single-row cuts fail their named row'
