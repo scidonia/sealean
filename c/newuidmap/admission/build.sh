@@ -249,7 +249,7 @@ define_source() {
     sed -n 's|.*(NEEDED).*Shared library: \[\(.*\)\]$|\1|p' |
     while read -r lib; do printf 'library\t%s\t%s\tshared\tDT_NEEDED\n' "$lib" "$lib"; done
   printf 'library\tld-linux-x86-64.so.2\t/system\tloader\tLP64 ELF interpreter\n'
-  printf 'unit\tlibsubid/api.c\tlibsubid/api.c\tnot-linked\tin the pin closure, not in newuidmap_LDADD\n'
+  printf 'unit\tlibsubid/api.c\tlibsubid/api.c\tnot-linked\tin the pin closure, not in newuidmap_LDADD (src/Makefile.am:92)\n'
   printf 'unit\ttcbfuncs.c\tlib/tcbfuncs.c\texcluded\tWITH_TCB off (lib/Makefile.am:299)\n'
   printf 'unit\tbtrfs.c\tlib/btrfs.c\texcluded\tWITH_BTRFS off (lib/Makefile.am:303)\n'
   printf 'unit\tlog.c\tlib/log.c\texcluded\tENABLE_LASTLOG off (lib/Makefile.am:307)\n'
@@ -259,11 +259,11 @@ define_source() {
   printf 'unit\tutmp.c\tlib/utmp.c\tcompiled-not-pulled\tENABLE_LOGIND off selects it (lib/Makefile.am:314)\n'
   printf 'unit\tfreezero.c\tlib/freezero.c\tcompiled-not-pulled\tWITH_LIBBSD=0 (lib/Makefile.am:317)\n'
   printf 'unit\treadpassphrase.c\tlib/readpassphrase.c\tcompiled-not-pulled\tWITH_LIBBSD=0 (lib/Makefile.am:317)\n'
-  printf 'unit\tselinux.c\tlib/selinux.c\tcompiled-not-pulled\tWITH_SELINUX off; unreferenced\n'
-  printf 'unit\tsemanage.c\tlib/semanage.c\tcompiled-not-pulled\tWITH_SELINUX off; unreferenced\n'
-  printf 'unit\taudit_help.c\tlib/audit_help.c\tcompiled-not-pulled\tWITH_AUDIT off; empty bodies\n'
-  printf 'unit\tpam_pass.c\tlib/pam_pass.c\tcompiled-not-pulled\tUSE_PAM off; unreferenced\n'
-  printf 'unit\tpam_pass_non_interactive.c\tlib/pam_pass_non_interactive.c\tcompiled-not-pulled\tUSE_PAM off; unreferenced\n'
+  printf 'unit\tselinux.c\tlib/selinux.c\tcompiled-not-pulled\tWITH_SELINUX off; unreferenced (lib/Makefile.am:177)\n'
+  printf 'unit\tsemanage.c\tlib/semanage.c\tcompiled-not-pulled\tWITH_SELINUX off; unreferenced (lib/Makefile.am:178)\n'
+  printf 'unit\taudit_help.c\tlib/audit_help.c\tcompiled-not-pulled\tWITH_AUDIT off; empty bodies (lib/Makefile.am:51)\n'
+  printf 'unit\tpam_pass.c\tlib/pam_pass.c\tcompiled-not-pulled\tUSE_PAM off; unreferenced (lib/Makefile.am:150)\n'
+  printf 'unit\tpam_pass_non_interactive.c\tlib/pam_pass_non_interactive.c\tcompiled-not-pulled\tUSE_PAM off; unreferenced (lib/Makefile.am:151)\n'
 } >"$OUT/closure.tsv" || die "cannot write $OUT/closure.tsv"
 
 printf 'build.sh: profile %s rows, closure %s data rows\n' \

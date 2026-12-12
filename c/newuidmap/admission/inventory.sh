@@ -262,6 +262,8 @@ for idx, line in enumerate(lines):
         elif kind == 'FieldDecl':
             if re.search(r"'[^']*:\d+'", line) and name:
                 add('bitfield', enclosing('RecordDecl') + '.' + name, anchor)
+            if '(*' in qtype:
+                add('function-pointer', 'FieldDecl %s' % (name or '-'), anchor)
         elif kind == 'EnumDecl':
             tail = line.split('>')[-1].strip()
             mm = re.search(r'([A-Za-z_]\w*)\s*$', tail)
@@ -269,11 +271,13 @@ for idx, line in enumerate(lines):
                 add('enum', mm.group(1), anchor)
         elif kind == 'EnumConstantDecl' and name:
             add('enum-constant', enclosing('EnumDecl') + '.' + name, anchor)
-        elif kind in ('TypedefDecl', 'VarDecl', 'FieldDecl', 'ParmVarDecl') and '(*' in qtype:
+        elif kind in ('TypedefDecl', 'VarDecl', 'ParmVarDecl') and '(*' in qtype:
             add('function-pointer', '%s %s' % (kind, name or '-'), anchor)
         elif kind == 'FunctionDecl' and '...' in qtype:
             add('varargs-fn', name or '-', anchor)
-        elif kind == 'FunctionDecl' and ' inline ' in line:
+            if re.search(r'\binline\b', line):
+                add('inline-def', name or '-', anchor)
+        elif kind == 'FunctionDecl' and re.search(r'\binline\b', line):
             add('inline-def', name or '-', anchor)
         elif kind == 'VAArgExpr':
             add('va-arg', enclosing('FunctionDecl'), anchor)

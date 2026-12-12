@@ -112,6 +112,17 @@ enum-constant	-.SUBID_STATUS_ERROR	-	12	generated/libsubid/subid.h:41	12
 enum-constant	-.SUBID_STATUS_ERROR_CONN	-	12	generated/libsubid/subid.h:40	12
 enum-constant	-.SUBID_STATUS_SUCCESS	-	12	generated/libsubid/subid.h:38	12
 enum-constant	-.SUBID_STATUS_UNKNOWN_USER	-	12	generated/libsubid/subid.h:39	12
+function-pointer	FieldDecl cio_close_hook	-	12	lib/commonio.h:70	12
+function-pointer	FieldDecl cio_dup	-	12	lib/commonio.h:38	12
+function-pointer	FieldDecl cio_free	-	12	lib/commonio.h:43	12
+function-pointer	FieldDecl cio_getname	-	12	lib/commonio.h:49	12
+function-pointer	FieldDecl cio_open_hook	-	12	lib/commonio.h:69	12
+function-pointer	FieldDecl cio_parse	-	12	lib/commonio.h:55	12
+function-pointer	FieldDecl cio_put	-	12	lib/commonio.h:61	12
+function-pointer	FieldDecl find_subid_owners	-	12	lib/prototypes.h:265	12
+function-pointer	FieldDecl free	-	12	lib/prototypes.h:278	12
+function-pointer	FieldDecl has_range	-	12	lib/prototypes.h:236	12
+function-pointer	FieldDecl list_owner_ranges	-	12	lib/prototypes.h:251	12
 function-pointer	ParmVarDecl cmp	-	1	lib/commonio.c:671	1
 function-pointer	ParmVarDecl cmp	-	12	lib/commonio.h:139	12
 function-pointer	TypedefDecl cleanup_function	-	12	lib/prototypes.h:66	12
@@ -191,6 +202,74 @@ implicit-cast	LValueToRValue	-	18	-	2853
 implicit-cast	NoOp	-	14	-	360
 implicit-cast	NullToPointer	-	12	-	212
 init-list		-	10	-	152
+inline-def	aprintf	-	1	lib/string/sprintf/aprintf.c:12	1
+inline-def	aprintf	-	3	lib/string/sprintf/aprintf.h:26	3
+inline-def	aprintf	-	3	lib/string/sprintf/aprintf.h:35	3
+inline-def	exit_if_null_	-	9	lib/exit_if_null.h:35	9
+inline-def	exit_if_null_	-	9	lib/exit_if_null.h:38	9
+inline-def	fmkomstemp	-	1	lib/fs/mkstemp/fmkomstemp.h:18	1
+inline-def	fmkomstemp	-	1	lib/fs/mkstemp/fmkomstemp.h:22	1
+inline-def	fprintec	-	1	lib/io/fprintf.c:13	1
+inline-def	fprintec	-	12	lib/io/fprintf.h:38	12
+inline-def	fprintec	-	12	lib/io/fprintf.h:46	12
+inline-def	get_gid	-	3	lib/atoi/getnum.h:22	3
+inline-def	get_gid	-	3	lib/atoi/getnum.h:29	3
+inline-def	get_pid	-	3	lib/atoi/getnum.h:24	3
+inline-def	get_pid	-	3	lib/atoi/getnum.h:36	3
+inline-def	get_uid	-	3	lib/atoi/getnum.h:26	3
+inline-def	get_uid	-	3	lib/atoi/getnum.h:43	3
+inline-def	getpw_uid_or_nam	-	1	lib/shadow/passwd/getpw.h:17	1
+inline-def	getpw_uid_or_nam	-	1	lib/shadow/passwd/getpw.h:21	1
+inline-def	mallocarray	-	6	lib/alloc/malloc.h:33	6
+inline-def	mallocarray	-	6	lib/alloc/malloc.h:36	6
+inline-def	maps_lower_root	-	1	lib/idmapping.c:95	1
+inline-def	memdup	-	1	lib/memory/memdup/memdup.h:30	1
+inline-def	memdup	-	1	lib/memory/memdup/memdup.h:34	1
+inline-def	memzero_explicit	-	2	lib/memory/memset/memzero.h:22	2
+inline-def	memzero_explicit	-	2	lib/memory/memset/memzero.h:26	2
+inline-def	mkomstemp	-	1	lib/fs/mkstemp/mkomstemp.h:17	1
+inline-def	mkomstemp	-	1	lib/fs/mkstemp/mkomstemp.h:21	1
+inline-def	my_capset	-	1	lib/idmapping.c:112	1
+inline-def	nscd_flush_cache	-	1	lib/nscd.h:10	1
+inline-def	reallocarrayf	-	1	lib/alloc/reallocf.h:32	1
+inline-def	reallocarrayf	-	1	lib/alloc/reallocf.h:35	1
+inline-def	seprintf	-	1	lib/string/sprintf/seprintf.c:13	1
+inline-def	seprintf	-	2	lib/string/sprintf/seprintf.h:21	2
+inline-def	seprintf	-	2	lib/string/sprintf/seprintf.h:31	2
+inline-def	sssd_flush_cache	-	1	lib/sssd.h:15	1
+inline-def	stprintf	-	1	lib/string/sprintf/stprintf.c:13	1
+inline-def	stprintf	-	7	lib/string/sprintf/stprintf.h:30	7
+inline-def	stprintf	-	7	lib/string/sprintf/stprintf.h:38	7
+inline-def	stpsep	-	3	lib/string/strtok/stpsep.h:17	3
+inline-def	stpsep	-	3	lib/string/strtok/stpsep.h:25	3
+inline-def	strcaseprefix_	-	1	lib/string/strcmp/strcaseprefix.h:35	1
+inline-def	strcaseprefix_	-	1	lib/string/strcmp/strcaseprefix.h:39	1
+inline-def	strprefix_	-	3	lib/string/strcmp/strprefix.h:36	3
+inline-def	strprefix_	-	3	lib/string/strcmp/strprefix.h:43	3
+inline-def	strrspn_	-	1	lib/string/strspn/strrspn.h:20	1
+inline-def	strrspn_	-	1	lib/string/strspn/strrspn.h:24	1
+inline-def	strsep2arr	-	1	lib/string/strtok/strsep2arr.h:29	1
+inline-def	strsep2arr	-	1	lib/string/strtok/strsep2arr.h:34	1
+inline-def	strtoi_	-	5	lib/atoi/strtoi/strtoi.h:22	5
+inline-def	strtoi_	-	5	lib/atoi/strtoi/strtoi.h:26	5
+inline-def	strtou_	-	5	lib/atoi/strtoi/strtou.h:22	5
+inline-def	strtou_	-	5	lib/atoi/strtoi/strtou.h:26	5
+inline-def	strtou_noneg	-	5	lib/atoi/strtoi/strtou_noneg.h:21	5
+inline-def	strtou_noneg	-	5	lib/atoi/strtoi/strtou_noneg.h:25	5
+inline-def	strzero	-	1	lib/string/strzero/strzero.h:17	1
+inline-def	strzero	-	1	lib/string/strzero/strzero.h:21	1
+inline-def	vaprintf	-	1	lib/string/sprintf/aprintf.c:13	1
+inline-def	vaprintf	-	3	lib/string/sprintf/aprintf.h:30	3
+inline-def	vaprintf	-	3	lib/string/sprintf/aprintf.h:50	3
+inline-def	vfprintec	-	1	lib/io/fprintf.c:15	1
+inline-def	vfprintec	-	12	lib/io/fprintf.h:41	12
+inline-def	vfprintec	-	12	lib/io/fprintf.h:61	12
+inline-def	vseprintf	-	1	lib/string/sprintf/seprintf.c:15	1
+inline-def	vseprintf	-	2	lib/string/sprintf/seprintf.h:25	2
+inline-def	vseprintf	-	2	lib/string/sprintf/seprintf.h:47	2
+inline-def	vstprintf	-	1	lib/string/sprintf/stprintf.c:15	1
+inline-def	vstprintf	-	7	lib/string/sprintf/stprintf.h:34	7
+inline-def	vstprintf	-	7	lib/string/sprintf/stprintf.h:52	7
 label	cleanup_ENOMEM	-	1	lib/commonio.c:344	1
 label	cleanup_buf	-	1	lib/commonio.c:655	1
 label	cleanup_entry	-	1	lib/commonio.c:651	1

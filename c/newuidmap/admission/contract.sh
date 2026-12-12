@@ -115,7 +115,7 @@ cmp_table_at() {
 # class, role or symbol of that table, or `path` / `path:line` under the
 # repository, or `none` for a row that has no inventory row behind it.
 resolve_ref() {
-  local ref=$1 t=${2:-$TABLES} tok path line n found
+  local ref=$1 t=${2:-$TABLES} tok rec fld path line n found
   case "$ref" in
     none) return 0 ;;
     constructs.tsv:*)
@@ -123,8 +123,13 @@ resolve_ref() {
       found=$(awk -F'\t' -v k="$tok" 'NR > 1 && ($1 == k || $2 == k) { print 1; exit }' "$t/constructs.tsv")
       [ -n "$found" ] ;;
     layouts.tsv:*)
-      tok=${ref#layouts.tsv:}
-      found=$(awk -F'\t' -v k="$tok" 'NR > 1 && $1 == k { print 1; exit }' "$t/layouts.tsv")
+      tok=${ref#layouts.tsv:}; rec=${tok%%/*}
+      if [ "$rec" = "$tok" ]; then
+        found=$(awk -F'\t' -v k="$rec" 'NR > 1 && $1 == k { print 1; exit }' "$t/layouts.tsv")
+      else
+        fld=${tok#*/}
+        found=$(awk -F'\t' -v r="$rec" -v f="$fld" 'NR > 1 && $1 == r && $5 == f { print 1; exit }' "$t/layouts.tsv")
+      fi
       [ -n "$found" ] ;;
     calls.tsv:*)
       tok=${ref#calls.tsv:}
@@ -170,16 +175,25 @@ c1b_check() {
 }
 
 c2_check() {
-  local t=$1 kind subject path origin note ln line flag bad=0
+  local t=$1 kind subject path origin note ln line flag f bad=0
   cmp_table_at "$t" C2 closure.tsv || return 1
   while IFS=$'\t' read -r kind subject path origin note; do
-    [ "$kind" = unit ] && continue
+    [ "$kind" = unit ] || continue
     case "$note" in
-      *lib/Makefile.am:*) : ;;
+      *lib/Makefile.am:*) f=lib/Makefile.am ;;
+      *src/Makefile.am:*) f=src/Makefile.am ;;
       *) continue ;;
     esac
-    ln=${note#*lib/Makefile.am:}; ln=${ln%%[!0-9]*}
-    line=$(sed -n "${ln}p" "$SOURCE/lib/Makefile.am")
+    ln=${note#*Makefile.am:}; ln=${ln%%[!0-9]*}
+    line=$(sed -n "${ln}p" "$SOURCE/$f")
+    if [ "$f" = src/Makefile.am ]; then
+      case "$line" in
+        *LDADD*) : ;;
+        *) printf '  unit %s: src/Makefile.am:%s is not the link line\n' "$subject" "$ln" >&2
+           bad=$((bad + 1)) ;;
+      esac
+      continue
+    fi
     flag=$(printf '%s' "$note" | grep -oE 'WITH_[A-Z_]+|USE_[A-Z_]+|ENABLE_[A-Z_]+' | head -1 || true)
     case "$line" in
       *"$subject"*) : ;;
@@ -394,7 +408,7 @@ if [ "$RECORDED_HOST" -eq 1 ]; then
 else
   printf 'SKIP C1b recorded-host rows and config.h digest not asserted\n'
 fi
-report C2 "closure.tsv byte-identical ($(table_rows "$TABLES/closure.tsv") rows) and each excluded unit names its Makefile.am conditional" c2_check "$TABLES"
+report C2 "closure.tsv byte-identical ($(table_rows "$TABLES/closure.tsv") rows) and each excluded unit names its Makefile.am line" c2_check "$TABLES"
 report C2b "reconcile.tsv byte-identical ($(table_rows "$TABLES/reconcile.tsv") rows)" c2b_check "$TABLES"
 report C2c "includes.tsv byte-identical ($(table_rows "$TABLES/includes.tsv") rows)" c2c_check "$TABLES"
 report C3 "constructs.tsv byte-identical ($(table_rows "$TABLES/constructs.tsv") rows)" c3_check "$TABLES"
@@ -470,6 +484,8 @@ if [ "$SELF_TEST" -eq 1 ]; then
   expect_flip M6 "C4" c4_check "$d"
   d=$(mut_dir c5);  mut_py "$d/gaps.tsv" 'edit:plain or signed char is outside the source subset=no such rule text'
   expect_flip M7 "C5" c5_check "$d"
+  d=$(mut_dir c5b); mut_py "$d/gaps.tsv" 'edit:constructs.tsv:varargs-fn=constructs.tsv:no-such-kind'
+  expect_flip M7b "C5 reference" c5_check "$d"
   d=$(mut_dir c7a); mut_py "$d/unsupported.tsv" 'drop:unit\tutmp.c'
   expect_flip M8 "C7 coverage" c7_check "$d"
   d=$(mut_dir c7b); mut_py "$d/unsupported.tsv" 'dup:extern\t__assert_fail'

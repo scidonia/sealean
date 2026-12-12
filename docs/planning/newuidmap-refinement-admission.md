@@ -121,7 +121,7 @@ therefore the objects the link pulls. The asserted project rows of the built
 | `FAILLOG_FILE` | `"/var/log/faillog"` | `configure.ac:97` |
 | `MAIL_SPOOL_DIR`, `MAIL_SPOOL_FILE` | undefined | `configure.ac:76`, `:87` |
 
-The compiler branches the profile selects, observed on the built text:
+The compiler branches the asserted `__GNUC__` selects (gcc 15.3, the recorded tool row):
 
 - `lib/typetraits.h:14-24`: `__GNUC__` is 15, so the `typeof`-based
   `maxof`/`minof` definitions are selected, not the `__typeof__`-free ones.
@@ -129,10 +129,11 @@ The compiler branches the profile selects, observed on the built text:
   `[[gnu::malloc(deallocator)]]`.
 
 The remaining `#define` lines of `config.h` are configure's incidental probes
-(`HAVE_*`, `PACKAGE_*`, `SIZEOF_UID_T`, ...). They are recorded in
-`profile.tsv` as the recorded config.h digest
-`c777337edf57a995bc636b034c7d33ae3204749c4aa2fb8cc43bd8dc9103600c`, and the
-contract asserts that digest only with `--recorded-host`.
+(`HAVE_*`, `PACKAGE_*`, `SIZEOF_UID_T`, ...). They are covered by the `digest`
+row of `profile.tsv` for `config.h`
+(`c777337edf57a995bc636b034c7d33ae3204749c4aa2fb8cc43bd8dc9103600c`), not by
+separate incidental rows, and the contract asserts that digest only with
+`--recorded-host`.
 
 ## 4. Link closure and pin reconciliation
 
@@ -178,7 +179,7 @@ and `USE_SSSD` off.
 
 `closure.tsv` (committed):
 
-<!-- generated: closure.tsv sha256=8349d3022dee758d2054833ca367f4439c85a982fd8f42f57f1847747010f69b rows=37 -->
+<!-- generated: closure.tsv sha256=a6ed29252e6f7781af3a3fa1a66ca2ba5e6b1894a2a0f12483b6846696e3485d rows=37 -->
 
 ### The pin's include closure is not the link closure
 
@@ -223,7 +224,8 @@ uses them), and the C23 mode matches the gcc default that selected the
 preprocessed text.
 
 The construct counts over the whole closure (a construct appears once per unit
-that includes its header, so `units` is the count of units it was seen in):
+that includes its header, so `units` is the count of units it was seen in; the
+bitfield rows are appended from the layout dump and therefore carry `units=1`):
 
 | Kind | Rows | Occurrences | Notes |
 |---|---:|---:|---|
@@ -246,7 +248,8 @@ that includes its header, so `units` is the count of units it was seen in):
 | enum constant | 6 | 72 | `ID_TYPE_UID`..`SUBID_STATUS_ERROR`, from `libsubid/subid.h` |
 | enum declaration | 2 | 24 | `enum subid_type`, `enum subid_status` |
 | struct definition | 9 | 87 | the closure's own records and the two in `libsubid/subid.h` |
-| function pointer | 5 | 28 | `commonio_ops`, `subid_nss_ops` members |
+| function pointer | 16 | 160 | `commonio_ops`, `subid_nss_ops` fields and their declarators |
+| inline definition | 68 | 220 | project headers included by the closure (`aprintf`, `fprintec`, `get_gid`, ...) |
 | compound assignment | 5 | 5 | `+=` in the serializers |
 | switch | 4 | 4 | `subordinateio` range lookup, make and release |
 | static assertion | 1 | 1 | `lib/subordinateio.c:354` |
@@ -264,9 +267,9 @@ the build-relative generated path (`generated/libsubid/subid.h:...`), the same
 form the call inventory uses for a declaring header, and the pinned template
 carries the same lines.
 
-`constructs.tsv` (committed, 493 rows):
+`constructs.tsv` (committed, 572 rows):
 
-<!-- generated: constructs.tsv sha256=ad718c291bfd407424d0dbcf6b114ff28af6e9ce68e722a84506ae77ddc94441 rows=493 -->
+<!-- generated: constructs.tsv sha256=569c3602d794d02d7c39f96b814a0c0a18e0da5610e38dfae7dc2744b679b8e3 rows=572 -->
 
 ## 6. Layout facts
 
@@ -283,7 +286,7 @@ the ABI and object-model item:
 | `cleanup_info_mod` | 24 | 8 | `lib/prototypes.h:72` |
 | `itemdef` | 16 | 8 | `lib/getdef.c:45` |
 | `subid_range` | 16 | 8 | `libsubid/subid.h.in:17` |
-| `subordinate_range` | 24 | 8 | `libsubid/subid.h.in:25` |
+| `subordinate_range` | 24 | 8 | `libsubid/subid.h.in:24` |
 
 `commonio_db`'s five bitfields pack into one word at byte offset 1080: `changed`
 at bit 0, `isopen` at 1, `locked` at 2, `readonly` at 3, `setname` at 4;
@@ -563,10 +566,10 @@ writes `profile.tsv` and `closure.tsv`. `inventory.sh` preprocesses the
 closure, parses it with Clang, and writes `constructs.tsv`, `layouts.tsv`,
 `calls.tsv`, `reconcile.tsv` and `includes.tsv`. `contract.sh` recomputes all
 of them, compares them with the committed tables, checks each excluded unit
-against its `lib/Makefile.am` conditional, the gap anchors and inventory
+against its `lib/Makefile.am` line or the link line, the gap anchors and inventory
 references, the unsupported list's coverage, the target coverage in both
 directions, the page digests and the existing pin contract, and with
-`--self-test` runs one mutation control per assertion group (thirteen controls
+`--self-test` runs one mutation control per assertion group (fourteen controls
 under `--recorded-host`).
 
 ## 13. What this page does not claim
