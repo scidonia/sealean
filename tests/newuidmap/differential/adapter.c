@@ -1,6 +1,4 @@
 /*
- * SPDX-License-Identifier: BSD-3-Clause
- *
  * Unprivileged observation adapter for the newuidmap conversion and
  * formatting fixtures.  It is compiled against a supplied shadow-utils tree
  * and calls that tree's own conversion and formatting code instead of a copy
