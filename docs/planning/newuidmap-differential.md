@@ -305,9 +305,14 @@ reference output, a tracked fixture file that cannot be read, or a tracked
 fixture changed during the run. A setup error detected before its group prints
 its first row prints the diagnostic on stderr and exits 2 with no row and no
 summary; one detected after some rows have printed leaves those rows on stdout
-and exits 2 without a summary. The rows group prints `adapter/sites` and
-`profile/ulong-64` before it reads the expected files, so a missing or
-unreadable expected file exits 2 after those rows with
+and exits 2 without a summary. Where the expected files are read depends on
+the invocation. With `--rows --source` the rows group prints `adapter/sites`
+and `profile/ulong-64` before it reads them, so a missing or unreadable
+expected file exits 2 after those two rows. With `--rows --reference` alone
+the expected files are read before any row, so that failure exits 2 with no
+row. In no mode the fixtures group validates all four tracked files, the two
+expected files among them, before its first row, so a missing or unreadable
+expected file exits 2 with no row. In every case the diagnostic is
 `newuidmap_differential.sh: cannot read fixture file: <root-relative path>`. A
 failure is never reported as a skip, and a skip is never counted as a pass.
 
@@ -441,8 +446,9 @@ harness.
    is read from the compiled adapter and gated; a different target is refused
    by the profile gate with exit 2 before any comparison.
 6. **The anchors are documentation.** An upstream edit shifts lines, and a
-   digest catches file drift; the check counts the five literals in
-   `lib/idmapping.c` and does not verify the recorded line spans.
+   digest catches file drift; the `adapter/sites` check counts the five
+   literals in `lib/idmapping.c` and does not verify the recorded line spans
+   (the pin check separately verifies the source map's own anchors).
 7. **No claim about Lean or C correctness.** There is no theorem, no
    refinement statement and no correspondence to compiler output or machine
    code. There is no claim about `newuidmap` runtime behaviour, capability
