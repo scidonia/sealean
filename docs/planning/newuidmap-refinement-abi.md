@@ -222,8 +222,9 @@ cursor, not a byte layout.
 Every law in this table is kernel-checked at the delivered revision.
 `bash tests/frontend/abi/check.sh` exits 0 on the delivered bytes, and its
 `Check.lean` census reports each of the 30 theorem names within the allowed
-axiom set below, with no `sorryAx`; the concrete witnesses in the table are the
-check's `--laws` rows, and the mutation controls are its `--controls` rows.
+axiom set below, with no `sorryAx`; the concrete witnesses in the table name
+the check's `--laws` and `--controls` rows, and a law without a direct row
+(`abiRecord_coverage`) is evidenced by the kernel census.
 
 | Law | Statement | Witness |
 |---|---|---|
@@ -234,20 +235,20 @@ check's `--laws` rows, and the mutation controls are its `--controls` rows.
 | `storeScalar_load` | the load is `encoded t v` | `.u64` 7; `.i8` 255 loads `-1` |
 | `storeScalar_load_canonical` | a chunk fixpoint loads back | `.u64` 7 |
 | `byteView_storeScalar` | the chunk view is the chunk encoding | `.u64` 7's eight little-endian bytes |
-| `storeScalar_frame` | other cells and effective types unchanged | a store at `(1,0)` leaves `(1,1)` unchanged |
+| `storeScalar_frame` | other cells and effective types unchanged | a store at `(1,0)` leaves `(1,8)` unchanged |
 | `storeBit_loadBit` | width-1 store then load returns the bit | `commonio_db.changed` bit 0 |
 | `storeBit_frame` | other bits of the byte unchanged | bit 1 after a bit-0 store |
 | `enum_store_load` | enum round trip through the base chunk | `subid_status` `.i32` |
-| `enum_store_load_canonical` | canonical enum round trip | `subid_status` value 0 |
+| `enum_store_load_canonical` | canonical enum round trip | `subid_status` value 2 (`pointer-enum`) |
 | `funcPtr_store_load` | function pointer round trip | `subid_nss_ops.has_range` |
 | `initRecord_zero` | empty init leaves zero bytes | `subordinate_range` |
 | `initRecord_designated` | designated member loads the value | `subordinate_range.start` |
-| `compoundLit_fresh` | fresh block, next advances, packed size | every record pin |
+| `compoundLit_fresh` | fresh block, next advances, packed size | the `compound-lit` row on `subordinate_range` |
 | `vaArg_advance` | index and value relation | a two-argument list |
 | `vaArg_exhausted` | exhausted cursor faults | index 2 of two arguments |
 | `abiLayoutPins` | each pin is its `packRecord` | the nine pins |
 | `ofSTy_size`/`ofSTy_align` | the source type's size/alignment is preserved | `array u32 2`, `struct map_range` |
-| `abiRecord_coverage` | every registered name resolves | the nine tags |
+| `abiRecord_coverage` | every registered name resolves | the nine tags in `Abi.lean`; the kernel theorem (no `--laws` row) |
 | `resolveType_sound` / `checkTypeofLocal_sound` | the resolved type is the checked operand's type; the initializer is typed and assignable | `typeof(x)` at `.u32` accepted; a mismatched initializer refused |
 
 The axiom policy is the repository's: `propext`, `Classical.choice` and
