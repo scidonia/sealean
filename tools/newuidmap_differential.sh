@@ -1,0 +1,1492 @@
+#!/usr/bin/env bash
+#
+# Differential harness for the newuidmap conversion and formatting fixtures.
+#
+# With no mode, every group whose inputs are available runs in this order:
+# --fixtures always; --rows when --source or --reference is given; --controls
+# when --source is given; --docs always. --fixtures validates the tracked
+# fixture corpus:
+# schema, case-id agreement, canonical order, byte hygiene, required boundary
+# cases and canonical bytes. Every check prints `PASS <row>`, `FAIL <row>:
+# <detail>` or `SKIP <row>: <detail>`; the script resolves the repository root
+# from its own location, works in a fresh temporary directory (or the one named
+# by --work), prints one summary line, and exits 0 when no row failed, 1 when a
+# row failed, and 2 on a usage or setup error.
+set -u
+export LC_ALL=C
+export TZ=UTC
+
+PROG=newuidmap_differential.sh
+
+DIFF_DIR=tests/newuidmap/differential
+CONV_CASES_REL=$DIFF_DIR/conversion.cases.tsv
+CONV_EXPECTED_REL=$DIFF_DIR/conversion.expected.tsv
+FMT_CASES_REL=$DIFF_DIR/formatting.cases.tsv
+FMT_EXPECTED_REL=$DIFF_DIR/formatting.expected.tsv
+
+FIXTURE_RELS=("$CONV_CASES_REL" "$CONV_EXPECTED_REL" "$FMT_CASES_REL" "$FMT_EXPECTED_REL")
+
+DOCS_REL=docs/planning/newuidmap-differential.md
+DOCS_TOKENS=(
+  'bash tools/newuidmap_differential.sh --fixtures'
+  'bash tools/newuidmap_differential.sh --source "$SHADOW_SRC" --rows'
+  'bash tools/newuidmap_differential.sh --source "$SHADOW_SRC" --controls'
+  'bash tools/newuidmap_differential.sh --docs'
+  'conversion.cases.tsv'
+  'conversion.expected.tsv'
+  'formatting.cases.tsv'
+  'formatting.expected.tsv'
+  'fmt-distinct'
+  'conv-count-zero'
+  'conv-upper-max'
+  'SKIP'
+)
+
+TAB=$'\t'
+
+USAGE="usage: $PROG --help
+       $PROG [--source DIR] [--reference EXE] [--cc CMD] [--work DIR]
+       $PROG --fixtures [--work DIR]
+       $PROG --rows --source DIR [--reference EXE] [--cc CMD] [--work DIR]
+       $PROG --rows --reference EXE [--work DIR]
+       $PROG --controls --source DIR [--cc CMD] [--work DIR]
+       $PROG --docs [--work DIR]
+
+  With no mode, every group whose inputs are available runs in this order: the
+  fixtures group always; the rows group when --source or --reference is given;
+  the controls group when --source is given; the docs group always.
+
+  --fixtures       validate the tracked conversion and formatting fixture corpus
+  --rows           compare conversion and formatting observations with the
+                   tracked expected rows
+  --controls       apply the expected-side mutations to temporary copies and
+                   require each to fail exactly the case it names (requires
+                   --source)
+  --docs           check that docs/planning/newuidmap-differential.md records
+                   the harness's commands, fixture files and control case ids
+  --source DIR     shadow-utils source tree at the pinned commit
+  --reference EXE  executable that prints the observation protocol; not valid
+                   with --controls, which compares the adapter's own
+                   observations
+  --cc CMD         C compiler command for the adapter (default: cc); requires
+                   --source
+  --work DIR       use DIR as the work directory instead of a fresh temporary one
+  --help           show this help"
+
+usage() {
+  printf '%s\n' "$USAGE"
+}
+
+die_usage() {
+  printf '%s: %s\n' "$PROG" "$1" >&2
+  usage >&2
+  exit 2
+}
+
+resolve_root() {
+  local d
+  d=$(dirname -- "$0")
+  (CDPATH= cd -- "$d/.." && pwd -P)
+}
+
+PASSES=0
+FAILS=0
+SKIPS=0
+
+row_pass() {
+  printf 'PASS %s\n' "$1"
+  PASSES=$((PASSES + 1))
+}
+
+row_fail() {
+  printf 'FAIL %s: %s\n' "$1" "$2"
+  FAILS=$((FAILS + 1))
+}
+
+row_skip() {
+  printf 'SKIP %s: %s\n' "$1" "$2"
+  SKIPS=$((SKIPS + 1))
+}
+
+setup_error() {
+  printf '%s: %s\n' "$PROG" "$1" >&2
+  exit 2
+}
+
+ADAPTER_C_REL=$DIFF_DIR/adapter.c
+
+# Split one line into FIELDS on tabs, preserving empty first, middle and last
+# fields. The fields are used verbatim; nothing is trimmed or unquoted.
+split_tabs() {
+  local line=$1
+  FIELDS=()
+  while [[ $line == *"$TAB"* ]]; do
+    FIELDS+=("${line%%"$TAB"*}")
+    line=${line#*"$TAB"}
+  done
+  FIELDS+=("$line")
+}
+
+ROOT=$(resolve_root)
+if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
+  printf '%s: cannot resolve the repository root from %s\n' "$PROG" "$0" >&2
+  exit 2
+fi
+
+MODE=
+WORK_ARG=
+SOURCE_ARG=
+REFERENCE_ARG=
+CC_ARG=
+HELP=0
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --help)
+      HELP=1
+      shift
+      ;;
+    --fixtures)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=fixtures
+      shift
+      ;;
+    --rows)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=rows
+      shift
+      ;;
+    --controls)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=controls
+      shift
+      ;;
+    --docs)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=docs
+      shift
+      ;;
+    --work)
+      [ "$#" -ge 2 ] || die_usage "option --work requires a directory"
+      WORK_ARG=$2
+      shift 2
+      ;;
+    --work=*)
+      WORK_ARG=${1#--work=}
+      shift
+      ;;
+    --source)
+      [ "$#" -ge 2 ] || die_usage "option --source requires a directory"
+      SOURCE_ARG=$2
+      shift 2
+      ;;
+    --source=*)
+      SOURCE_ARG=${1#--source=}
+      shift
+      ;;
+    --reference)
+      [ "$#" -ge 2 ] || die_usage "option --reference requires an executable"
+      REFERENCE_ARG=$2
+      shift 2
+      ;;
+    --reference=*)
+      REFERENCE_ARG=${1#--reference=}
+      shift
+      ;;
+    --cc)
+      [ "$#" -ge 2 ] || die_usage "option --cc requires a command"
+      CC_ARG=$2
+      shift 2
+      ;;
+    --cc=*)
+      CC_ARG=${1#--cc=}
+      shift
+      ;;
+    -*)
+      die_usage "unknown option: $1"
+      ;;
+    *)
+      die_usage "unexpected argument: $1"
+      ;;
+  esac
+done
+
+if [ "$HELP" -eq 1 ]; then
+  usage
+  exit 0
+fi
+
+if [ -z "$MODE" ]; then
+  MODE=all
+fi
+
+if [ "$MODE" = docs ]; then
+  if [ -n "$SOURCE_ARG" ]; then
+    die_usage "--source is not valid with --docs"
+  fi
+  if [ -n "$REFERENCE_ARG" ]; then
+    die_usage "--reference is not valid with --docs"
+  fi
+  if [ -n "$CC_ARG" ]; then
+    die_usage "--cc is not valid with --docs"
+  fi
+elif [ "$MODE" = rows ]; then
+  if [ -z "$SOURCE_ARG" ] && [ -z "$REFERENCE_ARG" ]; then
+    die_usage "--rows requires --source or --reference"
+  fi
+  if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
+    die_usage "--cc requires --source"
+  fi
+elif [ "$MODE" = controls ]; then
+  if [ -z "$SOURCE_ARG" ]; then
+    die_usage "--controls requires --source"
+  fi
+  if [ -n "$REFERENCE_ARG" ]; then
+    die_usage "--reference is not valid with --controls"
+  fi
+elif [ "$MODE" = all ]; then
+  if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
+    die_usage "--cc requires --source"
+  fi
+else
+  if [ -n "$SOURCE_ARG" ] || [ -n "$REFERENCE_ARG" ] || [ -n "$CC_ARG" ]; then
+    die_usage "--source, --reference and --cc are not valid with --fixtures"
+  fi
+fi
+
+if [ -n "$WORK_ARG" ]; then
+  if [ ! -d "$WORK_ARG" ]; then
+    die_usage "--work: not a directory: $WORK_ARG"
+  fi
+  if [ ! -w "$WORK_ARG" ]; then
+    die_usage "--work: directory is not writable: $WORK_ARG"
+  fi
+  WORK=$WORK_ARG
+else
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/newuidmap-differential.XXXXXX") || {
+    printf '%s: cannot create a temporary work directory\n' "$PROG" >&2
+    exit 2
+  }
+  trap 'rm -rf -- "$WORK"' EXIT
+fi
+
+
+# A tracked fixture file must be present and readable before a check reads it.
+# A missing or unreadable file is a setup error, not a failed row: the
+# diagnostic goes to stderr and the harness exits 2 without a row or summary.
+require_fixture() { # REL
+  local file=$ROOT/$1
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    setup_error "cannot read fixture file: $1"
+  fi
+}
+
+check_schema_conversion_cases() {
+  local rel=$CONV_CASES_REL file=$ROOT/$CONV_CASES_REL
+  local line n=0 id field
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then
+      if [ "$line" != $'case\tupper\tlower\tcount' ]; then
+        printf '%s: schema-conversion-cases: case <header>: expected header case<TAB>upper<TAB>lower<TAB>count\n' "$rel"
+        return 1
+      fi
+      continue
+    fi
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    [ -n "$id" ] || id="<line $n>"
+    if [ "${#FIELDS[@]}" -ne 4 ]; then
+      printf '%s: schema-conversion-cases: case %s: expected 4 fields, found %d\n' "$rel" "$id" "${#FIELDS[@]}"
+      return 1
+    fi
+    if [[ ! $id =~ ^conv-[a-z0-9-]+$ ]]; then
+      printf '%s: schema-conversion-cases: case %s: case id must match ^conv-[a-z0-9-]+\$\n' "$rel" "$id"
+      return 1
+    fi
+    for field in "${FIELDS[@]}"; do
+      case $field in
+        *\"*|*\'*)
+          printf '%s: schema-conversion-cases: case %s: quoted field is not permitted\n' "$rel" "$id"
+          return 1
+          ;;
+      esac
+    done
+  done < "$file"
+  if [ "$n" -eq 0 ]; then
+    printf '%s: schema-conversion-cases: case <header>: empty fixture file\n' "$rel"
+    return 1
+  fi
+  return 0
+}
+
+check_schema_conversion_expected() {
+  local rel=$CONV_EXPECTED_REL file=$ROOT/$CONV_EXPECTED_REL
+  local line n=0 id status i value
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then
+      if [ "$line" != $'case\tstatus\tupper\tlower\tcount\tfield' ]; then
+        printf '%s: schema-conversion-expected: case <header>: expected header case<TAB>status<TAB>upper<TAB>lower<TAB>count<TAB>field\n' "$rel"
+        return 1
+      fi
+      continue
+    fi
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    [ -n "$id" ] || id="<line $n>"
+    if [ "${#FIELDS[@]}" -ne 6 ]; then
+      printf '%s: schema-conversion-expected: case %s: expected 6 fields, found %d\n' "$rel" "$id" "${#FIELDS[@]}"
+      return 1
+    fi
+    status=${FIELDS[1]}
+    case $status in
+      ok)
+        for i in 2 3 4; do
+          value=${FIELDS[$i]}
+          if [[ ! $value =~ ^(0|[1-9][0-9]*)$ ]]; then
+            printf '%s: schema-conversion-expected: case %s: ok row field %d is not an unsigned decimal: %s\n' "$rel" "$id" "$i" "$value"
+            return 1
+          fi
+        done
+        if [ "${FIELDS[5]}" != "-" ]; then
+          printf '%s: schema-conversion-expected: case %s: ok row field must be '-'\n' "$rel" "$id"
+          return 1
+        fi
+        ;;
+      err)
+        for i in 2 3 4; do
+          if [ "${FIELDS[$i]}" != "-" ]; then
+            printf '%s: schema-conversion-expected: case %s: err row must carry three '-'\n' "$rel" "$id"
+            return 1
+          fi
+        done
+        case ${FIELDS[5]} in
+          upper|lower|count) ;;
+          *)
+            printf '%s: schema-conversion-expected: case %s: err field must be upper, lower or count: %s\n' "$rel" "$id" "${FIELDS[5]}"
+            return 1
+            ;;
+        esac
+        ;;
+      *)
+        printf '%s: schema-conversion-expected: case %s: status must be ok or err: %s\n' "$rel" "$id" "$status"
+        return 1
+        ;;
+    esac
+  done < "$file"
+  if [ "$n" -eq 0 ]; then
+    printf '%s: schema-conversion-expected: case <header>: empty fixture file\n' "$rel"
+    return 1
+  fi
+  return 0
+}
+
+check_schema_formatting_cases() {
+  local rel=$FMT_CASES_REL file=$ROOT/$FMT_CASES_REL
+  local line n=0 id previous= field
+  local -A seen=()
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then
+      if [ "$line" != $'case\tupper\tlower\tcount' ]; then
+        printf '%s: schema-formatting-cases: case <header>: expected header case<TAB>upper<TAB>lower<TAB>count\n' "$rel"
+        return 1
+      fi
+      continue
+    fi
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    [ -n "$id" ] || id="<line $n>"
+    if [ "${#FIELDS[@]}" -ne 4 ]; then
+      printf '%s: schema-formatting-cases: case %s: expected 4 fields, found %d\n' "$rel" "$id" "${#FIELDS[@]}"
+      return 1
+    fi
+    if [[ ! $id =~ ^fmt-[a-z0-9-]+$ ]]; then
+      printf '%s: schema-formatting-cases: case %s: case id must match ^fmt-[a-z0-9-]+\$\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$id" != "$previous" ]; then
+      if [ -n "${seen[$id]+set}" ]; then
+        printf '%s: schema-formatting-cases: case %s: case rows are not contiguous or appear twice\n' "$rel" "$id"
+        return 1
+      fi
+      seen[$id]=1
+      previous=$id
+    fi
+    for field in "${FIELDS[@]}"; do
+      case $field in
+        *\"*|*\'*)
+          printf '%s: schema-formatting-cases: case %s: quoted field is not permitted\n' "$rel" "$id"
+          return 1
+          ;;
+      esac
+    done
+  done < "$file"
+  if [ "$n" -eq 0 ]; then
+    printf '%s: schema-formatting-cases: case <header>: empty fixture file\n' "$rel"
+    return 1
+  fi
+  return 0
+}
+
+check_schema_formatting_expected() {
+  local rel=$FMT_EXPECTED_REL file=$ROOT/$FMT_EXPECTED_REL
+  local line n=0 id
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then
+      if [ "$line" != $'case\tbytes\tbufsize' ]; then
+        printf '%s: schema-formatting-expected: case <header>: expected header case<TAB>bytes<TAB>bufsize\n' "$rel"
+        return 1
+      fi
+      continue
+    fi
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    [ -n "$id" ] || id="<line $n>"
+    if [ "${#FIELDS[@]}" -ne 3 ]; then
+      printf '%s: schema-formatting-expected: case %s: expected 3 fields, found %d\n' "$rel" "$id" "${#FIELDS[@]}"
+      return 1
+    fi
+    if [[ ! ${FIELDS[1]} =~ ^([0-9a-f]{2})+$ ]]; then
+      printf '%s: schema-formatting-expected: case %s: bytes must be even-length lowercase hex\n' "$rel" "$id"
+      return 1
+    fi
+    if [[ ! ${FIELDS[2]} =~ ^[0-9]+$ ]]; then
+      printf '%s: schema-formatting-expected: case %s: bufsize must be decimal\n' "$rel" "$id"
+      return 1
+    fi
+  done < "$file"
+  if [ "$n" -eq 0 ]; then
+    printf '%s: schema-formatting-expected: case <header>: empty fixture file\n' "$rel"
+    return 1
+  fi
+  return 0
+}
+
+check_ids_conversion() {
+  local line n id
+  local -A cases=() expected=()
+  require_fixture "$CONV_CASES_REL"
+  require_fixture "$CONV_EXPECTED_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: ids-conversion: case <line %d>: empty case id\n' "$CONV_CASES_REL" "$n"
+      return 1
+    fi
+    if [ -n "${cases[$id]+set}" ]; then
+      printf '%s: ids-conversion: case %s: duplicate case id\n' "$CONV_CASES_REL" "$id"
+      return 1
+    fi
+    cases[$id]=1
+  done < "$ROOT/$CONV_CASES_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: ids-conversion: case <line %d>: empty case id\n' "$CONV_EXPECTED_REL" "$n"
+      return 1
+    fi
+    if [ -n "${expected[$id]+set}" ]; then
+      printf '%s: ids-conversion: case %s: duplicate case id\n' "$CONV_EXPECTED_REL" "$id"
+      return 1
+    fi
+    expected[$id]=1
+  done < "$ROOT/$CONV_EXPECTED_REL"
+
+  for id in "${!cases[@]}"; do
+    if [ -z "${expected[$id]+set}" ]; then
+      printf '%s: ids-conversion: case %s: case id is missing from the expected file\n' "$CONV_EXPECTED_REL" "$id"
+      return 1
+    fi
+  done
+  for id in "${!expected[@]}"; do
+    if [ -z "${cases[$id]+set}" ]; then
+      printf '%s: ids-conversion: case %s: case id is missing from the cases file\n' "$CONV_CASES_REL" "$id"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_ids_formatting() {
+  local line n id
+  local previous=
+  local -A cases=() expected=()
+  require_fixture "$FMT_CASES_REL"
+  require_fixture "$FMT_EXPECTED_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: ids-formatting: case <line %d>: empty case id\n' "$FMT_CASES_REL" "$n"
+      return 1
+    fi
+    if [ "$id" != "$previous" ]; then
+      if [ -n "${cases[$id]+set}" ]; then
+        printf '%s: ids-formatting: case %s: case rows are not contiguous or appear twice\n' "$FMT_CASES_REL" "$id"
+        return 1
+      fi
+      cases[$id]=1
+      previous=$id
+    fi
+  done < "$ROOT/$FMT_CASES_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: ids-formatting: case <line %d>: empty case id\n' "$FMT_EXPECTED_REL" "$n"
+      return 1
+    fi
+    if [ -n "${expected[$id]+set}" ]; then
+      printf '%s: ids-formatting: case %s: duplicate case id\n' "$FMT_EXPECTED_REL" "$id"
+      return 1
+    fi
+    expected[$id]=1
+  done < "$ROOT/$FMT_EXPECTED_REL"
+
+  for id in "${!cases[@]}"; do
+    if [ -z "${expected[$id]+set}" ]; then
+      printf '%s: ids-formatting: case %s: case id is missing from the expected file\n' "$FMT_EXPECTED_REL" "$id"
+      return 1
+    fi
+  done
+  for id in "${!expected[@]}"; do
+    if [ -z "${cases[$id]+set}" ]; then
+      printf '%s: ids-formatting: case %s: case id is missing from the cases file\n' "$FMT_CASES_REL" "$id"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_order_conversion() {
+  local line n id i previous=
+  local -a cases=() expected=()
+  require_fixture "$CONV_CASES_REL"
+  require_fixture "$CONV_EXPECTED_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: order-conversion: case <line %d>: empty case id\n' "$CONV_CASES_REL" "$n"
+      return 1
+    fi
+    cases+=("$id")
+  done < "$ROOT/$CONV_CASES_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: order-conversion: case <line %d>: empty case id\n' "$CONV_EXPECTED_REL" "$n"
+      return 1
+    fi
+    expected+=("$id")
+  done < "$ROOT/$CONV_EXPECTED_REL"
+
+  for id in "${cases[@]}"; do
+    if [ -n "$previous" ] && ! [[ $previous < $id ]]; then
+      printf '%s: order-conversion: case %s: case ids are not strictly ascending\n' "$CONV_CASES_REL" "$id"
+      return 1
+    fi
+    previous=$id
+  done
+  previous=
+  for id in "${expected[@]}"; do
+    if [ -n "$previous" ] && ! [[ $previous < $id ]]; then
+      printf '%s: order-conversion: case %s: case ids are not strictly ascending\n' "$CONV_EXPECTED_REL" "$id"
+      return 1
+    fi
+    previous=$id
+  done
+
+  if [ "${#cases[@]}" -ne "${#expected[@]}" ]; then
+    printf '%s: order-conversion: case <whole-file>: expected %d rows, found %d\n' "$CONV_EXPECTED_REL" "${#cases[@]}" "${#expected[@]}"
+    return 1
+  fi
+  for i in "${!cases[@]}"; do
+    if [ "${cases[$i]}" != "${expected[$i]}" ]; then
+      printf '%s: order-conversion: case %s: case order differs from the cases file\n' "$CONV_EXPECTED_REL" "${expected[$i]}"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_order_formatting() {
+  local line n id i previous=
+  local -a cases=() expected=()
+  require_fixture "$FMT_CASES_REL"
+  require_fixture "$FMT_EXPECTED_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: order-formatting: case <line %d>: empty case id\n' "$FMT_CASES_REL" "$n"
+      return 1
+    fi
+    if [ "$id" != "$previous" ]; then
+      cases+=("$id")
+      previous=$id
+    fi
+  done < "$ROOT/$FMT_CASES_REL"
+
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: order-formatting: case <line %d>: empty case id\n' "$FMT_EXPECTED_REL" "$n"
+      return 1
+    fi
+    expected+=("$id")
+  done < "$ROOT/$FMT_EXPECTED_REL"
+
+  previous=
+  for id in "${expected[@]}"; do
+    if [ -n "$previous" ] && ! [[ $previous < $id ]]; then
+      printf '%s: order-formatting: case %s: expected case ids are not strictly ascending\n' "$FMT_EXPECTED_REL" "$id"
+      return 1
+    fi
+    previous=$id
+  done
+
+  if [ "${#cases[@]}" -ne "${#expected[@]}" ]; then
+    printf '%s: order-formatting: case <whole-file>: expected %d case groups, found %d\n' "$FMT_EXPECTED_REL" "${#expected[@]}" "${#cases[@]}"
+    return 1
+  fi
+  for i in "${!cases[@]}"; do
+    if [ "${cases[$i]}" != "${expected[$i]}" ]; then
+      printf '%s: order-formatting: case %s: group order differs from the expected file\n' "$FMT_CASES_REL" "${cases[$i]}"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_bytes() {
+  local rel file line n=0 id field size last penultimate
+  for rel in "${FIXTURE_RELS[@]}"; do
+    file=$ROOT/$rel
+    require_fixture "$rel"
+    size=$(wc -c < "$file")
+    if [ "$size" -eq 0 ]; then
+      printf '%s: bytes: case <header>: empty fixture file\n' "$rel"
+      return 1
+    fi
+    last=$(tail -c 1 -- "$file" | od -An -tu1 | tr -d ' \n')
+    if [ "$last" != "10" ]; then
+      printf '%s: bytes: case <last line>: file does not end with a newline\n' "$rel"
+      return 1
+    fi
+    if [ "$size" -ge 2 ]; then
+      penultimate=$(tail -c 2 -- "$file" | head -c 1 | od -An -tu1 | tr -d ' \n')
+      if [ "$penultimate" = "10" ]; then
+        printf '%s: bytes: case <last line>: file ends with a blank line\n' "$rel"
+        return 1
+      fi
+    fi
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      n=$((n + 1))
+      split_tabs "$line"
+      id=${FIELDS[0]}
+      id=${id%$'\r'}
+      [ -n "$id" ] || id="<line $n>"
+      if [[ $line == *$'\r'* ]]; then
+        printf '%s: bytes: case %s: carriage return is not permitted\n' "$rel" "$id"
+        return 1
+      fi
+      if [ -z "$line" ]; then
+        printf '%s: bytes: case <line %d>: blank line is not permitted\n' "$rel" "$n"
+        return 1
+      fi
+      for field in "${FIELDS[@]}"; do
+        if [[ $field == ' '* ]]; then
+          printf '%s: bytes: case %s: field begins with a space\n' "$rel" "$id"
+          return 1
+        fi
+        if [[ $field == *' ' ]]; then
+          printf '%s: bytes: case %s: field ends with a space\n' "$rel" "$id"
+          return 1
+        fi
+      done
+    done < "$file"
+  done
+  return 0
+}
+
+check_boundary_conversion() {
+  local line n=0 id required
+  local -A have=()
+  local -a required_ids=(
+    conv-zero-triple
+    conv-upper-just-under
+    conv-upper-max
+    conv-lower-max
+    conv-count-zero
+    conv-count-max
+    conv-count-overflow
+    conv-count-bound-lower
+  )
+  require_fixture "$CONV_CASES_REL"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: boundary-conversion: case <line %d>: empty case id\n' "$CONV_CASES_REL" "$n"
+      return 1
+    fi
+    have[$id]=1
+  done < "$ROOT/$CONV_CASES_REL"
+  for required in "${required_ids[@]}"; do
+    if [ -z "${have[$required]+set}" ]; then
+      printf '%s: boundary-conversion: case %s: required boundary case is missing\n' "$CONV_CASES_REL" "$required"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_boundary_formatting() {
+  local line n=0 id required
+  local -A have=()
+  local -a required_ids=(
+    fmt-single-zero
+    fmt-single-one
+    fmt-single-max
+    fmt-count-max
+    fmt-distinct
+    fmt-two-rows
+  )
+  require_fixture "$FMT_CASES_REL"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: boundary-formatting: case <line %d>: empty case id\n' "$FMT_CASES_REL" "$n"
+      return 1
+    fi
+    have[$id]=1
+  done < "$ROOT/$FMT_CASES_REL"
+  for required in "${required_ids[@]}"; do
+    if [ -z "${have[$required]+set}" ]; then
+      printf '%s: boundary-formatting: case %s: required boundary case is missing\n' "$FMT_CASES_REL" "$required"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_canonical() {
+  local rel file out line n last joined i
+  for rel in "${FIXTURE_RELS[@]}"; do
+    file=$ROOT/$rel
+    require_fixture "$rel"
+    out=$WORK/canonical.$(basename -- "$file")
+    : > "$out"
+    n=0
+    last="<header>"
+    while IFS= read -r line || [ -n "$line" ]; do
+      n=$((n + 1))
+      split_tabs "$line"
+      joined=${FIELDS[0]}
+      for ((i = 1; i < ${#FIELDS[@]}; i++)); do
+        joined+=$'\t'"${FIELDS[$i]}"
+      done
+      printf '%s\n' "$joined" >> "$out"
+      if [ "$n" -gt 1 ]; then
+        last=${FIELDS[0]}
+        [ -n "$last" ] || last="<line $n>"
+      fi
+    done < "$file"
+    if ! cmp -s -- "$file" "$out"; then
+      printf '%s: canonical: case %s: canonical bytes differ from the tracked file\n' "$rel" "$last"
+      return 1
+    fi
+  done
+  return 0
+}
+
+run_check() {
+  local row=$1 check=$2 detail status
+  detail=$("$check")
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    row_pass "$row"
+  elif [ "$status" -eq 2 ]; then
+    # The check ran in a subshell, so its setup error did not leave the
+    # script; repeat the exit here without printing a row or the summary.
+    exit 2
+  else
+    [ -n "$detail" ] || detail="check failed"
+    row_fail "$row" "$detail"
+  fi
+}
+
+# --- --docs: the reader-facing page --------------------------------------
+
+check_docs_tokens() {
+  local rel=$DOCS_REL file=$ROOT/$DOCS_REL token
+
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    printf 'cannot read %s' "$rel"
+    return 1
+  fi
+  for token in "${DOCS_TOKENS[@]}"; do
+    if ! grep -F -q -- "$token" "$file"; then
+      printf 'missing token in %s: %s' "$rel" "$token"
+      return 1
+    fi
+  done
+  return 0
+}
+
+run_docs() {
+  run_check docs/tokens check_docs_tokens
+}
+
+# --- --fixtures: the tracked corpus --------------------------------------
+
+run_fixtures() {
+  local rel
+
+  # The whole corpus is validated before the first row is printed, so an
+  # unreadable tracked file exits 2 with nothing on stdout.  The open probe
+  # catches a file that passes the access checks but cannot be opened.
+  for rel in "${FIXTURE_RELS[@]}"; do
+    require_fixture "$rel"
+    { : <"$ROOT/$rel"; } 2>/dev/null || setup_error "cannot read fixture file: $rel"
+  done
+
+  run_check fixtures/schema-conversion-cases check_schema_conversion_cases
+  run_check fixtures/schema-conversion-expected check_schema_conversion_expected
+  run_check fixtures/schema-formatting-cases check_schema_formatting_cases
+  run_check fixtures/schema-formatting-expected check_schema_formatting_expected
+  run_check fixtures/ids-conversion check_ids_conversion
+  run_check fixtures/ids-formatting check_ids_formatting
+  run_check fixtures/order-conversion check_order_conversion
+  run_check fixtures/order-formatting check_order_formatting
+  run_check fixtures/bytes check_bytes
+  run_check fixtures/boundary-conversion check_boundary_conversion
+  run_check fixtures/boundary-formatting check_boundary_formatting
+  run_check fixtures/canonical check_canonical
+}
+
+# --- --rows: adapter build and observation comparison ---------------------
+
+ADAPTER=$WORK/adapter
+ADAPTER_BUILT=0
+EXPECTED_LOADED=0
+
+declare -A EXP_STATUS=() EXP_UPPER=() EXP_LOWER=() EXP_COUNT=() EXP_FIELD=()
+declare -A EXP_HEX=() EXP_BUF=()
+declare -a CONV_ORDER=() FMT_ORDER=()
+declare -A OBS_STATUS=() OBS_UPPER=() OBS_LOWER=() OBS_COUNT=() OBS_FIELD=()
+declare -A OBS_HEX=() OBS_BUF=()
+
+COMPARE_QUIET=0
+COMPARE_TOTAL=0
+COMPARE_PASSES=0
+COMPARE_STATUS=0
+declare -a COMPARE_FAILED_IDS=() COMPARE_PASSED_IDS=()
+
+reset_obs() {
+  OBS_STATUS=()
+  OBS_UPPER=()
+  OBS_LOWER=()
+  OBS_COUNT=()
+  OBS_FIELD=()
+  OBS_HEX=()
+  OBS_BUF=()
+}
+
+setup_adapter() {
+  local out
+  local -a cc=(cc)
+
+  [ "$ADAPTER_BUILT" -eq 0 ] || return 0
+
+  if [ -n "$CC_ARG" ]; then
+    read -r -a cc <<< "$CC_ARG"
+    [ "${#cc[@]}" -gt 0 ] || setup_error "--cc: empty compiler command"
+  fi
+
+  if ! out=$(bash "$ROOT/tools/newuidmap_source_pin.sh" --check \
+      --source "$SOURCE_ARG" 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    exit 2
+  fi
+
+  printf '%s\n' '/* generated for the differential adapter: no configuration macros */' \
+    > "$WORK/config.h" ||
+    setup_error "cannot write $WORK/config.h"
+
+  if ! out=$("${cc[@]}" -std=gnu2x -O2 -Wall -Wextra \
+      -I"$WORK" -I"$SOURCE_ARG/lib" -I"$SOURCE_ARG" \
+      -o "$ADAPTER" "$ROOT/$ADAPTER_C_REL" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtoi.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtou.c" \
+      "$SOURCE_ARG/lib/atoi/strtoi/strtou_noneg.c" \
+      "$SOURCE_ARG/lib/string/sprintf/seprintf.c" \
+      "$SOURCE_ARG/lib/string/sprintf/stprintf.c" 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    exit 2
+  fi
+  ADAPTER_BUILT=1
+}
+
+check_adapter_sites() {
+  local file=$SOURCE_ARG/lib/idmapping.c lit count
+  local -a literals=(
+    'a2i(unsigned long, &m->upper, argv[i + 0], NULL, 0, 0, UINT_MAX - 1)'
+    'a2i(unsigned long, &m->lower, argv[i + 1], NULL, 0, 0, UINT_MAX - 1)'
+    'a2i(unsigned long, &m->count, argv[i + 2], NULL, 0, 1, UINT_MAX - MAX(m->lower, m->upper))'
+    '"%lu %lu %lu\n"'
+    '(ULONG_DIGITS + 1) * 3 * ranges + 1'
+  )
+  [ -f "$file" ] || { printf 'missing pinned source file: %s' "$file"; return 1; }
+  for lit in "${literals[@]}"; do
+    count=$(grep -F -o -- "$lit" "$file" | wc -l | tr -d ' ')
+    if [ "$count" -ne 1 ]; then
+      printf 'transcription site occurs %s times in lib/idmapping.c: %s' \
+        "$count" "$lit"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_profile() {
+  local prof bits
+  prof=$("$ADAPTER" profile 2>&1) || setup_error "adapter profile failed: $prof"
+  case $prof in
+    profile"$TAB"*) bits=${prof#*"$TAB"} ;;
+    *) setup_error "adapter profile: unparseable output: $prof" ;;
+  esac
+  if [ "$bits" != "64" ]; then
+    setup_error "profile/ulong-64: expected 64, observed $bits"
+  fi
+}
+
+run_profile() {
+  check_profile
+  row_pass profile/ulong-64
+}
+
+reset_expected() {
+  EXPECTED_LOADED=0
+  EXP_STATUS=()
+  EXP_UPPER=()
+  EXP_LOWER=()
+  EXP_COUNT=()
+  EXP_FIELD=()
+  EXP_HEX=()
+  EXP_BUF=()
+  CONV_ORDER=()
+  FMT_ORDER=()
+}
+
+# Open a file a check is about to read.  FILE is the path actually opened; REL
+# is the name the diagnostic prints, which for the tracked corpus is the
+# root-relative path and for a control's temporary copy is that copy's path.
+require_readable_file() { # FILE REL
+  if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+    setup_error "cannot read fixture file: $2"
+  fi
+  { : <"$1"; } 2>/dev/null || setup_error "cannot read fixture file: $2"
+}
+
+load_expected_files() {
+  local conv_file=$1 fmt_file=$2 line n=0 id conv_rel fmt_rel
+
+  conv_rel=${conv_file#"$ROOT"/}
+  require_readable_file "$conv_file" "$conv_rel"
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 6 ] ||
+      setup_error "malformed expected row in $conv_file"
+    id=${FIELDS[0]}
+    CONV_ORDER+=("$id")
+    EXP_STATUS[$id]=${FIELDS[1]}
+    EXP_UPPER[$id]=${FIELDS[2]}
+    EXP_LOWER[$id]=${FIELDS[3]}
+    EXP_COUNT[$id]=${FIELDS[4]}
+    EXP_FIELD[$id]=${FIELDS[5]}
+  done < "$conv_file"
+
+  fmt_rel=${fmt_file#"$ROOT"/}
+  require_readable_file "$fmt_file" "$fmt_rel"
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 3 ] ||
+      setup_error "malformed expected row in $fmt_file"
+    id=${FIELDS[0]}
+    FMT_ORDER+=("$id")
+    EXP_HEX[$id]=${FIELDS[1]}
+    EXP_BUF[$id]=${FIELDS[2]}
+  done < "$fmt_file"
+
+  EXPECTED_LOADED=1
+  return 0
+}
+
+load_expected() {
+  [ "$EXPECTED_LOADED" -eq 1 ] && return 0
+  load_expected_files "$ROOT/$CONV_EXPECTED_REL" "$ROOT/$FMT_EXPECTED_REL"
+}
+
+# Parse an observation stream of CLASS (conv or fmt) from FILE.  A duplicate
+# id, a malformed line or an id the expected files do not carry is a setup
+# error; a missing id is reported later as a failed row.
+parse_obs() {
+  local file=$1 class=$2 line n=0 id
+  local -A seen=()
+
+  [ -f "$file" ] || setup_error "observation output cannot be read: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    split_tabs "$line"
+    if [ "$class" = conv ]; then
+      [ "${#FIELDS[@]}" -eq 7 ] && [ "${FIELDS[0]}" = conv ] ||
+        setup_error "unparseable conv observation line: $line"
+      id=${FIELDS[1]}
+      [ -n "$id" ] || setup_error "unparseable conv observation line: $line"
+      [ -z "${seen[$id]+set}" ] ||
+        setup_error "duplicate conv case id in observation: $id"
+      seen[$id]=1
+      [ -n "${EXP_STATUS[$id]+set}" ] ||
+        setup_error "unexpected conv case id in observation: $id"
+      OBS_STATUS[$id]=${FIELDS[2]}
+      OBS_UPPER[$id]=${FIELDS[3]}
+      OBS_LOWER[$id]=${FIELDS[4]}
+      OBS_COUNT[$id]=${FIELDS[5]}
+      OBS_FIELD[$id]=${FIELDS[6]}
+    else
+      [ "${#FIELDS[@]}" -eq 4 ] && [ "${FIELDS[0]}" = fmt ] ||
+        setup_error "unparseable fmt observation line: $line"
+      id=${FIELDS[1]}
+      [ -n "$id" ] || setup_error "unparseable fmt observation line: $line"
+      [ -z "${seen[$id]+set}" ] ||
+        setup_error "duplicate fmt case id in observation: $id"
+      seen[$id]=1
+      [ -n "${EXP_HEX[$id]+set}" ] ||
+        setup_error "unexpected fmt case id in observation: $id"
+      OBS_HEX[$id]=${FIELDS[2]}
+      OBS_BUF[$id]=${FIELDS[3]}
+    fi
+  done < "$file"
+}
+
+compare_result() {
+  local status=$1 id=$2 detail=${3-}
+
+  COMPARE_TOTAL=$((COMPARE_TOTAL + 1))
+  if [ "$status" = pass ]; then
+    COMPARE_PASSES=$((COMPARE_PASSES + 1))
+    COMPARE_PASSED_IDS+=("$id")
+    [ "$COMPARE_QUIET" -eq 1 ] || row_pass "$id"
+  else
+    COMPARE_FAILED_IDS+=("$id")
+    [ "$COMPARE_QUIET" -eq 1 ] || row_fail "$id" "$detail"
+  fi
+}
+
+reset_compare() {
+  COMPARE_TOTAL=0
+  COMPARE_PASSES=0
+  COMPARE_STATUS=0
+  COMPARE_FAILED_IDS=()
+  COMPARE_PASSED_IDS=()
+}
+
+compare_conv() {
+  local prefix=$1 missing=$2 id field exp obs bad
+  for id in "${CONV_ORDER[@]}"; do
+    if [ -z "${OBS_STATUS[$id]+set}" ]; then
+      compare_result fail "$prefix/$id" "$missing"
+      continue
+    fi
+    bad=
+    for field in status upper lower count field; do
+      case $field in
+        status) exp=${EXP_STATUS[$id]}; obs=${OBS_STATUS[$id]} ;;
+        upper) exp=${EXP_UPPER[$id]}; obs=${OBS_UPPER[$id]} ;;
+        lower) exp=${EXP_LOWER[$id]}; obs=${OBS_LOWER[$id]} ;;
+        count) exp=${EXP_COUNT[$id]}; obs=${OBS_COUNT[$id]} ;;
+        field) exp=${EXP_FIELD[$id]}; obs=${OBS_FIELD[$id]} ;;
+      esac
+      if [ "$exp" != "$obs" ]; then
+        bad=$field
+        compare_result fail "$prefix/$id" "expected $field $exp, observed $obs"
+        break
+      fi
+    done
+    [ -n "$bad" ] || compare_result pass "$prefix/$id"
+  done
+}
+
+compare_fmt() {
+  local prefix=$1 missing=$2 id
+  for id in "${FMT_ORDER[@]}"; do
+    if [ -z "${OBS_HEX[$id]+set}" ]; then
+      compare_result fail "$prefix/$id" "$missing"
+      continue
+    fi
+    if [ "${EXP_HEX[$id]}" != "${OBS_HEX[$id]}" ]; then
+      compare_result fail "$prefix/$id" \
+        "expected bytes ${EXP_HEX[$id]}, observed ${OBS_HEX[$id]}"
+      continue
+    fi
+    if [ "${EXP_BUF[$id]}" != "${OBS_BUF[$id]}" ]; then
+      compare_result fail "$prefix/$id" \
+        "expected bufsize ${EXP_BUF[$id]}, observed ${OBS_BUF[$id]}"
+      continue
+    fi
+    compare_result pass "$prefix/$id"
+  done
+}
+
+run_rows() {
+  local detail
+
+  if [ -n "$SOURCE_ARG" ]; then
+    setup_adapter
+    if detail=$(check_adapter_sites); then
+      row_pass adapter/sites
+    else
+      row_fail adapter/sites "$detail"
+    fi
+    run_profile
+    load_expected
+
+    reset_obs
+    "$ADAPTER" conv "$ROOT/$CONV_CASES_REL" > "$WORK/conv.obs" 2>&1 ||
+      setup_error "adapter conv failed"
+    parse_obs "$WORK/conv.obs" conv
+    compare_conv conv "adapter reported no row"
+
+    reset_obs
+    "$ADAPTER" fmt "$ROOT/$FMT_CASES_REL" > "$WORK/fmt.obs" 2>&1 ||
+      setup_error "adapter fmt failed"
+    parse_obs "$WORK/fmt.obs" fmt
+    compare_fmt fmt "adapter reported no row"
+  fi
+
+  if [ -n "$REFERENCE_ARG" ]; then
+    [ -x "$REFERENCE_ARG" ] ||
+      setup_error "reference is not executable: $REFERENCE_ARG"
+    load_expected
+
+    reset_obs
+    "$REFERENCE_ARG" conv "$ROOT/$CONV_CASES_REL" > "$WORK/ref.conv" 2>/dev/null ||
+      setup_error "reference conv failed: $REFERENCE_ARG"
+    parse_obs "$WORK/ref.conv" conv
+    compare_conv ref/conv "reference reported no row"
+
+    reset_obs
+    "$REFERENCE_ARG" fmt "$ROOT/$FMT_CASES_REL" > "$WORK/ref.fmt" 2>/dev/null ||
+      setup_error "reference fmt failed: $REFERENCE_ARG"
+    parse_obs "$WORK/ref.fmt" fmt
+    compare_fmt ref/fmt "reference reported no row"
+  else
+    row_skip ref/conv "no --reference supplied"
+    row_skip ref/fmt "no --reference supplied"
+  fi
+}
+
+# --- --controls: expected-side mutation controls ------------------------
+
+# Count the lines of FILE whose complete text equals LINE.
+exact_line_count() {
+  awk -v line="$2" '$0 == line { n++ } END { print n + 0 }' "$1"
+}
+
+expected_digest() {
+  sha256sum -- "$ROOT/$CONV_EXPECTED_REL" "$ROOT/$FMT_EXPECTED_REL"
+}
+
+# Compare the adapter observations captured for the control run against the
+# expected rows in CONV_FILE and FMT_FILE.  No rows are printed and the global
+# counters are untouched; the outcome is in the COMPARE_* arrays.
+compare_expected_files() {
+  reset_expected
+  load_expected_files "$1" "$2"
+  COMPARE_QUIET=1
+  reset_compare
+  compare_conv conv "adapter reported no row"
+  compare_fmt fmt "adapter reported no row"
+  COMPARE_QUIET=0
+  if [ "${#COMPARE_FAILED_IDS[@]}" -eq 0 ]; then
+    COMPARE_STATUS=0
+  else
+    COMPARE_STATUS=1
+  fi
+}
+
+run_control() { # NAME REL CASE_ID ORIGINAL MUTATED REQUIRED_ID
+  local name=$1 rel=$2 case_id=$3 original=$4 mutated=$5 required=$6
+  local dir target tmp
+  local conv_file fmt_file detail
+  local lines_before lines_after old_before new_before old_after new_after
+  local expected_total found passed_required id
+  local -a missing=() unexpected=()
+
+  if [[ $original != "$case_id"$'\t'* ]]; then
+    row_fail "control/$name" "original literal does not begin with case id $case_id"
+    return
+  fi
+
+  dir=$WORK/controls/$name
+  conv_file=$dir/conversion.expected.tsv
+  fmt_file=$dir/formatting.expected.tsv
+
+  if ! mkdir -p -- "$dir"; then
+    row_fail "control/$name" "cannot create $dir"
+    return
+  fi
+  if ! cp -- "$ROOT/$CONV_EXPECTED_REL" "$conv_file"; then
+    row_fail "control/$name" "cannot copy $CONV_EXPECTED_REL"
+    return
+  fi
+  if ! cp -- "$ROOT/$FMT_EXPECTED_REL" "$fmt_file"; then
+    row_fail "control/$name" "cannot copy $FMT_EXPECTED_REL"
+    return
+  fi
+
+  compare_expected_files "$conv_file" "$fmt_file"
+  expected_total=$(( ${#CONV_ORDER[@]} + ${#FMT_ORDER[@]} ))
+  if [ "${#COMPARE_FAILED_IDS[@]}" -ne 0 ] ||
+     [ "$COMPARE_TOTAL" -ne "$expected_total" ] ||
+     [ "$COMPARE_PASSES" -ne "$expected_total" ] ||
+     [ "$COMPARE_STATUS" -ne 0 ]; then
+    detail="unmutated expected copy did not compare green"
+    detail+=" (${COMPARE_PASSES}/${expected_total} rows passed"
+    detail+=", ${#COMPARE_FAILED_IDS[@]} failed"
+    if [ "${#COMPARE_FAILED_IDS[@]}" -gt 0 ]; then
+      detail+=": ${COMPARE_FAILED_IDS[*]}"
+    fi
+    detail+=")"
+    row_fail "control/$name" "$detail"
+    return
+  fi
+
+  target=$dir/$(basename -- "$rel")
+  lines_before=$(wc -l < "$target")
+  old_before=$(exact_line_count "$target" "$original")
+  new_before=$(exact_line_count "$target" "$mutated")
+  if [ "$old_before" -ne 1 ]; then
+    row_fail "control/$name" \
+      "original literal occurs $old_before times in $(basename -- "$rel"), expected exactly 1"
+    return
+  fi
+  if [ "$new_before" -ne 0 ]; then
+    row_fail "control/$name" \
+      "mutated literal already occurs $new_before times in $(basename -- "$rel"), expected 0"
+    return
+  fi
+
+  tmp=$target.mut
+  if ! awk -v old="$original" -v new="$mutated" '
+      $0 == old { print new; n++; next }
+      { print }
+      END { exit (n == 1 ? 0 : 3) }
+    ' "$target" > "$tmp"; then
+    rm -f -- "$tmp"
+    row_fail "control/$name" \
+      "mutation did not rewrite exactly one line in $(basename -- "$rel")"
+    return
+  fi
+  lines_after=$(wc -l < "$tmp")
+  old_after=$(exact_line_count "$tmp" "$original")
+  new_after=$(exact_line_count "$tmp" "$mutated")
+  if [ "$old_after" -ne 0 ] || [ "$new_after" -ne 1 ] ||
+     [ "$lines_after" -ne "$lines_before" ]; then
+    rm -f -- "$tmp"
+    row_fail "control/$name" \
+      "mutation verification failed: original $old_after, mutated $new_after, lines $lines_after/$lines_before"
+    return
+  fi
+  if ! mv -- "$tmp" "$target"; then
+    rm -f -- "$tmp"
+    row_fail "control/$name" "cannot replace the mutated copy"
+    return
+  fi
+
+  compare_expected_files "$conv_file" "$fmt_file"
+  expected_total=$(( ${#CONV_ORDER[@]} + ${#FMT_ORDER[@]} ))
+
+  found=0
+  passed_required=0
+  for id in "${COMPARE_FAILED_IDS[@]}"; do
+    [ "$id" = "$required" ] && found=1
+  done
+  for id in "${COMPARE_PASSED_IDS[@]}"; do
+    [ "$id" = "$required" ] && passed_required=1
+  done
+  for id in "${COMPARE_FAILED_IDS[@]}"; do
+    [ "$id" = "$required" ] || unexpected+=("$id")
+  done
+  if [ "$found" -eq 0 ]; then
+    missing+=("$required")
+  fi
+
+  if [ "${#missing[@]}" -eq 0 ] &&
+     [ "${#unexpected[@]}" -eq 0 ] &&
+     [ "$found" -eq 1 ] &&
+     [ "$passed_required" -eq 0 ] &&
+     [ "${#COMPARE_FAILED_IDS[@]}" -eq 1 ] &&
+     [ "$COMPARE_TOTAL" -eq "$expected_total" ] &&
+     [ "$COMPARE_STATUS" -eq 1 ]; then
+    row_pass "control/$name"
+    return
+  fi
+
+  detail="missing ids: "
+  if [ "${#missing[@]}" -gt 0 ]; then
+    detail+="${missing[*]}"
+  else
+    detail+="<none>"
+  fi
+  detail+="; unexpected ids: "
+  if [ "${#unexpected[@]}" -gt 0 ]; then
+    detail+="${unexpected[*]}"
+  else
+    detail+="<none>"
+  fi
+  detail+="; observed failure rows: ${#COMPARE_FAILED_IDS[@]}"
+  if [ "${#COMPARE_FAILED_IDS[@]}" -gt 0 ]; then
+    detail+=" (${COMPARE_FAILED_IDS[*]})"
+  fi
+  row_fail "control/$name" "$detail"
+}
+
+run_controls() {
+  local digest_before digest_after sites_detail
+
+  if ! digest_before=$(expected_digest); then
+    setup_error "cannot hash the tracked expected files before the control run"
+  fi
+
+  setup_adapter
+  if ! sites_detail=$(check_adapter_sites); then
+    printf '%s: adapter/sites: %s\n' "$PROG" "$sites_detail" >&2
+    exit 2
+  fi
+  check_profile
+
+  load_expected
+  reset_obs
+  "$ADAPTER" conv "$ROOT/$CONV_CASES_REL" > "$WORK/conv.obs" 2>&1 ||
+    setup_error "adapter conv failed"
+  parse_obs "$WORK/conv.obs" conv
+  "$ADAPTER" fmt "$ROOT/$FMT_CASES_REL" > "$WORK/fmt.obs" 2>&1 ||
+    setup_error "adapter fmt failed"
+  parse_obs "$WORK/fmt.obs" fmt
+
+  run_control swap-columns "$FMT_EXPECTED_REL" fmt-distinct \
+    $'fmt-distinct\t31323334352036373820390a\t67' \
+    $'fmt-distinct\t36373820313233343520390a\t67' \
+    fmt/fmt-distinct
+
+  run_control weakened-count "$CONV_EXPECTED_REL" conv-count-zero \
+    $'conv-count-zero\terr\t-\t-\t-\tcount' \
+    $'conv-count-zero\tok\t1000\t0\t0\t-' \
+    conv/conv-count-zero
+
+  run_control altered-bound "$CONV_EXPECTED_REL" conv-upper-max \
+    $'conv-upper-max\terr\t-\t-\t-\tupper' \
+    $'conv-upper-max\tok\t4294967295\t0\t1\t-' \
+    conv/conv-upper-max
+
+  if ! digest_after=$(expected_digest); then
+    setup_error "cannot hash the tracked expected files after the control run"
+  fi
+  if [ "$digest_before" != "$digest_after" ]; then
+    setup_error "a tracked expected file changed during the control run"
+  fi
+}
+
+# --- no mode: every group whose inputs are available --------------------
+
+run_all() {
+  run_fixtures
+  if [ -n "$SOURCE_ARG" ] || [ -n "$REFERENCE_ARG" ]; then
+    run_rows
+  fi
+  if [ -n "$SOURCE_ARG" ]; then
+    run_controls
+  fi
+  run_docs
+}
+
+case $MODE in
+  fixtures)
+    run_fixtures
+    ;;
+  rows)
+    run_rows
+    ;;
+  controls)
+    run_controls
+    ;;
+  docs)
+    run_docs
+    ;;
+  all)
+    run_all
+    ;;
+esac
+
+printf '%d passed, %d failed, %d skipped\n' "$PASSES" "$FAILS" "$SKIPS"
+
+if [ "$FAILS" -ne 0 ]; then
+  exit 1
+fi
+exit 0
