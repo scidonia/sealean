@@ -547,3 +547,15 @@ ABI, exploit or reachability correspondence is claimed. The component records
 are [c-frontend.md](c-frontend.md), [lean-c-parser.md](lean-c-parser.md),
 [c-coverage.md](c-coverage.md), [cerberus-oracle.md](cerberus-oracle.md) and
 [../safety.md](../safety.md).
+
+## newuidmap authorization theory
+
+The newuidmap programme (N0–N14, [ROADMAP.newuidmap.md](ROADMAP.newuidmap.md))
+delivered a model-level theory of UID-map authorization: the `Covers`/`Authorized`
+policy, the pinned conversion and serializer, the allocation and extern contracts,
+the file-backend scan, the verifier and write request at the model's `write_full`
+step, the pilot composition, and the `/etc/subuid` parse and owner resolution. The
+pinned source is shadow-utils `038dee1d`; the record is
+[../newuidmap.md](../newuidmap.md). The chain is Lean over the model's definitions:
+it does not claim C source execution, compilation, compiler/binary correspondence,
+kernel application of a mapping, or an NSS plugin.

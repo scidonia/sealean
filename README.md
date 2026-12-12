@@ -134,6 +134,18 @@ or reachability claim is made.
 - [docs/planning/c-coverage.md](docs/planning/c-coverage.md) — the admitted-subset coverage.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
 
+## newuidmap
+
+The newuidmap authorization theory is a model-level Lean development of the UID-map
+policy, the pinned check-and-format path and the `/etc/subuid` environment. It does
+not claim C source execution, compilation or kernel application.
+
+- [docs/newuidmap.md](docs/newuidmap.md) — the programme record: theorem chain, axioms, source gates, build and differential results, boundary.
+- [docs/planning/ROADMAP.newuidmap.md](docs/planning/ROADMAP.newuidmap.md) — the N0–N14 work DAG.
+- [docs/planning/newuidmap-policy.md](docs/planning/newuidmap-policy.md) — `Covers`/`Authorized` and the endpoint decision.
+- [docs/planning/newuidmap-source-pin.md](docs/planning/newuidmap-source-pin.md) — the shadow-utils pin and LP64 profile.
+- Item pages: [conversion](docs/planning/newuidmap-conversion.md), [allocation](docs/planning/newuidmap-alloc.md), [extern contracts](docs/planning/newuidmap-extern.md), [serializer](docs/planning/newuidmap-serialize.md), [grammar admission](docs/planning/newuidmap-grammar.md), [file backend](docs/planning/newuidmap-file.md), [verifier](docs/planning/newuidmap-verify.md), [write request](docs/planning/newuidmap-write.md), [pilot](docs/planning/newuidmap-pilot.md), [environment](docs/planning/newuidmap-env.md) and [differential](docs/planning/newuidmap-differential.md).
+
 ## Build
 
 ```bash
