@@ -2000,7 +2000,13 @@ declare -a E2E_TRACE_CASES=()
 declare -A E2E_TRACE_OUTCOME=() E2E_TRACE_HEX=() E2E_TRACE_LEN=()
 declare -A E2E_TRACE_BUF=()
 E2E_TRACE_ALLOC_CASE=
+E2E_TRACE_ALLOC_OUTCOME=
+E2E_TRACE_ALLOC_BUF=
 E2E_TRACE_WRITE_CASE=
+E2E_TRACE_WRITE_OUTCOME=
+E2E_TRACE_WRITE_HEX=
+E2E_TRACE_WRITE_LEN=
+E2E_TRACE_WRITE_BUF=
 
 declare -A E2E_OBS_OUTCOME=() E2E_OBS_HEX=() E2E_OBS_LEN=()
 declare -A E2E_OBS_BUF=()
@@ -2018,7 +2024,13 @@ load_e2e_trace() {
   E2E_TRACE_LEN=()
   E2E_TRACE_BUF=()
   E2E_TRACE_ALLOC_CASE=
+  E2E_TRACE_ALLOC_OUTCOME=
+  E2E_TRACE_ALLOC_BUF=
   E2E_TRACE_WRITE_CASE=
+  E2E_TRACE_WRITE_OUTCOME=
+  E2E_TRACE_WRITE_HEX=
+  E2E_TRACE_WRITE_LEN=
+  E2E_TRACE_WRITE_BUF=
   require_fixture "$E2E_TRACE_REL"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -2037,9 +2049,15 @@ load_e2e_trace() {
         ;;
       alloc)
         E2E_TRACE_ALLOC_CASE=$id
+        E2E_TRACE_ALLOC_OUTCOME=${FIELDS[2]}
+        E2E_TRACE_ALLOC_BUF=${FIELDS[5]}
         ;;
       write)
         E2E_TRACE_WRITE_CASE=$id
+        E2E_TRACE_WRITE_OUTCOME=${FIELDS[2]}
+        E2E_TRACE_WRITE_HEX=${FIELDS[3]}
+        E2E_TRACE_WRITE_LEN=${FIELDS[4]}
+        E2E_TRACE_WRITE_BUF=${FIELDS[5]}
         ;;
     esac
   done < "$ROOT/$E2E_TRACE_REL"
@@ -2084,6 +2102,7 @@ setup_e2e() {
     setup_error "cannot write $WORK/proto.h"
 
   if ! out=$("${cc[@]}" -std=gnu2x -O2 -Wall -Wextra \
+      -Wl,--wrap=reallocarray \
       -D_PROTOTYPES_H -include "$WORK/proto.h" \
       -I"$WORK" -I"$SOURCE_ARG/lib" -I"$SOURCE_ARG" \
       -o "$E2E_DRIVER" "$ROOT/$E2E_C_REL" \
@@ -2242,6 +2261,144 @@ run_e2e_requests() {
   done
 }
 
+# The alloc record names the case the model computed allocFailure for and the
+# extent it computed; the driver prints that extent and then dies at 13 under
+# the wrapped allocator. A rejected case is compared by outcome.
+run_e2e_alloc() {
+  local id=$E2E_TRACE_ALLOC_CASE status=0 line count
+
+  if [ -z "$id" ]; then
+    row_fail e2e/alloc "trace has no alloc record"
+    return
+  fi
+
+  "$E2E_DRIVER" alloc "$ROOT/$E2E_CASES_REL" "$id" \
+    > "$WORK/e2e.alloc" 2> "$WORK/e2e.alloc.err"
+  status=$?
+
+  count=$(wc -l < "$WORK/e2e.alloc" | tr -d ' ')
+  if [ "$count" -ne 1 ]; then
+    row_fail e2e/alloc "expected one stdout line, observed $count"
+    return
+  fi
+  line=$(cat "$WORK/e2e.alloc")
+  split_tabs "$line"
+  if [ "${#FIELDS[@]}" -ne 4 ] ||
+     [ "${FIELDS[0]}" != e2e ] ||
+     [ "${FIELDS[1]}" != alloc ] ||
+     [ "${FIELDS[2]}" != "$id" ]; then
+    row_fail e2e/alloc "unparseable alloc observation: $line"
+    return
+  fi
+  if [ "$E2E_TRACE_ALLOC_OUTCOME" = rejected ]; then
+    if [ "$status" -ne 0 ]; then
+      row_fail e2e/alloc "expected exit 0, observed $status"
+      return
+    fi
+    if [ "${FIELDS[3]}" != rejected ]; then
+      row_fail e2e/alloc "expected outcome rejected, observed ${FIELDS[3]}"
+      return
+    fi
+    row_pass e2e/alloc
+    return
+  fi
+  if [ "$status" -ne 13 ]; then
+    row_fail e2e/alloc \
+      "expected exit 13, observed $status with extent ${FIELDS[3]}"
+    return
+  fi
+  if [ "${FIELDS[3]}" != "$E2E_TRACE_ALLOC_BUF" ]; then
+    row_fail e2e/alloc \
+      "expected extent $E2E_TRACE_ALLOC_BUF, observed ${FIELDS[3]} (status $status)"
+    return
+  fi
+  row_pass e2e/alloc
+}
+
+# The write record names the case the model computed writeError for, its
+# request bytes, length and extent. The driver reports write_full's return
+# value, the buffer it built and the non-negative descriptor it passed; the
+# model's precondition constrains only 0 <= fd, so the descriptor's exact
+# value is not compared with the trace's. A rejected case is compared by
+# outcome.
+run_e2e_writeerr() {
+  local id=$E2E_TRACE_WRITE_CASE status=0 line count
+  local res hex len buf fd
+
+  if [ -z "$id" ]; then
+    row_fail e2e/writeerr "trace has no write record"
+    return
+  fi
+
+  "$E2E_DRIVER" write "$ROOT/$E2E_CASES_REL" "$id" \
+    > "$WORK/e2e.write" 2> "$WORK/e2e.write.err"
+  status=$?
+
+  count=$(wc -l < "$WORK/e2e.write" | tr -d ' ')
+  if [ "$count" -ne 1 ]; then
+    row_fail e2e/writeerr "expected one stdout line, observed $count"
+    return
+  fi
+  line=$(cat "$WORK/e2e.write")
+  split_tabs "$line"
+  if [ "$status" -ne 0 ]; then
+    row_fail e2e/writeerr "expected exit 0, observed $status"
+    return
+  fi
+  if [ "${#FIELDS[@]}" -ne 8 ] ||
+     [ "${FIELDS[0]}" != e2e ] ||
+     [ "${FIELDS[1]}" != write ] ||
+     [ "${FIELDS[2]}" != "$id" ]; then
+    row_fail e2e/writeerr "unparseable write observation: $line"
+    return
+  fi
+  if [ "$E2E_TRACE_WRITE_OUTCOME" = rejected ]; then
+    if [ "${FIELDS[3]}" != rejected ]; then
+      row_fail e2e/writeerr "expected outcome rejected, observed ${FIELDS[3]}"
+      return
+    fi
+    row_pass e2e/writeerr
+    return
+  fi
+  if [ "$E2E_TRACE_WRITE_OUTCOME" != writeError ]; then
+    row_fail e2e/writeerr \
+      "trace write outcome $E2E_TRACE_WRITE_OUTCOME is not writeError"
+    return
+  fi
+
+  res=${FIELDS[3]}
+  hex=${FIELDS[4]}
+  len=${FIELDS[5]}
+  buf=${FIELDS[6]}
+  fd=${FIELDS[7]}
+  if [ "$res" != -1 ]; then
+    row_fail e2e/writeerr "expected outcome writeError (res -1), observed res $res"
+    return
+  fi
+  if [ "$hex" != "$E2E_TRACE_WRITE_HEX" ]; then
+    row_fail e2e/writeerr \
+      "expected bytes $E2E_TRACE_WRITE_HEX, observed $hex"
+    return
+  fi
+  if [ "$len" != "$E2E_TRACE_WRITE_LEN" ]; then
+    row_fail e2e/writeerr \
+      "expected length $E2E_TRACE_WRITE_LEN, observed $len"
+    return
+  fi
+  if [ "$buf" != "$E2E_TRACE_WRITE_BUF" ]; then
+    row_fail e2e/writeerr \
+      "expected extent $E2E_TRACE_WRITE_BUF, observed $buf"
+    return
+  fi
+  case $fd in
+    ''|*[!0-9]*)
+      row_fail e2e/writeerr "expected a non-negative descriptor, observed $fd"
+      return
+      ;;
+  esac
+  row_pass e2e/writeerr
+}
+
 run_e2e_trace() {
   if [ -z "$TRACE_ARG" ]; then
     row_skip e2e/trace "no --trace supplied"
@@ -2276,6 +2433,8 @@ run_e2e() {
   run_check e2e/profile check_e2e_profile
   run_check e2e/sites check_e2e_sites
   run_e2e_requests
+  run_e2e_alloc
+  run_e2e_writeerr
   run_e2e_trace
 }
 

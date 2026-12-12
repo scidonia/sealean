@@ -3,9 +3,8 @@
  *
  * Per case it calls the supplied tree's own get_map_ranges, computes the
  * buffer extent and formats it exactly as write_mapping does, and hands the
- * bytes to the supplied tree's own write_full; the bytes it reports are read
- * back from the pipe recipient, so they are the bytes that crossed
- * write_full.
+ * bytes to the supplied tree's own write_full; the request action reads them
+ * back from a pipe recipient, so they are the bytes that crossed write_full.
  *
  * Transcription anchors in lib/idmapping.c:
  *   :56-80   the upper/lower/count a2i calls and their bounds
@@ -17,17 +16,36 @@
  *   e2e profile      profile<TAB><bits of unsigned long>
  *   e2e request FILE e2e<TAB>request<TAB>case<TAB>ok<TAB>hex<TAB>length<TAB>extent
  *                    e2e<TAB>request<TAB>case<TAB>rejected<TAB>-<TAB>-<TAB>-
+ *   e2e alloc FILE CASE
+ *                    e2e<TAB>alloc<TAB>case<TAB>extent
+ *                    e2e<TAB>alloc<TAB>case<TAB>rejected
+ *   e2e write FILE CASE
+ *                    e2e<TAB>write<TAB>case<TAB>res<TAB>hex<TAB>length<TAB>extent<TAB>fd
+ *                    e2e<TAB>write<TAB>case<TAB>rejected<TAB>-<TAB>-<TAB>-<TAB>-
  *
  * The driver never calls write_mapping: there is no procfs access, no
  * capability transition, no privilege and no network. samedev_openat is a
  * link-only extern that aborts; it is never reached. log_get_progname and
  * log_get_logfd answer the diagnostics get_map_ranges and the exit-if-null
  * allocation helper emit before they fail.
+ *
+ * The alloc action observes the allocation failure. The harness links the
+ * driver with -Wl,--wrap=reallocarray; the action prints the extent and flushes,
+ * raises the injection flag, and calls xmalloc_T at that extent. The wrapper
+ * then returns NULL, the pinned exit_if_null_ writes its line to stderr and
+ * exits 13, and nothing but the extent line reaches stdout. Every other action
+ * leaves the flag clear, so their allocations reach the real reallocarray.
+ *
+ * The write action observes the write error. It builds the buffer, opens
+ * /dev/null with O_RDONLY and hands that non-negative, never-writable
+ * descriptor to the pinned write_full, whose write(2) then fails and which
+ * returns -1; the descriptor is reported so the observation names the call.
  */
 
 #include "config.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +57,9 @@
 #include "string/sprintf/seprintf.h"
 
 #define ULONG_DIGITS (((WIDTHOF(unsigned long) + 9) / 10) * 3)
+
+/* Set by the alloc action just before the extent-sized xmalloc_T. */
+static int e2e_fail_alloc;
 
 struct case_row {
 	char *id;
@@ -89,8 +110,13 @@ free_rows(struct case_row *rows, size_t count)
 	free(rows);
 }
 
+/*
+ * Read PATH into ROWS, one row of four tab-separated fields per case line.
+ * A header row whose first field is "case" is skipped, the way the tracked
+ * fixtures carry one.  Returns 0 or -1 after reporting a setup error.
+ */
 static int
-cmd_request(const char *path)
+load_cases(const char *path, struct case_row **out_rows, size_t *out_count)
 {
 	FILE *f;
 	char *line = NULL;
@@ -98,13 +124,16 @@ cmd_request(const char *path)
 	ssize_t len;
 	int first = 1;
 	struct case_row *rows = NULL;
-	size_t count = 0, alloc = 0, i;
+	size_t count = 0, alloc = 0;
+
+	*out_rows = NULL;
+	*out_count = 0;
 
 	f = fopen(path, "r");
 	if (f == NULL) {
 		fprintf(stderr, "e2e: cannot read %s: %s\n", path,
 		    strerror(errno));
-		return 2;
+		return -1;
 	}
 
 	while ((len = getline(&line, &cap, f)) != -1) {
@@ -158,56 +187,128 @@ cmd_request(const char *path)
 
 	free(line);
 	fclose(f);
-	line = NULL;
+	*out_rows = rows;
+	*out_count = count;
+	return 0;
+
+bad:
+	free(line);
+	fclose(f);
+	free_rows(rows, count);
+	return -1;
+}
+
+/*
+ * Locate a case's contiguous group.  Returns 0 or -1 when no row names ID.
+ */
+static int
+find_case(struct case_row *rows, size_t count, const char *id,
+    size_t *start, size_t *ranges)
+{
+	size_t i;
 
 	for (i = 0; i < count; ) {
 		size_t j = i + 1;
-		size_t ranges, k, bufsize, length, got;
+
+		while (j < count && strcmp(rows[j].id, rows[i].id) == 0)
+			j++;
+		if (strcmp(rows[i].id, id) == 0) {
+			*start = i;
+			*ranges = j - i;
+			return 0;
+		}
+		i = j;
+	}
+	return -1;
+}
+
+/*
+ * Run the supplied tree's own get_map_ranges for RANGES rows starting at
+ * START.  A NULL return is the pinned parser's rejection.
+ */
+static struct map_range *
+case_mappings(struct case_row *rows, size_t start, size_t ranges)
+{
+	struct map_range *mappings;
+	char **argv;
+	size_t k;
+
+	argv = malloc(3 * ranges * sizeof(*argv));
+	if (argv == NULL) {
+		fprintf(stderr, "e2e: cannot allocate the argument vector\n");
+		exit(2);
+	}
+	for (k = 0; k < ranges; k++) {
+		argv[3 * k + 0] = rows[start + k].arg[0];
+		argv[3 * k + 1] = rows[start + k].arg[1];
+		argv[3 * k + 2] = rows[start + k].arg[2];
+	}
+
+	mappings = get_map_ranges((int)ranges, (int)(3 * ranges), argv);
+	free(argv);
+	return mappings;
+}
+
+static size_t
+case_bufsize(size_t ranges)
+{
+	return (ULONG_DIGITS + 1) * 3 * ranges + 1;
+}
+
+/*
+ * Format the mapping lines exactly as write_mapping does.  The buffer must be
+ * the extent-sized allocation case_bufsize names.
+ */
+static size_t
+format_mappings(char *buf, size_t bufsize, const struct map_range *mappings,
+    size_t ranges)
+{
+	char *pos = buf, *end = buf + bufsize;
+	size_t k;
+
+	for (k = 0; k < ranges; k++) {
+		pos = seprintf(pos, end, "%lu %lu %lu\n",
+		    mappings[k].upper, mappings[k].lower,
+		    mappings[k].count);
+	}
+	if (pos == NULL || pos == end) {
+		fprintf(stderr, "e2e: seprintf failed\n");
+		exit(2);
+	}
+	return (size_t)(pos - buf);
+}
+
+static int
+cmd_request(const char *path)
+{
+	struct case_row *rows;
+	size_t count, i;
+
+	if (load_cases(path, &rows, &count) != 0)
+		return 2;
+
+	for (i = 0; i < count; ) {
+		size_t j = i + 1;
+		size_t ranges, bufsize, length, got, k;
 		struct map_range *mappings;
-		char **argv;
-		char *buf, *pos, *end, *received;
+		char *buf, *received;
 		int fds[2];
 
 		while (j < count && strcmp(rows[j].id, rows[i].id) == 0)
 			j++;
 		ranges = j - i;
 
-		argv = malloc(3 * ranges * sizeof(*argv));
-		if (argv == NULL)
-			goto bad;
-		for (k = 0; k < ranges; k++) {
-			argv[3 * k + 0] = rows[i + k].arg[0];
-			argv[3 * k + 1] = rows[i + k].arg[1];
-			argv[3 * k + 2] = rows[i + k].arg[2];
-		}
-
-		mappings = get_map_ranges((int)ranges, (int)(3 * ranges),
-		    argv);
+		mappings = case_mappings(rows, i, ranges);
 		if (mappings == NULL) {
 			printf("e2e\trequest\t%s\trejected\t-\t-\t-\n",
 			    rows[i].id);
-			free(argv);
 			i = j;
 			continue;
 		}
 
-		bufsize = (ULONG_DIGITS + 1) * 3 * ranges + 1;
+		bufsize = case_bufsize(ranges);
 		buf = xmalloc_T(bufsize, char);
-		pos = buf;
-		end = buf + bufsize;
-		for (k = 0; k < ranges; k++) {
-			pos = seprintf(pos, end, "%lu %lu %lu\n",
-			    mappings[k].upper, mappings[k].lower,
-			    mappings[k].count);
-		}
-		if (pos == NULL || pos == end) {
-			fprintf(stderr, "e2e: seprintf failed\n");
-			free(mappings);
-			free(buf);
-			free(argv);
-			goto bad;
-		}
-		length = (size_t)(pos - buf);
+		length = format_mappings(buf, bufsize, mappings, ranges);
 
 		if (pipe(fds) == -1) {
 			fprintf(stderr, "e2e: cannot create the pipe: %s\n",
@@ -272,18 +373,123 @@ cmd_request(const char *path)
 		free(received);
 		free(buf);
 		free(mappings);
-		free(argv);
 		i = j;
 	}
 
 	free_rows(rows, count);
 	return 0;
+}
 
-bad:
-	free(line);
-	fclose(f);
+static int
+cmd_alloc(const char *path, const char *id)
+{
+	struct case_row *rows;
+	size_t count, start, ranges, bufsize;
+	struct map_range *mappings;
+	char *buf;
+
+	if (load_cases(path, &rows, &count) != 0)
+		return 2;
+	if (find_case(rows, count, id, &start, &ranges) != 0) {
+		fprintf(stderr, "e2e: %s: no case named %s\n", path, id);
+		free_rows(rows, count);
+		return 2;
+	}
+
+	mappings = case_mappings(rows, start, ranges);
+	if (mappings == NULL) {
+		printf("e2e\talloc\t%s\trejected\n", id);
+		free_rows(rows, count);
+		return 0;
+	}
+
+	bufsize = case_bufsize(ranges);
+	free(mappings);
 	free_rows(rows, count);
-	return 2;
+
+	printf("e2e\talloc\t%s\t%zu\n", id, bufsize);
+	fflush(stdout);
+
+	e2e_fail_alloc = 1;
+	buf = xmalloc_T(bufsize, char);
+	free(buf);
+	return 0;
+}
+
+static int
+cmd_write(const char *path, const char *id)
+{
+	struct case_row *rows;
+	size_t count, start, ranges, bufsize, length, k;
+	struct map_range *mappings;
+	char *buf;
+	int fd, res;
+
+	if (load_cases(path, &rows, &count) != 0)
+		return 2;
+	if (find_case(rows, count, id, &start, &ranges) != 0) {
+		fprintf(stderr, "e2e: %s: no case named %s\n", path, id);
+		free_rows(rows, count);
+		return 2;
+	}
+
+	mappings = case_mappings(rows, start, ranges);
+	if (mappings == NULL) {
+		printf("e2e\twrite\t%s\trejected\t-\t-\t-\t-\n", id);
+		free_rows(rows, count);
+		return 0;
+	}
+
+	bufsize = case_bufsize(ranges);
+	buf = xmalloc_T(bufsize, char);
+	length = format_mappings(buf, bufsize, mappings, ranges);
+
+	fd = open("/dev/null", O_RDONLY);
+	if (fd < 0) {
+		fprintf(stderr, "e2e: cannot open /dev/null: %s\n",
+		    strerror(errno));
+		free(buf);
+		free(mappings);
+		free_rows(rows, count);
+		return 2;
+	}
+
+	res = write_full(fd, buf, length);
+	if (close(fd) != 0) {
+		fprintf(stderr, "e2e: cannot close /dev/null: %s\n",
+		    strerror(errno));
+		free(buf);
+		free(mappings);
+		free_rows(rows, count);
+		return 2;
+	}
+
+	printf("e2e\twrite\t%s\t%d\t", id, res);
+	for (k = 0; k < length; k++)
+		printf("%02x", (unsigned char)buf[k]);
+	printf("\t%zu\t%zu\t%d\n", length, bufsize, fd);
+
+	free(buf);
+	free(mappings);
+	free_rows(rows, count);
+	return 0;
+}
+
+/*
+ * Allocation-failure injection.  The harness links the driver with
+ * -Wl,--wrap=reallocarray, so every reallocarray reference in the linked units
+ * reaches this wrapper.  While the flag e2e_fail_alloc is clear the call is the
+ * real one; the alloc action raises it immediately before the extent-sized
+ * xmalloc_T, whose NULL then reaches the pinned exit_if_null_ and exits 13.
+ */
+extern void *__real_reallocarray(void *ptr, size_t nmemb, size_t size);
+
+void *
+__wrap_reallocarray(void *ptr, size_t nmemb, size_t size)
+{
+	if (e2e_fail_alloc)
+		return NULL;
+	return __real_reallocarray(ptr, nmemb, size);
 }
 
 /*
@@ -321,7 +527,12 @@ main(int argc, char **argv)
 	}
 	if (argc == 3 && strcmp(argv[1], "request") == 0)
 		return cmd_request(argv[2]);
+	if (argc == 4 && strcmp(argv[1], "alloc") == 0)
+		return cmd_alloc(argv[2], argv[3]);
+	if (argc == 4 && strcmp(argv[1], "write") == 0)
+		return cmd_write(argv[2], argv[3]);
 
-	fprintf(stderr, "usage: e2e profile | e2e request FILE\n");
+	fprintf(stderr, "usage: e2e profile | e2e request FILE | "
+	    "e2e alloc FILE CASE | e2e write FILE CASE\n");
 	return 2;
 }
