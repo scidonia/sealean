@@ -77,6 +77,34 @@ nix dev shell; `lake build` is the whole build.
   needs the built driver, the runtime, a C compiler, the pinned Lean and an
   elaborated package. None of these fetches anything, and none is part of
   `lake build`.
+- newuidmap theory checks (conditional): none is part of `lake build`. The per-item
+  censuses need Lean only:
+  `bash tests/newuidmap/policy/run.sh`, `.../conversion/run.sh`, `.../alloc/run.sh`,
+  `.../serialize/run.sh`, `.../file/run.sh`, `.../verify/run.sh`, `.../write/run.sh`,
+  `.../pilot/run.sh`, `.../env/run.sh`. Each builds its module, elaborates the item's
+  `Check.lean`, requires exactly one `#print axioms` report per listed name within
+  `{propext, Classical.choice, Quot.sound}`, rejects `sorryAx`, and exits 0; the
+  conversion and environment scripts also print `run.sh: guard rows 37 match Check.lean`
+  and `run.sh: guard rows 23 match Check.lean`. The source pin needs a pinned
+  shadow-utils tree: `bash tools/newuidmap_source_pin.sh --check --source DIR` ends
+  `67 passed, 0 failed, 2 skipped`, and `bash c/newuidmap/pin_contract.sh --source DIR`
+  ends `15 passed, 0 failed`. The conversion differential also needs that tree:
+  `bash tests/newuidmap/conversion/differential.sh --source DIR` ends
+  `41 rows compared, 0 mismatches`. The byte-boundary harness is
+  `bash tools/newuidmap_differential.sh --e2e-fixtures` (`7 passed, 0 failed, 0 skipped`),
+  `--e2e --source DIR` (`22 passed, 0 failed, 1 skipped`), and
+  `--e2e --source DIR --trace tests/newuidmap/differential/trace/live.sh`
+  (`23 passed, 0 failed, 0 skipped`); `bash tests/newuidmap/differential/trace/run.sh --check`
+  prints `trace/run.sh: matches tests/newuidmap/differential/e2e.trace.tsv`. The harness's
+  other source-facing modes are `--fixtures` (`12 passed, 0 failed, 0 skipped`),
+  `--source DIR` (`41 passed, 0 failed, 2 skipped`), `--rows` (`25 passed, 0 failed, 2
+  skipped`), `--controls` (`3 passed, 0 failed, 0 skipped`) and `--docs` (`1 passed, 0
+  failed, 0 skipped`); the nine scenario scripts under
+  `tests/newuidmap/differential/scenarios/` pin these modes. The `--source`,
+  `--controls`, `--e2e` and `--e2e --trace` modes, and `--rows` when it builds the
+  adapter from `--source`, need a C compiler and the pinned tree; `--fixtures`,
+  `--e2e-fixtures`, `--docs` and `--rows --reference EXE` need neither. The trace
+  check needs Lean.
 
 ## Allowed axioms
 
