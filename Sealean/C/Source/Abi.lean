@@ -238,16 +238,45 @@ Their proofs are the next slice's work. -/
 
 theorem abiLayoutPins {p : Pin} (hp : p ∈ layoutPins) :
     ∃ fls, packRecord p.record = some (p.size, p.align, fls) ∧ fls = p.fields := by
-  sorry
+  simp only [layoutPins, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals exact ⟨_, rfl, rfl⟩
 
 theorem ofSTy_size (t : STy) : Obj.sizeOf (ofSTy t) = STy.sizeOf t := by
-  sorry
+  induction t with
+  | void => rfl
+  | u8 => rfl
+  | u32 => rfl
+  | u64 => rfl
+  | int => rfl
+  | long => rfl
+  | ptr t _ =>
+      simp [ofSTy, Obj.sizeOf, STy.sizeOf, STy.target]
+  | array t n ih =>
+      simp [ofSTy, Obj.sizeOf, STy.sizeOf, STy.target, Ty.sizeOf, ih]
+  | struct name size align =>
+      simp [ofSTy, Obj.sizeOf, STy.sizeOf, STy.target, Ty.sizeOf]
 
 theorem ofSTy_align (t : STy) : Obj.alignOf (ofSTy t) = STy.alignOf t := by
-  sorry
+  induction t with
+  | void => rfl
+  | u8 => rfl
+  | u32 => rfl
+  | u64 => rfl
+  | int => rfl
+  | long => rfl
+  | ptr t _ =>
+      simp [ofSTy, Obj.alignOf, STy.alignOf, STy.target]
+  | array t n ih =>
+      simp [ofSTy, Obj.alignOf, STy.alignOf, STy.target, Ty.alignOf, ih]
+  | struct name size align =>
+      simp [ofSTy, Obj.alignOf, STy.alignOf, STy.target, Ty.alignOf]
 
 theorem abiRecord_coverage {name : String} (h : name ∈ abiRecordNames) :
     (recordDefOf? name).isSome := by
-  sorry
+  simp only [abiRecordNames, recordDefs, List.map_cons, List.map_nil, List.mem_cons,
+    List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals decide
 
 end Sealean.C.Source

@@ -233,6 +233,182 @@ def vaArg (vl : VaList) (_t : OTy) : Except Fault (Val × VaList) :=
 /-- Close a cursor; the model's `va_end` has no effect. -/
 def vaEnd (vl : VaList) : VaList := vl
 
+/-! ## Memory helper lemmas -/
+
+/-- A chunk encoding has exactly the chunk's byte length. -/
+@[simp] private theorem Chunk.encode_length (c : Chunk) (v : Val) :
+    (c.encode v).length = c.size := by
+  cases c <;> cases v <;> simp [Chunk.encode, Chunk.encodeInt, Chunk.size]
+
+/-- A type's size is the size of its chunk. The recursion is structural on the
+enum base, which the nested-inductive `induction` tactic cannot express. -/
+private theorem sizeOf_of_chunkOf? : (t : OTy) → (c : Chunk) →
+    chunkOf? t = some c → sizeOf t = c.size
+  | .enum _ base, c, h => sizeOf_of_chunkOf? base c h
+  | .i8, c, h => by cases h; rfl
+  | .u8, c, h => by cases h; rfl
+  | .i16, c, h => by cases h; rfl
+  | .u16, c, h => by cases h; rfl
+  | .i32, c, h => by cases h; rfl
+  | .u32, c, h => by cases h; rfl
+  | .i64, c, h => by cases h; rfl
+  | .u64, c, h => by cases h; rfl
+  | .ptr _, c, h => by cases h; rfl
+  | .void, c, h => by simp [chunkOf?] at h
+  | .array _ _, c, h => by simp [chunkOf?] at h
+  | .record _ _ _, c, h => by simp [chunkOf?] at h
+  | .func _ _ _, c, h => by simp [chunkOf?] at h
+
+/-- Mapping the lower indices of a list back to its elements recovers the list. -/
+private theorem range_map_getD (l : List MemVal) (d : MemVal) :
+    (List.range l.length).map (fun i => l.getD i d) = l := by
+  apply List.ext_getElem
+  · simp
+  · intro i _ hi
+    simp [List.getElem_map, List.getElem_range, List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem hi]
+
+/-- A successful `Mem.store` exposes the target block and its new contents. -/
+private theorem Mem.store_ok {m m' : Mem} {c : Chunk} {b : Block} {o : Offset} {v : Val}
+    (h : m.store c b o v = .ok m') :
+    ∃ blk, m.blocks b = some blk ∧ o + c.size ≤ blk.size ∧ o % c.align = 0 ∧
+      blk.canWrite o c.size = true ∧
+      m' = { m with
+             blocks := fun x =>
+               if x = b then some (blk.writeRange o (c.encode v)) else m.blocks x } := by
+  unfold Mem.store at h
+  cases hblk : m.blocks b with
+  | none => simp [hblk] at h
+  | some blk =>
+      simp only [hblk] at h
+      by_cases hbound : o + c.size > blk.size
+      · simp [hbound] at h
+      · by_cases halign : o % c.align ≠ 0
+        · simp [hbound, halign] at h
+        · by_cases hwrite : !blk.canWrite o c.size
+          · simp [hbound, halign, hwrite] at h
+          · simp only [hbound, halign, hwrite, Except.ok.injEq] at h
+            have hle : o + c.size ≤ blk.size := Nat.le_of_not_gt hbound
+            have hmod : o % c.align = 0 := by
+              by_cases hne : o % c.align = 0
+              · exact hne
+              · exact absurd hne halign
+            have hcan : blk.canWrite o c.size = true := by
+              cases hcw : blk.canWrite o c.size with
+              | false => simp [hcw] at hwrite
+              | true => rfl
+            injection h with h
+            exact ⟨blk, rfl, hle, hmod, hcan, h.symm⟩
+
+/-- A successful store followed by a load of the same chunk returns the decoded
+stored word. -/
+private theorem Mem.store_load {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
+    {v : Val} (h : m.store c b o v = .ok m')
+    (henc : ∀ cell, cell ∈ c.encode v → cell ≠ MemVal.undef) :
+    m'.load c b o = .ok (c.decode (c.encode v)) := by
+  obtain ⟨blk, hblk, hle, hmod, _hcan, hm'⟩ := Mem.store_ok h
+  subst m'
+  have hblk' : ({ m with
+      blocks := fun x =>
+        if x = b then some (blk.writeRange o (c.encode v)) else m.blocks x } : Mem).blocks b =
+      some (blk.writeRange o (c.encode v)) := by
+    simp
+  have hcells :
+      (List.range c.size).map (fun i => (blk.writeRange o (c.encode v)).data (o + i)) =
+        c.encode v := by
+    rw [← Chunk.encode_length (c := c) (v := v)]
+    calc
+      (List.range (c.encode v).length).map
+          (fun i => (blk.writeRange o (c.encode v)).data (o + i)) =
+          (List.range (c.encode v).length).map
+            (fun i => (c.encode v).getD i MemVal.undef) := by
+        apply List.map_congr_left
+        intro i hi
+        exact Alloc.writeRange_at blk o (c.encode v) (by simpa using hi)
+      _ = c.encode v := range_map_getD (c.encode v) MemVal.undef
+  have hany :
+      ((List.range c.size).map
+        (fun i => (blk.writeRange o (c.encode v)).data (o + i))).any
+        (fun cell => cell == MemVal.undef) = false := by
+    rw [hcells]
+    exact List.any_eq_false.mpr (fun cell hcell => by
+      intro hbeq
+      have hne := henc cell hcell
+      cases cell with
+      | undef => exact hne rfl
+      | byte b => cases hbeq
+      | frag v q i => cases hbeq)
+  have hnone : ¬ ∃ x, x ∈ c.encode v ∧ (x == MemVal.undef) = true := by
+    rintro ⟨x, hx, hbeq⟩
+    have hne := henc x hx
+    cases x with
+    | undef => exact hne rfl
+    | byte b => cases hbeq
+    | frag v q i => cases hbeq
+  simp [Mem.load, hblk', Alloc.writeRange_size, hle, hmod, hany, hnone, hcells]
+
+/-- A store leaves every byte of the written block at or after the written range
+unchanged. -/
+private theorem Mem.store_cell_at {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
+    {v : Val} (h : m.store c b o v = .ok m') {i : Nat} (hi : i < c.size) :
+    m'.cell? b (o + i) = some ((c.encode v).getD i MemVal.undef) := by
+  obtain ⟨blk, hblk, hle, _hmod, _hcan, hm'⟩ := Mem.store_ok h
+  subst m'
+  have hblk' : ({ m with
+      blocks := fun x =>
+        if x = b then some (blk.writeRange o (c.encode v)) else m.blocks x } : Mem).blocks b =
+      some (blk.writeRange o (c.encode v)) := by
+    simp
+  have hlt : o + i < blk.size :=
+    Nat.lt_of_lt_of_le (Nat.add_lt_add_left hi o) hle
+  have hlt' : o + i < (blk.writeRange o (c.encode v)).size := by
+    simpa [Alloc.writeRange_size] using hlt
+  simp [Mem.cell?, hblk', Alloc.writeRange_size, hlt,
+    Alloc.writeRange_at blk o (c.encode v) (by simpa using hi)]
+
+/-- A store leaves every other block's cells unchanged. -/
+private theorem Mem.store_cell_other {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
+    {v : Val} (h : m.store c b o v = .ok m') {b' : Block} (hne : b' ≠ b)
+    {o' : Offset} : m'.cell? b' o' = m.cell? b' o' := by
+  obtain ⟨blk, _hblk, _hle, _hmod, _hcan, hm'⟩ := Mem.store_ok h
+  subst m'
+  simp [Mem.cell?, hne]
+
+/-- A store leaves the written block's cells outside the written range unchanged. -/
+private theorem Mem.store_cell_same_out {m m' : Mem} {c : Chunk} {b : Block} {o : Offset}
+    {v : Val} (h : m.store c b o v = .ok m') {o' : Offset}
+    (hout : ¬ (o ≤ o' ∧ o' < o + c.size)) : m'.cell? b o' = m.cell? b o' := by
+  obtain ⟨blk, hblk, _hle, _hmod, _hcan, hm'⟩ := Mem.store_ok h
+  subst m'
+  have hlen : (c.encode v).length = c.size := Chunk.encode_length c v
+  have hout' : ¬ (o ≤ o' ∧ o' < o + (c.encode v).length) := by
+    intro hc
+    exact hout ⟨hc.1, by simpa [hlen] using hc.2⟩
+  simp only [Mem.cell?, hblk, Alloc.writeRange_size]
+  by_cases hlt : o' < blk.size
+  · simp [hlt, Alloc.writeRange_size, Alloc.writeRange_out blk o (c.encode v) hout']
+  · simp [hlt, Alloc.writeRange_size]
+
+/-- A successful `storeScalar` exposes its chunk, heap and effective-type
+annotation. -/
+private theorem storeScalar_ok {m : ObjMem} {r : Ref} {t : OTy} {v : Val}
+    {m' : ObjMem} (h : storeScalar m r t v = .ok m') :
+    ∃ c mem', chunkOf? t = some c ∧ m.mem.store c r.block r.off v = .ok mem' ∧
+      m' = { mem := mem'
+             eff := fun b o =>
+               if b = r.block ∧ r.off ≤ o ∧ o < r.off + sizeOf t then some t
+               else m.eff b o } := by
+  unfold storeScalar at h
+  cases hc : chunkOf? t with
+  | none => simp [hc] at h
+  | some c =>
+      simp only [hc] at h
+      cases hstore : m.mem.store c r.block r.off v with
+      | error f => simp [hstore] at h
+      | ok mem' =>
+          simp only [hstore, Except.ok.injEq] at h
+          exact ⟨c, mem', rfl, hstore, h.symm⟩
+
 /-! ## Approved memory statements
 
 The statements below are the checked form of the operations above. Their proofs
