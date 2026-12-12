@@ -24,17 +24,21 @@ text leaves the model. It consumes the parser of
 ## 1. Scope and boundary
 
 This module's theorem is the instrumented `write_full` boundary; it does not
-quantify over an admitted source execution. The handoff's "for every admitted
-source execution" claim is delivered by this boundary theorem together with
-N11's pilot composition.
+quantify over an admitted source execution. The pilot composition of
+`docs/planning/newuidmap-pilot.md` joins this boundary with the local file
+backend's authority at the model's `write_full` call step, so the chain is a
+model-level composition: it does not deliver an admitted C `Program` execution,
+and no compilation of the pinned C to these definitions is claimed.
 
 The roadmap states the split directly: N10 is the write request
 (`"The serialized bytes decode to exactly the list the verifier accepted, and
 every decoded row is Authorized at the write_full boundary, including reachable
 allocation failure and a write error."`), depends on N9, N6 and N3, and N11 is
 the pilot composition that depends on N8, N9 and N10. This page therefore
-records what happens between an accepted row list and the boundary call; the tie
-from `src/newuidmap.c` to these definitions is N11's composition.
+records what happens between an accepted row list and the boundary call. The tie
+from `src/newuidmap.c` to these definitions is made by no theorem in this chain;
+the pilot composition joins this boundary with the local file backend's
+authority at the model's call step.
 
 - **A Lean path, not an executed program.** The module defines total Lean
   functions over the repository's `Mem`, `Kernel` and `Step`, and proves
@@ -65,9 +69,11 @@ from `src/newuidmap.c` to these definitions is N11's composition.
   and count, and an in-bounds window. This module does not model the descriptor
   or the file object.
 - **No map-array-contents claim.** `writeMapping` takes the verified list; it
-  does not prove that the live mapping array's cells equal that list. That tie
-  is N11's composition. N3's disjointness facts are used only as the reason the
-  buffer allocation cannot perturb the verified rows.
+  does not prove that the live mapping array's cells equal that list. No
+  theorem in this chain makes that tie: the pilot composition of
+  `docs/planning/newuidmap-pilot.md` carries the verified list to the boundary,
+  not the live array's cells. N3's disjointness facts are used only as the
+  reason the buffer allocation cannot perturb the verified rows.
 - **`XmallocExit` is a named non-return predicate.** It is
   `(allocSizeOf args).isSome = true ∧ Mem.nextFresh m = false` in
   `Sealean/Newuidmap/Alloc.lean`, not an exit state. The corollary below says
@@ -437,8 +443,11 @@ at those three arguments, binding `.int res` and leaving the heap unchanged.
 descriptor the consumer supplies.
 
 This is the boundary, and not a source execution: the theorem starts from the
-model's `.request` result, not from an admitted `Program` state. The handoff's
-"for every admitted source execution" is N11's composition with this theorem.
+model's `.request` result, not from an admitted `Program` state. The pilot
+composition of `docs/planning/newuidmap-pilot.md` joins this theorem with the
+local file backend's authority at the model's `write_full` call step; it does
+not claim an admitted C `Program` execution, and no compilation of the pinned C
+to these definitions is claimed.
 
 ### 3.10 Rejection and allocation-failure corollaries
 
@@ -616,7 +625,9 @@ consumes, not edits:
 - **No source execution.** The theorem is the instrumented `write_full`
   boundary. It does not claim the pinned C compiles to these definitions, that
   an admitted `Program` reaches this state, or that the kernel applies the
-  mapping. That composition is N11's.
+  mapping. The pilot composition of `docs/planning/newuidmap-pilot.md` joins
+  this boundary with the local file backend's authority at the model's call
+  step; it makes no compilation or admitted-`Program` claim either.
 - **Requested bytes, not written bytes.** The boundary is the request the
   caller issues. No partial prefix on `write_full = -1` is modelled, and no
   bytes are claimed to have reached the target file.
@@ -628,7 +639,7 @@ consumes, not edits:
   object and `close` are N5's contracts. The boundary requires a nonnegative
   descriptor and its own buffer window.
 - **No map-array contents.** That the live mapping array holds the verified
-  rows is N11's tie, not this module's claim.
+  rows is claimed by no theorem in this chain.
 - **No capability transition.** `geteuid`, `prctl(PR_SET_KEEPCAPS)`, `seteuid`
   and `capset` (`lib/idmapping.c:165-190`) are outside this boundary. Any
   contract for them is an environment component left to the environment

@@ -192,10 +192,10 @@ remainder. Its branches mirror the standard:
 The last row is why `"0x"`, `"08"`, `"0b101"` and `"00x10"` are not unsupported
 prefixes but numerals with trailing text.
 
-`scan` drops leading whitespace, strips one sign, and scans the body, returning the
+`scanSignedNum` drops leading whitespace, strips one sign, and scans the body, returning the
 sign, value and remainder. `parseRef` classifies in exactly the pinned order:
 
-1. `scan = none` gives `canceled`, stored value `clamp lo hi 0`;
+1. `scanSignedNum = none` gives `canceled`, stored value `clamp lo hi 0`;
 2. minus sign with `0 < v` gives `range`, stored value `lo`;
 3. `convU64Max < v` gives `range`, stored value `clamp lo hi convU64Max`;
 4. `v < lo` or `hi < v` gives `range`, stored value `clamp lo hi v`;
@@ -254,7 +254,7 @@ agree in both directions:
 | --- | --- |
 | `scanBody_denotes_body` | `scanBody u = some (v, rest) → ∃ body, u = body ++ rest ∧ DenotesBody body v` |
 | `scanBody_of_denotes_body` | `DenotesBody body v → scanBody body = some (v, [])` |
-| `scan_some_denotes` | `scan s = some ⟨sg, v, rest⟩ → ∃ pre body, s = pre ++ Sign.toChars sg ++ body ++ rest ∧ AllSpace pre ∧ DenotesBody body v` |
+| `scan_some_denotes` | `scanSignedNum s = some ⟨sg, v, rest⟩ → ∃ pre body, s = pre ++ Sign.toChars sg ++ body ++ rest ∧ AllSpace pre ∧ DenotesBody body v` |
 
 The reference and the accepted language are equivalent inside the 64-bit domain:
 
@@ -272,7 +272,7 @@ Each failure status is named by the condition that produces it:
 | `parseRef_range_of_overflow` | `convU64Max < v` → `range` |
 | `parseRef_range_of_lt_lo` | `v < lo` → `range` |
 | `parseRef_range_of_gt_hi` | `hi < v` → `range` |
-| `parseRef_canceled_iff` | `status = canceled ↔ scan s = none` |
+| `parseRef_canceled_iff` | `status = canceled ↔ scanSignedNum s = none` |
 | `parseRef_notsup_iff` | `status = notsup ↔` a scanned nonnegative in-window numeral with a nonempty remainder |
 
 The `a2i` observables and the row parser:

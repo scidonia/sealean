@@ -128,7 +128,7 @@ structure Scan where
   rest : List Char
   deriving DecidableEq, Repr
 
-def scan (s : List Char) : Option Scan :=
+def scanSignedNum (s : List Char) : Option Scan :=
   let t := s.dropWhile isSpace
   let p := stripSign t
   match scanBody p.2 with
@@ -138,7 +138,7 @@ def scan (s : List Char) : Option Scan :=
 def clamp (lo hi n : Nat) : Nat := Nat.max lo (Nat.min hi n)
 
 def parseRef (s : List Char) (lo hi : Nat) : ConvResult :=
-  match scan s with
+  match scanSignedNum s with
   | none => ⟨ConvStatus.canceled, clamp lo hi 0⟩
   | some ⟨sg, v, rest⟩ =>
       if sg = Sign.minus ∧ 0 < v then ⟨ConvStatus.range, lo⟩
@@ -399,12 +399,12 @@ private theorem scanBody_not_dig {c : Char} {cs : List Char}
     scanBody (c :: cs) = none := by
   simp only [scanBody_cons_eq, ite_eq_right hc, ite_eq_right hd]
 
-private theorem parseRef_none {s : List Char} {lo hi : Nat} (h : scan s = none) :
+private theorem parseRef_none {s : List Char} {lo hi : Nat} (h : scanSignedNum s = none) :
     parseRef s lo hi = ⟨ConvStatus.canceled, clamp lo hi 0⟩ := by
   simp only [parseRef, h]
 
 private theorem parseRef_some {s : List Char} {sg : Sign} {v : Nat} {rest : List Char}
-    {lo hi : Nat} (h : scan s = some ⟨sg, v, rest⟩) :
+    {lo hi : Nat} (h : scanSignedNum s = some ⟨sg, v, rest⟩) :
     parseRef s lo hi =
       (if sg = Sign.minus ∧ 0 < v then ⟨ConvStatus.range, lo⟩
       else if convU64Max < v then ⟨ConvStatus.range, clamp lo hi convU64Max⟩
@@ -505,8 +505,8 @@ theorem scanBody_of_denotes_body {body : List Char} {v : Nat}
 
 private theorem scan_of_denotes {pre : List Char} {sg : Sign} {body : List Char} {v : Nat}
     (hsp : AllSpace pre) (hb : DenotesBody body v) :
-    scan (pre ++ Sign.toChars sg ++ body) = some ⟨sg, v, []⟩ := by
-  simp only [scan]
+    scanSignedNum (pre ++ Sign.toChars sg ++ body) = some ⟨sg, v, []⟩ := by
+  simp only [scanSignedNum]
   have hdrop : (pre ++ Sign.toChars sg ++ body).dropWhile isSpace =
       Sign.toChars sg ++ body := by
     rw [List.append_assoc, List.dropWhile_append_of_pos (List.all_eq_true.mp hsp)]
@@ -514,10 +514,10 @@ private theorem scan_of_denotes {pre : List Char} {sg : Sign} {body : List Char}
   rw [hdrop, stripSign_toChars_append_of_denotes hb, scanBody_of_denotes_body hb]
 
 theorem scan_some_denotes {s : List Char} {sg : Sign} {v : Nat} {rest : List Char}
-    (h : scan s = some ⟨sg, v, rest⟩) :
+    (h : scanSignedNum s = some ⟨sg, v, rest⟩) :
     ∃ pre body, s = pre ++ Sign.toChars sg ++ body ++ rest ∧ AllSpace pre ∧
       DenotesBody body v := by
-  simp only [scan] at h
+  simp only [scanSignedNum] at h
   cases hb : scanBody (stripSign (s.dropWhile isSpace)).2 with
   | none =>
     simp only [hb] at h
@@ -538,7 +538,7 @@ theorem scan_some_denotes {s : List Char} {sg : Sign} {v : Nat} {rest : List Cha
 theorem parseRef_sound {s : List Char} {lo hi : Nat}
     (h : (parseRef s lo hi).status = ConvStatus.ok) :
     Accepts s lo hi (parseRef s lo hi).value := by
-  cases hs : scan s with
+  cases hs : scanSignedNum s with
   | none =>
     rw [parseRef_none hs] at h
     cases h
@@ -581,7 +581,7 @@ theorem parseRef_complete {s : List Char} {lo hi v : Nat} (hhi : hi ≤ convU64M
     (parseRef s lo hi).status = ConvStatus.ok ∧ (parseRef s lo hi).value = v := by
   obtain ⟨hden, hlo, hhi'⟩ := h
   obtain ⟨pre, sg, body, hs, hsp, hallows, hbd⟩ := hden
-  have hscan : scan s = some ⟨sg, v, []⟩ := by
+  have hscan : scanSignedNum s = some ⟨sg, v, []⟩ := by
     rw [hs]
     exact scan_of_denotes hsp hbd
   have hnotneg : ¬ (sg = Sign.minus ∧ 0 < v) := by
@@ -605,12 +605,12 @@ theorem parseRef_ok_iff {s : List Char} {lo hi v : Nat} (hhi : hi ≤ convU64Max
     exact parseRef_complete hhi h
 
 theorem parseRef_range_of_negative {s : List Char} {lo hi v : Nat} {rest : List Char}
-    (h : scan s = some ⟨Sign.minus, v, rest⟩) (hpos : 0 < v) :
+    (h : scanSignedNum s = some ⟨Sign.minus, v, rest⟩) (hpos : 0 < v) :
     (parseRef s lo hi).status = ConvStatus.range := by
   rw [parseRef_some h, ite_eq_left (show Sign.minus = Sign.minus ∧ 0 < v from ⟨rfl, hpos⟩)]
 
 theorem parseRef_range_of_overflow {s : List Char} {lo hi v : Nat} {sg : Sign}
-    {rest : List Char} (h : scan s = some ⟨sg, v, rest⟩) (hov : convU64Max < v) :
+    {rest : List Char} (h : scanSignedNum s = some ⟨sg, v, rest⟩) (hov : convU64Max < v) :
     (parseRef s lo hi).status = ConvStatus.range := by
   rw [parseRef_some h]
   by_cases hneg : sg = Sign.minus ∧ 0 < v
@@ -618,7 +618,7 @@ theorem parseRef_range_of_overflow {s : List Char} {lo hi v : Nat} {sg : Sign}
   · rw [ite_eq_right hneg, ite_eq_left hov]
 
 theorem parseRef_range_of_lt_lo {s : List Char} {lo hi v : Nat} {sg : Sign}
-    {rest : List Char} (h : scan s = some ⟨sg, v, rest⟩) (hlt : v < lo) :
+    {rest : List Char} (h : scanSignedNum s = some ⟨sg, v, rest⟩) (hlt : v < lo) :
     (parseRef s lo hi).status = ConvStatus.range := by
   rw [parseRef_some h]
   by_cases hneg : sg = Sign.minus ∧ 0 < v
@@ -629,7 +629,7 @@ theorem parseRef_range_of_lt_lo {s : List Char} {lo hi v : Nat} {sg : Sign}
     · rw [ite_eq_right hov, ite_eq_left (show v < lo ∨ hi < v from Or.inl hlt)]
 
 theorem parseRef_range_of_gt_hi {s : List Char} {lo hi v : Nat} {sg : Sign}
-    {rest : List Char} (h : scan s = some ⟨sg, v, rest⟩) (hgt : hi < v) :
+    {rest : List Char} (h : scanSignedNum s = some ⟨sg, v, rest⟩) (hgt : hi < v) :
     (parseRef s lo hi).status = ConvStatus.range := by
   rw [parseRef_some h]
   by_cases hneg : sg = Sign.minus ∧ 0 < v
@@ -640,10 +640,10 @@ theorem parseRef_range_of_gt_hi {s : List Char} {lo hi v : Nat} {sg : Sign}
     · rw [ite_eq_right hov, ite_eq_left (show v < lo ∨ hi < v from Or.inr hgt)]
 
 theorem parseRef_canceled_iff {s : List Char} {lo hi : Nat} :
-    (parseRef s lo hi).status = ConvStatus.canceled ↔ scan s = none := by
+    (parseRef s lo hi).status = ConvStatus.canceled ↔ scanSignedNum s = none := by
   constructor
   · intro hst
-    cases hs : scan s with
+    cases hs : scanSignedNum s with
     | none => rfl
     | some p =>
       obtain ⟨sg, v, rest⟩ := p
@@ -671,11 +671,11 @@ theorem parseRef_canceled_iff {s : List Char} {lo hi : Nat} :
 theorem parseRef_notsup_iff {s : List Char} {lo hi : Nat} :
     (parseRef s lo hi).status = ConvStatus.notsup ↔
       ∃ (sg : Sign) (v : Nat) (rest : List Char),
-        scan s = some ⟨sg, v, rest⟩ ∧ rest ≠ [] ∧ ¬ (sg = Sign.minus ∧ 0 < v) ∧
+        scanSignedNum s = some ⟨sg, v, rest⟩ ∧ rest ≠ [] ∧ ¬ (sg = Sign.minus ∧ 0 < v) ∧
           v ≤ convU64Max ∧ lo ≤ v ∧ v ≤ hi := by
   constructor
   · intro hst
-    cases hs : scan s with
+    cases hs : scanSignedNum s with
     | none =>
       rw [parseRef_none hs] at hst
       cases hst
