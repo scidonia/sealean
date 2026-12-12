@@ -29,8 +29,10 @@ functions are modelled, not executed.
 - **A Lean composition, not an executed program.** The module states Lean
   functions and proves propositions about them. It makes no claim that
   `src/newuidmap.c` compiles to these definitions, that the binary reaches them,
-  or that the kernel applies the resulting mapping. Source execution is the
-  pilot composition's obligation (N11), which consumes the write request (N10).
+  or that the kernel applies the resulting mapping. The pilot composition
+  (`docs/planning/newuidmap-pilot.md`) consumes this check and the write request
+  (N10) at the model's `write_full` call step; it composes the model-level
+  authority and request, and claims no admitted C `Program` execution.
 - **No C module is imported.** The parser's triples come from N2's `parseRows`;
   the check is restated here over N5's `haveSubUids`. Nothing under `Sealean/C/`
   is imported, so no admitted `Program` is a premise of any theorem below
@@ -421,8 +423,10 @@ theorem twoRowKernelPost :
 
 **What is not proved here.** The post itself is the extern call rule's output at
 the call site — `haveSubUidsKernel_satisfies` and the effectful step of
-`Sealean/Semantics/Extern.lean` — and it belongs to the source-execution
-composition (N11), which supplies it together with the byte tie. This page
+`Sealean/Semantics/Extern.lean` — and it remains an obligation of any component
+that models that call. The pilot composition of
+`docs/planning/newuidmap-pilot.md` does not supply it: it starts from the
+verifier's `sound` field, and its authority is the model's file scan. This page
 proves only the implication from that post to `Covers` and `Authorized`.
 
 ## 8. Fixtures
