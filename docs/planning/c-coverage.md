@@ -158,11 +158,13 @@ loudly, with the construct name and a position. The boundary is exact:
 
 - `break`, `continue`, `switch` and `goto` are refused as their own constructs.
   The `for` lowering is exact because no `break` or `continue` can escape it.
-- String expression storage is outside the subset: a string literal in
-  expression position is refused as `CabsEstring`. The one string position that
-  is accepted is a static assertion's message, and the adapter does not
-  translate or store it. There is no string object, no pointer to string data
-  and no string-valued source expression.
+- String expression storage is the library-call argument only: a string
+  literal argument of a call to a name in the front-end signature table
+  `libSig` is lowered to a fresh local byte array with its terminating NUL,
+  and the argument is `&name[0]`; a string literal in any other expression
+  position is refused as `CabsEstring`. A static assertion's message is
+  accepted and not translated or stored. No string object is otherwise
+  created and no string-typed source expression exists.
 - Designators are refused: an `Init_list` entry with a designator, a nested
   initializer list, a non-integral element type and too many initializers are
   each an `Init_list` refusal. `{1}` and `{1,2,3,4}` are the admitted shapes.

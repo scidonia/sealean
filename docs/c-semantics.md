@@ -145,7 +145,13 @@ accessed fields (`docs/planning/pillow-source-pin.md` §2, §11):
 fields with `buffer` at 56 and `context` at 64), `JPEGSTATE` (size 1080,
 align 8; `cinfo` at 16 as a `jpeg_decompress_struct`) and
 `jpeg_decompress_struct` (size 632, align 8; `output_width` at 136 as `u32`,
-`output_components` at 148 as `int`). The two codec-state keys carry a release
+`output_components` at 148 as `int`). Beside the Pillow structs it records the
+newuidmap slice's two entries: `passwd` (size 48, align 8; `pw_name` at 0 as
+`u8 *`, `pw_uid` at 16 as `u32`), the host C library's LP64 `pwd.h` record,
+and `map_range` (size 24, align 8; `upper` at 0, `lower` at 8 and `count` at
+16, each `u64`), the pinned `lib/idmapping.h:14-18` declaration. Those offsets
+rest on the LP64 widths `docs/planning/newuidmap-source-pin.md` §2 records.
+The two codec-state keys carry a release
 suffix because the registry is keyed by name and one C tag carries two pinned
 layouts: each suffix names the release whose layout probe recorded the entry,
 so the 13.0.0 and 12.3.0 forms are distinct keys rather than one entry
@@ -1067,15 +1073,18 @@ semantics it borrows is the same one a compiler would target.
    Allocation and release are extern kernels with freshness, extent and release
    contracts (section 4); allocation is total, with no out-of-memory outcome.
 4. The struct layout is delivered as the front end's accessed-field registry:
-   `structInfo` holds the pinned `Wal`/`WalIndexHdr` and Pillow JPEG
+   `structInfo` holds the pinned `Wal`/`WalIndexHdr`, Pillow JPEG
    (`ImagingCodecStateInstance130`, `ImagingCodecStateInstance123`,
-   `JPEGSTATE`, `jpeg_decompress_struct`) entries, every field rule
-   checks its node against the entry, and `layoutOK` checks the registry's
-   consistency. What remains open is a complete layout function for arbitrary
-   structs, deriving the full size/offset table from declarations instead of
-   holding the accessed projection; the complete pinned tables stay in
+   `JPEGSTATE`, `jpeg_decompress_struct`) and newuidmap (`passwd`,
+   `map_range`) entries, every field rule checks its node against the entry,
+   and `layoutOK` checks the registry's consistency. What remains open is a
+   complete layout function for arbitrary structs, deriving the full
+   size/offset table from declarations instead of holding the accessed
+   projection; the complete pinned tables stay in
    `docs/planning/wal-source-pin.md` §2 and `docs/planning/pillow-source-pin.md`
-   §2.
+   §2, and the newuidmap entries rest on the pinned `lib/idmapping.h:14-18`
+   declaration and the host C library's LP64 `pwd.h` record
+   (`docs/planning/newuidmap-source-pin.md` §2).
 5. Addressable locals are closed: a local whose address is taken is promoted by
    the reader to a cell (`declCell`), and its reads, writes and address are the
    indexed lvalue at 0 and the cell pointer, so `&x` no longer restricts the
