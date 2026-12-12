@@ -106,9 +106,10 @@ The corpus check re-serialises each parsed file and requires the resulting
 bytes to equal the tracked file, so a splitter that drops, reorders or rewrites
 a field is caught.
 
-A tracked fixture file that is missing or unreadable is a setup error, not a
-failed row: the harness prints its diagnostic on stderr and exits 2 without a
-row or a summary.
+The fixtures group validates all four tracked files before it prints its first
+row: a tracked file that is missing or unreadable there is a setup error, not a
+failed row, and the harness prints its diagnostic on stderr and exits 2 with no
+row and no summary.
 
 ## 4. Mutation controls
 
@@ -301,9 +302,12 @@ Exit 1 means a row failed. Exit 2 means a usage error or a setup error: a
 missing or unusable named input, a pin-check failure, a missing compiler, an
 adapter compile failure, an unsupported `unsigned long` width, malformed
 reference output, a tracked fixture file that cannot be read, or a tracked
-fixture changed during the run. A setup error prints its diagnostic on stderr
-and exits 2 without a row or a summary; for a fixture file that is missing or
-unreadable the diagnostic is
+fixture changed during the run. A setup error detected before its group prints
+its first row prints the diagnostic on stderr and exits 2 with no row and no
+summary; one detected after some rows have printed leaves those rows on stdout
+and exits 2 without a summary. The rows group prints `adapter/sites` and
+`profile/ulong-64` before it reads the expected files, so a missing or
+unreadable expected file exits 2 after those rows with
 `newuidmap_differential.sh: cannot read fixture file: <root-relative path>`. A
 failure is never reported as a skip, and a skip is never counted as a pass.
 
@@ -434,10 +438,11 @@ harness.
 4. **`errno` is not compared.** Two rejections of the same field are the same
    observation even when the pinned helper would report different error codes.
 5. **The widths are observed, not proved.** The 64-bit `unsigned long` profile
-   is read from the compiled adapter and gated; a different target fails the
-   profile row instead of producing a different comparison.
-6. **The anchors are textual.** An upstream edit shifts lines, and a digest
-   catches file drift; the anchor check catches a stale span.
+   is read from the compiled adapter and gated; a different target is refused
+   by the profile gate with exit 2 before any comparison.
+6. **The anchors are documentation.** An upstream edit shifts lines, and a
+   digest catches file drift; the check counts the five literals in
+   `lib/idmapping.c` and does not verify the recorded line spans.
 7. **No claim about Lean or C correctness.** There is no theorem, no
    refinement statement and no correspondence to compiler output or machine
    code. There is no claim about `newuidmap` runtime behaviour, capability

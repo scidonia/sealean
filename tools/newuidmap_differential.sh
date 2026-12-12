@@ -1027,10 +1027,21 @@ reset_expected() {
   FMT_ORDER=()
 }
 
-load_expected_files() {
-  local conv_file=$1 fmt_file=$2 line n=0 id
+# Open a file a check is about to read.  FILE is the path actually opened; REL
+# is the name the diagnostic prints, which for the tracked corpus is the
+# root-relative path and for a control's temporary copy is that copy's path.
+require_readable_file() { # FILE REL
+  if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+    setup_error "cannot read fixture file: $2"
+  fi
+  { : <"$1"; } 2>/dev/null || setup_error "cannot read fixture file: $2"
+}
 
-  [ -f "$conv_file" ] || setup_error "expected file cannot be read: $conv_file"
+load_expected_files() {
+  local conv_file=$1 fmt_file=$2 line n=0 id conv_rel fmt_rel
+
+  conv_rel=${conv_file#"$ROOT"/}
+  require_readable_file "$conv_file" "$conv_rel"
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -1047,7 +1058,8 @@ load_expected_files() {
     EXP_FIELD[$id]=${FIELDS[5]}
   done < "$conv_file"
 
-  [ -f "$fmt_file" ] || setup_error "expected file cannot be read: $fmt_file"
+  fmt_rel=${fmt_file#"$ROOT"/}
+  require_readable_file "$fmt_file" "$fmt_rel"
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
