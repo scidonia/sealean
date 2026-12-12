@@ -7,7 +7,8 @@ The process reads are observations of the process's credentials, identity and
 pid; the credential change and the capability syscall are stated effects; the
 fail-stop contracts (`exit`, `abort`, `__assert_fail`) have no returning post at
 all; the compiler builtins initialize and clear a `va_list` object; `qsort`
-states the sorted permutation of the array. The `syscall` contract is the one
+states the array's permutation and extent, with orderedness by the call site's
+comparator deferred to the object-model item. The `syscall` contract is the one
 observed call site, `syscall(SYS_capset, hdrp, datap)` in
 `lib/idmapping.c`: its operation is a capability-set request, selected by the
 call site rather than by a generic escape hatch.

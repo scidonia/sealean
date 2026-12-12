@@ -183,7 +183,7 @@ Two consequences follow from that split:
   reaches them.
 
 The declared `bufferWrites` values are: `read [1]`, `fstat [1]`, `stat [1]`,
-`fgets [0]`, `getline [0]`, `getpwuid_r [1,3]`, `getpwnam_r [1,3]`,
+`fgets [0]`, `getline [0,1]`, `getpwuid_r [1,3]`, `getpwnam_r [1,3]`,
 `strcpy [0]`, `stpcpy [0]`, `memcpy [0]`, `bzero [0]`, `explicit_bzero [0]`,
 `vsnprintf [0]`, `vasprintf [0]`, `sscanf [2]` (the pinned `%d` call site's
 destination; the post states the conversion), `strsep [0]`, `qsort [0]`,
@@ -241,7 +241,7 @@ indices), `reads=`. A dash means the row declares `Effect.empty`.
 | `getc` | fd/file | 1 | `ExternFd` | fd=readPrefix |
 | `geteuid` | process | 0 | `ExternProcess` | creds=read |
 | `getgid` | process | 0 | `ExternProcess` | creds=read |
-| `getline` | fd/file | 3 | `ExternFd` | fd=readPrefix; errno↑ENOMEM; alloc=fresh; buf=[0] |
+| `getline` | fd/file | 3 | `ExternFd` | fd=readPrefix; errno↑ENOMEM; alloc=fresh; buf=[0,1] |
 | `getlogin` | process | 0 | `ExternProcess` | creds=read |
 | `getpid` | process | 0 | `ExternProcess` | — |
 | `getpwnam` | passwd/group | 1 | `ExternFd` | errno↑ENOENT; db=static |
@@ -351,7 +351,10 @@ libc proof.
 - **Effect.** `fd` tags `openFresh`, `closeTarget`, `readPrefix`,
   `writePrefix`, `statRecord`, `pathChange`, `streamWrap`; `fileGrowth` on the
   writers; `bufferWrites` `read [1]`, `fstat [1]`, `stat [1]`, `fgets [0]`,
-  `getline [0]`.
+  `getline [0,1]`. The single-code `errno` tag names the primary failure
+  (`open`: `ENOENT`); the post names the full set (`ENOENT` or `EACCES`), so the
+  declaration is narrower than the post by design, and the post is
+  authoritative.
 - **Failure.** The named errno in the table (`EBADF`, `ENOENT`, `EACCES`,
   `EIO`, `EINVAL`, `EPERM`, `EEXIST`) and `failedFrom`: the heap and every
   non-heap field except `errno` are unchanged (`failedFrom`,
@@ -374,17 +377,17 @@ the same section and carried by its row, with no separate projection theorem.
 The `getline` post is the one allocation in this family. Its core docstring
 states the residual gap verbatim:
 
-> the cell reached through the caller's `char **` (pointer), the cell reached
-> through the caller's size pointer, and every block other than the allocated
-> one are not framed by this contract; a call site binds them, and the frame is
-> a later refinement obligation.
+> the two caller cells are bound at the call site, and every block other than
+> the allocated one is not framed by this contract; the frame is a later
+> refinement obligation.
 
 The post itself does state the allocated block's effect:
 `w'.mem.blocks blk = some (stringBlock line)`, with `blk = w.mem.next`,
 `w'.mem.next = blk + 1`, the line's bytes and NUL, and the caller pointer cell
-holding `blk`. `bufferWrites` names the pointer cell (`[0]`); the size cell is
-named by the post (`memU64At`) but not by `bufferWrites`, which is the gap the
-docstring records.
+holding `blk`. `bufferWrites` names both caller cells (`[0,1]`), and the post
+states their contents (`memPtrAt` for the pointer cell, `memU64At` for the size
+cell). The failure alternative is `-1` with `ENOMEM` only, the errno the effect
+declares.
 
 ### string/format (23 symbols, `ExternString`)
 
@@ -397,10 +400,11 @@ docstring records.
   (`strcpy`, `stpcpy`), the copied bytes (`memcpy`), the zeroed destination
   (`bzero`, `explicit_bzero`), the base-10 decimal value
   with `*endp` and `ERANGE` (`strtoimax`, `strtoumax`), the `%d` destination
-  cell and return count of the pinned `sscanf` call site, and the rendering
-  with its required length
+  cell and return count of the pinned `sscanf` call site, and the returned
+  length with the fitting NUL-terminated prefix of one rendering
   (`vsnprintf`, `vasprintf`, `printf`, `fprintf`, `vfprintf`, `fputs`,
-  `strerror`).
+  `strerror`); the rendering itself is the runtime's, a trusted assumption,
+  and no relation between it and the format or the `va_list` is claimed.
 - **Effect.** `bufferWrites` `strcpy [0]`, `stpcpy [0]`, `memcpy [0]`,
   `bzero [0]`, `explicit_bzero [0]`, `vsnprintf [0]`, `vasprintf [0]`,
   `sscanf [2]`, `strsep [0]`; `fileGrowth` on the stream appends; `alloc=fresh`
@@ -409,10 +413,11 @@ docstring records.
   `strchr_spn_laws`, `memcpy_laws`, `strto_laws`, `sscanf_laws`,
   `format_laws`.
 
-`vsnprintf`'s post states the return value is the length the full rendering
-needs; when `size > 0` the buffer holds the NUL-terminated prefix that fits and
-nothing beyond `size`. `vasprintf` allocates a fresh block and stores its base
-in the caller's pointer.
+`vsnprintf`'s post states the return value is the length of one rendering; when
+`size > 0` the buffer holds that rendering's NUL-terminated prefix that fits and
+nothing beyond `size`. The rendering is unconstrained by the format and the
+`va_list`: it is the runtime's, a trusted assumption. `vasprintf` allocates a
+fresh block and stores its base in the caller's pointer.
 
 `sscanf`'s contract is the observed `sscanf(owner, "%d", &owner_uid)` call: the
 format is exactly `%d`, and the post writes the parsed signed 32-bit value of
@@ -452,14 +457,19 @@ change.
   result cell and record buffer; the lock state for the lock calls.
 - **Postcondition.** The found row in the caller buffer with status `0`; an
   absent key with `ENOENT`; a short buffer with `ERANGE`; the static-record
-  variant returns a pointer into a reused block; the lock acquired or released.
-  The snapshot is unchanged in every case. The found record is the `pw_name`
-  pointer at the record's offset `0`, the name bytes and NUL at offset 32, and
-  `pw_uid`/`pw_gid` at offsets 16 and 20; the buffer bound covers the record's
-  fixed 32-byte part plus the name and its NUL.
+  variant returns a pointer into a reused block holding the matched row's
+  record in the same layout; the lock acquired or released. The snapshot is
+  unchanged in every case, and the static lookup leaves the world unchanged.
+  The record is the `pw_name` pointer at the record's offset `0`, the name
+  bytes and NUL at offset 32, and `pw_uid`/`pw_gid` at offsets 16 and 20; the
+  `_r` buffer bound covers the record's fixed 32-byte part plus the name and
+  its NUL.
 - **Effect.** `db=static` on `getpwnam`/`getpwuid`, `db=result` on the `_r`
   variants, `db=lock` on `lckpwdf`/`ulckpwdf`; `bufferWrites [1,3]` on the `_r`
-  lookups; `errno↑ENOENT`, `errno↑EAGAIN`, `errno↑EPERM`.
+  lookups; `errno↑ENOENT`, `errno↑EAGAIN`, `errno↑EPERM`. The single-code
+  `errno` tag names the primary failure (`ENOENT` on the lookups); the `_r`
+  posts also name `ERANGE`, so the declaration is narrower than the post by
+  design, and the post is authoritative.
 - **Laws.** `passwd_lookup_laws`, `passwd_lock_laws`.
 
 ### alloc (5 symbols, `ExternFd`)
@@ -560,7 +570,12 @@ except `errno` are unchanged. The observed codes:
 | `EAGAIN` | `lckpwdf` |
 | `EEXIST` | `mkostemp` |
 | `ENOMEM` | `malloc`, `calloc`, `reallocarray`, `strdup`, `vasprintf`, `getline` |
-| `ERANGE` | `strtoimax`, `strtoumax` |
+| `ERANGE` | `strtoimax`, `strtoumax`, `getpwuid_r`, `getpwnam_r` |
+
+A contract's effect carries one `ErrnoPolicy` code. Where the post admits more
+than one (`open`: `ENOENT`/`EACCES`; `getpwuid_r`/`getpwnam_r`:
+`ENOENT`/`ERANGE`), the tag names the primary failure, the post names the full
+set, and the post is authoritative.
 
 Three contracts are fail-stop: `exit`, `abort` and `__assert_fail` have
 `noReturn := true`, `post := False`, and are excluded from `Realized`. They
@@ -592,11 +607,11 @@ establishes:
 | `access_laws`, `link_laws`, `unlink_laws`, `rename_laws`, `utime_laws`, `fchmod_laws`, `fchown_laws`, `mkostemp_laws` | each path call's path-table or stat-table change, its success-only metadata result, and its named failure |
 | `path_laws` | the `unlink` removal and the `mkostemp` fresh descriptor as one projection of the path family |
 | `malloc_laws`, `calloc_laws`, `realloc_laws`, `free_laws`, `strdup_laws` | a fresh block and extent, zeroed bytes, the preserved prefix with the old block released, the release without corruption, the copied string with its NUL |
-| `passwd_lookup_laws` | the found row in the caller buffer at status 0, the absent key at `ENOENT`, the short buffer at `ERANGE`, and the unchanged snapshot |
+| `passwd_lookup_laws` | the found row at status 0 — in the caller buffer for the `_r` forms and in the reused static block for `getpwnam`/`getpwuid` — the absent key at `ENOENT`, the short buffer at `ERANGE`, and the unchanged snapshot |
 | `passwd_lock_laws` | the lock acquired or released, with the failure alternative |
 | `strlen_length` | the result is the first-NUL index and the memory is unchanged |
 | `strcmp_laws`, `strcpy_laws`, `strchr_spn_laws`, `memcpy_laws` | the comparison sign, the copied bytes and NUL, the found pointer, the span, the split pointer, and the destination footprint |
-| `strto_laws`, `sscanf_laws`, `format_laws` | the base-10 parsed value and end pointer, `ERANGE`, the `%d` destination and result, the rendered bytes and required length, the stream append |
+| `strto_laws`, `sscanf_laws`, `format_laws` | the base-10 parsed value and end pointer, `ERANGE`, the `%d` destination and result, one rendering's required length and fitting prefix, the stream append |
 | `credential_laws`, `atexit_laws`, `time_laws`, `syscall_laws` | the credential value, the effective-id change, the appended handler, the unchanged clock, the capset request's result |
 | `fail_stop_laws` | the three fail-stop contracts have no returning post |
 | `dl_laws`, `syslog_laws`, `qsort_laws`, `builtin_laws` | the handle/address/error results, the appended log record, the permutation with the array's extent, the `va_list` write and clear |

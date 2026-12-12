@@ -472,20 +472,20 @@ def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       w'.fds = w.fds.update ho { e with off := e.off + line.length } ∧
       w'.files = w.files ∧ w'.errno = w.errno) ∨
     (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
-      ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+      ∃ hb : Block, ∃ ho : Offset,
       args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
-      failedFrom w err w')
+      failedFrom w .enomem w')
 
 /-- `getline`'s core. The post states the allocation's effect: the block the call
-allocates is `stringBlock line`, holding the line's bytes and its NUL. The
-residual gap is stated rather than implied: the cell reached through the caller's
-`char **` (pointer), the cell reached through the caller's size pointer, and
-every block other than the allocated one are not framed by this contract; a call
-site binds them, and the frame is a later refinement obligation. -/
+allocates is `stringBlock line`, holding the line's bytes and its NUL, and the
+declared `bufferWrites` names the caller's `char **` cell and size cell. The
+residual gap is stated rather than implied: the two caller cells are bound at the
+call site, and every block other than the allocated one is not framed by this
+contract; the frame is a later refinement obligation. -/
 def getlineCore : Core where
   pre := getlinePre
   post := getlinePost
-  effect := { Effect.empty with fd := .readPrefix, alloc := .fresh, errno := .onFailure .enomem, bufferWrites := [0]}
+  effect := { Effect.empty with fd := .readPrefix, alloc := .fresh, errno := .onFailure .enomem, bufferWrites := [0, 1]}
 
 /-- The `getline` contract. -/
 def getlineContract : Contract := getlineCore.toContract "getline" .fdFile ⟨3, false⟩
@@ -1114,20 +1114,20 @@ theorem getline_laws :
             memU64At w'.mem np no (line.length + 1) ∧
             w'.fds.lookup ho = some { e with off := e.off + line.length }) ∨
           (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
-            ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+            ∃ hb : Block, ∃ ho : Offset,
             args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
-            w'.fds = w.fds ∧ w'.errno = some err) := by
+            w'.fds = w.fds ∧ w'.errno = some .enomem) := by
   intro w args w' v h
   simp only [getlineCore, getlinePost] at h
   rcases h with ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
       hv, hnext, hblocks, hptr, hn, hbytes, hcell, hfds, hfiles, herr⟩ |
-    ⟨pp, po, np, no, hb, ho, err, hargs, hv, hfail⟩
+    ⟨pp, po, np, no, hb, ho, hargs, hv, hfail⟩
   · refine Or.inl ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
       hv, hnext, hblocks, hptr, hn, ?_⟩
     rw [hfds, FdTable.lookup_update_self]
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨pp, po, np, no, hb, ho, err, hargs, hv, hfds, herrno⟩
+    exact Or.inr ⟨pp, po, np, no, hb, ho, hargs, hv, hfds, herrno⟩
 
 /-- `fseek` succeeds with the new offset in the handle's entry. -/
 theorem fseek_laws :
@@ -1662,12 +1662,14 @@ def getpwnamPre (w : World) (args : List Val) : Bool :=
      | _ => false)
 
 /-- `getpwnam`'s post: the static record pointer for a snapshot row with that
-name, or null with `ENOENT`. The snapshot is never changed. -/
+name, the static block holding that row's record, or null with `ENOENT`. The
+snapshot is never changed. -/
 def getpwnamPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
       args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
       w.passwd.find? (fun r => r.name = name) = some row ∧
-      v = .ptr passwdStaticBlock 0 ∧ w' = w) ∨
+      v = .ptr passwdStaticBlock 0 ∧ w' = w ∧
+      passwdRecordAt w.mem passwdStaticBlock 0 row) ∨
     (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8,
       args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
       w.passwd.find? (fun r => r.name = name) = none ∧
@@ -1686,12 +1688,13 @@ def getpwuidPre (w : World) (args : List Val) : Bool :=
   w.wellFormedB && (match args with | [.int _] => true | _ => false)
 
 /-- `getpwuid`'s post: the static record pointer for the snapshot row with that
-uid, or null with `ENOENT`. -/
+uid, the static block holding that row's record, or null with `ENOENT`. -/
 def getpwuidPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ uid : Nat, ∃ row : PasswdRow,
       args = [.int (uid : Int)] ∧
       w.passwd.find? (fun r => r.uid = uid) = some row ∧
-      v = .ptr passwdStaticBlock 0 ∧ w' = w) ∨
+      v = .ptr passwdStaticBlock 0 ∧ w' = w ∧
+      passwdRecordAt w.mem passwdStaticBlock 0 row) ∨
     (∃ uid : Nat, args = [.int (uid : Int)] ∧
       w.passwd.find? (fun r => r.uid = uid) = none ∧
       v = .ptr 0 0 ∧ failedFrom w .enoent w')
@@ -1831,10 +1834,37 @@ theorem failedFrom_passwd {w w' : World} {e : Errno} (h : failedFrom w e w') :
 
 /-! ## passwd/group laws -/
 
-/-- A `_r` lookup is a snapshot read plus a caller-buffer record: a found row
-returns status `0` and the record, an absent key returns `ENOENT`, a short buffer
-returns `ERANGE`, and the snapshot is never changed. -/
+/-- A lookup is a snapshot read: a found row returns the snapshot record — in the
+caller buffer at status `0` for the `_r` forms, at the reused static block for
+`getpwnam`/`getpwuid` — an absent key returns `ENOENT`, a short buffer returns
+`ERANGE`, and the snapshot is never changed. -/
 theorem passwd_lookup_laws :
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getpwnamCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
+            args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
+            w.passwd.find? (fun r => r.name = name) = some row ∧
+            v = .ptr passwdStaticBlock 0 ∧ w'.mem = w.mem ∧
+            w'.passwd = w.passwd ∧
+            passwdRecordAt w'.mem passwdStaticBlock 0 row) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8,
+            args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
+            w.passwd.find? (fun r => r.name = name) = none ∧
+            v = .ptr 0 0 ∧ w'.passwd = w.passwd ∧
+            w'.errno = some .enoent)) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getpwuidCore.post w args w' v →
+        (∃ uid : Nat, ∃ row : PasswdRow,
+            args = [.int (uid : Int)] ∧
+            w.passwd.find? (fun r => r.uid = uid) = some row ∧
+            v = .ptr passwdStaticBlock 0 ∧ w'.mem = w.mem ∧
+            w'.passwd = w.passwd ∧
+            passwdRecordAt w'.mem passwdStaticBlock 0 row) ∨
+          (∃ uid : Nat,
+            args = [.int (uid : Int)] ∧
+            w.passwd.find? (fun r => r.uid = uid) = none ∧
+            v = .ptr 0 0 ∧ w'.passwd = w.passwd ∧
+            w'.errno = some .enoent)) ∧
     (∀ (w : World) (args : List Val) (w' : World) (v : Val),
       getpwuidrCore.post w args w' v →
         (∃ uid : Nat, ∃ buf : Block, ∃ bo : Offset, ∃ bl : Nat, ∃ res : Block,
@@ -1880,7 +1910,25 @@ theorem passwd_lookup_laws :
             bl < pwNameBytesOff + row.name.length + 1 ∧
             v = .int (Errno.erange.number) ∧
             memPtrAt w'.mem res ro (.ptr 0 0) ∧ w'.passwd = w.passwd)) := by
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro w args w' v h
+    simp only [getpwnamCore, getpwnamPost] at h
+    rcases h with hf | hf
+    · obtain ⟨b, o, name, row, hargs, hcs, hfind, hv, hw, hrec⟩ := hf
+      subst hw
+      exact Or.inl ⟨b, o, name, row, hargs, hcs, hfind, hv, rfl, rfl, hrec⟩
+    · obtain ⟨b, o, name, hargs, hcs, hfind, hv, hfail⟩ := hf
+      rcases hfail with ⟨-, -, -, -, hpasswd, -, -, -, -, -, -, -, herrno⟩
+      exact Or.inr ⟨b, o, name, hargs, hcs, hfind, hv, hpasswd, herrno⟩
+  · intro w args w' v h
+    simp only [getpwuidCore, getpwuidPost] at h
+    rcases h with hf | hf
+    · obtain ⟨uid, row, hargs, hfind, hv, hw, hrec⟩ := hf
+      subst hw
+      exact Or.inl ⟨uid, row, hargs, hfind, hv, rfl, rfl, hrec⟩
+    · obtain ⟨uid, hargs, hfind, hv, hfail⟩ := hf
+      rcases hfail with ⟨-, -, -, -, hpasswd, -, -, -, -, -, -, -, herrno⟩
+      exact Or.inr ⟨uid, hargs, hfind, hv, hpasswd, herrno⟩
   · intro w args w' v h
     simp only [getpwuidrCore, passwdUidLookupPost] at h
     rcases h with hf | hf | hf
