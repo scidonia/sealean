@@ -44,8 +44,9 @@
 #     tree, a copy without one noting that on stderr and skipping only that
 #     comparison. A throwaway copy of the
 #     harness whose composite run no longer calls the controls group prints
-#     the fixtures and rows groups only -- exit 0, no control/ row and no FAIL
-#     row -- so A2's control-row requirement is what rejects it; the same
+#     the fixtures and rows groups and, when the page is present, the docs
+#     group -- exit 0, no control/ row and no FAIL row -- so A2's control-row
+#     requirement is what rejects it; the same
 #     copy's --fixtures run keeps the twelve fixtures rows and its --controls
 #     run keeps the three control rows, so the one removed call reaches no
 #     other group.
@@ -114,6 +115,7 @@ CONV_CASES_REL=$DIFF_DIR/conversion.cases.tsv
 CONV_EXPECTED_REL=$DIFF_DIR/conversion.expected.tsv
 FMT_CASES_REL=$DIFF_DIR/formatting.cases.tsv
 FMT_EXPECTED_REL=$DIFF_DIR/formatting.expected.tsv
+DOCS_PAGE_REL=docs/planning/newuidmap-differential.md
 
 ADAPTER=$ROOT/$DIFF_DIR/adapter.c
 REFERENCE_WRONG=$ROOT/$DIFF_DIR/reference_wrong.sh
@@ -552,10 +554,11 @@ done
 
 # A throwaway copy of the harness and every input its root resolves. The pin
 # tool and its two manifests are copied so the copy's pin check resolves; the
-# adapter source and the four tracked fixtures are copied and verified
-# byte-identical with cmp. Its composite run no longer calls the controls
-# group; the scenario verifies that difference against the extracted function
-# body so that no other line is claimed to differ.
+# adapter source, the four tracked fixtures and, when it exists, the
+# reader-facing page are copied and verified byte-identical with cmp. Its
+# composite run no longer calls the controls group; the scenario verifies that
+# difference against the extracted function body so that no other line is
+# claimed to differ.
 CUT=$tmp/cut
 CUT_TOOL=$CUT/tools/newuidmap_differential.sh
 
@@ -570,10 +573,17 @@ stage_cut_tree() {
   for rel in "${FIXTURE_RELS[@]}"; do
     cp -- "$ROOT/$rel" "$CUT/$rel" || return 1
   done
+  if [ -f "$ROOT/$DOCS_PAGE_REL" ]; then
+    mkdir -p -- "$CUT/${DOCS_PAGE_REL%/*}" || return 1
+    cp -- "$ROOT/$DOCS_PAGE_REL" "$CUT/$DOCS_PAGE_REL" || return 1
+  fi
   cmp -s -- "$ADAPTER" "$CUT/$DIFF_DIR/adapter.c" || return 1
   for rel in "${FIXTURE_RELS[@]}"; do
     cmp -s -- "$ROOT/$rel" "$CUT/$rel" || return 1
   done
+  if [ -f "$ROOT/$DOCS_PAGE_REL" ]; then
+    cmp -s -- "$ROOT/$DOCS_PAGE_REL" "$CUT/$DOCS_PAGE_REL" || return 1
+  fi
 }
 
 # The copy drops the three-line controls block of the composite run: the

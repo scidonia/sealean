@@ -4,7 +4,8 @@
 #
 # With no mode, every group whose inputs are available runs in this order:
 # --fixtures always; --rows when --source or --reference is given; --controls
-# when --source is given. --fixtures validates the tracked fixture corpus:
+# when --source is given; --docs always. --fixtures validates the tracked
+# fixture corpus:
 # schema, case-id agreement, canonical order, byte hygiene, required boundary
 # cases and canonical bytes. Every check prints `PASS <row>`, `FAIL <row>:
 # <detail>` or `SKIP <row>: <detail>`; the script resolves the repository root
@@ -25,6 +26,22 @@ FMT_EXPECTED_REL=$DIFF_DIR/formatting.expected.tsv
 
 FIXTURE_RELS=("$CONV_CASES_REL" "$CONV_EXPECTED_REL" "$FMT_CASES_REL" "$FMT_EXPECTED_REL")
 
+DOCS_REL=docs/planning/newuidmap-differential.md
+DOCS_TOKENS=(
+  'bash tools/newuidmap_differential.sh --fixtures'
+  'bash tools/newuidmap_differential.sh --source "$SHADOW_SRC" --rows'
+  'bash tools/newuidmap_differential.sh --source "$SHADOW_SRC" --controls'
+  'bash tools/newuidmap_differential.sh --docs'
+  'conversion.cases.tsv'
+  'conversion.expected.tsv'
+  'formatting.cases.tsv'
+  'formatting.expected.tsv'
+  'fmt-distinct'
+  'conv-count-zero'
+  'conv-upper-max'
+  'SKIP'
+)
+
 TAB=$'\t'
 
 USAGE="usage: $PROG --help
@@ -33,10 +50,11 @@ USAGE="usage: $PROG --help
        $PROG --rows --source DIR [--reference EXE] [--cc CMD] [--work DIR]
        $PROG --rows --reference EXE [--work DIR]
        $PROG --controls --source DIR [--cc CMD] [--work DIR]
+       $PROG --docs [--work DIR]
 
   With no mode, every group whose inputs are available runs in this order: the
   fixtures group always; the rows group when --source or --reference is given;
-  the controls group when --source is given.
+  the controls group when --source is given; the docs group always.
 
   --fixtures       validate the tracked conversion and formatting fixture corpus
   --rows           compare conversion and formatting observations with the
@@ -44,6 +62,8 @@ USAGE="usage: $PROG --help
   --controls       apply the expected-side mutations to temporary copies and
                    require each to fail exactly the case it names (requires
                    --source)
+  --docs           check that docs/planning/newuidmap-differential.md records
+                   the harness's commands, fixture files and control case ids
   --source DIR     shadow-utils source tree at the pinned commit
   --reference EXE  executable that prints the observation protocol; not valid
                    with --controls, which compares the adapter's own
@@ -140,6 +160,11 @@ while [ "$#" -gt 0 ]; do
       MODE=controls
       shift
       ;;
+    --docs)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=docs
+      shift
+      ;;
     --work)
       [ "$#" -ge 2 ] || die_usage "option --work requires a directory"
       WORK_ARG=$2
@@ -194,7 +219,17 @@ if [ -z "$MODE" ]; then
   MODE=all
 fi
 
-if [ "$MODE" = rows ]; then
+if [ "$MODE" = docs ]; then
+  if [ -n "$SOURCE_ARG" ]; then
+    die_usage "--source is not valid with --docs"
+  fi
+  if [ -n "$REFERENCE_ARG" ]; then
+    die_usage "--reference is not valid with --docs"
+  fi
+  if [ -n "$CC_ARG" ]; then
+    die_usage "--cc is not valid with --docs"
+  fi
+elif [ "$MODE" = rows ]; then
   if [ -z "$SOURCE_ARG" ] && [ -z "$REFERENCE_ARG" ]; then
     die_usage "--rows requires --source or --reference"
   fi
@@ -817,6 +852,30 @@ run_check() {
   fi
 }
 
+# --- --docs: the reader-facing page --------------------------------------
+
+check_docs_tokens() {
+  local rel=$DOCS_REL file=$ROOT/$DOCS_REL token
+
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    printf 'cannot read %s' "$rel"
+    return 1
+  fi
+  for token in "${DOCS_TOKENS[@]}"; do
+    if ! grep -F -q -- "$token" "$file"; then
+      printf 'missing token in %s: %s' "$rel" "$token"
+      return 1
+    fi
+  done
+  return 0
+}
+
+run_docs() {
+  run_check docs/tokens check_docs_tokens
+}
+
+# --- --fixtures: the tracked corpus --------------------------------------
+
 run_fixtures() {
   run_check fixtures/schema-conversion-cases check_schema_conversion_cases
   run_check fixtures/schema-conversion-expected check_schema_conversion_expected
@@ -1370,6 +1429,7 @@ run_all() {
   if [ -n "$SOURCE_ARG" ]; then
     run_controls
   fi
+  run_docs
 }
 
 case $MODE in
@@ -1381,6 +1441,9 @@ case $MODE in
     ;;
   controls)
     run_controls
+    ;;
+  docs)
+    run_docs
     ;;
   all)
     run_all
