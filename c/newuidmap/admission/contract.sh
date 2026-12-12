@@ -17,7 +17,8 @@
 #   --update-page     rewrite the page's generated digest lines from the
 #                     committed tables; a no-op on an up-to-date page
 #   --self-test       run one mutation control per assertion group and require
-#                     each to flip its own group
+#                     each to flip its own group (C10 is not mutated; C5 and
+#                     C7 each add a second control)
 #
 # One PASS/FAIL line per assertion, a final "N passed, M failed", and exit 0
 # iff every assertion passed.  Exit 2 is reserved for the harness's own usage
@@ -182,13 +183,14 @@ c2_check() {
     case "$note" in
       *lib/Makefile.am:*) f=lib/Makefile.am ;;
       *src/Makefile.am:*) f=src/Makefile.am ;;
-      *) continue ;;
+      *) printf '  unit %s: note cites no Makefile.am line\n' "$subject" >&2
+         bad=$((bad + 1)); continue ;;
     esac
     ln=${note#*Makefile.am:}; ln=${ln%%[!0-9]*}
     line=$(sed -n "${ln}p" "$SOURCE/$f")
     if [ "$f" = src/Makefile.am ]; then
       case "$line" in
-        *LDADD*) : ;;
+        *newuidmap_LDADD*) : ;;
         *) printf '  unit %s: src/Makefile.am:%s is not the link line\n' "$subject" "$ln" >&2
            bad=$((bad + 1)) ;;
       esac

@@ -121,7 +121,7 @@ therefore the objects the link pulls. The asserted project rows of the built
 | `FAILLOG_FILE` | `"/var/log/faillog"` | `configure.ac:97` |
 | `MAIL_SPOOL_DIR`, `MAIL_SPOOL_FILE` | undefined | `configure.ac:76`, `:87` |
 
-The compiler branches the asserted `__GNUC__` selects (gcc 15.3, the recorded tool row):
+The compiler branches selected by the recorded gcc's `__GNUC__` (gcc 15.3):
 
 - `lib/typetraits.h:14-24`: `__GNUC__` is 15, so the `typeof`-based
   `maxof`/`minof` definitions are selected, not the `__typeof__`-free ones.
@@ -249,7 +249,7 @@ bitfield rows are appended from the layout dump and therefore carry `units=1`):
 | enum declaration | 2 | 24 | `enum subid_type`, `enum subid_status` |
 | struct definition | 9 | 87 | the closure's own records and the two in `libsubid/subid.h` |
 | function pointer | 16 | 160 | `commonio_ops`, `subid_nss_ops` fields and their declarators |
-| inline definition | 68 | 220 | project headers included by the closure (`aprintf`, `fprintec`, `get_gid`, ...) |
+| inline definition | 68 | 220 | inline `FunctionDecl`s in the headers and units the closure includes (`aprintf`, `fprintec`, `get_gid`, ...) |
 | compound assignment | 5 | 5 | `+=` in the serializers |
 | switch | 4 | 4 | `subordinateio` range lookup, make and release |
 | static assertion | 1 | 1 | `lib/subordinateio.c:354` |
@@ -309,7 +309,7 @@ carry no declaring header. Roles come from the
 committed `roles.tsv` allowlist; `inventory.sh` refuses an external symbol that
 is not in it.
 
-| Class | Symbols | Call sites |
+| Class | Distinct symbols | Call sites |
 |---|---:|---:|
 | internal (closure) | 101 | 400 |
 | external (libc/system) | 83 | 570 |
@@ -387,7 +387,8 @@ because the closure is not the pin's six units. The load-bearing gaps:
   `T **`; a file-scope object definition is refused (`:1334`), which is how
   the `static struct commonio_ops` table in `subordinateio.c` and the string
   tables are written; aggregate initializers beyond a flat integral array are refused
-  (`:1083`).
+  (`:1053`, the `if !elem.isIntegral` guard; a struct or mixed list is refused
+  at `:1083`).
 - **Interface.** `Assignable` requires identical pointer types
   (`Sealean/C/Source/Typing.lean:159`), so the allocator family's `void *`
   does not assign to a `T *`. `libSig` knows five names
@@ -569,8 +570,9 @@ of them, compares them with the committed tables, checks each excluded unit
 against its `lib/Makefile.am` line or the link line, the gap anchors and inventory
 references, the unsupported list's coverage, the target coverage in both
 directions, the page digests and the existing pin contract, and with
-`--self-test` runs one mutation control per assertion group (fourteen controls
-under `--recorded-host`).
+`--self-test` runs one mutation control per assertion group (C10 is not
+mutated; C5 and C7 each add a second control, so fourteen controls run under
+`--recorded-host`).
 
 ## 13. What this page does not claim
 
