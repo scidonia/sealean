@@ -9,6 +9,7 @@ between them, the per-row and whole-text length arithmetic against
 the emitted bytes.
 -/
 
+import Sealean.Newuidmap.Alloc
 import Sealean.Newuidmap.Policy
 import Init.Data.Nat.ToString
 import Init.Data.Nat.Lemmas
@@ -18,9 +19,6 @@ import Init.Data.List.Lemmas
 import Init.Omega
 
 namespace Sealean.Newuidmap
-
-/-- C `ULONG_DIGITS` for a 64-bit `unsigned long`: `((WIDTHOF(unsigned long) + 9) / 10) * 3`. -/
-def ulongDigits : Nat := ((64 + 9) / 10) * 3
 
 /-- C `bufsize = (ULONG_DIGITS + 1) * 3 * ranges + 1`. -/
 def bufsize (ranges : Nat) : Nat := (ulongDigits + 1) * 3 * ranges + 1
@@ -145,8 +143,6 @@ def sampleBytes : List UInt8 :=
    52, 50, 57, 52, 57, 54, 55, 50, 57, 54, 32,
    49, 56, 52, 52, 54, 55, 52, 52, 48, 55, 51, 55, 48, 57, 53, 53, 49, 54, 49, 53, 32,
    54, 53, 53, 51, 54, 10]
-
-theorem ulongDigits_eq : ulongDigits = 21 := by decide
 
 theorem bufsize_eq (ranges : Nat) : bufsize ranges = 66 * ranges + 1 := by
   unfold bufsize
