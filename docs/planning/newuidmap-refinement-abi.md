@@ -223,13 +223,13 @@ Every law in this table is kernel-checked at the delivered revision.
 `bash tests/frontend/abi/check.sh` exits 0 on the delivered bytes, and its
 `Check.lean` census reports each of the 30 theorem names within the allowed
 axiom set below, with no `sorryAx`; the concrete witnesses in the table name
-the check's `--laws` and `--controls` rows, and a law without a direct row
-(`abiRecord_coverage`) is evidenced by the kernel census.
+the check's `--laws` and `--controls` rows, and a law with no direct row is
+evidenced by the kernel census.
 
 | Law | Statement | Witness |
 |---|---|---|
  | `packStruct_sound` | alignment divides size; members in bounds, aligned; bitfields fit | the `commonio_db` and `commonio_entry` pins; the zero-alignment counterexample is refused |
-| `packStruct_nonoverlap` | ordinary ranges disjoint; ordinary/bitfield and bitfield-run non-intersection | the nine pins |
+| `packStruct_nonoverlap` | ordinary ranges disjoint; ordinary/bitfield and bitfield-run non-intersection | `pack-pins` + `ctrl-overlap` |
 | `packUnion_sound` | aligned size; members at 0; within size | a `char[5]` + `int` union packs `(8,4)` |
 | `storeScalar_eff` | the stored range's effective type is `t` | `.u64` store of 7 at `(1,0)` |
 | `storeScalar_load` | the load is `encoded t v` | `.u64` 7; `.i8` 255 loads `-1` |
@@ -243,6 +243,7 @@ the check's `--laws` and `--controls` rows, and a law without a direct row
 | `funcPtr_store_load` | function pointer round trip | `subid_nss_ops.has_range` |
 | `initRecord_zero` | empty init leaves zero bytes | `subordinate_range` |
 | `initRecord_designated` | designated member loads the value | `subordinate_range.start` |
+| `initRecord_designated_canonical` | a canonical designated value loads back | `designated` (canonical `.u64` values 5 and 7) |
 | `compoundLit_fresh` | fresh block, next advances, packed size | the `compound-lit` row on `subordinate_range` |
 | `vaArg_advance` | index and value relation | a two-argument list |
 | `vaArg_exhausted` | exhausted cursor faults | index 2 of two arguments |
@@ -250,6 +251,11 @@ the check's `--laws` and `--controls` rows, and a law without a direct row
 | `ofSTy_size`/`ofSTy_align` | the source type's size/alignment is preserved | `array u32 2`, `struct map_range` |
 | `abiRecord_coverage` | every registered name resolves | the nine tags in `Abi.lean`; the kernel theorem (no `--laws` row) |
 | `resolveType_sound` / `checkTypeofLocal_sound` | the resolved type is the checked operand's type; the initializer is typed and assignable | `typeof(x)` at `.u32` accepted; a mismatched initializer refused |
+| `resolveType_named` | a named type form resolves to itself | kernel census; the `typeof` controls |
+| `resolveType_typeof` | a checked `typeof` operand resolves to its inferred type | `typeof` row |
+| `checkTypeofLocal_typeof` | an accepted local resolves the operand and checks the initializer | `typeof` row |
+| `checkTypeofImport_sound` | an importer operand carries `ExprTyping` and `Assignable` | kernel census; `typeof` row |
+| `checkTypeofLocal_objTy` | the resolved type embeds with `ofSTy` size and alignment | `ofsty` row + kernel census |
 
 The axiom policy is the repository's: `propext`, `Classical.choice` and
 `Quot.sound`, with no `sorryAx`. The runner's `Check.lean` census and the

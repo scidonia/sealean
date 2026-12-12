@@ -231,10 +231,9 @@ def layoutPins : List Pin :=
         , plain "start" 8 .u64
         , plain "count" 16 .u64 ] } ]
 
-/-! ## Approved bridge and registry statements
+/-! ## Bridge and registry laws
 
-The statements below are the checked form of the bridge and the pinned rows.
-Their proofs are the next slice's work. -/
+The statements below state the bridge and the pinned rows' laws. -/
 
 theorem abiLayoutPins {p : Pin} (hp : p ∈ layoutPins) :
     ∃ fls, packRecord p.record = some (p.size, p.align, fls) ∧ fls = p.fields := by

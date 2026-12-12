@@ -70,7 +70,7 @@ def checkTypeofLocal (Γ : EnvT) (l : TypeofLocal) : Except String STy :=
           if checkExpr Γ e && assignable e.ty t then .ok t
           else .error "initializer is not assignable to the resolved type"
 
-/-! ## Approved statements
+/-! ## Typing laws
 
 The statements below are the checked form of the typing rule above. -/
 

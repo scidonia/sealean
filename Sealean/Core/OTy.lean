@@ -718,10 +718,9 @@ private theorem any_alignZero_false {fields : List Field}
     exact hf' (by simp [hz])
   exact Nat.pos_iff_ne_zero.mpr hne
 
-/-! ## Approved layout statements
+/-! ## Layout laws
 
-The statements below are the checked form of the algorithm above. Their proofs
-are the next slice's work. -/
+The statements below state the algorithm's laws. -/
 
 theorem packStruct_sound {fields : List Field} {size align : Nat}
     {fls : List FieldLayout} (h : packStruct fields = some (size, align, fls)) :

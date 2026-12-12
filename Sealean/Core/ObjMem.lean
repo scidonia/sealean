@@ -706,7 +706,7 @@ private theorem initRecord_freshInv {m m' : ObjMem} {r : Ref} {d : RecordDef}
           simp only [hsb] at h
           exact initEntries_freshInv es 0 m0 m' h size (storeBytes_freshInv hsb hinv)
 
-/-! ## Approved memory statements
+/-! ## Memory laws
 
 The statements below are the checked form of the operations above. -/
 
