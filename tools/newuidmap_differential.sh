@@ -7,11 +7,13 @@
 # when --source is given; --docs always. --fixtures validates the tracked
 # fixture corpus:
 # schema, case-id agreement, canonical order, byte hygiene, required boundary
-# cases and canonical bytes. Every check prints `PASS <row>`, `FAIL <row>:
-# <detail>` or `SKIP <row>: <detail>`; the script resolves the repository root
-# from its own location, works in a fresh temporary directory (or the one named
-# by --work), prints one summary line, and exits 0 when no row failed, 1 when a
-# row failed, and 2 on a usage or setup error.
+# cases and canonical bytes. --e2e-fixtures validates the tracked end-to-end
+# corpus and its generated trace without a source tree. Every check prints
+# `PASS <row>`, `FAIL <row>: <detail>` or `SKIP <row>: <detail>`; the script
+# resolves the repository root from its own location, works in a fresh
+# temporary directory (or the one named by --work), prints one summary line,
+# and exits 0 when no row failed, 1 when a row failed, and 2 on a usage or
+# setup error.
 set -u
 export LC_ALL=C
 export TZ=UTC
@@ -25,6 +27,9 @@ FMT_CASES_REL=$DIFF_DIR/formatting.cases.tsv
 FMT_EXPECTED_REL=$DIFF_DIR/formatting.expected.tsv
 
 FIXTURE_RELS=("$CONV_CASES_REL" "$CONV_EXPECTED_REL" "$FMT_CASES_REL" "$FMT_EXPECTED_REL")
+
+E2E_CASES_REL=$DIFF_DIR/e2e.cases.tsv
+E2E_TRACE_REL=$DIFF_DIR/e2e.trace.tsv
 
 DOCS_REL=docs/planning/newuidmap-differential.md
 DOCS_TOKENS=(
@@ -51,6 +56,7 @@ USAGE="usage: $PROG --help
        $PROG --rows --reference EXE [--work DIR]
        $PROG --controls --source DIR [--cc CMD] [--work DIR]
        $PROG --docs [--work DIR]
+       $PROG --e2e-fixtures [--work DIR]
 
   With no mode, every group whose inputs are available runs in this order: the
   fixtures group always; the rows group when --source or --reference is given;
@@ -64,6 +70,7 @@ USAGE="usage: $PROG --help
                    --source)
   --docs           check that docs/planning/newuidmap-differential.md records
                    the harness's commands, fixture files and control case ids
+  --e2e-fixtures   validate the tracked end-to-end corpus and trace
   --source DIR     shadow-utils source tree at the pinned commit
   --reference EXE  executable that prints the observation protocol; not valid
                    with --controls, which compares the adapter's own
@@ -165,6 +172,11 @@ while [ "$#" -gt 0 ]; do
       MODE=docs
       shift
       ;;
+    --e2e-fixtures)
+      [ -z "$MODE" ] || die_usage "duplicate mode: $1"
+      MODE=e2e-fixtures
+      shift
+      ;;
     --work)
       [ "$#" -ge 2 ] || die_usage "option --work requires a directory"
       WORK_ARG=$2
@@ -242,6 +254,16 @@ elif [ "$MODE" = controls ]; then
   fi
   if [ -n "$REFERENCE_ARG" ]; then
     die_usage "--reference is not valid with --controls"
+  fi
+elif [ "$MODE" = e2e-fixtures ]; then
+  if [ -n "$SOURCE_ARG" ]; then
+    die_usage "--source is not valid with --e2e-fixtures"
+  fi
+  if [ -n "$REFERENCE_ARG" ]; then
+    die_usage "--reference is not valid with --e2e-fixtures"
+  fi
+  if [ -n "$CC_ARG" ]; then
+    die_usage "--cc is not valid with --e2e-fixtures"
   fi
 elif [ "$MODE" = all ]; then
   if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
@@ -1453,6 +1475,487 @@ run_controls() {
   fi
 }
 
+# --- --e2e-fixtures: the tracked end-to-end corpus and trace -------------
+
+declare -a E2E_CASE_IDS=()
+declare -A E2E_CASE_RANGES=()
+declare -A E2E_CASE_KNOWN=()
+
+# Load the cases file into E2E_CASE_IDS (case groups in file order, taken from
+# the well-formed four-field rows), E2E_CASE_RANGES (well-formed rows per case)
+# and E2E_CASE_KNOWN (every case id the file mentions). A row with a different
+# field count is the schema check's to report; it contributes no row to the
+# extent but still names its case, so one malformed row changes only that row.
+load_e2e_cases() {
+  local line n=0 id previous=
+  E2E_CASE_IDS=()
+  E2E_CASE_RANGES=()
+  E2E_CASE_KNOWN=()
+  require_fixture "$E2E_CASES_REL"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    [ -n "$id" ] || continue
+    E2E_CASE_KNOWN[$id]=1
+    [ "${#FIELDS[@]}" -eq 4 ] || continue
+    if [ "$id" != "$previous" ]; then
+      E2E_CASE_IDS+=("$id")
+      previous=$id
+    fi
+    E2E_CASE_RANGES[$id]=$(( ${E2E_CASE_RANGES[$id]:-0} + 1 ))
+  done < "$ROOT/$E2E_CASES_REL"
+}
+
+# The end-of-file shape shared by the two e2e fixtures: nonempty, LF-only,
+# exactly one trailing newline and no blank line. Return 1 with a diagnostic
+# naming REL and CHECK.
+check_e2e_file_bytes() { # REL CHECK
+  local rel=$1 check=$2 file=$ROOT/$1 size last penultimate
+
+  size=$(wc -c < "$file")
+  if [ "$size" -eq 0 ]; then
+    printf '%s: %s: case <header>: empty fixture file\n' "$rel" "$check"
+    return 1
+  fi
+  last=$(tail -c 1 -- "$file" | od -An -tu1 | tr -d ' \n')
+  if [ "$last" != "10" ]; then
+    printf '%s: %s: case <last line>: file does not end with a newline\n' "$rel" "$check"
+    return 1
+  fi
+  if [ "$size" -ge 2 ]; then
+    penultimate=$(tail -c 2 -- "$file" | head -c 1 | od -An -tu1 | tr -d ' \n')
+    if [ "$penultimate" = "10" ]; then
+      printf '%s: %s: case <last line>: file ends with a blank line\n' "$rel" "$check"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+check_e2e_cases_schema() {
+  local rel=$E2E_CASES_REL file=$ROOT/$E2E_CASES_REL
+  local line n=0 id field
+  require_fixture "$rel"
+  check_e2e_file_bytes "$rel" schema-e2e-cases || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then
+      if [ "$line" != $'case\tupper\tlower\tcount' ]; then
+        printf '%s: schema-e2e-cases: case <header>: expected header case<TAB>upper<TAB>lower<TAB>count\n' "$rel"
+        return 1
+      fi
+      continue
+    fi
+    if [[ $line == *$'\r'* ]]; then
+      printf '%s: schema-e2e-cases: case <line %d>: carriage return is not permitted\n' "$rel" "$n"
+      return 1
+    fi
+    split_tabs "$line"
+    id=${FIELDS[0]}
+    [ -n "$id" ] || id="<line $n>"
+    if [ "${#FIELDS[@]}" -ne 4 ]; then
+      printf '%s: schema-e2e-cases: case %s: expected 4 fields, found %d\n' "$rel" "$id" "${#FIELDS[@]}"
+      return 1
+    fi
+    for field in "${FIELDS[@]}"; do
+      case $field in
+        *\"*|*\'*)
+          printf '%s: schema-e2e-cases: case %s: quoted field is not permitted\n' "$rel" "$id"
+          return 1
+          ;;
+      esac
+      if [[ $field == ' '* ]]; then
+        printf '%s: schema-e2e-cases: case %s: field begins with a space\n' "$rel" "$id"
+        return 1
+      fi
+      if [[ $field == *' ' ]]; then
+        printf '%s: schema-e2e-cases: case %s: field ends with a space\n' "$rel" "$id"
+        return 1
+      fi
+    done
+  done < "$file"
+  return 0
+}
+
+check_e2e_cases_ids() {
+  local rel=$E2E_CASES_REL file=$ROOT/$E2E_CASES_REL
+  local line n=0 id previous= last_group= groups=0
+  local -A seen=()
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 4 ] || continue
+    id=${FIELDS[0]}
+    if [ -z "$id" ]; then
+      printf '%s: ids-e2e-cases: case <line %d>: empty case id\n' "$rel" "$n"
+      return 1
+    fi
+    if [[ ! $id =~ ^e2e-[a-z0-9-]+$ ]]; then
+      printf '%s: ids-e2e-cases: case %s: case id must match ^e2e-[a-z0-9-]+\$\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$id" != "$previous" ]; then
+      if [ -n "${seen[$id]+set}" ]; then
+        printf '%s: ids-e2e-cases: case %s: case rows are not contiguous or appear twice\n' "$rel" "$id"
+        return 1
+      fi
+      if [ -n "$last_group" ] && ! [[ $last_group < $id ]]; then
+        printf '%s: ids-e2e-cases: case %s: case ids are not strictly ascending\n' "$rel" "$id"
+        return 1
+      fi
+      seen[$id]=1
+      last_group=$id
+      previous=$id
+      groups=$((groups + 1))
+    fi
+  done < "$file"
+  if [ "$groups" -eq 0 ]; then
+    printf '%s: ids-e2e-cases: case <whole-file>: the cases file names no case\n' "$rel"
+    return 1
+  fi
+  return 0
+}
+
+check_e2e_trace_schema() {
+  local rel=$E2E_TRACE_REL file=$ROOT/$E2E_TRACE_REL
+  local line n=0 record id outcome bytes length bufsize fd
+  require_fixture "$rel"
+  check_e2e_file_bytes "$rel" schema-e2e-trace || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then
+      if [ "$line" != $'record\tcase\toutcome\tbytes\tlength\tbufsize\tfd' ]; then
+        printf '%s: schema-e2e-trace: case <header>: expected header record<TAB>case<TAB>outcome<TAB>bytes<TAB>length<TAB>bufsize<TAB>fd\n' "$rel"
+        return 1
+      fi
+      continue
+    fi
+    if [[ $line == *$'\r'* ]]; then
+      printf '%s: schema-e2e-trace: case <line %d>: carriage return is not permitted\n' "$rel" "$n"
+      return 1
+    fi
+    split_tabs "$line"
+    if [ "${#FIELDS[@]}" -ne 7 ]; then
+      printf '%s: schema-e2e-trace: case <line %d>: expected 7 fields, found %d\n' "$rel" "$n" "${#FIELDS[@]}"
+      return 1
+    fi
+    record=${FIELDS[0]}
+    id=${FIELDS[1]}
+    outcome=${FIELDS[2]}
+    bytes=${FIELDS[3]}
+    length=${FIELDS[4]}
+    bufsize=${FIELDS[5]}
+    fd=${FIELDS[6]}
+    [ -n "$id" ] || { printf '%s: schema-e2e-trace: case <line %d>: empty case id\n' "$rel" "$n"; return 1; }
+    case $record in
+      request|alloc|write) ;;
+      *)
+        printf '%s: schema-e2e-trace: case %s: record must be request, alloc or write: %s\n' "$rel" "$id" "$record"
+        return 1
+        ;;
+    esac
+    case $outcome in
+      ok|rejected|allocFailure|writeError|boundary-mismatch) ;;
+      *)
+        printf '%s: schema-e2e-trace: case %s: unpermitted outcome: %s\n' "$rel" "$id" "$outcome"
+        return 1
+        ;;
+    esac
+    if [ "$bytes" != "-" ] && [[ ! $bytes =~ ^([0-9a-f]{2})+$ ]]; then
+      printf '%s: schema-e2e-trace: case %s: bytes must be even-length lowercase hex or '-'\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$length" != "-" ] && [[ ! $length =~ ^[0-9]+$ ]]; then
+      printf '%s: schema-e2e-trace: case %s: length must be decimal or '-'\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$bufsize" != "-" ] && [[ ! $bufsize =~ ^[0-9]+$ ]]; then
+      printf '%s: schema-e2e-trace: case %s: bufsize must be decimal or '-'\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$fd" != "-" ] && [[ ! $fd =~ ^[0-9]+$ ]]; then
+      printf '%s: schema-e2e-trace: case %s: fd must be a non-negative decimal or '-'\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$record" = write ] && [ "$fd" = "-" ]; then
+      printf '%s: schema-e2e-trace: case %s: the write record must carry a descriptor\n' "$rel" "$id"
+      return 1
+    fi
+    if [ "$record" != write ] && [ "$fd" != "-" ]; then
+      printf '%s: schema-e2e-trace: case %s: only the write record carries a descriptor\n' "$rel" "$id"
+      return 1
+    fi
+  done < "$file"
+  return 0
+}
+
+check_e2e_trace_coverage() {
+  local rel=$E2E_TRACE_REL file=$ROOT/$E2E_TRACE_REL
+  local line n=0 rec id outcome i
+  local alloc_count=0 write_count=0 alloc_case= write_case=
+  local -A req_count=() req_outcome=()
+  local -a req_order=()
+  require_fixture "$rel"
+  load_e2e_cases
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 7 ] || continue
+    rec=${FIELDS[0]}
+    id=${FIELDS[1]}
+    outcome=${FIELDS[2]}
+    case $rec in
+      request)
+        req_count[$id]=$(( ${req_count[$id]:-0} + 1 ))
+        req_outcome[$id]=$outcome
+        req_order+=("$id")
+        ;;
+      alloc)
+        alloc_count=$((alloc_count + 1))
+        alloc_case=$id
+        ;;
+      write)
+        write_count=$((write_count + 1))
+        write_case=$id
+        ;;
+    esac
+  done < "$file"
+  for id in "${E2E_CASE_IDS[@]}"; do
+    if [ "${req_count[$id]:-0}" -ne 1 ]; then
+      printf '%s: coverage-e2e-trace: case %s: found %s request records, expected 1\n' "$rel" "$id" "${req_count[$id]:-0}"
+      return 1
+    fi
+  done
+  for id in "${!req_count[@]}"; do
+    if [ -z "${E2E_CASE_KNOWN[$id]+set}" ]; then
+      printf '%s: coverage-e2e-trace: case %s: request record names no case in the cases file\n' "$rel" "$id"
+      return 1
+    fi
+  done
+  if [ "${#req_order[@]}" -eq "${#E2E_CASE_IDS[@]}" ]; then
+    for i in "${!E2E_CASE_IDS[@]}"; do
+      if [ "${req_order[$i]}" != "${E2E_CASE_IDS[$i]}" ]; then
+        printf '%s: coverage-e2e-trace: request records are not in cases-file order at position %d: expected %s, found %s\n' \
+          "$rel" "$((i + 1))" "${E2E_CASE_IDS[$i]}" "${req_order[$i]}"
+        return 1
+      fi
+    done
+  fi
+  if [ "$alloc_count" -ne 1 ]; then
+    printf '%s: coverage-e2e-trace: case <alloc>: found %d alloc records, expected 1\n' "$rel" "$alloc_count"
+    return 1
+  fi
+  if [ "$write_count" -ne 1 ]; then
+    printf '%s: coverage-e2e-trace: case <write>: found %d write records, expected 1\n' "$rel" "$write_count"
+    return 1
+  fi
+  if [ -z "${E2E_CASE_KNOWN[$alloc_case]+set}" ]; then
+    printf '%s: coverage-e2e-trace: case %s: alloc record names no case in the cases file\n' "$rel" "$alloc_case"
+    return 1
+  fi
+  if [ "${req_outcome[$alloc_case]:-}" != ok ]; then
+    printf '%s: coverage-e2e-trace: case %s: alloc record names a case whose request record is not ok\n' "$rel" "$alloc_case"
+    return 1
+  fi
+  if [ -z "${E2E_CASE_KNOWN[$write_case]+set}" ]; then
+    printf '%s: coverage-e2e-trace: case %s: write record names no case in the cases file\n' "$rel" "$write_case"
+    return 1
+  fi
+  if [ "${req_outcome[$write_case]:-}" != ok ]; then
+    printf '%s: coverage-e2e-trace: case %s: write record names a case whose request record is not ok\n' "$rel" "$write_case"
+    return 1
+  fi
+  return 0
+}
+
+check_e2e_trace_bytes() {
+  local rel=$E2E_TRACE_REL file=$ROOT/$E2E_TRACE_REL
+  local line n=0 rec id outcome bytes length expected
+  local -A req_hex=()
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 7 ] || continue
+    if [ "${FIELDS[0]}" = request ] && [ "${FIELDS[2]}" = ok ]; then
+      req_hex[${FIELDS[1]}]=${FIELDS[3]}
+    fi
+  done < "$file"
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 7 ] || continue
+    rec=${FIELDS[0]}
+    id=${FIELDS[1]}
+    outcome=${FIELDS[2]}
+    bytes=${FIELDS[3]}
+    length=${FIELDS[4]}
+    case $rec in
+      request)
+        if [ "$outcome" = ok ]; then
+          if [ "$bytes" = "-" ] || [ -z "$bytes" ]; then
+            printf '%s: bytes-e2e-trace: case %s: ok request record has no bytes\n' "$rel" "$id"
+            return 1
+          fi
+          if [ "$length" != "$(( ${#bytes} / 2 ))" ]; then
+            printf '%s: bytes-e2e-trace: case %s: length %s is not half the hex length %d\n' \
+              "$rel" "$id" "$length" "${#bytes}"
+            return 1
+          fi
+          if [ "${FIELDS[5]}" = "-" ]; then
+            printf '%s: bytes-e2e-trace: case %s: ok request record has no extent\n' "$rel" "$id"
+            return 1
+          fi
+        elif [ "$outcome" = rejected ]; then
+          if [ "$bytes" != "-" ] || [ "$length" != "-" ] ||
+             [ "${FIELDS[5]}" != "-" ] || [ "${FIELDS[6]}" != "-" ]; then
+            printf '%s: bytes-e2e-trace: case %s: rejected request fields are not all '-'\n' "$rel" "$id"
+            return 1
+          fi
+        fi
+        ;;
+      write)
+        if [ "$outcome" = writeError ] || [ "$outcome" = boundary-mismatch ]; then
+          expected=${req_hex[$id]:-}
+          if [ -z "$expected" ]; then
+            printf '%s: bytes-e2e-trace: case %s: write record has no ok request record to compare with\n' "$rel" "$id"
+            return 1
+          fi
+          if [ "$bytes" != "$expected" ]; then
+            printf '%s: bytes-e2e-trace: case %s: write bytes differ from the request record\n' "$rel" "$id"
+            return 1
+          fi
+          if [ "$length" != "$(( ${#bytes} / 2 ))" ]; then
+            printf '%s: bytes-e2e-trace: case %s: write length %s is not half the hex length %d\n' \
+              "$rel" "$id" "$length" "${#bytes}"
+            return 1
+          fi
+        fi
+        ;;
+    esac
+  done < "$file"
+  return 0
+}
+
+check_e2e_trace_extent() {
+  local rel=$E2E_TRACE_REL file=$ROOT/$E2E_TRACE_REL
+  local line n=0 rec id outcome bufsize ranges expected
+  require_fixture "$rel"
+  load_e2e_cases
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 7 ] || continue
+    rec=${FIELDS[0]}
+    id=${FIELDS[1]}
+    outcome=${FIELDS[2]}
+    bufsize=${FIELDS[5]}
+    [ -n "${E2E_CASE_RANGES[$id]:-}" ] || continue
+    case $rec in
+      request) [ "$outcome" = ok ] || continue ;;
+      alloc|write) ;;
+      *) continue ;;
+    esac
+    ranges=${E2E_CASE_RANGES[$id]}
+    expected=$(( 66 * ranges + 1 ))
+    if [ "$bufsize" != "$expected" ]; then
+      printf '%s: extent-e2e-trace: case %s: %s extent %s, expected %d for %d row(s)\n' \
+        "$rel" "$id" "$rec" "$bufsize" "$expected" "$ranges"
+      return 1
+    fi
+  done < "$file"
+  return 0
+}
+
+check_e2e_trace_failures() {
+  local rel=$E2E_TRACE_REL file=$ROOT/$E2E_TRACE_REL
+  local line n=0 rec id outcome bytes length bufsize fd
+  require_fixture "$rel"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -eq 1 ] && continue
+    split_tabs "$line"
+    [ "${#FIELDS[@]}" -eq 7 ] || continue
+    rec=${FIELDS[0]}
+    id=${FIELDS[1]}
+    outcome=${FIELDS[2]}
+    bytes=${FIELDS[3]}
+    length=${FIELDS[4]}
+    bufsize=${FIELDS[5]}
+    fd=${FIELDS[6]}
+    case $rec in
+      request)
+        case $outcome in
+          ok) ;;
+          rejected)
+            if [ "$bytes" != "-" ] || [ "$length" != "-" ] ||
+               [ "$bufsize" != "-" ] || [ "$fd" != "-" ]; then
+              printf '%s: failures-e2e-trace: case %s: rejected request fields are not all '-'\n' "$rel" "$id"
+              return 1
+            fi
+            ;;
+          *)
+            printf '%s: failures-e2e-trace: case %s: request outcome %s, expected ok or rejected\n' "$rel" "$id" "$outcome"
+            return 1
+            ;;
+        esac
+        ;;
+      alloc)
+        if [ "$outcome" != allocFailure ]; then
+          printf '%s: failures-e2e-trace: case %s: alloc outcome %s, expected allocFailure\n' "$rel" "$id" "$outcome"
+          return 1
+        fi
+        if [ "$bytes" != "-" ] || [ "$length" != "-" ] ||
+           [ "$bufsize" = "-" ] || [ "$fd" != "-" ]; then
+          printf '%s: failures-e2e-trace: case %s: alloc record must carry an extent and no bytes or descriptor\n' "$rel" "$id"
+          return 1
+        fi
+        ;;
+      write)
+        if [ "$outcome" != writeError ]; then
+          printf '%s: failures-e2e-trace: case %s: write outcome %s, expected writeError\n' "$rel" "$id" "$outcome"
+          return 1
+        fi
+        if [ "$bytes" = "-" ] || [ "$length" = "-" ] ||
+           [ "$bufsize" = "-" ] || [ "$fd" = "-" ]; then
+          printf '%s: failures-e2e-trace: case %s: write record must carry bytes, a length, an extent and a descriptor\n' "$rel" "$id"
+          return 1
+        fi
+        ;;
+    esac
+  done < "$file"
+  return 0
+}
+
+run_e2e_fixtures() {
+  local rel
+
+  # Both fixtures are validated before the first row is printed, so an
+  # unreadable file exits 2 with nothing on stdout. A malformed row is a
+  # failed row of its schema check, not a setup error.
+  for rel in "$E2E_CASES_REL" "$E2E_TRACE_REL"; do
+    require_fixture "$rel"
+    { : <"$ROOT/$rel"; } 2>/dev/null || setup_error "cannot read fixture file: $rel"
+  done
+
+  run_check e2e/cases-schema check_e2e_cases_schema
+  run_check e2e/cases-ids check_e2e_cases_ids
+  run_check e2e/trace-schema check_e2e_trace_schema
+  run_check e2e/trace-coverage check_e2e_trace_coverage
+  run_check e2e/trace-bytes check_e2e_trace_bytes
+  run_check e2e/trace-extent check_e2e_trace_extent
+  run_check e2e/trace-failures check_e2e_trace_failures
+}
+
 # --- no mode: every group whose inputs are available --------------------
 
 run_all() {
@@ -1478,6 +1981,9 @@ case $MODE in
     ;;
   docs)
     run_docs
+    ;;
+  e2e-fixtures)
+    run_e2e_fixtures
     ;;
   all)
     run_all
