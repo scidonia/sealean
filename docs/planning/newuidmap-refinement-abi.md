@@ -133,8 +133,8 @@ storage-unit type for a bitfield), its relative bit offset and width.
 
  `packUnion` places every member at offset 0, refuses a bitfield member, and
  sets the size to `alignUp (max member size) (max member align)` with alignment
- `max 1 (max member align)`: the union size is alignUp of the maximum member
- size. `packRecord` dispatches on the record's kind.
+ `max 1 (max member align)`; the union size is alignUp of the maximum member size.
+ `packRecord` dispatches on the record's kind.
 
 The laws are:
 
@@ -167,23 +167,23 @@ does not enforce C's aliasing rules as a dynamic check.
   `[r.off, r.off + sizeOf t)` has effective type `some t`; the frame law leaves
   every other cell and every other effective-type entry unchanged.
 - `loadScalar m r t` uses the chunk of `t`; it returns the chunk's decoded value.
-  A signed load returns the signed interpretation of the stored word
-  (`Chunk.interpret`), so a store of the canonical word `255` at `.i8` loads as
-  `-1`. `Encodable t v` is the chunk's encodability (not `undef`; no undefined
+   So a signed load returns the signed interpretation of the stored word
+   (`Chunk.interpret`), and a store of the canonical word `255` at `.i8` loads
+   as `-1`. `Encodable t v` is the chunk's encodability (not `undef`; no undefined
   cell in the encoding) and `encoded t v` is the decoded value; `Canonical t v`
   is the chunk fixpoint (`v = encoded t v`). The scalar law states
   `loadScalar` after `storeScalar` is `encoded t v`, and the canonical corollary
   returns `v` when `v` is the fixpoint.
 - `byteView m r len` returns the `len` memory cells at `r` as `List MemVal`; a
-  dead or out-of-bounds range faults, and an undefined cell faults. Pointer
-  fragments are not bytes: a pointer's representation is eight fragments, and
-  the byte view of a pointer has no byte encoding claim. `byteView_storeScalar` states that the
+   dead or out-of-bounds range faults, and an undefined cell faults. Here
+   pointer fragments are not bytes: a pointer's representation is eight
+   fragments, and the byte view of a pointer has no byte encoding claim. `byteView_storeScalar` states that the
   view of a scalar store at its chunk size is the chunk's encoding.
 - A bitfield is read and written through the byte at its storage-unit offset.
   `loadBit` extracts `width` bits at `bit`; `storeBit` performs a byte
-  read-modify-write preserving the other bits. The bitfield law is width 1
-  (`storeBit_loadBit` and `storeBit_frame`); `bitFits` refuses a field that
-  crosses the byte or has zero width, and width 2 at bit 7 is refused.
+   read-modify-write preserving the other bits. The checked bitfield law: width 1
+   (`storeBit_loadBit` and `storeBit_frame`); `bitFits` refuses a field that
+   crosses the byte or has zero width, and width 2 at bit 7 is refused.
 - A union member is at offset 0, so the scalar store/load law applies to the
   member's own type; a load through a different member is the byte reinterpretation
   the core `Chunk` decode gives, not a value conversion.
