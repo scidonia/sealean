@@ -1,0 +1,1642 @@
+/-
+The descriptor, file and passwd/group contracts, and the allocation contracts:
+one named pre/post/effect contract per symbol, over the process world of
+`Sealean.Semantics.ExternWorld`.
+
+A contract states the observable the refinement reads — a fresh descriptor, a
+removed descriptor, a byte prefix and an offset advance, file growth, a stat
+record written into the caller's buffer, an immutable passwd snapshot, a fresh
+allocation and its release. It is not a proof of a library implementation. Each
+family law is a projection of the corresponding post relation; the concrete
+witnesses at the end of each section show the post is inhabited.
+-/
+
+import Sealean.Semantics.ExternWorld
+import Sealean.Semantics.Alloc
+
+namespace Sealean.Extern
+
+open Sealean.Contracts
+
+/-! ## File-table and record helpers -/
+
+/-- The first `n` bytes of `f` starting at `off`. -/
+def filePrefix (f : List UInt8) (off n : Nat) : List UInt8 := (f.drop off).take n
+
+/-- The integer a file byte denotes: the byte at `i`, or `0` past the end. -/
+def byteAt (f : List UInt8) (i : Nat) : Int := ((f.getD i 0 : UInt8)).toNat
+
+/-- `f` padded with zero bytes up to length `n`. -/
+def padTo (f : List UInt8) (n : Nat) : List UInt8 :=
+  f ++ List.replicate (n - f.length) (0 : UInt8)
+
+/-- The file after writing `bs` at `off`: the old prefix, the written bytes, and
+the old suffix, with a gap past the old end zero-filled. -/
+def fileSplice (f : List UInt8) (off : Nat) (bs : List UInt8) : List UInt8 :=
+  (padTo f off).take off ++ bs ++ f.drop (off + bs.length)
+
+/-- Byte offset of `st_uid` in the stat record. -/
+def statUidOff : Offset := 24
+/-- Byte offset of `st_gid` in the stat record. -/
+def statGidOff : Offset := 28
+/-- The size of the stat record the contract writes. -/
+def statSize : Nat := 144
+
+/-- The block identity of a stream handle: an address outside every caller
+allocation. A handle is identified by its descriptor, which is its offset. -/
+def fileHandleBlock : Block := 2 ^ 20 + 1
+
+/-- The handle a stream constructor returns for descriptor `fd`. -/
+def fileHandle (fd : Nat) : Val := .ptr fileHandleBlock fd
+
+/-- A heap with block `1` holding `bs` and a NUL, wholly writable, and no other
+live block. The fixture the string and path witnesses are stated over. -/
+def heapWithString (bs : List UInt8) : Mem where
+  blocks := fun x =>
+    if x = 1 then
+      some { size := bs.length + 1
+             data := fun j => if j < bs.length then MemVal.byte (bs.getD j 0) else MemVal.byte 0
+             writable := fun _ => true }
+    else none
+  next := 2
+
+/-- The cells of a string fixture hold the bytes. -/
+theorem heapWithString_bytes (bs : List UInt8) :
+    memBytesEq (heapWithString bs) 1 0 bs := by
+  intro i hi
+  have hle : i < bs.length + 1 := Nat.lt_of_lt_of_le hi (Nat.le_succ bs.length)
+  simp [heapWithString, Mem.cell?, hi, hle]
+
+/-- The cells of a string fixture hold the bytes and then a NUL. -/
+theorem heapWithString_cstring (bs : List UInt8) :
+    CStringAt (heapWithString bs) 1 0 bs := by
+  unfold CStringAt CStringAtB
+  rw [Bool.and_eq_true]
+  refine ⟨?_, ?_⟩
+  · rw [memBytesEqB_eq]
+    exact heapWithString_bytes bs
+  · rw [decide_eq_true]
+    simp [heapWithString, Mem.cell?]
+
+/-! ## fd/file contracts -/
+
+/-- `open`'s precondition: a well-formed world and a path pointer. -/
+def openPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _, .int _, .int _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `open`'s post: a fresh descriptor at the table's next identity, offset `0`,
+file bytes unchanged, or `-1` with `ENOENT`. -/
+def openPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int, ∃ path : List UInt8,
+      args = [.ptr b o, .int fl, .int md] ∧ CStringAt w.mem b o path ∧
+      w.fds.lookup w.fds.next = none ∧
+      v = .int (w.fds.next : Int) ∧
+      w'.fds = w.fds.install
+        { path := path, off := 0, readable := true, writable := true,
+          append := false, eof := false } ∧
+      w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int,
+      args = [.ptr b o, .int fl, .int md] ∧ v = .int (-1) ∧
+      failedFrom w .enoent w')
+
+/-- The `open` contract. -/
+def openCore : Core where
+  pre := openPre
+  post := openPost
+  effect := { Effect.empty with fd := .openFresh, errno := .onFailure .enoent }
+
+def openContract : Contract := openCore.toContract "open" .fdFile ⟨3, false⟩
+
+/-- `close`'s precondition: a live descriptor. -/
+def closePre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd] => decide (0 ≤ fd) && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `close`'s post: `0` and exactly the named descriptor removed, or `-1` with
+`EBADF`. -/
+def closePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, args = [.int (fd : Int)] ∧
+      v = .int 0 ∧ w'.fds = w.fds.erase fd ∧
+      w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ fd : Nat, args = [.int (fd : Int)] ∧ v = .int (-1) ∧
+      failedFrom w .ebadf w')
+
+/-- The `close` contract. -/
+def closeCore : Core where
+  pre := closePre
+  post := closePost
+  effect := { Effect.empty with fd := .closeTarget, errno := .onFailure .ebadf }
+
+def closeContract : Contract := closeCore.toContract "close" .fdFile ⟨1, false⟩
+
+/-- `read`'s precondition: a live descriptor and a writable caller buffer. -/
+def readPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd, .ptr b o, .int n] =>
+         decide (0 ≤ fd) && decide (0 ≤ n) &&
+           w.mem.inBounds b o n.toNat && w.mem.writable b o n.toNat &&
+           (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `read`'s post: the requested prefix, the count, the advanced offset, the
+buffer holding those bytes, and every other field unchanged. -/
+def readPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
+    ∃ bytes : List UInt8,
+      args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
+      w.fds.lookup fd = some e ∧
+      bytes = filePrefix (w.files e.path) e.off n ∧
+      v = .int (bytes.length : Int) ∧
+      w'.fds = w.fds.update fd
+        { e with off := e.off + bytes.length,
+                 eof := decide ((w.files e.path).length ≤ e.off + bytes.length) } ∧
+      w'.files = w.files ∧
+      w'.mem = memWriteBytes w.mem b o bytes ∧
+      memBytesEq w'.mem b o bytes ∧
+      w'.errno = w.errno) ∨
+    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+      args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
+      v = .int (-1) ∧ failedFrom w err w')
+
+/-- The `read` contract. -/
+def readCore : Core where
+  pre := readPre
+  post := readPost
+  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf }
+
+def readContract : Contract := readCore.toContract "read" .fdFile ⟨3, false⟩
+
+/-- `write`'s precondition: a live descriptor and a readable caller buffer. -/
+def writePre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd, .ptr b o, .int n] =>
+         decide (0 ≤ fd) && decide (0 ≤ n) &&
+           w.mem.inBounds b o n.toNat && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `write`'s post: the count written, the file grown with the written bytes at
+the offset, the advanced offset, and the descriptor table unchanged. -/
+def writePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
+    ∃ bytes : List UInt8,
+      args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
+      w.fds.lookup fd = some e ∧
+      memBytesEq w.mem b o bytes ∧ bytes.length = n ∧
+      v = .int (bytes.length : Int) ∧
+      w'.fds = w.fds.update fd { e with off := e.off + bytes.length } ∧
+      w'.files = (fun p => if p = e.path then fileSplice (w.files e.path) e.off bytes
+                          else w.files p) ∧
+      w'.mem = w.mem ∧
+      w'.errno = w.errno) ∨
+    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+      args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
+      v = .int (-1) ∧ failedFrom w err w')
+
+/-- The `write` contract. -/
+def writeCore : Core where
+  pre := writePre
+  post := writePost
+  effect := { Effect.empty with fd := .writePrefix, fileGrowth := true, errno := .onFailure .eio }
+
+def writeContract : Contract := writeCore.toContract "write" .fdFile ⟨3, false⟩
+
+/-- `fstat`'s precondition: a live descriptor and a writable stat record. -/
+def fstatPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd, .ptr b o] =>
+         decide (0 ≤ fd) && w.mem.inBounds b o statSize &&
+           w.mem.writable b o statSize && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `fstat`'s post: `0` and the stat row's ids at their declared offsets, or
+`-1` with `EBADF`. -/
+def fstatPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset,
+      args = [.int (fd : Int), .ptr b o] ∧
+      w.fds.lookup fd = some e ∧ v = .int 0 ∧
+      memBytesEq w'.mem b (o + statUidOff) (encodeU32 (w.stats e.path).uid) ∧
+      memBytesEq w'.mem b (o + statGidOff) (encodeU32 (w.stats e.path).gid) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset,
+      args = [.int (fd : Int), .ptr b o] ∧ v = .int (-1) ∧
+      failedFrom w .ebadf w')
+
+/-- The `fstat` contract. -/
+def fstatCore : Core where
+  pre := fstatPre
+  post := fstatPost
+  effect := { Effect.empty with fd := .statRecord, errno := .onFailure .ebadf }
+
+def fstatContract : Contract := fstatCore.toContract "fstat" .fdFile ⟨2, false⟩
+
+/-- `stat`'s precondition: a path and a writable stat record. -/
+def statPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _, .ptr sb so] =>
+         decide (b ≠ 0) && w.mem.inBounds sb so statSize &&
+           w.mem.writable sb so statSize
+     | _ => false)
+
+/-- `stat`'s post: `0` and the path's stat row at its declared offsets, or `-1`
+with `ENOENT`. -/
+def statPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ sb : Block, ∃ so : Offset, ∃ path : List UInt8,
+      args = [.ptr b o, .ptr sb so] ∧ CStringAt w.mem b o path ∧
+      v = .int 0 ∧
+      memBytesEq w'.mem sb (so + statUidOff) (encodeU32 (w.stats path).uid) ∧
+      memBytesEq w'.mem sb (so + statGidOff) (encodeU32 (w.stats path).gid) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ sb : Block, ∃ so : Offset,
+      args = [.ptr b o, .ptr sb so] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
+
+/-- The `stat` contract. -/
+def statCore : Core where
+  pre := statPre
+  post := statPost
+  effect := { Effect.empty with fd := .statRecord, errno := .onFailure .enoent }
+
+def statContract : Contract := statCore.toContract "stat" .fdFile ⟨2, false⟩
+
+/-- `fopen`'s precondition: a path pointer and a mode pointer. -/
+def fopenPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _, .ptr _ _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `fopen`'s post: open's fresh descriptor plus its handle, or null with
+`ENOENT`. -/
+def fopenPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ mb : Block, ∃ mo : Offset, ∃ path : List UInt8,
+      args = [.ptr b o, .ptr mb mo] ∧ CStringAt w.mem b o path ∧
+      w.fds.lookup w.fds.next = none ∧
+      v = fileHandle w.fds.next ∧
+      w'.fds = w.fds.install
+        { path := path, off := 0, readable := true, writable := true,
+          append := false, eof := false } ∧
+      w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ mb : Block, ∃ mo : Offset,
+      args = [.ptr b o, .ptr mb mo] ∧ v = .ptr 0 0 ∧ failedFrom w .enoent w')
+
+/-- The `fopen` contract. -/
+def fopenCore : Core where
+  pre := fopenPre
+  post := fopenPost
+  effect := { Effect.empty with fd := .openFresh, errno := .onFailure .enoent }
+
+def fopenContract : Contract := fopenCore.toContract "fopen" .fdFile ⟨2, false⟩
+
+/-- `fdopen`'s precondition: a live descriptor. -/
+def fdopenPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd, .ptr _ _] => decide (0 ≤ fd) && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `fdopen`'s post: the handle for the existing descriptor, or null with
+`EBADF`. -/
+def fdopenPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, ∃ mb : Block, ∃ mo : Offset,
+      args = [.int (fd : Int), .ptr mb mo] ∧
+      v = fileHandle fd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+      w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ fd : Nat, ∃ mb : Block, ∃ mo : Offset,
+      args = [.int (fd : Int), .ptr mb mo] ∧ v = .ptr 0 0 ∧ failedFrom w .ebadf w')
+
+/-- The `fdopen` contract. -/
+def fdopenCore : Core where
+  pre := fdopenPre
+  post := fdopenPost
+  effect := { Effect.empty with fd := .streamWrap, errno := .onFailure .ebadf }
+
+def fdopenContract : Contract := fdopenCore.toContract "fdopen" .fdFile ⟨2, false⟩
+
+/-- `fileno`'s precondition: a live handle. -/
+def filenoPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr hb ho] => decide (hb = fileHandleBlock) && (w.fds.lookup ho).isSome
+     | _ => false)
+
+/-- `fileno`'s post: the handle's descriptor, or `-1` with `EBADF`. -/
+def filenoPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧
+      v = .int (ho : Int) ∧ w' = w) ∨
+    (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ v = .int (-1) ∧
+      failedFrom w .ebadf w')
+
+/-- The `fileno` contract. -/
+def filenoCore : Core where
+  pre := filenoPre
+  post := filenoPost
+  effect := { Effect.empty with errno := .onFailure .ebadf }
+
+def filenoContract : Contract := filenoCore.toContract "fileno" .fdFile ⟨1, false⟩
+
+/-- `fclose`'s precondition: a live handle. -/
+def fclosePre (w : World) (args : List Val) : Bool := filenoPre w args
+
+/-- `fclose`'s post: `0` and the handle's descriptor removed, or `-1` with
+`EBADF`. -/
+def fclosePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧
+      v = .int 0 ∧ w'.fds = w.fds.erase ho ∧ w'.files = w.files ∧
+      w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ v = .int (-1) ∧
+      failedFrom w .ebadf w')
+
+/-- The `fclose` contract. -/
+def fcloseCore : Core where
+  pre := fclosePre
+  post := fclosePost
+  effect := { Effect.empty with fd := .closeTarget, errno := .onFailure .ebadf }
+
+def fcloseContract : Contract := fcloseCore.toContract "fclose" .fdFile ⟨1, false⟩
+
+/-- `fflush`'s precondition: a live handle. -/
+def fflushPre (w : World) (args : List Val) : Bool := filenoPre w args
+
+/-- `fflush`'s post: `0` and the world unchanged, or `-1` with `EBADF`. -/
+def fflushPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧
+      v = .int 0 ∧ w' = w) ∨
+    (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ v = .int (-1) ∧
+      failedFrom w .ebadf w')
+
+/-- The `fflush` contract. -/
+def fflushCore : Core where
+  pre := fflushPre
+  post := fflushPost
+  effect := { Effect.empty with errno := .onFailure .ebadf }
+
+def fflushContract : Contract := fflushCore.toContract "fflush" .fdFile ⟨1, false⟩
+
+/-- `fsync`'s precondition: a live descriptor. -/
+def fsyncPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd] => decide (0 ≤ fd) && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `fsync`'s post: `0` with the world unchanged, or `-1` with `EBADF`. -/
+def fsyncPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, args = [.int (fd : Int)] ∧ v = .int 0 ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ fd : Nat, args = [.int (fd : Int)] ∧ v = .int (-1) ∧ failedFrom w .ebadf w')
+
+/-- The `fsync` contract. -/
+def fsyncCore : Core where
+  pre := fsyncPre
+  post := fsyncPost
+  effect := { Effect.empty with errno := .onFailure .ebadf }
+
+def fsyncContract : Contract := fsyncCore.toContract "fsync" .fdFile ⟨1, false⟩
+
+/-- `fdatasync`'s post: the same observable as `fsync`. -/
+def fdatasyncCore : Core where
+  pre := fsyncPre
+  post := fsyncPost
+  effect := { Effect.empty with errno := .onFailure .ebadf }
+
+def fdatasyncContract : Contract := fdatasyncCore.toContract "fdatasync" .fdFile ⟨1, false⟩
+
+/-- `ferror`'s precondition: a live handle. -/
+def ferrorPre (w : World) (args : List Val) : Bool := filenoPre w args
+
+/-- `ferror`'s post: the error flag, `0` for the streams in this profile, with
+the world unchanged. -/
+def ferrorPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  ∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧
+    v = .int 0 ∧ w' = w
+
+/-- The `ferror` contract. -/
+def ferrorCore : Core where
+  pre := ferrorPre
+  post := ferrorPost
+  effect := Effect.empty
+
+def ferrorContract : Contract := ferrorCore.toContract "ferror" .fdFile ⟨1, false⟩
+
+/-- `fgets`'s precondition: a live handle and a writable buffer of `n` bytes. -/
+def fgetsPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b o, .int n, .ptr hb ho] =>
+         decide (hb = fileHandleBlock) && decide (0 < n) &&
+           w.mem.inBounds b o n.toNat && w.mem.writable b o n.toNat &&
+           (w.fds.lookup ho).isSome
+     | _ => false)
+
+/-- `fgets`'s post: a line prefix of at most `n - 1` bytes, NUL-terminated in
+the buffer, the advanced offset and the buffer pointer; or null. -/
+def fgetsPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
+    ∃ e : FdEntry, ∃ k : Nat, ∃ line : List UInt8,
+      args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧
+      line = ((w.files e.path).drop e.off).take k ∧ k ≤ n - 1 ∧
+      (k = n - 1 ∨ e.off + k = (w.files e.path).length ∨
+        (w.files e.path).getD (e.off + k) 0 = 10) ∧
+      v = .ptr b o ∧
+      w'.fds = w.fds.update ho { e with off := e.off + k } ∧
+      w'.files = w.files ∧
+      w'.mem = memWriteBytes w.mem b o (line ++ [0]) ∧
+      memBytesEq w'.mem b o line ∧
+      w'.mem.cell? b (o + k) = some (.byte 0) ∧
+      w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
+      args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ v = .ptr 0 0 ∧
+      failedFrom w .ebadf w')
+
+/-- The `fgets` contract. -/
+def fgetsCore : Core where
+  pre := fgetsPre
+  post := fgetsPost
+  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf }
+
+def fgetsContract : Contract := fgetsCore.toContract "fgets" .fdFile ⟨3, false⟩
+
+/-- `getline`'s precondition: a live handle and two writable output cells. -/
+def getlinePre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr pp po, .ptr np no, .ptr hb ho] =>
+         decide (hb = fileHandleBlock) && decide (pp ≠ 0) && decide (np ≠ 0) &&
+           w.mem.inBounds pp po 8 && w.mem.writable pp po 8 &&
+           w.mem.inBounds np no 8 && w.mem.writable np no 8 &&
+           (w.fds.lookup ho).isSome
+     | _ => false)
+
+/-- `getline`'s post: a fresh line block whose base is stored in the caller's
+pointer, the line's bytes and NUL, the buffer size stored in the caller's
+`size_t`, the advanced offset and the line length; or `-1`. -/
+def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
+    ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry, ∃ line : List UInt8,
+    ∃ blk : Block,
+      args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧
+      blk = w.mem.next ∧
+      v = .int (line.length : Int) ∧
+      w'.mem.next = blk + 1 ∧
+      memPtrAt w'.mem pp po (.ptr blk 0) ∧
+      memU64At w'.mem np no (line.length + 1) ∧
+      memBytesEq w'.mem blk 0 line ∧
+      w'.mem.cell? blk line.length = some (.byte 0) ∧
+      w'.fds = w.fds.update ho { e with off := e.off + line.length } ∧
+      w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
+      ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+      args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
+      failedFrom w err w')
+
+/-- The `getline` contract. -/
+def getlineCore : Core where
+  pre := getlinePre
+  post := getlinePost
+  effect := { Effect.empty with fd := .readPrefix, alloc := .fresh, errno := .onFailure .enomem }
+
+def getlineContract : Contract := getlineCore.toContract "getline" .fdFile ⟨3, false⟩
+
+/-- `getc`'s precondition: a live handle. -/
+def getcPre (w : World) (args : List Val) : Bool := filenoPre w args
+
+/-- `getc`'s post: the byte at the offset and the advanced offset, or end of file
+as `-1` with the world unchanged. -/
+def getcPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+      args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+      e.off < (w.files e.path).length ∧
+      v = .int (byteAt (w.files e.path) e.off) ∧
+      w'.fds = w.fds.update ho { e with off := e.off + 1 } ∧
+      w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+      args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+      (w.files e.path).length ≤ e.off ∧ v = .int (-1) ∧ w' = w)
+
+/-- The `getc` contract. -/
+def getcCore : Core where
+  pre := getcPre
+  post := getcPost
+  effect := { Effect.empty with fd := .readPrefix }
+
+def getcContract : Contract := getcCore.toContract "getc" .fdFile ⟨1, false⟩
+
+/-- `putc`'s precondition: a live handle. -/
+def putcPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int _, .ptr hb ho] => decide (hb = fileHandleBlock) && (w.fds.lookup ho).isSome
+     | _ => false)
+
+/-- `putc`'s post: the byte appended at the offset, the advanced offset and the
+resulting file, or `-1` with the named failure. -/
+def putcPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+      args = [.int c, .ptr hb ho] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧
+      v = .int c ∧
+      w'.fds = w.fds.update ho { e with off := e.off + 1 } ∧
+      w'.files = (fun p =>
+        if p = e.path then fileSplice (w.files e.path) e.off
+          [UInt8.ofNat c.toNat] else w.files p) ∧
+      w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+      args = [.int c, .ptr hb ho] ∧ v = .int (-1) ∧ failedFrom w err w')
+
+/-- The `putc` contract. -/
+def putcCore : Core where
+  pre := putcPre
+  post := putcPost
+  effect := { Effect.empty with fd := .writePrefix, fileGrowth := true, errno := .onFailure .ebadf }
+
+def putcContract : Contract := putcCore.toContract "putc" .fdFile ⟨2, false⟩
+
+/-- `fseek`'s precondition: a live handle and a non-negative offset. -/
+def fseekPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr hb ho, .int off, .int _] =>
+         decide (hb = fileHandleBlock) && decide (0 ≤ off) &&
+           (w.fds.lookup ho).isSome
+     | _ => false)
+
+/-- `fseek`'s post: `0` and the new offset, or `-1` with `EINVAL`. -/
+def fseekPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ hb : Block, ∃ ho : Offset, ∃ off : Nat, ∃ wc : Int, ∃ e : FdEntry,
+    ∃ newoff : Nat,
+      args = [.ptr hb ho, .int (off : Int), .int wc] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧ v = .int 0 ∧
+      w'.fds = w.fds.update ho { e with off := newoff } ∧
+      w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ hb : Block, ∃ ho : Offset, ∃ off : Int, ∃ wc : Int,
+      args = [.ptr hb ho, .int off, .int wc] ∧ v = .int (-1) ∧
+      failedFrom w .einval w')
+
+/-- The `fseek` contract. -/
+def fseekCore : Core where
+  pre := fseekPre
+  post := fseekPost
+  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .einval }
+
+def fseekContract : Contract := fseekCore.toContract "fseek" .fdFile ⟨3, false⟩
+
+/-- `access`'s precondition: a path pointer. -/
+def accessPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _, .int _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `access`'s post: `0`, or `-1` with `ENOENT`. -/
+def accessPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ md : Int, ∃ path : List UInt8,
+      args = [.ptr b o, .int md] ∧ CStringAt w.mem b o path ∧ v = .int 0 ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.mem = w.mem ∧
+      w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ md : Int,
+      args = [.ptr b o, .int md] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
+
+/-- The `access` contract. -/
+def accessCore : Core where
+  pre := accessPre
+  post := accessPost
+  effect := { Effect.empty with errno := .onFailure .enoent }
+
+def accessContract : Contract := accessCore.toContract "access" .fdFile ⟨2, false⟩
+
+/-- `link`'s precondition: two path pointers. -/
+def linkPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr ob _, .ptr nb _] => decide (ob ≠ 0) && decide (nb ≠ 0)
+     | _ => false)
+
+/-- `link`'s post: `0` and the new name's contents equal the old name's, or `-1`
+with `ENOENT`. -/
+def linkPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ ob : Block, ∃ oo : Offset, ∃ nb : Block, ∃ no : Offset,
+    ∃ op : List UInt8, ∃ np : List UInt8,
+      args = [.ptr ob oo, .ptr nb no] ∧ CStringAt w.mem ob oo op ∧
+      CStringAt w.mem nb no np ∧ v = .int 0 ∧
+      w'.files = (fun p => if p = np then w.files op else w.files p) ∧
+      w'.fds = w.fds ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ ob : Block, ∃ oo : Offset, ∃ nb : Block, ∃ no : Offset,
+      args = [.ptr ob oo, .ptr nb no] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
+
+/-- The `link` contract. -/
+def linkCore : Core where
+  pre := linkPre
+  post := linkPost
+  effect := { Effect.empty with fd := .pathChange, errno := .onFailure .enoent }
+
+def linkContract : Contract := linkCore.toContract "link" .fdFile ⟨2, false⟩
+
+/-- `unlink`'s precondition: a path pointer. -/
+def unlinkPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `unlink`'s post: `0` and the path's contents emptied, or `-1` with
+`ENOENT`. -/
+def unlinkPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ path : List UInt8,
+      args = [.ptr b o] ∧ CStringAt w.mem b o path ∧ v = .int 0 ∧
+      w'.files = (fun p => if p = path then [] else w.files p) ∧
+      w'.fds = w.fds ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset,
+      args = [.ptr b o] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
+
+/-- The `unlink` contract. -/
+def unlinkCore : Core where
+  pre := unlinkPre
+  post := unlinkPost
+  effect := { Effect.empty with fd := .pathChange, errno := .onFailure .enoent }
+
+def unlinkContract : Contract := unlinkCore.toContract "unlink" .fdFile ⟨1, false⟩
+
+/-- `rename`'s precondition: two path pointers. -/
+def renamePre (w : World) (args : List Val) : Bool := linkPre w args
+
+/-- `rename`'s post: `0` with the new name's contents taken from the old and the
+old name emptied, or `-1` with `ENOENT`. -/
+def renamePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ ab : Block, ∃ ao : Offset, ∃ bb : Block, ∃ bo : Offset,
+    ∃ ap : List UInt8, ∃ bp : List UInt8,
+      args = [.ptr ab ao, .ptr bb bo] ∧ CStringAt w.mem ab ao ap ∧
+      CStringAt w.mem bb bo bp ∧ v = .int 0 ∧
+      w'.files = (fun p =>
+        if p = bp then w.files ap else if p = ap then [] else w.files p) ∧
+      w'.fds = w.fds ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ ab : Block, ∃ ao : Offset, ∃ bb : Block, ∃ bo : Offset,
+      args = [.ptr ab ao, .ptr bb bo] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
+
+/-- The `rename` contract. -/
+def renameCore : Core where
+  pre := renamePre
+  post := renamePost
+  effect := { Effect.empty with fd := .pathChange, errno := .onFailure .enoent }
+
+def renameContract : Contract := renameCore.toContract "rename" .fdFile ⟨2, false⟩
+
+/-- `utime`'s precondition: a path pointer and a time-record pointer. -/
+def utimePre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _, .ptr _ _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `utime`'s post: `0` with the file table and every modeled field unchanged, or
+`-1` with `ENOENT`. The timestamps are metadata this layer does not model. -/
+def utimePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ tb : Block, ∃ to : Offset,
+      args = [.ptr b o, .ptr tb to] ∧ v = .int 0 ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.stats = w.stats ∧
+      w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ tb : Block, ∃ to : Offset,
+      args = [.ptr b o, .ptr tb to] ∧ v = .int (-1) ∧ failedFrom w .enoent w')
+
+/-- The `utime` contract. -/
+def utimeCore : Core where
+  pre := utimePre
+  post := utimePost
+  effect := { Effect.empty with errno := .onFailure .enoent }
+
+def utimeContract : Contract := utimeCore.toContract "utime" .fdFile ⟨2, false⟩
+
+/-- `fchmod`'s precondition: a live descriptor. -/
+def fchmodPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd, .int _] => decide (0 ≤ fd) && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `fchmod`'s post: `0` and the mode field of the descriptor's path, or `-1`
+with `EBADF`. -/
+def fchmodPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, ∃ md : Nat, ∃ e : FdEntry,
+      args = [.int (fd : Int), .int (md : Int)] ∧ w.fds.lookup fd = some e ∧
+      v = .int 0 ∧
+      w'.stats = (fun p => if p = e.path then { w.stats p with mode := md } else w.stats p) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ fd : Nat, ∃ md : Int,
+      args = [.int (fd : Int), .int md] ∧ v = .int (-1) ∧ failedFrom w .ebadf w')
+
+/-- The `fchmod` contract. -/
+def fchmodCore : Core where
+  pre := fchmodPre
+  post := fchmodPost
+  effect := { Effect.empty with errno := .onFailure .ebadf }
+
+def fchmodContract : Contract := fchmodCore.toContract "fchmod" .fdFile ⟨2, false⟩
+
+/-- `fchown`'s precondition: a live descriptor. -/
+def fchownPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int fd, .int _, .int _] => decide (0 ≤ fd) && (w.fds.lookup fd.toNat).isSome
+     | _ => false)
+
+/-- `fchown`'s post: `0` and the ids of the descriptor's path in the stat table,
+or `-1` with `EPERM`. -/
+def fchownPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ fd : Nat, ∃ uid : Nat, ∃ gid : Nat, ∃ e : FdEntry,
+      args = [.int (fd : Int), .int (uid : Int), .int (gid : Int)] ∧
+      w.fds.lookup fd = some e ∧ v = .int 0 ∧
+      w'.stats = (fun p =>
+        if p = e.path then { w.stats p with uid := uid, gid := gid } else w.stats p) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
+    (∃ fd : Nat, ∃ uid : Int, ∃ gid : Int,
+      args = [.int (fd : Int), .int uid, .int gid] ∧ v = .int (-1) ∧
+      failedFrom w .eperm w')
+
+/-- The `fchown` contract. -/
+def fchownCore : Core where
+  pre := fchownPre
+  post := fchownPost
+  effect := { Effect.empty with errno := .onFailure .eperm }
+
+def fchownContract : Contract := fchownCore.toContract "fchown" .fdFile ⟨3, false⟩
+
+/-- `mkostemp`'s precondition: a writable template path. -/
+def mkostempPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b o, .int _] => decide (b ≠ 0) && w.mem.inBounds b o 6
+     | _ => false)
+
+/-- `mkostemp`'s post: a fresh descriptor on a fresh path with empty contents, or
+`-1` with `EEXIST`. -/
+def mkostempPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ path : List UInt8,
+      args = [.ptr b o, .int fl] ∧ CStringAt w.mem b o path ∧
+      w.fds.lookup w.fds.next = none ∧
+      v = .int (w.fds.next : Int) ∧
+      w'.fds = w.fds.install
+        { path := path, off := 0, readable := true, writable := true,
+          append := true, eof := false } ∧
+      w'.files = (fun p => if p = path then [] else w.files p) ∧
+      w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ fl : Int,
+      args = [.ptr b o, .int fl] ∧ v = .int (-1) ∧ failedFrom w .eexist w')
+
+/-- The `mkostemp` contract. -/
+def mkostempCore : Core where
+  pre := mkostempPre
+  post := mkostempPost
+  effect := { Effect.empty with fd := .openFresh, errno := .onFailure .eexist }
+
+def mkostempContract : Contract := mkostempCore.toContract "mkostemp" .fdFile ⟨2, false⟩
+
+/-! ## fd/file laws -/
+
+/-- `open` returns a descriptor that was not live, at offset `0`, and does not
+change the file table; or it reports `ENOENT` with the table unchanged. -/
+theorem open_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : openCore.post w args w' v) :
+    (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int, ∃ path : List UInt8,
+        args = [.ptr b o, .int fl, .int md] ∧ CStringAt w.mem b o path ∧
+        w.fds.lookup w.fds.next = none ∧ v = .int (w.fds.next : Int) ∧
+        w'.fds.next = w.fds.next + 1 ∧
+        w'.fds.lookup w.fds.next =
+          some { path := path, off := 0, readable := true, writable := true,
+                 append := false, eof := false } ∧
+        w'.files = w.files) ∨
+      (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ md : Int,
+        args = [.ptr b o, .int fl, .int md] ∧ v = .int (-1) ∧
+        w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .enoent) := by
+  simp only [openCore, openPost] at h
+  rcases h with ⟨b, o, fl, md, path, hargs, hcs, hlk, hv, hfds, hfiles, herr⟩ |
+    ⟨b, o, fl, md, hargs, hv, hfail⟩
+  · refine Or.inl ⟨b, o, fl, md, path, hargs, hcs, hlk, hv, ?_, ?_, hfiles⟩
+    · rw [hfds, FdTable.install_next]
+    · rw [hfds, FdTable.lookup_install]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, fl, md, hargs, hv, hfds, hfiles, herrno⟩
+
+/-- `close` removes exactly the named descriptor from a success; a failure
+leaves the table unchanged and names `EBADF`. -/
+theorem close_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : closeCore.post w args w' v) :
+    (∃ fd : Nat, args = [.int (fd : Int)] ∧ v = .int 0 ∧
+        w'.fds = w.fds.erase fd ∧ w'.files = w.files) ∨
+      (∃ fd : Nat, args = [.int (fd : Int)] ∧ v = .int (-1) ∧
+        w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .ebadf) := by
+  simp only [closeCore, closePost] at h
+  rcases h with ⟨fd, hargs, hv, hfds, hfiles, hmem, herr⟩ |
+    ⟨fd, hargs, hv, hfail⟩
+  · exact Or.inl ⟨fd, hargs, hv, hfds, hfiles⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, hargs, hv, hfds, hfiles, herrno⟩
+
+/-- `read` returns the requested file prefix's length, puts those bytes in the
+caller buffer, advances the offset by exactly that count, and leaves the file
+table unchanged; a failure leaves the heap and descriptor table unchanged and
+names the errno. -/
+theorem read_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : readCore.post w args w' v) :
+    (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
+        ∃ bytes : List UInt8,
+        args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
+        w.fds.lookup fd = some e ∧
+        bytes = filePrefix (w.files e.path) e.off n ∧
+        v = .int (bytes.length : Int) ∧
+        w'.fds.lookup fd =
+          some { e with off := e.off + bytes.length,
+                        eof := decide ((w.files e.path).length ≤
+                          e.off + bytes.length) } ∧
+        w'.files = w.files ∧ memBytesEq w'.mem b o bytes) ∨
+      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+        args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧ v = .int (-1) ∧
+        w'.mem = w.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+        w'.errno = some err) := by
+  simp only [readCore, readPost] at h
+  rcases h with ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hv, hfds, hfiles,
+      hmem, hbyteseq, herr⟩ |
+    ⟨fd, b, o, n, err, hargs, hv, hfail⟩
+  · refine Or.inl ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hv, ?_, hfiles,
+      hbyteseq⟩
+    rw [hfds, FdTable.lookup_update_self]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, b, o, n, err, hargs, hv, hmem, hfds, hfiles, herrno⟩
+
+/-- `write` reports the count written, grows the file with those bytes at the
+offset, advances the offset, and leaves the descriptor's other state and every
+other file unchanged. -/
+theorem write_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : writeCore.post w args w' v) :
+    (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
+        ∃ bytes : List UInt8,
+        args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
+        w.fds.lookup fd = some e ∧ memBytesEq w.mem b o bytes ∧
+        bytes.length = n ∧ v = .int (bytes.length : Int) ∧
+        w'.fds.lookup fd = some { e with off := e.off + bytes.length } ∧
+        w'.files e.path = fileSplice (w.files e.path) e.off bytes ∧
+        (∀ p, p ≠ e.path → w'.files p = w.files p)) ∨
+      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+        args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧ v = .int (-1) ∧
+        w'.mem = w.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+        w'.errno = some err) := by
+  simp only [writeCore, writePost] at h
+  rcases h with ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hlen, hv, hfds,
+      hfiles, hmem, herr⟩ |
+    ⟨fd, b, o, n, err, hargs, hv, hfail⟩
+  · refine Or.inl ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hlen, hv, ?_,
+      ?_, ?_⟩
+    · rw [hfds, FdTable.lookup_update_self]
+    · simp [hfiles]
+    · intro p hp
+      simp [hfiles, hp]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, b, o, n, err, hargs, hv, hmem, hfds, hfiles, herrno⟩
+
+/-- `fstat` writes the stat row's ids at their declared offsets and returns `0`;
+a failure names `EBADF` and leaves the record and table unchanged. -/
+theorem fstat_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : fstatCore.post w args w' v) :
+    (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset,
+        args = [.int (fd : Int), .ptr b o] ∧ w.fds.lookup fd = some e ∧
+        v = .int 0 ∧
+        memBytesEq w'.mem b (o + statUidOff) (encodeU32 (w.stats e.path).uid) ∧
+        memBytesEq w'.mem b (o + statGidOff) (encodeU32 (w.stats e.path).gid) ∧
+        w'.fds = w.fds ∧ w'.files = w.files) ∨
+      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset,
+        args = [.int (fd : Int), .ptr b o] ∧ v = .int (-1) ∧
+        w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .ebadf) := by
+  simp only [fstatCore, fstatPost] at h
+  rcases h with ⟨fd, e, b, o, hargs, hlk, hv, huid, hgid, hfds, hfiles, herr⟩ |
+    ⟨fd, b, o, hargs, hv, hfail⟩
+  · exact Or.inl ⟨fd, e, b, o, hargs, hlk, hv, huid, hgid, hfds, hfiles⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, b, o, hargs, hv, hfds, hfiles, herrno⟩
+
+/-- `fopen` opens the path's fresh descriptor and returns its handle. -/
+theorem fopen_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fopenCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ mb : Block, ∃ mo : Offset,
+            ∃ path : List UInt8,
+            args = [.ptr b o, .ptr mb mo] ∧ CStringAt w.mem b o path ∧
+            v = fileHandle w.fds.next ∧ w'.fds.next = w.fds.next + 1 ∧
+            w'.fds.lookup w.fds.next =
+              some { path := path, off := 0, readable := true, writable := true,
+                     append := false, eof := false } ∧
+            w'.files = w.files) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ mb : Block, ∃ mo : Offset,
+            args = [.ptr b o, .ptr mb mo] ∧ v = .ptr 0 0 ∧
+            w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .enoent) := by
+  intro w args w' v h
+  simp only [fopenCore, fopenPost] at h
+  rcases h with ⟨b, o, mb, mo, path, hargs, hcs, hlk, hv, hfds, hfiles, herr⟩ |
+    ⟨b, o, mb, mo, hargs, hv, hfail⟩
+  · refine Or.inl ⟨b, o, mb, mo, path, hargs, hcs, hv, ?_, ?_, hfiles⟩
+    · rw [hfds, FdTable.install_next]
+    · rw [hfds, FdTable.lookup_install]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, mb, mo, hargs, hv, hfds, hfiles, herrno⟩
+
+/-- `fdopen` returns the handle of an existing descriptor without changing the
+table. -/
+theorem fdopen_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fdopenCore.post w args w' v →
+        (∃ fd : Nat, ∃ mb : Block, ∃ mo : Offset,
+            args = [.int (fd : Int), .ptr mb mo] ∧ v = fileHandle fd ∧
+            w'.fds = w.fds) ∨
+          (∃ fd : Nat, ∃ mb : Block, ∃ mo : Offset,
+            args = [.int (fd : Int), .ptr mb mo] ∧ v = .ptr 0 0 ∧
+            w'.fds = w.fds ∧ w'.errno = some .ebadf) := by
+  intro w args w' v h
+  simp only [fdopenCore, fdopenPost] at h
+  rcases h with ⟨fd, mb, mo, hargs, hv, hfds, hfiles, hmem, herr⟩ |
+    ⟨fd, mb, mo, hargs, hv, hfail⟩
+  · exact Or.inl ⟨fd, mb, mo, hargs, hv, hfds⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, mb, mo, hargs, hv, hfds, herrno⟩
+
+/-- `fileno` returns the handle's descriptor and changes nothing. -/
+theorem fileno_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      filenoCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            hb = fileHandleBlock ∧ v = .int (ho : Int) ∧ w' = w) ∨
+          (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            v = .int (-1) ∧ w'.errno = some .ebadf) := by
+  intro w args w' v h
+  simp only [filenoCore, filenoPost] at h
+  rcases h with ⟨hb, ho, hargs, hhb, hv, hweq⟩ | ⟨hb, ho, hargs, hv, hfail⟩
+  · exact Or.inl ⟨hb, ho, hargs, hhb, hv, hweq⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨hb, ho, hargs, hv, herrno⟩
+
+/-- `fclose` removes the handle's descriptor. -/
+theorem fclose_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fcloseCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            hb = fileHandleBlock ∧ v = .int 0 ∧ w'.fds = w.fds.erase ho) ∨
+          (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            v = .int (-1) ∧ w'.errno = some .ebadf) := by
+  intro w args w' v h
+  simp only [fcloseCore, fclosePost] at h
+  rcases h with ⟨hb, ho, hargs, hhb, hv, hfds, hfiles, hmem, herr⟩ |
+    ⟨hb, ho, hargs, hv, hfail⟩
+  · exact Or.inl ⟨hb, ho, hargs, hhb, hv, hfds⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨hb, ho, hargs, hv, herrno⟩
+
+/-- `fflush` succeeds with the world unchanged. -/
+theorem fflush_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fflushCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            hb = fileHandleBlock ∧ v = .int 0 ∧ w' = w) ∨
+          (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            v = .int (-1) ∧ w'.errno = some .ebadf) := by
+  intro w args w' v h
+  simp only [fflushCore, fflushPost] at h
+  rcases h with ⟨hb, ho, hargs, hhb, hv, hweq⟩ | ⟨hb, ho, hargs, hv, hfail⟩
+  · exact Or.inl ⟨hb, ho, hargs, hhb, hv, hweq⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨hb, ho, hargs, hv, herrno⟩
+
+/-- `ferror` reports the flag with the world unchanged. -/
+theorem ferror_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      ferrorCore.post w args w' v →
+        ∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+          hb = fileHandleBlock ∧ v = .int 0 ∧ w' = w := by
+  intro w args w' v h
+  simp only [ferrorCore, ferrorPost] at h
+  exact h
+
+/-- `getc` returns the byte at the offset and advances it, or reports end of file
+with the world unchanged. -/
+theorem getc_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getcCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧
+            w.fds.lookup ho = some e ∧
+            v = .int (byteAt (w.files e.path) e.off) ∧
+            w'.fds.lookup ho = some { e with off := e.off + 1 }) ∨
+          (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.ptr hb ho] ∧ hb = fileHandleBlock ∧
+            w.fds.lookup ho = some e ∧ (w.files e.path).length ≤ e.off ∧
+            v = .int (-1) ∧ w' = w) := by
+  intro w args w' v h
+  simp only [getcCore, getcPost] at h
+  rcases h with ⟨hb, ho, e, hargs, hhb, hlk, hlt, hv, hfds, hfiles, hmem, herr⟩ |
+    ⟨hb, ho, e, hargs, hhb, hlk, hge, hv, hweq⟩
+  · refine Or.inl ⟨hb, ho, e, hargs, hhb, hlk, hv, ?_⟩
+    rw [hfds, FdTable.lookup_update_self]
+  · exact Or.inr ⟨hb, ho, e, hargs, hhb, hlk, hge, hv, hweq⟩
+
+/-- `putc` appends the byte, advances the offset, and returns the character. -/
+theorem putc_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      putcCore.post w args w' v →
+        (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.int c, .ptr hb ho] ∧ hb = fileHandleBlock ∧
+            w.fds.lookup ho = some e ∧ v = .int c ∧
+            w'.fds.lookup ho = some { e with off := e.off + 1 } ∧
+            w'.files e.path = fileSplice (w.files e.path) e.off
+              [UInt8.ofNat c.toNat]) ∨
+          (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+            args = [.int c, .ptr hb ho] ∧ v = .int (-1) ∧
+            w'.fds = w.fds ∧ w'.errno = some err) := by
+  intro w args w' v h
+  simp only [putcCore, putcPost] at h
+  rcases h with ⟨c, hb, ho, e, hargs, hhb, hlk, hv, hfds, hfiles, hmem, herr⟩ |
+    ⟨c, hb, ho, err, hargs, hv, hfail⟩
+  · refine Or.inl ⟨c, hb, ho, e, hargs, hhb, hlk, hv, ?_, ?_⟩
+    · rw [hfds, FdTable.lookup_update_self]
+    · simp [hfiles]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨c, hb, ho, err, hargs, hv, hfds, herrno⟩
+
+/-- `fgets` fills the buffer with the line prefix and a NUL, and advances the
+offset by the line length. -/
+theorem fgets_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fgetsCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
+            ∃ e : FdEntry, ∃ k : Nat, ∃ line : List UInt8,
+            args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧
+            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+            line = ((w.files e.path).drop e.off).take k ∧ k ≤ n - 1 ∧
+            v = .ptr b o ∧
+            w'.fds.lookup ho = some { e with off := e.off + k } ∧
+            memBytesEq w'.mem b o line ∧
+            w'.mem.cell? b (o + k) = some (.byte 0)) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
+            args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ v = .ptr 0 0 ∧
+            w'.fds = w.fds ∧ w'.errno = some .ebadf) := by
+  intro w args w' v h
+  simp only [fgetsCore, fgetsPost] at h
+  rcases h with ⟨b, o, n, hb, ho, e, k, line, hargs, hhb, hlk, hline, hk,
+      hterm, hv, hfds, hfiles, hmem, hbytes, hcell, herr⟩ |
+    ⟨b, o, n, hb, ho, hargs, hv, hfail⟩
+  · refine Or.inl ⟨b, o, n, hb, ho, e, k, line, hargs, hhb, hlk, hline, hk, hv,
+      ?_, hbytes, hcell⟩
+    rw [hfds, FdTable.lookup_update_self]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, n, hb, ho, hargs, hv, hfds, herrno⟩
+
+/-- `getline` stores a fresh line block's base and its size in the caller's
+cells and returns the line length. -/
+theorem getline_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getlineCore.post w args w' v →
+        (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
+            ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry, ∃ line : List UInt8,
+            ∃ blk : Block,
+            args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧
+            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+            blk = w.mem.next ∧ v = .int (line.length : Int) ∧
+            w'.mem.next = blk + 1 ∧ memPtrAt w'.mem pp po (.ptr blk 0) ∧
+            memU64At w'.mem np no (line.length + 1) ∧
+            w'.fds.lookup ho = some { e with off := e.off + line.length }) ∨
+          (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
+            ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+            args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
+            w'.fds = w.fds ∧ w'.errno = some err) := by
+  intro w args w' v h
+  simp only [getlineCore, getlinePost] at h
+  rcases h with ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
+      hv, hnext, hptr, hn, hbytes, hcell, hfds, hfiles, herr⟩ |
+    ⟨pp, po, np, no, hb, ho, err, hargs, hv, hfail⟩
+  · refine Or.inl ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
+      hv, hnext, hptr, hn, ?_⟩
+    rw [hfds, FdTable.lookup_update_self]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨pp, po, np, no, hb, ho, err, hargs, hv, hfds, herrno⟩
+
+/-- `fseek` succeeds with the new offset in the handle's entry. -/
+theorem fseek_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fseekCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, ∃ off : Nat, ∃ wc : Int, ∃ e : FdEntry,
+            ∃ newoff : Nat,
+            args = [.ptr hb ho, .int (off : Int), .int wc] ∧
+            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧ v = .int 0 ∧
+            w'.fds.lookup ho = some { e with off := newoff }) ∨
+          (∃ hb : Block, ∃ ho : Offset, ∃ off : Int, ∃ wc : Int,
+            args = [.ptr hb ho, .int off, .int wc] ∧ v = .int (-1) ∧
+            w'.fds = w.fds ∧ w'.errno = some .einval) := by
+  intro w args w' v h
+  simp only [fseekCore, fseekPost] at h
+  rcases h with ⟨hb, ho, off, wc, e, newoff, hargs, hhb, hlk, hv, hfds, hfiles,
+      hmem, herr⟩ |
+    ⟨hb, ho, off, wc, hargs, hv, hfail⟩
+  · refine Or.inl ⟨hb, ho, off, wc, e, newoff, hargs, hhb, hlk, hv, ?_⟩
+    rw [hfds, FdTable.lookup_update_self]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨hb, ho, off, wc, hargs, hv, hfds, herrno⟩
+
+/-- The stdio family's observables: a handle is its descriptor, `fclose` removes
+it, and the byte operations advance the offset and grow or fill the buffer. -/
+theorem stdio_laws :
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fopenCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ mb : Block, ∃ mo : Offset,
+            ∃ path : List UInt8,
+            args = [.ptr b o, .ptr mb mo] ∧ CStringAt w.mem b o path ∧
+            v = fileHandle w.fds.next) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ mb : Block, ∃ mo : Offset,
+            args = [.ptr b o, .ptr mb mo] ∧ v = .ptr 0 0)) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      filenoCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            hb = fileHandleBlock ∧ v = .int (ho : Int)) ∨
+          (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            v = .int (-1))) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fcloseCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧
+            hb = fileHandleBlock ∧ v = .int 0 ∧ w'.fds = w.fds.erase ho) ∨
+          (∃ hb : Block, ∃ ho : Offset, args = [.ptr hb ho] ∧ v = .int (-1))) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      getcCore.post w args w' v →
+        (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.ptr hb ho] ∧ w.fds.lookup ho = some e ∧
+            v = .int (byteAt (w.files e.path) e.off) ∧
+            w'.fds.lookup ho = some { e with off := e.off + 1 }) ∨
+          (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.ptr hb ho] ∧ w.fds.lookup ho = some e ∧
+            (w.files e.path).length ≤ e.off)) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      putcCore.post w args w' v →
+        (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.int c, .ptr hb ho] ∧ w.fds.lookup ho = some e ∧
+            v = .int c ∧
+            w'.fds.lookup ho = some { e with off := e.off + 1 } ∧
+            w'.files e.path = fileSplice (w.files e.path) e.off
+              [UInt8.ofNat c.toNat]) ∨
+          (∃ c : Int, ∃ hb : Block, ∃ ho : Offset,
+            args = [.int c, .ptr hb ho] ∧ v = .int (-1))) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro w args w' v h
+    rcases fopen_laws w args w' v h with
+      ⟨b, o, mb, mo, path, hargs, hcs, hv, -, -, -⟩ |
+      ⟨b, o, mb, mo, hargs, hv, -, -, -⟩
+    · exact Or.inl ⟨b, o, mb, mo, path, hargs, hcs, hv⟩
+    · exact Or.inr ⟨b, o, mb, mo, hargs, hv⟩
+  · intro w args w' v h
+    rcases fileno_laws w args w' v h with ⟨hb, ho, hargs, hhb, hv, -⟩ |
+      ⟨hb, ho, hargs, hv, -⟩
+    · exact Or.inl ⟨hb, ho, hargs, hhb, hv⟩
+    · exact Or.inr ⟨hb, ho, hargs, hv⟩
+  · intro w args w' v h
+    rcases fclose_laws w args w' v h with ⟨hb, ho, hargs, hhb, hv, hfds⟩ |
+      ⟨hb, ho, hargs, hv, -⟩
+    · exact Or.inl ⟨hb, ho, hargs, hhb, hv, hfds⟩
+    · exact Or.inr ⟨hb, ho, hargs, hv⟩
+  · intro w args w' v h
+    rcases getc_laws w args w' v h with
+      ⟨hb, ho, e, hargs, -, hlk, hv, hfds⟩ |
+      ⟨hb, ho, e, hargs, -, hlk, hge, hv, -⟩
+    · exact Or.inl ⟨hb, ho, e, hargs, hlk, hv, hfds⟩
+    · exact Or.inr ⟨hb, ho, e, hargs, hlk, hge⟩
+  · intro w args w' v h
+    rcases putc_laws w args w' v h with
+      ⟨c, hb, ho, e, hargs, -, hlk, hv, hfds, hfiles⟩ |
+      ⟨c, hb, ho, err, hargs, hv, -⟩
+    · exact Or.inl ⟨c, hb, ho, e, hargs, hlk, hv, hfds, hfiles⟩
+    · exact Or.inr ⟨c, hb, ho, hargs, hv⟩
+
+/-- `access` succeeds without changing the file table or names `ENOENT`. -/
+theorem access_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      accessCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ md : Int, ∃ path : List UInt8,
+            args = [.ptr b o, .int md] ∧ CStringAt w.mem b o path ∧
+            v = .int 0 ∧ w'.files = w.files) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ md : Int,
+            args = [.ptr b o, .int md] ∧ v = .int (-1) ∧
+            w'.files = w.files ∧ w'.errno = some .enoent) := by
+  intro w args w' v h
+  simp only [accessCore, accessPost] at h
+  rcases h with ⟨b, o, md, path, hargs, hcs, hv, hfds, hfiles, hmem, herr⟩ |
+    ⟨b, o, md, hargs, hv, hfail⟩
+  · exact Or.inl ⟨b, o, md, path, hargs, hcs, hv, hfiles⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, md, hargs, hv, hfiles, herrno⟩
+
+/-- `link` makes the new name denote the old name's contents. -/
+theorem link_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      linkCore.post w args w' v →
+        (∃ ob : Block, ∃ oo : Offset, ∃ nb : Block, ∃ no : Offset,
+            ∃ op : List UInt8, ∃ np : List UInt8,
+            args = [.ptr ob oo, .ptr nb no] ∧ CStringAt w.mem ob oo op ∧
+            CStringAt w.mem nb no np ∧ v = .int 0 ∧
+            w'.files = (fun p => if p = np then w.files op else w.files p)) ∨
+          (∃ ob : Block, ∃ oo : Offset, ∃ nb : Block, ∃ no : Offset,
+            args = [.ptr ob oo, .ptr nb no] ∧ v = .int (-1) ∧
+            w'.errno = some .enoent) := by
+  intro w args w' v h
+  simp only [linkCore, linkPost] at h
+  rcases h with ⟨ob, oo, nb, no, op, np, hargs, hcs1, hcs2, hv, hfiles, hfds,
+      hmem, herr⟩ |
+    ⟨ob, oo, nb, no, hargs, hv, hfail⟩
+  · exact Or.inl ⟨ob, oo, nb, no, op, np, hargs, hcs1, hcs2, hv, hfiles⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨ob, oo, nb, no, hargs, hv, herrno⟩
+
+/-- `unlink` empties the named path's contents. -/
+theorem unlink_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      unlinkCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ path : List UInt8,
+            args = [.ptr b o] ∧ CStringAt w.mem b o path ∧ v = .int 0 ∧
+            w'.files = (fun p => if p = path then [] else w.files p)) ∨
+          (∃ b : Block, ∃ o : Offset, args = [.ptr b o] ∧ v = .int (-1) ∧
+            w'.errno = some .enoent) := by
+  intro w args w' v h
+  simp only [unlinkCore, unlinkPost] at h
+  rcases h with ⟨b, o, path, hargs, hcs, hv, hfiles, hfds, hmem, herr⟩ |
+    ⟨b, o, hargs, hv, hfail⟩
+  · exact Or.inl ⟨b, o, path, hargs, hcs, hv, hfiles⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, hargs, hv, herrno⟩
+
+/-- `rename` moves the old name's contents to the new name and empties the old. -/
+theorem rename_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      renameCore.post w args w' v →
+        (∃ ab : Block, ∃ ao : Offset, ∃ bb : Block, ∃ bo : Offset,
+            ∃ ap : List UInt8, ∃ bp : List UInt8,
+            args = [.ptr ab ao, .ptr bb bo] ∧ CStringAt w.mem ab ao ap ∧
+            CStringAt w.mem bb bo bp ∧ v = .int 0 ∧
+            w'.files = (fun p => if p = bp then w.files ap
+                                  else if p = ap then [] else w.files p)) ∨
+          (∃ ab : Block, ∃ ao : Offset, ∃ bb : Block, ∃ bo : Offset,
+            args = [.ptr ab ao, .ptr bb bo] ∧ v = .int (-1) ∧
+            w'.errno = some .enoent) := by
+  intro w args w' v h
+  simp only [renameCore, renamePost] at h
+  rcases h with ⟨ab, ao, bb, bo, ap, bp, hargs, hcs1, hcs2, hv, hfiles, hfds,
+      hmem, herr⟩ |
+    ⟨ab, ao, bb, bo, hargs, hv, hfail⟩
+  · exact Or.inl ⟨ab, ao, bb, bo, ap, bp, hargs, hcs1, hcs2, hv, hfiles⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨ab, ao, bb, bo, hargs, hv, herrno⟩
+
+/-- `utime` reports success with the modeled tables unchanged. -/
+theorem utime_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      utimeCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ tb : Block, ∃ to : Offset,
+            args = [.ptr b o, .ptr tb to] ∧ v = .int 0 ∧
+            w'.files = w.files ∧ w'.stats = w.stats) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ tb : Block, ∃ to : Offset,
+            args = [.ptr b o, .ptr tb to] ∧ v = .int (-1) ∧
+            w'.errno = some .enoent) := by
+  intro w args w' v h
+  simp only [utimeCore, utimePost] at h
+  rcases h with ⟨b, o, tb, to, hargs, hv, hfds, hfiles, hstats, hmem, herr⟩ |
+    ⟨b, o, tb, to, hargs, hv, hfail⟩
+  · exact Or.inl ⟨b, o, tb, to, hargs, hv, hfiles, hstats⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, tb, to, hargs, hv, herrno⟩
+
+/-- `fchmod` writes the mode into the descriptor path's stat row. -/
+theorem fchmod_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fchmodCore.post w args w' v →
+        (∃ fd : Nat, ∃ md : Nat, ∃ e : FdEntry,
+            args = [.int (fd : Int), .int (md : Int)] ∧
+            w.fds.lookup fd = some e ∧ v = .int 0 ∧
+            w'.stats = (fun p => if p = e.path then { w.stats p with mode := md }
+                                  else w.stats p)) ∨
+          (∃ fd : Nat, ∃ md : Int, args = [.int (fd : Int), .int md] ∧
+            v = .int (-1) ∧ w'.errno = some .ebadf) := by
+  intro w args w' v h
+  simp only [fchmodCore, fchmodPost] at h
+  rcases h with ⟨fd, md, e, hargs, hlk, hv, hstats, hfds, hfiles, hmem, herr⟩ |
+    ⟨fd, md, hargs, hv, hfail⟩
+  · exact Or.inl ⟨fd, md, e, hargs, hlk, hv, hstats⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, md, hargs, hv, herrno⟩
+
+/-- `fchown` writes the ids into the descriptor path's stat row. -/
+theorem fchown_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      fchownCore.post w args w' v →
+        (∃ fd : Nat, ∃ uid : Nat, ∃ gid : Nat, ∃ e : FdEntry,
+            args = [.int (fd : Int), .int (uid : Int), .int (gid : Int)] ∧
+            w.fds.lookup fd = some e ∧ v = .int 0 ∧
+            w'.stats = (fun p =>
+              if p = e.path then { w.stats p with uid := uid, gid := gid }
+              else w.stats p)) ∨
+          (∃ fd : Nat, ∃ uid : Int, ∃ gid : Int,
+            args = [.int (fd : Int), .int uid, .int gid] ∧ v = .int (-1) ∧
+            w'.errno = some .eperm) := by
+  intro w args w' v h
+  simp only [fchownCore, fchownPost] at h
+  rcases h with
+      ⟨fd, uid, gid, e, hargs, hlk, hv, hstats, hfds, hfiles, hmem, herr⟩ |
+    ⟨fd, uid, gid, hargs, hv, hfail⟩
+  · exact Or.inl ⟨fd, uid, gid, e, hargs, hlk, hv, hstats⟩
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨fd, uid, gid, hargs, hv, herrno⟩
+
+/-- `mkostemp` installs a fresh descriptor on a fresh path with empty contents. -/
+theorem mkostemp_laws :
+    ∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      mkostempCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ path : List UInt8,
+            args = [.ptr b o, .int fl] ∧ CStringAt w.mem b o path ∧
+            v = .int (w.fds.next : Int) ∧ w'.fds.next = w.fds.next + 1 ∧
+            w'.files = (fun p => if p = path then [] else w.files p)) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ fl : Int,
+            args = [.ptr b o, .int fl] ∧ v = .int (-1) ∧
+            w'.errno = some .eexist) := by
+  intro w args w' v h
+  simp only [mkostempCore, mkostempPost] at h
+  rcases h with ⟨b, o, fl, path, hargs, hcs, hlk, hv, hfds, hfiles, herr⟩ |
+    ⟨b, o, fl, hargs, hv, hfail⟩
+  · refine Or.inl ⟨b, o, fl, path, hargs, hcs, hv, ?_, hfiles⟩
+    rw [hfds, FdTable.install_next]
+  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
+      hpid, hdl, hlog, hlock, hexit, herrno⟩
+    exact Or.inr ⟨b, o, fl, hargs, hv, herrno⟩
+
+/-- The path family's observables: each call states its path-table change and its
+success-only metadata result, and names its failure otherwise. -/
+theorem path_laws :
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      unlinkCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ path : List UInt8,
+            args = [.ptr b o] ∧ CStringAt w.mem b o path ∧ v = .int 0 ∧
+            w'.files = (fun p => if p = path then [] else w.files p)) ∨
+          (∃ b : Block, ∃ o : Offset, args = [.ptr b o] ∧ v = .int (-1) ∧
+            w'.errno = some .enoent)) ∧
+    (∀ (w : World) (args : List Val) (w' : World) (v : Val),
+      mkostempCore.post w args w' v →
+        (∃ b : Block, ∃ o : Offset, ∃ fl : Int, ∃ path : List UInt8,
+            args = [.ptr b o, .int fl] ∧ CStringAt w.mem b o path ∧
+            v = .int (w.fds.next : Int) ∧ w'.fds.next = w.fds.next + 1) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ fl : Int,
+            args = [.ptr b o, .int fl] ∧ v = .int (-1))) := by
+  refine ⟨?_, ?_⟩
+  · intro w args w' v h
+    rcases unlink_laws w args w' v h with ⟨b, o, path, hargs, hcs, hv, hfiles⟩ |
+      ⟨b, o, hargs, hv, herrno⟩
+    · exact Or.inl ⟨b, o, path, hargs, hcs, hv, hfiles⟩
+    · exact Or.inr ⟨b, o, hargs, hv, herrno⟩
+  · intro w args w' v h
+    rcases mkostemp_laws w args w' v h with
+      ⟨b, o, fl, path, hargs, hcs, hv, hnext, hfiles⟩ |
+      ⟨b, o, fl, hargs, hv, -⟩
+    · exact Or.inl ⟨b, o, fl, path, hargs, hcs, hv, hnext⟩
+    · exact Or.inr ⟨b, o, fl, hargs, hv⟩
+
+/-! ## fd/file witnesses -/
+
+/-- The fixture path `/etc/subuid`. -/
+def subuidPath : List UInt8 := [47, 101, 116, 99, 47, 115, 117, 98, 117, 105, 100]
+
+/-- A heap with block `1` holding `fileBytes` and block `2` a fresh writable
+buffer of `bufSize` bytes. -/
+def heapFileAndBuffer (fileBytes : List UInt8) (bufSize : Nat) : Mem where
+  blocks := fun x =>
+    if x = 1 then
+      some { size := fileBytes.length
+             data := fun j => MemVal.byte (fileBytes.getD j 0)
+             writable := fun _ => true }
+    else if x = 2 then some (Alloc.fresh bufSize)
+    else none
+  next := 3
+
+/-- The descriptor entry a successful open installs. -/
+def openedEntry (path : List UInt8) : FdEntry where
+  path := path
+  off := 0
+  readable := true
+  writable := true
+  append := false
+  eof := false
+
+/-- The world the `open` witness starts from: `/etc/subuid` holds `abc`, the
+heap holds its name, and no descriptor is live. -/
+def openWitnessWorld : World where
+  mem := heapWithString subuidPath
+  fds := { next := 3, entries := [] }
+  files := fun p => if p = subuidPath then [97, 98, 99] else []
+  stats := fun _ => { uid := 0, gid := 0, mode := 0, size := 0 }
+  errno := none
+  passwd := []
+  group := []
+  creds := { uid := 0, gid := 0, euid := 0, egid := 0, login := [] }
+  pid := 1
+  dlHandles := []
+  log := []
+  lock := false
+  exitHandlers := []
+
+/-- A world with descriptor `3` live on `/etc/subuid`. -/
+def fd3World : World :=
+  { openWitnessWorld with fds := { next := 4, entries := [(3, openedEntry subuidPath)] } }
+
+/-- `open` on `/etc/subuid` at the empty table returns descriptor `3` at offset
+`0` and leaves the file bytes unchanged. -/
+theorem open_witness :
+    openCore.pre openWitnessWorld [.ptr 1 0, .int 0, .int 0] = true ∧
+      openPost openWitnessWorld [.ptr 1 0, .int 0, .int 0]
+        { openWitnessWorld with
+          fds := openWitnessWorld.fds.install (openedEntry subuidPath) }
+        (.int 3) := by
+  refine ⟨by decide,
+    Or.inl ⟨1, 0, 0, 0, subuidPath, rfl, heapWithString_cstring subuidPath, rfl, rfl,
+      rfl, rfl, rfl⟩⟩
+
+/-- `close` on the live descriptor `3` removes exactly that descriptor. -/
+theorem close_witness :
+    closeCore.pre fd3World [.int 3] = true ∧
+      closePost fd3World [.int 3]
+        { fd3World with fds := fd3World.fds.erase 3 } (.int 0) := by
+  exact ⟨by decide, Or.inl ⟨3, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+/-- The world the `read` witness starts from: descriptor `3` at offset `0` on a
+three-byte file, and a two-byte writable buffer at block `2`. -/
+def readWitnessWorld : World :=
+  { fd3World with
+    mem := heapFileAndBuffer [97, 98, 99] 2
+    files := fun p => if p = subuidPath then [97, 98, 99] else [] }
+
+/-- `read` of two bytes from the start of `abc` returns `2`, stores `ab` in the
+buffer and advances the offset to `2`. -/
+theorem read_witness :
+    readCore.pre readWitnessWorld [.int 3, .ptr 2 0, .int 2] = true ∧
+      readPost readWitnessWorld [.int 3, .ptr 2 0, .int 2]
+        { readWitnessWorld with
+          mem := memWriteBytes readWitnessWorld.mem 2 0 [97, 98]
+          fds := readWitnessWorld.fds.update 3
+            { openedEntry subuidPath with off := 2, eof := decide (3 ≤ 2) } }
+        (.int 2) := by
+  refine ⟨by decide,
+    Or.inl ⟨3, openedEntry subuidPath, 2, 0, 2, [97, 98], rfl, rfl, rfl, rfl, rfl,
+      rfl, rfl, ?_, rfl⟩⟩
+  intro i hi
+  exact memWriteBytes_cell_self readWitnessWorld.mem 2 0 [97, 98]
+    (blk := Alloc.fresh 2) (by simp [readWitnessWorld, fd3World, openWitnessWorld,
+      heapFileAndBuffer]) (by decide) hi
+
+/-- The world the `write` witness starts from: descriptor `3` on an empty file
+and `abc` in a writable block. -/
+def writeWitnessWorld : World :=
+  { fd3World with
+    mem := heapWithString [97, 98, 99]
+    files := fun _ => [] }
+
+/-- `write` of `abc` at offset `0` returns `3`, grows the file to `abc` and
+advances the offset to `3`. -/
+theorem write_witness :
+    writeCore.pre writeWitnessWorld [.int 3, .ptr 1 0, .int 3] = true ∧
+      writePost writeWitnessWorld [.int 3, .ptr 1 0, .int 3]
+        { writeWitnessWorld with
+          fds := writeWitnessWorld.fds.update 3
+            { openedEntry subuidPath with off := 3 }
+          files := fun p =>
+            if p = subuidPath then fileSplice (writeWitnessWorld.files subuidPath) 0
+              [97, 98, 99] else writeWitnessWorld.files p }
+        (.int 3) := by
+  refine ⟨by decide,
+    Or.inl ⟨3, openedEntry subuidPath, 1, 0, 3, [97, 98, 99], rfl, rfl,
+      heapWithString_bytes [97, 98, 99], rfl, rfl, rfl, ?_, rfl, rfl⟩⟩
+  funext p
+  by_cases hp : p = subuidPath
+  · simp [hp, fileSplice, padTo, writeWitnessWorld, openedEntry]
+  · simp [hp, writeWitnessWorld, openedEntry]
+
+/-- The world the `fstat` witness starts from: descriptor `3` on a path whose
+stat row is `(1000, 1000)`, and a writable stat record at block `2`. -/
+def fstatWitnessWorld : World :=
+  { fd3World with
+    mem := heapFileAndBuffer [] statSize
+    stats := fun _ => { uid := 1000, gid := 1000, mode := 0, size := 0 } }
+
+/-- `fstat` writes the two ids at their declared offsets and returns `0`. -/
+theorem fstat_witness :
+    fstatCore.pre fstatWitnessWorld [.int 3, .ptr 2 0] = true ∧
+      fstatPost fstatWitnessWorld [.int 3, .ptr 2 0]
+        { fstatWitnessWorld with
+          mem := memWriteBytes
+            (memWriteBytes fstatWitnessWorld.mem 2 statGidOff (encodeU32 1000))
+            2 statUidOff (encodeU32 1000) }
+        (.int 0) := by
+  refine ⟨by decide,
+    Or.inl ⟨3, openedEntry subuidPath, 2, 0, rfl, rfl, rfl, ?_, ?_, rfl, rfl, rfl⟩⟩
+  · have hblk : (memWriteBytes fstatWitnessWorld.mem 2 statGidOff
+        (encodeU32 1000)).blocks 2 =
+        some ((Alloc.fresh statSize).writeRange statGidOff
+          ((encodeU32 1000).map MemVal.byte)) := by
+      simp [memWriteBytes_blocks_self, fstatWitnessWorld, fd3World, openWitnessWorld,
+        heapFileAndBuffer]
+    intro i hi
+    refine memWriteBytes_cell_self _ 2 statUidOff (encodeU32 1000) hblk ?_ hi
+    rw [Alloc.writeRange_size]
+    decide
+  · intro i hi
+    have hout : (memWriteBytes (memWriteBytes fstatWitnessWorld.mem 2 statGidOff
+          (encodeU32 1000)) 2 statUidOff (encodeU32 1000)).cell?
+        2 (0 + statGidOff + i) =
+        (memWriteBytes fstatWitnessWorld.mem 2 statGidOff (encodeU32 1000)).cell?
+          2 (0 + statGidOff + i) :=
+      memWriteBytes_cell_out (m := memWriteBytes fstatWitnessWorld.mem 2 statGidOff
+        (encodeU32 1000)) (b := 2) (o := statUidOff) (bs := encodeU32 1000)
+        (i := 0 + statGidOff + i) (by
+          intro h
+          have h' : (28 : Nat) + i < 28 := by
+            have h2 := h.2
+            simp [statUidOff, statGidOff, encodeU32] at h2
+            exact h2
+          omega)
+    have hin : (memWriteBytes fstatWitnessWorld.mem 2 statGidOff
+          (encodeU32 1000)).cell? 2 (0 + statGidOff + i) =
+        some (.byte ((encodeU32 1000).getD i 0)) :=
+      memWriteBytes_cell_self fstatWitnessWorld.mem 2 statGidOff (encodeU32 1000)
+        (blk := Alloc.fresh statSize) (by simp [fstatWitnessWorld, fd3World,
+          openWitnessWorld, heapFileAndBuffer]) (by decide) hi
+    exact hout.trans hin
+
+/-- The stdio witness: `fileno` of a handle for descriptor `3` returns `3`, and
+`fclose` removes descriptor `3`. -/
+theorem stdio_witness :
+    filenoCore.pre fd3World [.ptr fileHandleBlock 3] = true ∧
+      filenoPost fd3World [.ptr fileHandleBlock 3] fd3World (.int 3) ∧
+      fcloseCore.pre fd3World [.ptr fileHandleBlock 3] = true ∧
+      fclosePost fd3World [.ptr fileHandleBlock 3]
+        { fd3World with fds := fd3World.fds.erase 3 } (.int 0) := by
+  exact ⟨by decide, Or.inl ⟨fileHandleBlock, 3, rfl, rfl, rfl, rfl⟩,
+    by decide, Or.inl ⟨fileHandleBlock, 3, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+/-- The path witness: `unlink` empties `/etc/subuid`'s contents, and `mkostemp`
+installs a fresh descriptor on a fresh path. -/
+theorem path_witness :
+    unlinkCore.pre openWitnessWorld [.ptr 1 0] = true ∧
+      unlinkPost openWitnessWorld [.ptr 1 0]
+        { openWitnessWorld with
+          files := fun p => if p = subuidPath then [] else openWitnessWorld.files p }
+        (.int 0) ∧
+      mkostempCore.pre openWitnessWorld [.ptr 1 0, .int 0] = true ∧
+      mkostempPost openWitnessWorld [.ptr 1 0, .int 0]
+        { openWitnessWorld with
+          fds := openWitnessWorld.fds.install
+            { openedEntry subuidPath with append := true }
+          files := fun p => if p = subuidPath then [] else openWitnessWorld.files p }
+        (.int 3) := by
+  refine ⟨by decide, Or.inl ⟨1, 0, subuidPath, rfl, heapWithString_cstring subuidPath,
+    rfl, ?_, rfl, rfl, rfl⟩, by decide, Or.inl ⟨1, 0, 0, subuidPath, rfl,
+    heapWithString_cstring subuidPath, rfl, rfl, rfl, ?_, rfl⟩⟩
+  · rfl
+  · rfl
+
+/-! ## Axiom report -/
+
+#print axioms open_laws
+#print axioms close_laws
+#print axioms read_laws
+#print axioms write_laws
+#print axioms fstat_laws
+#print axioms stdio_laws
+#print axioms path_laws
+#print axioms open_witness
+#print axioms read_witness
+#print axioms fstat_witness
+
+end Sealean.Extern

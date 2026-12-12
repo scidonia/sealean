@@ -432,26 +432,11 @@ theorem memWriteBytes_cell_ne (m : Mem) (b : Block) (o : Offset) (bs : List UInt
     (memWriteBytes m b o bs).cell? x o' = m.cell? x o' := by
       simp [Mem.cell?, memWriteBytes, hx]
 
-private theorem map_byte_getD_aux : ∀ (bs : List UInt8) (i : Nat), i < bs.length →
-    (bs.map MemVal.byte).getD i .undef = MemVal.byte (bs.getD i 0)
-  | [], i, h => absurd h (Nat.not_lt_zero i)
-  | x :: xs, 0, _ => by
-      have h0 : (x :: xs).getD 0 0 = x := rfl
-      simp [h0]
-  | x :: xs, i + 1, h => by
-      have h' : i < xs.length := by simpa using h
-      have h0 : (x :: xs).getD (i + 1) 0 = xs.getD i 0 := by
-        simp [List.getD]
-      rw [h0]
-      simpa [List.getD] using map_byte_getD_aux xs i h'
-
-theorem map_byte_getD (bs : List UInt8) (i : Nat) (h : i < bs.length) :
-    (bs.map MemVal.byte).getD i .undef = MemVal.byte (bs.getD i 0) :=
-  map_byte_getD_aux bs i h
-
-theorem map_byte_getD_option (bs : List UInt8) (i : Nat) :
+theorem map_byte_getD_option (bs : List UInt8) (i : Nat) (h : i < bs.length) :
     (Option.map MemVal.byte bs[i]?).getD MemVal.undef = MemVal.byte (bs[i]?.getD 0) := by
-  cases h : bs[i]? <;> simp [h]
+  have hsome : bs[i]? = some (bs[i]'h) := List.getElem?_eq_getElem h
+  rw [hsome]
+  rfl
 
 theorem memWriteBytes_cell_self (m : Mem) (b : Block) (o : Offset) (bs : List UInt8)
     {blk : Alloc} (hblk : m.blocks b = some blk) (hin : o + bs.length ≤ blk.size)
@@ -464,17 +449,17 @@ theorem memWriteBytes_cell_self (m : Mem) (b : Block) (o : Offset) (bs : List UI
     Alloc.writeRange_size blk o (bs.map MemVal.byte)
   have hdata : (blk.writeRange o (bs.map MemVal.byte)).data (o + i) =
       (bs.map MemVal.byte).getD i .undef := Alloc.writeRange_at blk o _ hi'
-  simp [Mem.cell?, memWriteBytes, hblk, hsize, hlt, hdata, map_byte_getD_option]
+  simp [Mem.cell?, memWriteBytes, hblk, hsize, hlt, hdata, map_byte_getD_option bs i hi]
 
 theorem memWriteBytes_cell_out (m : Mem) (b : Block) (o : Offset) (bs : List UInt8)
-    {i : Offset} (hi : o + bs.length ≤ i) :
+    {i : Offset} (hi : ¬ (o ≤ i ∧ i < o + bs.length)) :
     (memWriteBytes m b o bs).cell? b i = m.cell? b i := by
   cases hb : m.blocks b with
   | none => simp [Mem.cell?, memWriteBytes, hb]
   | some blk =>
       have hfar : ¬ (o ≤ i ∧ i < o + (bs.map MemVal.byte).length) := by
         intro h
-        exact Nat.not_lt.mpr hi (by simpa using h.2)
+        exact hi ⟨h.1, by simpa using h.2⟩
       simp [Mem.cell?, memWriteBytes, hb, Alloc.writeRange_size,
         Alloc.writeRange_out blk o (bs.map MemVal.byte) hfar]
 
@@ -486,7 +471,7 @@ def CStringAtB (m : Mem) (b : Block) (o : Offset) (s : List UInt8) : Bool :=
 def CStringAt (m : Mem) (b : Block) (o : Offset) (s : List UInt8) : Prop :=
   CStringAtB m b o s = true
 
-theorem bytesEqB_eq {m : Mem} {b : Block} {o : Offset} {bs : List UInt8} :
+theorem memBytesEqB_eq {m : Mem} {b : Block} {o : Offset} {bs : List UInt8} :
     memBytesEqB m b o bs = true ↔ memBytesEq m b o bs := by
   simp [memBytesEqB, memBytesEq, List.all_eq_true, decide_eq_true_eq]
 
@@ -497,6 +482,19 @@ theorem cstringAtB_eq {m : Mem} {b : Block} {o : Offset} {s : List UInt8} :
 def encodeU32 (n : Nat) : List UInt8 :=
   [UInt8.ofNat (n % 256), UInt8.ofNat ((n / 256) % 256),
    UInt8.ofNat ((n / 65536) % 256), UInt8.ofNat ((n / 16777216) % 256)]
+
+/-- The cells at `(b, o)` hold the 64-bit value `n`, little-endian. -/
+def memU64At (m : Mem) (b : Block) (o : Offset) (n : Nat) : Prop :=
+  ∀ i : Nat, i < 8 →
+    m.cell? b (o + i) = some (.byte (UInt8.ofNat ((n / 256 ^ i) % 256)))
+
+/-- A failing call's world: every field except `errno` is unchanged and `errno`
+names the failure. -/
+def failedFrom (w : World) (e : Errno) (w' : World) : Prop :=
+  w'.mem = w.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧ w'.stats = w.stats ∧
+  w'.passwd = w.passwd ∧ w'.group = w.group ∧ w'.creds = w.creds ∧
+  w'.pid = w.pid ∧ w'.dlHandles = w.dlHandles ∧ w'.log = w.log ∧
+  w'.lock = w.lock ∧ w'.exitHandlers = w.exitHandlers ∧ w'.errno = some e
 
 /-! ## Contract vocabulary -/
 
