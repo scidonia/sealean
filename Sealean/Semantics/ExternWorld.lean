@@ -478,6 +478,72 @@ theorem memBytesEqB_eq {m : Mem} {b : Block} {o : Offset} {bs : List UInt8} :
 theorem cstringAtB_eq {m : Mem} {b : Block} {o : Offset} {s : List UInt8} :
     CStringAtB m b o s = true ↔ CStringAt m b o s := Iff.rfl
 
+/-- The block identity of a stream handle: an address outside every caller
+allocation. A handle is identified by its descriptor, which is its offset. -/
+def fileHandleBlock : Block := 2 ^ 20 + 1
+
+/-- The handle a stream constructor returns for descriptor `fd`. -/
+def fileHandle (fd : Nat) : Val := .ptr fileHandleBlock fd
+
+/-- A wholly writable allocation holding `s` and a NUL. -/
+def stringBlock (s : List UInt8) : Alloc where
+  size := s.length + 1
+  data := fun j => if j < s.length then MemVal.byte (s.getD j 0) else MemVal.byte 0
+  writable := fun _ => true
+
+/-- A heap with block `1` holding `bs` and a NUL, wholly writable, and no other
+live block. The fixture the string witnesses are stated over. -/
+def heapWithString (bs : List UInt8) : Mem where
+  blocks := fun x => if x = 1 then some (stringBlock bs) else none
+  next := 2
+
+/-- A heap whose block is a string block holds that C string at offset `0`. -/
+theorem cstringAt_stringBlock {m : Mem} {b : Block} {s : List UInt8}
+    (h : m.blocks b = some (stringBlock s)) : CStringAt m b 0 s := by
+  unfold CStringAt CStringAtB
+  rw [Bool.and_eq_true]
+  refine ⟨?_, ?_⟩
+  · rw [memBytesEqB_eq]
+    intro i hi
+    have hle : i < s.length + 1 := Nat.lt_of_lt_of_le hi (Nat.le_succ s.length)
+    simp [Mem.cell?, h, stringBlock, hi, hle]
+  · rw [decide_eq_true]
+    simp [Mem.cell?, h, stringBlock]
+
+/-- The cells of a string fixture hold the bytes. -/
+theorem heapWithString_bytes (bs : List UInt8) :
+    memBytesEq (heapWithString bs) 1 0 bs := by
+  intro i hi
+  have hle : i < bs.length + 1 := Nat.lt_of_lt_of_le hi (Nat.le_succ bs.length)
+  simp [heapWithString, Mem.cell?, hi, hle, stringBlock]
+
+/-- A byte read inside the left operand of an append is that operand's byte. -/
+theorem getD_append_left (a b : List UInt8) {i : Nat} (h : i < a.length) :
+    (a ++ b).getD i (0 : UInt8) = a.getD i 0 := by
+  induction a generalizing i with
+  | nil => exact absurd h (Nat.not_lt_zero i)
+  | cons x xs ih =>
+      cases i with
+      | zero => rfl
+      | succ k =>
+          simp only [List.getD_cons_succ]
+          have hk : k < xs.length := by simpa using h
+          exact ih hk
+
+/-- A byte read at the join of an append is the right operand's first byte. -/
+theorem getD_append_at (a b : List UInt8) :
+    (a ++ b).getD a.length (0 : UInt8) = b.getD 0 0 := by
+  induction a with
+  | nil => rfl
+  | cons x xs ih =>
+      simp only [List.length_cons, List.getD_cons_succ]
+      exact ih
+
+/-- The cells of a string fixture hold the bytes and then a NUL. -/
+theorem heapWithString_cstring (bs : List UInt8) :
+    CStringAt (heapWithString bs) 1 0 bs :=
+  cstringAt_stringBlock rfl
+
 /-- The little-endian bytes of a 32-bit value. -/
 def encodeU32 (n : Nat) : List UInt8 :=
   [UInt8.ofNat (n % 256), UInt8.ofNat ((n / 256) % 256),

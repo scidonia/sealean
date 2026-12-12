@@ -42,42 +42,6 @@ def statGidOff : Offset := 28
 /-- The size of the stat record the contract writes. -/
 def statSize : Nat := 144
 
-/-- The block identity of a stream handle: an address outside every caller
-allocation. A handle is identified by its descriptor, which is its offset. -/
-def fileHandleBlock : Block := 2 ^ 20 + 1
-
-/-- The handle a stream constructor returns for descriptor `fd`. -/
-def fileHandle (fd : Nat) : Val := .ptr fileHandleBlock fd
-
-/-- A heap with block `1` holding `bs` and a NUL, wholly writable, and no other
-live block. The fixture the string and path witnesses are stated over. -/
-def heapWithString (bs : List UInt8) : Mem where
-  blocks := fun x =>
-    if x = 1 then
-      some { size := bs.length + 1
-             data := fun j => if j < bs.length then MemVal.byte (bs.getD j 0) else MemVal.byte 0
-             writable := fun _ => true }
-    else none
-  next := 2
-
-/-- The cells of a string fixture hold the bytes. -/
-theorem heapWithString_bytes (bs : List UInt8) :
-    memBytesEq (heapWithString bs) 1 0 bs := by
-  intro i hi
-  have hle : i < bs.length + 1 := Nat.lt_of_lt_of_le hi (Nat.le_succ bs.length)
-  simp [heapWithString, Mem.cell?, hi, hle]
-
-/-- The cells of a string fixture hold the bytes and then a NUL. -/
-theorem heapWithString_cstring (bs : List UInt8) :
-    CStringAt (heapWithString bs) 1 0 bs := by
-  unfold CStringAt CStringAtB
-  rw [Bool.and_eq_true]
-  refine ⟨?_, ?_⟩
-  · rw [memBytesEqB_eq]
-    exact heapWithString_bytes bs
-  · rw [decide_eq_true]
-    simp [heapWithString, Mem.cell?]
-
 /-! ## fd/file contracts -/
 
 /-- `open`'s precondition: a well-formed world and a path pointer. -/
