@@ -342,7 +342,9 @@ libc proof.
 - **Postcondition.** Per operation: a fresh descriptor at offset 0 with the heap
   unchanged (`open`), a fresh descriptor (`fopen`, `mkostemp`), the descriptor
   removed (`close`, `fclose`), the requested prefix stored with the offset
-  advanced and eof at end of file (`read`, `getc`), the next at most `n - 1`
+  advanced and eof set at end of file (`read`), the byte at the offset with the
+  offset advanced by one and `-1` at end of file with the world unchanged
+  (`getc`), the next at most `n - 1`
   bytes written with a NUL, the offset advanced by their length and eof set at
   exhaustion (`fgets`), the next line allocated with its base and size stored
   and the offset advanced by its length (`getline`), the write splice with zero
@@ -411,11 +413,13 @@ therefore a post; at end of file the result is null with the world unchanged.
 
 `fseek` sets the entry's offset to `pos` for `SEEK_SET`, to the entry's current
 offset plus `pos` for `SEEK_CUR`, and to the file's length plus `pos` for
-`SEEK_END`; any other whence is the `EINVAL` alternative. The pinned call sites
-in `commonio.c` are `while (getline(&buf, &buflen, db->fp) != -1)` for the entry
-read loop and `fseek(fp, 0, SEEK_SET)` before the copy loop, an absolute seek
-to byte `0`; `fgets_a(buf, fp)` is `fgets(buf, countof(buf), fp)`, so its size
-argument is the buffer's own extent.
+  `SEEK_END`; any other whence is the `EINVAL` alternative. The pinned call sites
+  in `commonio.c` are `while (getline(&buf, &buflen, db->fp) != -1)` for the entry
+  read loop and `fseek(fp, 0, SEEK_SET)` before the copy loop, an absolute seek
+  to byte `0`. `fgets`'s pinned site is `lib/getdef.c:559`,
+  `while (fgets_a(buf, fp) != NULL)`, where `fgets_a(buf, fp)` is
+  `fgets(buf, countof(buf), fp)`, so its size argument is the buffer's own
+  extent.
 
 ### string/format (23 symbols, `ExternString`)
 
