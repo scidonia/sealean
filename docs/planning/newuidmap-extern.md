@@ -52,7 +52,9 @@ syscall layer or kernel application.
   byte relation and the caller obligation that ties it to the backend key.
 - **Excluded: the capability transition.** `geteuid`,
   `prctl(PR_SET_KEEPCAPS)`, `seteuid` and `capset` (`lib/idmapping.c:165-190`)
-  belong to the write-request work (N10). No contract here observes or changes a
+  are outside the write-request boundary (N10); the capability transition is an
+  environment component left to the environment follow-up (N13), with the
+  kernel application kept separate. No contract here observes or changes a
   capability.
 - **Excluded: an exiting outcome.** `exit(EXIT_FAILURE)` is not a step outcome;
   every reachable failure is a result value the caller branches on (section 7).
