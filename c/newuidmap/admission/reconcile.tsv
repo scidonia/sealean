@@ -1,0 +1,58 @@
+path	state	reason
+configure.ac	build input	read by configure, not a translation unit
+lib/alloc/calloc.c	not linked	archive member not pulled
+lib/alloc/calloc.h	included header	included by 2 linked unit(s)
+lib/alloc/malloc.c	not linked	archive member not pulled
+lib/alloc/malloc.h	included header	included by 6 linked unit(s)
+lib/alloc/reallocf.c	not linked	archive member not pulled
+lib/alloc/reallocf.h	included header	included by 1 linked unit(s)
+lib/atoi/a2i.c	not linked	archive member not pulled
+lib/atoi/a2i.h	included header	included by 5 linked unit(s)
+lib/atoi/getnum.h	included header	included by 3 linked unit(s)
+lib/atoi/strtoi/strtoi.c	not linked	archive member not pulled
+lib/atoi/strtoi/strtoi.h	included header	included by 5 linked unit(s)
+lib/atoi/strtoi/strtou.c	not linked	archive member not pulled
+lib/atoi/strtoi/strtou.h	included header	included by 5 linked unit(s)
+lib/atoi/strtoi/strtou_noneg.c	not linked	archive member not pulled
+lib/atoi/strtoi/strtou_noneg.h	included header	included by 5 linked unit(s)
+lib/attr.h	included header	included by 16 linked unit(s)
+lib/cast.h	included header	included by 3 linked unit(s)
+lib/commonio.c	linked unit	archive member pulled by newuidmap
+lib/commonio.h	included header	included by 12 linked unit(s)
+lib/defines.h	included header	included by 12 linked unit(s)
+lib/exit_if_null.h	included header	included by 9 linked unit(s)
+lib/fs/mkstemp/fmkomstemp.h	included header	included by 1 linked unit(s)
+lib/fs/mkstemp/mkomstemp.h	included header	included by 1 linked unit(s)
+lib/fs/open/open.h	included header	included by 2 linked unit(s)
+lib/getdef.h	included header	included by 3 linked unit(s)
+lib/idmapping.c	linked unit	archive member pulled by newuidmap
+lib/idmapping.h	included header	included by 2 linked unit(s)
+lib/io/fprintf.h	included header	included by 12 linked unit(s)
+lib/io/syslog.h	included header	included by 12 linked unit(s)
+lib/macro.h	included header	included by 5 linked unit(s)
+lib/memory/memdup/memdup.h	included header	included by 1 linked unit(s)
+lib/memory/memset/memzero.h	included header	included by 2 linked unit(s)
+lib/nscd.h	included header	included by 1 linked unit(s)
+lib/nss.c	linked unit	archive member pulled by newuidmap
+lib/prototypes.h	included header	included by 12 linked unit(s)
+lib/shadow/gshadow/sgrp.h	included header	included by 12 linked unit(s)
+lib/shadow/passwd/getpw.h	included header	included by 1 linked unit(s)
+lib/shadowlog.h	included header	included by 11 linked unit(s)
+lib/sizeof.h	included header	included by 11 linked unit(s)
+lib/sssd.h	included header	included by 1 linked unit(s)
+lib/string/ctype/isascii.h	included header	included by 1 linked unit(s)
+lib/string/sprintf/aprintf.h	included header	included by 3 linked unit(s)
+lib/string/sprintf/seprintf.h	included header	included by 2 linked unit(s)
+lib/string/sprintf/stprintf.h	included header	included by 7 linked unit(s)
+lib/string/strcmp/strcaseprefix.h	included header	included by 1 linked unit(s)
+lib/string/strcmp/streq.h	included header	included by 6 linked unit(s)
+lib/string/strcmp/strprefix.h	included header	included by 3 linked unit(s)
+lib/string/strspn/stpspn.h	included header	included by 3 linked unit(s)
+lib/string/strtok/stpsep.h	included header	included by 3 linked unit(s)
+lib/string/strtok/strsep2arr.h	included header	included by 1 linked unit(s)
+lib/subordinateio.c	linked unit	archive member pulled by newuidmap
+lib/subordinateio.h	included header	included by 2 linked unit(s)
+lib/typetraits.h	included header	included by 5 linked unit(s)
+libsubid/api.c	not linked	archive member not pulled
+libsubid/subid.h.in	template	generated header source
+src/newuidmap.c	linked unit	archive member pulled by newuidmap

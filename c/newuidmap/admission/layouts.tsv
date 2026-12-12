@@ -1,0 +1,40 @@
+record	kind	size	align	field	offset	type	bit	width
+cleanup_info_mod	struct	24	8	audit_msg	0	char *	0	
+cleanup_info_mod	struct	24	8	action	8	char *	64	
+cleanup_info_mod	struct	24	8	name	16	const char *	128	
+commonio_db	struct	1088	8	filename	0	char[1024]	0	
+commonio_db	struct	1088	8	ops	1024	const struct commonio_ops *	8192	
+commonio_db	struct	1088	8	fp	1032	FILE *	8256	
+commonio_db	struct	1088	8	st_mode	1040	mode_t	8320	
+commonio_db	struct	1088	8	st_uid	1044	uid_t	8352	
+commonio_db	struct	1088	8	st_gid	1048	gid_t	8384	
+commonio_db	struct	1088	8	head	1056	struct commonio_entry *	8448	
+commonio_db	struct	1088	8	tail	1064	struct commonio_entry *	8512	
+commonio_db	struct	1088	8	cursor	1072	struct commonio_entry *	8576	
+commonio_db	struct	1088	8	changed	1080	_Bool	0	1
+commonio_db	struct	1088	8	isopen	1080	_Bool	1	1
+commonio_db	struct	1088	8	locked	1080	_Bool	2	1
+commonio_db	struct	1088	8	readonly	1080	_Bool	3	1
+commonio_db	struct	1088	8	setname	1080	_Bool	4	1
+commonio_entry	struct	40	8	line	0	char *	0	
+commonio_entry	struct	40	8	eptr	8	void *	64	
+commonio_entry	struct	40	8	prev	16	struct commonio_entry *	128	
+commonio_entry	struct	40	8	next	24	struct commonio_entry *	192	
+commonio_entry	struct	40	8	changed	32	_Bool	0	1
+commonio_ops	struct	56	8	cio_dup	0	void *(*)(const void *)	0	
+commonio_ops	struct	56	8	cio_free	8	void (*)(void *)	64	
+commonio_ops	struct	56	8	cio_getname	16	const char *(*)(const void *)	128	
+commonio_ops	struct	56	8	cio_parse	24	void *(*)(const char *)	192	
+commonio_ops	struct	56	8	cio_put	32	int (*)(const void *, FILE *)	256	
+commonio_ops	struct	56	8	cio_open_hook	40	int (*)(void)	320	
+commonio_ops	struct	56	8	cio_close_hook	48	int (*)(void)	384	
+itemdef	struct	16	8	name	0	const char *	0	
+itemdef	struct	16	8	value	8	char *	64	
+map_range	struct	24	8	upper	0	unsigned long	0	
+map_range	struct	24	8	lower	8	unsigned long	64	
+map_range	struct	24	8	count	16	unsigned long	128	
+subid_nss_ops	struct	40	8	has_range	0	enum subid_status (*)(const char *, unsigned long, unsigned long, enum subid_type, _Bool *)	0	
+subid_nss_ops	struct	40	8	list_owner_ranges	8	enum subid_status (*)(const char *, enum subid_type, struct subid_range **, int *)	64	
+subid_nss_ops	struct	40	8	find_subid_owners	16	enum subid_status (*)(unsigned long, enum subid_type, uid_t **, int *)	128	
+subid_nss_ops	struct	40	8	free	24	void (*)(void *)	192	
+subid_nss_ops	struct	40	8	handle	32	void *	256	

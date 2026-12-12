@@ -1,0 +1,36 @@
+kind	subject	path	origin	note
+tu	newuidmap	src/newuidmap.c	program
+tu	get_pid	lib/get_pid.c	libshadow.a
+tu	getdef	lib/getdef.c	libshadow.a
+tu	idmapping	lib/idmapping.c	libshadow.a
+tu	fprintf	lib/io/fprintf.c	libshadow.a
+tu	myname	lib/myname.c	libshadow.a
+tu	pwmem	lib/pwmem.c	libshadow.a
+tu	shadowlog	lib/shadowlog.c	libshadow.a
+tu	seprintf	lib/string/sprintf/seprintf.c	libshadow.a
+tu	stprintf	lib/string/sprintf/stprintf.c	libshadow.a
+tu	subordinateio	lib/subordinateio.c	libshadow.a
+tu	write_full	lib/write_full.c	libshadow.a
+tu	xgetpwnam	lib/xgetpwnam.c	libshadow.a
+tu	xgetpwuid	lib/xgetpwuid.c	libshadow.a
+tu	commonio	lib/commonio.c	libshadow.a
+tu	open	lib/fs/open/open.c	libshadow.a
+tu	nss	lib/nss.c	libshadow.a
+tu	aprintf	lib/string/sprintf/aprintf.c	libshadow.a
+library	libshadow.a	lib/.libs/libshadow.a	static	all libshadow objects
+library	libdl.so.2	libdl.so.2	shared	DT_NEEDED
+library	libc.so.6	libc.so.6	shared	DT_NEEDED
+library	ld-linux-x86-64.so.2	/system	loader	LP64 ELF interpreter
+unit	libsubid/api.c	libsubid/api.c	not-linked	in the pin closure, not in newuidmap_LDADD
+unit	tcbfuncs.c	lib/tcbfuncs.c	excluded	WITH_TCB off (lib/Makefile.am:299)
+unit	btrfs.c	lib/btrfs.c	excluded	WITH_BTRFS off (lib/Makefile.am:303)
+unit	log.c	lib/log.c	excluded	ENABLE_LASTLOG off (lib/Makefile.am:307)
+unit	logind.c	lib/logind.c	excluded	ENABLE_LOGIND off (lib/Makefile.am:311)
+unit	utmp.c	lib/utmp.c	compiled-not-pulled	ENABLE_LOGIND off selects it (lib/Makefile.am:314)
+unit	freezero.c	lib/freezero.c	compiled-not-pulled	WITH_LIBBSD=0 (lib/Makefile.am:317)
+unit	readpassphrase.c	lib/readpassphrase.c	compiled-not-pulled	WITH_LIBBSD=0 (lib/Makefile.am:317)
+unit	selinux.c	lib/selinux.c	compiled-not-pulled	WITH_SELINUX off; unreferenced
+unit	semanage.c	lib/semanage.c	compiled-not-pulled	WITH_SELINUX off; unreferenced
+unit	audit_help.c	lib/audit_help.c	compiled-not-pulled	WITH_AUDIT off; empty bodies
+unit	pam_pass.c	lib/pam_pass.c	compiled-not-pulled	USE_PAM off; unreferenced
+unit	pam_pass_non_interactive.c	lib/pam_pass_non_interactive.c	compiled-not-pulled	USE_PAM off; unreferenced

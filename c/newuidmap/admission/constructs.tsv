@@ -1,0 +1,484 @@
+kind	subject	detail	units	anchor	count
+atomic-expr	nss_init	-	1	lib/nss.c:61	1
+attribute	AllocSizeAttr:mallocarray	-	6	-	12
+attribute	AllocSizeAttr:reallocarrayf	-	1	-	2
+attribute	FormatAttr:aprintf	-	3	-	7
+attribute	FormatAttr:fprintec	-	12	-	25
+attribute	FormatAttr:seprintf	-	2	-	5
+attribute	FormatAttr:stprintf	-	7	-	15
+attribute	FormatAttr:vaprintf	-	3	-	7
+attribute	FormatAttr:vfprintec	-	12	-	25
+attribute	FormatAttr:vseprintf	-	2	-	5
+attribute	FormatAttr:vstprintf	-	7	-	15
+attribute	NoThrowAttr:__atomic_test_and_set	-	1	-	1
+attribute	NoThrowAttr:__builtin_c23_va_start	-	14	-	14
+attribute	NoThrowAttr:__builtin_va_end	-	14	-	14
+attribute	RestrictAttr:aprintf	-	3	-	7
+attribute	RestrictAttr:mallocarray	-	6	-	12
+attribute	RestrictAttr:memdup	-	1	-	2
+attribute	RestrictAttr:reallocarrayf	-	1	-	2
+attribute	RestrictAttr:vaprintf	-	3	-	7
+attribute	UnusedAttr:commonio_close	-	1	-	1
+attribute	UnusedAttr:nscd_flush_cache	-	1	-	1
+attribute	UnusedAttr:sssd_flush_cache	-	1	-	1
+attribute	UnusedAttr:write_mapping	-	1	-	1
+bitfield	commonio_db.changed	1 bits at bit 0	1	lib/commonio.h:76	1
+bitfield	commonio_db.isopen	1 bits at bit 1	1	lib/commonio.h:76	1
+bitfield	commonio_db.locked	1 bits at bit 2	1	lib/commonio.h:76	1
+bitfield	commonio_db.readonly	1 bits at bit 3	1	lib/commonio.h:76	1
+bitfield	commonio_db.setname	1 bits at bit 4	1	lib/commonio.h:76	1
+bitfield	commonio_entry.changed	1 bits at bit 0	1	lib/commonio.h:22	1
+break	commonio_sort_wrt	-	1	lib/commonio.c:777	1
+break	create_backup	-	1	lib/commonio.c:258	1
+break	find_subid_owners	-	1	lib/subordinateio.c:1016	1
+break	find_subid_owners	-	1	lib/subordinateio.c:1022	1
+break	find_subid_owners	-	1	lib/subordinateio.c:1032	1
+break	have_range	-	1	lib/subordinateio.c:590	1
+break	list_owner_ranges	-	1	lib/subordinateio.c:909	1
+break	list_owner_ranges	-	1	lib/subordinateio.c:915	1
+break	new_subid_range	-	1	lib/subordinateio.c:1071	1
+break	new_subid_range	-	1	lib/subordinateio.c:1083	1
+break	next_entry_by_name	-	1	lib/commonio.c:978	1
+break	nss_init	-	1	lib/nss.c:99	1
+break	release_subid_range	-	1	lib/subordinateio.c:1142	1
+break	release_subid_range	-	1	lib/subordinateio.c:1154	1
+break	xgetpwnam	-	1	lib/xgetXXbyYY.c:83	1
+break	xgetpwnam	-	1	lib/xgetXXbyYY.c:87	1
+break	xgetpwuid	-	1	lib/xgetXXbyYY.c:83	1
+break	xgetpwuid	-	1	lib/xgetXXbyYY.c:87	1
+compound-assign		-	1	lib/commonio.c:547	1
+compound-assign		-	1	lib/idmapping.c:185	1
+compound-assign		-	1	lib/idmapping.c:58	1
+compound-assign		-	1	lib/write_full.c:72	1
+compound-assign		-	1	lib/write_full.c:73	1
+compound-literal		-	1	lib/commonio.c:1022	1
+compound-literal		-	1	lib/commonio.c:1059	1
+compound-literal		-	1	lib/commonio.c:599	1
+compound-literal		-	1	lib/commonio.c:626	1
+compound-literal		-	1	lib/commonio.c:701	1
+compound-literal		-	1	lib/getdef.c:262	1
+compound-literal		-	1	lib/getdef.c:296	1
+compound-literal		-	1	lib/getdef.c:329	1
+compound-literal		-	1	lib/getdef.c:361	1
+compound-literal		-	1	lib/idmapping.c:193	1
+compound-literal		-	1	lib/idmapping.c:49	1
+compound-literal		-	1	lib/idmapping.c:59	1
+compound-literal		-	1	lib/idmapping.c:66	1
+compound-literal		-	1	lib/idmapping.c:73	1
+compound-literal		-	1	lib/nss.c:126	1
+compound-literal		-	1	lib/nss.c:83	1
+compound-literal		-	1	lib/pwmem.c:28	1
+compound-literal		-	1	lib/subordinateio.c:1001	1
+compound-literal		-	1	lib/subordinateio.c:1003	3
+compound-literal		-	1	lib/subordinateio.c:1042	1
+compound-literal		-	1	lib/subordinateio.c:121	1
+compound-literal		-	1	lib/subordinateio.c:123	1
+compound-literal		-	1	lib/subordinateio.c:281	2
+compound-literal		-	1	lib/subordinateio.c:55	1
+compound-literal		-	1	lib/subordinateio.c:893	1
+compound-literal		-	1	lib/subordinateio.c:895	3
+compound-literal		-	1	lib/subordinateio.c:938	1
+compound-literal		-	1	lib/subordinateio.c:975	2
+compound-literal		-	2	lib/xgetXXbyYY.c:57	2
+compound-literal		-	2	lib/xgetXXbyYY.c:62	2
+compound-literal		-	2	lib/xgetXXbyYY.c:67	4
+compound-literal		-	3	lib/atoi/getnum.h:32	3
+compound-literal		-	3	lib/atoi/getnum.h:39	3
+compound-literal		-	3	lib/atoi/getnum.h:46	3
+continue	commonio_sort_wrt	-	1	lib/commonio.c:767	1
+continue	commonio_sort_wrt	-	1	lib/commonio.c:774	1
+continue	commonio_sort_wrt	-	1	lib/commonio.c:780	1
+continue	def_load	-	1	lib/getdef.c:571	1
+continue	def_load	-	1	lib/getdef.c:575	1
+continue	find_free_range	-	1	lib/subordinateio.c:374	1
+continue	find_range	-	1	lib/subordinateio.c:230	1
+continue	find_range	-	1	lib/subordinateio.c:233	1
+continue	find_range	-	1	lib/subordinateio.c:260	1
+continue	find_range	-	1	lib/subordinateio.c:264	1
+continue	new_subid_range	-	1	lib/subordinateio.c:1092	1
+continue	nss_init	-	1	lib/nss.c:91	1
+continue	nss_init	-	1	lib/nss.c:93	1
+continue	nss_init	-	1	lib/nss.c:95	1
+continue	remove_range	-	1	lib/subordinateio.c:463	1
+continue	remove_range	-	1	lib/subordinateio.c:471	1
+continue	remove_range	-	1	lib/subordinateio.c:476	1
+continue	write_full	-	1	lib/write_full.c:67	1
+cstyle-cast		-	14	-	613
+function-pointer	ParmVarDecl cmp	-	1	lib/commonio.c:671	1
+function-pointer	ParmVarDecl cmp	-	12	lib/commonio.h:139	12
+function-pointer	TypedefDecl cleanup_function	-	12	lib/prototypes.h:66	12
+function-pointer	VarDecl p_	-	1	lib/idmapping.c:193	1
+function-pointer	VarDecl p_	-	2	lib/xgetXXbyYY.c:67	2
+generic-selection	append_range	-	1	lib/subordinateio.c:281	2
+generic-selection	append_uids	-	1	lib/subordinateio.c:975	2
+generic-selection	def_load	-	1	lib/getdef.c:570	3
+generic-selection	find_subid_owners	-	1	lib/subordinateio.c:1003	3
+generic-selection	get_gid	-	3	lib/atoi/getnum.h:32	3
+generic-selection	get_map_ranges	-	1	lib/idmapping.c:59	1
+generic-selection	get_map_ranges	-	1	lib/idmapping.c:66	1
+generic-selection	get_map_ranges	-	1	lib/idmapping.c:73	1
+generic-selection	get_pid	-	3	lib/atoi/getnum.h:39	3
+generic-selection	get_uid	-	3	lib/atoi/getnum.h:46	3
+generic-selection	getdef_long	-	1	lib/getdef.c:329	1
+generic-selection	getdef_num	-	1	lib/getdef.c:262	1
+generic-selection	getdef_ulong	-	1	lib/getdef.c:361	1
+generic-selection	getdef_unum	-	1	lib/getdef.c:296	1
+generic-selection	list_owner_ranges	-	1	lib/subordinateio.c:895	3
+generic-selection	name_is_nis	-	1	lib/commonio.c:488	6
+generic-selection	nss_init	-	1	lib/nss.c:90	3
+generic-selection	nss_init	-	1	lib/nss.c:94	3
+generic-selection	subordinate_parse	-	1	lib/subordinateio.c:121	1
+generic-selection	subordinate_parse	-	1	lib/subordinateio.c:123	1
+generic-selection	xgetpwnam	-	1	lib/xgetXXbyYY.c:67	2
+generic-selection	xgetpwuid	-	1	lib/xgetXXbyYY.c:67	2
+goto	commonio_close	-	1	lib/commonio.c:852	1
+goto	commonio_close	-	1	lib/commonio.c:856	1
+goto	commonio_close	-	1	lib/commonio.c:864	1
+goto	commonio_close	-	1	lib/commonio.c:893	1
+goto	commonio_close	-	1	lib/commonio.c:904	1
+goto	commonio_close	-	1	lib/commonio.c:915	1
+goto	commonio_close	-	1	lib/commonio.c:938	1
+goto	commonio_close	-	1	lib/commonio.c:942	1
+goto	commonio_close	-	1	lib/commonio.c:953	1
+goto	commonio_lock_nowait	-	1	lib/commonio.c:332	1
+goto	commonio_lock_nowait	-	1	lib/commonio.c:336	1
+goto	commonio_open	-	1	lib/commonio.c:606	1
+goto	commonio_open	-	1	lib/commonio.c:611	1
+goto	commonio_open	-	1	lib/commonio.c:621	1
+goto	commonio_open	-	1	lib/commonio.c:628	1
+goto	commonio_open	-	1	lib/commonio.c:641	1
+goto	commonio_open	-	1	lib/commonio.c:645	1
+goto	def_find	-	1	lib/getdef.c:440	1
+goto	find_free_range	-	1	lib/subordinateio.c:395	1
+goto	fmkomstemp	-	1	lib/fs/mkstemp/fmkomstemp.h:34	1
+goto	fmkstemp_set_perms	-	1	lib/commonio.c:219	1
+goto	fmkstemp_set_perms	-	1	lib/commonio.c:222	1
+goto	list_owner_ranges	-	1	lib/subordinateio.c:926	1
+goto	mkomstemp	-	1	lib/fs/mkstemp/mkomstemp.h:31	1
+goto	new_subid_range	-	1	lib/subordinateio.c:1104	1
+goto	nss_init	-	1	lib/nss.c:103	1
+goto	nss_init	-	1	lib/nss.c:109	1
+goto	nss_init	-	1	lib/nss.c:112	1
+goto	nss_init	-	1	lib/nss.c:117	1
+goto	nss_init	-	1	lib/nss.c:124	1
+goto	nss_init	-	1	lib/nss.c:128	1
+goto	nss_init	-	1	lib/nss.c:133	1
+goto	nss_init	-	1	lib/nss.c:138	1
+goto	nss_init	-	1	lib/nss.c:143	1
+goto	nss_init	-	1	lib/nss.c:148	1
+goto	nss_init	-	1	lib/nss.c:151	1
+goto	nss_init	-	1	lib/nss.c:88	1
+goto	xgetpwnam	-	1	lib/xgetXXbyYY.c:59	1
+goto	xgetpwnam	-	1	lib/xgetXXbyYY.c:75	1
+goto	xgetpwuid	-	1	lib/xgetXXbyYY.c:59	1
+goto	xgetpwuid	-	1	lib/xgetXXbyYY.c:75	1
+implicit-cast		-	7	-	36
+implicit-cast	ArrayToPointerDecay	-	16	-	440
+implicit-cast	BitCast	-	14	-	263
+implicit-cast	BuiltinFnToFnPtr	-	14	-	48
+implicit-cast	FunctionToPointerDecay	-	17	-	994
+implicit-cast	IntegralCast	-	14	-	482
+implicit-cast	IntegralToBoolean	-	3	-	9
+implicit-cast	LValueToRValue	-	18	-	2853
+implicit-cast	NoOp	-	14	-	360
+implicit-cast	NullToPointer	-	12	-	212
+init-list		-	10	-	152
+label	cleanup_ENOMEM	-	1	lib/commonio.c:344	1
+label	cleanup_buf	-	1	lib/commonio.c:655	1
+label	cleanup_entry	-	1	lib/commonio.c:651	1
+label	cleanup_errno	-	1	lib/commonio.c:658	1
+label	cleanup_line	-	1	lib/commonio.c:653	1
+label	close_lib	-	1	lib/nss.c:153	1
+label	done	-	1	lib/nss.c:159	1
+label	fail	-	1	lib/commonio.c:227	1
+label	fail	-	1	lib/commonio.c:954	1
+label	fail	-	1	lib/fs/mkstemp/fmkomstemp.h:37	1
+label	fail	-	1	lib/fs/mkstemp/mkomstemp.h:34	1
+label	fail	-	1	lib/subordinateio.c:401	1
+label	null_subid	-	1	lib/nss.c:156	1
+label	oom	-	2	lib/xgetXXbyYY.c:117	2
+label	out	-	1	lib/getdef.c:449	1
+label	out	-	1	lib/subordinateio.c:1110	1
+label	out	-	1	lib/subordinateio.c:931	1
+label	success	-	1	lib/commonio.c:956	1
+member-arrow	__pw_dup	-	1	-	19
+member-arrow	add_one_entry	-	1	-	9
+member-arrow	add_one_entry_nis	-	1	-	15
+member-arrow	append_range	-	1	-	2
+member-arrow	append_uids	-	1	-	1
+member-arrow	commonio_append	-	1	-	10
+member-arrow	commonio_close	-	1	-	30
+member-arrow	commonio_del_entry	-	1	-	16
+member-arrow	commonio_locate	-	1	-	3
+member-arrow	commonio_lock	-	1	-	1
+member-arrow	commonio_lock_nowait	-	1	-	4
+member-arrow	commonio_next	-	1	-	13
+member-arrow	commonio_open	-	1	-	35
+member-arrow	commonio_present	-	1	-	1
+member-arrow	commonio_remove	-	1	-	8
+member-arrow	commonio_rewind	-	1	-	2
+member-arrow	commonio_setname	-	1	-	4
+member-arrow	commonio_sort	-	1	-	18
+member-arrow	commonio_sort_wrt	-	1	-	24
+member-arrow	commonio_unlock	-	1	-	6
+member-arrow	commonio_update	-	1	-	27
+member-arrow	def_find	-	1	-	4
+member-arrow	find_entry_by_name	-	1	-	1
+member-arrow	find_free_range	-	1	-	3
+member-arrow	find_range	-	1	-	10
+member-arrow	find_subid_owners	-	1	-	6
+member-arrow	fmkstemp_set_perms	-	1	-	3
+member-arrow	free_linked_list	-	1	-	9
+member-arrow	get_map_ranges	-	1	-	7
+member-arrow	get_my_pwent	-	1	-	1
+member-arrow	getdef_bool	-	1	-	2
+member-arrow	getdef_long	-	1	-	3
+member-arrow	getdef_num	-	1	-	3
+member-arrow	getdef_str	-	1	-	1
+member-arrow	getdef_ulong	-	1	-	3
+member-arrow	getdef_unum	-	1	-	3
+member-arrow	have_range	-	1	-	3
+member-arrow	have_sub_gids	-	1	-	1
+member-arrow	have_sub_uids	-	1	-	1
+member-arrow	is_same_user	-	1	-	2
+member-arrow	list_owner_ranges	-	1	-	3
+member-arrow	main	-	1	-	6
+member-arrow	maps_lower_root	-	1	-	1
+member-arrow	new_subid_range	-	1	-	14
+member-arrow	next_entry_by_name	-	1	-	4
+member-arrow	nss_exit	-	1	-	1
+member-arrow	nss_init	-	1	-	9
+member-arrow	putdef_str	-	1	-	2
+member-arrow	pw_free	-	1	-	6
+member-arrow	range_exists	-	1	-	1
+member-arrow	release_subid_range	-	1	-	3
+member-arrow	remove_range	-	1	-	20
+member-arrow	sub_gid_add	-	1	-	1
+member-arrow	sub_uid_add	-	1	-	1
+member-arrow	subordinate_dup	-	1	-	7
+member-arrow	subordinate_free	-	1	-	1
+member-arrow	subordinate_put	-	1	-	3
+member-arrow	subordinate_range_cmp	-	1	-	12
+member-arrow	verify_range	-	1	-	7
+member-arrow	verify_ranges	-	1	-	6
+member-arrow	write_all	-	1	-	11
+member-arrow	write_mapping	-	1	-	3
+member-dot	add_range	-	1	-	3
+member-dot	append_range	-	1	-	2
+member-dot	check_link_count	-	1	-	2
+member-dot	commonio_close	-	1	-	3
+member-dot	create_backup	-	1	-	6
+member-dot	main	-	1	-	4
+member-dot	remove_range	-	1	-	4
+member-dot	sub_gid_dbname	-	1	-	1
+member-dot	sub_uid_dbname	-	1	-	1
+member-dot	subordinate_parse	-	1	-	5
+member-dot	write_mapping	-	1	-	4
+restrict	aprintf.fmt	-	1	lib/string/sprintf/aprintf.c:12	1
+restrict	aprintf.fmt	-	3	lib/string/sprintf/aprintf.h:26	3
+restrict	aprintf.fmt	-	3	lib/string/sprintf/aprintf.h:35	3
+restrict	fprintec.fmt	-	1	lib/io/fprintf.c:14	1
+restrict	fprintec.fmt	-	12	lib/io/fprintf.h:39	12
+restrict	fprintec.fmt	-	12	lib/io/fprintf.h:46	12
+restrict	fprintec.stream	-	1	lib/io/fprintf.c:13	1
+restrict	fprintec.stream	-	12	lib/io/fprintf.h:38	12
+restrict	fprintec.stream	-	12	lib/io/fprintf.h:46	12
+restrict	get_gid.gid	-	3	lib/atoi/getnum.h:22	3
+restrict	get_gid.gid	-	3	lib/atoi/getnum.h:29	3
+restrict	get_gid.gidstr	-	3	lib/atoi/getnum.h:22	3
+restrict	get_gid.gidstr	-	3	lib/atoi/getnum.h:29	3
+restrict	get_pid.pid	-	3	lib/atoi/getnum.h:24	3
+restrict	get_pid.pid	-	3	lib/atoi/getnum.h:36	3
+restrict	get_pid.pidstr	-	3	lib/atoi/getnum.h:24	3
+restrict	get_pid.pidstr	-	3	lib/atoi/getnum.h:36	3
+restrict	get_uid.uid	-	3	lib/atoi/getnum.h:26	3
+restrict	get_uid.uid	-	3	lib/atoi/getnum.h:43	3
+restrict	get_uid.uidstr	-	3	lib/atoi/getnum.h:26	3
+restrict	get_uid.uidstr	-	3	lib/atoi/getnum.h:43	3
+restrict	run_command.status	-	12	lib/prototypes.h:409	12
+restrict	seprintf.fmt	-	1	lib/string/sprintf/seprintf.c:14	1
+restrict	seprintf.fmt	-	2	lib/string/sprintf/seprintf.h:21	2
+restrict	seprintf.fmt	-	2	lib/string/sprintf/seprintf.h:31	2
+restrict	stprintf.fmt	-	1	lib/string/sprintf/stprintf.c:14	1
+restrict	stprintf.fmt	-	7	lib/string/sprintf/stprintf.h:31	7
+restrict	stprintf.fmt	-	7	lib/string/sprintf/stprintf.h:38	7
+restrict	stprintf.s	-	1	lib/string/sprintf/stprintf.c:13	1
+restrict	stprintf.s	-	7	lib/string/sprintf/stprintf.h:30	7
+restrict	stprintf.s	-	7	lib/string/sprintf/stprintf.h:38	7
+restrict	strsep2arr.a	-	1	lib/string/strtok/strsep2arr.h:30	1
+restrict	strsep2arr.a	-	1	lib/string/strtok/strsep2arr.h:34	1
+restrict	strsep2arr.delim	-	1	lib/string/strtok/strsep2arr.h:29	1
+restrict	strsep2arr.delim	-	1	lib/string/strtok/strsep2arr.h:34	1
+restrict	strtoi_.endp	-	5	lib/atoi/strtoi/strtoi.h:22	5
+restrict	strtoi_.endp	-	5	lib/atoi/strtoi/strtoi.h:26	5
+restrict	strtoi_.status	-	5	lib/atoi/strtoi/strtoi.h:23	5
+restrict	strtoi_.status	-	5	lib/atoi/strtoi/strtoi.h:28	5
+restrict	strtou_.endp	-	5	lib/atoi/strtoi/strtou.h:22	5
+restrict	strtou_.endp	-	5	lib/atoi/strtoi/strtou.h:26	5
+restrict	strtou_.status	-	5	lib/atoi/strtoi/strtou.h:23	5
+restrict	strtou_.status	-	5	lib/atoi/strtoi/strtou.h:28	5
+restrict	strtou_noneg.endp	-	5	lib/atoi/strtoi/strtou_noneg.h:21	5
+restrict	strtou_noneg.endp	-	5	lib/atoi/strtoi/strtou_noneg.h:25	5
+restrict	strtou_noneg.status	-	5	lib/atoi/strtoi/strtou_noneg.h:22	5
+restrict	strtou_noneg.status	-	5	lib/atoi/strtoi/strtou_noneg.h:27	5
+restrict	vaprintf.fmt	-	1	lib/string/sprintf/aprintf.c:13	1
+restrict	vaprintf.fmt	-	3	lib/string/sprintf/aprintf.h:30	3
+restrict	vaprintf.fmt	-	3	lib/string/sprintf/aprintf.h:50	3
+restrict	vfprintec.fmt	-	1	lib/io/fprintf.c:16	1
+restrict	vfprintec.fmt	-	12	lib/io/fprintf.h:42	12
+restrict	vfprintec.fmt	-	12	lib/io/fprintf.h:61	12
+restrict	vfprintec.stream	-	1	lib/io/fprintf.c:15	1
+restrict	vfprintec.stream	-	12	lib/io/fprintf.h:41	12
+restrict	vfprintec.stream	-	12	lib/io/fprintf.h:61	12
+restrict	vseprintf.fmt	-	1	lib/string/sprintf/seprintf.c:16	1
+restrict	vseprintf.fmt	-	2	lib/string/sprintf/seprintf.h:25	2
+restrict	vseprintf.fmt	-	2	lib/string/sprintf/seprintf.h:47	2
+restrict	vstprintf.fmt	-	1	lib/string/sprintf/stprintf.c:16	1
+restrict	vstprintf.fmt	-	7	lib/string/sprintf/stprintf.h:35	7
+restrict	vstprintf.fmt	-	7	lib/string/sprintf/stprintf.h:52	7
+restrict	vstprintf.s	-	1	lib/string/sprintf/stprintf.c:15	1
+restrict	vstprintf.s	-	7	lib/string/sprintf/stprintf.h:34	7
+restrict	vstprintf.s	-	7	lib/string/sprintf/stprintf.h:52	7
+static-assert	find_free_range	-	1	lib/subordinateio.c:354	1
+stmt-expr	__pw_dup	-	1	lib/pwmem.c:28	1
+stmt-expr	append_range	-	1	lib/subordinateio.c:281	1
+stmt-expr	append_uids	-	1	lib/subordinateio.c:951	1
+stmt-expr	append_uids	-	1	lib/subordinateio.c:975	1
+stmt-expr	commonio_append	-	1	lib/commonio.c:1059	1
+stmt-expr	commonio_open	-	1	lib/commonio.c:599	1
+stmt-expr	commonio_open	-	1	lib/commonio.c:626	1
+stmt-expr	commonio_sort	-	1	lib/commonio.c:701	1
+stmt-expr	commonio_update	-	1	lib/commonio.c:1022	1
+stmt-expr	def_load	-	1	lib/getdef.c:564	1
+stmt-expr	def_load	-	1	lib/getdef.c:569	1
+stmt-expr	def_load	-	1	lib/getdef.c:570	1
+stmt-expr	def_load	-	1	lib/getdef.c:577	1
+stmt-expr	find_subid_owners	-	1	lib/subordinateio.c:1001	1
+stmt-expr	find_subid_owners	-	1	lib/subordinateio.c:1042	1
+stmt-expr	get_gid	-	3	lib/atoi/getnum.h:32	3
+stmt-expr	get_map_ranges	-	1	lib/idmapping.c:49	1
+stmt-expr	get_map_ranges	-	1	lib/idmapping.c:59	1
+stmt-expr	get_map_ranges	-	1	lib/idmapping.c:66	1
+stmt-expr	get_map_ranges	-	1	lib/idmapping.c:73	1
+stmt-expr	get_pid	-	3	lib/atoi/getnum.h:39	3
+stmt-expr	get_uid	-	3	lib/atoi/getnum.h:46	3
+stmt-expr	getdef_long	-	1	lib/getdef.c:329	1
+stmt-expr	getdef_num	-	1	lib/getdef.c:262	1
+stmt-expr	getdef_ulong	-	1	lib/getdef.c:361	1
+stmt-expr	getdef_unum	-	1	lib/getdef.c:296	1
+stmt-expr	list_owner_ranges	-	1	lib/subordinateio.c:893	1
+stmt-expr	list_owner_ranges	-	1	lib/subordinateio.c:938	1
+stmt-expr	name_is_nis	-	1	lib/commonio.c:488	2
+stmt-expr	nss_init	-	1	lib/nss.c:126	1
+stmt-expr	nss_init	-	1	lib/nss.c:159	1
+stmt-expr	nss_init	-	1	lib/nss.c:63	1
+stmt-expr	nss_init	-	1	lib/nss.c:78	1
+stmt-expr	nss_init	-	1	lib/nss.c:83	1
+stmt-expr	nss_init	-	1	lib/nss.c:90	1
+stmt-expr	nss_init	-	1	lib/nss.c:94	1
+stmt-expr	nss_init	-	1	lib/nss.c:97	1
+stmt-expr	nss_is_initialized	-	1	lib/nss.c:41	1
+stmt-expr	subordinate_dup	-	1	lib/subordinateio.c:55	1
+stmt-expr	subordinate_parse	-	1	lib/subordinateio.c:121	1
+stmt-expr	subordinate_parse	-	1	lib/subordinateio.c:123	1
+stmt-expr	write_all	-	1	lib/commonio.c:817	1
+stmt-expr	write_mapping	-	1	lib/idmapping.c:193	2
+stmt-expr	xgetpwnam	-	1	lib/xgetXXbyYY.c:57	1
+stmt-expr	xgetpwnam	-	1	lib/xgetXXbyYY.c:62	1
+stmt-expr	xgetpwnam	-	1	lib/xgetXXbyYY.c:67	2
+stmt-expr	xgetpwuid	-	1	lib/xgetXXbyYY.c:57	1
+stmt-expr	xgetpwuid	-	1	lib/xgetXXbyYY.c:62	1
+stmt-expr	xgetpwuid	-	1	lib/xgetXXbyYY.c:67	2
+string-literal	-	-	4	-	95
+string-literal	append_uids	-	1	-	3
+string-literal	check_link_count	-	1	-	2
+string-literal	commonio_close	-	1	-	1
+string-literal	commonio_lock	-	1	-	2
+string-literal	commonio_lock_nowait	-	1	-	2
+string-literal	commonio_open	-	1	-	4
+string-literal	commonio_remove	-	1	-	1
+string-literal	commonio_setname	-	1	-	1
+string-literal	commonio_unlock	-	1	-	1
+string-literal	commonio_update	-	1	-	1
+string-literal	create_backup	-	1	-	2
+string-literal	dec_lock_count	-	1	-	2
+string-literal	def_find	-	1	-	2
+string-literal	def_load	-	1	-	10
+string-literal	do_lock_file	-	1	-	11
+string-literal	exit_if_null_	-	9	-	9
+string-literal	find_free_range	-	1	-	1
+string-literal	find_range	-	1	-	2
+string-literal	fmkomstemp	-	1	-	1
+string-literal	get_map_ranges	-	1	-	6
+string-literal	get_my_pwent	-	1	-	1
+string-literal	getdef_bool	-	1	-	1
+string-literal	getdef_long	-	1	-	1
+string-literal	getdef_num	-	1	-	1
+string-literal	getdef_ulong	-	1	-	1
+string-literal	getdef_unum	-	1	-	1
+string-literal	main	-	1	-	7
+string-literal	name_is_nis	-	1	-	2
+string-literal	new_subid_range	-	1	-	4
+string-literal	nss_init	-	1	-	26
+string-literal	open_pidfd	-	1	-	3
+string-literal	putdef_str	-	1	-	2
+string-literal	release_subid_range	-	1	-	4
+string-literal	sub_gid_add	-	1	-	2
+string-literal	sub_uid_add	-	1	-	2
+string-literal	subordinate_parse	-	1	-	4
+string-literal	subordinate_put	-	1	-	1
+string-literal	usage	-	1	-	1
+string-literal	verify_ranges	-	1	-	1
+string-literal	vfprintec	-	12	-	36
+string-literal	want_subgid_file	-	1	-	1
+string-literal	want_subuid_file	-	1	-	1
+string-literal	write_all	-	1	-	3
+string-literal	write_mapping	-	1	-	11
+string-literal	xgetpwnam	-	1	-	2
+string-literal	xgetpwuid	-	1	-	2
+struct-def	cleanup_info_mod	-	12	lib/prototypes.h:72	12
+struct-def	commonio_db	-	12	lib/commonio.h:76	12
+struct-def	commonio_entry	-	12	lib/commonio.h:22	12
+struct-def	commonio_ops	-	12	lib/commonio.h:33	12
+struct-def	itemdef	-	1	lib/getdef.c:45	1
+struct-def	map_range	-	2	lib/idmapping.h:12	2
+struct-def	subid_nss_ops	-	12	lib/prototypes.h:223	12
+switch	find_subid_owners	-	1	lib/subordinateio.c:1010	1
+switch	list_owner_ranges	-	1	lib/subordinateio.c:903	1
+switch	new_subid_range	-	1	lib/subordinateio.c:1059	1
+switch	release_subid_range	-	1	lib/subordinateio.c:1130	1
+typeof-decl	VarDecl __atomic_load_tmp	-	1	lib/nss.c:41	1
+typeof-decl	VarDecl __atomic_load_tmp	-	1	lib/nss.c:63	1
+typeof-decl	VarDecl __atomic_store_tmp	-	1	lib/nss.c:159	1
+typeof-decl	VarDecl __atomic_store_tmp	-	1	lib/nss.c:78	1
+typeof-decl	VarDecl endp_	-	1	lib/getdef.c:262	1
+typeof-decl	VarDecl endp_	-	1	lib/getdef.c:296	1
+typeof-decl	VarDecl endp_	-	1	lib/getdef.c:329	1
+typeof-decl	VarDecl endp_	-	1	lib/getdef.c:361	1
+typeof-decl	VarDecl endp_	-	1	lib/idmapping.c:59	1
+typeof-decl	VarDecl endp_	-	1	lib/idmapping.c:66	1
+typeof-decl	VarDecl endp_	-	1	lib/idmapping.c:73	1
+typeof-decl	VarDecl endp_	-	1	lib/subordinateio.c:121	1
+typeof-decl	VarDecl endp_	-	1	lib/subordinateio.c:123	1
+typeof-decl	VarDecl endp_	-	3	lib/atoi/getnum.h:32	3
+typeof-decl	VarDecl endp_	-	3	lib/atoi/getnum.h:39	3
+typeof-decl	VarDecl endp_	-	3	lib/atoi/getnum.h:46	3
+typeof-decl	VarDecl p_	-	1	lib/idmapping.c:193	1
+typeof-decl	VarDecl p_	-	2	lib/xgetXXbyYY.c:67	2
+varargs-fn	__atomic_load	-	1	lib/nss.c:41	1
+varargs-fn	__atomic_store	-	1	lib/nss.c:78	1
+varargs-fn	__atomic_test_and_set	-	1	lib/nss.c:61	1
+varargs-fn	__builtin_c23_va_start	-	12	lib/io/fprintf.h:52	12
+varargs-fn	__builtin_c23_va_start	-	2	lib/string/sprintf/stprintf.h:44	2
+varargs-fn	aprintf	-	1	lib/string/sprintf/aprintf.c:12	1
+varargs-fn	aprintf	-	3	lib/string/sprintf/aprintf.h:26	3
+varargs-fn	aprintf	-	3	lib/string/sprintf/aprintf.h:35	3
+varargs-fn	fprintec	-	1	lib/io/fprintf.c:13	1
+varargs-fn	fprintec	-	12	lib/io/fprintf.h:38	12
+varargs-fn	fprintec	-	12	lib/io/fprintf.h:46	12
+varargs-fn	seprintf	-	1	lib/string/sprintf/seprintf.c:13	1
+varargs-fn	seprintf	-	2	lib/string/sprintf/seprintf.h:21	2
+varargs-fn	seprintf	-	2	lib/string/sprintf/seprintf.h:31	2
+varargs-fn	stprintf	-	1	lib/string/sprintf/stprintf.c:13	1
+varargs-fn	stprintf	-	7	lib/string/sprintf/stprintf.h:30	7
+varargs-fn	stprintf	-	7	lib/string/sprintf/stprintf.h:38	7
