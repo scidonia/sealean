@@ -592,6 +592,16 @@ def printfCore : Core where
 
 def printfContract : Contract := printfCore.toContract "printf" .stringFormat ⟨1, true⟩
 
+/-- `fprintf`'s precondition: the handle's descriptor live at `ho` and a
+non-null format. -/
+def fprintfPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | .ptr hb ho :: .ptr fb _ :: _ =>
+         decide (hb = fileHandleBlock) && decide (fb ≠ 0) &&
+           (w.fds.lookup ho).isSome
+     | _ => false)
+
 /-- `fprintf`'s post: the rendering appended to the handle's descriptor. -/
 def fprintfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ hb : Block, ∃ ho : Offset, ∃ fb : Block, ∃ fo : Offset,
@@ -605,11 +615,21 @@ def fprintfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 
 /-- The `fprintf` contract; its argument list is variadic. -/
 def fprintfCore : Core where
-  pre := fun w _ => w.wellFormedB
+  pre := fprintfPre
   post := fprintfPost
   effect := { Effect.empty with fileGrowth := true }
 
 def fprintfContract : Contract := fprintfCore.toContract "fprintf" .stringFormat ⟨2, true⟩
+
+/-- `vfprintf`'s precondition: the handle's descriptor live at `ho`, a non-null
+format, and the 24-byte `va_list` object at `ap` readable. -/
+def vfprintfPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr hb ho, .ptr fb _, .ptr ap apo] =>
+         decide (hb = fileHandleBlock) && decide (fb ≠ 0) &&
+           (w.fds.lookup ho).isSome && w.mem.inBounds ap apo 24
+     | _ => false)
 
 /-- `vfprintf`'s post: the rendering appended to the handle's descriptor. -/
 def vfprintfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
@@ -624,7 +644,7 @@ def vfprintfPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
 
 /-- The `vfprintf` contract. -/
 def vfprintfCore : Core where
-  pre := fun w _ => w.wellFormedB
+  pre := vfprintfPre
   post := vfprintfPost
   effect := { Effect.empty with fileGrowth := true }
 
@@ -896,8 +916,11 @@ theorem sscanf_laws {w : World} {args : List Val} {w' : World} {v : Val}
   · obtain ⟨b, o, fb, fo, dq, dqo, s, hargs, hcs, hfmt, hparse, hv, hw⟩ := hf
     exact Or.inr ⟨b, o, fb, fo, dq, dqo, s, hargs, hcs, hfmt, hparse, hv, hw⟩
 
-/-- The format and stream family: the required length of a rendering, the
-allocated rendering for `vasprintf`, and the stream append's offset advance. -/
+/-- The format family's length projections: `vsnprintf`'s returned length with
+the file table unchanged, and `printf`'s returned length with the heap
+unchanged, or `printf`'s `-1` result. The fitting prefix, the allocated
+`vasprintf` rendering and the stream append are stated by the posts, not
+projected here. -/
 theorem format_laws :
     (∀ (w : World) (args : List Val) (w' : World) (v : Val),
       vsnprintfCore.post w args w' v →
@@ -1113,6 +1136,22 @@ theorem sscanf_witness :
   · simp only [sscanfCore, sscanfPre]
     rw [strScanfWorld_wf]
     decide
+
+/-- Both stream preconditions are satisfiable: descriptor `3` is live behind
+the handle, and block `1` holds a readable 24-byte `va_list` object. -/
+example :
+    let w : World :=
+      { World.empty with
+        mem := { blocks := fun x => if x = 1 then some (Alloc.fresh 24) else none,
+                 next := 2 }
+        fds := { next := 4,
+                 entries := [(3, { path := [], off := 0, readable := true,
+                                   writable := true, append := false,
+                                   eof := false })] } }
+    fprintfCore.pre w [.ptr fileHandleBlock 3, .ptr 1 0, .int 0] = true ∧
+      vfprintfCore.pre w [.ptr fileHandleBlock 3, .ptr 1 0, .ptr 1 0] = true := by
+  dsimp only
+  decide
 
 /-! ## Axiom report -/
 

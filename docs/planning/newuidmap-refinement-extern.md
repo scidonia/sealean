@@ -425,8 +425,10 @@ offset plus `pos` for `SEEK_CUR`, and to the file's length plus `pos` for
 
 - **Precondition.** C strings via `CStringAt` (bytes then NUL) or bounded byte
   lists; writable destinations in bounds; a non-null destination buffer, with
-  `vsnprintf`'s `size = 0` a no-write case; a format descriptor; base `10` for
-  `strto*`, the literal the pinned call sites pass; writable output pointers.
+  `vsnprintf`'s `size = 0` a no-write case; a format descriptor; the
+  `fprintf`/`vfprintf` handle's descriptor live and `vfprintf`'s 24-byte
+  `va_list` object readable; base `10` for `strto*`, the literal the
+  pinned call sites pass; writable output pointers.
 - **Postcondition.** The length (`strlen`), the comparison sign (`strcmp`,
   `strncmp`, `strcasecmp`, `strncasecmp`), the found pointer (`strchr`), the
   span (`strspn`), the split pointer (`strsep`), the destination bytes and NUL
@@ -655,7 +657,7 @@ establishes:
 |---|---|
 | `open_laws` | the returned descriptor was not live, sits at offset 0, and the file bytes and heap are unchanged; on failure the table, files and heap are unchanged with `ENOENT` or `EACCES` |
 | `close_laws` | exactly the named descriptor is removed and the other entries are unchanged |
-| `read_laws` | the returned count is at most the request, the buffer holds the file prefix, the offset advances by the count, eof is set exactly at end of file, and cells outside the buffer are unchanged; on failure the heap, the descriptor table and the file table are unchanged with `EBADF` |
+| `read_laws` | the returned count, the buffer holding the file prefix, the target entry's offset advanced by the count and eof set at end of file, and the unchanged file table; on failure the heap, the descriptor table and the file table are unchanged with `EBADF`; the post additionally carries the count bound and the frame outside the buffer |
 | `write_laws` | the file becomes the old bytes with the written bytes at the offset (zero-filling a gap), the offset advances, and the descriptor entries are unchanged; on failure those tables are unchanged with `EIO` |
 | `fstat_laws` | the two ids are at offsets 28 and 32 of a 144-byte record, and the descriptor and file tables are unchanged; the post additionally states the complement frame inside the record block and across the other blocks |
 | `stdio_laws` | the `FILE*` handle is a view of a raw descriptor: `fileno` reads it, `fclose` closes it, and `getc`/`putc` advance it |
@@ -667,7 +669,8 @@ establishes:
 | `passwd_lock_laws` | the lock acquired or released, with the failure alternative |
 | `strlen_length` | the result is the first-NUL index and the memory is unchanged |
 | `strcmp_laws`, `strcpy_laws`, `strchr_spn_laws`, `memcpy_laws` | the comparison sign, the copied bytes and NUL, the found pointer, the span, the split pointer, and the destination footprint |
-| `strto_laws`, `sscanf_laws`, `format_laws` | the arguments and source string, the base-10 parsed value, the end pointer written at `*endp`, `ERANGE`, the `%d` destination and result, one rendering's required length and fitting prefix, the stream append |
+| `strto_laws`, `sscanf_laws` | the arguments and source string, the base-10 parsed value, the end pointer written at `*endp`, `ERANGE`, the `%d` destination and result |
+| `format_laws` | `vsnprintf`'s returned length with the file table unchanged, and `printf`'s returned length with the heap unchanged or its `-1` result; the fitting prefix, the allocated `vasprintf` rendering and the stream append are the posts' |
 | `credential_laws`, `atexit_laws`, `time_laws`, `syscall_laws` | the credential value, the effective-id change, the appended handler, the unchanged clock, the capset request's result |
 | `fail_stop_laws` | the three fail-stop contracts have no returning post |
 | `dl_laws`, `syslog_laws`, `qsort_laws`, `builtin_laws` | the handle/address/error results, the appended log record, the permutation with the array's extent, the `va_list` write and clear |
