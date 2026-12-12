@@ -58,7 +58,7 @@ private def commonioOps : RecordDef :=
   { name := "commonio_ops"
     kind := .struct
     fields :=
-      [ { name := "cio_dup", ty := fnPtr .void [.ptr .void], bitWidth := none }
+      [ { name := "cio_dup", ty := fnPtr (.ptr .void) [.ptr .void], bitWidth := none }
       , { name := "cio_free", ty := fnPtr .void [.ptr .void], bitWidth := none }
       , { name := "cio_getname", ty := fnPtr (.ptr .i8) [.ptr .void], bitWidth := none }
       , { name := "cio_parse", ty := fnPtr (.ptr .void) [.ptr .i8], bitWidth := none }
@@ -191,7 +191,7 @@ def layoutPins : List Pin :=
         , bits "changed" 32 0 ] }
   , { record := commonioOps, size := 56, align := 8
       fields :=
-        [ plain "cio_dup" 0 (fnPtr .void [.ptr .void])
+        [ plain "cio_dup" 0 (fnPtr (.ptr .void) [.ptr .void])
         , plain "cio_free" 8 (fnPtr .void [.ptr .void])
         , plain "cio_getname" 16 (fnPtr (.ptr .i8) [.ptr .void])
         , plain "cio_parse" 24 (fnPtr (.ptr .void) [.ptr .i8])
