@@ -218,9 +218,10 @@ define_source() {
   command -v libtool >/dev/null 2>&1 && printf 'tool\tlibtool\t%s\tobserved\n' "$(libtool --version | head -1)"
   command -v autopoint >/dev/null 2>&1 && printf 'tool\tgettext\t%s\tobserved\n' "$(autopoint --version | head -1 | sed 's|^/nix/store/[^ ]*/||')"
   if [ "$REPORT_CRYPT" = none ]; then printf 'tool\tcrypt-prefix\tsystem\tcaller\n'; else printf 'tool\tcrypt-prefix\tlibxcrypt\tcaller\n'; fi
-  printf 'command\tbootstrap\t%s\tsource copy\n' "$(normcmd 'cd ${source} && autoreconf -fi')"
+  printf 'command\tbootstrap\t%s\tsource copy\n' \
+    "$(normcmd 'cp -a ${source} ${build}/source-copy && cd ${build}/source-copy && autoreconf -fi')"
   printf 'command\tconfigure\t%s\tprofile line\n' \
-    "$(normcmd "cd \${build} && ac_cv_lib_econf_econf_readDirs=no ../source-copy/configure ${CONFIGURE_ARGS[*]}")"
+    "$(normcmd "cd \${build} && ac_cv_lib_econf_econf_readDirs=no source-copy/configure ${CONFIGURE_ARGS[*]}")"
   printf 'command\tmake-lib\t%s\tlibrary\n' "$(normcmd 'cd ${build} && make -C lib libshadow.la')"
   printf 'command\tmake-newuidmap\t%s\tprogram object\n' "$(normcmd 'cd ${build}/src && make newuidmap')"
   printf 'command\trelink-map\t%s\tlink map\n' \

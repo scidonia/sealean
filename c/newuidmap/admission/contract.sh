@@ -150,8 +150,8 @@ else
 fi
 
 if [ "$RECORDED_HOST" -eq 1 ]; then
-  if diff -q <(grep -P '^(declare|tool)\t' "$TABLES/profile.tsv") \
-             <(grep -P '^(declare|tool)\t' "$TMP/out/profile.tsv") >/dev/null; then
+  if diff -q <(grep -P '^(declare|tool|command|digest)\t' "$TABLES/profile.tsv") \
+             <(grep -P '^(declare|tool|command|digest)\t' "$TMP/out/profile.tsv") >/dev/null; then
     pass C1b "recorded-host profile rows and config.h digest match"
   else
     fail C1b "recorded-host profile rows or the digest differ"

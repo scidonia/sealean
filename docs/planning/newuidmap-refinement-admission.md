@@ -62,7 +62,7 @@ asserts the inventory only under the recorded clang.
 
 `profile.tsv` (committed):
 
-<!-- generated: profile.tsv sha256=7ddad275c52a093c4fe180587e6b8b4bcc14ee92879382dc9bba19fbcf136ff7 rows=46 -->
+<!-- generated: profile.tsv sha256=177c5770bf6e112f0a43ccbb7ca68e4206e570866a68285406e91e2047a277e0 rows=46 -->
 
 ## 3. Configured profile
 
@@ -71,7 +71,7 @@ configure's probes, so `config.h`'s project rows do not vary with the host:
 
 ```sh
 cd ${build} &&
-  ac_cv_lib_econf_econf_readDirs=no ../source-copy/configure \
+  ac_cv_lib_econf_econf_readDirs=no source-copy/configure \
     --prefix=/usr \
     --without-audit --without-libpam --without-selinux --without-tcb \
     --without-btrfs --without-acl --without-libbsd --without-skey \
@@ -135,7 +135,8 @@ contract asserts that digest only with `--recorded-host`.
 gcc -g -O2 -o newuidmap newuidmap.o ../lib/.libs/libshadow.a -ldl
 ```
 
-The linker pulls eighteen archive members, which is the closure:
+The linker pulls the program object and seventeen archive members, which is
+the closure:
 
 | Unit | Source |
 |---|---|
@@ -216,28 +217,28 @@ that includes its header, so `units` is the count of units it was seen in):
 | Kind | Rows | Occurrences | Notes |
 |---|---:|---:|---|
 | restrict-qualified parameters | 65 | 296 | dropped by the model; admitted |
-| member access through `->` | 62 | 318 | struct member access |
-| GNU statement expression | 49 | 55 | `a2i`, `calloc_T`, `malloc_T`, `reallocf_T` |
-| string literal | 47 | 233 | messages, database names, formats |
+| member access through `->` | 62 | 436 | struct member access |
+| GNU statement expression | 49 | 59 | `a2i`, `calloc_T`, `malloc_T`, `reallocf_T` |
+| string literal | 47 | 280 | messages, database names, formats |
 | goto | 41 | 41 | `commonio_open`, `commonio_close`, `nss_init`, `getdef` |
-| compound literal | 34 | 43 | `a2i`, `_Generic` dispatch, `memset_T` |
-| `_Generic` selection | 22 | 28 | `a2i`, `typetraits`, `sizeof`, `memdup` |
-| attribute | 22 | 102 | `[[gnu::malloc]]`, `format`, `nonnull`, `alloc_size` |
+| compound literal | 34 | 51 | `a2i`, `_Generic` dispatch, `memset_T` |
+| `_Generic` selection | 22 | 47 | `a2i`, `typetraits`, `sizeof`, `memdup` |
+| attribute | 22 | 181 | `alloc_size`, `format`, `nothrow`, `restrict`, `unused` |
 | `typeof` declaration | 18 | 25 | `size_t`, `maxof`, `minof` |
 | label | 18 | 19 | goto targets |
 | continue | 18 | 18 | in `commonio`, `subordinateio`, `nss` |
 | break | 18 | 18 | in `commonio`, `subordinateio`, `nss` |
-| variadic function | 17 | 69 | `fprintf`, `fprintec`, `seprintf`, `stprintf` |
-| member access through `.` | 11 | 26 | struct value access |
-| implicit conversion | 10 | 3518 | Clang's own `ImplicitCastExpr` |
-| bitfield | 8 | 8 | `commonio_db.changed..setname`, `commonio_entry.changed` |
-| struct definition | 7 | 87 | the closure's own records |
+| variadic function | 17 | 69 | `aprintf`, `fprintec`, `seprintf`, `stprintf` |
+| member access through `.` | 11 | 35 | struct value access |
+| implicit conversion | 10 | 5697 | Clang's own `ImplicitCastExpr` |
+| bitfield | 6 | 6 | `commonio_db.changed..setname`, `commonio_entry.changed` |
+| struct definition | 7 | 63 | the closure's own records |
 | function pointer | 5 | 28 | `commonio_ops`, `subid_nss_ops` members |
 | compound assignment | 5 | 5 | `+=` in the serializers |
-| switch | 4 | 4 | `commonio_close`, subid lookup |
+| switch | 4 | 4 | `subordinateio` range lookup, make and release |
 | static assertion | 1 | 1 | `lib/subordinateio.c:354` |
 | initializer list | 1 | 152 | aggregate initializers, mostly in macros |
-| C-style cast | 1 | 386 | explicit conversions |
+| C-style cast | 1 | 613 | explicit conversions |
 | atomic expression | 1 | 1 | `lib/nss.c:61` |
 
 There is no project union, no inline assembly and no designated initializer in
@@ -265,9 +266,9 @@ the ABI and object-model item:
 | `cleanup_info_mod` | 24 | 8 | `lib/prototypes.h:72` |
 | `itemdef` | 16 | 8 | `lib/getdef.c:45` |
 
-`commonio_db`'s six bitfields pack into one 32-bit word at `sizeof=1080`:
-`changed` at bit 0, `isopen` at 1, `locked` at 2, `readonly` at 3, `setname`
-at 4; `commonio_entry.changed` is bit 0 of its own word. The full
+`commonio_db`'s five bitfields pack into one word at byte offset 1080: `changed`
+at bit 0, `isopen` at 1, `locked` at 2, `readonly` at 3, `setname` at 4;
+`commonio_entry.changed` is bit 0 of its own word. The full
 field/offset/bit table is `layouts.tsv`.
 
 `layouts.tsv` (committed, 39 rows over the seven records):
@@ -286,8 +287,8 @@ is not in it.
 | Class | Symbols | Call sites |
 |---|---:|---:|
 | internal (closure) | 101 | 400 |
-| external (libc/system) | 83 | 680 |
-| extern-project (builtin) | 4 | 48 |
+| external (libc/system) | 83 | 570 |
+| extern-project (builtin) | 2 | 48 |
 | indirect (function pointer) | 4 | 27 |
 
 By role, over the non-internal classes:
@@ -300,7 +301,7 @@ By role, over the non-internal classes:
 | passwd/group | 6 | 8 |
 | alloc | 5 | 59 |
 | dl | 4 | 8 |
-| compiler builtin | 4 | 48 |
+| compiler builtin | 2 | 48 |
 | indirect call | 4 | 27 |
 | errno | 1 | 175 |
 | syslog | 1 | 5 |
@@ -421,12 +422,12 @@ checked against the rule that decides them:
 | `struct commonio_entry` definition (`lib/commonio.h:22`) | `TSpec_struct` with fields | `Translate.lean:363` refuses fields | rejected, R2 adds the record |
 | `commonio_db.changed` bitfield (`lib/commonio.h:111`) | `SDecl_bitfield` | `Syntax.lean:84` has no bit storage | rejected, R2 |
 | `cio_free` function-pointer member (`lib/commonio.h:33-61`) | `DDecl_function` in object position | `Translate.lean:522` refuses it | rejected, R2 |
-| `a2i` statement expression (`lib/idmapping.c:59`) | `CabsEgcc_statement` | `Translate.lean:812` has no term | rejected, R2 |
+| `a2i` statement expression (`lib/atoi/a2i.h:22-44`, expanded at `lib/idmapping.c:59`) | `CabsEgcc_statement` | `Translate.lean:812` has no term | rejected, R2 |
 | `sizeof (typeof (struct map_range))` (`lib/sizeof.h:19`) | `TSpec_typeof_expr` | `Translate.lean:366` refuses it | rejected, R1 desugars |
 | `subordinate_ops` initializer (`lib/subordinateio.c:150`) | file-scope `Init_list` | `Translate.lean:1334` refuses file-scope objects | rejected, R2 |
-| `va_list` in `seprintf` (`lib/string/sprintf/seprintf.h:30`) | `CabsEva_start`/`CabsEva_arg` | `Translate.lean:123` refuses it | rejected, R2 |
-| `switch` in `commonio_close` (`lib/commonio.c:903`) | `CabsSswitch` | `Translate.lean:1217` refuses statement forms | rejected, R2 |
-| `"/etc/subuid"` literal (`lib/subordinateio.c:121`) | `CabsEstring` | `Translate.lean:651` refuses prefixed literals | rejected, R2 |
+| `va_start` in `seprintf` (`lib/string/sprintf/seprintf.h:37`) | `CabsEva_start`/`CabsEva_arg` | `Translate.lean:967` refuses the statement (`:812` in expression position) | rejected, R2 |
+| `switch` in `list_owner_ranges` (`lib/subordinateio.c:903`) | `CabsSswitch` | `Translate.lean:1217` refuses statement forms | rejected, R2 |
+| `"/etc/subuid"` macro literal (`lib/defines.h:95`) | `CabsEstring` | `Translate.lean:651` refuses prefixed literals | rejected, R2 |
 | nested call in an argument (`lib/commonio.c:601`) | `CabsEcall` in expression position | `Syntax.lean:413` has no call expression | rejected, R2 |
 
 Every probe row is rejected today, which is the expected result: the study's
@@ -463,9 +464,10 @@ rows and covers the closure universe exactly once:
 - **18 translation units** — every linked unit is `admit`.
 - **4 libraries** — `libshadow.a`, `libc.so.6`, `libdl.so.2` and the ELF
   interpreter are `admit` as the trusted runtime boundary.
-- **190 call symbols** — 101 closure-defined, 83 external, 4 compiler builtins
+- **190 call symbols** — 101 closure-defined, 83 external, 2 compiler builtins
   and 4 indirect calls; every one is `admit`, the external ones through the
-  libc contract layer.
+  libc contract layer. `calls.tsv` has four compiler-builtin rows because the
+  two builtins are each declared in two headers.
 - **13 units** — the excluded and compiled-not-pulled units are `off-profile`,
   each with the flag or link reason in §4.
 

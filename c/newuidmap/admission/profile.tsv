@@ -39,8 +39,8 @@ tool	automake	automake (GNU automake) 1.18.1	observed
 tool	libtool	libtool (GNU libtool) 2.5.4	observed
 tool	gettext	autopoint (GNU gettext-tools) 1.0	observed
 tool	crypt-prefix	libxcrypt	caller
-command	bootstrap	cd ${source} && autoreconf -fi	source copy
-command	configure	cd ${build} && ac_cv_lib_econf_econf_readDirs=no ../source-copy/configure --prefix=/usr --without-audit --without-libpam --without-selinux --without-tcb --without-btrfs --without-acl --without-libbsd --without-skey --without-bcrypt --without-yescrypt --without-nscd --without-sssd --disable-nls --disable-lastlog --disable-man --disable-logind --enable-subordinate-ids --enable-shadowgrp --enable-syslog	profile line
+command	bootstrap	cp -a ${source} ${build}/source-copy && cd ${build}/source-copy && autoreconf -fi	source copy
+command	configure	cd ${build} && ac_cv_lib_econf_econf_readDirs=no source-copy/configure --prefix=/usr --without-audit --without-libpam --without-selinux --without-tcb --without-btrfs --without-acl --without-libbsd --without-skey --without-bcrypt --without-yescrypt --without-nscd --without-sssd --disable-nls --disable-lastlog --disable-man --disable-logind --enable-subordinate-ids --enable-shadowgrp --enable-syslog	profile line
 command	make-lib	cd ${build} && make -C lib libshadow.la	library
 command	make-newuidmap	cd ${build}/src && make newuidmap	program object
 command	relink-map	cd ${build}/src && gcc -g -O2 -Wl,-Map=${build}/newuidmap.map -o ${build}/newuidmap newuidmap.o ../lib/.libs/libshadow.a -ldl	link map
