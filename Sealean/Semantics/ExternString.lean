@@ -486,14 +486,15 @@ def sscanfCore : Core where
 
 def sscanfContract : Contract := sscanfCore.toContract "sscanf" .stringFormat ⟨3, false⟩
 
-/-- `vsnprintf`'s precondition: a writable buffer, a format and a `va_list`. -/
+/-- `vsnprintf`'s precondition: a non-null buffer — writable and in bounds when
+`n > 0`, with `n = 0` the no-write case — a format and a `va_list`. -/
 def vsnprintfPre (w : World) (args : List Val) : Bool :=
   w.wellFormedB &&
     (match args with
      | [.ptr b o, .int n, .ptr fb _, .ptr _ _] =>
-         decide (0 ≤ n) && decide (0 ≤ b) && decide (b = 0) &&
-           decide (n = 0) || (decide (b ≠ 0) && decide (0 ≤ n) &&
-             w.mem.inBounds b o n.toNat && w.mem.writable b o n.toNat)
+         decide (b ≠ 0) && decide (0 ≤ n) &&
+           (decide (n = 0) ||
+             (w.mem.inBounds b o n.toNat && w.mem.writable b o n.toNat))
      | _ => false)
 
 /-- `vsnprintf`'s post: the required length, the NUL-terminated prefix that
@@ -810,38 +811,65 @@ theorem memcpy_laws :
     obtain ⟨b, o, n, -, hv, hmem, -, -, -⟩ := h
     exact ⟨b, o, n, hv, hmem⟩
 
-/-- The numeric family: the parsed value and its end pointer, or the saturated
-value with `ERANGE`. -/
+/-- The numeric family: the arguments and source string, the base-10 parsed
+value, the end pointer written at `*endp`, or the saturated value with
+`ERANGE`. -/
 theorem strto_laws :
     (∀ (w : World) (args : List Val) (w' : World) (v : Val),
       strtoumaxCore.post w args w' v →
-        (∃ s : List UInt8, ∃ val cnt : Nat,
-            parseU s s.length = some (val, cnt) ∧ val ≤ umaxValue ∧
-              v = .int (val : Int)) ∨
-          (∃ s : List UInt8, ∃ val cnt : Nat,
-            parseU s s.length = some (val, cnt) ∧ umaxValue < val ∧
-              v = .int (umaxValue : Int) ∧ w'.errno = some .erange)) ∧
+        (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
+            ∃ s : List UInt8, ∃ val cnt : Nat,
+            args = [.ptr b o, .ptr eb eo, .int 10] ∧
+              CStringAt w.mem b o s ∧
+              parseU s s.length = some (val, cnt) ∧ val ≤ umaxValue ∧
+              v = .int (val : Int) ∧
+              memPtrAt w'.mem eb eo (.ptr b (o + cnt))) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
+            ∃ s : List UInt8, ∃ val cnt : Nat,
+            args = [.ptr b o, .ptr eb eo, .int 10] ∧
+              CStringAt w.mem b o s ∧
+              parseU s s.length = some (val, cnt) ∧ umaxValue < val ∧
+              v = .int (umaxValue : Int) ∧
+              memPtrAt w'.mem eb eo (.ptr b (o + cnt)) ∧
+              w'.errno = some .erange)) ∧
     (∀ (w : World) (args : List Val) (w' : World) (v : Val),
       strtoimaxCore.post w args w' v →
-        (∃ s : List UInt8, ∃ val cnt : Nat,
-            parseU s s.length = some (val, cnt) ∧ val ≤ imaxValue ∧
-              v = .int (val : Int)) ∨
-          (∃ s : List UInt8, ∃ val cnt : Nat,
-            parseU s s.length = some (val, cnt) ∧ imaxValue < val ∧
-              v = .int (imaxValue : Int) ∧ w'.errno = some .erange)) := by
+        (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
+            ∃ s : List UInt8, ∃ val cnt : Nat,
+            args = [.ptr b o, .ptr eb eo, .int 10] ∧
+              CStringAt w.mem b o s ∧
+              parseU s s.length = some (val, cnt) ∧ val ≤ imaxValue ∧
+              v = .int (val : Int) ∧
+              memPtrAt w'.mem eb eo (.ptr b (o + cnt))) ∨
+          (∃ b : Block, ∃ o : Offset, ∃ eb : Block, ∃ eo : Offset,
+            ∃ s : List UInt8, ∃ val cnt : Nat,
+            args = [.ptr b o, .ptr eb eo, .int 10] ∧
+              CStringAt w.mem b o s ∧
+              parseU s s.length = some (val, cnt) ∧ imaxValue < val ∧
+              v = .int (imaxValue : Int) ∧
+              memPtrAt w'.mem eb eo (.ptr b (o + cnt)) ∧
+              w'.errno = some .erange)) := by
   refine ⟨?_, ?_⟩
   · intro w args w' v h
     rcases h with
-        ⟨-, -, -, -, s, val, cnt, -, -, hparse, hle, hv, -, -, -, -⟩ |
-      ⟨-, -, -, -, s, val, cnt, -, -, hparse, hlt, hv, -, -, -, herr⟩
-    · exact Or.inl ⟨s, val, cnt, hparse, hle, hv⟩
-    · exact Or.inr ⟨s, val, cnt, hparse, hlt, hv, herr⟩
+        ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hle, hv, hptr, -,
+          -, -⟩ |
+      ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hlt, hv, hptr, -, -,
+        herr⟩
+    · exact Or.inl ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hle, hv,
+        hptr⟩
+    · exact Or.inr ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hlt, hv,
+        hptr, herr⟩
   · intro w args w' v h
     rcases h with
-        ⟨-, -, -, -, s, val, cnt, -, -, hparse, hle, hv, -, -, -, -⟩ |
-      ⟨-, -, -, -, s, val, cnt, -, -, hparse, hlt, hv, -, -, -, herr⟩
-    · exact Or.inl ⟨s, val, cnt, hparse, hle, hv⟩
-    · exact Or.inr ⟨s, val, cnt, hparse, hlt, hv, herr⟩
+        ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hle, hv, hptr, -,
+          -, -⟩ |
+      ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hlt, hv, hptr, -, -,
+        herr⟩
+    · exact Or.inl ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hle, hv,
+        hptr⟩
+    · exact Or.inr ⟨b, o, eb, eo, s, val, cnt, hargs, hcs, hparse, hlt, hv,
+        hptr, herr⟩
 
 /-- `sscanf` at the pinned `%d` call site: one assignment with the parsed signed
 32-bit value in the destination cell, or no assignment with the world

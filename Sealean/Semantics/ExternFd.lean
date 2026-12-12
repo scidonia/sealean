@@ -35,6 +35,31 @@ the old suffix, with a gap past the old end zero-filled. -/
 def fileSplice (f : List UInt8) (off : Nat) (bs : List UInt8) : List UInt8 :=
   (padTo f off).take off ++ bs ++ f.drop (off + bs.length)
 
+/-- The prefix of `bs` through the first newline, or all of `bs` when it carries
+none. -/
+def throughNewline : List UInt8 → List UInt8
+  | [] => []
+  | c :: cs => if c = 10 then [c] else c :: throughNewline cs
+
+/-- The bytes `fgets` reads at `off`: the file's next at most `n - 1` bytes,
+cut after the terminating newline when one occurs within that bound. -/
+def fgetsLine (f : List UInt8) (off n : Nat) : List UInt8 :=
+  throughNewline ((f.drop off).take (n - 1))
+
+/-- The line `getline` reads at `off`: the bytes through the first newline
+inclusive, or the remainder at end of file. -/
+def getlineLine (f : List UInt8) (off : Nat) : List UInt8 :=
+  throughNewline (f.drop off)
+
+/-- The position `fseek` installs for a valid whence: `SEEK_SET` (`0`) is `pos`
+from the start, `SEEK_CUR` (`1`) is the entry's offset plus `pos`, and
+`SEEK_END` (`2`) is the file's length plus `pos`. -/
+def fseekOffset (e : FdEntry) (fileLen : Nat) (pos wc : Int) : Nat :=
+  match wc with
+  | 0 => pos.toNat
+  | 1 => ((e.off : Int) + pos).toNat
+  | _ => fileLen + pos.toNat
+
 /-- Byte offset of `st_uid` in the stat record. -/
 def statUidOff : Offset := 28
 /-- Byte offset of `st_gid` in the stat record. -/
@@ -124,9 +149,9 @@ def readPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       w'.mem = memWriteBytes w.mem b o bytes ∧
       memBytesEq w'.mem b o bytes ∧
       w'.errno = w.errno) ∨
-    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
       args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
-      v = .int (-1) ∧ failedFrom w err w')
+      v = .int (-1) ∧ failedFrom w .ebadf w')
 
 /-- The `read` contract. -/
 def readCore : Core where
@@ -159,9 +184,9 @@ def writePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
                           else w.files p) ∧
       w'.mem = w.mem ∧
       w'.errno = w.errno) ∨
-    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+    (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
       args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧
-      v = .int (-1) ∧ failedFrom w err w')
+      v = .int (-1) ∧ failedFrom w .eio w')
 
 /-- The `write` contract. -/
 def writeCore : Core where
@@ -402,42 +427,50 @@ def ferrorCore : Core where
 
 def ferrorContract : Contract := ferrorCore.toContract "ferror" .fdFile ⟨1, false⟩
 
-/-- `fgets`'s precondition: a live handle and a writable buffer of `n` bytes. -/
+/-- `fgets`'s precondition: a live handle and a writable buffer of `n` bytes,
+with room for at least one byte and its NUL. -/
 def fgetsPre (w : World) (args : List Val) : Bool :=
   w.wellFormedB &&
     (match args with
      | [.ptr b o, .int n, .ptr hb ho] =>
-         decide (hb = fileHandleBlock) && decide (0 < n) &&
+         decide (hb = fileHandleBlock) && decide (1 < n) &&
            w.mem.inBounds b o n.toNat && w.mem.writable b o n.toNat &&
            (w.fds.lookup ho).isSome
      | _ => false)
 
-/-- `fgets`'s post: a line prefix of at most `n - 1` bytes, NUL-terminated in
-the buffer, the advanced offset and the buffer pointer; or null. -/
+/-- `fgets`'s post: the file's next line — its next at most `n - 1` bytes,
+including the terminating newline when one occurs within that bound — written
+into the buffer with a NUL, the offset advanced by the line's length, eof set
+when the file is exhausted, and the buffer pointer; or null at end of file with
+the world unchanged. -/
 def fgetsPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
-    ∃ e : FdEntry, ∃ k : Nat, ∃ line : List UInt8,
+    ∃ e : FdEntry, ∃ line : List UInt8,
       args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ hb = fileHandleBlock ∧
       w.fds.lookup ho = some e ∧
-      line = ((w.files e.path).drop e.off).take k ∧ k ≤ n - 1 ∧
-      (k = n - 1 ∨ e.off + k = (w.files e.path).length ∨
-        (w.files e.path).getD (e.off + k) 0 = 10) ∧
+      e.off < (w.files e.path).length ∧
+      line = fgetsLine (w.files e.path) e.off n ∧ line ≠ [] ∧
       v = .ptr b o ∧
-      w'.fds = w.fds.update ho { e with off := e.off + k } ∧
+      w'.fds = w.fds.update ho
+        { e with off := e.off + line.length,
+                 eof := decide ((w.files e.path).length ≤ e.off + line.length) } ∧
       w'.files = w.files ∧
       w'.mem = memWriteBytes w.mem b o (line ++ [0]) ∧
       memBytesEq w'.mem b o line ∧
-      w'.mem.cell? b (o + k) = some (.byte 0) ∧
+      w'.mem.cell? b (o + line.length) = some (.byte 0) ∧
       w'.errno = w.errno) ∨
     (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
-      args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ v = .ptr 0 0 ∧
-      failedFrom w .ebadf w')
+      ∃ e : FdEntry,
+      args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧ (w.files e.path).length ≤ e.off ∧
+      v = .ptr 0 0 ∧ w' = w)
 
-/-- The `fgets` contract. -/
+/-- The `fgets` contract. Its failure is end of file, which sets no errno and
+changes nothing; the effect declares no errno code. -/
 def fgetsCore : Core where
   pre := fgetsPre
   post := fgetsPost
-  effect := { Effect.empty with fd := .readPrefix, errno := .onFailure .ebadf, bufferWrites := [0]}
+  effect := { Effect.empty with fd := .readPrefix, bufferWrites := [0] }
 
 def fgetsContract : Contract := fgetsCore.toContract "fgets" .fdFile ⟨3, false⟩
 
@@ -452,15 +485,19 @@ def getlinePre (w : World) (args : List Val) : Bool :=
            (w.fds.lookup ho).isSome
      | _ => false)
 
-/-- `getline`'s post: a fresh line block whose base is stored in the caller's
-pointer, the line's bytes and NUL, the buffer size stored in the caller's
-`size_t`, the advanced offset and the line length; or `-1`. -/
+/-- `getline`'s post: the file's next line at the entry's offset — the bytes
+through the first newline inclusive, or the remainder at end of file —
+allocated as a fresh block whose base and size the caller's cells receive, the
+offset advanced by the line's length, and the line's length; or `-1` at end of
+file with the world unchanged, or `-1` with `ENOMEM`. -/
 def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
     ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry, ∃ line : List UInt8,
     ∃ blk : Block,
       args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ hb = fileHandleBlock ∧
       w.fds.lookup ho = some e ∧
+      e.off < (w.files e.path).length ∧
+      line = getlineLine (w.files e.path) e.off ∧
       blk = w.mem.next ∧
       v = .int (line.length : Int) ∧
       w'.mem.next = blk + 1 ∧
@@ -471,6 +508,11 @@ def getlinePost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       w'.mem.cell? blk line.length = some (.byte 0) ∧
       w'.fds = w.fds.update ho { e with off := e.off + line.length } ∧
       w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
+      ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+      args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧ (w.files e.path).length ≤ e.off ∧
+      v = .int (-1) ∧ w' = w) ∨
     (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
       ∃ hb : Block, ∃ ho : Offset,
       args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
@@ -522,7 +564,7 @@ def putcPre (w : World) (args : List Val) : Bool :=
      | _ => false)
 
 /-- `putc`'s post: the byte appended at the offset, the advanced offset and the
-resulting file, or `-1` with the named failure. -/
+resulting file, or `-1` with `EBADF`. -/
 def putcPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
       args = [.int c, .ptr hb ho] ∧ hb = fileHandleBlock ∧
@@ -533,8 +575,8 @@ def putcPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
         if p = e.path then fileSplice (w.files e.path) e.off
           [UInt8.ofNat c.toNat] else w.files p) ∧
       w'.mem = w.mem ∧ w'.errno = w.errno) ∨
-    (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
-      args = [.int c, .ptr hb ho] ∧ v = .int (-1) ∧ failedFrom w err w')
+    (∃ c : Int, ∃ hb : Block, ∃ ho : Offset,
+      args = [.int c, .ptr hb ho] ∧ v = .int (-1) ∧ failedFrom w .ebadf w')
 
 /-- The `putc` contract. -/
 def putcCore : Core where
@@ -553,16 +595,19 @@ def fseekPre (w : World) (args : List Val) : Bool :=
            (w.fds.lookup ho).isSome
      | _ => false)
 
-/-- `fseek`'s post: `0` and the new offset, or `-1` with `EINVAL`. -/
+/-- `fseek`'s post: `0` and the position the whence selects — the start for
+`SEEK_SET` (`0`), the entry's offset for `SEEK_CUR` (`1`), the file's end for
+`SEEK_END` (`2`), each plus the offset — or `-1` with `EINVAL`. -/
 def fseekPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
-  (∃ hb : Block, ∃ ho : Offset, ∃ off : Nat, ∃ wc : Int, ∃ e : FdEntry,
-    ∃ newoff : Nat,
-      args = [.ptr hb ho, .int (off : Int), .int wc] ∧ hb = fileHandleBlock ∧
-      w.fds.lookup ho = some e ∧ v = .int 0 ∧
-      w'.fds = w.fds.update ho { e with off := newoff } ∧
+  (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry, ∃ pos : Int, ∃ wc : Int,
+      args = [.ptr hb ho, .int pos, .int wc] ∧ hb = fileHandleBlock ∧
+      w.fds.lookup ho = some e ∧ (wc = 0 ∨ wc = 1 ∨ wc = 2) ∧
+      v = .int 0 ∧
+      w'.fds = w.fds.update ho
+        { e with off := fseekOffset e (w.files e.path).length pos wc } ∧
       w'.files = w.files ∧ w'.mem = w.mem ∧ w'.errno = w.errno) ∨
-    (∃ hb : Block, ∃ ho : Offset, ∃ off : Int, ∃ wc : Int,
-      args = [.ptr hb ho, .int off, .int wc] ∧ v = .int (-1) ∧
+    (∃ hb : Block, ∃ ho : Offset, ∃ pos : Int, ∃ wc : Int,
+      args = [.ptr hb ho, .int pos, .int wc] ∧ v = .int (-1) ∧
       failedFrom w .einval w')
 
 /-- The `fseek` contract. -/
@@ -835,7 +880,7 @@ theorem close_laws {w : World} {args : List Val} {w' : World} {v : Val}
 /-- `read` returns the requested file prefix's length, puts those bytes in the
 caller buffer, advances the offset by exactly that count, and leaves the file
 table unchanged; a failure leaves the heap and descriptor table unchanged and
-names the errno. -/
+names `EBADF`. -/
 theorem read_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : readCore.post w args w' v) :
     (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
@@ -849,24 +894,25 @@ theorem read_laws {w : World} {args : List Val} {w' : World} {v : Val}
                         eof := decide ((w.files e.path).length ≤
                           e.off + bytes.length) } ∧
         w'.files = w.files ∧ memBytesEq w'.mem b o bytes) ∨
-      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
         args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧ v = .int (-1) ∧
         w'.mem = w.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
-        w'.errno = some err) := by
+        w'.errno = some .ebadf) := by
   simp only [readCore, readPost] at h
   rcases h with ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hv, hfds, hfiles,
       hmem, hbyteseq, herr⟩ |
-    ⟨fd, b, o, n, err, hargs, hv, hfail⟩
+    ⟨fd, b, o, n, hargs, hv, hfail⟩
   · refine Or.inl ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hv, ?_, hfiles,
       hbyteseq⟩
     rw [hfds, FdTable.lookup_update_self]
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨fd, b, o, n, err, hargs, hv, hmem, hfds, hfiles, herrno⟩
+    exact Or.inr ⟨fd, b, o, n, hargs, hv, hmem, hfds, hfiles, herrno⟩
 
 /-- `write` reports the count written, grows the file with those bytes at the
 offset, advances the offset, and leaves the descriptor's other state and every
-other file unchanged. -/
+other file unchanged; a failure names `EIO` and leaves the heap, the descriptor
+table and the file table unchanged. -/
 theorem write_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : writeCore.post w args w' v) :
     (∃ fd : Nat, ∃ e : FdEntry, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
@@ -877,14 +923,14 @@ theorem write_laws {w : World} {args : List Val} {w' : World} {v : Val}
         w'.fds.lookup fd = some { e with off := e.off + bytes.length } ∧
         w'.files e.path = fileSplice (w.files e.path) e.off bytes ∧
         (∀ p, p ≠ e.path → w'.files p = w.files p)) ∨
-      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ err : Errno,
+      (∃ fd : Nat, ∃ b : Block, ∃ o : Offset, ∃ n : Nat,
         args = [.int (fd : Int), .ptr b o, .int (n : Int)] ∧ v = .int (-1) ∧
         w'.mem = w.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
-        w'.errno = some err) := by
+        w'.errno = some .eio) := by
   simp only [writeCore, writePost] at h
   rcases h with ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hlen, hv, hfds,
       hfiles, hmem, herr⟩ |
-    ⟨fd, b, o, n, err, hargs, hv, hfail⟩
+    ⟨fd, b, o, n, hargs, hv, hfail⟩
   · refine Or.inl ⟨fd, e, b, o, n, bytes, hargs, hlk, hbytes, hlen, hv, ?_,
       ?_, ?_⟩
     · rw [hfds, FdTable.lookup_update_self]
@@ -893,7 +939,7 @@ theorem write_laws {w : World} {args : List Val} {w' : World} {v : Val}
       simp [hfiles, hp]
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨fd, b, o, n, err, hargs, hv, hmem, hfds, hfiles, herrno⟩
+    exact Or.inr ⟨fd, b, o, n, hargs, hv, hmem, hfds, hfiles, herrno⟩
 
 /-- `fstat` writes the stat row's ids at their declared offsets and returns `0`;
 a failure names `EBADF` and leaves the record and table unchanged. -/
@@ -1054,51 +1100,58 @@ theorem putc_laws :
             w'.fds.lookup ho = some { e with off := e.off + 1 } ∧
             w'.files e.path = fileSplice (w.files e.path) e.off
               [UInt8.ofNat c.toNat]) ∨
-          (∃ c : Int, ∃ hb : Block, ∃ ho : Offset, ∃ err : Errno,
+          (∃ c : Int, ∃ hb : Block, ∃ ho : Offset,
             args = [.int c, .ptr hb ho] ∧ v = .int (-1) ∧
-            w'.fds = w.fds ∧ w'.errno = some err) := by
+            w'.fds = w.fds ∧ w'.errno = some .ebadf) := by
   intro w args w' v h
   simp only [putcCore, putcPost] at h
   rcases h with ⟨c, hb, ho, e, hargs, hhb, hlk, hv, hfds, hfiles, hmem, herr⟩ |
-    ⟨c, hb, ho, err, hargs, hv, hfail⟩
+    ⟨c, hb, ho, hargs, hv, hfail⟩
   · refine Or.inl ⟨c, hb, ho, e, hargs, hhb, hlk, hv, ?_, ?_⟩
     · rw [hfds, FdTable.lookup_update_self]
     · simp [hfiles]
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨c, hb, ho, err, hargs, hv, hfds, herrno⟩
+    exact Or.inr ⟨c, hb, ho, hargs, hv, hfds, herrno⟩
 
-/-- `fgets` fills the buffer with the line prefix and a NUL, and advances the
-offset by the line length. -/
+/-- `fgets` writes the file's next line and a NUL into the buffer, advances the
+offset by the line's length, and sets eof when the file is exhausted; at end of
+file it returns null and changes nothing. -/
 theorem fgets_laws :
     ∀ (w : World) (args : List Val) (w' : World) (v : Val),
       fgetsCore.post w args w' v →
         (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
-            ∃ e : FdEntry, ∃ k : Nat, ∃ line : List UInt8,
+            ∃ e : FdEntry, ∃ line : List UInt8,
             args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧
             hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
-            line = ((w.files e.path).drop e.off).take k ∧ k ≤ n - 1 ∧
+            e.off < (w.files e.path).length ∧
+            line = fgetsLine (w.files e.path) e.off n ∧ line ≠ [] ∧
             v = .ptr b o ∧
-            w'.fds.lookup ho = some { e with off := e.off + k } ∧
+            w'.fds.lookup ho = some
+              { e with off := e.off + line.length,
+                       eof := decide ((w.files e.path).length ≤
+                         e.off + line.length) } ∧
             memBytesEq w'.mem b o line ∧
-            w'.mem.cell? b (o + k) = some (.byte 0)) ∨
+            w'.mem.cell? b (o + line.length) = some (.byte 0)) ∨
           (∃ b : Block, ∃ o : Offset, ∃ n : Nat, ∃ hb : Block, ∃ ho : Offset,
-            args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧ v = .ptr 0 0 ∧
-            w'.fds = w.fds ∧ w'.errno = some .ebadf) := by
+            ∃ e : FdEntry,
+            args = [.ptr b o, .int (n : Int), .ptr hb ho] ∧
+            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+            (w.files e.path).length ≤ e.off ∧ v = .ptr 0 0 ∧ w' = w) := by
   intro w args w' v h
   simp only [fgetsCore, fgetsPost] at h
-  rcases h with ⟨b, o, n, hb, ho, e, k, line, hargs, hhb, hlk, hline, hk,
-      hterm, hv, hfds, hfiles, hmem, hbytes, hcell, herr⟩ |
-    ⟨b, o, n, hb, ho, hargs, hv, hfail⟩
-  · refine Or.inl ⟨b, o, n, hb, ho, e, k, line, hargs, hhb, hlk, hline, hk, hv,
-      ?_, hbytes, hcell⟩
+  rcases h with ⟨b, o, n, hb, ho, e, line, hargs, hhb, hlk, hlt, hline, hne,
+      hv, hfds, hfiles, hmem, hbytes, hcell, herr⟩ |
+    ⟨b, o, n, hb, ho, e, hargs, hhb, hlk, hge, hv, hw⟩
+  · refine Or.inl ⟨b, o, n, hb, ho, e, line, hargs, hhb, hlk, hlt, hline, hne,
+      hv, ?_, hbytes, hcell⟩
     rw [hfds, FdTable.lookup_update_self]
-  · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
-      hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨b, o, n, hb, ho, hargs, hv, hfds, herrno⟩
+  · exact Or.inr ⟨b, o, n, hb, ho, e, hargs, hhb, hlk, hge, hv, hw⟩
 
-/-- `getline` stores a fresh line block's base and its size in the caller's
-cells and returns the line length. -/
+/-- `getline` allocates the file's next line, stores its base and size in the
+caller's cells, advances the offset by the line's length, and returns that
+length; at end of file it returns `-1` and changes nothing, and an allocation
+failure returns `-1` with `ENOMEM`. -/
 theorem getline_laws :
     ∀ (w : World) (args : List Val) (w' : World) (v : Val),
       getlineCore.post w args w' v →
@@ -1107,6 +1160,8 @@ theorem getline_laws :
             ∃ blk : Block,
             args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧
             hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+            e.off < (w.files e.path).length ∧
+            line = getlineLine (w.files e.path) e.off ∧
             blk = w.mem.next ∧ v = .int (line.length : Int) ∧
             w'.mem.next = blk + 1 ∧
             w'.mem.blocks blk = some (stringBlock line) ∧
@@ -1114,43 +1169,55 @@ theorem getline_laws :
             memU64At w'.mem np no (line.length + 1) ∧
             w'.fds.lookup ho = some { e with off := e.off + line.length }) ∨
           (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
+            ∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry,
+            args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧
+            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+            (w.files e.path).length ≤ e.off ∧ v = .int (-1) ∧ w' = w) ∨
+          (∃ pp : Block, ∃ po : Offset, ∃ np : Block, ∃ no : Offset,
             ∃ hb : Block, ∃ ho : Offset,
             args = [.ptr pp po, .ptr np no, .ptr hb ho] ∧ v = .int (-1) ∧
             w'.fds = w.fds ∧ w'.errno = some .enomem) := by
   intro w args w' v h
   simp only [getlineCore, getlinePost] at h
-  rcases h with ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
-      hv, hnext, hblocks, hptr, hn, hbytes, hcell, hfds, hfiles, herr⟩ |
+  rcases h with ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hlt,
+      hline, hblk, hv, hnext, hblocks, hptr, hn, hbytes, hcell, hfds, hfiles,
+      herr⟩ |
+    ⟨pp, po, np, no, hb, ho, e, hargs, hhb, hlk, hge, hv, hw⟩ |
     ⟨pp, po, np, no, hb, ho, hargs, hv, hfail⟩
-  · refine Or.inl ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hblk,
-      hv, hnext, hblocks, hptr, hn, ?_⟩
+  · refine Or.inl ⟨pp, po, np, no, hb, ho, e, line, blk, hargs, hhb, hlk, hlt,
+      hline, hblk, hv, hnext, hblocks, hptr, hn, ?_⟩
     rw [hfds, FdTable.lookup_update_self]
+  · exact Or.inr (Or.inl ⟨pp, po, np, no, hb, ho, e, hargs, hhb, hlk, hge, hv,
+      hw⟩)
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨pp, po, np, no, hb, ho, hargs, hv, hfds, herrno⟩
+    exact Or.inr (Or.inr ⟨pp, po, np, no, hb, ho, hargs, hv, hfds, herrno⟩)
 
-/-- `fseek` succeeds with the new offset in the handle's entry. -/
+/-- `fseek` sets the handle's entry to the position the whence selects and
+returns `0`, or returns `-1` with `EINVAL`. -/
 theorem fseek_laws :
     ∀ (w : World) (args : List Val) (w' : World) (v : Val),
       fseekCore.post w args w' v →
-        (∃ hb : Block, ∃ ho : Offset, ∃ off : Nat, ∃ wc : Int, ∃ e : FdEntry,
-            ∃ newoff : Nat,
-            args = [.ptr hb ho, .int (off : Int), .int wc] ∧
-            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧ v = .int 0 ∧
-            w'.fds.lookup ho = some { e with off := newoff }) ∨
-          (∃ hb : Block, ∃ ho : Offset, ∃ off : Int, ∃ wc : Int,
-            args = [.ptr hb ho, .int off, .int wc] ∧ v = .int (-1) ∧
+        (∃ hb : Block, ∃ ho : Offset, ∃ e : FdEntry, ∃ pos : Int, ∃ wc : Int,
+            args = [.ptr hb ho, .int pos, .int wc] ∧
+            hb = fileHandleBlock ∧ w.fds.lookup ho = some e ∧
+            (wc = 0 ∨ wc = 1 ∨ wc = 2) ∧ v = .int 0 ∧
+            w'.fds.lookup ho = some
+              { e with off :=
+                  fseekOffset e (w.files e.path).length pos wc }) ∨
+          (∃ hb : Block, ∃ ho : Offset, ∃ pos : Int, ∃ wc : Int,
+            args = [.ptr hb ho, .int pos, .int wc] ∧ v = .int (-1) ∧
             w'.fds = w.fds ∧ w'.errno = some .einval) := by
   intro w args w' v h
   simp only [fseekCore, fseekPost] at h
-  rcases h with ⟨hb, ho, off, wc, e, newoff, hargs, hhb, hlk, hv, hfds, hfiles,
+  rcases h with ⟨hb, ho, e, pos, wc, hargs, hhb, hlk, hwc, hv, hfds, hfiles,
       hmem, herr⟩ |
-    ⟨hb, ho, off, wc, hargs, hv, hfail⟩
-  · refine Or.inl ⟨hb, ho, off, wc, e, newoff, hargs, hhb, hlk, hv, ?_⟩
+    ⟨hb, ho, pos, wc, hargs, hv, hfail⟩
+  · refine Or.inl ⟨hb, ho, e, pos, wc, hargs, hhb, hlk, hwc, hv, ?_⟩
     rw [hfds, FdTable.lookup_update_self]
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
       hpid, hdl, hlog, hlock, hexit, herrno⟩
-    exact Or.inr ⟨hb, ho, off, wc, hargs, hv, hfds, herrno⟩
+    exact Or.inr ⟨hb, ho, pos, wc, hargs, hv, hfds, herrno⟩
 
 /-- The stdio family's observables: a handle is its descriptor, `fclose` removes
 it, and the byte operations advance the offset and grow or fill the buffer. -/
@@ -1219,7 +1286,7 @@ theorem stdio_laws :
   · intro w args w' v h
     rcases putc_laws w args w' v h with
       ⟨c, hb, ho, e, hargs, -, hlk, hv, hfds, hfiles⟩ |
-      ⟨c, hb, ho, err, hargs, hv, -⟩
+      ⟨c, hb, ho, hargs, hv, -⟩
     · exact Or.inl ⟨c, hb, ho, e, hargs, hlk, hv, hfds, hfiles⟩
     · exact Or.inr ⟨c, hb, ho, hargs, hv⟩
 
@@ -1654,22 +1721,38 @@ def passwdRecordAt (m : Mem) (buf : Block) (bo : Offset) (row : PasswdRow) : Pro
     memBytesEq m buf (bo + pwUidOff) (encodeU32 row.uid) ∧
     memBytesEq m buf (bo + pwGidOff) (encodeU32 row.gid)
 
-/-- `getpwnam`'s precondition: a name pointer. -/
+/-- The static record block is live, wholly writable, and large enough for every
+snapshot row's record. `wellFormedB` does not pin this distinguished block, so
+the lookups that write it require this in their precondition. -/
+def passwdStaticRoomB (w : World) : Bool :=
+  match w.mem.blocks passwdStaticBlock with
+  | none => false
+  | some blk =>
+      decide (pwNameBytesOff + 1 ≤ blk.size) &&
+        w.passwd.all
+          (fun r => decide (pwNameBytesOff + r.name.length + 1 ≤ blk.size)) &&
+        blk.canWrite 0 blk.size
+
+/-- `getpwnam`'s precondition: a name pointer and a static record block with
+room for every snapshot row. -/
 def getpwnamPre (w : World) (args : List Val) : Bool :=
-  w.wellFormedB &&
+  w.wellFormedB && passwdStaticRoomB w &&
     (match args with
      | [.ptr b _] => decide (b ≠ 0)
      | _ => false)
 
 /-- `getpwnam`'s post: the static record pointer for a snapshot row with that
-name, the static block holding that row's record, or null with `ENOENT`. The
-snapshot is never changed. -/
+name, with that row's record written into the static block and every other
+block framed; or null with `ENOENT`. The snapshot is never changed. -/
 def getpwnamPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
       args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
       w.passwd.find? (fun r => r.name = name) = some row ∧
-      v = .ptr passwdStaticBlock 0 ∧ w' = w ∧
-      passwdRecordAt w.mem passwdStaticBlock 0 row) ∨
+      v = .ptr passwdStaticBlock 0 ∧
+      passwdRecordAt w'.mem passwdStaticBlock 0 row ∧
+      w'.passwd = w.passwd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+      w'.mem.next = w.mem.next ∧ w'.errno = w.errno ∧
+      (∀ x : Block, x ≠ passwdStaticBlock → w'.mem.blocks x = w.mem.blocks x)) ∨
     (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8,
       args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
       w.passwd.find? (fun r => r.name = name) = none ∧
@@ -1683,18 +1766,24 @@ def getpwnamCore : Core where
 
 def getpwnamContract : Contract := getpwnamCore.toContract "getpwnam" .passwdGroup ⟨1, false⟩
 
-/-- `getpwuid`'s precondition: a uid argument. -/
+/-- `getpwuid`'s precondition: a uid argument and a static record block with
+room for every snapshot row. -/
 def getpwuidPre (w : World) (args : List Val) : Bool :=
-  w.wellFormedB && (match args with | [.int _] => true | _ => false)
+  w.wellFormedB && passwdStaticRoomB w &&
+    (match args with | [.int _] => true | _ => false)
 
 /-- `getpwuid`'s post: the static record pointer for the snapshot row with that
-uid, the static block holding that row's record, or null with `ENOENT`. -/
+uid, with that row's record written into the static block and every other block
+framed; or null with `ENOENT`. The snapshot is never changed. -/
 def getpwuidPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   (∃ uid : Nat, ∃ row : PasswdRow,
       args = [.int (uid : Int)] ∧
       w.passwd.find? (fun r => r.uid = uid) = some row ∧
-      v = .ptr passwdStaticBlock 0 ∧ w' = w ∧
-      passwdRecordAt w.mem passwdStaticBlock 0 row) ∨
+      v = .ptr passwdStaticBlock 0 ∧
+      passwdRecordAt w'.mem passwdStaticBlock 0 row ∧
+      w'.passwd = w.passwd ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+      w'.mem.next = w.mem.next ∧ w'.errno = w.errno ∧
+      (∀ x : Block, x ≠ passwdStaticBlock → w'.mem.blocks x = w.mem.blocks x)) ∨
     (∃ uid : Nat, args = [.int (uid : Int)] ∧
       w.passwd.find? (fun r => r.uid = uid) = none ∧
       v = .ptr 0 0 ∧ failedFrom w .enoent w')
@@ -1834,19 +1923,22 @@ theorem failedFrom_passwd {w w' : World} {e : Errno} (h : failedFrom w e w') :
 
 /-! ## passwd/group laws -/
 
-/-- A lookup is a snapshot read: a found row returns the snapshot record — in the
-caller buffer at status `0` for the `_r` forms, at the reused static block for
-`getpwnam`/`getpwuid` — an absent key returns `ENOENT`, a short buffer returns
-`ERANGE`, and the snapshot is never changed. -/
+/-- A lookup is a snapshot read: a found row returns the snapshot record — written
+into the caller buffer at status `0` for the `_r` forms, and into the reused
+static block for `getpwnam`/`getpwuid`, with every other block framed — an
+absent key returns `ENOENT`, a short buffer returns `ERANGE`, and the snapshot
+itself is never changed. -/
 theorem passwd_lookup_laws :
     (∀ (w : World) (args : List Val) (w' : World) (v : Val),
       getpwnamCore.post w args w' v →
         (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8, ∃ row : PasswdRow,
             args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
             w.passwd.find? (fun r => r.name = name) = some row ∧
-            v = .ptr passwdStaticBlock 0 ∧ w'.mem = w.mem ∧
-            w'.passwd = w.passwd ∧
-            passwdRecordAt w'.mem passwdStaticBlock 0 row) ∨
+            v = .ptr passwdStaticBlock 0 ∧
+            passwdRecordAt w'.mem passwdStaticBlock 0 row ∧
+            w'.mem.next = w.mem.next ∧ w'.passwd = w.passwd ∧
+            (∀ x : Block, x ≠ passwdStaticBlock →
+              w'.mem.blocks x = w.mem.blocks x)) ∨
           (∃ b : Block, ∃ o : Offset, ∃ name : List UInt8,
             args = [.ptr b o] ∧ CStringAt w.mem b o name ∧
             w.passwd.find? (fun r => r.name = name) = none ∧
@@ -1857,9 +1949,11 @@ theorem passwd_lookup_laws :
         (∃ uid : Nat, ∃ row : PasswdRow,
             args = [.int (uid : Int)] ∧
             w.passwd.find? (fun r => r.uid = uid) = some row ∧
-            v = .ptr passwdStaticBlock 0 ∧ w'.mem = w.mem ∧
-            w'.passwd = w.passwd ∧
-            passwdRecordAt w'.mem passwdStaticBlock 0 row) ∨
+            v = .ptr passwdStaticBlock 0 ∧
+            passwdRecordAt w'.mem passwdStaticBlock 0 row ∧
+            w'.mem.next = w.mem.next ∧ w'.passwd = w.passwd ∧
+            (∀ x : Block, x ≠ passwdStaticBlock →
+              w'.mem.blocks x = w.mem.blocks x)) ∨
           (∃ uid : Nat,
             args = [.int (uid : Int)] ∧
             w.passwd.find? (fun r => r.uid = uid) = none ∧
@@ -1914,18 +2008,19 @@ theorem passwd_lookup_laws :
   · intro w args w' v h
     simp only [getpwnamCore, getpwnamPost] at h
     rcases h with hf | hf
-    · obtain ⟨b, o, name, row, hargs, hcs, hfind, hv, hw, hrec⟩ := hf
-      subst hw
-      exact Or.inl ⟨b, o, name, row, hargs, hcs, hfind, hv, rfl, rfl, hrec⟩
+    · obtain ⟨b, o, name, row, hargs, hcs, hfind, hv, hrec, hpasswd, hfds,
+        hfiles, hnext, herr, hframe⟩ := hf
+      exact Or.inl ⟨b, o, name, row, hargs, hcs, hfind, hv, hrec, hnext,
+        hpasswd, hframe⟩
     · obtain ⟨b, o, name, hargs, hcs, hfind, hv, hfail⟩ := hf
       rcases hfail with ⟨-, -, -, -, hpasswd, -, -, -, -, -, -, -, herrno⟩
       exact Or.inr ⟨b, o, name, hargs, hcs, hfind, hv, hpasswd, herrno⟩
   · intro w args w' v h
     simp only [getpwuidCore, getpwuidPost] at h
     rcases h with hf | hf
-    · obtain ⟨uid, row, hargs, hfind, hv, hw, hrec⟩ := hf
-      subst hw
-      exact Or.inl ⟨uid, row, hargs, hfind, hv, rfl, rfl, hrec⟩
+    · obtain ⟨uid, row, hargs, hfind, hv, hrec, hpasswd, hfds, hfiles, hnext,
+        herr, hframe⟩ := hf
+      exact Or.inl ⟨uid, row, hargs, hfind, hv, hrec, hnext, hpasswd, hframe⟩
     · obtain ⟨uid, hargs, hfind, hv, hfail⟩ := hf
       rcases hfail with ⟨-, -, -, -, hpasswd, -, -, -, -, -, -, -, herrno⟩
       exact Or.inr ⟨uid, hargs, hfind, hv, hpasswd, herrno⟩

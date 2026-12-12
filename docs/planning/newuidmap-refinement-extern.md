@@ -137,7 +137,7 @@ The environment assumptions, each stated at the contract that uses it:
 |---|---|
 | The runtime honours each returning contract (`Realized`). | The contract table's structure, the emitted spellings, the frozen role counts, and the equality of the emitted table with `calls.tsv`/`roles.tsv`. |
 | NSS resolves the passwd/group snapshot before the call. | The found-row, absent-key and lock transitions, each with a concrete witness. |
-| The filesystem supplies the bytes a read returns. | The read prefix and offset advance, the write splice and growth, and the stat record fields at their declared offsets. |
+| The filesystem supplies the bytes a read returns. | The requested prefix and the next line, the offset advances that follow them, the write splice and growth, and the stat record fields at their declared offsets. |
 | The compiler writes the `va_list` object. | The `va_list` write and clear post. |
 | One errno cell exists per thread. | The pointer's stability across two calls (`errnoLocation_stable`). The cell's value and the pointer are not tied at the step level; see section 7. |
 | No call runs outside its precondition. | The precondition of every witness; a call outside it is assigned no post. |
@@ -229,7 +229,7 @@ indices), `reads=`. A dash means the row declares `Effect.empty`.
 | `fdopen` | fd/file | 2 | `ExternFd` | fd=streamWrap; errno↑EBADF |
 | `ferror` | fd/file | 1 | `ExternFd` | — |
 | `fflush` | fd/file | 1 | `ExternFd` | errno↑EBADF |
-| `fgets` | fd/file | 3 | `ExternFd` | fd=readPrefix; errno↑EBADF; buf=[0] |
+| `fgets` | fd/file | 3 | `ExternFd` | fd=readPrefix; buf=[0] |
 | `fileno` | fd/file | 1 | `ExternFd` | errno↑EBADF |
 | `fopen` | fd/file | 2 | `ExternFd` | fd=openFresh; errno↑ENOENT |
 | `fprintf` | string/format | 2 (variadic) | `ExternString` | grow |
@@ -337,28 +337,38 @@ libc proof.
 
 - **Precondition.** A well-formed world; a live descriptor for the descriptor
   calls and an existing path for the path calls; caller buffers in bounds and
-  writable; offsets within the file; supported flags.
+  writable; offsets within the file; supported flags. `fgets` additionally
+  requires `n ≥ 2`, so a non-empty line always fits beside its NUL.
 - **Postcondition.** Per operation: a fresh descriptor at offset 0 with the heap
   unchanged (`open`), a fresh descriptor (`fopen`, `mkostemp`), the descriptor
-  removed (`close`, `fclose`), the read
-  prefix stored with the offset advanced and eof at end of file (`read`,
-  `fgets`, `getline`, `getc`), the write splice with zero fill and growth
+  removed (`close`, `fclose`), the requested prefix stored with the offset
+  advanced and eof at end of file (`read`, `getc`), the next at most `n - 1`
+  bytes written with a NUL, the offset advanced by their length and eof set at
+  exhaustion (`fgets`), the next line allocated with its base and size stored
+  and the offset advanced by its length (`getline`), the write splice with zero
+  fill and growth
   (`write`, `putc`, the stream appends), the stat row's ids at their offsets
   (`fstat`, `stat`), the path table changed (`link`, `unlink`, `rename`,
   `mkostemp`), the stat table updated (`fchmod`'s mode, `fchown`'s ids), a
   success-only metadata result (`access`, `utime`), or the handle wrapped,
-  queried or advanced (`fdopen`, `fileno`, `fflush`, `ferror`, `fseek`).
+  queried, or set to the requested position (`fdopen`, `fileno`, `fflush`,
+  `ferror`, `fseek`).
 - **Effect.** `fd` tags `openFresh`, `closeTarget`, `readPrefix`,
   `writePrefix`, `statRecord`, `pathChange`, `streamWrap`; `fileGrowth` on the
   writers; `bufferWrites` `read [1]`, `fstat [1]`, `stat [1]`, `fgets [0]`,
   `getline [0,1]`. The single-code `errno` tag names the primary failure
-  (`open`: `ENOENT`); the post names the full set (`ENOENT` or `EACCES`), so the
-  declaration is narrower than the post by design, and the post is
-  authoritative.
+  (`open`: `ENOENT`); where the post names a larger set (`open`: `ENOENT` or
+  `EACCES`), the declaration is narrower than the post by design and the post
+  is authoritative. For `read`, `write` and `putc` the post names exactly the
+  declared code (`EBADF`, `EIO`, `EBADF`). `fgets` declares no errno at all:
+  its only failure is end of file, which changes nothing.
 - **Failure.** The named errno in the table (`EBADF`, `ENOENT`, `EACCES`,
   `EIO`, `EINVAL`, `EPERM`, `EEXIST`) and `failedFrom`: the heap and every
   non-heap field except `errno` are unchanged (`failedFrom`,
-  `ExternWorld.lean:565`).
+  `ExternWorld.lean:565`). `fgets`'s end-of-file result and `getline`'s
+  end-of-file result are the exceptions: each returns its failure value with
+  the world unchanged and no errno set. `getline` also has the `ENOMEM`
+  alternative beside it.
 - **Laws.** `open_laws`, `close_laws`, `read_laws`, `write_laws`,
   `fstat_laws`, `fopen_laws`, `fdopen_laws`, `fileno_laws`, `fclose_laws`,
   `fflush_laws`, `ferror_laws`, `getc_laws`, `putc_laws`, `fgets_laws`,
@@ -386,13 +396,32 @@ The post itself does state the allocated block's effect:
 `w'.mem.next = blk + 1`, the line's bytes and NUL, and the caller pointer cell
 holding `blk`. `bufferWrites` names both caller cells (`[0,1]`), and the post
 states their contents (`memPtrAt` for the pointer cell, `memU64At` for the size
-cell). The failure alternative is `-1` with `ENOMEM` only, the errno the effect
-declares.
+cell). The success branch reads the file's next line — the bytes through the
+first newline inclusive, or the remainder at end of file — and advances the
+offset by that line's length. The post has two failure alternatives: `-1` at
+end of file with the world unchanged and no errno set, and `-1` with `ENOMEM`,
+the errno the effect declares.
+
+`fgets` is the bounded variant of the same read: its success branch writes the
+file's next at most `n - 1` bytes, cutting after the terminating newline when
+one occurs within that bound, with a NUL, advances the offset by the line's
+length, and sets eof when the file is exhausted. Its precondition requires
+`n ≥ 2`, so a call that is not at end of file always has a non-empty line and
+therefore a post; at end of file the result is null with the world unchanged.
+
+`fseek` sets the entry's offset to `pos` for `SEEK_SET`, to the entry's current
+offset plus `pos` for `SEEK_CUR`, and to the file's length plus `pos` for
+`SEEK_END`; any other whence is the `EINVAL` alternative. The pinned call sites
+in `commonio.c` are `while (getline(&buf, &buflen, db->fp) != -1)` for the entry
+read loop and `fseek(fp, 0, SEEK_SET)` before the copy loop, an absolute seek
+to byte `0`; `fgets_a(buf, fp)` is `fgets(buf, countof(buf), fp)`, so its size
+argument is the buffer's own extent.
 
 ### string/format (23 symbols, `ExternString`)
 
 - **Precondition.** C strings via `CStringAt` (bytes then NUL) or bounded byte
-  lists; writable destinations in bounds; a format descriptor; base `10` for
+  lists; writable destinations in bounds; a non-null destination buffer, with
+  `vsnprintf`'s `size = 0` a no-write case; a format descriptor; base `10` for
   `strto*`, the literal the pinned call sites pass; writable output pointers.
 - **Postcondition.** The length (`strlen`), the comparison sign (`strcmp`,
   `strncmp`, `strcasecmp`, `strncasecmp`), the found pointer (`strchr`), the
@@ -413,7 +442,10 @@ declares.
   `strchr_spn_laws`, `memcpy_laws`, `strto_laws`, `sscanf_laws`,
   `format_laws`.
 
-`vsnprintf`'s post states the return value is the length of one rendering; when
+`vsnprintf`'s precondition requires a non-null buffer — the pinned call sites
+always pass one — and admits `size = 0` as the no-write case, so every call
+meeting it has a post. Its post states the return value is the length of one
+rendering; when
 `size > 0` the buffer holds that rendering's NUL-terminated prefix that fits and
 nothing beyond `size`. The rendering is unconstrained by the format and the
 `va_list`: it is the runtime's, a trusted assumption. `vasprintf` allocates a
@@ -428,7 +460,10 @@ later refinement obligation.
 
 `strtoimax`/`strtoumax` state the base-10 decimal instance of the parse, with
 the end pointer at the first unparsed byte; another base or a negative sign is
-a per-call-site obligation this contract does not model.
+a per-call-site obligation this contract does not model. `strto_laws` carries
+that end pointer: its conclusion binds the arguments and source string and
+requires `memPtrAt w'.mem eb eo (.ptr b (o + cnt))`, so `*endp` names the first
+unparsed byte.
 
 ### process (14 symbols, `ExternProcess`)
 
@@ -454,12 +489,18 @@ change.
 ### passwd/group (6 symbols, `ExternFd`)
 
 - **Precondition.** A well-formed world; an immutable snapshot; a writable
-  result cell and record buffer; the lock state for the lock calls.
+  result cell and record buffer; the lock state for the lock calls. The static
+  lookups additionally require the distinguished static record block to be
+  live, wholly writable, and large enough for every snapshot row's record;
+  `wellFormedB` does not pin that block, so the requirement is a separate
+  conjunct (`passwdStaticRoomB`).
 - **Postcondition.** The found row in the caller buffer with status `0`; an
   absent key with `ENOENT`; a short buffer with `ERANGE`; the static-record
-  variant returns a pointer into a reused block holding the matched row's
-  record in the same layout; the lock acquired or released. The snapshot is
-  unchanged in every case, and the static lookup leaves the world unchanged.
+  variant returns a pointer into a reused block and states the matched row's
+  record written into it in the same layout, with the heap's next identity
+  kept and every other block framed; the lock acquired or released. The
+  snapshot is unchanged in every case, and the static lookup's only heap change
+  is that record.
   The record is the `pw_name` pointer at the record's offset `0`, the name
   bytes and NUL at offset 32, and `pw_uid`/`pw_gid` at offsets 16 and 20; the
   `_r` buffer bound covers the record's fixed 32-byte part plus the name and
@@ -555,9 +596,11 @@ states that the passwd/group role contains no group lookup.
 
 ## 7. Failure and errno observations
 
-Every returning contract that can fail has a failure alternative with a named
-`Errno`, and its world is `failedFrom w e w'`: the heap and all non-heap fields
-except `errno` are unchanged. The observed codes:
+Every returning contract that fails on a named errno has a failure alternative
+with that `Errno`, and its world is `failedFrom w e w'`: the heap and all
+non-heap fields except `errno` are unchanged. `fgets`'s end-of-file result and
+`getline`'s end-of-file result are returning failures that instead leave the
+world unchanged and set no errno. The observed codes:
 
 | Code | Calls |
 |---|---|
@@ -573,9 +616,11 @@ except `errno` are unchanged. The observed codes:
 | `ERANGE` | `strtoimax`, `strtoumax`, `getpwuid_r`, `getpwnam_r` |
 
 A contract's effect carries one `ErrnoPolicy` code. Where the post admits more
-than one (`open`: `ENOENT`/`EACCES`; `getpwuid_r`/`getpwnam_r`:
+than one errno code (`open`: `ENOENT`/`EACCES`; `getpwuid_r`/`getpwnam_r`:
 `ENOENT`/`ERANGE`), the tag names the primary failure, the post names the full
-set, and the post is authoritative.
+set, and the post is authoritative. For `read`, `write` and `putc` the post
+names exactly the code the effect declares. `getline`'s effect names `ENOMEM`
+beside its no-errno end-of-file alternative, and `fgets` declares no code.
 
 Three contracts are fail-stop: `exit`, `abort` and `__assert_fail` have
 `noReturn := true`, `post := False`, and are excluded from `Realized`. They
@@ -600,18 +645,19 @@ establishes:
 |---|---|
 | `open_laws` | the returned descriptor was not live, sits at offset 0, and the file bytes and heap are unchanged; on failure the table, files and heap are unchanged with `ENOENT` or `EACCES` |
 | `close_laws` | exactly the named descriptor is removed and the other entries are unchanged |
-| `read_laws` | the returned count is at most the request, the buffer holds the file prefix, the offset advances by the count, eof is set exactly at end of file, and cells outside the buffer are unchanged |
-| `write_laws` | the file becomes the old bytes with the written bytes at the offset (zero-filling a gap), the offset advances, and the descriptor entries are unchanged |
+| `read_laws` | the returned count is at most the request, the buffer holds the file prefix, the offset advances by the count, eof is set exactly at end of file, and cells outside the buffer are unchanged; on failure the heap, the descriptor table and the file table are unchanged with `EBADF` |
+| `write_laws` | the file becomes the old bytes with the written bytes at the offset (zero-filling a gap), the offset advances, and the descriptor entries are unchanged; on failure those tables are unchanged with `EIO` |
 | `fstat_laws` | the two ids are at offsets 28 and 32 of a 144-byte record, and the descriptor and file tables are unchanged; the post additionally states the complement frame inside the record block and across the other blocks |
-| `stdio_laws` | the `FILE*` handle is a view of a raw descriptor: `fileno` reads it, `fclose` closes it, the line and byte calls advance its offset |
+| `stdio_laws` | the `FILE*` handle is a view of a raw descriptor: `fileno` reads it, `fclose` closes it, and `getc`/`putc` advance it |
+| `fgets_laws`, `getline_laws`, `fseek_laws` | the next line written with its NUL and the offset advanced by its length; the next line allocated with its base and size stored; the entry set to the position the whence selects |
 | `access_laws`, `link_laws`, `unlink_laws`, `rename_laws`, `utime_laws`, `fchmod_laws`, `fchown_laws`, `mkostemp_laws` | each path call's path-table or stat-table change, its success-only metadata result, and its named failure |
 | `path_laws` | the `unlink` removal and the `mkostemp` fresh descriptor as one projection of the path family |
 | `malloc_laws`, `calloc_laws`, `realloc_laws`, `free_laws`, `strdup_laws` | a fresh block and extent, zeroed bytes, the preserved prefix with the old block released, the release without corruption, the copied string with its NUL |
-| `passwd_lookup_laws` | the found row at status 0 — in the caller buffer for the `_r` forms and in the reused static block for `getpwnam`/`getpwuid` — the absent key at `ENOENT`, the short buffer at `ERANGE`, and the unchanged snapshot |
+| `passwd_lookup_laws` | the found row at status 0 — written into the caller buffer for the `_r` forms and into the reused static block for `getpwnam`/`getpwuid`, with the other blocks framed — the absent key at `ENOENT`, the short buffer at `ERANGE`, and the unchanged snapshot |
 | `passwd_lock_laws` | the lock acquired or released, with the failure alternative |
 | `strlen_length` | the result is the first-NUL index and the memory is unchanged |
 | `strcmp_laws`, `strcpy_laws`, `strchr_spn_laws`, `memcpy_laws` | the comparison sign, the copied bytes and NUL, the found pointer, the span, the split pointer, and the destination footprint |
-| `strto_laws`, `sscanf_laws`, `format_laws` | the base-10 parsed value and end pointer, `ERANGE`, the `%d` destination and result, one rendering's required length and fitting prefix, the stream append |
+| `strto_laws`, `sscanf_laws`, `format_laws` | the arguments and source string, the base-10 parsed value, the end pointer written at `*endp`, `ERANGE`, the `%d` destination and result, one rendering's required length and fitting prefix, the stream append |
 | `credential_laws`, `atexit_laws`, `time_laws`, `syscall_laws` | the credential value, the effective-id change, the appended handler, the unchanged clock, the capset request's result |
 | `fail_stop_laws` | the three fail-stop contracts have no returning post |
 | `dl_laws`, `syslog_laws`, `qsort_laws`, `builtin_laws` | the handle/address/error results, the appended log record, the permutation with the array's extent, the `va_list` write and clear |
@@ -717,7 +763,9 @@ EXTERN-CONTRACTS: OK
 
 The captured output contained 85 `TABLE<TAB>symbol<TAB>role` lines, one per
 row. The harness counted 43 `#guard` rows in the check file (the literal
-`EXPECTED_GUARDS`), and the check file elaborated without error.
+`EXPECTED_GUARDS`), and the check file elaborated without error. The contract
+corrections were measured on the corrected tree; the harness reproduced this
+tail and every condition on it.
 
 ### The axiom census
 
