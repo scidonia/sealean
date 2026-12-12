@@ -2,12 +2,15 @@
 #
 # Differential harness for the newuidmap conversion and formatting fixtures.
 #
-# --fixtures validates the tracked fixture corpus: schema, case-id agreement,
-# canonical order, byte hygiene, required boundary cases and canonical bytes.
-# Every check prints `PASS <row>` or `FAIL <row>: <detail>`; the script
-# resolves the repository root from its own location, works in a fresh
-# temporary directory (or the one named by --work), and exits 0 when every row
-# passed, 1 when a row failed, and 2 on a usage or setup error.
+# With no mode, every group whose inputs are available runs in this order:
+# --fixtures always; --rows when --source or --reference is given; --controls
+# when --source is given. --fixtures validates the tracked fixture corpus:
+# schema, case-id agreement, canonical order, byte hygiene, required boundary
+# cases and canonical bytes. Every check prints `PASS <row>`, `FAIL <row>:
+# <detail>` or `SKIP <row>: <detail>`; the script resolves the repository root
+# from its own location, works in a fresh temporary directory (or the one named
+# by --work), prints one summary line, and exits 0 when no row failed, 1 when a
+# row failed, and 2 on a usage or setup error.
 set -u
 export LC_ALL=C
 export TZ=UTC
@@ -25,10 +28,15 @@ FIXTURE_RELS=("$CONV_CASES_REL" "$CONV_EXPECTED_REL" "$FMT_CASES_REL" "$FMT_EXPE
 TAB=$'\t'
 
 USAGE="usage: $PROG --help
+       $PROG [--source DIR] [--reference EXE] [--cc CMD] [--work DIR]
        $PROG --fixtures [--work DIR]
        $PROG --rows --source DIR [--reference EXE] [--cc CMD] [--work DIR]
        $PROG --rows --reference EXE [--work DIR]
        $PROG --controls --source DIR [--cc CMD] [--work DIR]
+
+  With no mode, every group whose inputs are available runs in this order: the
+  fixtures group always; the rows group when --source or --reference is given;
+  the controls group when --source is given.
 
   --fixtures       validate the tracked conversion and formatting fixture corpus
   --rows           compare conversion and formatting observations with the
@@ -183,7 +191,7 @@ if [ "$HELP" -eq 1 ]; then
 fi
 
 if [ -z "$MODE" ]; then
-  die_usage "no mode selected"
+  MODE=all
 fi
 
 if [ "$MODE" = rows ]; then
@@ -199,6 +207,10 @@ elif [ "$MODE" = controls ]; then
   fi
   if [ -n "$REFERENCE_ARG" ]; then
     die_usage "--reference is not valid with --controls"
+  fi
+elif [ "$MODE" = all ]; then
+  if [ -n "$CC_ARG" ] && [ -z "$SOURCE_ARG" ]; then
+    die_usage "--cc requires --source"
   fi
 else
   if [ -n "$SOURCE_ARG" ] || [ -n "$REFERENCE_ARG" ] || [ -n "$CC_ARG" ]; then
@@ -823,6 +835,7 @@ run_fixtures() {
 # --- --rows: adapter build and observation comparison ---------------------
 
 ADAPTER=$WORK/adapter
+ADAPTER_BUILT=0
 EXPECTED_LOADED=0
 
 declare -A EXP_STATUS=() EXP_UPPER=() EXP_LOWER=() EXP_COUNT=() EXP_FIELD=()
@@ -851,6 +864,8 @@ setup_adapter() {
   local out
   local -a cc=(cc)
 
+  [ "$ADAPTER_BUILT" -eq 0 ] || return 0
+
   if [ -n "$CC_ARG" ]; then
     read -r -a cc <<< "$CC_ARG"
     [ "${#cc[@]}" -gt 0 ] || setup_error "--cc: empty compiler command"
@@ -877,6 +892,7 @@ setup_adapter() {
     [ -n "$out" ] && printf '%s\n' "$out" >&2
     exit 2
   fi
+  ADAPTER_BUILT=1
 }
 
 check_adapter_sites() {
@@ -1344,6 +1360,18 @@ run_controls() {
   fi
 }
 
+# --- no mode: every group whose inputs are available --------------------
+
+run_all() {
+  run_fixtures
+  if [ -n "$SOURCE_ARG" ] || [ -n "$REFERENCE_ARG" ]; then
+    run_rows
+  fi
+  if [ -n "$SOURCE_ARG" ]; then
+    run_controls
+  fi
+}
+
 case $MODE in
   fixtures)
     run_fixtures
@@ -1353,6 +1381,9 @@ case $MODE in
     ;;
   controls)
     run_controls
+    ;;
+  all)
+    run_all
     ;;
 esac
 
