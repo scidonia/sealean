@@ -671,6 +671,13 @@ e2e	request	<case>	rejected	-	-	-
 
 The accepted bytes are read back from the pipe recipient after `write_full` and
 hex-encoded, so the observation describes what crossed the write boundary.
+An observed case that the tracked trace does not carry is a setup error — after
+the fixtures rows, `e2e/profile` and `e2e/sites` the run exits 2 with
+`unexpected e2e case id in observation: <id>`, printing no per-case row and no
+summary, because the trace defines the per-case expectation and an untraced case
+has no failed row to produce, with the fixtures group's `e2e/trace-coverage`
+FAIL as the diagnosis — while a trace record naming a case the driver does not
+emit is a failed `e2e/<id>` row reading `driver reported no row`, with exit 1.
 `alloc` prints the extent, flushes, raises its injection flag and calls
 `xmalloc_T`; `write` prints the formatted buffer, the value `write_full`
 returned and the descriptor it used.
@@ -817,9 +824,13 @@ bash tests/newuidmap/differential/scenarios/s9-e2e-controls.sh
 ```
 
 `tests/newuidmap/differential/scenarios/s8-e2e-failures.sh` cuts the
-allocation-failure linkage by dropping `-Wl,--wrap=reallocarray` from a harness
-copy, and cuts the write descriptor by opening a writable target for the write
-row in a second copy. The first must fail exactly `e2e/alloc` with `expected
+allocation-failure linkage in a harness copy by dropping
+`-Wl,--wrap=reallocarray` and replacing
+`return __real_reallocarray(ptr, nmemb, size);` with
+`return reallocarray(ptr, nmemb, size);` in the driver copy, because the flag
+alone fails to link: `__real_reallocarray` is supplied only by the wrap. It cuts
+the write descriptor by opening a writable target for the write row in a second
+copy. The first must fail exactly `e2e/alloc` with `expected
 exit 13, observed 0 with extent 67`; the second must fail exactly
 `e2e/writeerr` with `expected outcome writeError (res -1), observed res 0`.
 Each cut leaves the other failure row and the three control rows green, and
