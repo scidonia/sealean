@@ -2022,9 +2022,366 @@ theorem passwd_lock_witness :
         { World.empty with lock := false } (.int 0) := by
   exact ⟨by decide, Or.inl ⟨rfl, rfl, rfl⟩, by decide, Or.inl ⟨rfl, rfl, rfl⟩⟩
 
+/-! ## allocation contracts -/
+
+/-- `malloc`'s precondition: a non-negative size and an allocatable next
+identity. -/
+def mallocPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB && allocPre args w.mem
+
+/-- `malloc`'s post: the heap after a fresh allocation of the requested size, or
+null with `ENOMEM` and the heap unchanged. -/
+def mallocPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ n : Nat, args = [.int (n : Int)] ∧ allocPost args w.mem v w'.mem ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ n : Nat, args = [.int (n : Int)] ∧ v = .ptr 0 0 ∧
+      w'.mem = w.mem ∧ w'.errno = some .enomem)
+
+/-- The `malloc` contract. -/
+def mallocCore : Core where
+  pre := mallocPre
+  post := mallocPost
+  effect := { Effect.empty with alloc := .fresh, errno := .onFailure .enomem }
+
+def mallocContract : Contract := mallocCore.toContract "malloc" .alloc ⟨1, false⟩
+
+/-- `calloc`'s precondition: two non-negative extents. -/
+def callocPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.int n, .int s] => decide (0 ≤ n) && decide (0 ≤ s)
+     | _ => false)
+
+/-- `calloc`'s post: a fresh block of `n * size` zeroed bytes, or null with
+`ENOMEM`. -/
+def callocPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ n : Nat, ∃ s : Nat, ∃ blk : Block, ∃ a : Alloc,
+      args = [.int (n : Int), .int (s : Int)] ∧
+      blk = w.mem.next ∧ blk ≠ 0 ∧ w.mem.blocks blk = none ∧
+      v = .ptr blk 0 ∧ w'.mem.next = blk + 1 ∧
+      w'.mem.blocks blk = some a ∧ a.size = n * s ∧
+      (∀ o : Offset, o < n * s → w'.mem.cell? blk o = some (.byte 0)) ∧
+      (∀ x : Block, x ≠ blk → w'.mem.blocks x = w.mem.blocks x) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ n : Nat, ∃ s : Nat,
+      args = [.int (n : Int), .int (s : Int)] ∧ v = .ptr 0 0 ∧
+      w'.mem = w.mem ∧ w'.errno = some .enomem)
+
+/-- The `calloc` contract. -/
+def callocCore : Core where
+  pre := callocPre
+  post := callocPost
+  effect := { Effect.empty with alloc := .zeroed, errno := .onFailure .enomem }
+
+def callocContract : Contract := callocCore.toContract "calloc" .alloc ⟨2, false⟩
+
+/-- `reallocarray`'s precondition: a live base pointer and two non-negative
+extents. -/
+def reallocPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b 0, .int n, .int s] =>
+         decide (b ≠ 0) && (w.mem.blocks b).isSome && decide (0 ≤ n) && decide (0 ≤ s)
+     | _ => false)
+
+/-- `reallocarray`'s post: a fresh block of `n * size` bytes with the old
+block's prefix copied and the old block released, or null with `ENOMEM` and the
+heap unchanged. -/
+def reallocPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ n : Nat, ∃ s : Nat, ∃ old : Alloc, ∃ nb : Block, ∃ blk : Alloc,
+      args = [.ptr b 0, .int (n : Int), .int (s : Int)] ∧
+      w.mem.blocks b = some old ∧
+      nb = w.mem.next ∧ nb ≠ 0 ∧ w.mem.blocks nb = none ∧
+      v = .ptr nb 0 ∧ w'.mem.next = nb + 1 ∧
+      w'.mem.blocks nb = some blk ∧ blk.size = n * s ∧
+      (∀ o : Offset, o < old.size → o < n * s →
+        w'.mem.cell? nb o = w.mem.cell? b o) ∧
+      w'.mem.blocks b = none ∧
+      (∀ x : Block, x ≠ b → x ≠ nb → w'.mem.blocks x = w.mem.blocks x) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ n : Nat, ∃ s : Nat,
+      args = [.ptr b 0, .int (n : Int), .int (s : Int)] ∧ v = .ptr 0 0 ∧
+      w'.mem = w.mem ∧ w'.errno = some .enomem)
+
+/-- The `reallocarray` contract. -/
+def reallocCore : Core where
+  pre := reallocPre
+  post := reallocPost
+  effect := { Effect.empty with alloc := .prefix, errno := .onFailure .enomem }
+
+def reallocContract : Contract :=
+  reallocCore.toContract "reallocarray" .alloc ⟨3, false⟩
+
+/-- `free`'s precondition: a live block at its base. -/
+def freePreW (w : World) (args : List Val) : Bool :=
+  w.wellFormedB && freePre args w.mem
+
+/-- `free`'s post: the released block, every other block and the next identity
+unchanged, or the named failure with the heap unchanged. -/
+def freePostW (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (freePost args w.mem v w'.mem ∧ w'.fds = w.fds ∧ w'.files = w.files ∧
+      w'.errno = w.errno) ∨
+    (∃ err : Errno, v = .undef ∧ w'.mem = w.mem ∧ w'.errno = some err)
+
+/-- The `free` contract. -/
+def freeCore : Core where
+  pre := freePreW
+  post := freePostW
+  effect := { Effect.empty with alloc := .release, errno := .onFailure .einval }
+
+def freeContract : Contract := freeCore.toContract "free" .alloc ⟨1, false⟩
+
+/-- `strdup`'s precondition: a C string. -/
+def strdupPre (w : World) (args : List Val) : Bool :=
+  w.wellFormedB &&
+    (match args with
+     | [.ptr b _] => decide (b ≠ 0)
+     | _ => false)
+
+/-- `strdup`'s post: a fresh `len + 1` block holding the string and its NUL, or
+null with `ENOMEM`. -/
+def strdupPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
+  (∃ b : Block, ∃ o : Offset, ∃ src : List UInt8, ∃ nb : Block, ∃ blk : Alloc,
+      args = [.ptr b o] ∧ CStringAt w.mem b o src ∧
+      nb = w.mem.next ∧ nb ≠ 0 ∧ w.mem.blocks nb = none ∧
+      v = .ptr nb 0 ∧ w'.mem.next = nb + 1 ∧
+      w'.mem.blocks nb = some blk ∧ blk.size = src.length + 1 ∧
+      memBytesEq w'.mem nb 0 src ∧
+      w'.mem.cell? nb src.length = some (.byte 0) ∧
+      w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
+    (∃ b : Block, ∃ o : Offset, ∃ src : List UInt8,
+      args = [.ptr b o] ∧ CStringAt w.mem b o src ∧ v = .ptr 0 0 ∧
+      w'.mem = w.mem ∧ w'.errno = some .enomem)
+
+/-- The `strdup` contract. -/
+def strdupCore : Core where
+  pre := strdupPre
+  post := strdupPost
+  effect := { Effect.empty with alloc := .fresh, errno := .onFailure .enomem }
+
+def strdupContract : Contract := strdupCore.toContract "strdup" .alloc ⟨1, false⟩
+
+/-! ## allocation laws -/
+
+/-- `malloc`'s freshness and extent: the fresh block is the heap's next
+identity, it is non-null and was not live, the next identity advances, and every
+other block is unchanged; the failure is null with `ENOMEM` and an unchanged
+heap. -/
+theorem malloc_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : mallocCore.post w args w' v) :
+    (∃ n : Nat, ∃ b : Block, args = [.int (n : Int)] ∧ b = w.mem.next ∧
+        b ≠ 0 ∧ w.mem.blocks b = none ∧ v = .ptr b 0 ∧
+        w'.mem.next = b + 1 ∧
+        (∀ x : Block, x ≠ b → w'.mem.blocks x = w.mem.blocks x)) ∨
+      (∃ n : Nat, args = [.int (n : Int)] ∧ v = .ptr 0 0 ∧
+        w'.mem = w.mem ∧ w'.errno = some .enomem) := by
+  rcases h with ⟨n, hargs, hpost, -, -, -⟩ | ⟨n, hargs, hv, hmem, herr⟩
+  · obtain ⟨b, hb, hb0, hblk, hv, hnext, hframe⟩ := allocPost_fresh hpost
+    exact Or.inl ⟨n, b, hargs, hb, hb0, hblk, hv, hnext, hframe⟩
+  · exact Or.inr ⟨n, hargs, hv, hmem, herr⟩
+
+/-- `calloc`'s zeroed fresh block: the block is the heap's next identity, its
+size is `n * size`, every byte below that size is a zero byte, and no other
+block changes. -/
+theorem calloc_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : callocCore.post w args w' v) :
+    (∃ n : Nat, ∃ s : Nat, ∃ blk : Block,
+        args = [.int (n : Int), .int (s : Int)] ∧ blk = w.mem.next ∧
+        blk ≠ 0 ∧ w.mem.blocks blk = none ∧ v = .ptr blk 0 ∧
+        w'.mem.next = blk + 1 ∧
+        (∀ o : Offset, o < n * s → w'.mem.cell? blk o = some (.byte 0))) ∨
+      (∃ n : Nat, ∃ s : Nat,
+        args = [.int (n : Int), .int (s : Int)] ∧ v = .ptr 0 0 ∧
+        w'.mem = w.mem ∧ w'.errno = some .enomem) := by
+  rcases h with ⟨n, s, blk, a, hargs, hblk, hb0, hlive, hv, hnext, hblocks, hsize,
+    hzero, hframe, -, -, -⟩ |
+    ⟨n, s, hargs, hv, hmem, herr⟩
+  · exact Or.inl ⟨n, s, blk, hargs, hblk, hb0, hlive, hv, hnext, hzero⟩
+  · exact Or.inr ⟨n, s, hargs, hv, hmem, herr⟩
+
+/-- `reallocarray`'s prefix and release: a fresh block of the new size holds the
+old block's prefix, the old block is released, the next identity advances, and
+no other block changes. -/
+theorem realloc_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : reallocCore.post w args w' v) :
+    (∃ b : Block, ∃ n : Nat, ∃ s : Nat, ∃ old : Alloc, ∃ nb : Block,
+        args = [.ptr b 0, .int (n : Int), .int (s : Int)] ∧
+        w.mem.blocks b = some old ∧ nb = w.mem.next ∧ v = .ptr nb 0 ∧
+        w'.mem.next = nb + 1 ∧ w'.mem.blocks b = none ∧
+        (∀ o : Offset, o < old.size → o < n * s →
+          w'.mem.cell? nb o = w.mem.cell? b o)) ∨
+      (∃ b : Block, ∃ n : Nat, ∃ s : Nat,
+        args = [.ptr b 0, .int (n : Int), .int (s : Int)] ∧ v = .ptr 0 0 ∧
+        w'.mem = w.mem ∧ w'.errno = some .enomem) := by
+  rcases h with ⟨b, n, s, old, nb, blk, hargs, hlive, hnb, -, -, hv, hnext, -, -,
+    hcopy, hfree, hframe, -, -, -⟩ |
+    ⟨b, n, s, hargs, hv, hmem, herr⟩
+  · exact Or.inl ⟨b, n, s, old, nb, hargs, hlive, hnb, hv, hnext, hfree, hcopy⟩
+  · exact Or.inr ⟨b, n, s, hargs, hv, hmem, herr⟩
+
+/-- `free`'s release: the named block was live and is dead, every other block
+and the next identity are unchanged. -/
+theorem free_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : freeCore.post w args w' v) :
+    (∃ a : Val, ∃ b : Block,
+        args = [a] ∧ freeTarget a = some b ∧
+        (∃ blk : Alloc, w.mem.blocks b = some blk) ∧ v = .undef ∧
+        w'.mem.blocks b = none ∧
+        (∀ x : Block, x ≠ b → w'.mem.blocks x = w.mem.blocks x) ∧
+        w'.mem.next = w.mem.next) ∨
+      (∃ err : Errno, v = .undef ∧ w'.mem = w.mem ∧ w'.errno = some err) := by
+  rcases h with ⟨hpost, -, -, -⟩ | ⟨err, hv, hmem, herr⟩
+  · cases args with
+    | nil => exact absurd hpost (by simp [freePost])
+    | cons a rest =>
+        cases rest with
+        | nil =>
+            obtain ⟨b, ht, hblk, hv, hfree, hframe, hnext⟩ := freePost_release hpost
+            exact Or.inl ⟨a, b, rfl, ht, hblk, hv, hfree, hframe, hnext⟩
+        | cons a' rest' => exact absurd hpost (by simp [freePost])
+  · exact Or.inr ⟨err, hv, hmem, herr⟩
+
+/-- `strdup`'s copy: a fresh `len + 1` block holds the source string's bytes and
+a NUL, the next identity advances, and no other world field changes. -/
+theorem strdup_laws {w : World} {args : List Val} {w' : World} {v : Val}
+    (h : strdupCore.post w args w' v) :
+    (∃ b : Block, ∃ o : Offset, ∃ src : List UInt8, ∃ nb : Block,
+        args = [.ptr b o] ∧ CStringAt w.mem b o src ∧ nb = w.mem.next ∧
+        nb ≠ 0 ∧ w.mem.blocks nb = none ∧ v = .ptr nb 0 ∧
+        w'.mem.next = nb + 1 ∧ memBytesEq w'.mem nb 0 src ∧
+        w'.mem.cell? nb src.length = some (.byte 0)) ∨
+      (∃ b : Block, ∃ o : Offset, ∃ src : List UInt8,
+        args = [.ptr b o] ∧ CStringAt w.mem b o src ∧ v = .ptr 0 0 ∧
+        w'.mem = w.mem ∧ w'.errno = some .enomem) := by
+  rcases h with ⟨b, o, src, nb, blk, hargs, hcs, hnb, hb0, hlive, hv, hnext, -,
+    -, hbytes, hcell, -, -, -⟩ |
+    ⟨b, o, src, hargs, hcs, hv, hmem, herr⟩
+  · exact Or.inl ⟨b, o, src, nb, hargs, hcs, hnb, hb0, hlive, hv, hnext, hbytes,
+      hcell⟩
+  · exact Or.inr ⟨b, o, src, hargs, hcs, hv, hmem, herr⟩
+
+/-! ## allocation witnesses -/
+
+/-- `malloc(4)` on the empty heap returns the base of fresh block `1`. -/
+theorem malloc_witness :
+    mallocCore.pre (World.heapOnly Mem.empty) [.int 4] = true ∧
+      mallocCore.post (World.heapOnly Mem.empty) [.int 4]
+        { World.heapOnly Mem.empty with mem := (Mem.alloc Mem.empty 4).1 }
+        (.ptr 1 0) := by
+  refine ⟨by decide, Or.inl ⟨4, rfl, ?_, rfl, rfl, rfl⟩⟩
+  obtain ⟨v, m', hexec, hpost⟩ := allocKernel_satisfies [.int 4] Mem.empty (by decide)
+  have hexec' : allocKernel.exec [.int 4] Mem.empty =
+      .ok (.ptr 1 0) (Mem.alloc Mem.empty 4).1 := by
+    simp [allocKernel, allocSizeOf, Mem.empty]
+  rw [hexec'] at hexec
+  injection hexec with hv hm
+  subst hv
+  subst hm
+  exact hpost
+
+/-- `calloc(2, 2)` returns the base of fresh block `1` with four zero bytes. -/
+theorem calloc_witness :
+    callocCore.pre (World.heapOnly Mem.empty) [.int 2, .int 2] = true ∧
+      callocCore.post (World.heapOnly Mem.empty) [.int 2, .int 2]
+        { World.heapOnly Mem.empty with
+          mem := { blocks := fun x =>
+                     if x = 1 then
+                       some { size := 4, data := fun _ => .byte 0,
+                              writable := fun _ => true }
+                     else none
+                   next := 2 } }
+        (.ptr 1 0) := by
+  refine ⟨by decide, Or.inl ⟨2, 2, 1, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl,
+    rfl, ?_, ?_, rfl, rfl, rfl⟩⟩
+  · intro o ho
+    have ho4 : o < 4 := ho
+    simp [Mem.cell?, ho4]
+  · intro x hx1
+    simp [hx1, World.heapOnly, World.empty, Mem.empty]
+
+/-- `reallocarray(p, 3, 1)` from a two-byte block returns a fresh three-byte
+block with the first two bytes preserved and the old block released. -/
+theorem realloc_witness :
+    reallocCore.pre
+        { (World.heapOnly (Mem.alloc Mem.empty 2).1) with
+          mem := (Mem.alloc Mem.empty 2).1 } [.ptr 1 0, .int 3, .int 1] = true ∧
+      reallocCore.post
+        { (World.heapOnly (Mem.alloc Mem.empty 2).1) with
+          mem := (Mem.alloc Mem.empty 2).1 } [.ptr 1 0, .int 3, .int 1]
+        { (World.heapOnly (Mem.alloc Mem.empty 2).1) with
+          mem := { blocks := fun x =>
+                     if x = 2 then
+                       some { size := 3, data := fun j =>
+                                if j < 2 then .undef else .byte 0,
+                              writable := fun _ => true }
+                     else none
+                   next := 3 } }
+        (.ptr 2 0) := by
+  refine ⟨by decide, Or.inl ⟨1, 3, 1, Alloc.fresh 2, 2, _, rfl, rfl, rfl, by decide,
+    rfl, rfl, rfl, rfl, rfl, ?_, rfl, ?_, rfl, rfl, rfl⟩⟩
+  · intro o ho hns
+    have ho2 : o < 2 := ho
+    have h3 : o < 3 := by omega
+    simp [Mem.cell?, Mem.alloc, Mem.empty, Alloc.fresh, ho2, h3]
+  · intro x hx1 hx2
+    simp [hx1, hx2, Mem.alloc, Mem.empty]
+
+/-- `free` of the `malloc(4)` block releases block `1` and keeps the next
+identity. -/
+theorem free_witness :
+    freeCore.pre { (World.heapOnly (Mem.alloc Mem.empty 4).1) with mem := (Mem.alloc Mem.empty 4).1 } [.ptr 1 0] = true ∧
+      freeCore.post { (World.heapOnly (Mem.alloc Mem.empty 4).1) with mem := (Mem.alloc Mem.empty 4).1 } [.ptr 1 0]
+        { (World.heapOnly (Mem.alloc Mem.empty 4).1) with
+          mem := Mem.free (Mem.alloc Mem.empty 4).1 1 } .undef := by
+  refine ⟨by decide, Or.inl ⟨?_, rfl, rfl, rfl⟩⟩
+  obtain ⟨v, m', hexec, hpost⟩ := freeKernel_satisfies [.ptr 1 0]
+    (Mem.alloc Mem.empty 4).1 (by decide)
+  have hexec' : freeKernel.exec [.ptr 1 0] (Mem.alloc Mem.empty 4).1 =
+      .ok .undef (Mem.free (Mem.alloc Mem.empty 4).1 1) := by
+    simp [freeKernel, freeTarget, Mem.alloc, Mem.empty]
+  rw [hexec'] at hexec
+  injection hexec with hv hm
+  subst hv
+  subst hm
+  exact hpost
+
+/-- `strdup("alice")` returns a fresh six-byte block holding `alice` and a
+NUL. -/
+theorem strdup_witness :
+    strdupCore.pre
+        { World.heapOnly (heapWithString [97, 108, 105, 99, 101]) with
+          mem := heapWithString [97, 108, 105, 99, 101] } [.ptr 1 0] = true ∧
+      strdupCore.post
+        { World.heapOnly (heapWithString [97, 108, 105, 99, 101]) with
+          mem := heapWithString [97, 108, 105, 99, 101] } [.ptr 1 0]
+        { World.heapOnly (heapWithString [97, 108, 105, 99, 101]) with
+          mem := { blocks := fun x =>
+                     if x = 2 then
+                       some { size := 6, data := fun j =>
+                                if j < 5 then MemVal.byte ([97, 108, 105, 99, 101].getD j 0)
+                                else .byte 0,
+                              writable := fun _ => true }
+                     else none
+                   next := 3 } }
+        (.ptr 2 0) := by
+  refine ⟨by decide, Or.inl ⟨1, 0, [97, 108, 105, 99, 101], 2, _, rfl,
+    heapWithString_cstring [97, 108, 105, 99, 101], rfl, by decide, rfl, rfl, rfl,
+    rfl, rfl, ?_, ?_, rfl, rfl, rfl⟩⟩
+  · intro i hi
+    have hi5 : i < 5 := by simpa using hi
+    have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 := by omega
+    rcases h with rfl | rfl | rfl | rfl | rfl <;>
+      simp [Mem.cell?, heapWithString]
+  · simp [Mem.cell?]
+
 /-! ## Axiom report -/
 
 #print axioms open_laws
+#print axioms malloc_laws
+#print axioms calloc_laws
+#print axioms realloc_laws
+#print axioms free_laws
+#print axioms strdup_laws
 #print axioms close_laws
 #print axioms read_laws
 #print axioms write_laws
