@@ -559,3 +559,30 @@ pinned source is shadow-utils `038dee1d`; the record is
 [../newuidmap.md](../newuidmap.md). The chain is Lean over the model's definitions:
 it does not claim C source execution, compilation, compiler/binary correspondence,
 kernel application of a mapping, or an NSS plugin.
+
+## newuidmap refinement programme (scope decision)
+
+The model-level theory above is extended, by this explicit scope decision, to a
+C-to-model refinement of the pinned `newuidmap` binary's source closure. For
+every admitted input, the pinned shadow-utils source (`038dee1d`), executed
+under SeaLean's C semantics, must yield the theory's observable at the model's
+`write_full` Step: the accepted row list, the serialized bytes, and the
+accept/reject decision (no write request on rejection or on a reachable
+allocation failure). The quantification is over all admitted inputs; the
+existing 41/23-row differential corpus is regression fixtures only and is not
+the evidence.
+
+The refinement admits real C through a Clang frontend used as a trusted parser:
+the preprocessed units' Clang AST is imported into SeaLean's C syntax, and the
+typing, execution and kernel remain SeaLean's. The configuration is the declared
+profile in [newuidmap-source-pin.md](newuidmap-source-pin.md); the link closure
+is the actual `newuidmap` link (`newuidmap.c` plus the libshadow units), not the
+theory's helper closure.
+
+Explicitly excluded, and unchanged by this decision: compiler, binary, ABI,
+machine-code and linker correspondence; kernel application of a mapping; the
+NSS plugin; live/`commonio` store equality; and the numeric-login-name
+grant/refusal correspondence unless a later item closes it. The libc and syscall
+interface is a trusted contract layer enumerated in the record. This paragraph
+is the scope decision this file requires for a correspondence claim; the
+programme is [ROADMAP.newuidmap-refinement.md](ROADMAP.newuidmap-refinement.md).
