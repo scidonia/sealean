@@ -430,13 +430,15 @@ argument is the buffer's own extent.
   (`bzero`, `explicit_bzero`), the base-10 decimal value
   with `*endp` and `ERANGE` (`strtoimax`, `strtoumax`), the `%d` destination
   cell and return count of the pinned `sscanf` call site, the returned length
-  with the fitting NUL-terminated prefix of one rendering (`vsnprintf`,
-  `vasprintf`, `printf`, `fprintf`, `vfprintf`), the appended input string and
-  the `0` result (`fputs`), and the stable static message pointer with the
-  world unchanged (`strerror`). For the five rendering calls the rendering
-  itself is the runtime's, a trusted assumption, and no relation between it
-  and the format or the `va_list` is claimed; `strerror` specifies the pointer
-  and leaves the message text to the runtime.
+  and the fitting NUL-terminated prefix of one rendering (`vsnprintf`,
+  `vasprintf`), the returned length and the one rendering's bytes spliced into
+  the stream at the descriptor's offset (`printf`, `fprintf`, `vfprintf`), the
+  appended input string and the `0` result (`fputs`), and the stable static
+  message pointer with the world unchanged (`strerror`). For the five
+  rendering calls the rendering itself is the runtime's, a trusted assumption,
+  and no relation between it and the format or the `va_list` is claimed; the
+  stream calls state an append of the rendered bytes and no NUL termination;
+  `strerror` specifies the pointer and leaves the message text to the runtime.
 - **Effect.** `bufferWrites` `strcpy [0]`, `stpcpy [0]`, `memcpy [0]`,
   `bzero [0]`, `explicit_bzero [0]`, `vsnprintf [0]`, `vasprintf [0]`,
   `sscanf [2]`, `strsep [0]`; `fileGrowth` on the stream appends; `alloc=fresh`
