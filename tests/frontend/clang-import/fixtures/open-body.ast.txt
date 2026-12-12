@@ -1,0 +1,30 @@
+TranslationUnitDecl 0x5e2fda801818 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x5e2fda8ab950 prev 0x5e2fda86a3d8 </src/lib/fs/open/open.c:31:1, line:41:1> line:32:1 samedev_openat 'int (int, const char *, int)'
+| |-ParmVarDecl 0x5e2fda8ab7a8 <col:16, col:20> col:20 used dirfd 'int'
+| |-ParmVarDecl 0x5e2fda8ab828 <col:27, col:39> col:39 used path 'const char *'
+| |-ParmVarDecl 0x5e2fda8ab8a8 <col:45, col:49> col:49 used flags 'int'
+| `-CompoundStmt 0x5e2fda8abf98 <line:33:1, line:41:1>
+|   |-DeclStmt 0x5e2fda8abd40 <line:34:2, line:38:3>
+|   | `-VarDecl 0x5e2fda8aba30 <line:34:2, line:38:2> line:34:18 used how 'struct open_how' cinit
+|   |   `-InitListExpr 0x5e2fda8abc90 <col:24, line:38:2> 'struct open_how'
+|   |     |-ImplicitCastExpr 0x5e2fda8abd00 <line:35:12> '__u64':'unsigned long long' <IntegralCast>
+|   |     | `-ImplicitCastExpr 0x5e2fda8abce8 <col:12> 'int' <LValueToRValue>
+|   |     |   `-DeclRefExpr 0x5e2fda8aba98 <col:12> 'int' lvalue ParmVar 0x5e2fda8ab8a8 'flags' 'int'
+|   |     |-ImplicitValueInitExpr 0x5e2fda8abd30 <<invalid sloc>> '__u64':'unsigned long long'
+|   |     `-ImplicitCastExpr 0x5e2fda8abd18 <line:36:13, line:37:3> '__u64':'unsigned long long' <IntegralCast>
+|   |       `-BinaryOperator 0x5e2fda8abb78 <line:36:13, line:37:3> 'int' '|'
+|   |         |-BinaryOperator 0x5e2fda8abb38 <line:36:13, col:31> 'int' '|'
+|   |         | |-IntegerLiteral 0x5e2fda8abaf8 <col:13> 'int' 1
+|   |         | `-IntegerLiteral 0x5e2fda8abb18 <col:31> 'int' 4
+|   |         `-IntegerLiteral 0x5e2fda8abb58 <line:37:3> 'int' 2
+|   `-ReturnStmt 0x5e2fda8abf88 <line:40:2, col:64>
+|     `-CallExpr 0x5e2fda8abea8 <col:9, col:64> 'int'
+|       |-ImplicitCastExpr 0x5e2fda8abe90 <col:9> 'int (*)(int, const char *, struct open_how *, size_t)' <FunctionToPointerDecay>
+|       | `-DeclRefExpr 0x5e2fda8abd58 <col:9> 'int (int, const char *, struct open_how *, size_t)' Function 0x5e2fda8ab6c8 'my_openat2__' 'int (int, const char *, struct open_how *, size_t)'
+|       |-ImplicitCastExpr 0x5e2fda8abef0 <col:22> 'int' <LValueToRValue>
+|       | `-DeclRefExpr 0x5e2fda8abd78 <col:22> 'int' lvalue ParmVar 0x5e2fda8ab7a8 'dirfd' 'int'
+|       |-ImplicitCastExpr 0x5e2fda8abf08 <col:29> 'const char *' <LValueToRValue>
+|       | `-DeclRefExpr 0x5e2fda8abd98 <col:29> 'const char *' lvalue ParmVar 0x5e2fda8ab828 'path' 'const char *'
+|       |-UnaryOperator 0x5e2fda8abdd8 <col:35, col:36> 'struct open_how *' prefix '&' cannot overflow
+|       | `-DeclRefExpr 0x5e2fda8abdb8 <col:36> 'struct open_how' lvalue Var 0x5e2fda8aba30 'how' 'struct open_how'
+|       `-UnaryExprOrTypeTraitExpr 0x5e2fda8abe10 <col:41, col:63> 'unsigned long' sizeof 'struct open_how'

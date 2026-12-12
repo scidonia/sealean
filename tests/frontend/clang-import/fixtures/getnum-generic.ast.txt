@@ -1,0 +1,125 @@
+TranslationUnitDecl 0x5901dd5986d8 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x5901dd793be8 </src/lib/subordinateio.c:278:1, line:289:1> line:279:1 used append_range 'struct subid_range *(struct subid_range *, const struct subordinate_range *, int)' static
+| |-ParmVarDecl 0x5901dd793930 <col:14, col:34> col:34 used ranges 'struct subid_range *'
+| |-ParmVarDecl 0x5901dd7939c0 <col:42, col:74> col:74 used new 'const struct subordinate_range *'
+| |-ParmVarDecl 0x5901dd793a40 <col:79, col:83> col:83 used n 'int'
+| `-CompoundStmt 0x5901dd795268 <line:280:1, line:289:1>
+|   |-BinaryOperator 0x5901dd794d88 <line:281:2, col:25> 'struct subid_range *' '='
+|   | |-DeclRefExpr 0x5901dd793ca8 <col:2> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *'
+|   | `-StmtExpr 0x5901dd794d68 <col:11, col:25> 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *'
+|   |   `-CompoundStmt 0x5901dd794d48 <col:12, col:24>
+|   |     |-GenericSelectionExpr 0x5901dd794148 <col:14, col:24> 'void'
+|   |     | |-ImplicitCastExpr 0x5901dd794130 <col:23> 'struct subid_range *' <LValueToRValue>
+|   |     | | `-DeclRefExpr 0x5901dd793cc8 <col:23> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *' non_odr_use_unevaluated
+|   |     | |-PointerType 0x5901dd7332e0 'struct subid_range *'
+|   |     | | `-ElaboratedType 0x5901dd733280 'struct subid_range' sugar
+|   |     | |   `-RecordType 0x5901dd732620 'struct subid_range'
+|   |     | |     `-Record 0x5901dd732598 'subid_range'
+|   |     | `-case  'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *' selected
+|   |     |   |-PointerType 0x5901dd794090 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *'
+|   |     |   | `-TypeOfExprType 0x5901dd794060 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))})' sugar
+|   |     |   |   |-ParenExpr 0x5901dd794038 <col:37, col:12> 'typeof(struct subid_range)':'struct subid_range' lvalue
+|   |     |   |   | `-UnaryOperator 0x5901dd794020 <col:38, col:11> 'typeof(struct subid_range)':'struct subid_range' lvalue prefix '*' cannot overflow
+|   |     |   |   |   `-ImplicitCastExpr 0x5901dd794008 <col:39, col:11> 'typeof(struct subid_range) *' <LValueToRValue>
+|   |     |   |   |     `-CompoundLiteralExpr 0x5901dd793fd8 <col:39, col:11> 'typeof(struct subid_range) *' lvalue
+|   |     |   |   |       `-InitListExpr 0x5901dd793f78 <col:69, col:11> 'typeof(struct subid_range) *'
+|   |     |   |   |         `-ImplicitCastExpr 0x5901dd793fb8 <col:70, col:10> 'typeof(struct subid_range) *' <NullToPointer>
+|   |     |   |   |           `-GenericSelectionExpr 0x5901dd793ed8 <col:70, col:10> 'void *'
+|   |     |   |   |             |-IntegerLiteral 0x5901dd793d98 <col:79> 'int' 0
+|   |     |   |   |             |-BuiltinType 0x5901dd5987e0 'int'
+|   |     |   |   |             |-case  'struct subid_range'
+|   |     |   |   |             | |-ElaboratedType 0x5901dd733280 'struct subid_range' sugar
+|   |     |   |   |             | | `-RecordType 0x5901dd732620 'struct subid_range'
+|   |     |   |   |             | |   `-Record 0x5901dd732598 'subid_range'
+|   |     |   |   |             | `-ParenExpr 0x5901dd793e38 <col:10, col:20> 'void *'
+|   |     |   |   |             |   `-CStyleCastExpr 0x5901dd793e10 <col:11, col:19> 'void *' <NullToPointer>
+|   |     |   |   |             |     `-IntegerLiteral 0x5901dd793dd8 <col:19> 'int' 0
+|   |     |   |   |             `-default selected
+|   |     |   |   |               `-ParenExpr 0x5901dd793eb8 <col:10, col:20> 'void *'
+|   |     |   |   |                 `-CStyleCastExpr 0x5901dd793e90 <col:11, col:19> 'void *' <NullToPointer>
+|   |     |   |   |                   `-IntegerLiteral 0x5901dd793e58 <col:19> 'int' 0
+|   |     |   |   `-TypeOfType 0x5901dd793d10 'typeof(struct subid_range)' sugar
+|   |     |   |     `-ElaboratedType 0x5901dd733280 'struct subid_range' sugar
+|   |     |   |       `-RecordType 0x5901dd732620 'struct subid_range'
+|   |     |   |         `-Record 0x5901dd732598 'subid_range'
+|   |     |   `-CStyleCastExpr 0x5901dd794108 <col:17, col:23> 'void' <ToVoid>
+|   |     |     `-IntegerLiteral 0x5901dd7940d8 <col:23> 'int' 0
+|   |     `-ImplicitCastExpr 0x5901dd794cd0 <col:27, col:21> 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *' <LValueToRValue>
+|   |       `-CompoundLiteralExpr 0x5901dd794ca0 <col:27, col:21> 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *' lvalue
+|   |         `-InitListExpr 0x5901dd794c40 <col:16, col:21> 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *'
+|   |           `-ImplicitCastExpr 0x5901dd794c80 <col:17, col:20> 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))}) *' <BitCast>
+|   |             `-CallExpr 0x5901dd794b60 <col:17, col:20> 'void *'
+|   |               |-ImplicitCastExpr 0x5901dd794b48 <col:17> 'void *(*)(void *, size_t, size_t)' <FunctionToPointerDecay>
+|   |               | `-DeclRefExpr 0x5901dd794568 <col:17> 'void *(void *, size_t, size_t)' Function 0x5901dd6bf270 'reallocarrayf' 'void *(void *, size_t, size_t)'
+|   |               |-ImplicitCastExpr 0x5901dd794bb8 <col:31> 'void *' <BitCast>
+|   |               | `-ImplicitCastExpr 0x5901dd794ba0 <col:31> 'struct subid_range *' <LValueToRValue>
+|   |               |   `-DeclRefExpr 0x5901dd794588 <col:31> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *'
+|   |               |-ImplicitCastExpr 0x5901dd794bd0 <col:39, col:50> 'size_t':'unsigned long' <IntegralCast>
+|   |               | `-BinaryConditionalOperator 0x5901dd794678 <col:39, col:50> 'int'
+|   |               |   |-ParenExpr 0x5901dd794620 <col:39, col:45> 'int'
+|   |               |   | `-BinaryOperator 0x5901dd794600 <col:40, col:44> 'int' '+'
+|   |               |   |   |-ImplicitCastExpr 0x5901dd7945e8 <col:40> 'int' <LValueToRValue>
+|   |               |   |   | `-DeclRefExpr 0x5901dd7945a8 <col:40> 'int' lvalue ParmVar 0x5901dd793a40 'n' 'int'
+|   |               |   |   `-IntegerLiteral 0x5901dd7945c8 <col:44> 'int' 1
+|   |               |   |-OpaqueValueExpr 0x5901dd794660 <col:39, col:45> 'int'
+|   |               |   | `-ParenExpr 0x5901dd794620 <col:39, col:45> 'int'
+|   |               |   |   `-BinaryOperator 0x5901dd794600 <col:40, col:44> 'int' '+'
+|   |               |   |     |-ImplicitCastExpr 0x5901dd7945e8 <col:40> 'int' <LValueToRValue>
+|   |               |   |     | `-DeclRefExpr 0x5901dd7945a8 <col:40> 'int' lvalue ParmVar 0x5901dd793a40 'n' 'int'
+|   |               |   |     `-IntegerLiteral 0x5901dd7945c8 <col:44> 'int' 1
+|   |               |   |-OpaqueValueExpr 0x5901dd794660 <col:39, col:45> 'int'
+|   |               |   | `-ParenExpr 0x5901dd794620 <col:39, col:45> 'int'
+|   |               |   |   `-BinaryOperator 0x5901dd794600 <col:40, col:44> 'int' '+'
+|   |               |   |     |-ImplicitCastExpr 0x5901dd7945e8 <col:40> 'int' <LValueToRValue>
+|   |               |   |     | `-DeclRefExpr 0x5901dd7945a8 <col:40> 'int' lvalue ParmVar 0x5901dd793a40 'n' 'int'
+|   |               |   |     `-IntegerLiteral 0x5901dd7945c8 <col:44> 'int' 1
+|   |               |   `-IntegerLiteral 0x5901dd794640 <col:50> 'int' 1
+|   |               `-BinaryConditionalOperator 0x5901dd794b08 <col:53, col:19> 'unsigned long'
+|   |                 |-ParenExpr 0x5901dd794a98 <col:53, col:14> 'unsigned long'
+|   |                 | `-UnaryExprOrTypeTraitExpr 0x5901dd794a78 <col:54, col:13> 'unsigned long' sizeof 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))})':'struct subid_range'
+|   |                 |-OpaqueValueExpr 0x5901dd794ad8 <col:53, col:14> 'unsigned long'
+|   |                 | `-ParenExpr 0x5901dd794a98 <col:53, col:14> 'unsigned long'
+|   |                 |   `-UnaryExprOrTypeTraitExpr 0x5901dd794a78 <col:54, col:13> 'unsigned long' sizeof 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))})':'struct subid_range'
+|   |                 |-OpaqueValueExpr 0x5901dd794ad8 <col:53, col:14> 'unsigned long'
+|   |                 | `-ParenExpr 0x5901dd794a98 <col:53, col:14> 'unsigned long'
+|   |                 |   `-UnaryExprOrTypeTraitExpr 0x5901dd794a78 <col:54, col:13> 'unsigned long' sizeof 'typeof (*(typeof(struct subid_range) *){_Generic(0, struct subid_range: ((void *)0), default: ((void *)0))})':'struct subid_range'
+|   |                 `-ImplicitCastExpr 0x5901dd794af0 <col:19> 'unsigned long' <IntegralCast>
+|   |                   `-IntegerLiteral 0x5901dd794ab8 <col:19> 'int' 1
+|   |-IfStmt 0x5901dd794f40 <line:282:2, line:283:19>
+|   | |-BinaryOperator 0x5901dd794e78 <line:282:6, col:25> 'int' '=='
+|   | | |-ImplicitCastExpr 0x5901dd794e48 <col:6> 'struct subid_range *' <LValueToRValue>
+|   | | | `-DeclRefExpr 0x5901dd794da8 <col:6> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *'
+|   | | `-ImplicitCastExpr 0x5901dd794e60 <col:15, col:25> 'struct subid_range *' <BitCast>
+|   | |   `-ParenExpr 0x5901dd794e28 <col:15, col:25> 'void *'
+|   | |     `-CStyleCastExpr 0x5901dd794e00 <col:16, col:24> 'void *' <NullToPointer>
+|   | |       `-IntegerLiteral 0x5901dd794dc8 <col:24> 'int' 0
+|   | `-ReturnStmt 0x5901dd794f30 <line:283:3, col:19>
+|   |   `-ImplicitCastExpr 0x5901dd794f18 <col:9, col:19> 'struct subid_range *' <NullToPointer>
+|   |     `-ParenExpr 0x5901dd794ef8 <col:9, col:19> 'void *'
+|   |       `-CStyleCastExpr 0x5901dd794ed0 <col:10, col:18> 'void *' <NullToPointer>
+|   |         `-IntegerLiteral 0x5901dd794e98 <col:18> 'int' 0
+|   |-BinaryOperator 0x5901dd7950a0 <line:285:2, col:25> 'unsigned long' '='
+|   | |-MemberExpr 0x5901dd794ff0 <col:2, col:12> 'unsigned long' lvalue .start 0x5901dd732658
+|   | | `-ArraySubscriptExpr 0x5901dd794fd0 <col:2, col:10> 'struct subid_range' lvalue
+|   | |   |-ImplicitCastExpr 0x5901dd794fa0 <col:2> 'struct subid_range *' <LValueToRValue>
+|   | |   | `-DeclRefExpr 0x5901dd794f60 <col:2> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *'
+|   | |   `-ImplicitCastExpr 0x5901dd794fb8 <col:9> 'int' <LValueToRValue>
+|   | |     `-DeclRefExpr 0x5901dd794f80 <col:9> 'int' lvalue ParmVar 0x5901dd793a40 'n' 'int'
+|   | `-ImplicitCastExpr 0x5901dd795088 <col:20, col:25> 'unsigned long' <LValueToRValue>
+|   |   `-MemberExpr 0x5901dd795058 <col:20, col:25> 'const unsigned long' lvalue ->start 0x5901dd732830
+|   |     `-ImplicitCastExpr 0x5901dd795040 <col:20> 'const struct subordinate_range *' <LValueToRValue>
+|   |       `-DeclRefExpr 0x5901dd795020 <col:20> 'const struct subordinate_range *' lvalue ParmVar 0x5901dd7939c0 'new' 'const struct subordinate_range *'
+|   |-BinaryOperator 0x5901dd795200 <line:286:2, col:25> 'unsigned long' '='
+|   | |-MemberExpr 0x5901dd795150 <col:2, col:12> 'unsigned long' lvalue .count 0x5901dd7326c0
+|   | | `-ArraySubscriptExpr 0x5901dd795130 <col:2, col:10> 'struct subid_range' lvalue
+|   | |   |-ImplicitCastExpr 0x5901dd795100 <col:2> 'struct subid_range *' <LValueToRValue>
+|   | |   | `-DeclRefExpr 0x5901dd7950c0 <col:2> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *'
+|   | |   `-ImplicitCastExpr 0x5901dd795118 <col:9> 'int' <LValueToRValue>
+|   | |     `-DeclRefExpr 0x5901dd7950e0 <col:9> 'int' lvalue ParmVar 0x5901dd793a40 'n' 'int'
+|   | `-ImplicitCastExpr 0x5901dd7951e8 <col:20, col:25> 'unsigned long' <LValueToRValue>
+|   |   `-MemberExpr 0x5901dd7951b8 <col:20, col:25> 'const unsigned long' lvalue ->count 0x5901dd732898
+|   |     `-ImplicitCastExpr 0x5901dd7951a0 <col:20> 'const struct subordinate_range *' <LValueToRValue>
+|   |       `-DeclRefExpr 0x5901dd795180 <col:20> 'const struct subordinate_range *' lvalue ParmVar 0x5901dd7939c0 'new' 'const struct subordinate_range *'
+|   `-ReturnStmt 0x5901dd795258 <line:288:2, col:9>
+|     `-ImplicitCastExpr 0x5901dd795240 <col:9> 'struct subid_range *' <LValueToRValue>
+|       `-DeclRefExpr 0x5901dd795220 <col:9> 'struct subid_range *' lvalue ParmVar 0x5901dd793930 'ranges' 'struct subid_range *'

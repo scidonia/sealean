@@ -1,7 +1,7 @@
 /-
   Driver for the Clang printed-text-AST importer harness.
 
-  usage: ImportRun.lean [--read] [--decls] [--help]
+  usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] [--help]
 
   `--read` reads the committed excerpt `fixtures/open-decls.ast.txt` and the
   crafted `fixtures/nested-project.ast.txt` and `fixtures/generic-selection.ast.txt`
@@ -36,6 +36,34 @@
   - `decls-tu`              the `commonio_entry` record's imported translation
                             unit equals the expected Cabs, with the bitfield
                             width from the layout excerpt.
+
+  `--exprs` reads the expression and statement excerpts and checks five rows:
+
+  - `exprs-tu`        the `samedev_openat` definition's imported translation
+                      unit equals the expected Cabs (a call whose arguments are
+                      the bare operands of their implicit casts, a `sizeof`
+                      type form, an initializer list and a return), and every
+                      literal in the excerpt is bound-checked;
+  - `exprs-generic`   a statement expression whose block's last statement is
+                      the value, the `_Generic` selection emitted as the
+                      selected association only, and its one-entry compound
+                      literal;
+  - `exprs-members`   an `if` condition, a `->value` member access as
+                      `CabsEmemberofptr`, a `(void *)0` C-style cast and a
+                      bound-checked string literal;
+  - `exprs-gnu-cond`  a GNU `?:` as `CabsEcondGNU` with both opaque children
+                      dropped;
+  - `exprs-coverage`  the ten expression constructs the slice pins, each
+                      claimed by the row that exercises it and that row passing;
+  - `predefined-value`  a `PredefinedExpr`'s emitted bytes equal its
+                        `StringLiteral` child and `#bytes + 1 == N`.
+
+  `--refusals` reads the refusal excerpts and checks the refusal rows and their
+  twins:
+
+  - `refuse-recovery` / `twin-recovery`
+  - `refuse-atomic` / `twin-atomic`
+  - `refuse-unknown` / `twin-unknown`
 
   With no argument `--read` runs. Rows are `PASS <row>` or `FAIL <row>:
   <detail>`; the run ends with `N passed, M failed`. Exit status: 0 when every
@@ -87,6 +115,28 @@ private def systemTypedefPath : String := fixtures ++ "/system-typedef.ast.txt"
 private def systemTypedefProjectPath : String :=
   fixtures ++ "/system-typedef-project.ast.txt"
 
+private def openBodyPath : String := fixtures ++ "/open-body.ast.txt"
+
+private def getnumGenericPath : String := fixtures ++ "/getnum-generic.ast.txt"
+
+private def exprMembersPath : String := fixtures ++ "/expr-members.ast.txt"
+
+private def gnuCondPath : String := fixtures ++ "/gnu-cond.ast.txt"
+
+private def predefinedPath : String := fixtures ++ "/predefined-value.ast.txt"
+
+private def refusalRecoveryPath : String := fixtures ++ "/refusal-recovery.ast.txt"
+
+private def twinRecoveryPath : String := fixtures ++ "/twin-recovery.ast.txt"
+
+private def refusalAtomicPath : String := fixtures ++ "/refusal-atomic.ast.txt"
+
+private def twinAtomicPath : String := fixtures ++ "/twin-atomic.ast.txt"
+
+private def refusalUnknownPath : String := fixtures ++ "/refusal-unknown.ast.txt"
+
+private def twinUnknownPath : String := fixtures ++ "/twin-unknown.ast.txt"
+
 private def roots : Roots := { source := "/src", build := "/build" }
 
 private def openHeader : String := "/src/lib/fs/open/open.h"
@@ -106,19 +156,23 @@ private def ts (s : cabs_type_specifier_) : cabs_type_specifier := TSpec u s
 private inductive Mode where
   | read
   | decls
+  | exprs
+  | refusals
 
 private inductive Request where
   | help
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: ImportRun.lean [--read] [--decls] [--help]"
+  "usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] [--help]"
 
 private def parseArgs (args : List String) : Except String Request :=
   let rec go (modes : List Mode) : List String → Except String (List Mode)
     | [] => .ok modes.reverse
     | "--read" :: rest => go (.read :: modes) rest
     | "--decls" :: rest => go (.decls :: modes) rest
+    | "--exprs" :: rest => go (.exprs :: modes) rest
+    | "--refusals" :: rest => go (.refusals :: modes) rest
     | _ => .error usage
   match args with
   | [] => .ok (.run [.read])
@@ -450,6 +504,38 @@ private partial def cmpExpr_ (path : String) (actual expected : cabs_expression_
   | CabsEsizeof_type aty, CabsEsizeof_type et => cmpTypeName (path ++ ".type") aty et
   | CabsEsizeof_expr ae, CabsEsizeof_expr ee => cmpExpr (path ++ ".expr") ae ee
   | CabsEalignof aty, CabsEalignof et => cmpTypeName (path ++ ".type") aty et
+  | CabsEcall af aa aattr, CabsEcall ef ea eattr => do
+    cmpExpr (path ++ ".callee") af ef
+    cmpList (path ++ ".args") cmpExpr 0 aa ea
+    match aattr, eattr with
+    | none, none => pure ()
+    | some a, some e => cmpAttrs (path ++ ".attrs") a e
+    | _, _ => throw s!"{path}: call attribute presence differs"
+  | CabsEmemberof ab ai, CabsEmemberof eb ei => do
+    cmpExpr (path ++ ".base") ab eb
+    cmpIdent (path ++ ".name") ai ei
+  | CabsEmemberofptr ab ai, CabsEmemberofptr eb ei => do
+    cmpExpr (path ++ ".base") ab eb
+    cmpIdent (path ++ ".name") ai ei
+  | CabsEsubscript ab ai, CabsEsubscript eb ei => do
+    cmpExpr (path ++ ".base") ab eb
+    cmpExpr (path ++ ".index") ai ei
+  | CabsEcond ac athen ae, CabsEcond ec ethen ee => do
+    cmpExpr (path ++ ".cond") ac ec
+    cmpExpr (path ++ ".then") athen ethen
+    cmpExpr (path ++ ".else") ae ee
+  | CabsEcondGNU ac af, CabsEcondGNU ec ef => do
+    cmpExpr (path ++ ".control") ac ec
+    cmpExpr (path ++ ".false") af ef
+  | CabsEpreincr ae, CabsEpreincr ee => cmpExpr (path ++ ".expr") ae ee
+  | CabsEpostincr ae, CabsEpostincr ee => cmpExpr (path ++ ".expr") ae ee
+  | CabsEpredecr ae, CabsEpredecr ee => cmpExpr (path ++ ".expr") ae ee
+  | CabsEpostdecr ae, CabsEpostdecr ee => cmpExpr (path ++ ".expr") ae ee
+  | CabsEgcc_statement as_, CabsEgcc_statement es_ =>
+    cmpList (path ++ ".statements") cmpStatement 0 as_ es_
+  | CabsEva_arg ae aty, CabsEva_arg ee ety => do
+    cmpExpr (path ++ ".expr") ae ee
+    cmpTypeName (path ++ ".type") aty ety
   | _, _ => throw s!"{path}: expression constructors differ"
 
 private partial def cmpAssoc (path : String) (actual expected : cabs_generic_association) :
@@ -724,10 +810,92 @@ private partial def cmpInitPair (path : String)
   | (some _, _), _ => throw s!"{path}: designators are not compared by this row"
   | _, (some _, _) => throw s!"{path}: designators are not compared by this row"
 
+private partial def cmpForClause (path : String) (actual expected : for_clause) :
+    Except String Unit :=
+  match actual, expected with
+  | FC_expr a, FC_expr e => cmpExpr (path ++ ".expr") a e
+  | FC_decl _ a, FC_decl _ e => cmpDeclaration (path ++ ".decl") a e
+  | _, _ => throw s!"{path}: for-clause constructors differ"
+
+private partial def cmpStatement (path : String) (actual expected : cabs_statement) :
+    Except String Unit :=
+  match actual, expected with
+  | CabsStatement _ aa as_, CabsStatement _ ea es_ => do
+    cmpAttrs (path ++ ".attrs") aa ea
+    cmpStatement_ path as_ es_
+
+private partial def cmpStatement_ (path : String) (actual expected : cabs_statement_) :
+    Except String Unit :=
+  match actual, expected with
+  | CabsSblock a, CabsSblock e => cmpList (path ++ ".statements") cmpStatement 0 a e
+  | CabsSdecl a, CabsSdecl e => cmpDeclaration (path ++ ".decl") a e
+  | CabsSexpr a, CabsSexpr e => cmpExpr (path ++ ".expr") a e
+  | CabsSif ac athen ae, CabsSif ec ethen ee => do
+    cmpExpr (path ++ ".cond") ac ec
+    cmpStatement (path ++ ".then") athen ethen
+    match ae, ee with
+    | none, none => pure ()
+    | some a, some e => cmpStatement (path ++ ".else") a e
+    | _, _ => throw s!"{path}: if-statement else presence differs"
+  | CabsSswitch ac ab, CabsSswitch ec eb => do
+    cmpExpr (path ++ ".cond") ac ec
+    cmpStatement (path ++ ".body") ab eb
+  | CabsSwhile ac ab, CabsSwhile ec eb => do
+    cmpExpr (path ++ ".cond") ac ec
+    cmpStatement (path ++ ".body") ab eb
+  | CabsSdo ac ab, CabsSdo ec eb => do
+    cmpExpr (path ++ ".cond") ac ec
+    cmpStatement (path ++ ".body") ab eb
+  | CabsSfor ai ac au ab, CabsSfor ei ec eu eb => do
+    match ai, ei with
+    | none, none => pure ()
+    | some a, some e => cmpForClause (path ++ ".init") a e
+    | _, _ => throw s!"{path}: for-clause initializer presence differs"
+    match ac, ec with
+    | none, none => pure ()
+    | some a, some e => cmpExpr (path ++ ".cond") a e
+    | _, _ => throw s!"{path}: for-clause condition presence differs"
+    match au, eu with
+    | none, none => pure ()
+    | some a, some e => cmpExpr (path ++ ".update") a e
+    | _, _ => throw s!"{path}: for-clause update presence differs"
+    cmpStatement (path ++ ".body") ab eb
+  | CabsScase av ab, CabsScase ev eb => do
+    cmpExpr (path ++ ".value") av ev
+    cmpStatement (path ++ ".body") ab eb
+  | CabsSdefault ab, CabsSdefault eb => cmpStatement (path ++ ".body") ab eb
+  | CabsSlabel ai ab, CabsSlabel ei eb => do
+    cmpIdent (path ++ ".label") ai ei
+    cmpStatement (path ++ ".body") ab eb
+  | CabsSgoto ai, CabsSgoto ei => cmpIdent (path ++ ".label") ai ei
+  | CabsSbreak, CabsSbreak => pure ()
+  | CabsScontinue, CabsScontinue => pure ()
+  | CabsSreturn ae, CabsSreturn ee => do
+    match ae, ee with
+    | none, none => pure ()
+    | some a, some e => cmpExpr (path ++ ".expr") a e
+    | _, _ => throw s!"{path}: return operand presence differs"
+  | CabsSnull, CabsSnull => pure ()
+  | CabsScaseGNU al ah ab, CabsScaseGNU el eh eb => do
+    cmpExpr (path ++ ".low") al el
+    cmpExpr (path ++ ".high") ah eh
+    cmpStatement (path ++ ".body") ab eb
+  | _, _ => throw s!"{path}: statement constructors differ"
+
+private partial def cmpFunctionDef (path : String) (actual expected : function_definition) :
+    Except String Unit :=
+  match actual, expected with
+  | FunDef _ aa asp ad ab, FunDef _ ea esp ed eb => do
+    cmpAttrs (path ++ ".attrs") aa ea
+    cmpSpecifiers (path ++ ".specifiers") asp esp
+    cmpDeclarator (path ++ ".declarator") ad ed
+    cmpStatement (path ++ ".body") ab eb
+
 private partial def cmpExternal (path : String) (actual expected : external_declaration) :
     Except String Unit :=
   match actual, expected with
   | EDecl_decl a, EDecl_decl e => cmpDeclaration (path ++ ".decl") a e
+  | EDecl_func a, EDecl_func e => cmpFunctionDef (path ++ ".func") a e
   | _, _ => throw s!"{path}: external declaration constructors differ"
 
 private partial def compareTU (actual expected : translation_unit) : Except String Unit :=
@@ -1201,6 +1369,593 @@ private def declsFixtures : List String :=
    getnumTypeofPath, getnumPlainPath, typeofRefusalPath, typeofRefusalTwinPath,
    subidEnumsPath, commonioEntryPath, commonioEntryLayoutPath]
 
+/-! ## expr and statement rows (slice S3) -/
+
+private def specsFor (types : List cabs_type_specifier_)
+    (quals : List cabs_type_qualifier) : specifiers :=
+  { emptySpecifiers with type_specifiers := types.map ts, type_qualifiers := quals }
+
+private def identDecl (name : String) : declarator :=
+  Declarator none (DDecl_identifier (Attrs []) (ident name))
+
+private def ptrDecl (name : String) : declarator :=
+  Declarator (some (PDecl u (Attrs []) [] none)) (DDecl_identifier (Attrs []) (ident name))
+
+private def tnOf (types : List cabs_type_specifier_)
+    (quals : List cabs_type_qualifier) (abs : Option abstract_declarator) : type_name :=
+  Type_name (Attrs []) (types.map ts) quals [] abs
+
+private def paramOf (name : String) (types : List cabs_type_specifier_)
+    (quals : List cabs_type_qualifier) (ptr : Bool) : parameter_declaration :=
+  PDeclaration_decl (Attrs []) (specsFor types quals)
+    (if ptr then ptrDecl name else identDecl name)
+
+private def openHowType : type_name :=
+  tnOf [TSpec_struct (Attrs []) (some (ident "open_how")) none] [] none
+
+private def lit (n : Nat) : cabs_expression :=
+  CabsExpression u (CabsEconst (CabsInteger_const (toString n, none)))
+
+private def openBodyExpected : translation_unit :=
+  let params := [paramOf "dirfd" [TSpec_int] [] false,
+                 paramOf "path" [TSpec_char] [Q_const] true,
+                 paramOf "flags" [TSpec_int] [] false]
+  let decl := Declarator none
+    (DDecl_function (DDecl_identifier (Attrs []) (ident "samedev_openat"))
+      (Params params false (Attrs [])))
+  let initList : initializer_ :=
+    Init_list u
+      [(none, Init_expr (CabsExpression u (CabsEident (ident "flags")))),
+       (none, Init_expr (CabsExpression u (CabsEconst (CabsInteger_const ("0", none))))),
+       (none, Init_expr (CabsExpression u
+         (CabsEbinary CabsBor
+           (CabsExpression u (CabsEbinary CabsBor (lit 1) (lit 4))) (lit 2))))]
+  let varDecl := Declaration_base (Attrs [])
+    (specsFor [TSpec_struct (Attrs []) (some (ident "open_how")) none] [])
+    [InitDecl u (identDecl "how") (some initList)]
+  let args := [CabsExpression u (CabsEident (ident "dirfd")),
+               CabsExpression u (CabsEident (ident "path")),
+               CabsExpression u
+                 (CabsEunary CabsAddress (CabsExpression u (CabsEident (ident "how")))),
+               CabsExpression u (CabsEsizeof_type openHowType)]
+  let call := CabsExpression u
+    (CabsEcall (CabsExpression u (CabsEident (ident "my_openat2__"))) args
+      (some (Attrs [])))
+  let body := CabsStatement u (Attrs []) (CabsSblock
+    [CabsStatement u (Attrs []) (CabsSdecl varDecl),
+     CabsStatement u (Attrs []) (CabsSreturn (some call))])
+  TUnit [EDecl_func (FunDef u (Attrs []) (specsFor [TSpec_int] []) decl body)]
+
+/-! ### Literal bounds, read from the dump -/
+
+private def firstSingleQuoted (line : String) : Option String :=
+  match line.splitOn "'" with
+  | _ :: q :: _ => some q
+  | _ => none
+
+private def firstDoubleQuoted (line : String) : Option String :=
+  match line.splitOn "\"" with
+  | _ :: q :: _ => some q
+  | _ => none
+
+private def natOfDigits (s : String) : Option Nat :=
+  if s.isEmpty || !s.toList.all (fun c => '0' ≤ c && c ≤ '9') then none
+  else some (s.toList.foldl (fun acc c => acc * 10 + (c.toNat - 48)) 0)
+
+private partial def splitEscapes : List Char → List String
+  | [] => []
+  | '\\' :: c :: rest =>
+    let esc := String.ofList ['\\', c]
+    match c with
+    | 'x' =>
+      let hex := rest.takeWhile (fun x =>
+        ('0' ≤ x && x ≤ '9') || ('a' ≤ x && x ≤ 'f') || ('A' ≤ x && x ≤ 'F'))
+      ("\\x" ++ String.ofList hex) :: splitEscapes (rest.drop hex.length)
+    | 'u' => ("\\u" ++ String.ofList (rest.take 4)) :: splitEscapes (rest.drop 4)
+    | 'U' => ("\\U" ++ String.ofList (rest.take 8)) :: splitEscapes (rest.drop 8)
+    | _ => esc :: splitEscapes rest
+  | c :: rest => String.singleton c :: splitEscapes rest
+
+private def hexDigit (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - 48)
+  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 87)
+  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 55)
+  else none
+
+private def hexValue (s : String) : Option Nat :=
+  s.toList.foldl (fun acc c =>
+    match acc, hexDigit c with
+    | some v, some d => some (v * 16 + d)
+    | _, _ => none) (some 0)
+
+private def utf8Len (cp : Nat) : Nat :=
+  if cp < 0x80 then 1 else if cp < 0x800 then 2 else if cp < 0x10000 then 3 else 4
+
+private def decodedBytes (text : String) : Nat :=
+  (splitEscapes text.toList).foldl (fun acc e =>
+    acc + match e.toList with
+    | '\\' :: 'x' :: _ => 1
+    | '\\' :: 'u' :: rest => utf8Len ((hexValue (String.ofList (rest.take 4))).getD 0)
+    | '\\' :: 'U' :: rest => utf8Len ((hexValue (String.ofList (rest.take 8))).getD 0)
+    | '\\' :: _ :: _ => 1
+    | c :: _ => utf8Len c.toNat
+    | [] => 0) 0
+
+private partial def arrayBoundOf (cs : List Char) : Option Nat :=
+  match cs with
+  | '[' :: rest =>
+    let digits := rest.takeWhile (fun c => '0' ≤ c && c ≤ '9')
+    if digits.isEmpty then arrayBoundOf rest
+    else
+      match rest.drop digits.length with
+      | ']' :: _ => natOfDigits (String.ofList digits)
+      | _ => arrayBoundOf rest
+  | _ :: rest => arrayBoundOf rest
+  | [] => none
+
+private partial def collectAstNodes : List Node → List Node
+  | [] => []
+  | n :: rest => n :: (collectAstNodes n.children ++ collectAstNodes rest)
+
+private def dumpPosition (n : Node) : String :=
+  match n.loc with
+  | some p => showPos p
+  | none => "<no location>"
+
+/-- Every StringLiteral in a dump is checked against the array bound its printed
+type carries: decoded bytes + NUL equals the bound. -/
+private def checkDumpLiterals (dump : Dump) : Except String Unit :=
+  let lits := (collectAstNodes dump.nodes).filter (fun n => n.kind == "StringLiteral")
+  let rec go : List Node → Except String Unit
+    | [] => pure ()
+    | n :: rest =>
+      match firstSingleQuoted n.text, firstDoubleQuoted n.text with
+      | some sugar, some text =>
+        match arrayBoundOf sugar.toList with
+        | none => throw s!"string literal at {dumpPosition n} has no array bound: {sugar}"
+        | some bound =>
+          let bytes := decodedBytes text
+          if bytes + 1 == bound then go rest
+          else throw s!"string literal at {dumpPosition n}: {bytes} decoded bytes + NUL is not the printed bound {bound}"
+      | _, _ => throw s!"StringLiteral at {dumpPosition n} has no printed type or value"
+  go lits
+
+/-! ### Cabs traversal -/
+
+mutual
+
+private partial def initExprsOf (i : initializer_) : List cabs_expression :=
+  match i with
+  | Init_expr e => [e]
+  | Init_list _ es => es.flatMap (fun (_, j) => initExprsOf j)
+
+private partial def declExprsOf (d : cabs_declaration) : List cabs_expression :=
+  match d with
+  | Declaration_base _ _ ids =>
+    ids.flatMap (fun (InitDecl _ _ i) => match i with
+      | some x => initExprsOf x
+      | none => [])
+  | Declaration_static_assert (Static_assert c _) => [c]
+  | Declaration_attribute _ => []
+
+private partial def collectExpressions (e : cabs_expression) : List cabs_expression :=
+  e :: (match e with
+  | CabsExpression _ e_ =>
+    match e_ with
+    | CabsEgeneric c as => collectExpressions c ++ as.flatMap (fun a => match a with
+      | GA_type _ x => collectExpressions x
+      | GA_default x => collectExpressions x)
+    | CabsEsubscript a b => collectExpressions a ++ collectExpressions b
+    | CabsEcall f args _ => collectExpressions f ++ args.flatMap collectExpressions
+    | CabsEmemberof b _ | CabsEmemberofptr b _ => collectExpressions b
+    | CabsEpostincr a | CabsEpostdecr a | CabsEpreincr a | CabsEpredecr a =>
+      collectExpressions a
+    | CabsEcompound _ es => es.flatMap (fun (_, i) => initExprsOf i) |>.flatMap collectExpressions
+    | CabsEunary _ a | CabsEsizeof_expr a | CabsEcast _ a => collectExpressions a
+    | CabsEbinary _ a b | CabsEcomma a b | CabsEcondGNU a b => collectExpressions a ++ collectExpressions b
+    | CabsEcond a b c => collectExpressions a ++ collectExpressions b ++ collectExpressions c
+    | CabsEassign _ a b => collectExpressions a ++ collectExpressions b
+    | CabsEva_arg a _ => collectExpressions a
+    | CabsEgcc_statement ss => ss.flatMap stmtExprsOf |>.flatMap collectExpressions
+    | _ => [])
+
+private partial def listOfOptStmt : Option cabs_statement → List cabs_statement
+  | some x => [x]
+  | none => []
+
+private partial def listOfOptExpr : Option cabs_expression → List cabs_expression
+  | some e => [e]
+  | none => []
+
+private partial def forInitExprList : Option for_clause → List cabs_expression
+  | some (FC_expr e) => [e]
+  | _ => []
+
+private partial def stmtChildrenOf (s : cabs_statement) : List cabs_statement :=
+  match s with
+  | CabsStatement _ _ s_ =>
+    match s_ with
+    | CabsSblock ss => ss
+    | CabsSif _ t e => [t] ++ listOfOptStmt e
+    | CabsSswitch _ b | CabsSwhile _ b | CabsSdo _ b | CabsSfor _ _ _ b => [b]
+    | CabsScase _ b | CabsSdefault b | CabsSlabel _ b | CabsScaseGNU _ _ b => [b]
+    | CabsSmarker b => [b]
+    | CabsSpar ss => ss
+    | _ => []
+
+private partial def subStatements (s : cabs_statement) : List cabs_statement :=
+  stmtChildrenOf s ++ (stmtChildrenOf s).flatMap subStatements
+
+private partial def stmtExprsOf (s : cabs_statement) : List cabs_expression :=
+  match s with
+  | CabsStatement _ _ s_ =>
+    match s_ with
+    | CabsSexpr e => [e]
+    | CabsSreturn (some e) => [e]
+    | CabsSif c _ _ => [c]
+    | CabsSswitch c _ | CabsSwhile c _ | CabsSdo c _ => [c]
+    | CabsSfor i c u _ =>
+      forInitExprList i ++ listOfOptExpr c ++ listOfOptExpr u
+    | CabsScase v _ => [v]
+    | CabsScaseGNU l h _ => [l, h]
+    | CabsSdecl d => declExprsOf d
+    | _ => []
+
+end
+
+private def tuFunctionBodies (tu : translation_unit) : List cabs_statement :=
+  match tu with
+  | TUnit ds => ds.filterMap (fun d => match d with
+    | EDecl_func (FunDef _ _ _ _ b) => some b
+    | _ => none)
+
+private def tuStatements (tu : translation_unit) : List cabs_statement :=
+  (tuFunctionBodies tu).flatMap (fun b => b :: subStatements b)
+
+private def tuExpressions (tu : translation_unit) : List cabs_expression :=
+  (tuStatements tu).flatMap stmtExprsOf |>.flatMap collectExpressions
+
+private def tuInitExpressions (tu : translation_unit) : List cabs_expression :=
+  (tuDecls tu).flatMap (fun d => match d with
+    | EDecl_decl (Declaration_base _ _ ids) =>
+      ids.flatMap (fun (InitDecl _ _ i) => match i with
+        | some x => initExprsOf x
+        | none => [])
+    | _ => []) |>.flatMap collectExpressions
+
+private def isIdentName (name : String) (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEident (Identifier _ n)) => n == name
+  | _ => false
+
+private def exprHead (e : cabs_expression) : String :=
+  match e with
+  | CabsExpression _ e_ =>
+    match e_ with
+    | CabsEident (Identifier _ n) => "ident " ++ n
+    | CabsEconst (CabsInteger_const (t, _)) => "int " ++ t
+    | CabsEcast _ _ => "cast"
+    | CabsEunary _ _ => "unary"
+    | CabsEcall _ _ _ => "call"
+    | CabsEmemberofptr _ _ => "memberptr"
+    | CabsEstring _ => "string"
+    | _ => "other"
+
+private def isIntOne (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEconst (CabsInteger_const ("1", _))) => true
+  | _ => false
+
+private def isZeroLiteral (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEconst (CabsInteger_const ("0", _))) => true
+  | _ => false
+
+private def isVoidPtrType (tn : type_name) : Bool :=
+  match tn with
+  | Type_name _ specs _ _ abs =>
+    specs.length == 1 &&
+      (match specs.head? with
+       | some (TSpec _ TSpec_void) => true
+       | _ => false) &&
+      (match abs with
+       | some (AbsDecl_pointer _) => true
+       | _ => false)
+
+private def isVoidPtrCast (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEcast tn operand) => isVoidPtrType tn && isZeroLiteral operand
+  | _ => false
+
+private def tuAllExpressions (tu : translation_unit) : List cabs_expression :=
+  tuExpressions tu ++ tuInitExpressions tu
+
+private def exprIsGeneric (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEgeneric _ _) => true
+  | _ => false
+
+private def exprIsMemberOf (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEmemberof _ _) => true
+  | _ => false
+
+private def exprIsMemberOfPtrValue (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEmemberofptr _ (Identifier _ "value")) => true
+  | _ => false
+
+private def exprIsPlainCond (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEcond _ _ _) => true
+  | _ => false
+
+private def gnuCondParts (e : cabs_expression) :
+    Option (cabs_expression × cabs_expression) :=
+  match e with
+  | CabsExpression _ (CabsEcondGNU c f) => some (c, f)
+  | _ => none
+
+private def isNotDefLoaded (e : cabs_expression) : Bool :=
+  match e with
+  | CabsExpression _ (CabsEunary CabsNot (CabsExpression _ (CabsEident (Identifier _ "def_loaded")))) =>
+    true
+  | _ => false
+
+private def statementIsIfNot (s : cabs_statement) : Bool :=
+  match s with
+  | CabsStatement _ _ (CabsSif c _ _) => isNotDefLoaded c
+  | _ => false
+
+private def stringExprParts (e : cabs_expression) : Option (List String) :=
+  match e with
+  | CabsExpression _ (CabsEstring (none, parts)) => some (parts.flatMap (fun (_, cs) => cs))
+  | _ => none
+
+private def exprIsYes (e : cabs_expression) : Bool :=
+  match stringExprParts e with
+  | some parts => joinWith "" parts == "yes"
+  | none => false
+
+/-! ### Rows -/
+
+private def exprsTuRow (t0 : Tally) : IO Tally := do
+  match (← readFileOr openBodyPath) with
+  | .error e => pureRow t0 "exprs-tu" (.error e)
+  | .ok text =>
+    let litCheck : Except String Unit :=
+      match parseDump text with
+      | .ok dump => checkDumpLiterals dump
+      | .error e => .error s!"cannot parse open-body: {e.message}"
+    match importUnit roots text "" with
+    | .error e => pureRow t0 "exprs-tu" (.error s!"refused {repr e.kind} construct={e.construct} at {showPos e.position}: {e.message}")
+    | .ok tu =>
+      match litCheck with
+      | .error e => pureRow t0 "exprs-tu" (.error e)
+      | .ok () => pureRow t0 "exprs-tu" (compareTU tu openBodyExpected)
+
+private def exprsGenericRow (t0 : Tally) : IO Tally := do
+  match (← importAst getnumGenericPath) with
+  | .error e => pureRow t0 "exprs-generic" (.error e)
+  | .ok tu =>
+    let exprs := tuAllExpressions tu
+    let gccBlocks := exprs.filterMap (fun e => match e with
+      | CabsExpression _ (CabsEgcc_statement ss) => some ss
+      | _ => none)
+    let isValueStatement (s : cabs_statement) : Bool :=
+      match s with
+      | CabsStatement _ _ (CabsSexpr (CabsExpression _ (CabsEcompound _ entries))) =>
+        entries.length == 1
+      | _ => false
+    let okGcc := gccBlocks.any (fun ss => match ss.reverse.head? with
+      | some last => isValueStatement last
+      | none => false)
+    let okSelectedOnly := !(exprs.any exprIsGeneric)
+    let okCompound := exprs.any (fun e => match e with
+      | CabsExpression _ (CabsEcompound _ entries) => entries.length == 1
+      | _ => false)
+    let check : Except String Unit :=
+      if okGcc then
+        if okSelectedOnly then
+          if okCompound then .ok ()
+          else .error "no one-entry CabsEcompound from the selected association path"
+        else .error "a CabsEgeneric was emitted; the node path emits the selected association only"
+      else .error "no CabsEgcc_statement whose block's last statement is the compound-literal value"
+    pureRow t0 "exprs-generic" check
+
+private def exprsMembersRow (t0 : Tally) : IO Tally := do
+  match (← importAst exprMembersPath) with
+  | .error e => pureRow t0 "exprs-members" (.error e)
+  | .ok tu =>
+    let exprs := tuAllExpressions tu
+    let stmts := tuStatements tu
+    let checks : List (String × Bool) :=
+      [("an if whose condition is `!def_loaded`", stmts.any statementIsIfNot),
+       ("a `->value` member access as CabsEmemberofptr",
+         exprs.any exprIsMemberOfPtrValue),
+       ("no CabsEmemberof for the indirect access", !(exprs.any exprIsMemberOf)),
+       ("a `(void *)0` C-style cast", exprs.any isVoidPtrCast),
+       ("the \"yes\" string literal", exprs.any exprIsYes)]
+    let firstFailure := checks.findSome? (fun (what, ok) => if ok then none else some what)
+    match firstFailure with
+    | some what => pureRow t0 "exprs-members" (.error s!"missing or wrong: {what}")
+    | none =>
+      match (← readFileOr exprMembersPath) with
+      | .error e => pureRow t0 "exprs-members" (.error e)
+      | .ok text =>
+        match parseDump text with
+        | .error e => pureRow t0 "exprs-members" (.error e.message)
+        | .ok dump => pureRow t0 "exprs-members" (checkDumpLiterals dump)
+
+private def exprsGnuCondRow (t0 : Tally) : IO Tally := do
+  match (← importAst gnuCondPath) with
+  | .error e => pureRow t0 "exprs-gnu-cond" (.error e)
+  | .ok tu =>
+    let exprs := tuAllExpressions tu
+    let conds := exprs.filterMap gnuCondParts
+    let okEach := conds.all (fun (c, f) =>
+      (isIdentName "nmemb" c || isIdentName "size" c) && isIntOne f)
+    let check : Except String Unit :=
+      if conds.length < 2 then
+        .error s!"expected two GNU ?: nodes, found {conds.length}"
+      else if !okEach then
+        .error s!"a GNU ?: does not have the expected operands: {conds.map (fun (c, f) => s!"({exprHead c}, {exprHead f})")}"
+      else if exprs.any exprIsPlainCond then
+        .error "a GNU ?: was emitted as a plain CabsEcond"
+      else .ok ()
+    pureRow t0 "exprs-gnu-cond" check
+
+private def predefinedValueRow (t0 : Tally) : IO Tally := do
+  match (← readFileOr predefinedPath) with
+  | .error e => pureRow t0 "predefined-value" (.error e)
+  | .ok text =>
+    let expected := "int write_all(const struct commonio_db *)"
+    let litCheck : Except String Unit :=
+      match parseDump text with
+      | .ok dump => checkDumpLiterals dump
+      | .error e => .error s!"cannot parse predefined-value: {e.message}"
+    match importUnit roots text "" with
+    | .error e => pureRow t0 "predefined-value" (.error s!"refused {repr e.kind} construct={e.construct} at {showPos e.position}: {e.message}")
+    | .ok tu =>
+      match litCheck with
+      | .error e => pureRow t0 "predefined-value" (.error e)
+      | .ok () =>
+        let exprs := tuInitExpressions tu
+        let emitted := exprs.any (fun e => match stringExprParts e with
+          | some parts => joinWith "" parts == expected
+          | none => false)
+        let check : Except String Unit :=
+          if !emitted then
+            .error "no CabsEstring carries the child StringLiteral's bytes"
+          else if decodedBytes expected + 1 != 42 then
+            .error s!"{decodedBytes expected} bytes + NUL is not the printed bound 42"
+          else .ok ()
+        pureRow t0 "predefined-value" check
+
+/-! ### Refusal rows -/
+
+private def refusalRow (t0 : Tally) (row path : String) (kind : ImportErrorKind)
+    (construct : String) (position : Pos) : IO Tally := do
+  match (← readFileOr path) with
+  | .error e => pureRow t0 row (.error e)
+  | .ok text =>
+    match importUnit roots text "" with
+    | .ok _ => pureRow t0 row (.error "expected a refusal, the import succeeded")
+    | .error e =>
+      let check : Except String Unit := do
+        if e.kind != kind then
+          throw s!"expected kind {repr kind}, got {repr e.kind} ({e.construct}: {e.message})"
+        if e.construct != construct then
+          throw s!"expected construct \"{construct}\", got \"{e.construct}\""
+        if e.position != position then
+          throw s!"expected position {showPos position}, got {showPos e.position}"
+      pureRow t0 row check
+
+private def twinFunctionRow (t0 : Tally) (row path name : String) : IO Tally := do
+  match (← importAst path) with
+  | .error e => pureRow t0 row (.error e)
+  | .ok tu =>
+    let found := match tu with
+      | TUnit ds => ds.any (fun d => match d with
+        | EDecl_func (FunDef _ _ _ (Declarator _ dd) _) => directName? dd == some name
+        | _ => false)
+    if found then passRow t0 row
+    else pureRow t0 row (.error s!"no imported definition named {name}")
+
+/-! ### Coverage -/
+
+private def requiredConstructs : List String :=
+  ["call", "member access", "c-style cast", "string literal", "sizeof type form",
+   "initializer list", "statement expression", "generic selection",
+   "gnu conditional", "if"]
+
+private def coverageTable : List (String × String) :=
+  [("call", "exprs-tu"),
+   ("member access", "exprs-members"),
+   ("c-style cast", "exprs-members"),
+   ("string literal", "exprs-members"),
+   ("sizeof type form", "exprs-tu"),
+   ("initializer list", "exprs-tu"),
+   ("statement expression", "exprs-generic"),
+   ("generic selection", "exprs-generic"),
+   ("gnu conditional", "exprs-gnu-cond"),
+   ("if", "exprs-members")]
+
+private def exprsCoverageRow (t0 : Tally) (outcomes : List (String × Bool)) :
+    IO Tally := do
+  let rowPassed (row : String) : Bool :=
+    outcomes.any (fun (name, ok) => name == row && ok)
+  let rec go : List String → Except String Unit
+    | [] => pure ()
+    | c :: rest =>
+      match coverageTable.filter (fun (c', _) => c' == c) with
+      | [(_, row)] =>
+        if rowPassed row then go rest
+        else throw s!"{c} is claimed by {row}, which did not pass"
+      | [] => throw s!"{c} is unclaimed by the coverage table"
+      | _ => throw s!"{c} is claimed more than once"
+  let extra := coverageTable.findSome? (fun (c, _) =>
+    if requiredConstructs.contains c then none else some c)
+  let check : Except String Unit :=
+    match extra with
+    | some c => .error s!"the coverage table names an unknown construct: {c}"
+    | none =>
+      match go requiredConstructs with
+      | .ok () => .ok ()
+      | .error e => .error e
+  pureRow t0 "exprs-coverage" check
+
+/-! ### expr and refusal modes -/
+
+private def exprsFixtures : List String :=
+  [openBodyPath, getnumGenericPath, exprMembersPath, gnuCondPath]
+
+private def refusalFixtures_ : List String :=
+  [refusalRecoveryPath, twinRecoveryPath, refusalAtomicPath,
+   twinAtomicPath, refusalUnknownPath, twinUnknownPath]
+
+private def runExprs (t0 : Tally) : IO (Except UInt32 Tally) := do
+  for path in exprsFixtures do
+    match (← readFileOr path) with
+    | .error e =>
+      IO.eprintln s!"setup: {e}"
+      return .error 2
+    | .ok _ => pure ()
+  let t1 ← exprsTuRow t0
+  let ok1 := t1.failed == t0.failed
+  let t2 ← exprsGenericRow t1
+  let ok2 := t2.failed == t1.failed
+  let t3 ← exprsMembersRow t2
+  let ok3 := t3.failed == t2.failed
+  let t4 ← exprsGnuCondRow t3
+  let ok4 := t4.failed == t3.failed
+  let t5 ← exprsCoverageRow t4
+    [("exprs-tu", ok1), ("exprs-generic", ok2), ("exprs-members", ok3),
+     ("exprs-gnu-cond", ok4)]
+  let t6 ← predefinedValueRow t5
+  pure (.ok t6)
+
+private def runRefusals (t0 : Tally) : IO (Except UInt32 Tally) := do
+  for path in refusalFixtures_ do
+    match (← readFileOr path) with
+    | .error e =>
+      IO.eprintln s!"setup: {e}"
+      return .error 2
+    | .ok _ => pure ()
+  let t1 ← refusalRow t0 "refuse-recovery" refusalRecoveryPath
+    ImportErrorKind.unsupportedNode "RecoveryExpr"
+    { file := "/src/lib/nss.c", line := 41, col := 71 }
+  let t2 ← twinFunctionRow t1 "twin-recovery" twinRecoveryPath "recovery_holder"
+  let t3 ← refusalRow t2 "refuse-atomic" refusalAtomicPath
+    ImportErrorKind.unsupportedNode "AtomicExpr"
+    { file := "/src/lib/nss.c", line := 61, col := 5 }
+  let t4 ← twinFunctionRow t3 "twin-atomic" twinAtomicPath "atomic_holder"
+  let t5 ← refusalRow t4 "refuse-unknown" refusalUnknownPath
+    ImportErrorKind.unsupportedNode "FloatingLiteral"
+    { file := "/src/lib/xtest.c", line := 6, col := 10 }
+  let t6 ← twinFunctionRow t5 "twin-unknown" twinUnknownPath "unknown_holder"
+  pure (.ok t6)
+
 private def runDecls (t0 : Tally) : IO (Except UInt32 Tally) := do
   -- A missing fixture is a setup error: no row runs for it.
   for path in declsFixtures do
@@ -1238,6 +1993,14 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .decls =>
         match (← ImportRun.runDecls t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .exprs =>
+        match (← ImportRun.runExprs t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .refusals =>
+        match (← ImportRun.runRefusals t) with
         | .ok t' => t := t'
         | .error code => return code
     IO.println s!"{t.passed} passed, {t.failed} failed"

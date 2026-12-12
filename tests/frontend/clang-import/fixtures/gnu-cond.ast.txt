@@ -1,0 +1,55 @@
+TranslationUnitDecl 0x5901dd5986d8 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x5901dd6bf270 prev 0x5901dd769690 </src/lib/alloc/reallocf.h:35:1, line:45:1> line:36:1 used reallocarrayf 'void *(void *, size_t, size_t)' inline
+| |-ParmVarDecl 0x5901dd769800 <col:15, col:21> col:21 used p 'void *'
+| |-ParmVarDecl 0x5901dd769878 <col:24, col:31> col:31 used nmemb 'size_t':'unsigned long'
+| |-ParmVarDecl 0x5901dd7698f0 <col:38, col:45> col:45 used size 'size_t':'unsigned long'
+| |-CompoundStmt 0x5901dd6bf8d8 <line:37:1, line:45:1>
+| | |-DeclStmt 0x5901dd6bf448 <line:38:2, col:9>
+| | | `-VarDecl 0x5901dd6bf3e0 <col:2, col:8> col:8 used q 'void *'
+| | |-BinaryOperator 0x5901dd6bf6c0 <line:40:2, col:43> 'void *' '='
+| | | |-DeclRefExpr 0x5901dd6bf460 <col:2> 'void *' lvalue Var 0x5901dd6bf3e0 'q' 'void *'
+| | | `-CallExpr 0x5901dd6bf668 <col:6, col:43> 'void *'
+| | |   |-ImplicitCastExpr 0x5901dd6bf650 <col:6> 'void *(*)(void *, size_t, size_t)' <FunctionToPointerDecay>
+| | |   | `-DeclRefExpr 0x5901dd6bf480 <col:6> 'void *(void *, size_t, size_t)' Function 0x5901dd6904d8 'reallocarray' 'void *(void *, size_t, size_t)'
+| | |   |-ImplicitCastExpr 0x5901dd6bf6a8 <col:19> 'void *' <LValueToRValue>
+| | |   | `-DeclRefExpr 0x5901dd6bf4a0 <col:19> 'void *' lvalue ParmVar 0x5901dd769800 'p' 'void *'
+| | |   |-BinaryConditionalOperator 0x5901dd6bf548 <col:22, col:31> 'size_t':'unsigned long'
+| | |   | |-ImplicitCastExpr 0x5901dd6bf500 <col:22> 'size_t':'unsigned long' <LValueToRValue>
+| | |   | | `-DeclRefExpr 0x5901dd6bf4c0 <col:22> 'size_t':'unsigned long' lvalue ParmVar 0x5901dd769878 'nmemb' 'size_t':'unsigned long'
+| | |   | |-OpaqueValueExpr 0x5901dd6bf518 <col:22> 'size_t':'unsigned long'
+| | |   | | `-ImplicitCastExpr 0x5901dd6bf500 <col:22> 'size_t':'unsigned long' <LValueToRValue>
+| | |   | |   `-DeclRefExpr 0x5901dd6bf4c0 <col:22> 'size_t':'unsigned long' lvalue ParmVar 0x5901dd769878 'nmemb' 'size_t':'unsigned long'
+| | |   | |-OpaqueValueExpr 0x5901dd6bf518 <col:22> 'size_t':'unsigned long'
+| | |   | | `-ImplicitCastExpr 0x5901dd6bf500 <col:22> 'size_t':'unsigned long' <LValueToRValue>
+| | |   | |   `-DeclRefExpr 0x5901dd6bf4c0 <col:22> 'size_t':'unsigned long' lvalue ParmVar 0x5901dd769878 'nmemb' 'size_t':'unsigned long'
+| | |   | `-ImplicitCastExpr 0x5901dd6bf530 <col:31> 'size_t':'unsigned long' <IntegralCast>
+| | |   |   `-IntegerLiteral 0x5901dd6bf4e0 <col:31> 'int' 1
+| | |   `-BinaryConditionalOperator 0x5901dd6bf610 <col:34, col:42> 'size_t':'unsigned long'
+| | |     |-ImplicitCastExpr 0x5901dd6bf5c8 <col:34> 'size_t':'unsigned long' <LValueToRValue>
+| | |     | `-DeclRefExpr 0x5901dd6bf588 <col:34> 'size_t':'unsigned long' lvalue ParmVar 0x5901dd7698f0 'size' 'size_t':'unsigned long'
+| | |     |-OpaqueValueExpr 0x5901dd6bf5e0 <col:34> 'size_t':'unsigned long'
+| | |     | `-ImplicitCastExpr 0x5901dd6bf5c8 <col:34> 'size_t':'unsigned long' <LValueToRValue>
+| | |     |   `-DeclRefExpr 0x5901dd6bf588 <col:34> 'size_t':'unsigned long' lvalue ParmVar 0x5901dd7698f0 'size' 'size_t':'unsigned long'
+| | |     |-OpaqueValueExpr 0x5901dd6bf5e0 <col:34> 'size_t':'unsigned long'
+| | |     | `-ImplicitCastExpr 0x5901dd6bf5c8 <col:34> 'size_t':'unsigned long' <LValueToRValue>
+| | |     |   `-DeclRefExpr 0x5901dd6bf588 <col:34> 'size_t':'unsigned long' lvalue ParmVar 0x5901dd7698f0 'size' 'size_t':'unsigned long'
+| | |     `-ImplicitCastExpr 0x5901dd6bf5f8 <col:42> 'size_t':'unsigned long' <IntegralCast>
+| | |       `-IntegerLiteral 0x5901dd6bf5a8 <col:42> 'int' 1
+| | |-IfStmt 0x5901dd6bf870 <line:42:2, line:43:9>
+| | | |-BinaryOperator 0x5901dd6bf798 <line:42:6, col:20> 'int' '=='
+| | | | |-ImplicitCastExpr 0x5901dd6bf780 <col:6> 'void *' <LValueToRValue>
+| | | | | `-DeclRefExpr 0x5901dd6bf6e0 <col:6> 'void *' lvalue Var 0x5901dd6bf3e0 'q' 'void *'
+| | | | `-ParenExpr 0x5901dd6bf760 <col:10, col:20> 'void *'
+| | | |   `-CStyleCastExpr 0x5901dd6bf738 <col:11, col:19> 'void *' <NullToPointer>
+| | | |     `-IntegerLiteral 0x5901dd6bf700 <col:19> 'int' 0
+| | | `-CallExpr 0x5901dd6bf828 <line:43:3, col:9> 'void'
+| | |   |-ImplicitCastExpr 0x5901dd6bf810 <col:3> 'void (*)(void *)' <FunctionToPointerDecay>
+| | |   | `-DeclRefExpr 0x5901dd6bf7b8 <col:3> 'void (void *)' Function 0x5901dd68fcc0 'free' 'void (void *)'
+| | |   `-ImplicitCastExpr 0x5901dd6bf858 <col:8> 'void *' <LValueToRValue>
+| | |     `-DeclRefExpr 0x5901dd6bf7d8 <col:8> 'void *' lvalue ParmVar 0x5901dd769800 'p' 'void *'
+| | `-ReturnStmt 0x5901dd6bf8c8 <line:44:2, col:9>
+| |   `-ImplicitCastExpr 0x5901dd6bf8b0 <col:9> 'void *' <LValueToRValue>
+| |     `-DeclRefExpr 0x5901dd6bf890 <col:9> 'void *' lvalue Var 0x5901dd6bf3e0 'q' 'void *'
+| |-AllocSizeAttr 0x5901dd6bf360 <line:30:3, col:23> Inherited 2 3
+| `-RestrictAttr 0x5901dd6bf390 <line:31:3, col:19> Inherited malloc 1
+|   `-DeclRefExpr 0x5901dd7694c0 <col:15> 'void (void *)' Function 0x5901dd68fcc0 'free' 'void (void *)'

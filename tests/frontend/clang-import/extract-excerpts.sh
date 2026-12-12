@@ -249,6 +249,14 @@ extract_one "$out/mallocarray.ast.txt" commonio \
   '^[|]-FunctionDecl .* mallocarray ' ""
 extract_one "$out/subid-enums.ast.txt" subordinateio \
   '^[|]-EnumDecl .* subid_type$' '^[|]-EnumDecl .* subid_status$'
+extract_one "$out/open-body.ast.txt" open \
+  '^[|]-FunctionDecl .* <line:31:1, line:41:1> line:32:1 samedev_openat ' ""
+extract_one "$out/getnum-generic.ast.txt" subordinateio \
+  '^[|]-FunctionDecl .* <line:278:1, line:289:1> line:279:1 used append_range ' ""
+extract_one "$out/expr-members.ast.txt" getdef \
+  '^[|]-FunctionDecl .* <line:222:1, line:236:1> line:222:6 getdef_bool ' ""
+extract_one "$out/gnu-cond.ast.txt" subordinateio \
+  '^[|]-FunctionDecl .* <line:35:1, line:45:1> line:36:1 used reallocarrayf ' ""
 
 # --- crafted excerpts ---
 
@@ -317,6 +325,93 @@ TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
 |-VarDecl 0x1002 </src/lib/xtest.c:12:1, col:24> col:24 cleanup 'cleanup_function'
 EOF
 
+# Re-indent a node line by a depth shift: the crafted wrapper above, plus the
+# normal two characters per level, produces the excerpt's own prefix.
+reindent_shift() {
+  awk -v sh="$1" '
+    function depth(s,   n, c) {
+      n = 0
+      while ((c = substr(s, 1, 1)) == "|" || c == "`" || c == "-" || c == " ") {
+        n++
+        s = substr(s, 2)
+      }
+      return n
+    }
+    {
+      d = depth($0) / 2 + sh
+      body = $0
+      sub(/^[|` -]+/, "", body)
+      pre = ""
+      for (i = 0; i < d - 1; i++) pre = pre "| "
+      print pre "|-" body
+    }
+  '
+}
+
+# The nss RecoveryExpr subtree, in a crafted return statement. Its location is
+# the dump's own, re-indented from its depth in the original subtree (the
+# enclosing statement is on source line 41, which the wrapper establishes).
+recovery_lines=$(sed -n '9254,9261p' "$astdir/nss.ast.txt" | substitute | reindent_shift -3)
+cat > "$out/refusal-recovery.ast.txt" <<EOF
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x3001 </src/lib/nss.c:40:1, col:12> col:6 recovery_holder 'void (void)'
+| \`-CompoundStmt 0x3002 </src/lib/nss.c:40:14, line:42:1>
+|   \`-ReturnStmt 0x3003 </src/lib/nss.c:41:2, col:10>
+${recovery_lines}
+EOF
+
+cat > "$out/twin-recovery.ast.txt" <<'EOF'
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x3001 </src/lib/nss.c:40:1, col:12> col:6 recovery_holder 'void (void)'
+| `-CompoundStmt 0x3002 </src/lib/nss.c:40:14, line:42:1>
+|   `-ReturnStmt 0x3003 </src/lib/nss.c:41:2, col:10>
+EOF
+
+# The commonio `__PRETTY_FUNCTION__` node and its StringLiteral child, in a
+# crafted VarDecl initializer so the excerpt is a well-formed unit. The node
+# lines are the dump's own, re-indented from their depth in the original
+# subtree; only the wrapper is written.
+predef_lines=$(sed -n '13073,13074p' "$astdir/commonio.ast.txt" | substitute | reindent_shift -13)
+cat > "$out/predefined-value.ast.txt" <<EOF
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-VarDecl 0x1001 </src/lib/commonio.c:817:1, col:84> col:10 used v 'const char *' cinit
+| \`-ImplicitCastExpr 0x1002 <col:84> 'const char *' <ArrayToPointerDecay>
+${predef_lines}
+EOF
+
+# The nss AtomicExpr subtree, in a crafted return statement. Its depth already
+# matches the wrapper's return statement.
+atomic_lines=$(sed -n '9315,9319p' "$astdir/nss.ast.txt" | substitute)
+cat > "$out/refusal-atomic.ast.txt" <<EOF
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x2001 </src/lib/nss.c:60:1, col:12> col:6 atomic_holder 'void (void)'
+| \`-CompoundStmt 0x2002 </src/lib/nss.c:60:14, col:20>
+|   \`-ReturnStmt 0x2003 </src/lib/nss.c:61:2, col:10>
+${atomic_lines}
+EOF
+
+cat > "$out/twin-atomic.ast.txt" <<'EOF'
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x2001 </src/lib/nss.c:60:1, col:12> col:6 atomic_holder 'void (void)'
+| `-CompoundStmt 0x2002 </src/lib/nss.c:60:14, col:20>
+|   `-ReturnStmt 0x2003 </src/lib/nss.c:61:2, col:10>
+EOF
+
+cat > "$out/refusal-unknown.ast.txt" <<'EOF'
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x1001 </src/lib/xtest.c:5:1, col:12> col:6 unknown_holder 'void (void)'
+| `-CompoundStmt 0x1002 </src/lib/xtest.c:5:14, col:30>
+|   `-ReturnStmt 0x1003 </src/lib/xtest.c:6:3, col:20>
+|     `-FloatingLiteral 0x1004 </src/lib/xtest.c:6:10> 'double' 1.5
+EOF
+
+cat > "$out/twin-unknown.ast.txt" <<'EOF'
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x1001 </src/lib/xtest.c:5:1, col:12> col:6 unknown_holder 'void (void)'
+| `-CompoundStmt 0x1002 </src/lib/xtest.c:5:14, col:30>
+|   `-ReturnStmt 0x1003 </src/lib/xtest.c:6:3, col:20>
+EOF
+
 # --- manifest ---
 
 manifest_row() {
@@ -362,5 +457,16 @@ manifest_row getnum-operand-twin.ast.txt crafted "same declaration with an in-gr
 manifest_row association.ast.txt crafted "project GenericSelectionExpr with a loc-less case association" -
 manifest_row system-typedef.ast.txt crafted "chained system typedef in a larger type and an opaque FILE *" -
 manifest_row system-typedef-project.ast.txt crafted "the same shape carrying the project typedef cleanup_function" -
+manifest_row open-body.ast.txt open "FunctionDecl samedev_openat definition" "$(printf '1-%s' "$(wc -l < "$out/open-body.ast.txt")")"
+manifest_row getnum-generic.ast.txt subordinateio "FunctionDecl append_range definition (getnum.h expansion)" "$(printf '1-%s' "$(wc -l < "$out/getnum-generic.ast.txt")")"
+manifest_row expr-members.ast.txt getdef "FunctionDecl getdef_bool definition" "$(printf '1-%s' "$(wc -l < "$out/expr-members.ast.txt")")"
+manifest_row gnu-cond.ast.txt subordinateio "FunctionDecl reallocarrayf definition" "$(printf '1-%s' "$(wc -l < "$out/gnu-cond.ast.txt")")"
+manifest_row refusal-recovery.ast.txt nss "RecoveryExpr subtree in a crafted return statement" -
+manifest_row twin-recovery.ast.txt crafted "the same crafted function without the RecoveryExpr subtree" -
+manifest_row predefined-value.ast.txt commonio "PredefinedExpr __PRETTY_FUNCTION__ and its StringLiteral child in a crafted initializer" -
+manifest_row refusal-atomic.ast.txt nss "AtomicExpr subtree in a crafted return statement" -
+manifest_row twin-atomic.ast.txt crafted "the same crafted function without the AtomicExpr subtree" -
+manifest_row refusal-unknown.ast.txt crafted "a FloatingLiteral outside the table in a crafted function" -
+manifest_row twin-unknown.ast.txt crafted "the same crafted function without the unknown node" -
 
-echo "wrote $out (13 excerpts and layout, manifest.tsv)"
+echo "wrote $out ($(ls "$out" | wc -l) files, manifest.tsv)"

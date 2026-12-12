@@ -67,9 +67,31 @@
   `Attrs` would make `Translate` refuse the declaration. Two shapes have no Cabs
   constructor and are dropped rather than emitted: a forward
   `RecordDecl`/`EnumDecl` (a binding with no members and no enumerators) and
-  `EmptyDecl`/`LinkageSpecDecl`. A function with a `CompoundStmt` child is
-  refused in this pass: statement mapping belongs to the next slice, and the
-  refusal names the body rather than emitting a function with an invented body.
+  `EmptyDecl`/`LinkageSpecDecl`. A function with a `CompoundStmt` child is a
+  definition: its parameters, storage and function specifiers are read exactly
+  as for a prototype, and the body is the mapped block (`FunDef`). A statement
+  node that is not a statement kind is an expression statement, so a kind with
+  no mapped form is refused at the node rather than silently dropped.
+
+  ## Expressions and statements
+
+  `mapExpr` emits the Cabs form the syntax has and refuses a kind with none.
+  `ImplicitCastExpr`, `ParenExpr` and `ConstantExpr` are wrappers dropped to
+  their operand; `OpaqueValueExpr` is dropped only inside a `?:` and refused
+  elsewhere. A call's callee and arguments are the bare operands of their
+  implicit casts; a member access reads `.`/`->` from the printed payload; a
+  `_Generic` selection emits only the association Clang marks `selected`; a
+  predefined string emits its printed `StringLiteral` child after checking the
+  decoded bytes against the node's own `const char[N]`. `RecoveryExpr` and
+  `AtomicExpr` are explicit `unsupportedNode` refusals with their position, and
+  every kind outside the table is refused by the default rule.
+
+  `mapStmt` returns a list because one node can need several statements: a
+  `DeclStmt` with two `VarDecl`s is two `CabsSdecl`s. Every container flattens
+  that list, and a branch that maps to several statements becomes a block.
+  `for` clauses are read from the five printed slots (a `<<<NULL>>>` line is an
+  omitted slot), so `FC_expr`/`FC_decl` and the optional condition and update
+  are faithful.
 
   A bitfield member is `SDecl_bitfield` only when the paired layout dump prints
   a width for that member, which is `last - first + 1` from the layout's
@@ -443,6 +465,23 @@ private partial def doubleQuoted : List Char → List String
 
 private def stringLiteralsOf (line : String) : List String :=
   doubleQuoted line.toList
+
+/-- The first single-quoted group of a text fragment. -/
+private def firstSingleQuotedText (s : String) : Option String :=
+  match s.splitOn "'" with
+  | _ :: q :: _ => some q
+  | _ => none
+
+/-- The name a `DeclRefExpr` refers to: the quoted group after the referenced
+declaration's printed address, which is the last `0x` token on the line. This
+survives a canonical type part without reading it as the name. -/
+private def declRefNameOfLine (line : String) : Option String :=
+  match line.splitOn "0x" with
+  | [] => none
+  | parts =>
+    match parts.reverse.head? with
+    | some tail => firstSingleQuotedText tail
+    | none => none
 
 /-- One source character or one escape sequence, the representation the parser's
 string and character constants carry. -/
@@ -1557,6 +1596,132 @@ private def binOpNodeOf (s : String) : Option cabs_binary_operator :=
   | "%" => some CabsMod
   | _ => none
 
+private def assignmentOpOf (s : String) : Option cabs_assignment_operator :=
+  match s with
+  | "=" => some Assign
+  | "*=" => some Assign_Mul
+  | "/=" => some Assign_Div
+  | "%=" => some Assign_Mod
+  | "+=" => some Assign_Add
+  | "-=" => some Assign_Sub
+  | "<<=" => some Assign_Shl
+  | ">>=" => some Assign_Shr
+  | "&=" => some Assign_Band
+  | "^=" => some Assign_Bxor
+  | "|=" => some Assign_Bor
+  | _ => none
+
+/-- A member access's direction and name from the printed payload: `.name` is a
+direct access and `->name` an indirect one. The `bitfield` tag is not part of
+the syntax and is not read. -/
+private def memberAccessOf (n : Node) : Option (Bool × String) :=
+  (lineScan n.text).tailWords.findSome? (fun w =>
+    if w.startsWith "->" then some (true, (w.drop 2).toString)
+    else if w.startsWith "." then some (false, (w.drop 1).toString)
+    else none)
+
+/-- `N` in the printed array type `... [N]`. -/
+private partial def arrayBoundOfPrinted (cs : List Char) : Option Nat :=
+  match cs with
+  | '[' :: rest =>
+    let digits := rest.takeWhile isDigit
+    if digits.isEmpty then arrayBoundOfPrinted rest
+    else
+      match rest.drop digits.length with
+      | ']' :: _ => natOf (String.ofList digits)
+      | _ => arrayBoundOfPrinted rest
+  | _ :: rest => arrayBoundOfPrinted rest
+  | [] => none
+
+private def hexDigit (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (code c - 48)
+  else if 'a' ≤ c && c ≤ 'f' then some (code c - 87)
+  else if 'A' ≤ c && c ≤ 'F' then some (code c - 55)
+  else none
+
+private def hexValue (s : String) : Option Nat :=
+  s.toList.foldl (fun acc c =>
+    match acc, hexDigit c with
+    | some v, some d => some (v * 16 + d)
+    | _, _ => none) (some 0)
+
+private def utf8Length (cp : Nat) : Nat :=
+  if cp < 0x80 then 1 else if cp < 0x800 then 2 else if cp < 0x10000 then 3 else 4
+
+/-- The number of bytes a printed literal's decoded text occupies, one element
+per source character or escape sequence as `splitBody` preserves them. A
+universal character name is counted at its UTF-8 width; `\x` is one byte. -/
+private def decodedBytesOf (parts : List String) : Nat :=
+  parts.foldl (fun acc e =>
+    acc + match e.toList with
+    | '\\' :: 'x' :: _ => 1
+    | '\\' :: 'u' :: rest => utf8Length ((hexValue (String.ofList (rest.take 4))).getD 0)
+    | '\\' :: 'U' :: rest => utf8Length ((hexValue (String.ofList (rest.take 8))).getD 0)
+    | '\\' :: _ :: _ => 1
+    | c :: _ => utf8Length (code c)
+    | [] => 0) 0
+
+/-- Check a literal's decoded bytes plus its terminating NUL against the array
+bound its printed type carries. A missing bound is a malformed dump rather than
+a guess. -/
+private def checkLiteralBound (kind construct : String) (p : Option Pos)
+    (sugar text : String) : Except ImportError Unit :=
+  match arrayBoundOfPrinted sugar.toList with
+  | none => .error (errMalformed construct
+      s!"{kind} has no printed array bound: '{sugar}'" (p.getD unknownPos))
+  | some n =>
+    let bytes := decodedBytesOf (splitBody text.toList)
+    if bytes + 1 == n then pure ()
+    else .error (errMalformed construct
+      s!"{kind} prints {bytes} decoded bytes but its array bound is {n}; expected {bytes} + 1 = {n}"
+      (p.getD unknownPos))
+
+private def isTreePrefixChar (c : Char) : Bool :=
+  code c = 124 || code c = 96 || code c = 45 || code c = 32
+
+private def prefixDepthOfLine (line : String) : Nat :=
+  (line.toList.takeWhile isTreePrefixChar).length / 2
+
+private def bodyOfLine (line : String) : String :=
+  String.ofList (line.toList.dropWhile isTreePrefixChar)
+
+/-- A `<<<NULL>>>` placeholder at the child depth `d`: Clang prints one for an
+omitted for-clause or condition-variable slot. -/
+private def isNullSlotAt (d : Nat) (line : String) : Bool :=
+  prefixDepthOfLine line == d && (bodyOfLine line).startsWith "<<<NULL>>>"
+
+/-- The last node in document order within a subtree. A continuation line that
+follows the whole subtree is stored on this node. -/
+private partial def lastRawNode (n : Node) : Node :=
+  match n.children.reverse.head? with
+  | some k => lastRawNode k
+  | none => n
+
+private def nullSlotsAfter (d : Nat) (n : Node) : Nat :=
+  ((lastRawNode n).continuations.filter (isNullSlotAt d)).length
+
+/-- The five for-clause slots in printed order, with an omitted slot as `none`:
+initializer, condition variable, condition, increment and body. -/
+private def forSlots (n : Node) : List (Option Node) :=
+  let d := n.depth + 1
+  let leading := (n.continuations.filter (isNullSlotAt d)).length
+  let rec go (acc : List (Option Node)) : List Node → List (Option Node)
+    | [] => acc
+    | k :: rest =>
+      let nulls := nullSlotsAfter d k
+      go (acc ++ [some k] ++ List.replicate nulls none) rest
+  List.replicate leading none ++ go [] (expressionChildren n)
+
+private def statementOf (p : Option Pos) (s : cabs_statement_) : cabs_statement :=
+  CabsStatement (locOf p) (Attrs []) s
+
+/-- A branch that a single Clang node maps to several Cabs statements keeps its
+shape as a block; a one-statement result is the statement itself. -/
+private def asStatement (p : Option Pos) (ss : List cabs_statement) : cabs_statement :=
+  match ss with
+  | [s] => s
+  | _ => statementOf p (CabsSblock ss)
+
 mutual
 
 /-- Map one node kind to a Cabs expression. A wrapper that carries no Cabs form
@@ -1564,55 +1729,82 @@ is dropped and its operand mapped; a kind with no Cabs form is refused. -/
   private partial def mapExpr (ctx : DeclCtx) (n : Node) :
       Except ImportError cabs_expression :=
     match n.kind with
-    | "ImplicitCastExpr" | "ParenExpr" | "ConstantExpr" | "OpaqueValueExpr" => do
+    | "ImplicitCastExpr" | "ParenExpr" | "ConstantExpr" => do
       let c ← soleExprChild n
       mapExpr ctx c
     | "IntegerLiteral" =>
       .ok (CabsExpression (locOf n.loc) (CabsEconst (integerLiteral n)))
     | "CharacterLiteral" =>
-      match (lineScan n.text).quoted with
-      | _ :: body :: _ =>
+      match (lineScan n.text).tailWords.find? isAllDigits with
+      | some value =>
         .ok (CabsExpression (locOf n.loc)
-          (CabsEconst (CabsCharacter_const (none, characterBody body))))
-      | _ => .error (errMalformed n.kind "character constant without a value"
+          (CabsEconst (CabsCharacter_const (none, value))))
+      | none => .error (errMalformed n.kind "character constant without a value"
           (nodePos n))
     | "StringLiteral" =>
-      match stringLiteralsOf n.text with
-      | text :: _ =>
+      match (lineScan n.text).groups.head?, stringLiteralsOf n.text with
+      | some (sugar, _), text :: _ => do
+        checkLiteralBound "string literal" "StringLiteral" n.loc sugar text
         .ok (CabsExpression (locOf n.loc) (CabsEstring (stringLiteral n.loc text)))
-      | [] => .error (errMalformed n.kind "string literal without a value" (nodePos n))
+      | some _, [] => .error (errMalformed n.kind
+          "string literal without a value" (nodePos n))
+      | none, _ => .error (errMalformed n.kind
+          "string literal without a printed type" (nodePos n))
+    | "CXXBoolLiteralExpr" =>
+      match (lineScan n.text).tailWords.find? (fun w => w == "true" || w == "false") with
+      | some "true" => .ok (constantExpr n.loc (CabsInteger_const ("1", none)))
+      | some _ => .ok (constantExpr n.loc (CabsInteger_const ("0", none)))
+      | none => .error (errMalformed n.kind "boolean literal without a value" (nodePos n))
+    | "PredefinedExpr" =>
+      match n.children.find? (fun c => c.kind == "StringLiteral") with
+      | some child =>
+        match (lineScan n.text).groups.head?, stringLiteralsOf child.text with
+        | some (sugar, _), text :: _ => do
+          checkLiteralBound "predefined string" "PredefinedExpr" n.loc sugar text
+          .ok (CabsExpression (locOf n.loc) (CabsEstring (stringLiteral child.loc text)))
+        | some _, [] => .error (errMalformed n.kind
+            "the predefined string has no StringLiteral value" (nodePos n))
+        | none, _ => .error (errMalformed n.kind
+            "the predefined string has no printed type" (nodePos n))
+      | none => .error (errMalformed n.kind
+          "a PredefinedExpr without its StringLiteral child has no printed value"
+          (nodePos n))
     | "DeclRefExpr" =>
-      match (lineScan n.text).quoted with
-      | _ :: name :: _ =>
+      match declRefNameOfLine n.text with
+      | some name =>
         .ok (CabsExpression (locOf n.loc) (CabsEident (identAt n.loc name)))
-      | _ => .error (errMalformed n.kind "reference without a name" (nodePos n))
+      | none => .error (errMalformed n.kind "reference without a name" (nodePos n))
     | "UnaryOperator" =>
       let scan := lineScan n.text
-      let op := match scan.quoted.reverse with
-        | op :: _ => op
-        | [] => ""
+      let op := match scan.groups with
+        | _ :: (op, _) :: _ => op
+        | _ => ""
       let isPrefix := scan.tailWords.any (fun w => w == "prefix")
       match expressionChildren n with
       | [child] => do
-        let operand ← mapExpr ctx child
-        let l := locOf n.loc
-        match op with
-        | "++" => .ok (CabsExpression l
-            (if isPrefix then CabsEpreincr operand else CabsEpostincr operand))
-        | "--" => .ok (CabsExpression l
-            (if isPrefix then CabsEpredecr operand else CabsEpostdecr operand))
-        | _ =>
-          match unaryOperatorOf op with
-          | some u => .ok (CabsExpression l (CabsEunary u operand))
-          | none => .error (errUnsupported n.kind
-              s!"unary operator '{op}' has no Cabs form" (nodePos n))
+        -- `__extension__` marks an expression whose extension diagnostics GCC
+        -- suppressed; it is a wrapper, not an operator the syntax carries.
+        if op == "__extension__" then mapExpr ctx child
+        else
+          let operand ← mapExpr ctx child
+          let l := locOf n.loc
+          match op with
+          | "++" => .ok (CabsExpression l
+              (if isPrefix then CabsEpreincr operand else CabsEpostincr operand))
+          | "--" => .ok (CabsExpression l
+              (if isPrefix then CabsEpredecr operand else CabsEpostdecr operand))
+          | _ =>
+            match unaryOperatorOf op with
+            | some u => .ok (CabsExpression l (CabsEunary u operand))
+            | none => .error (errUnsupported n.kind
+                s!"unary operator '{op}' has no Cabs form" (nodePos n))
       | ks => .error (errMalformed n.kind
           s!"expected one operand, found {ks.length}" (nodePos n))
     | "BinaryOperator" =>
       let scan := lineScan n.text
-      let op := match scan.quoted.reverse with
-        | op :: _ => op
-        | [] => ""
+      let op := match scan.groups with
+        | _ :: (op, _) :: _ => op
+        | _ => ""
       match expressionChildren n with
       | [lhsN, rhsN] => do
         let lhs ← mapExpr ctx lhsN
@@ -1627,48 +1819,176 @@ is dropped and its operand mapped; a kind with no Cabs form is refused. -/
               s!"binary operator '{op}' has no Cabs form" (nodePos n))
       | ks => .error (errMalformed n.kind
           s!"expected two operands, found {ks.length}" (nodePos n))
+    | "CompoundAssignOperator" =>
+      let op := match (lineScan n.text).groups with
+        | _ :: (op, _) :: _ => op
+        | _ => ""
+      match expressionChildren n with
+      | [lhsN, rhsN] => do
+        let lhs ← mapExpr ctx lhsN
+        let rhs ← mapExpr ctx rhsN
+        match assignmentOpOf op with
+        | some a => .ok (CabsExpression (locOf n.loc) (CabsEassign a lhs rhs))
+        | none => .error (errUnsupported n.kind
+            s!"compound assignment operator '{op}' has no Cabs form" (nodePos n))
+      | ks => .error (errMalformed n.kind
+          s!"expected two operands, found {ks.length}" (nodePos n))
+    | "CallExpr" =>
+      match expressionChildren n with
+      | callee :: args => do
+        let f ← mapExpr ctx callee
+        let args' ← args.mapM (mapExpr ctx)
+        .ok (CabsExpression (locOf n.loc) (CabsEcall f args' (some (Attrs []))))
+      | [] => .error (errMalformed n.kind "a call without a callee" (nodePos n))
+    | "MemberExpr" =>
+      match expressionChildren n, memberAccessOf n with
+      | [base], some (indirect, name) => do
+        let b ← mapExpr ctx base
+        let id := identAt n.loc name
+        .ok (CabsExpression (locOf n.loc)
+          (if indirect then CabsEmemberofptr b id else CabsEmemberof b id))
+      | [_], none => .error (errMalformed n.kind
+          "member access without a printed name" (nodePos n))
+      | ks, _ => .error (errMalformed n.kind
+          s!"expected one base operand, found {ks.length}" (nodePos n))
+    | "ArraySubscriptExpr" =>
+      match expressionChildren n with
+      | [b, i] => do
+        let be ← mapExpr ctx b
+        let ie ← mapExpr ctx i
+        .ok (CabsExpression (locOf n.loc) (CabsEsubscript be ie))
+      | ks => .error (errMalformed n.kind
+          s!"expected a base and an index, found {ks.length}" (nodePos n))
+    | "ConditionalOperator" =>
+      match expressionChildren n with
+      | [c, t, e] => do
+        let ce ← mapExpr ctx c
+        let te ← mapExpr ctx t
+        let ee ← mapExpr ctx e
+        .ok (CabsExpression (locOf n.loc) (CabsEcond ce te ee))
+      | ks => .error (errMalformed n.kind
+          s!"expected three operands, found {ks.length}" (nodePos n))
+    | "BinaryConditionalOperator" =>
+      match expressionChildren n with
+      | [control, o1, o2, fals] =>
+        if o1.kind != "OpaqueValueExpr" || o2.kind != "OpaqueValueExpr" then
+          .error (errMalformed n.kind
+            "the two hidden operands of a GNU ?: are not OpaqueValueExpr nodes"
+            (nodePos n))
+        else do
+          let ce ← mapExpr ctx control
+          let fe ← mapExpr ctx fals
+          .ok (CabsExpression (locOf n.loc) (CabsEcondGNU ce fe))
+      | ks => .error (errMalformed n.kind
+          s!"expected four operands, found {ks.length}" (nodePos n))
+    | "CompoundLiteralExpr" => do
+      let tn ← parseNodeType ctx.env n
+      match expressionChildren n with
+      | [child] =>
+        if child.kind != "InitListExpr" then
+          .error (errMalformed n.kind
+            s!"a compound literal's entry list is a {child.kind}, not an InitListExpr"
+            (nodePos child))
+        else do
+          let entries ← mapInitEntries ctx child
+          .ok (CabsExpression (locOf n.loc) (CabsEcompound tn entries))
+      | ks => .error (errMalformed n.kind
+          s!"expected one initializer list, found {ks.length}" (nodePos n))
+    | "StmtExpr" =>
+      match expressionChildren n with
+      | [body] =>
+        if body.kind != "CompoundStmt" then
+          .error (errMalformed n.kind
+            s!"a statement expression's body is a {body.kind}, not a CompoundStmt"
+            (nodePos body))
+        else do
+          let ss ← mapStatements ctx
+            (body.children.filter (fun c => !isTypeNodeKind c.kind && !isAttrKind c.kind))
+          .ok (CabsExpression (locOf n.loc) (CabsEgcc_statement ss))
+      | ks => .error (errMalformed n.kind
+          s!"expected one compound-statement body, found {ks.length}" (nodePos n))
+    | "GenericSelectionExpr" =>
+      let selected := n.children.filter (fun c =>
+        (c.kind == "case" || c.kind == "default") &&
+          (lineScan c.text).tailWords.any (fun w => w == "selected"))
+      match selected with
+      | [c] => do
+        let e ← soleExprChild c
+        let mapped ← mapExpr ctx e
+        .ok (CabsExpression (locOf n.loc) mapped.2)
+      | [] => .error (errMalformed n.kind
+          "the generic selection marks no association as selected" (nodePos n))
+      | _ => .error (errMalformed n.kind
+          "the generic selection marks more than one association as selected"
+          (nodePos n))
+    | "UnaryExprOrTypeTraitExpr" =>
+      let scan := lineScan n.text
+      let isAlign := scan.tailWords.any (fun w =>
+        w == "alignof" || w == "_Alignof" || w == "__alignof__")
+      match expressionChildren n with
+      | [] =>
+        match scan.groups with
+        | _ :: (operand, canonical) :: _ => do
+          let tn ← match parseTypeStringWith ctx.env operand canonical with
+            | .ok tn => pure tn
+            | .error e => .error { e with position :=
+                if e.position == unknownPos then nodePos n else e.position }
+          if isAlign then
+            .ok (CabsExpression (locOf n.loc) (CabsEalignof tn))
+          else .ok (CabsExpression (locOf n.loc) (CabsEsizeof_type tn))
+        | _ => .error (errMalformed n.kind
+            "a type trait without an operand type" (nodePos n))
+      | [c] =>
+        if isAlign then
+          .error (errUnsupported n.kind
+            "alignof of an expression has no Cabs form" (nodePos n))
+        else do
+          let e ← mapExpr ctx c
+          .ok (CabsExpression (locOf n.loc) (CabsEsizeof_expr e))
+      | ks => .error (errMalformed n.kind
+          s!"expected zero or one operand, found {ks.length}" (nodePos n))
     | "CStyleCastExpr" => do
       let tn ← parseNodeType ctx.env n
       let child ← soleExprChild n
       let e ← mapExpr ctx child
       .ok (CabsExpression (locOf n.loc) (CabsEcast tn e))
-    | "UnaryExprOrTypeTraitExpr" =>
-      let scan := lineScan n.text
-      match scan.groups with
-      | _ :: (operand, canonical) :: _ =>
-        match parseTypeStringWith ctx.env operand canonical with
-        | .error e => .error { e with position :=
-            if e.position == unknownPos then nodePos n else e.position }
-        | .ok tn =>
-          let l := locOf n.loc
-          if scan.tailWords.any (fun w => w == "alignof" || w == "_Alignof" ||
-              w == "__alignof__") then
-            .ok (CabsExpression l (CabsEalignof tn))
-          else .ok (CabsExpression l (CabsEsizeof_type tn))
-      | _ => do
-        let child ← soleExprChild n
-        let e ← mapExpr ctx child
-        .ok (CabsExpression (locOf n.loc) (CabsEsizeof_expr e))
+    | "VAArgExpr" => do
+      let tn ← parseNodeType ctx.env n
+      let child ← soleExprChild n
+      let e ← mapExpr ctx child
+      .ok (CabsExpression (locOf n.loc) (CabsEva_arg e tn))
+    | "RecoveryExpr" =>
+      .error (errUnsupported n.kind
+        "recovered subexpressions are not a term; the refusal is the plan's explicit disposition"
+        (nodePos n))
+    | "AtomicExpr" =>
+      .error (errUnsupported n.kind
+        "an atomic-builtin operation has no Cabs form" (nodePos n))
     | kind =>
       .error (errUnsupported kind
-        "node kind has no mapped Cabs expression in the declaration pass" (nodePos n))
+        s!"node kind '{kind}' has no mapped Cabs expression" (nodePos n))
+
+/-- Map the positional entries of an `InitListExpr`. Designators are absent from
+the profile; a `DesignatedInitExpr` is outside the table and refused. -/
+  private partial def mapInitEntries (ctx : DeclCtx) (n : Node) :
+      Except ImportError (List (Option (List designator) × initializer_)) :=
+    let rec go : List Node →
+        Except ImportError (List (Option (List designator) × initializer_))
+      | [] => pure []
+      | k :: rest => do
+        let init ← mapInitializer ctx k
+        let more ← go rest
+        pure ((none, init) :: more)
+    go (expressionChildren n)
 
 /-- Map a declaration's initializer. The wrapper kinds are the same as for an
 expression; a list is positional. -/
   private partial def mapInitializer (ctx : DeclCtx) (n : Node) :
       Except ImportError initializer_ :=
     match n.kind with
-    | "InitListExpr" =>
-      let rec entries : List Node →
-          Except ImportError (List (Option (List designator) × initializer_))
-        | [] => pure []
-        | k :: rest => do
-          let init ← mapInitializer ctx k
-          let more ← entries rest
-          pure ((none, init) :: more)
-      match entries (expressionChildren n) with
-      | .ok es => .ok (Init_list (locOf n.loc) es)
-      | .error e => .error e
+    | "InitListExpr" => do
+      let es ← mapInitEntries ctx n
+      .ok (Init_list (locOf n.loc) es)
     | "ImplicitValueInitExpr" =>
       .ok (Init_expr (constantExpr n.loc (CabsInteger_const ("0", none))))
     | "ImplicitCastExpr" | "ParenExpr" | "ConstantExpr" => do
@@ -1677,6 +1997,220 @@ expression; a list is positional. -/
     | _ => do
       let e ← mapExpr ctx n
       .ok (Init_expr e)
+
+/-- One Cabs statement list per CompoundStmt child, in document order. -/
+  private partial def mapStatements (ctx : DeclCtx) (nodes : List Node) :
+      Except ImportError (List cabs_statement) :=
+    let rec go : List Node → Except ImportError (List cabs_statement)
+      | [] => pure []
+      | k :: rest => do
+        let here ← mapStmt ctx k
+        let more ← go rest
+        pure (here ++ more)
+    go nodes
+
+/-- A block declaration: one `CabsSdecl` per `VarDecl`, and a `StaticAssertDecl`
+kept as a static-assert declaration. -/
+  private partial def mapDeclStmt (ctx : DeclCtx) (n : Node) :
+      Except ImportError (List cabs_statement) :=
+    let kids := n.children.filter (fun c => !isTypeNodeKind c.kind && !isAttrKind c.kind)
+    let rec go : List Node → Except ImportError (List cabs_statement)
+      | [] => pure []
+      | c :: rest =>
+        match c.kind with
+        | "VarDecl" => do
+          let d ← varDeclarationOf ctx c
+          let more ← go rest
+          pure (statementOf c.loc (CabsSdecl d) :: more)
+        | "StaticAssertDecl" => do
+          let d ← staticAssertDeclaration ctx c
+          let more ← go rest
+          pure (statementOf c.loc (CabsSdecl d) :: more)
+        | k => .error (errUnsupported k
+            "node kind inside a DeclStmt has no mapped Cabs declaration" (nodePos c))
+    go kids
+
+/-- A file-scope or block `VarDecl` as a Cabs declaration, its initializer being
+the last expression child. -/
+  private partial def varDeclarationOf (ctx : DeclCtx) (n : Node) :
+      Except ImportError cabs_declaration := do
+    let name ← requireName n
+    let tn ← parseNodeType ctx.env n
+    let decl := declaratorOfType tn name (locOf n.loc)
+    let init ←
+      match expressionChildren n with
+      | [] => pure none
+      | cs =>
+        match cs.reverse.head? with
+        | some c => do
+          let i ← mapInitializer ctx c
+          pure (some i)
+        | none => pure none
+    .ok (Declaration_base (Attrs [])
+      (specifiersOf (specsOf tn) (qualsOf tn) (storageOfNode n) [])
+      [InitDecl (locOf n.loc) decl init])
+
+  private partial def staticAssertDeclaration (ctx : DeclCtx) (n : Node) :
+      Except ImportError cabs_declaration := do
+    let exprChild := n.children.find?
+      (fun c => !isTypeNodeKind c.kind && !isAttrKind c.kind && c.kind != "StringLiteral")
+    let msgChild := n.children.find? (fun c => c.kind == "StringLiteral")
+    match exprChild, msgChild with
+    | some e, some m => do
+      let cond ← mapExpr ctx e
+      let parts := match stringLiteralsOf m.text with
+        | text :: _ => splitBody text.toList
+        | [] => []
+      .ok (Declaration_static_assert
+        (Static_assert cond (none, [(locOf m.loc, parts)])))
+    | _, _ => .error (errMalformed "StaticAssertDecl"
+        "expected a condition and a message literal" (nodePos n))
+
+/-- Map one statement node to the Cabs statements it produces. A `DeclStmt`
+with several `VarDecl`s is several `CabsSdecl`s; a wrapper contributes none.
+Any other node is an expression statement, and a kind with no Cabs form is
+refused by the expression mapper's default rule. -/
+  private partial def mapStmt (ctx : DeclCtx) (n : Node) :
+      Except ImportError (List cabs_statement) :=
+    let kids := expressionChildren n
+    match n.kind with
+    | "CompoundStmt" => do
+      let ss ← mapStatements ctx kids
+      .ok [statementOf n.loc (CabsSblock ss)]
+    | "DeclStmt" => mapDeclStmt ctx n
+    | "StaticAssertDecl" => do
+      let d ← staticAssertDeclaration ctx n
+      .ok [statementOf n.loc (CabsSdecl d)]
+    | "IfStmt" =>
+      match kids with
+      | [c, t] => do
+        let ce ← mapExpr ctx c
+        let ts ← mapStmt ctx t
+        .ok [statementOf n.loc (CabsSif ce (asStatement t.loc ts) none)]
+      | [c, t, e] => do
+        let ce ← mapExpr ctx c
+        let ts ← mapStmt ctx t
+        let es ← mapStmt ctx e
+        .ok [statementOf n.loc
+          (CabsSif ce (asStatement t.loc ts) (some (asStatement e.loc es)))]
+      | ks => .error (errMalformed n.kind
+          s!"expected a condition and one or two branches, found {ks.length}"
+          (nodePos n))
+    | "WhileStmt" =>
+      match kids with
+      | [c, b] => do
+        let ce ← mapExpr ctx c
+        let bs ← mapStmt ctx b
+        .ok [statementOf n.loc (CabsSwhile ce (asStatement b.loc bs))]
+      | ks => .error (errMalformed n.kind
+          s!"expected two children, found {ks.length}" (nodePos n))
+    | "DoStmt" =>
+      match kids with
+      | [b, c] => do
+        let bs ← mapStmt ctx b
+        let ce ← mapExpr ctx c
+        .ok [statementOf n.loc (CabsSdo ce (asStatement b.loc bs))]
+      | ks => .error (errMalformed n.kind
+          s!"expected two children, found {ks.length}" (nodePos n))
+    | "SwitchStmt" =>
+      match kids with
+      | [c, b] => do
+        let ce ← mapExpr ctx c
+        let bs ← mapStmt ctx b
+        .ok [statementOf n.loc (CabsSswitch ce (asStatement b.loc bs))]
+      | ks => .error (errMalformed n.kind
+          s!"expected two children, found {ks.length}" (nodePos n))
+    | "ForStmt" =>
+      match forSlots n with
+      | [initSlot, cvSlot, condSlot, incSlot, bodySlot] => do
+        match cvSlot with
+        | some c => .error (errUnsupported n.kind
+            "a for-statement condition variable has no mapped Cabs form" (nodePos c))
+        | none => pure ()
+        let initClause ←
+          match initSlot with
+          | none => pure none
+          | some i =>
+            if i.kind == "DeclStmt" then
+              match (i.children.filter (fun c =>
+                  !isTypeNodeKind c.kind && !isAttrKind c.kind)).find?
+                  (fun c => c.kind == "VarDecl") with
+              | some v => do
+                let d ← varDeclarationOf ctx v
+                pure (some (FC_decl (locOf i.loc) d))
+              | none => .error (errMalformed n.kind
+                  "a declaration for-initializer holds no VarDecl" (nodePos i))
+            else do
+              let e ← mapExpr ctx i
+              pure (some (FC_expr e))
+        let cond ← match condSlot with
+          | none => pure none
+          | some c => do
+            let e ← mapExpr ctx c
+            pure (some e)
+        let inc ← match incSlot with
+          | none => pure none
+          | some c => do
+            let e ← mapExpr ctx c
+            pure (some e)
+        match bodySlot with
+        | some b => do
+          let bs ← mapStmt ctx b
+          .ok [statementOf n.loc
+            (CabsSfor initClause cond inc (asStatement b.loc bs))]
+        | none => .error (errMalformed n.kind
+            "a for statement prints no body" (nodePos n))
+      | slots => .error (errMalformed n.kind
+          s!"expected five for-clause slots, found {slots.length}" (nodePos n))
+    | "CaseStmt" =>
+      match kids with
+      | [v, b] => do
+        let ve ← mapExpr ctx v
+        let bs ← mapStmt ctx b
+        .ok [statementOf n.loc (CabsScase ve (asStatement b.loc bs))]
+      | [lo, hi, b] => do
+        let loe ← mapExpr ctx lo
+        let hie ← mapExpr ctx hi
+        let bs ← mapStmt ctx b
+        .ok [statementOf n.loc (CabsScaseGNU loe hie (asStatement b.loc bs))]
+      | ks => .error (errMalformed n.kind
+          s!"expected a value and a body, found {ks.length}" (nodePos n))
+    | "DefaultStmt" =>
+      match kids with
+      | [b] => do
+        let bs ← mapStmt ctx b
+        .ok [statementOf n.loc (CabsSdefault (asStatement b.loc bs))]
+      | ks => .error (errMalformed n.kind
+          s!"expected one child, found {ks.length}" (nodePos n))
+    | "LabelStmt" =>
+      match kids with
+      | [b] => do
+        let bs ← mapStmt ctx b
+        match (lineScan n.text).groups.head? with
+        | some (name, _) =>
+          .ok [statementOf n.loc
+            (CabsSlabel (identAt n.loc name) (asStatement b.loc bs))]
+        | none => .error (errMalformed n.kind "label without a name" (nodePos n))
+      | ks => .error (errMalformed n.kind
+          s!"expected one child, found {ks.length}" (nodePos n))
+    | "GotoStmt" =>
+      match (lineScan n.text).groups.head? with
+      | some (name, _) => .ok [statementOf n.loc (CabsSgoto (identAt n.loc name))]
+      | none => .error (errMalformed n.kind "goto without a label name" (nodePos n))
+    | "BreakStmt" => .ok [statementOf n.loc CabsSbreak]
+    | "ContinueStmt" => .ok [statementOf n.loc CabsScontinue]
+    | "NullStmt" => .ok [statementOf n.loc CabsSnull]
+    | "ReturnStmt" =>
+      match kids with
+      | [] => .ok [statementOf n.loc (CabsSreturn none)]
+      | [e] => do
+        let ee ← mapExpr ctx e
+        .ok [statementOf n.loc (CabsSreturn (some ee))]
+      | ks => .error (errMalformed n.kind
+          s!"expected at most one return operand, found {ks.length}" (nodePos n))
+    | _ => do
+      let e ← mapExpr ctx n
+      .ok [statementOf n.loc (CabsSexpr e)]
 
 end
 
@@ -1749,17 +2283,17 @@ private def functionShape (ctx : DeclCtx) (n : Node) (name : String)
 
 private def mapFunctionDecl (ctx : DeclCtx) (n : Node) :
     Except ImportError (List external_declaration) := do
+  let name ← requireName n
+  let kids := n.children.filter (fun c => c.kind == "ParmVarDecl")
+  let params ← kids.mapM (parameterDecl ctx)
+  let (retSpecs, retQuals, decl) ← functionShape ctx n name params
+  let specs := specifiersOf retSpecs retQuals (storageOfNode n) (funcSpecsOfNode n)
   match n.children.find? (fun c => c.kind == "CompoundStmt") with
-  | some body =>
-    .error (errUnsupported "CompoundStmt"
-      "function body: statements are not mapped by the declaration pass"
-      (body.loc.getD (nodePos n)))
-  | none => do
-    let name ← requireName n
-    let kids := n.children.filter (fun c => c.kind == "ParmVarDecl")
-    let params ← kids.mapM (parameterDecl ctx)
-    let (retSpecs, retQuals, decl) ← functionShape ctx n name params
-    let specs := specifiersOf retSpecs retQuals (storageOfNode n) (funcSpecsOfNode n)
+  | some body => do
+    let stmts ← mapStmt ctx body
+    .ok [EDecl_func (FunDef (locOf n.loc) (Attrs []) specs decl
+      (asStatement body.loc stmts))]
+  | none =>
     .ok [EDecl_decl (Declaration_base (Attrs []) specs
       [InitDecl (locOf n.loc) decl none])]
 
@@ -1774,21 +2308,8 @@ private def mapTypedefDecl (ctx : DeclCtx) (n : Node) :
 
 private def mapVarDecl (ctx : DeclCtx) (n : Node) :
     Except ImportError (List external_declaration) := do
-  let name ← requireName n
-  let tn ← parseNodeType ctx.env n
-  let decl := declaratorOfType tn name (locOf n.loc)
-  let init ←
-    match expressionChildren n with
-    | [] => pure none
-    | cs =>
-      match cs.reverse.head? with
-      | some c => do
-        let i ← mapInitializer ctx c
-        pure (some i)
-      | none => pure none
-  .ok [EDecl_decl (Declaration_base (Attrs [])
-    (specifiersOf (specsOf tn) (qualsOf tn) (storageOfNode n) [])
-    [InitDecl (locOf n.loc) decl init])]
+  let d ← varDeclarationOf ctx n
+  .ok [EDecl_decl d]
 
 private def recordFields (n : Node) : List Node :=
   n.children.filter (fun c => c.kind == "FieldDecl")
@@ -1878,19 +2399,8 @@ private def mapEnumDecl (ctx : DeclCtx) (n : Node) :
 
 private def mapStaticAssert (ctx : DeclCtx) (n : Node) :
     Except ImportError (List external_declaration) := do
-  let exprChild := n.children.find?
-    (fun c => !isTypeNodeKind c.kind && !isAttrKind c.kind && c.kind != "StringLiteral")
-  let msgChild := n.children.find? (fun c => c.kind == "StringLiteral")
-  match exprChild, msgChild with
-  | some e, some m => do
-    let cond ← mapExpr ctx e
-    let parts := match stringLiteralsOf m.text with
-      | text :: _ => splitBody text.toList
-      | [] => []
-    .ok [EDecl_decl (Declaration_static_assert
-      (Static_assert cond (none, [(locOf m.loc, parts)])))]
-  | _, _ => .error (errMalformed "StaticAssertDecl"
-      "expected a condition and a message literal" (nodePos n))
+  let d ← staticAssertDeclaration ctx n
+  .ok [EDecl_decl d]
 
 /-- Map one top-level declaration to its Cabs external declarations. -/
 private def mapDecl (ctx : DeclCtx) (n : Node) :

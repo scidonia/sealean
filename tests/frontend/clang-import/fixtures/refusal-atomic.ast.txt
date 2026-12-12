@@ -1,0 +1,9 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x2001 </src/lib/nss.c:60:1, col:12> col:6 atomic_holder 'void (void)'
+| `-CompoundStmt 0x2002 </src/lib/nss.c:60:14, col:20>
+|   `-ReturnStmt 0x2003 </src/lib/nss.c:61:2, col:10>
+|   | |-AtomicExpr 0x5e38fc0c9e28 <line:61:5, col:9> 'bool' __atomic_test_and_set
+|   | | |-ImplicitCastExpr 0x5e38fc0c9e10 <col:28, col:5> 'char *' <BitCast>
+|   | | | `-ParenExpr 0x5e38fc0c9d48 <col:28, col:5> 'atomic_flag *'
+|   | | |   `-UnaryOperator 0x5e38fc0c9d30 <col:5, col:6> 'atomic_flag *' prefix '&' cannot overflow
+|   | | |     `-DeclRefExpr 0x5e38fc0c9ca8 <col:6> 'atomic_flag':'_Atomic(struct (unnamed struct at /nix/store/pkb2bibhgwnnnjcngk6h95db9mjfy7k0-gcc-15.3.0/lib/gcc/x86_64-unknown-linux-gnu/15.3.0/include/stdatomic.h:226:17))' lvalue Var 0x5e38fc169940 'nss_init_started' 'atomic_flag':'_Atomic(struct (unnamed struct at /nix/store/pkb2bibhgwnnnjcngk6h95db9mjfy7k0-gcc-15.3.0/lib/gcc/x86_64-unknown-linux-gnu/15.3.0/include/stdatomic.h:226:17))'

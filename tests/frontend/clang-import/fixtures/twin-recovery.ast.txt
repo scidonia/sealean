@@ -1,0 +1,4 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x3001 </src/lib/nss.c:40:1, col:12> col:6 recovery_holder 'void (void)'
+| `-CompoundStmt 0x3002 </src/lib/nss.c:40:14, line:42:1>
+|   `-ReturnStmt 0x3003 </src/lib/nss.c:41:2, col:10>

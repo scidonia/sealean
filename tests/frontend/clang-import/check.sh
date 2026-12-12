@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Clang printed-text-AST importer and run the importer harness.
 #
-# usage: check.sh [--read] [--decls] [--help]
+# usage: check.sh [--read] [--decls] [--exprs] [--refusals] [--help]
 #
 # The script builds `Sealean.C.Frontend.ClangImport` (which builds the reader
 # and the vendored Cabs syntax), runs `ImportRun.lean`, prints the driver's
@@ -15,9 +15,11 @@ cd "$root" || exit 2
 
 usage() {
   cat <<'USAGE'
-usage: check.sh [--read] [--decls] [--help]
+usage: check.sh [--read] [--decls] [--exprs] [--refusals] [--help]
   --read      read the committed excerpts and check the reader's four rows
   --decls     read the committed declaration excerpts and check the S2 rows
+  --exprs     read the expression and statement excerpts and check the S3 rows
+  --refusals  read the refusal excerpts and check the S3 refusal rows
   --help      show this message
   (no args)   run --read
 USAGE
@@ -34,7 +36,7 @@ esac
 if [ $# -gt 0 ]; then
   for arg in "$@"; do
     case "$arg" in
-      --read|--decls) ;;
+      --read|--decls|--exprs|--refusals) ;;
       *) usage >&2; exit 2 ;;
     esac
   done

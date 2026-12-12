@@ -10,27 +10,35 @@ line on stderr, and the run ends with `N passed, M failed`. The harness exits
 `0` when every selected row passed, `1` on a row failure and `2` on a usage,
 setup or build error.
 
-The harness has two modes. `--read` reads the three committed reader excerpts and
-runs the five reader rows; `--decls` reads the S2 fixtures and runs the seven
-declaration rows; the modes may be given together, and the total line counts the
-union. With no argument it runs `--read`; `--help` prints the usage and exits 0;
-any other argument prints the usage on stderr and exits 2 without building or
-running a row.
+The harness has four modes. `--read` runs the five reader rows on three committed
+excerpts; `--decls` runs the seven declaration rows on the S2 fixtures; `--exprs`
+runs the six expression rows on four committed excerpts; `--refusals` runs the
+six refusal-and-twin rows. The modes may be given together, and the total line
+counts the union — `--read --decls --exprs --refusals` totals twenty-four. With
+no argument it runs `--read`; `--help` prints the usage and exits 0; any other
+argument prints the usage on stderr and exits 2 without building or running a
+row. Each mode pre-reads every fixture it needs, so an unreadable one is a
+`setup:` line and exit 2 before any row.
 
 ## Scope of this section
 
-The sections below bind slices S1 and S2. S1 binds the reader
+The sections below bind slices S1, S2 and S3. S1 binds the reader
 (`Sealean/C/Frontend/ClangAst.lean`), the harness (`check.sh`), the driver
 (`ImportRun.lean`) and its excerpts plus their manifest, and states the input
 grammar as built, by exercising it. S2 binds the type environment and the
 declaration mapping (`Sealean/C/Frontend/ClangImport.lean`) and its fixtures.
+S3 binds the expression and statement mapping and the refusal corpus
+(`ClangImport.lean` continued) and its four expression excerpts plus the
+refusal excerpts.
 
-CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's. **CL1** — the input and
-trusted-frontend boundary as a stated claim — is pinned with the page at slice
-S6, because the slices ship no normative document beyond the module comments;
-the rows here fix the grammar those words will describe, and CL1's statement
-must not contradict them. Later slices append their own `### CL<n>` sections to
-this file.
+CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's; CL6 and CL7 are S3's.
+**CL1** — the input and trusted-frontend boundary as a stated claim — is pinned
+with the page at slice S6, because the slices ship no normative document beyond
+the module comments; the rows here fix the grammar those words will describe,
+and CL1's statement must not contradict them. Later slices append their own
+`### CL<n>` sections to this file, so the sections stand in the order they were
+pinned — CL2, CL3, CL4, CL5, CL13, CL6, CL7 — and the ids are the ledger's, not a
+reading sequence.
 
 One revision is recorded rather than silently absorbed. The S1 sections carry
 the filter's **containment clause** — a loc-less node whose nearest located
@@ -405,6 +413,148 @@ not a _Generic selection`; controls the other six. Cut H2: `parsePrintedExpr`
 grows a catch-all that accepts any parenthesised text as `CabsEident` →
 `typeof-operand-refusal` reds with `expected a unresolvedType refusal, the
 import succeeded`; controls the other six.
+
+### CL6 — the expression and statement mapping
+
+Five rows pin the mapping over four committed excerpts, and a sixth pins the
+coverage relation that makes the criterion checkable at all.
+
+**Actor.** A developer running `bash tests/frontend/clang-import/check.sh
+--exprs` from the repository root.
+
+**External boundary.** The process boundary of that command. The harness builds
+`Sealean.C.Frontend.ClangAst` and `Sealean.C.Frontend.ClangImport` and runs
+`lake env lean --run tests/frontend/clang-import/ImportRun.lean --exprs`; the
+driver imports each excerpt with `importUnit roots astText layoutText` and
+inspects the imported `translation_unit`. The rows are never phrased as a call
+to `mapExpr`, `mapStmt`, the selection desugar or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `fixtures/open-body.ast.txt` | the pinned `lib/fs/open/open.c` `samedev_openat` definition (source 31-41): a `DeclStmt` with an `InitListExpr`, and a `ReturnStmt` calling `my_openat2__` |
+| `fixtures/getnum-generic.ast.txt` | `subordinateio`'s `append_range` definition: the real `lib/atoi/getnum.h` expansion, with a statement expression, a `_Generic` selection and a compound literal |
+| `fixtures/expr-members.ast.txt` | `getdef`'s `getdef_bool`, the smallest pinned function carrying a member access, a C-style cast, a string literal and an `if` |
+| `fixtures/gnu-cond.ast.txt` | `subordinateio`'s `reallocarrayf`: the `lib/alloc/reallocf.h` `BinaryConditionalOperator` |
+| `fixtures/predefined-value.ast.txt` | the `commonio` `__PRETTY_FUNCTION__` node with its `StringLiteral` child |
+| `fixtures/manifest.tsv` | every excerpt's unit, selector, line range, substitution and project-node count; crafted ones labelled `crafted` |
+| `extract-excerpts.sh` | regenerates every excerpt from a dump, rewriting roots and absolutizing a relative endpoint |
+| `ImportRun.lean`, `ClangImport.lean` | the rows and the subject |
+
+**Observable outcome.** `PASS` on all six rows; the assertions:
+
+1. **`exprs-tu`** — `open-body.ast.txt` imports to a `translation_unit` equal to
+   the expected one under the comparator: the body's two statements, the
+   `DeclStmt`'s `InitListExpr` with its implicit zero entry and its bitwise-or
+   entries, and the `ReturnStmt`'s call whose arguments are the bare operands of
+   their `ImplicitCastExpr`s plus a unary address-of and a `sizeof` **type**
+   form. It also checks every string literal's decoded byte count against its
+   printed array bound. A mismatch reports its path and the first differing
+   constructor or index (the observed cut message is
+   `decls[0].func.body.statements: expected more elements at index 1`).
+2. **`exprs-generic`** — `getnum-generic.ast.txt`'s declaration carries a
+   `CabsEgcc_statement`; its block's last statement is the value; the `_Generic`
+   is the **selected association only** (no `CabsEgeneric` remains), and the
+   compound literal is a `CabsEcompound` whose one entry is the zero constant.
+3. **`exprs-members`** — `expr-members.ast.txt`: the `if`'s condition is the
+   expected `CabsEbinary`, the member access is `CabsEmemberofptr` and never
+   `CabsEmemberof`, the cast's destination is the expected `type_name`, and the
+   string literal's bytes are the source text with `#bytes + 1` equal to its
+   printed bound.
+4. **`exprs-gnu-cond`** — `gnu-cond.ast.txt`: the `?:` is `CabsEcondGNU` of the
+   control and the false operand, and neither `OpaqueValueExpr` child is
+   emitted as an operand.
+5. **`exprs-coverage`** — the ten-construct table below; each entry names the
+   row that exercises it, and the row fails naming the construct when a row
+   failed or when an entry names a row this run did not pass.
+6. **`predefined-value`** — the emitted `CabsEstring`'s bytes equal the node's
+   `StringLiteral` child's text and `#bytes + 1` equals the bound in the node's
+   own `'const char[N]'`.
+
+**The ten-construct coverage table.** This is the criterion's force; it is a
+table in the driver, not prose.
+
+| # | Construct | Row |
+|---:|---|---|
+| 1 | call with implicit-cast-prefixed arguments | `exprs-tu` |
+| 2 | member access through `->` | `exprs-members` |
+| 3 | C-style cast | `exprs-members` |
+| 4 | string literal | `exprs-members` |
+| 5 | `sizeof` type form | `exprs-tu` |
+| 6 | initializer list | `exprs-tu` |
+| 7 | GNU statement expression | `exprs-generic` |
+| 8 | `_Generic` selection, desugared | `exprs-generic` |
+| 9 | GNU `?:` | `exprs-gnu-cond` |
+| 10 | `if` | `exprs-members` |
+
+The compound literal is exercised by `exprs-generic` and is not a coverage entry,
+because C6's list does not name it.
+
+**Focused command.** `bash tests/frontend/clang-import/check.sh --exprs`, run on
+the worker after `~/.elan/bin/lake build`.
+
+**Mock shape.** None: checked-in text and the built library, no clock, network,
+model, service or mutable global.
+
+### CL7 — the refusal corpus and the closed table
+
+Three refusals and their twins pin the default rule, which is what makes the
+mapping table closed.
+
+**Actor, boundary and mock shape.** As CL6, with mode `--refusals`.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `fixtures/refusal-recovery.ast.txt` | the `nss.c` `RecoveryExpr` site; its twin is the same excerpt minus that subtree |
+| `fixtures/refusal-atomic.ast.txt` | the `nss.c` `AtomicExpr` site; twin likewise |
+| `fixtures/refusal-unknown.ast.txt` | a crafted node kind outside the table inside an otherwise valid function; twin likewise |
+| `fixtures/manifest.tsv` | records which excerpts are crafted |
+| `ImportRun.lean`, `ClangImport.lean` | the rows and the subject |
+
+**Observable outcome.** `PASS` on all six rows. Each `refuse-*` row asserts
+kind `unsupportedNode`, the printed kind as construct, and the node's own
+position; each `twin-*` row asserts the same excerpt without that subtree
+imports, so a refusal cannot pass by refusing everything. A row that returns a
+program prints `expected a unsupportedNode refusal, the import succeeded`.
+
+**Non-vacuity, cuts K–T.**
+
+| cut | edit | must red | controls |
+| --- | --- | --- | --- |
+| K *(observed)* | `CabsSblock` from only a block's first statement | `exprs-tu` (`expected more elements at index 1`), and `exprs-members`, `exprs-gnu-cond`, `exprs-coverage` (naming `call`) | the refusal rows and every S1/S2 row |
+| L *(observed)* | `ImplicitCastExpr` mapped to `CabsEcast` whose `type_name` is the **fabricated** `TSpec_int` with no abstract declarator, instead of dropped — never the node's printed type, which would send the cut through the type parser and import-refuse on `size_t` or `<dependent type>` before the comparator is reached | `exprs-tu` at its comparator (`decls[0].func.body.statements[1].expr.callee: expression constructors differ`, never an `unresolvedType`), and `exprs-generic` (no `CabsEgcc_statement` with the expected last statement), `exprs-members` (the `!def_loaded` `if` is missing), `exprs-gnu-cond` (its operands are casts), `exprs-coverage` (naming `call`) | the five read rows, the seven decls rows, `predefined-value`, and all six refusal/twin rows — observed 19 passed, 5 failed, exit 1 |
+| M | the selected association emitted as `CabsEgeneric` with every association | `exprs-generic`, and `exprs-coverage` (naming `_Generic`) | the other expr rows |
+| N | a `->` member access emitted as `CabsEmemberof` | `exprs-members`, and `exprs-coverage` (naming its four constructs) | the other expr rows |
+| O | `BinaryConditionalOperator` emitted as `CabsEcond` of the control and the first opaque child | `exprs-gnu-cond`, and `exprs-coverage` (naming `?:`) | the other expr rows |
+| P | one coverage entry deleted from the table | `exprs-coverage`, naming the unclaimed construct | every expr row |
+| Q | `RecoveryExpr` mapped to its first child instead of refused | `refuse-recovery` | `twin-recovery`, the other rows |
+| R | `AtomicExpr` mapped instead of refused | `refuse-atomic` | `twin-atomic`, the other rows |
+| S | the crafted unknown kind added to the table | `refuse-unknown` | `twin-unknown`, the other rows |
+| T | `PredefinedExpr` emits the enclosing function's name instead of the child's text | `predefined-value` | the other expr rows |
+
+K and L are observed reds on the current bytes; M, N, O, P, Q, R, S and T are the
+runner's set. Each cut is one line or one table entry in `ClangImport.lean`, and
+each reaches the row from the harness's own action.
+
+A cut that reds `exprs-coverage` in addition reds it because the coverage table
+reports the failed row: the second red is the coverage relation working, not a
+spill.
+
+L's three extra reds are information about the rows' **breadth**, not a spill.
+`exprs-generic`, `exprs-members` and `exprs-gnu-cond` each red at their own
+assertion because the fabricated cast lands in their operands too, and each
+reports its own failure — the generic's missing statement expression, the
+members row's missing `if`, the `?:`'s cast operands. A row that had passed
+there would have been insensitive to the wrapper drop in its own excerpt, which
+is the property these rows exist to have; the four assertion-level reds are
+therefore accepted as the control set, and the refusal rows and every S1/S2 row
+stay green as the affirmative controls.
+
+The subject's byte identity for this run: `ClangImport.lean` baseline
+`0b21e6cd…`, cut `fff092fb…`, `ImportRun.lean` unchanged.
 
 This file is test-only documentation. It gates nothing: `check.sh` does not read
 it. It records the rows' contracts, including the behavior each row rules out,
