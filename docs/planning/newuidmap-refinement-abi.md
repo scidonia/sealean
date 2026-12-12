@@ -219,11 +219,11 @@ cursor, not a byte layout.
 
 ## 7. Laws and witnesses
 
-Every law in this table is kernel-checked at the delivered revision. The item
-runner `bash tests/frontend/abi/check.sh` exits 0, and its `Check.lean` census
-reports each of the 30 theorem names within the allowed axiom set below, with
-no `sorryAx`; the concrete witnesses in the table are the runner's `--laws`
-rows, and the mutation controls are its `--controls` rows.
+Every law in this table is kernel-checked at the delivered revision.
+`bash tests/frontend/abi/check.sh` exits 0 on the delivered bytes, and its
+`Check.lean` census reports each of the 30 theorem names within the allowed
+axiom set below, with no `sorryAx`; the concrete witnesses in the table are the
+check's `--laws` rows, and the mutation controls are its `--controls` rows.
 
 | Law | Statement | Witness |
 |---|---|---|
@@ -330,7 +330,7 @@ runs no `lake`/`lean`. With the worktree synced and the pinned toolchain on the
 worker:
 
 ```sh
-~/.elan/bin/lake build Sealean.C.Source.Abi
+$HOME/.elan/bin/lake build Sealean.C.Source.Abi
 bash tests/frontend/abi/check.sh
 ```
 
@@ -338,12 +338,12 @@ The runner's groups are `--layouts` (the live diff against
 `c/newuidmap/admission/layouts.tsv`), `--laws` (the concrete witnesses),
 `--controls` (the mutated layout/law refusals) and `--docs` (this page's
 required assumption and exclusion lines). A checkout with a local toolchain may
-set `LAKE`; the runner uses `~/.elan/bin/lake` when it exists.
+set `LAKE`; the check uses `$HOME/.elan/bin/lake` when it exists.
 
 The delivered theorem census is `tests/frontend/abi/Check.lean`; the worker
-receipt `~/omp-proof receipt Sealean/C/Source/Abi.lean <evidence-dir>` binds the
-source digest and import closure, and `~/omp-proof axioms <evidence-dir>` prints
-the per-theorem assumption census.
+receipt `$HOME/omp-proof receipt Sealean/C/Source/Abi.lean <evidence-dir>` binds
+the source digest and import closure, and `$HOME/omp-proof axioms <evidence-dir>`
+prints the per-theorem assumption census.
 
 ## References
 
