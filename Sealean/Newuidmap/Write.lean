@@ -74,9 +74,6 @@ def writeFullVerified (buf : Block) (off count : Nat) (res : Int)
 
 /-! ## Proof lemmas for the buffer write -/
 
-/-- The block an allocation hands out is the heap's next identity. -/
-theorem mem_alloc_block (m : Mem) (size : Nat) : (Mem.alloc m size).2 = m.next := rfl
-
 /-- The allocation installs a fresh, wholly writable block at the next identity. -/
 theorem mem_alloc_blocks_self (m : Mem) (size : Nat) :
     (Mem.alloc m size).1.blocks m.next = some (Alloc.fresh size) := by
@@ -217,10 +214,9 @@ theorem loopEncode_request_emits {rs : List ParsedRow} {q : Nat} {bs : List UInt
 
 theorem bytesAt_writeBytes {m m' : Mem} {b : Block} {blk : Alloc}
     (hblk : m.blocks b = some blk) {off : Nat} {bs : List UInt8}
-    (hsize : off + bs.length ≤ blk.size)
     (hs : m.writeBytes b off bs = .ok m') :
     BytesAt m' b off bs := by
-  obtain ⟨-, hblk'⟩ := mem_writeBytes_spec hblk hs
+  obtain ⟨hbound, hblk'⟩ := mem_writeBytes_spec hblk hs
   intro i hi
   have hlt : off + i < (blk.writeBytes off bs).size := by
     rw [Alloc.writeBytes_size]
@@ -272,7 +268,7 @@ theorem writeMapping_spec {m : Mem} {rows : List ParsedRow} {buf : Block} {m' : 
       obtain ⟨hsize, hblk'⟩ := mem_writeBytes_spec hblk hw
       have hbAt : BytesAt m'' (Mem.alloc m (bufSize (RowsToC rows).length)).2 0
           (requestBytes rows) :=
-        bytesAt_writeBytes hblk hsize hw
+        bytesAt_writeBytes hblk hw
       have hInit : Mem.InitializedRange m'' (Mem.alloc m (bufSize (RowsToC rows).length)).2
           0 (requestBytes rows).length :=
         Mem.initializedRange_of_cells hblk' hsize
@@ -395,7 +391,7 @@ theorem writeRequest_authorized {v : Verifier} {is : List RowInputs}
 theorem writeRequest_post {v : Verifier} {is : List RowInputs}
     {rows : List ParsedRow} {m₀ m : Mem} {buf : Block}
     (h : newuidmapWrite v is m₀ = .request rows buf m)
-    {fd : Nat} (hfd : 0 ≤ (fd : Int)) {res : Int} (hres : res = 0 ∨ res = -1) :
+    {fd : Nat} {res : Int} (hres : res = 0 ∨ res = -1) :
     (writeFullKernel buf 0 (requestBytes rows).length res).pre
         [.int (fd : Int), .ptr buf 0, .int ((requestBytes rows).length : Int)] m = true ∧
       (writeFullKernel buf 0 (requestBytes rows).length res).post
@@ -405,6 +401,7 @@ theorem writeRequest_post {v : Verifier} {is : List RowInputs}
     newuidmapWrite_request_writeMapping h
   obtain ⟨-, -, hinit⟩ := writeMapping_spec hwm
   obtain ⟨blk, hblk, hsize, -⟩ := hinit
+  have hfd : 0 ≤ (fd : Int) := Int.natCast_nonneg fd
   have hinb : m.inBounds buf 0 (requestBytes rows).length = true := by
     simp only [Mem.inBounds, hblk, decide_eq_true_eq]
     omega
@@ -415,7 +412,7 @@ theorem writeRequest_post {v : Verifier} {is : List RowInputs}
 theorem writeRequest_step {v : Verifier} {is : List RowInputs}
     {rows : List ParsedRow} {m₀ m : Mem} {buf : Block}
     (h : newuidmapWrite v is m₀ = .request rows buf m)
-    {res : Int} (hres : res = 0 ∨ res = -1) {fd : Nat} (hfd : 0 ≤ (fd : Int))
+    {res : Int} (hres : res = 0 ∨ res = -1) {fd : Nat}
     (env : Env) (dest : Option VarName) (k : Cont) :
     Step ⟨env, m,
         .extern (writeFullVerified buf 0 (requestBytes rows).length res hres)
@@ -426,6 +423,7 @@ theorem writeRequest_step {v : Verifier} {is : List RowInputs}
     newuidmapWrite_request_writeMapping h
   obtain ⟨-, -, hinit⟩ := writeMapping_spec hwm
   obtain ⟨blk, hblk, hsize, -⟩ := hinit
+  have hfd : 0 ≤ (fd : Int) := Int.natCast_nonneg fd
   have hinb : m.inBounds buf 0 (requestBytes rows).length = true := by
     simp only [Mem.inBounds, hblk, decide_eq_true_eq]
     omega
@@ -504,7 +502,7 @@ example : BytesAt traceWritten traceBufBlock 0 [49, 50] := by
   exact bytesAt_writeBytes
     (m := traceBufHeap) (m' := traceWritten) (b := traceBufBlock)
     (blk := Alloc.fresh (bufSize 2)) (off := 0) (bs := [49, 50])
-    (mem_alloc_blocks_self traceMapHeap (bufSize 2)) (by decide) hwrite
+    (mem_alloc_blocks_self traceMapHeap (bufSize 2)) hwrite
 
 example : ∃ buf m', writeMapping Mem.empty [⟨1000, 1000, 1⟩] = some (buf, m') := by
   have hbounded : RowsBounded (RowsToC [⟨1000, 1000, 1⟩]) := by
@@ -605,7 +603,7 @@ example : ∃ (buf : Block) (m : Mem),
   have hm : Mem.nextFresh Mem.empty = true := by decide
   obtain ⟨buf, m, hreq, -⟩ :=
     newuidmapWrite_requested hv (rowsBounded_toC_of_parseRows hparsed) hm
-  exact ⟨buf, m, hreq, writeRequest_post (fd := 1) hreq (by decide) (Or.inl rfl)⟩
+  exact ⟨buf, m, hreq, writeRequest_post (fd := 1) hreq (Or.inl rfl)⟩
 
 example : ∃ (buf : Block) (m : Mem),
     newuidmapWrite twoRowVerifier [row100, row102] Mem.empty =
@@ -624,7 +622,7 @@ example : ∃ (buf : Block) (m : Mem),
   have hm : Mem.nextFresh Mem.empty = true := by decide
   obtain ⟨buf, m, hreq, -⟩ :=
     newuidmapWrite_requested hv (rowsBounded_toC_of_parseRows hparsed) hm
-  exact ⟨buf, m, hreq, writeRequest_post (fd := 1) hreq (by decide) (Or.inr rfl)⟩
+  exact ⟨buf, m, hreq, writeRequest_post (fd := 1) hreq (Or.inr rfl)⟩
 
 example : ∃ (buf : Block) (m : Mem),
     newuidmapWrite twoRowVerifier [row100, row102] Mem.empty =
@@ -644,7 +642,7 @@ example : ∃ (buf : Block) (m : Mem),
   obtain ⟨buf, m, hreq, -⟩ :=
     newuidmapWrite_requested hv (rowsBounded_toC_of_parseRows hparsed) hm
   exact ⟨buf, m, hreq,
-    writeRequest_step (fd := 1) hreq (Or.inl rfl) (by decide) (fun _ => none) none .stop⟩
+    writeRequest_step (fd := 1) hreq (Or.inl rfl) (fun _ => none) none .stop⟩
 
 example : ∃ (buf : Block) (m : Mem),
     newuidmapWrite twoRowVerifier [row100, row102] Mem.empty =
@@ -664,7 +662,7 @@ example : ∃ (buf : Block) (m : Mem),
   obtain ⟨buf, m, hreq, -⟩ :=
     newuidmapWrite_requested hv (rowsBounded_toC_of_parseRows hparsed) hm
   exact ⟨buf, m, hreq,
-    writeRequest_step (fd := 1) hreq (Or.inr rfl) (by decide) (fun _ => none) none .stop⟩
+    writeRequest_step (fd := 1) hreq (Or.inr rfl) (fun _ => none) none .stop⟩
 
 example : ¬ WriteResult.IsRequest (newuidmapWrite twoRowVerifier [row105] Mem.empty) := by
   have hnone : verifyInputs twoRowVerifier [row105] = none := by decide
