@@ -537,8 +537,9 @@ report names; no report names `sorryAx` or any other axiom.
 ## 9. What this does not claim
 
 - **No refinement.** This page does not claim that the pinned C `write_mapping` produces
-  these bytes. That source-execution claim belongs to the write-request work (N10), which
-  consumes the loop's pair result and the emitted-text law.
+  these bytes. That source-execution claim belongs to the pilot composition (N11), built on
+  the write-request boundary (N10), which consumes the loop's pair result and the
+  emitted-text law.
 - **No buffer contents.** That the allocation's initialized prefix holds the emitted
   bytes is a memory statement for the allocation contracts (N3) and the `write_full`
   boundary (N10), not a claim here.
