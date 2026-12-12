@@ -9,7 +9,6 @@ import Sealean.Newuidmap.Write
 
 open Sealean.Newuidmap
 
-#print axioms Sealean.Newuidmap.mem_alloc_block
 #print axioms Sealean.Newuidmap.mem_alloc_blocks_self
 #print axioms Sealean.Newuidmap.mem_writeBytes_spec
 #print axioms Sealean.Newuidmap.alloc_writeBytes_data

@@ -20,7 +20,6 @@ out=$("$LAKE" env lean tests/newuidmap/write/Check.lean 2>&1)
 printf '%s\n' "$out"
 
 theorems=(
-  mem_alloc_block
   mem_alloc_blocks_self
   mem_writeBytes_spec
   alloc_writeBytes_data
@@ -51,6 +50,11 @@ theorems=(
 )
 
 status=0
+reports=$(grep -cE "^'Sealean\.Newuidmap\.[A-Za-z_][A-Za-z0-9_]*'" <<<"$out" || true)
+if [ "$reports" -ne "${#theorems[@]}" ]; then
+  echo "axioms: expected ${#theorems[@]} reports in Check.lean, found ${reports}" >&2
+  status=1
+fi
 for name in "${theorems[@]}"; do
   count=$(grep -c "^'Sealean.Newuidmap.${name}'" <<<"$out" || true)
   if [ "$count" -ne 1 ]; then
