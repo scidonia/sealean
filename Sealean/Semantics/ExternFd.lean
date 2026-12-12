@@ -36,9 +36,9 @@ def fileSplice (f : List UInt8) (off : Nat) (bs : List UInt8) : List UInt8 :=
   (padTo f off).take off ++ bs ++ f.drop (off + bs.length)
 
 /-- Byte offset of `st_uid` in the stat record. -/
-def statUidOff : Offset := 24
+def statUidOff : Offset := 28
 /-- Byte offset of `st_gid` in the stat record. -/
-def statGidOff : Offset := 28
+def statGidOff : Offset := 32
 /-- The size of the stat record the contract writes. -/
 def statSize : Nat := 144
 
@@ -188,6 +188,10 @@ def fstatPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
       w.fds.lookup fd = some e ∧ v = .int 0 ∧
       memBytesEq w'.mem b (o + statUidOff) (encodeU32 (w.stats e.path).uid) ∧
       memBytesEq w'.mem b (o + statGidOff) (encodeU32 (w.stats e.path).gid) ∧
+      (∀ i : Offset, ¬ (o + statUidOff ≤ i ∧ i < o + statUidOff + 4) →
+        ¬ (o + statGidOff ≤ i ∧ i < o + statGidOff + 4) →
+        w'.mem.cell? b i = w.mem.cell? b i) ∧
+      (∀ x : Block, x ≠ b → w'.mem.blocks x = w.mem.blocks x) ∧
       w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = w.errno) ∨
     (∃ fd : Nat, ∃ b : Block, ∃ o : Offset,
       args = [.int (fd : Int), .ptr b o] ∧ v = .int (-1) ∧
@@ -883,7 +887,8 @@ theorem fstat_laws {w : World} {args : List Val} {w' : World} {v : Val}
         args = [.int (fd : Int), .ptr b o] ∧ v = .int (-1) ∧
         w'.fds = w.fds ∧ w'.files = w.files ∧ w'.errno = some .ebadf) := by
   simp only [fstatCore, fstatPost] at h
-  rcases h with ⟨fd, e, b, o, hargs, hlk, hv, huid, hgid, hfds, hfiles, herr⟩ |
+  rcases h with
+      ⟨fd, e, b, o, hargs, hlk, hv, huid, hgid, -, -, hfds, hfiles, herr⟩ |
     ⟨fd, b, o, hargs, hv, hfail⟩
   · exact Or.inl ⟨fd, e, b, o, hargs, hlk, hv, huid, hgid, hfds, hfiles⟩
   · rcases hfail with ⟨hmem, hfds, hfiles, hstats, hpasswd, hgroup, hcreds,
@@ -1524,7 +1529,8 @@ theorem fstat_witness :
             2 statUidOff (encodeU32 1000) }
         (.int 0) := by
   refine ⟨by decide,
-    Or.inl ⟨3, openedEntry subuidPath, 2, 0, rfl, rfl, rfl, ?_, ?_, rfl, rfl, rfl⟩⟩
+    Or.inl ⟨3, openedEntry subuidPath, 2, 0, rfl, rfl, rfl, ?_, ?_, ?_, ?_, rfl, rfl,
+      rfl⟩⟩
   · have hblk : (memWriteBytes fstatWitnessWorld.mem 2 statGidOff
         (encodeU32 1000)).blocks 2 =
         some ((Alloc.fresh statSize).writeRange statGidOff
@@ -1545,7 +1551,7 @@ theorem fstat_witness :
         (encodeU32 1000)) (b := 2) (o := statUidOff) (bs := encodeU32 1000)
         (i := 0 + statGidOff + i) (by
           intro h
-          have h' : (28 : Nat) + i < 28 := by
+          have h' : (32 : Nat) + i < 32 := by
             have h2 := h.2
             simp [statUidOff, statGidOff, encodeU32] at h2
             exact h2
@@ -1557,6 +1563,14 @@ theorem fstat_witness :
         (blk := Alloc.fresh statSize) (by simp [fstatWitnessWorld, fd3World,
           openWitnessWorld, heapFileAndBuffer]) (by decide) hi
     exact hout.trans hin
+  · intro i hiu hig
+    rw [memWriteBytes_cell_out (m := memWriteBytes fstatWitnessWorld.mem 2 statGidOff
+        (encodeU32 1000)) (b := 2) (o := statUidOff) (bs := encodeU32 1000)
+        (i := i) hiu]
+    rw [memWriteBytes_cell_out (m := fstatWitnessWorld.mem) (b := 2) (o := statGidOff)
+        (bs := encodeU32 1000) (i := i) hig]
+  · intro x hx
+    simp only [memWriteBytes_blocks_ne (x := x) (hx := hx)]
 
 /-- The stdio witness: `fileno` of a handle for descriptor `3` returns `3`, and
 `fclose` removes descriptor `3`. -/
