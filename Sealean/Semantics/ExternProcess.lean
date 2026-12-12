@@ -31,9 +31,6 @@ def loginBlock : Block := 2 ^ 20 + 6
 /-- The block identity of the static dynamic-loader error message. -/
 def dlErrorBlock : Block := 2 ^ 20 + 7
 
-/-- A byte list is sorted by byte order. -/
-def sortedB (l : List UInt8) : Bool := (l.zip (l.drop 1)).all (fun p => p.1 ≤ p.2)
-
 /-- Two byte lists have the same byte multiset. -/
 def multisetEqB (a b : List UInt8) : Bool :=
   (a.all (fun x => decide (a.count x = b.count x))) &&
@@ -245,28 +242,31 @@ def assertFailCore : Core where
 def assertFailContract : Contract :=
   assertFailCore.toContract "__assert_fail" .assertRole ⟨4, false⟩
 
-/-- `syscall`'s precondition: a syscall number and its two pointer arguments,
-the shape of the observed `syscall(SYS_capset, hdrp, datap)` call site. -/
+/-- `syscall`'s precondition: the observed call site
+`syscall(SYS_capset, hdrp, datap)`. The syscall number is pinned to x86-64
+`__NR_capset`, 126, and the two pointers are non-null. -/
 def syscallPre (w : World) (args : List Val) : Bool :=
   w.wellFormedB &&
     (match args with
-     | [.int _, .ptr hb _, .ptr db _] => decide (hb ≠ 0) && decide (db ≠ 0)
+     | [.int 126, .ptr hb _, .ptr db _] => decide (hb ≠ 0) && decide (db ≠ 0)
      | _ => false)
 
-/-- `syscall`'s post at the observed call site: `0` with the world unchanged, or
-`-1` with `EPERM` for a refused capability-set request. -/
+/-- `syscall`'s post at the observed call site: `0` with the modeled world
+unchanged, or `-1` with `EPERM` for a refused capability-set request. -/
 def syscallPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
-  (∃ nr : Int, ∃ hb : Block, ∃ ho : Offset, ∃ db : Block, ∃ do_ : Offset,
-      args = [.int nr, .ptr hb ho, .ptr db do_] ∧ v = .int 0 ∧ w' = w) ∨
-    (∃ nr : Int, ∃ hb : Block, ∃ ho : Offset, ∃ db : Block, ∃ do_ : Offset,
-      args = [.int nr, .ptr hb ho, .ptr db do_] ∧ v = .int (-1) ∧
+  (∃ hb : Block, ∃ ho : Offset, ∃ db : Block, ∃ do_ : Offset,
+      args = [.int 126, .ptr hb ho, .ptr db do_] ∧ v = .int 0 ∧ w' = w) ∨
+    (∃ hb : Block, ∃ ho : Offset, ∃ db : Block, ∃ do_ : Offset,
+      args = [.int 126, .ptr hb ho, .ptr db do_] ∧ v = .int (-1) ∧
       failedFrom w .eperm w')
 
-/-- The `syscall` contract. -/
+/-- The `syscall` contract. The capability state is outside the world model:
+this layer excludes the capability transition, so the effect carries no
+credential change and a successful call leaves the modeled world unchanged. -/
 def syscallCore : Core where
   pre := syscallPre
   post := syscallPost
-  effect := { Effect.empty with creds := .change, errno := .onFailure .eperm }
+  effect := { Effect.empty with errno := .onFailure .eperm }
 
 def syscallContract : Contract := syscallCore.toContract "syscall" .process ⟨3, false⟩
 
@@ -380,14 +380,16 @@ def qsortPre (w : World) (args : List Val) : Bool :=
            w.mem.writable b o (nm.toNat * sz.toNat)
      | _ => false)
 
-/-- `qsort`'s post: the array is a permutation of its bytes, sorted by byte
-order, and the comparator is the call site's. -/
+/-- `qsort`'s post: the array in the buffer is a permutation of its input bytes
+with the same length. Orderedness is by the call site's comparator, a function
+pointer outside this layer; the comparator-determined order is an object-model
+item, deferred. -/
 def qsortPost (w : World) (args : List Val) (w' : World) (v : Val) : Prop :=
   ∃ b : Block, ∃ o : Offset, ∃ nm : Nat, ∃ sz : Nat, ∃ fb : Block, ∃ fo : Offset,
   ∃ arr : List UInt8, ∃ arr' : List UInt8,
     args = [.ptr b o, .int (nm : Int), .int (sz : Int), .ptr fb fo] ∧
     memBytesEq w.mem b o arr ∧ arr.length = nm * sz ∧
-    multisetEqB arr arr' = true ∧ sortedB arr' = true ∧
+    multisetEqB arr arr' = true ∧
     arr'.length = arr.length ∧
     w'.mem = memWriteBytes w.mem b o arr' ∧
     memBytesEq w'.mem b o arr' ∧
@@ -594,16 +596,16 @@ theorem syslog_laws {w : World} {args : List Val} {w' : World} {v : Val}
   obtain ⟨-, -, -, -, msg, -, -, hlog, -, -, -, -⟩ := h
   exact ⟨msg, hlog⟩
 
-/-- `qsort` leaves a sorted permutation of the array's bytes in the buffer. -/
+/-- `qsort` leaves a permutation of the array's bytes in the buffer with the
+same extent; the order is the call-site comparator's, outside this layer. -/
 theorem qsort_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : qsortCore.post w args w' v) :
     ∃ b : Block, ∃ o : Offset, ∃ arr : List UInt8, ∃ arr' : List UInt8,
       memBytesEq w.mem b o arr ∧ multisetEqB arr arr' = true ∧
-        sortedB arr' = true ∧ arr'.length = arr.length ∧
-        memBytesEq w'.mem b o arr' := by
-  obtain ⟨b, o, -, -, -, -, arr, arr', -, hmem, -, hperm, hsorted, hlen, -, hbytes,
+        arr'.length = arr.length ∧ memBytesEq w'.mem b o arr' := by
+  obtain ⟨b, o, -, -, -, -, arr, arr', -, hmem, -, hperm, hlen, -, hbytes,
     -, -, -, -⟩ := h
-  exact ⟨b, o, arr, arr', hmem, hperm, hsorted, hlen, hbytes⟩
+  exact ⟨b, o, arr, arr', hmem, hperm, hlen, hbytes⟩
 
 /-- The compiler builtins initialize and clear the `va_list` object. -/
 theorem builtin_laws :
@@ -629,9 +631,9 @@ theorem syscall_laws {w : World} {args : List Val} {w' : World} {v : Val}
     (h : syscallCore.post w args w' v) :
     (v = .int 0 ∧ w' = w) ∨ (v = .int (-1) ∧ w'.errno = some .eperm) := by
   rcases h with hs | hf
-  · obtain ⟨-, -, -, -, -, -, hv, hw⟩ := hs
+  · obtain ⟨-, -, -, -, -, hv, hw⟩ := hs
     exact Or.inl ⟨hv, hw⟩
-  · obtain ⟨-, -, -, -, -, -, hv, hfail⟩ := hf
+  · obtain ⟨-, -, -, -, -, hv, hfail⟩ := hf
     exact Or.inr ⟨hv, failedFrom_errno hfail⟩
 
 /-! ## process witnesses -/
@@ -704,14 +706,14 @@ theorem syslog_witness :
   refine ⟨?_, 6, 1, 0, [.int 42], [1, 2, 3], rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   simp [syslogCore, syslogPre, World.wellFormedB, World.empty, Mem.empty, decide_eq_true_eq]
 
-/-- `qsort` sorts `[3, 1, 2]` into `[1, 2, 3]`. -/
+/-- `qsort` permutes `[3, 1, 2]` into `[1, 2, 3]` in the buffer. -/
 theorem qsort_witness :
     qsortCore.pre (procWorld [3, 1, 2]) [.ptr 1 0, .int 3, .int 1, .ptr 2 0] = true ∧
       qsortPost (procWorld [3, 1, 2]) [.ptr 1 0, .int 3, .int 1, .ptr 2 0]
         { procWorld [3, 1, 2] with
           mem := memWriteBytes (procWorld [3, 1, 2]).mem 1 0 [1, 2, 3] } .undef := by
   refine ⟨?_, 1, 0, 3, 1, 2, 0, [3, 1, 2], [1, 2, 3], rfl, ?_, rfl, by decide,
-    by decide, rfl, rfl, ?_, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, ?_, rfl, rfl, rfl, rfl⟩
   · simp only [qsortCore, qsortPre]
     rw [procWorld_wf]
     decide
@@ -741,11 +743,11 @@ theorem builtin_witness :
   rw [procWorld_wf]
   decide
 
-/-- `syscall(SYS_capset, ...)` succeeds with the world unchanged. -/
+/-- `syscall(SYS_capset, ...)` succeeds with the modeled world unchanged. -/
 theorem syscall_witness :
-    syscallCore.pre World.empty [.int 91, .ptr 1 0, .ptr 2 0] = true ∧
-      syscallPost World.empty [.int 91, .ptr 1 0, .ptr 2 0] World.empty (.int 0) := by
-  refine ⟨?_, Or.inl ⟨91, 1, 0, 2, 0, rfl, rfl, rfl⟩⟩
+    syscallCore.pre World.empty [.int 126, .ptr 1 0, .ptr 2 0] = true ∧
+      syscallPost World.empty [.int 126, .ptr 1 0, .ptr 2 0] World.empty (.int 0) := by
+  refine ⟨?_, Or.inl ⟨1, 0, 2, 0, rfl, rfl, rfl⟩⟩
   simp [syscallCore, syscallPre, World.wellFormedB, World.empty, Mem.empty, decide_eq_true_eq]
 
 /-! ## Axiom report -/
