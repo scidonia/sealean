@@ -30,6 +30,13 @@
 #     exactly "11 passed, 1 failed, 0 skipped", equal to the recomputed counts.
 # A4  Unknown option: --bogus exits 2, prints no PASS or FAIL row on stdout, and
 #     prints the usage text on stderr.
+# A5  Unreadable tracked fixture: on a copy whose conversion.cases.tsv is
+#     absent, one whose formatting.expected.tsv is absent, and one whose
+#     conversion.expected.tsv is present but mode 000, --fixtures exits 2,
+#     prints no PASS, FAIL or SKIP row and no summary line on stdout, and its
+#     stderr carries "cannot read fixture file: <the affected path>". The
+#     mode-000 case reports itself not applicable, counting no pass, when the
+#     file stays readable for the run's user.
 #
 # Each temporary copy is run twice; both runs must print byte-identical stdout
 # and return the same exit status.
@@ -51,8 +58,8 @@ usage: bash tests/newuidmap/differential/scenarios/s1-fixtures.sh
 Observes the fixture gate of tools/newuidmap_differential.sh at the command
 line, in temporary copies of the tool and the four tracked fixtures.
 
-Prints PASS S1 <assertion> or FAIL S1 <assertion>: <problems> for the four
-assertions, then "4 passed, 0 failed". Exits 0 when every assertion held, 1 at
+Prints PASS S1 <assertion> or FAIL S1 <assertion>: <problems> for the five
+assertions, then "5 passed, 0 failed". Exits 0 when every assertion held, 1 at
 the first unmet assertion, and 2 for its own usage or setup errors, including
 tracked fixtures that changed or cannot be digested during the run.
 EOF
@@ -194,6 +201,25 @@ recomputed_summary() { # FILE
     "$(count_rows '^PASS ' "$1")" \
     "$(count_rows '^FAIL ' "$1")" \
     "$(count_rows '^SKIP ' "$1")"
+}
+
+check_setup_error() { # BASE REL
+  local out=$1.1.out err=$1.1.err rel=$2
+
+  if [ "$STATUS1" -ne 2 ]; then
+    add_problem "$rel: exit $STATUS1 instead of 2"
+  fi
+  if [ "$(count_rows '^PASS ' "$out")" -ne 0 ] ||
+     [ "$(count_rows '^FAIL ' "$out")" -ne 0 ] ||
+     [ "$(count_rows '^SKIP ' "$out")" -ne 0 ]; then
+    add_problem "$rel: stdout carries a PASS, FAIL or SKIP row"
+  fi
+  if [ "$(count_rows '^[0-9][0-9]* passed, [0-9][0-9]* failed, [0-9][0-9]* skipped$' "$out")" -ne 0 ]; then
+    add_problem "$rel: stdout carries a summary line"
+  fi
+  if ! grep -Fq -- "cannot read fixture file: $rel" "$err"; then
+    add_problem "$rel: stderr does not carry 'cannot read fixture file: $rel'"
+  fi
 }
 
 check_summary() { # FILE EXPECTED
@@ -377,6 +403,54 @@ if [ -n "$problem" ]; then
     'exit 2, no PASS or FAIL row on stdout, the usage text on stderr'
 fi
 pass_assertion 'unknown option'
+
+# --- A5: a tracked fixture that cannot be read --------------------------
+
+problem=
+a5_expectation='exit 2, no PASS, FAIL or SKIP row and no summary line on stdout, stderr carrying "cannot read fixture file: <the affected path>"'
+
+dest=$tmp/missing
+stage_copy "$dest" || die_setup "cannot stage the missing-first-fixture copy"
+rm -f -- "$dest/$DIFF_DIR/conversion.cases.tsv" ||
+  die_setup "cannot remove conversion.cases.tsv from the copy"
+run_pair "$dest" "$tmp/missing" --fixtures
+check_stability "$tmp/missing"
+check_setup_error "$tmp/missing" "$DIFF_DIR/conversion.cases.tsv"
+if [ -n "$problem" ]; then
+  fail_assertion 'missing fixture is a setup error' "$tmp/missing" "$a5_expectation"
+fi
+
+problem=
+dest=$tmp/later-missing
+stage_copy "$dest" || die_setup "cannot stage the missing-later-fixture copy"
+rm -f -- "$dest/$DIFF_DIR/formatting.expected.tsv" ||
+  die_setup "cannot remove formatting.expected.tsv from the copy"
+run_pair "$dest" "$tmp/later-missing" --fixtures
+check_stability "$tmp/later-missing"
+check_setup_error "$tmp/later-missing" "$DIFF_DIR/formatting.expected.tsv"
+if [ -n "$problem" ]; then
+  fail_assertion 'missing fixture is a setup error' "$tmp/later-missing" "$a5_expectation"
+fi
+
+problem=
+dest=$tmp/unreadable
+stage_copy "$dest" || die_setup "cannot stage the unreadable-fixture copy"
+chmod 000 -- "$dest/$DIFF_DIR/conversion.expected.tsv" ||
+  die_setup "cannot set mode 000 on the expected copy"
+if [ -r "$dest/$DIFF_DIR/conversion.expected.tsv" ] ||
+   { : <"$dest/$DIFF_DIR/conversion.expected.tsv"; } 2>/dev/null; then
+  printf '%s: A5 not applicable: a mode-000 fixture stays readable for this user\n' \
+    "$PROG" >&2
+else
+  run_pair "$dest" "$tmp/unreadable" --fixtures
+  check_stability "$tmp/unreadable"
+  check_setup_error "$tmp/unreadable" "$DIFF_DIR/conversion.expected.tsv"
+  if [ -n "$problem" ]; then
+    fail_assertion 'unreadable fixture is a setup error' "$tmp/unreadable" "$a5_expectation"
+  fi
+fi
+
+pass_assertion 'unreadable fixture is a setup error'
 
 # --- footprint and summary ----------------------------------------------
 

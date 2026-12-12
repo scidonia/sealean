@@ -270,14 +270,20 @@ else
 fi
 
 
-detail_missing() {
-  printf '%s: %s: fixture file cannot be read\n' "$1" "$2"
+# A tracked fixture file must be present and readable before a check reads it.
+# A missing or unreadable file is a setup error, not a failed row: the
+# diagnostic goes to stderr and the harness exits 2 without a row or summary.
+require_fixture() { # REL
+  local file=$ROOT/$1
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    setup_error "cannot read fixture file: $1"
+  fi
 }
 
 check_schema_conversion_cases() {
   local rel=$CONV_CASES_REL file=$ROOT/$CONV_CASES_REL
   local line n=0 id field
-  [ -f "$file" ] || { detail_missing "$rel" schema-conversion-cases; return 1; }
+  require_fixture "$rel"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if [ "$n" -eq 1 ]; then
@@ -317,7 +323,7 @@ check_schema_conversion_cases() {
 check_schema_conversion_expected() {
   local rel=$CONV_EXPECTED_REL file=$ROOT/$CONV_EXPECTED_REL
   local line n=0 id status i value
-  [ -f "$file" ] || { detail_missing "$rel" schema-conversion-expected; return 1; }
+  require_fixture "$rel"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if [ "$n" -eq 1 ]; then
@@ -381,7 +387,7 @@ check_schema_formatting_cases() {
   local rel=$FMT_CASES_REL file=$ROOT/$FMT_CASES_REL
   local line n=0 id previous= field
   local -A seen=()
-  [ -f "$file" ] || { detail_missing "$rel" schema-formatting-cases; return 1; }
+  require_fixture "$rel"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if [ "$n" -eq 1 ]; then
@@ -429,7 +435,7 @@ check_schema_formatting_cases() {
 check_schema_formatting_expected() {
   local rel=$FMT_EXPECTED_REL file=$ROOT/$FMT_EXPECTED_REL
   local line n=0 id
-  [ -f "$file" ] || { detail_missing "$rel" schema-formatting-expected; return 1; }
+  require_fixture "$rel"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if [ "$n" -eq 1 ]; then
@@ -465,8 +471,8 @@ check_schema_formatting_expected() {
 check_ids_conversion() {
   local line n id
   local -A cases=() expected=()
-  [ -f "$ROOT/$CONV_CASES_REL" ] || { detail_missing "$CONV_CASES_REL" ids-conversion; return 1; }
-  [ -f "$ROOT/$CONV_EXPECTED_REL" ] || { detail_missing "$CONV_EXPECTED_REL" ids-conversion; return 1; }
+  require_fixture "$CONV_CASES_REL"
+  require_fixture "$CONV_EXPECTED_REL"
 
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -521,8 +527,8 @@ check_ids_formatting() {
   local line n id
   local previous=
   local -A cases=() expected=()
-  [ -f "$ROOT/$FMT_CASES_REL" ] || { detail_missing "$FMT_CASES_REL" ids-formatting; return 1; }
-  [ -f "$ROOT/$FMT_EXPECTED_REL" ] || { detail_missing "$FMT_EXPECTED_REL" ids-formatting; return 1; }
+  require_fixture "$FMT_CASES_REL"
+  require_fixture "$FMT_EXPECTED_REL"
 
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -579,8 +585,8 @@ check_ids_formatting() {
 check_order_conversion() {
   local line n id i previous=
   local -a cases=() expected=()
-  [ -f "$ROOT/$CONV_CASES_REL" ] || { detail_missing "$CONV_CASES_REL" order-conversion; return 1; }
-  [ -f "$ROOT/$CONV_EXPECTED_REL" ] || { detail_missing "$CONV_EXPECTED_REL" order-conversion; return 1; }
+  require_fixture "$CONV_CASES_REL"
+  require_fixture "$CONV_EXPECTED_REL"
 
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -640,8 +646,8 @@ check_order_conversion() {
 check_order_formatting() {
   local line n id i previous=
   local -a cases=() expected=()
-  [ -f "$ROOT/$FMT_CASES_REL" ] || { detail_missing "$FMT_CASES_REL" order-formatting; return 1; }
-  [ -f "$ROOT/$FMT_EXPECTED_REL" ] || { detail_missing "$FMT_EXPECTED_REL" order-formatting; return 1; }
+  require_fixture "$FMT_CASES_REL"
+  require_fixture "$FMT_EXPECTED_REL"
 
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -698,7 +704,7 @@ check_bytes() {
   local rel file line n=0 id field size last penultimate
   for rel in "${FIXTURE_RELS[@]}"; do
     file=$ROOT/$rel
-    [ -f "$file" ] || { detail_missing "$rel" bytes; return 1; }
+    require_fixture "$rel"
     size=$(wc -c < "$file")
     if [ "$size" -eq 0 ]; then
       printf '%s: bytes: case <header>: empty fixture file\n' "$rel"
@@ -759,7 +765,7 @@ check_boundary_conversion() {
     conv-count-overflow
     conv-count-bound-lower
   )
-  [ -f "$ROOT/$CONV_CASES_REL" ] || { detail_missing "$CONV_CASES_REL" boundary-conversion; return 1; }
+  require_fixture "$CONV_CASES_REL"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [ "$n" -eq 1 ] && continue
@@ -791,7 +797,7 @@ check_boundary_formatting() {
     fmt-distinct
     fmt-two-rows
   )
-  [ -f "$ROOT/$FMT_CASES_REL" ] || { detail_missing "$FMT_CASES_REL" boundary-formatting; return 1; }
+  require_fixture "$FMT_CASES_REL"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [ "$n" -eq 1 ] && continue
@@ -816,7 +822,7 @@ check_canonical() {
   local rel file out line n last joined i
   for rel in "${FIXTURE_RELS[@]}"; do
     file=$ROOT/$rel
-    [ -f "$file" ] || { detail_missing "$rel" canonical; return 1; }
+    require_fixture "$rel"
     out=$WORK/canonical.$(basename -- "$file")
     : > "$out"
     n=0
@@ -843,9 +849,15 @@ check_canonical() {
 }
 
 run_check() {
-  local row=$1 check=$2 detail
-  if detail=$("$check"); then
+  local row=$1 check=$2 detail status
+  detail=$("$check")
+  status=$?
+  if [ "$status" -eq 0 ]; then
     row_pass "$row"
+  elif [ "$status" -eq 2 ]; then
+    # The check ran in a subshell, so its setup error did not leave the
+    # script; repeat the exit here without printing a row or the summary.
+    exit 2
   else
     [ -n "$detail" ] || detail="check failed"
     row_fail "$row" "$detail"
@@ -877,6 +889,16 @@ run_docs() {
 # --- --fixtures: the tracked corpus --------------------------------------
 
 run_fixtures() {
+  local rel
+
+  # The whole corpus is validated before the first row is printed, so an
+  # unreadable tracked file exits 2 with nothing on stdout.  The open probe
+  # catches a file that passes the access checks but cannot be opened.
+  for rel in "${FIXTURE_RELS[@]}"; do
+    require_fixture "$rel"
+    { : <"$ROOT/$rel"; } 2>/dev/null || setup_error "cannot read fixture file: $rel"
+  done
+
   run_check fixtures/schema-conversion-cases check_schema_conversion_cases
   run_check fixtures/schema-conversion-expected check_schema_conversion_expected
   run_check fixtures/schema-formatting-cases check_schema_formatting_cases

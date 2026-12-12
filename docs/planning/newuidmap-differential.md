@@ -106,6 +106,10 @@ The corpus check re-serialises each parsed file and requires the resulting
 bytes to equal the tracked file, so a splitter that drops, reorders or rewrites
 a field is caught.
 
+A tracked fixture file that is missing or unreadable is a setup error, not a
+failed row: the harness prints its diagnostic on stderr and exits 2 without a
+row or a summary.
+
 ## 4. Mutation controls
 
 A control mutates only the expected side in a temporary copy. The C side and
@@ -296,8 +300,11 @@ Exit 0 means every selected row passed; skipped rows are allowed and counted.
 Exit 1 means a row failed. Exit 2 means a usage error or a setup error: a
 missing or unusable named input, a pin-check failure, a missing compiler, an
 adapter compile failure, an unsupported `unsigned long` width, malformed
-reference output, or a tracked fixture changed during the run. A setup error
-prints its diagnostic on stderr and exits 2 without a row or a summary. A
+reference output, a tracked fixture file that cannot be read, or a tracked
+fixture changed during the run. A setup error prints its diagnostic on stderr
+and exits 2 without a row or a summary; for a fixture file that is missing or
+unreadable the diagnostic is
+`newuidmap_differential.sh: cannot read fixture file: <root-relative path>`. A
 failure is never reported as a skip, and a skip is never counted as a pass.
 
 The pinned-tree check is a precondition, not a row. With `--source` the harness
