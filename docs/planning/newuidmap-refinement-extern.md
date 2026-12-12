@@ -82,15 +82,24 @@ Four gap rows of the admission study belong to this layer:
 | passwd and group lookup | the 6 `passwd/group` rows | `Sealean/C/Source/Typing.lean:346 def libSig` |
 
 The layer supplies the semantic contracts and the exported table. It does not
-touch `Sealean/C/Source`. The later source-layer item registers the table in
-two places:
+touch `Sealean/C/Source`; R4 edits that path and registers the table after R2.
+The registration has two parts:
 
-- `libSig` gains an entry for each of the 85 symbols, keyed by the C spelling
-  `Sym.toString` emits and carrying the row's role and arity;
-- `externCallExec` routes each registered symbol to its contract row instead of
-  treating the call as an uninterpreted extern.
+- `libSig` (`Sealean/C/Source/Typing.lean:346`,
+  `String → Option (List LibParam × STy)`) gains an entry for each of the 85
+  spellings `Sym.toString` emits: the symbol's parameter kinds
+  (`LibParam.objPtr`, `.size`, `.varargs`) and its result `STy`. The row's
+  `role` and `arity` are table fields and do not fit this type.
+- `externCallExec` (`Sealean/C/Source/Exec.lean:689`) evaluates the argument
+  list against that entry as it does today, then routes a registered name to
+  the row's `contract` in place of the uninterpreted `externExec name m vs`
+  (`:696`); projecting the contract's world onto the execution's memory is
+  R4's to define.
 
-That registration is not part of this layer and is not claimed here.
+Each row of `rows` (`Sealean/Semantics/ExternInventory.lean:216`) is a
+`SymbolSpec` of `sym`, `role`, `arity` and `contract`; the last is the object
+the dispatch uses. That registration is not part of this layer and is not
+claimed here.
 
 ## 3. The trusted interface
 
@@ -309,10 +318,11 @@ Two consumers depend on them:
   which reads `emitTable`'s output and compares it with `calls.tsv` and
   `roles.tsv`;
 - the source-layer registration that follows, which reads `rows` for the 85
-  `libSig` entries and uses each row's contract as the `externCallExec` target.
+  `libSig` entries (parameter kinds and result type per spelling) and uses each
+  row's `contract` as the `externCallExec` dispatch target.
 
 What may not change without updating a consumer: the symbol set (the 85
-spellings), the role and arity fields of each row, and the emitted
+spellings), each row's `role`, `arity` and `contract`, and the emitted
 `TABLE<TAB>symbol<TAB>role` format. A role or arity change is a change to the
 row and to `row_spec`; a spelling change is a change to `Sym.toString`, the
 role table and the comparator's expected set.
@@ -379,7 +389,7 @@ libc proof.
   `mkostemp_laws`, `path_laws`.
 
 The stat record is 144 bytes, with `st_uid` at offset 28 and `st_gid` at
-offset 32 (`statUidOff`, `statGidOff`, `statSize` in `ExternFd.lean:39-43`).
+offset 32 (`statUidOff`, `statGidOff`, `statSize` in `ExternFd.lean:64-68`).
 Those are the offsets the admission study's stat model uses, so the two layers
 agree. The `fstat` and `stat` posts add the complement frame inside the record
 block (bytes outside the two four-byte fields are unchanged) and across every
@@ -657,7 +667,7 @@ establishes:
 |---|---|
 | `open_laws` | the returned descriptor was not live, sits at offset 0, and the file bytes and heap are unchanged; on failure the table, files and heap are unchanged with `ENOENT` or `EACCES` |
 | `close_laws` | exactly the named descriptor is removed and the other entries are unchanged |
-| `read_laws` | the returned count, the buffer holding the file prefix, the target entry's offset advanced by the count and eof set at end of file, and the unchanged file table; on failure the heap, the descriptor table and the file table are unchanged with `EBADF`; the post additionally carries the count bound and the frame outside the buffer |
+| `read_laws` | the returned count, the buffer holding the file prefix, the target entry's offset advanced by the count and eof set at end of file, and the unchanged file table; on failure the heap, the descriptor table and the file table are unchanged with `EBADF`; the post additionally states the exact heap write, `w'.mem = memWriteBytes w.mem b o bytes` |
 | `write_laws` | the file becomes the old bytes with the written bytes at the offset (zero-filling a gap), the offset advances, and the descriptor entries are unchanged; on failure those tables are unchanged with `EIO` |
 | `fstat_laws` | the two ids are at offsets 28 and 32 of a 144-byte record, and the descriptor and file tables are unchanged; the post additionally states the complement frame inside the record block and across the other blocks |
 | `stdio_laws` | the `FILE*` handle is a view of a raw descriptor: `fileno` reads it, `fclose` closes it, and `getc`/`putc` advance it |
@@ -753,9 +763,8 @@ What is deferred:
 ## 11. Evidence
 
 All measurements below were produced with the repository's pinned Lean 4.35.0
-(commit `eb6cafb`) from the item checkout. No Lean toolchain was used outside
-the pinned worker; the commands are the repository-relative commands of
-section 13.
+(Lean commit `eb6cafb`). No Lean toolchain other than the pinned one was used;
+the commands are the repository-relative commands of section 13.
 
 ### The item harness
 
@@ -869,6 +878,14 @@ observation.
 - No claim that the kernel tables alone equal the frozen TSVs: that equality is
   the composition of the structural theorems and the comparator, and the
   comparator is not a kernel theorem.
+- No kernel theorem states that every argument list admitted by a returning
+  contract's precondition has a post. `Contract.Realized`
+  (`Sealean/Semantics/ExternWorld.lean:604`) states that obligation and no
+  theorem in this layer establishes it; each contract's pre/post argument shape
+  is part of its definition, checked by inspection, and the stream contracts'
+  agreement and satisfiability are `Sealean/Semantics/ExternString.lean:597-644`
+  and `:1140-1156`. A universal statement over `exit`, `abort` and
+  `__assert_fail` would be false, because their post is `False` by design.
 
 ## 13. Reproduction
 
