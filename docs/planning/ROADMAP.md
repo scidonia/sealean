@@ -606,5 +606,30 @@ its six siblings are normative for their own statements. The gates are
 `tests/newuidmap/refinement/env/run.sh`; none is part of `lake build`. The
 numeric-login-name correspondence stays excluded: the environment refinement
 narrows it to the non-numeric regime with a proved two-sided counterexample
-(record section 14.3), so it is bounded rather than closed. This status adds no
-correspondence class and does not change the scope decision above.
+(record section 14.3), so it is bounded rather than closed. This status adds no correspondence class and does not change the scope decision above.
+
+## newuidmap C-semantics bridge (scope decision)
+
+The delivered refinement states its all-input theorem at a trusted-transcription
+boundary: the agreement between each Lean transcription and its admitted typed IR
+body is a premise, so the source-level reading - "executed under SeaLean's C
+semantics" - holds only through that premise (see the delivery status above).
+
+This decision authorises the next programme: re-state the refinement over the
+toolkit's C operational semantics. For every admitted input, the C source
+executed by SeaLean's C semantics (`Sealean.C.Source` terms and executor, and the
+relational `Sealean.Semantics` execution) must yield the model's observable at
+the same boundary (the accepted rows, the `Covers` decision, the request bytes,
+the `write_full` `Step`, the flow decision). The admission's separate IR executor
+is unified with that semantics or proved a refinement of it; the transcription
+premise is replaced by proved bridges, and any retained transcription is a proof
+device proved equal to the semantics at the observable.
+
+The trusted layer remains: the extern contracts enumerated in the record, the
+semantics' own machine model, and Clang as a trusted parser. Explicitly excluded
+and unchanged: compiler, binary, ABI, machine-code and linker correspondence;
+kernel application of a mapping; the NSS plugin; live and `commonio` store
+equality; and the numeric-login-name grant/refusal correspondence, which stays
+bounded by the proved two-sided counterexample. This paragraph is the scope
+decision this file requires for the stronger correspondence claim; the programme
+is [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md).
