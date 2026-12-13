@@ -557,8 +557,8 @@ the file-backend scan, the verifier and write request at the model's `write_full
 step, the pilot composition, and the `/etc/subuid` parse and owner resolution. The
 pinned source is shadow-utils `038dee1d`; the record is
 [../newuidmap.md](../newuidmap.md). The model chain is Lean over the model's
-definitions; the refinement below states the source-level claim, while compiler,
-binary, ABI and linker correspondence, kernel application and an NSS plugin stay excluded.
+definitions; the refinement below holds at its trusted-transcription boundary, and
+compiler, binary, ABI, linker, kernel and NSS correspondence stays excluded.
 
 ## newuidmap refinement programme (scope decision)
 
@@ -590,8 +590,12 @@ programme is [ROADMAP.newuidmap-refinement.md](ROADMAP.newuidmap-refinement.md).
 ### Delivery status
 
 The refinement programme is delivered (R0–R8). Sections 13–19 of
-[../newuidmap.md](../newuidmap.md) state the all-input refinement theorem and its
-axioms, the admission gate reproduction, the trusted contracts and assumptions,
+[../newuidmap.md](../newuidmap.md) state the all-input refinement theorem at its
+trusted-transcription boundary — the agreement between each Lean transcription and
+its admitted typed IR body is a named premise, not a theorem, so the source-level
+reading, including this section's "executed under SeaLean's C semantics", holds
+only through that premise — and its axioms, the admission gate reproduction, the
+trusted contracts and assumptions,
 the corpus demoted to regression fixtures, and the revised exclusions; the item
 pages [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) and
 its six siblings are normative for their own statements. The gates are

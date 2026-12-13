@@ -138,11 +138,12 @@ or reachability claim is made.
 
 The newuidmap authorization theory is a model-level Lean development of the UID-map
 policy, the pinned check-and-format path and the `/etc/subuid` environment. A
-kernel-checked, all-input refinement extends it to the pinned shadow-utils closure:
-over trusted transcriptions of the admitted typed bodies, the executed path yields
-the theory's rows, bytes and accept/reject decision at the model's `write_full`
-`Step`. Neither part claims compiler, binary, ABI, linker, machine-code or
-kernel-application correspondence.
+kernel-checked refinement extends it to the pinned shadow-utils closure at a stated
+boundary: its theorems relate Lean transcriptions of the admitted control flow to
+the theory for every admitted input, while the agreement between each transcription
+and its admitted typed IR body is a named premise, not a theorem, so the
+source-level reading holds only through that premise. Neither part claims compiler,
+binary, ABI, linker, machine-code or kernel-application correspondence.
 
 - [docs/newuidmap.md](docs/newuidmap.md) — the programme record: the model theorem chain, axioms, source gates, build and differential results and boundary, and §13–§19's refinement theorem, axioms, admission gate, trusted contracts and exclusions.
 - [docs/planning/ROADMAP.newuidmap.md](docs/planning/ROADMAP.newuidmap.md) — the N0–N14 work DAG.

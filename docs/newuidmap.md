@@ -38,10 +38,10 @@ The covered parts are:
 
 The model chain is not, by itself, an execution of the pinned C: no compilation
 of it to these definitions, no compiler/binary/ABI correspondence and no kernel
-application is claimed. §13–§19 state the refinement, with its theorem, axioms,
-gate, trusted contracts and exclusions. The model item page stays normative:
-[newuidmap-pilot.md](planning/newuidmap-pilot.md) §1's "A Lean composition, not
-an executed program" remains the model chain's boundary.
+application is claimed. §13–§19 state the refinement at its trusted-transcription
+boundary, with its theorem, axioms, gate, trusted contracts and exclusions. The
+model item page stays normative: [newuidmap-pilot.md](planning/newuidmap-pilot.md)
+§1's "A Lean composition, not an executed program" remains its boundary.
 
 ## 2. The pinned source and profile
 
@@ -485,6 +485,13 @@ pre-rename bytes and neither is cited as the item's receipt above.
 
 ## 13. The refinement claim
 
+The refinement is delivered at the trusted-transcription boundary: the
+kernel-checked statements below relate the Lean transcriptions of the admitted
+control flow to the theory for every admitted input, and the agreement between a
+transcription and its admitted typed IR body is the stated premise (P4/P12), not
+a theorem. The source-level reading — the pinned source executed under SeaLean's
+C semantics yielding these observables — is reached only through that premise.
+
 The C-to-model refinement programme is the R0–R8 DAG of
 [ROADMAP.newuidmap-refinement.md](planning/ROADMAP.newuidmap-refinement.md); its
 scope decision is the "newuidmap refinement programme" section of
@@ -547,6 +554,9 @@ Section 12 indexes the model chain's receipts; the refinement's are in §14.4 an
 §19.
 
 ## 14. The refinement theorems
+
+Every statement in this section is about the Lean transcription; none equates a
+transcription with, or states a property of, the typed IR body.
 
 ### 14.1 The per-unit refinements (R5)
 
