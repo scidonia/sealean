@@ -617,12 +617,16 @@ phrased as a call to `importUnit` or to the derivation helper.
 **Mock shape.** None: committed tables, generated dumps and the built library.
 There is no clock, network, service or model.
 
-**Non-vacuity.**
+**Non-vacuity.** No `corpus-<unit>` row carries an expectation, so none can fail
+on these bytes: each prints the observed detail, and a cut changes that text as
+evidence of the changed behavior. The group's only assertion is
+`corpus-derived`, so every cut below reds that row or a `sig-<unit>` row — never
+a per-unit reporting row.
 
 | cut | edit | must red | controls |
 | --- | --- | --- | --- |
-| U | `RecoveryExpr` mapped to its first child instead of refused — the mapper accepts what the derivation says it may not | `corpus-derived` (`nss: derived a refusal at RecoveryExpr …/lib/nss.c:41:71, the unit imported`) and S3's `refuse-recovery` | every `corpus-*` row — `corpus-nss` now *prints* `ok`, a change of reported text and not a red, because that row carries no expectation — and every `census-*` row |
-| U2 | the derivation's refused-kind set omits `RecoveryExpr` — the expectation accepts what the mapper refuses | `corpus-derived` only (nss is derived `ok`, observed refused) | `corpus-nss`, which still reports the correct observed refusal, and every other row |
+| U | `RecoveryExpr` mapped to its first child instead of refused — the mapper accepts what the derivation says it may not. `nss` does **not** then import: it runs on and refuses at its next refused kind, `AtomicExpr` `…/lib/nss.c:61:5` | `corpus-derived` at its construct comparison (`nss: derived RecoveryExpr …41:71, observed unsupportedNode AtomicExpr …61:5`) and S3's `refuse-recovery` | every `corpus-*` row — `corpus-nss` *prints* that `AtomicExpr` refusal, a change of reported text and not a red, because that row carries no expectation — and every `census-*` row |
+| U2 | the derivation's refused-kind set omits `RecoveryExpr`, so it still expects a refusal — at the next refused kind, `AtomicExpr` `…/nss.c:61:5` | `corpus-derived` only, at its construct comparison (`derived AtomicExpr …61:5, observed unsupportedNode RecoveryExpr …41:71`) | `corpus-nss`, which still prints the correct observed refusal, and every other row. Deriving `ok` would require omitting *both* refused kinds, which would no longer isolate `RecoveryExpr` |
 
 ### CL9 — the census cross-check
 
@@ -662,7 +666,7 @@ missing dump is a `setup:` line and exit 2 before any row.
 
 | cut | edit | must red | controls |
 | --- | --- | --- | --- |
-| V | the reader's `census` counts every node, dropping the located rule | the eighteen `census-<unit>` rows | `census-reference` (the script and the pin are both unchanged, so this row is the control that shows the two halves are independent) |
+| V | the reader's `census` counts every node, dropping the located rule | **seventeen** of the eighteen `census-<unit>` rows | `census-reference` (the script and the pin are both unchanged, so this row is the control that shows the two halves are independent), and `census-shadowlog`, whose kept forest holds no loc-less node of a counted kind: its whole-forest histogram therefore equals its located histogram and its pin still matches (62 project nodes, 13 kinds). A green row is the only outcome available to a unit without such a node, which is what makes the cut's coverage 17/18 rather than 18/18 — stated rather than assumed |
 | X | `ast-census.py --tsv` counts a kind it should exclude (for example `TranslationUnitDecl`) | `census-reference` | the eighteen `census-<unit>` rows |
 
 ### CL10 — the signature rows
@@ -695,7 +699,7 @@ applies as well.
 | --- | --- | --- | --- |
 | Y | `importUnit` returns an empty `TUnit []` instead of the mapped declarations | every `sig-<unit>` (each at the at-least-one-definition guard) and `corpus-derived` | the seventeen `corpus-*` rows for units derived `ok`, `corpus-nss` (which prints `ok` without asserting), and every `census-*` row — the census does not depend on the mapper |
 | W | the signature check reads only the presumed file (the preprocessed-text source removed) | `sig-xgetpwnam`, `sig-xgetpwuid` — 5 definitions, none matched in the file | the other sixteen `sig-<unit>` rows |
-| W2 | the `open` row's presumed line is changed to a line that does not carry the name, leaving the file and preprocessed sources alone | `sig-open` at its on-the-presumed-line assertion for both definitions | the other seventeen `sig-<unit>` rows, which do not take the stricter check |
+| W2 | the `open` row's presumed line is changed to a line that does not carry the name, leaving the file and preprocessed sources alone | `sig-open` at its on-the-presumed-line assertion — one `FAIL` line, `the definition samedev_openat is not on …/open.c:32`, because the check returns at the first failing definition and a single run cannot report a second | the other seventeen `sig-<unit>` rows, which do not take the stricter check |
 
 This file is test-only documentation. It gates nothing: `check.sh` does not read
 it. It records the rows' contracts, including the behavior each row rules out,
