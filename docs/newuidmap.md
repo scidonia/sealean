@@ -307,10 +307,10 @@ Sources: [newuidmap-write.md](planning/newuidmap-write.md) §8,
 
 The following are outside the model chain's claim; §18 lists the refinement's.
 
-- **No native C execution and no compiler correspondence.** No theorem says
-  `src/newuidmap.c`, `lib/idmapping.c` or `lib/commonio.c` executes as
-  these definitions; §13 relates a trusted transcription to them, and §17
-  samples it.
+- **No native C execution and no compiler correspondence.** No theorem says the
+  pinned units execute natively as these definitions; §13 relates a trusted
+  transcription to them, and §17 samples the conversion and the bytes, not the
+  transcription.
 - **No `Program`-state equality and no C compilation.** The chain is over `Mem`,
   `Kernel` and `Step`; §15 executes the typed IR, but no theorem equates a
   `Program`'s states with the model's, and nothing claims the C compiles to it.
@@ -515,8 +515,7 @@ The claim is about three observables of the executed path at the model's
   it carries the verified buffer and count.
 
 The subject is three modules, each an independent Lean transcription of the
-pinned control flow at the admitted vocabulary and each proved equal to the
-theory:
+pinned control flow at the admitted vocabulary, each compared with the theory:
 
 - `Sealean/Newuidmap/Refinement.lean` (R5), the per-unit refinements, source
   digest `33d97db0814fdc02aa7953b18749260957f5d66689916eac58587715f07e448c`,
@@ -527,6 +526,11 @@ theory:
 - `Sealean/Newuidmap/RefinementEnv.lean` (R7), the environment layer, source
   `8bcceda0dd2d75024ec9af65f48bc7c9ffa2696df718550e4297684b535dbb5c`,
   17 reports.
+
+The comparison is uniform only in form: R5's and R6's statements quantify over
+their admitted inputs; R7's parse, load and resolution equalities are
+unconditional, and its owner-matching and covering statements are conditional on
+the non-numeric premises (§14.3).
 
 The import edges are `RefinementPilot` → `Refinement` and `RefinementEnv` →
 `Refinement`: the three modules share one transcribed vocabulary, and every
@@ -688,12 +692,17 @@ modules do not extend, so it is the repository-wide gate and not their census.
 ## 15. The admission gate
 
 The gate is `tests/newuidmap/refinement/admission/run.sh`. Four invocations were
-observed from the repository root; the tails below are the recording host's,
-recorded in
+observed from the repository root. The blocks and their prose counts below are
+the page's recording in
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
-§14.10. A later run of the same commands on the R8 worker exited 0 with the same
-counts, so the rows below are the page's observed output, not a fresh run by
-this record.
+§14.10: the `--witness` invocation printed 53 witness rows, 36 statement rows,
+18 `init <unit>` rows and `55 passed`. A fresh run of the same invocations, made
+for this record on the recording host, printed 5 passed for each of the closure,
+registry and negative groups, 55 passed for the witness group, 25 passed for the
+import group with `PASS import-deterministic`, and 2 passed for the docs group.
+The same run gave the units gate `21 passed`, the pilot gate `22 passed`, and
+the environment gate `24 passed` with `PASS docs-guards (26)`; all four gate
+scripts exited 0.
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -1020,10 +1029,10 @@ The expected rows are the item pages': the admission gate's four mode groups in
 §15 above and admission §14.10; the units gate's transcript and census in
 `newuidmap-refinement-units.md` §11; the pilot gate's rows in
 `newuidmap-refinement-pilot.md` §13; and the environment gate's rows in
-`newuidmap-refinement-env.md` §9. A run on the R8 worker of the same commands
-exited 0 with the admission counts above, `21 passed` and `PASS mode all` for
-units, `22 passed` and `PASS mode pilot`, and `24 passed` with `PASS
-docs-guards (26)` and `PASS mode env`.
+`newuidmap-refinement-env.md` §9. A fresh run of the block above, made for this
+record on the recording host, is the run whose counts §15 cites: `21 passed` and
+`PASS mode all` for units, `22 passed` and `PASS mode pilot`, and `24 passed`
+with `PASS docs-guards (26)` and `PASS mode env`.
 
 The receipt recipe is the corrected one: a plain build records no `trace:`
 compile action, so the module's oleans and IR are removed and the build is run
