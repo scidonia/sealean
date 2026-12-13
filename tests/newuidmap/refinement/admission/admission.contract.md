@@ -93,7 +93,119 @@ signature, or make a third fixed signature disagree with its `arity.min`;
 `registry-arity` or `registry-arity-exceptions` must fail and the run exit 1.
 The unmutated run is the affirmative control.
 
-### A2 — contract-aware extern step and heap projection
+### A2 — contract-aware extern step and heap projection (revised)
+
+**Revision.** The first version of this section, retained below as the revision
+record, observed only the computable pre/post inputs: its
+`extern-registered-post` row never called the dispatch, so it stayed green when
+the dispatch changed, and its pre-registration red was an elaboration failure,
+not an assertion red. This revision adds the computable `externCallExecO`
+dispatch and asserts its exact `Except` result. The noncomputable
+`externCallExecC` remains the specification; its theorems and axiom census are
+the formalization evidence.
+
+**Actor.** A developer running the extern-step driver from the repository root.
+
+**External boundary.** The process boundary of
+
+```sh
+lake env lean --run tests/newuidmap/refinement/admission/ExternRun.lean
+```
+
+The observables are the command's exit status and its stdout rows. The dispatch
+row now executes the computable `externCallExecO` with the driver's finite
+`witnessOracle` table on a fixture `strlen` call and asserts the exact `Except`
+result; the noncomputable `externCallExecC` remains the specification.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/newuidmap/refinement/admission/ExternRun.lean` | the driver, its fixtures (`copyHeap`, `argEnv`, `copyArgs`, `probeArgs`) and the finite `witnessOracle` table |
+| `Sealean/C/Source/ExternStep.lean` | the subject: `worldOf`/`memOfWorld`, `contractCall`, `ExternOracle.Faithful`, `rowOf?`, `adaptArgs`, `externCallExecC` (the specification) and `externCallExecO` (the computable execution) |
+| `Sealean/C/Source/Typing.lean` | `libSig` |
+| `Sealean/C/Source/Exec.lean` | `externCallExec`, `externExec`, `evalLibArgs` |
+| `Sealean/Semantics/ExternInventory.lean` | `rows`, the frozen contracts |
+
+**Observable outcome.** The command exits 0 and stdout is
+
+```text
+PASS extern-projection
+PASS extern-registered-post
+PASS extern-unregistered-equivalence
+PASS extern-malloc-witness
+PASS extern-arg-adapter
+5 passed, 0 failed
+```
+
+The rows assert:
+
+1. **extern-projection** — the heap projection round-trips on the fixture
+   heap: `memOfWorld (worldOf copyHeap)` has the same next identity and the
+   same cells at both fixture blocks.
+2. **extern-registered-post** — `externCallExecO witnessOracle` executes the
+   fixture `strlen` call and the row asserts the exact `Except` result: the
+   `witnessOracle` entry returns the fixture string's length (`.int 5`) in the
+   projected world, and the row prints both sides on failure
+   (`FAIL extern-registered-post: expected .ok … got .error undefinedValue`
+   when the dispatch is the old transition). The file's
+   `memcpy_registered_post` theorem remains the kernel-side check of the
+   noncomputable `externCallExecC` post.
+3. **extern-unregistered-equivalence** — the `jpeg_read_scanlines` spelling is
+   absent from `rows`; `externCallExecC` reduces to `externCallExec` and both
+   fault `undefinedValue` on the fixture term, so the unregistered step keeps
+   the old term.
+4. **extern-malloc-witness** — `malloc` is in `rows` and its precondition holds
+   on the empty heap with argument `4`, so `contractCall` answers with a
+   post-satisfying pair.
+5. **extern-arg-adapter** — `open`'s two-argument form reaches `openPre` after
+   the adapter supplies mode `0`; the five-argument `getpwuid_r` call reaches
+   `passwdLookupPre` after the adapter drops the `struct passwd *` result
+   object at index 1; `sscanf` is unchanged. The unadapted two-argument `open`
+   and five-argument `getpwuid_r` calls are refused by the same `pre`.
+
+A failed row prints `FAIL <row>: <detail>` and the run exits 1. The driver has
+no argument parsing; a build or elaboration failure is the only setup error.
+
+**Focused command.** The boundary command above, from the repository root. It
+needs Lean and the built library; no compiler, clang, network or service is
+involved.
+
+**Mock shape.** The finite `witnessOracle` table in the driver: one entry per
+fixture call, `(spelling, argument values) → (world, value)`; the `strlen`
+entry returns the fixture string's length. It is a test double for the
+external contract, not a service, clock, network or filesystem.
+
+**Non-vacuity.** The red is reconstructed in an isolated copy of the S1 tree
+(`git archive <S1 revision> | tar -x -C <fresh temporary directory outside the
+repository>`) with the driver copied in and `Sealean/C/Source/ExternStep.lean`
+reduced to the pre-S2 dispatch: `externCallExecO` and `externCallExecC` are
+`externCallExec`, the other declarations are retained so the driver
+elaborates. The same command then prints
+`FAIL extern-registered-post: expected .ok … got .error undefinedValue` at its
+own assertion, while the unregistered-equivalence row passes because the
+fallback is the same term; exit 1. On the delivered tree the same command
+prints the five rows and `5 passed, 0 failed`.
+
+Mutations in a scratch copy: flip the `witnessOracle` `strlen` row (return a
+different result) or remove `strlen` from the table; `extern-registered-post`
+fails at its exact assertion and the unregistered row is unaffected. Leave the
+two-argument `open` unchanged or keep `getpwuid_r`'s index 1 in `adaptArgs`
+(`extern-arg-adapter` fails, and the unadapted-`pre` controls still hold);
+change the registered fixture spelling to an unregistered one
+(`extern-registered-post` fails); replace the unregistered spelling with a
+registered one (`extern-unregistered-equivalence` fails); mutate `memOfWorld`
+or `worldOf` (`extern-projection` fails); remove the `malloc` row from the
+lookup (`extern-malloc-witness` fails). The unmutated run is the affirmative
+control.
+
+#### Superseded A2 text (revision record)
+
+Superseded heading: `### A2 — contract-aware extern step and heap projection`.
+Retained as the revision record: its `extern-registered-post` row observed the
+computable pre/post inputs but never called the dispatch, so the pre-S2 red was
+an elaboration failure rather than an assertion red. The text below is
+unchanged.
 
 **Actor.** A developer running the extern-step driver from the repository root.
 

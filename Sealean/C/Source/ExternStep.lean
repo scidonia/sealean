@@ -105,6 +105,26 @@ noncomputable def externCallExecC (env : Env) (m : Mem) (name : String)
               | none => .error .undefinedValue
           | none => externExec name m vs
 
+/-- The oracle-parameterised extern step: the same signature evaluation and
+inventory dispatch as `externCallExecC`, with the contract's post witness
+supplied by a runnable oracle instead of a classical choice. A name the
+inventory carries is dispatched to the oracle on the adapted argument list; a
+name outside the inventory keeps the uninterpreted transition. -/
+def externCallExecO (o : ExternOracle) (env : Env) (m : Mem) (name : String)
+    (args : List SExpr) : Except Fault (Mem × Val) :=
+  match libSig name with
+  | none => .error .unboundVariable
+  | some (ps, _) =>
+      match evalLibArgs env m args ps with
+      | .error f => .error f
+      | .ok vs =>
+          match rowOf? name with
+          | some _ =>
+              match o (worldOf m) name (adaptArgs name vs) with
+              | some (w', v) => .ok (memOfWorld w', v)
+              | none => .error .undefinedValue
+          | none => externExec name m vs
+
 /-! ## Projection laws -/
 
 /-- The projection onto the execution heap inverts the heap-only world. -/
@@ -256,6 +276,34 @@ theorem externCallExecC_registered {r : Sealean.Extern.SymbolSpec}
   unfold externCallExecC
   simp only [hsig, hvs, hfind, hcall]
 
+/-- A faithful oracle makes the runnable step answer a registered name with a
+pair satisfying the row's post, exactly as the contract dispatch specifies. -/
+theorem externCallExecO_faithful {o : ExternOracle} (ho : o.Faithful)
+    {r : Sealean.Extern.SymbolSpec} (hr : r ∈ Sealean.Extern.rows)
+    {env : Env} {m : Mem} {args : List SExpr}
+    {ps : List LibParam} {ret : STy} {vs : List Val}
+    (hsig : libSig r.sym.toString = some (ps, ret))
+    (hvs : evalLibArgs env m args ps = .ok vs)
+    (hpre : r.contract.pre (worldOf m) (adaptArgs r.sym.toString vs) = true) :
+    ∃ w' v, externCallExecO o env m r.sym.toString args = .ok (memOfWorld w', v) ∧
+      r.contract.post (worldOf m) (adaptArgs r.sym.toString vs) w' v := by
+  unfold ExternOracle.Faithful at ho
+  obtain ⟨w', v, hsome, hpost⟩ :=
+    ho r hr (worldOf m) (adaptArgs r.sym.toString vs) hpre
+  have hfind : rowOf? r.sym.toString = some r := rowOf?_eq_some hr
+  refine ⟨w', v, ?_, hpost⟩
+  unfold externCallExecO
+  simp only [hsig, hvs, hfind, hsome]
+
+/-- The runnable step keeps the uninterpreted transition for a name the
+inventory does not carry. -/
+theorem externCallExecO_unregistered {o : ExternOracle} {env : Env} {m : Mem}
+    {name : String} {args : List SExpr}
+    (h : ∀ r ∈ Sealean.Extern.rows, r.sym.toString ≠ name) :
+    externCallExecO o env m name args = externCallExec env m name args := by
+  unfold externCallExecO externCallExec
+  simp only [rowOf?_eq_none h] <;> rfl
+
 /-! ## Argument adaptation -/
 
 /-- The two-argument `open` call gains the mode the contract reads. -/
@@ -308,6 +356,8 @@ theorem contractCall_witness_malloc :
 #print axioms contractCall_faithful
 #print axioms externCallExecC_unregistered
 #print axioms externCallExecC_registered
+#print axioms externCallExecO_faithful
+#print axioms externCallExecO_unregistered
 #print axioms contractCall_witness_malloc
 #print axioms adaptArgs_open_short
 #print axioms adaptArgs_open_full
