@@ -329,12 +329,22 @@ definition. Every report is inside the repository's allowed set
 (`propext`, `Classical.choice`, `Quot.sound`), and no module carries `sorryAx`,
 `sorry`, an `axiom` declaration, or `native_decide`.
 
-The receipt for the three modules is produced on the worker from a fresh
-whole-module build: `lake build --verbose` writes the log, the module's
-`.oleans.trace` and the assumption report, and `~/omp-proof receipt <absolute
-module> <evidence-dir>` binds the source digest, target, toolchain, import
-closure and the assumption rows; `~/omp-proof axioms <evidence-dir>` replays the
-census and reports an empty `excess` list. The evidence directories are
-`evidence-s1/{coverage,reconcile,refinement}` under the run's evidence root;
-the receipt binds the committed bytes of each module, and a rebuild after any
-edit invalidates it.
+The receipts are produced on the worker from a fresh whole-module build:
+`lake build --verbose` writes the log, the module's `.trace` is copied as
+`module.olean.trace`, `lake env lean <module>` writes the assumption report, and
+the run's proof-receipt tool (`omp-proof receipt` with the absolute module file
+and the evidence directory) binds the source digest, target, toolchain, import
+closure and the assumption rows; the tool's `axioms` operation replays the
+census and reports an empty `excess` list for every row. All three receipts are
+`provenance.kind = fresh`, `status = completed`:
+
+| module | source sha256 | receipt | trace sha256 | build log sha256 | jobs |
+| --- | --- | --- | --- | --- | --- |
+| `Coverage.lean` | `1df8c03c…` | `evidence-s1/coverage/coverage/proof-receipt.json` (`be0999a3…`) | `8858a35d…` | `777ed76a…` | 14 |
+| `Reconcile.lean` | `3e96430d…` | `evidence-s1/reconcile/reconcile/proof-receipt.json` (`51cc1411…`) | `b7c9b575…` | `6fc61aa6…` | 34 |
+| `Refinement.lean` | `06244f3c…` | `evidence-s1/refinement/refinement/proof-receipt.json` (`b5932102…`) | `4415abc2…` | `f5aa0fa3…` | 64 |
+
+The source digests are the committed module bytes. The evidence root is the
+run's external `evidence-s1` directory (`run/sealean-newuidmap/evidence-s1`
+under the session's run root); a rebuild after any edit invalidates the receipt
+it belongs to.
