@@ -1,0 +1,20 @@
+cSplitColon_eq
+cParseLine_eq
+cLoadRows_eq
+cGetUid_eq
+cResolveName_eq
+cFindRange_corresponds
+cScan_eq
+cHaveRange_eq
+cHaveRange_covers
+cHaveRange_iff_covers
+cEnv_authorized
+numericName_cGrants_modelDenies
+numericName_cRefuses_modelGrants
+numericName_two_sided
+numericName_no_uniform_correspondence
+NonNumericNames
+NonNumericOwners
+guard rows: 21
+trusted-transcription boundary
+kernel receipt
