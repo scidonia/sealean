@@ -865,7 +865,7 @@ refused by the importer with `unsupportedNode`; `typeof` is resolved by the
 source typing (R2); and the `nss` atomic scope is the shim rewrite above. The
 character-literal delta renders a `CharacterLiteral` in the hand parser's
 canonical form, admits `'+'` and treats `'\0'` as NUL, and adds the `chars`
-equivalence corpus row — the only cross-item delta.
+function to the equivalence corpus — the only cross-item delta.
 
 The limits are the study's: the executor runs the typed IR and link-time
 initialization, not native code, and no compiler, binary, ABI, linker or
