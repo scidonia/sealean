@@ -54,7 +54,7 @@ dependency, and introduces no axiom.
 | `strsep2arr_a(rangebuf, ":", fields)` (`lib/string/strtok/strsep2arr.h`; `lib/subordinateio.c:110`) | `cSplitColon` |
 | `subordinate_parse` (`lib/subordinateio.c:95-129`) | `cParseLine` |
 | `commonio_open`'s `name_is_nis` + `commonio_next` (`lib/commonio.c:474-477`, `:1156-1179`) | `cLoadRows` |
-| `get_uid` (`lib/atoi/getnum.h:37-41`) | `cScanDec`, `cStrtouDec`, `cStrtoiProbeDec`, `cStrtoUNonegDec`, `cGetUid` |
+| `get_uid` (`lib/atoi/getnum.h:37-41`) | `cScanDec`, `cGetUid` |
 | `getpw_uid_or_nam` (`lib/shadow/passwd/getpw.h:17-23`) | `cResolveName` |
 | `is_same_user` (`lib/subordinateio.c:159-178`) | `cSameUser` |
 | `find_range` (`lib/subordinateio.c:210-272`) | `cFirstPass`, `cSecondPass`, `cFindRange` |
@@ -184,9 +184,12 @@ theorem cEnv_authorized {db : List PwEntry} {ls : List (List Char)} {u : Nat}
 
 The hypotheses are the environment premises: a passwd snapshot with unique names
 (N13's A3), no numeric login name, no numeric stored owner field, and the
-caller's name among the snapshot's names. The witness rows in the gate include a
-two-row cover and the negative control at the third uid, so `Covers` is not
-automatic from a positive answer.
+caller's name among the snapshot's names. The gate's concrete rows are the two numeric configurations of §5; the
+model-level positive `Covers` witness and its third-uid negative control are the
+ones `tests/newuidmap/env/Check.lean` records for the same `File.lean`
+theorems, and this gate does not recompute the C scan at that store. The
+conditional statement therefore rests on `scanBackend_covers` and the numeric
+disposition, not on a duplicated positive fixture here.
 
 ## 5. The numeric-login-name disposition
 
@@ -278,7 +281,7 @@ the load, the numeric field and the resolution) and the two lookup intervals;
 recursions. The `example`s instantiate the numeric statements and the empty-store
 conditional equality.
 
-guard rows: 21
+guard rows: 26
 
 The observed census classes are: the split and the parse (`propext`,
 `Quot.sound`); the numeric field and the resolution (`propext`,

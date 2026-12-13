@@ -15,6 +15,6 @@ numericName_two_sided
 numericName_no_uniform_correspondence
 NonNumericNames
 NonNumericOwners
-guard rows: 21
+guard rows: 26
 trusted-transcription boundary
 kernel receipt

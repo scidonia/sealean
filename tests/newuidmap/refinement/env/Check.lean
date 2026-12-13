@@ -36,10 +36,16 @@ namespace Sealean.Newuidmap
 
 def aliceDb : List PwEntry := [⟨"alice", 1000⟩]
 
-def aliceLine : List Char :=
-  ['a','l','i','c','e',':','1','0','0',':','2']
-
 def line (s : String) : List Char := s.toList
+
+/-! ## The model counterparts -/
+
+#guard decide (splitColon (line "alice:100:2") =
+  [line "alice", line "100", line "2"])
+#guard decide (parseLine (line "alice:100:2") = some ⟨"alice", 100, 2⟩)
+#guard decide (loadRows [line "alice:100:2"] = [⟨"alice", 100, 2⟩])
+#guard decide (numField (line "1000") = some 1000)
+#guard decide (resolveName aliceDb "1000" = some ⟨1000, "alice"⟩)
 
 /-! ## The split transcription -/
 

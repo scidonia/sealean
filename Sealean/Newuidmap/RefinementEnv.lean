@@ -154,34 +154,11 @@ def cScanDec (s : List Char) : Option Scan :=
   let rest := p.2.dropWhile isDig
   if body = [] then none else some ⟨p.1, decVal body, rest⟩
 
-/-- `strtou_(s, NULL, 10, lo, hi, status)`. -/
-def cStrtouDec (s : List Char) (lo hi : Nat) : ConvResult :=
-  match cScanDec s with
-  | none => ⟨ConvStatus.canceled, clamp lo hi 0⟩
-  | some sc =>
-      if sc.value < lo ∨ hi < sc.value then ⟨ConvStatus.range, clamp lo hi sc.value⟩
-      else if sc.rest ≠ [] then ⟨ConvStatus.notsup, sc.value⟩
-      else ⟨ConvStatus.ok, sc.value⟩
-
-/-- `strtoi_(s, NULL, 10, 0, 1, status)`, the probe of `strtou_noneg`. -/
-def cStrtoiProbeDec (s : List Char) : Int × ConvStatus :=
-  match cScanDec s with
-  | none => (0, ConvStatus.canceled)
-  | some sc =>
-      if sc.sign = Sign.minus ∧ 0 < sc.value then (0, ConvStatus.range)
-      else if 1 < sc.value then (1, ConvStatus.range)
-      else if sc.rest = [] then ((sc.value : Int), ConvStatus.ok)
-      else ((sc.value : Int), ConvStatus.notsup)
-
-/-- `strtou_noneg`. -/
-def cStrtoUNonegDec (s : List Char) (lo hi : Nat) : ConvResult :=
-  match cStrtoiProbeDec s with
-  | (0, ConvStatus.range) => ⟨ConvStatus.range, lo⟩
-  | _ => cStrtouDec s lo hi
-
 /-- `a2i(uid_t, &uid, str, NULL, 10, , )`: one decimal token, the whole field,
-a sign admitted only for zero, and a value within `uid_t`. The `cStrtouDec`
-bounds are `minof(uid_t)=0` and `maxof(uid_t)=convU32Max`. -/
+a sign admitted only for zero, and a value within `uid_t`. The `strtou_` bounds,
+the `strtou_noneg` probe and the `a2i` macro are fused here: `cScanDec` supplies
+the token and the rest, and the guard supplies the probe's negative rule
+(`convU32Max` is `maxof(uid_t)`, `0` its `minof`). -/
 def cGetUid (s : List Char) : Option Nat :=
   match cScanDec s with
   | none => none
