@@ -38,10 +38,10 @@ def callerSnapshot (pw : CallerPasswd) : IdentitySnapshot :=
   { uid := pw.uid, names := [pw.name] }
 
 theorem callerSnapshot_uid (pw : CallerPasswd) :
-    (callerSnapshot pw).uid = pw.uid := by sorry
+    (callerSnapshot pw).uid = pw.uid := rfl
 
 theorem callerSnapshot_name (pw : CallerPasswd) :
-    pw.name ∈ (callerSnapshot pw).names := by sorry
+    pw.name ∈ (callerSnapshot pw).names := by simp [callerSnapshot]
 
 /-! ## `get_my_pwent` -/
 
@@ -83,7 +83,9 @@ theorem cGetMyPwent_caller {login : Option String}
 /-- `ranges = ((argc - 2) + 2) / 3` as written at the call site. -/
 def cRangeCount (argc : Int) : Int := ((argc - 2) + 2) / 3
 
-theorem cRangeCount_eq (argc : Int) : cRangeCount argc = argc / 3 := by sorry
+theorem cRangeCount_eq (argc : Int) : cRangeCount argc = argc / 3 := by
+  unfold cRangeCount
+  rw [show (argc - 2) + 2 = argc by omega]
 
 theorem cRangeCount_shape {argc : Int} (h2 : 2 ≤ argc) (hmod : argc % 3 = 2) :
     cRangeCount argc * 3 = argc - 2 ∧ 0 ≤ cRangeCount argc := by sorry
@@ -136,7 +138,39 @@ def cPilotFlow (v : Verifier) (ranges argc : Int) (argv : List RowInputs)
 
 theorem cLoopEncode_rows {pos limit q : Nat} {rows : List CMapRange} {bs : List UInt8}
     (h : cLoopEncode pos limit rows = some (q, bs)) :
-    bs = cEncode rows ∧ q = pos + bs.length := by sorry
+    bs = cEncode rows ∧ q = pos + bs.length := by
+  induction rows generalizing pos q bs with
+  | nil =>
+      simp only [cLoopEncode, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp [cEncode]
+  | cons r rs ih =>
+      have hsep : ∀ pos', cSeprintfStep pos limit r = some pos' →
+          pos' = pos + (cEncodeRow r).length := by
+        intro pos' hs
+        unfold cSeprintfStep at hs
+        split at hs
+        · simp only [Option.some.injEq] at hs
+          omega
+        · simp at hs
+      simp only [cLoopEncode] at h
+      cases hs : cSeprintfStep pos limit r with
+      | none => simp only [hs] at h; simp at h
+      | some pos' =>
+          simp only [hs] at h
+          cases hr : cLoopEncode pos' limit rs with
+          | none => simp only [hr] at h; simp at h
+          | some p =>
+              obtain ⟨q', bs'⟩ := p
+              simp only [hr] at h
+              obtain ⟨hbs', hq'⟩ := ih hr
+              simp only [Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨hq, hbs⟩ := h
+              subst hq
+              refine ⟨?_, ?_⟩
+              · rw [← hbs, hbs', cEncode]
+              · rw [← hbs, hq', hsep pos' hs, List.length_append, hbs']
+                omega
 
 /-! ## Delivery -/
 
@@ -166,7 +200,32 @@ theorem cPilotFlow_delivered_of_verify {v : Verifier} {is : List RowInputs}
             .extern (writeFullVerified buf 0 (requestBytes rs).length 0 (Or.inl rfl))
               [.const (.int (fd : Int)) .i32, .const (.ptr buf 0) (.ptr .void),
                 .const (.int ((requestBytes rs).length : Int)) .u64] dest, k⟩
-          (finish (bindDest env dest (.int 0)) m' k) := by sorry
+          (finish (bindDest env dest (.int 0)) m' k) := by
+  have hv : verifyInputs v is = some rs := by
+    have hsome : (verifyRows v rs).isSome = true := by
+      rw [← verifyRanges_refines]
+      exact hcheck
+    cases hvr : verifyRows v rs with
+    | none => rw [hvr] at hsome; simp at hsome
+    | some out =>
+        obtain ⟨hout, -⟩ := verifyRows_some_iff.mp hvr
+        simp only [verifyInputs, hparse]
+        rw [hvr, hout]
+  have hg : cGetMapRanges ranges argc is true = some (RowsToC rs) := by
+    rw [getMapRanges_refines ranges argc is hlo hlen hargc, hparse]
+    rfl
+  have hw : cLoopEncode 0 (cBufsize (RowsToC rs).length) (RowsToC rs) =
+      some ((requestBytes rs).length, requestBytes rs) := by
+    rw [cBufsize_eq_bufSize]
+    exact writeMapping_refines hparse
+  have hflow : cPilotFlow v ranges argc is true m steps =
+      .delivered (RowsToC rs) (requestBytes rs) := by
+    simp [cPilotFlow, hg, hcheck, hm, hw, hfull]
+  refine ⟨hflow, hv, ?_⟩
+  obtain ⟨buf, m', hreq, hbytes, hinit, hdec, hauth, hpre, hpost⟩ :=
+    pilot_accepted_request (v := v) hv hm (fd := fd)
+  exact ⟨buf, m', hreq, hbytes, hinit, hdec, hauth, hpre, hpost,
+    writeRequest_step (fd := fd) hreq (Or.inl rfl) env dest k⟩
 
 theorem cPilotFlow_delivered {snap : IdentitySnapshot} {rows : List Delegation}
     {owner : String} (hcoh : SnapshotCoherent rows snap) (howner : owner ∈ snap.names)
@@ -195,7 +254,23 @@ theorem cPilotFlow_delivered {snap : IdentitySnapshot} {rows : List Delegation}
             .extern (writeFullVerified buf 0 (requestBytes rs).length 0 (Or.inl rfl))
               [.const (.int (fd : Int)) .i32, .const (.ptr buf 0) (.ptr .void),
                 .const (.int ((requestBytes rs).length : Int)) .u64] dest, k⟩
-          (finish (bindDest env dest (.int 0)) m' k) := by sorry
+          (finish (bindDest env dest (.int 0)) m' k) := by
+  have hacc : verifyInputs (pilotVerifier snap rows owner hcoh howner) is = some rs :=
+    pilot_inputs_of_scan (snap := snap) (rows := rows) (owner := owner)
+      (hcoh := hcoh) (howner := howner) (is := is) (rs := rs) hparse hgrant
+  have hcheck : cVerifyRanges (pilotVerifier snap rows owner hcoh howner) (RowsToC rs) = true := by
+    have hv := hacc
+    simp only [verifyInputs, hparse] at hv
+    rw [verifyRanges_refines, hv]
+    rfl
+  obtain ⟨hflow, hv, buf, m', hreq, hbytes, hinit, hdec, hauth, hpre, hpost, hstep⟩ :=
+    cPilotFlow_delivered_of_verify (v := pilotVerifier snap rows owner hcoh howner)
+      hparse hcheck hlo hlen hargc hm steps hfull env dest k
+  obtain ⟨hrows, hsnap, -, -⟩ := pilotVerifier_fields snap rows owner hcoh howner
+  refine ⟨hflow, hv, buf, m', hreq, hbytes, hinit, hdec, ?_, hpre, hpost, hstep⟩
+  intro c hc
+  have h := hauth c hc
+  rwa [hrows, hsnap] at h
 
 /-! ## Refusals and failures -/
 
