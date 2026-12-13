@@ -5,19 +5,21 @@ recorded dumps.
 The importer and checker are the committed front end (`importUnit`,
 `buildProgramCtx`, `checkTranslationUnit`); this driver adds one census: the
 `write_mapping` definition's body carries one `for` loop whose body makes
-exactly one `seprintf` call, with a string-literal format and, as its last
-three arguments, member accesses for `upper`, `lower` and `count` in that
-order. The call's designator classifies as a project function or a library
-signature, depending on whether `seprintf.h`'s inline definition is part of the
-imported unit; both are accepted and the observed classification is printed.
+exactly one `seprintf` call. The call has exactly six arguments: the `pos` and
+`end` designators, the format string literal, and member accesses for `upper`,
+`lower` and `count` in that order. The format's interned bytes are checked
+against `"%lu %lu %lu\n"`. The call's designator classifies as a project
+function or a library signature, depending on whether `seprintf.h`'s inline
+definition is part of the imported unit; both are accepted and the observed
+classification is printed.
 
 Rows:
 
-- `info h2-write-mapping callee=seprintf kind=<func|libFunc>` the observed
-  designator classification.
+- `info h2-write-mapping callee=seprintf kind=<func|libFunc> format=%lu %lu %lu\n pos=pos end=end`
+  the observed designator classification and the pinned argument names.
 - `PASS h2-write-mapping args=upper,lower,count` the shape was found.
 - `FAIL h2-write-mapping: <observed shape>` the unit was refused or the
-  definition, loop, call or argument shape differs.
+  definition, loop, call, argument shape or format bytes differ.
 
 Exit status: 0 the row passed, 1 the row failed, 2 a usage or input error.
 
@@ -251,9 +253,11 @@ def seprintfKind : TExpr → Option IdentKind
 /-! ## The row -/
 
 /-- The `write_mapping` body's formatting-loop shape: one `for` loop, one
-`seprintf` call in its body, a string-literal format, and `upper`, `lower`,
-`count` as the last three arguments in that order. -/
-def loopShape (f : TFunc) : Except String (String × IdentKind) := do
+`seprintf` call in its body, six arguments (`pos`, `end`, the format string
+literal, then `upper`, `lower`, `count`), and the format's interned bytes equal
+to `"%lu %lu %lu\n"`. -/
+def loopShape (f : TFunc) (strings : List (List Nat)) :
+    Except String (String × IdentKind) := do
   let loops := stmtLoops walkFuel f.body
   if loops.length ≠ 1 then
     throw s!"expected exactly one for loop in write_mapping, found {loops.length}"
@@ -271,13 +275,25 @@ def loopShape (f : TFunc) : Except String (String × IdentKind) := do
   let (kind, args) := match calls with
     | [(kind, args)] => (kind, args)
     | _ => (.func, [])
+  -- The pinned format: `"%lu %lu %lu\n"`.
+  let expectedFormat : List Nat := [37, 108, 117, 32, 37, 108, 117, 32, 37, 108, 117, 10]
   match args with
-  | [_, _, .strLit _ _, .memberPtr _ _ f1 _ _ _ _,
-     .memberPtr _ _ f2 _ _ _ _, .memberPtr _ _ f3 _ _ _ _] =>
-      if f1 = "upper" && f2 = "lower" && f3 = "count" then
-        pure (s!"{f1},{f2},{f3}", kind)
-      else
-        throw s!"unexpected member fields {f1},{f2},{f3} (callee kind {kindName kind})"
+  | [.ident "pos" _ _, .ident "end" _ _, .strLit idx _,
+     .memberPtr _ _ f1 _ _ _ _, .memberPtr _ _ f2 _ _ _ _,
+     .memberPtr _ _ f3 _ _ _ _] =>
+      match strings[idx]? with
+      | none =>
+          let observed := String.intercalate ";"
+            (strings.map (fun bs => String.intercalate "," (bs.map toString)))
+          throw s!"format string index {idx} does not resolve in typed.strings \
+            ({strings.length} entries); strings=[{observed}]"
+      | some bs =>
+          if bs ≠ expectedFormat then
+            throw s!"format string {idx} has bytes {bs}, expected {expectedFormat}"
+          else if f1 = "upper" && f2 = "lower" && f3 = "count" then
+            pure (s!"{f1},{f2},{f3}", kind)
+          else
+            throw s!"unexpected member fields {f1},{f2},{f3} (callee kind {kindName kind})"
   | _ => throw s!"unexpected seprintf arguments [{argsShape args}] (callee kind {kindName kind})"
 
 end SerializationBodyRun
@@ -325,9 +341,9 @@ def main (args : List String) : IO UInt32 := do
                   IO.println "FAIL h2-write-mapping: no write_mapping definition in the typed unit"
                   return 1
               | some f =>
-                  match loopShape f with
+                  match loopShape f typed.strings with
                   | .ok (fields, kind) =>
-                      IO.println s!"info h2-write-mapping callee=seprintf kind={kindName kind}"
+                      IO.println s!"info h2-write-mapping callee=seprintf kind={kindName kind} format=%lu %lu %lu\\n pos=pos end=end"
                       IO.println s!"PASS h2-write-mapping args={fields}"
                       return 0
                   | .error e =>

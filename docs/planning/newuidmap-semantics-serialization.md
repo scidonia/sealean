@@ -153,10 +153,10 @@ characterization.
 | --- | --- | --- |
 | `ULONG_DIGITS` | `= 21` at LP64 | `ulongDigits`, `ulongDigits_eq` (`Sealean/Newuidmap/Alloc.lean:618,624`) |
 | `bufsize` | `= 66 * ranges + 1` | `bufsize` (`Serialize.lean:26`), `bufsize_eq` |
-| digits of one field | `1 ≤ d ≤ 20`, hence `≤ 21` | `digitCount_pos` (`:174`), `digitCount_le_twenty` (`:179`), `digitCount_le_ulongDigits` (`:185`) |
-| one row | `0 < len ≤ 66` | `encodeRow_length` (`:190`), `encodeRow_length_pos` (`:194`), `encodeRow_length_le` (`:216`) |
-| whole text | `len = Σ row lens`, `≤ 66 * n` | `encode_length` (`:200`), `encode_length_le` (`:221`) |
-| buffer fit | `len (encode rows) + 1 ≤ bufsize n` and `<` | `encode_length_add_one_le_bufsize` (`:236`), `encode_length_lt_bufsize` (`:242`) |
+| digits of one field | for `n < 2 ^ 64`: `1 ≤ d ≤ 20`, hence `≤ 21` | `digitCount_pos` (`:174`), `digitCount_le_twenty` (`:179`), `digitCount_le_ulongDigits` (`:185`) |
+| one row | under `ULongBounded r`: `0 < len ≤ 66` | `encodeRow_length` (`:190`), `encodeRow_length_pos` (`:194`), `encodeRow_length_le` (`:216`) |
+| whole text | `len = Σ row lens` always; under `RowsBounded rows`: `≤ 66 * n` | `encode_length` (`:200`), `encode_length_le` (`:221`) |
+| buffer fit | under `RowsBounded rows`: `len (encode rows) + 1 ≤ bufsize n` and `<` | `encode_length_add_one_le_bufsize` (`:236`), `encode_length_lt_bufsize` (`:242`) |
 | one `seprintf` step | succeeds iff the row fits, and then advances by its length | `seprintfStep_some_iff` (new), `seprintfStep_fit` (`:403`), `seprintfStep_advance` (`:408`) |
 | loop position and bytes | a successful loop ends at `pos + len (encode rows)` and emits `encode rows` | `loopEncode_rows` (`Write.lean:126`), `loopEncode_emits` (`Serialize.lean:459`), `loopEncode_fit` (`:417`) |
 | loop failure | a failing loop names a row that does not fit | `loopEncode_overflow` (`Refinement.lean:685`) |
@@ -166,10 +166,14 @@ The transcription chain is the same fact on the C side: `cPrintU_refines`
 (`Refinement.lean:574`), `encode_refines` (`:583`), `loopEncode_refines`
 (`:598`) and `writeMapping_refines` (`:611`) say the C transcription of the
 renderer, the row text, the `seprintf` loop and the buffer fit is the theory's
-`digitBytes`/`encode`/`loopEncode`/`bufsize` for every admitted input. Their
-trusted-transcription boundary is unchanged: the correspondence of the
-transcription to the admitted IR body is what the item harness's admitted-body
-check measures, not a kernel theorem (§6).
+`digitBytes`/`encode`/`loopEncode`/`bufsize` for every admitted
+(`ULongBounded`/`RowsBounded`) input. Their trusted-transcription boundary is
+unchanged: the admitted-body check measures the admitted IR body's
+formatting-loop shape only — one `for` loop, one `seprintf` call whose first
+two arguments are the running position and the buffer end, whose format literal
+is the exact twelve bytes of `"%lu %lu %lu\n"`, and whose last three arguments
+are the `upper`/`lower`/`count` member accesses in order — not a full
+transcription-to-IR equivalence, which remains a trusted premise (§6).
 
 ## 5. The measured gap
 
@@ -250,14 +254,24 @@ the item that commits a loop term.
 
 The harness is `bash tests/newuidmap/bridge/serialization/run.sh`; its
 `--dumps` mode additionally reads the recorded closure dumps and checks the
-admitted `write_mapping` body's shape. The kernel receipt is
-`evidence-s3/proof-receipt.json`.
+admitted `write_mapping` body's shape. The kernel receipt and its supporting
+artifacts live in an evidence directory outside the tree, at
+`run/sealean-newuidmap/evidence-s3/evidence-s3` under the run root:
 
 ```text
 census rows: 5
 guard rows: 10
 axioms: 28
 module digest: sha256:16a063b26d15cd066b39faeaeb50aa42259f544ce81f68c8f3a1788cc275ffa2
+```
+
+```text
+evidence-s3/proof-receipt.json
+evidence-s3/assumptions.txt
+evidence-s3/axioms.txt
+evidence-s3/axioms-census.json
+evidence-s3/module.olean.trace
+evidence-s3/build.log
 ```
 
 The receipt binds `Sealean.Newuidmap.Bridge.Serialization` at source
@@ -320,9 +334,12 @@ repository gate is the standard one; on the delivered tree it exits 0:
   the recorded Cabs dumps. The `vsnprintf` row is trusted only for the lengths,
   the write footprint and the errno effect it states; its rendering is the
   premise discussed in §5, not a trusted equality.
-- **Measured, not trusted.** The correspondence between the R5 transcription
-  and the admitted `write_mapping` body is checked by the harness's
-  admitted-body row, not by a kernel theorem (§6).
+- **Measured, not trusted.** The admitted `write_mapping` body's formatting-loop
+  shape is checked by the harness's admitted-body row: one `for` loop, calls
+  naming `seprintf`, the exact `"%lu %lu %lu\n"` literal, and the
+  `upper`/`lower`/`count` field arguments in order. That is a shape check, not
+  an equivalence proof between the R5 transcription and the IR body; the
+  equivalence remains a trusted premise (§6).
 - **Excluded, unchanged.** Compiler, binary, ABI, linker and machine-code
   correspondence; kernel application of a mapping; the NSS plugin; live and
   `commonio` store equality; the numeric-login-name correspondence.
@@ -342,9 +359,9 @@ repository gate is the standard one; on the delivered tree it exits 0:
 - Anything about the loop at a non-empty admitted input from the witness: the
   witness is at `rows = []`.
 
-The one thing the bridge does claim unconditionally is the all-input length
-arithmetic of §4 and the projection laws of §3, on every list of ranges and
-digit counts.
+The one thing the bridge does claim unconditionally is the projection laws of
+§3; the length arithmetic of §4 holds for every row under `ULongBounded` and
+every list under `RowsBounded`, not for arbitrary `CMapRange` lists.
 
 ## 10. Reuse and provenance
 
