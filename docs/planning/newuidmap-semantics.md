@@ -167,14 +167,20 @@ its third conjunct, `ExternContractsHold prog externRows`, requires every librar
 call the program names to be a row of it. The census is syntactic —
 `SStmt.externCalls` collects `.externCall` names through `seq`, `block`, `ite` and
 `loop` (`Sealean/C/Source/Syntax.lean:396-416`), and `SFunc.externCalls` and
-`Program.externCalls` lift it to the program — so a bridge is stated with the
-extern contracts its program is trusted against, and a program naming a symbol no
-row covers is not an `ExecBridge`. What the conjunct does not state is what a row
-*means*: `Sym.toString` (`:115`) is the membership key, and the row's pre, post and
-effect are interpreted by the semantics' own extern rule (`Exec.lean:975-999`) and
-trusted as the frozen layer, with a per-unit bridge adding that call's premise
-against the same rows. It quantifies over names, never over worlds, arguments or
-results.
+`Program.externCalls` lift it to the program — so a program naming a symbol no
+row covers is not an `ExecBridge`. `Sym.toString` (`:115`) is the membership key:
+the conjunct quantifies over names, never over worlds, arguments or results. What
+the source semantics does with a named call is a separate matter. `SStep`'s extern
+rule is the hardcoded `externExec` transition (`Sealean/C/Source/Exec.lean:141`,
+reached from `externOk` at :974), which handles `memcpy` alone — copying the
+requested bytes and returning `.undef` — and faults every other name. The rows'
+pre and post are interpreted by the contract-aware dispatch
+`externCallExecC`/`externCallExecO` (`Sealean/C/Source/ExternStep.lean:93`, :113),
+which is not the `SStep` dispatch. The agreement between the source transition and
+the row contracts is therefore a measured gap, not a stated equivalence, carried
+to S1: `memcpy`'s transition returns `void` while the row's post names the
+destination pointer (`Sealean/Semantics/ExternString.lean:335-350`), and errno is
+not projected from the row into the execution heap.
 
 The interface is inhabited by a real source program, so it is not a vocabulary
 only. `twoStmtBridge` runs the source layer's own `twoStmtProg` through `SStep`;
@@ -297,8 +303,12 @@ becomes `ExecBridge` with `Obs := ConvResult`-shaped data and
   correspondence; kernel application of a mapping; the NSS plugin; live and
   `commonio` store equality; and the numeric-login-name grant/refusal
   correspondence, which stays bounded by the proved two-sided counterexample.
-- **S0's boundary note.** The source layer's extern transition table is a
-  measured gap (§7 row 5), not a trusted boundary. `_Generic` is resolved by the
+- **S0's boundary note.** The extern contracts are trusted as the enumerated
+  frozen table (roadmap *Trusted*), and their agreement with the source
+  transition table is a measured gap, not a trusted equivalence: the source
+  layer's extern rule is the hardcoded `externExec` transition, whose only
+  runnable entry returns `void` where the `memcpy` post names the destination
+  pointer, and whose projection drops errno (§6). `_Generic` is resolved by the
   Clang importer before Cabs on the R4 path; the source frontend's direct-Cabs
   refusal is recorded but is not the live obstruction.
 
