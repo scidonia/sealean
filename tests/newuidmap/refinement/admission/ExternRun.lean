@@ -1,18 +1,14 @@
 /-
 The runnable rows for the contract-aware extern step: the projection round
-trip, a registered `memcpy` dispatch, an unregistered spelling's fallback, and
-the `malloc` dispatch witness.
+trip, the `strlen` and `malloc` fixtures executed through the oracle dispatch,
+an unregistered spelling's fallback, and the argument adapter.
 
-The contract dispatch picks its post witness with a classical choice, so the
-specification-level step is not computable. The runnable rows execute
-`externCallExecO` with a finite oracle and assert its exact `Except` result and
-heap; the specification-level theorems (`externCallExecC`) are checked when the
-file elaborates. The unregistered row observes that the spelling is absent from
-the inventory and the dispatch's fallback fault; the kernel also reduces
-`externCallExecC` itself on that term, since the fallback branch never reaches
-`contractCall`. The adapter row observes the two shapes the C calls and the
-contracts disagree on, together with a row whose call already matches its
-contract.
+Each row executes the dispatch and asserts its exact result and heap, so a
+dispatch that leaves a registered name uninterpreted (`externCallExec`'s
+`.error .undefinedValue`) faults at the row's own assertion rather than at
+elaboration. The kernel facts about the dispatch — the concrete results, the
+post witnesses and the axiom census — are in `ExternStepCheck.lean`, which this
+driver does not import.
 -/
 import Sealean.C.Source.ExternStep
 
@@ -43,11 +39,6 @@ def strlenArgs : List SExpr := [.var "src" (.ptr .u8)]
 /-- An environment with no binding: the fixtures pass their arguments as
 bound values and literals. -/
 def emptyEnv : Env := fun _ => none
-
-/-- The fault an extern step reports, or `none` for a successful step. -/
-def faultOf : Except Fault (Mem × Val) → Option Fault
-  | .error f => some f
-  | .ok _ => none
 
 /-- The bytes at `(b, o)` for `n` cells, or `none` when a cell is not a
 concrete byte. -/
@@ -81,7 +72,7 @@ def witnessOracle : ExternOracle
       some ({ w with mem := r.1 }, .ptr r.2 0)
   | _, _, _ => none
 
-/-! ## The rows' observations -/
+/-! ## The rows -/
 
 /-- The projection returns the heap it started from, read at its next identity
 and at the cells of both fixture blocks. -/
@@ -119,17 +110,6 @@ def mallocCheck : Bool :=
       m'.next == 2 && (m'.blocks 1).isSome && decide (v = .ptr 1 0)
   | .error _ => false
 
-/-- The `memcpy` fixture executed through the oracle dispatch: the four source
-bytes reach the destination and the destination pointer is returned. -/
-def oracleFaithfulCheck : Bool :=
-  match externCallExecO witnessOracle argEnv copyHeap "memcpy" copyArgs with
-  | .ok (m', v) =>
-      m'.next == copyHeap.next &&
-        heapCells m' 2 4 ==
-          [some (.byte 97), some (.byte 98), some (.byte 99), some (.byte 0)] &&
-        decide (v = .ptr 2 0)
-  | .error _ => false
-
 /-- The two-argument `open` call and the five-argument `getpwuid_r` call reach
 their contracts' preconditions after adaptation, and a matching call is left
 alone. -/
@@ -141,156 +121,16 @@ def argAdapterCheck : Bool :=
     decide (adaptArgs "sscanf" [.ptr 1 0, .ptr 2 0, .ptr 3 0] =
       [.ptr 1 0, .ptr 2 0, .ptr 3 0])
 
-/-! ## The contract-level statements -/
-
-/-- The projection law on the fixture heap. -/
-example : memOfWorld (worldOf copyHeap) = copyHeap := memOfWorld_worldOf copyHeap
-
-/-- The `strlen` fixture's dispatch result is exactly the unchanged heap and
-`3`. -/
-example :
-    externCallExecO witnessOracle argEnv copyHeap "strlen" strlenArgs =
-      .ok (copyHeap, .int 3) := rfl
-
-/-- The `malloc(4)` fixture's dispatch result is the fresh block and the next
-identity. -/
-example :
-    externCallExecO witnessOracle emptyEnv Mem.empty "malloc" [.num 4 .u64] =
-      .ok ((Mem.alloc Mem.empty 4).1, .ptr 1 0) := rfl
-
-/-- A concrete `memcpy` post witness: the destination's four cells hold the
-source bytes and the destination pointer is returned. -/
-theorem memcpy_post_witness :
-    Sealean.Extern.memcpyContract.post (worldOf copyHeap)
-      [.ptr 2 0, .ptr 1 0, .int 4]
-      { worldOf copyHeap with
-        mem := Sealean.Extern.memWriteBytes copyHeap 2 0 [97, 98, 99, 0] }
-      (.ptr 2 0) := by
-  refine ⟨2, 0, 1, 0, 4, [97, 98, 99, 0], rfl, ?_, rfl, rfl, rfl, ?_, rfl, rfl,
-    rfl⟩
-  · exact Sealean.Extern.memBytesEqB_eq.mp (by decide)
-  · exact Sealean.Extern.memBytesEqB_eq.mp (by decide)
-
-/-- A registered name's step through `externCallExecC` returns the contract
-world projected onto the heap together with a value satisfying the post. -/
-theorem memcpy_registered_post :
-    ∃ w' v, externCallExecC argEnv copyHeap "memcpy" copyArgs =
-        .ok (memOfWorld w', v) ∧
-      Sealean.Extern.memcpyContract.post (worldOf copyHeap)
-        [.ptr 2 0, .ptr 1 0, .int 4] w' v := by
-  have hsig : libSig "memcpy" =
-      some ([.objPtr, .objPtr, .size], .void) := by decide
-  have hvs : evalLibArgs argEnv copyHeap copyArgs [.objPtr, .objPtr, .size] =
-      .ok [.ptr 2 0, .ptr 1 0, .int 4] := rfl
-  have hpre : Sealean.Extern.memcpyContract.pre (worldOf copyHeap)
-      [.ptr 2 0, .ptr 1 0, .int 4] = true := by decide
-  have hfind : rowOf? "memcpy" =
-      some { sym := Sealean.Extern.Sym.symMemcpy
-             role := Sealean.Extern.Role.stringFormat
-             arity := ⟨3, false⟩
-             contract := Sealean.Extern.memcpyContract } := rfl
-  have hex : ∃ p : Sealean.Extern.World × Val,
-      Sealean.Extern.memcpyContract.post (worldOf copyHeap)
-        [.ptr 2 0, .ptr 1 0, .int 4] p.1 p.2 :=
-    ⟨⟨_, .ptr 2 0⟩, memcpy_post_witness⟩
-  have hcall : contractCall Sealean.Extern.memcpyContract (worldOf copyHeap)
-      [.ptr 2 0, .ptr 1 0, .int 4] = some (Classical.choose hex) := by
-    simp only [contractCall]
-    rw [if_pos hpre, dif_pos hex]
-  refine ⟨(Classical.choose hex).1, (Classical.choose hex).2, ?_,
-    contractCall_post hcall⟩
-  unfold externCallExecC
-  simp only [hsig, hvs, hfind, adaptArgs_memcpy, hcall]
-
-/-- The oracle dispatch answers the `memcpy` fixture with a post-satisfying
-pair. -/
-theorem memcpy_oracle_post :
-    ∃ w' v, externCallExecO witnessOracle argEnv copyHeap "memcpy" copyArgs =
-        .ok (memOfWorld w', v) ∧
-      Sealean.Extern.memcpyContract.post (worldOf copyHeap)
-        [.ptr 2 0, .ptr 1 0, .int 4] w' v := by
-  refine ⟨_, .ptr 2 0, ?_, memcpy_post_witness⟩
-  rfl
-
-/-- No inventory row carries the `jpeg_read_scanlines` spelling. -/
-theorem jpeg_not_registered :
-    ∀ r ∈ Sealean.Extern.rows, r.sym.toString ≠ "jpeg_read_scanlines" := by
-  intro r hr h
-  have hall : Sealean.Extern.rows.all
-      (fun r => decide (r.sym.toString ≠ "jpeg_read_scanlines")) = true := by
-    decide
-  exact of_decide_eq_true (List.all_eq_true.mp hall r hr) h
-
-/-- The unregistered step on the fixture term is the uninterpreted step, and
-the kernel reduces both to the same fault. -/
-theorem unregistered_step :
-    externCallExecC argEnv copyHeap "jpeg_read_scanlines" probeArgs =
-      externCallExec argEnv copyHeap "jpeg_read_scanlines" probeArgs :=
-  externCallExecC_unregistered jpeg_not_registered
-
-example :
-    faultOf (externCallExec argEnv copyHeap "jpeg_read_scanlines" probeArgs) =
-      some .undefinedValue := by
-  decide
-
-example :
-    faultOf (externCallExecC argEnv copyHeap "jpeg_read_scanlines" probeArgs) =
-      some .undefinedValue := by
-  decide
-
-/-- The `malloc(4)` dispatch selects a post-satisfying pair. -/
-example :
-    (contractCall Sealean.Extern.mallocContract (worldOf Mem.empty)
-      [.int 4]).isSome = true :=
-  contractCall_witness_malloc
-
-/-- The two-argument `open` call is accepted once its mode is supplied. -/
-example :
-    Sealean.Extern.openPre (worldOf copyHeap)
-      (adaptArgs "open" [.ptr 1 0, .int 0]) = true := by
-  decide
-
-/-- The unadapted two-argument `open` call is refused by the contract. -/
-example :
-    Sealean.Extern.openPre (worldOf copyHeap) [.ptr 1 0, .int 0] = false := by
-  decide
-
-/-- The five-argument `getpwuid_r` call is accepted once the result object is
-dropped. -/
-example :
-    Sealean.Extern.passwdLookupPre Sealean.Extern.passwdWitnessWorld
-      (adaptArgs "getpwuid_r"
-        [.int 1000, .ptr 3 0, .ptr 1 0, .int 40, .ptr 2 0]) = true := by
-  rw [adaptArgs_getpwuid_r]
-  exact Sealean.Extern.passwd_found_witness.1
-
-/-- The unadapted five-argument `getpwuid_r` call is refused by the contract. -/
-example :
-    Sealean.Extern.passwdLookupPre Sealean.Extern.passwdWitnessWorld
-      [.int 1000, .ptr 3 0, .ptr 1 0, .int 40, .ptr 2 0] = false := by
-  decide
-
-/-! ## Axiom census -/
-
-#print axioms memOfWorld_worldOf
-#print axioms contractCall_post
-#print axioms contractCall_faithful
-#print axioms externCallExecC_unregistered
-#print axioms externCallExecC_registered
-#print axioms contractCall_witness_malloc
-#print axioms memcpy_post_witness
-#print axioms memcpy_registered_post
-#print axioms externCallExecO_faithful
-#print axioms externCallExecO_unregistered
-#print axioms memcpy_oracle_post
-#print axioms jpeg_not_registered
-#print axioms unregistered_step
-#print axioms adaptArgs_open_short
-#print axioms adaptArgs_open_full
-#print axioms adaptArgs_getpwuid_r
-#print axioms adaptArgs_getpwnam_r
-#print axioms adaptArgs_memcpy
-#print axioms adaptArgs_sscanf
+/-- The `memcpy` fixture executed through the oracle dispatch: the four source
+bytes reach the destination and the destination pointer is returned. -/
+def oracleFaithfulCheck : Bool :=
+  match externCallExecO witnessOracle argEnv copyHeap "memcpy" copyArgs with
+  | .ok (m', v) =>
+      m'.next == copyHeap.next &&
+        heapCells m' 2 4 ==
+          [some (.byte 97), some (.byte 98), some (.byte 99), some (.byte 0)] &&
+        decide (v = .ptr 2 0)
+  | .error _ => false
 
 end RefinementExternRun
 
