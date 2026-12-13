@@ -528,7 +528,17 @@ theorem pilotFlow_write_witness :
             [.const (.int (1 : Int)) .i32, .const (.ptr buf 0) (.ptr .void),
               .const (.int ((requestBytes [parsedRow100, parsedRow102]).length : Int)) .u64]
             none, .stop⟩
-        (finish (bindDest (fun _ => none) none (.int 0)) m' .stop) := by sorry
+        (finish (bindDest (fun _ => none) none (.int 0)) m' .stop) := by
+  have h := cPilotFlow_delivered (snap := alice) (rows := coverRows) (owner := "alice")
+    (hcoh := pilot_coverRows_coherent) (howner := by decide)
+    (is := [row100, row102]) (rs := [parsedRow100, parsedRow102])
+    (hparse := by decide) (hgrant := pilot_coverRows_grant)
+    (ranges := 2) (argc := 6) (hlo := by decide) (hlen := by decide) (hargc := by decide)
+    (m := Mem.empty) (hm := by decide)
+    (steps := [.wrote (requestBytes [parsedRow100, parsedRow102]).length])
+    (hfull := cWriteFull_full (requestBytes [parsedRow100, parsedRow102]).length)
+    (fd := 1) (env := fun _ => none) (dest := none) (k := .stop)
+  exact ⟨by simpa only [pilotTwoRow] using h.1, h.2.2⟩
 
 theorem pilotFlow_selfmap_request :
     cPilotFlow pilotTwoRow 1 3 [selfMapInputs] true Mem.empty
@@ -550,7 +560,30 @@ theorem pilotFlow_selfmap_request :
       (writeFullKernel buf 0 (requestBytes [⟨1000, 1000, 1⟩]).length 0).post
           [.int (1 : Int), .ptr buf 0,
             .int ((requestBytes [⟨1000, 1000, 1⟩]).length : Int)]
-          m' (.int 0) m' := by sorry
+          m' (.int 0) m' := by
+  have hparse : parseRows [selfMapInputs] = some [⟨1000, 1000, 1⟩] := by decide
+  have hrow : cVerifyRange pilotTwoRow (⟨1000, 1000, 1⟩ : ParsedRow).toC = true := by
+    rw [verifyRange_refines]
+    refine (verifyRange_true_iff _ _).mpr ⟨by decide, Or.inr ⟨by decide, by decide⟩⟩
+  have hcheck : cVerifyRanges pilotTwoRow (RowsToC [⟨1000, 1000, 1⟩]) = true := by
+    simp [cVerifyRanges, RowsToC, hrow]
+  obtain ⟨hflow, -, buf, m', hreq, hbytes, hinit, hdec, hauth, hpre, hpost, -⟩ :=
+    cPilotFlow_delivered_of_verify (v := pilotTwoRow) (is := [selfMapInputs])
+      (rs := [⟨1000, 1000, 1⟩]) hparse hcheck
+      (ranges := 1) (argc := 3) (hlo := by decide) (hlen := by decide) (hargc := by decide)
+      (m := Mem.empty) (hm := by decide)
+      (steps := [.wrote (requestBytes [⟨1000, 1000, 1⟩]).length])
+      (hfull := cWriteFull_full (requestBytes [⟨1000, 1000, 1⟩]).length)
+      (fd := 1) (env := fun _ => none) (dest := none) (k := .stop)
+  refine ⟨?_, buf, m', hreq, hbytes, hinit, hdec, ?_, ?_, pilot_scan_selfmap, hpre, hpost⟩
+  · simpa only [pilotTwoRow] using hflow
+  · have h := hauth (⟨1000, 1000, 1⟩ : ParsedRow).toC (by simp [RowsToC])
+    rwa [show pilotTwoRow.rows = coverRows from rfl,
+      show pilotTwoRow.snap = alice from rfl] at h
+  · intro hcov
+    obtain ⟨d, hd, -, hin⟩ := hcov 1000 (by decide)
+    simp only [coverRows, List.mem_cons, List.mem_nil_iff, or_false] at hd
+    rcases hd with rfl | rfl <;> exact absurd hin (by decide)
 
 theorem pilotFlow_reject_gapped :
     cPilotFlow pilotGapped 1 3 [gapInputs] true Mem.empty [] = .noRequest ∧
@@ -558,6 +591,15 @@ theorem pilotFlow_reject_gapped :
       ¬ WriteResult.IsRequest (newuidmapWrite pilotGapped [gapInputs] Mem.empty) ∧
       (FileBackend.scan alice gappedRows).hasRange "alice" 300 3 = false ∧
       aliceRow 300 1 ∈ gappedRows ∧
-      aliceRow 302 1 ∈ gappedRows := by sorry
+      aliceRow 302 1 ∈ gappedRows := by
+  obtain ⟨hflow, hrej, hnot⟩ :=
+    cPilotFlow_scanReject (snap := alice) (rows := gappedRows) (owner := "alice")
+      (hcoh := pilot_gapped_coherent) (howner := by decide)
+      (is := [gapInputs]) (rs := [⟨300, 300, 3⟩]) (hparse := by decide)
+      (hmiss := ⟨⟨300, 300, 3⟩, by simp, pilot_scan_gapped, by decide⟩)
+      (ranges := 1) (argc := 3) (hlo := by decide) (hlen := by decide) (hargc := by decide)
+      (m := Mem.empty) (steps := [])
+  refine ⟨?_, hrej, hnot, pilot_scan_gapped, by simp [gappedRows], by simp [gappedRows]⟩
+  simpa only [pilotGapped] using hflow
 
 end Sealean.Newuidmap
