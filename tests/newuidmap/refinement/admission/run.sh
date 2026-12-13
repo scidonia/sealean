@@ -153,6 +153,13 @@ if ! "$LAKE" build \
   exit 1
 fi
 
+# The extern step's kernel checks are not imported by the rows-only driver, so
+# they are elaborated here; a failure is a build failure like any other.
+if ! "$LAKE" env lean "$admission/ExternStepCheck.lean" > /dev/null 2>&1; then
+  echo "FAIL build: ExternStepCheck.lean did not elaborate"
+  exit 1
+fi
+
 axiom_names=(
   Sealean.C.Source.libSig_covers_rows
   Sealean.C.Source.libSig_agrees_signatures

@@ -896,7 +896,7 @@ prints `FAIL build: lake build failed` and exits 1.
 
 **Observable outcome.** Each invocation exits 0. There is no combined total:
 each driver prints its own `N passed, M failed`, and the front end prints one
-`PASS mode <name>` line per selected mode after all modes have run.
+`PASS mode <name>` line immediately after that mode's rows.
 
 For the first invocation, in this order: `PASS axioms`; the five scope rows
 `PASS scope-units`, `PASS scope-off-profile`, `PASS scope-required`,
@@ -907,9 +907,11 @@ lines, five `PASS negative-<control>` lines and `5 passed, 0 failed`; then
 `PASS mode closure`, `PASS mode registry`, `PASS mode negative`.
 
 For the second: `PASS axioms`; the 53 witness rows and `53 passed, 0 failed`;
-the 36 statement rows, the 18 `init <unit>` rows and the `init program` row,
-and `55 passed, 0 failed`; then `PASS mode witness`. The shim the mode needs is
-written into the invocation's scratch directory and removed on exit.
+the 36 statement rows, the bare `PASS init program` row and the 18
+`PASS init <unit>: globals=<n> strings=<m>` rows, and `55 passed, 0 failed`;
+then `PASS mode witness`. The program row asserts its counts; the unit rows
+print theirs. The shim the mode needs is written into the invocation's scratch
+directory and removed on exit.
 
 For the third: `PASS axioms`; the 24 `PASS` lines of A3 (the 18 unit rows and
 the six refusal rows) and `25 passed, 0 failed`; `PASS import-deterministic`;
@@ -1054,8 +1056,8 @@ check time.
 **Mock shape.** None. The page is one committed text file and the rows read it
 directly.
 
-**Non-vacuity.** Before the page carried its `## 14.` section the same command
-observed
+**Non-vacuity.** On the tree of `e5c79cb`, whose page has no `## 14.`
+section, the same command observed
 
 ```text
 PASS axioms

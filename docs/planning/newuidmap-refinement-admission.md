@@ -712,9 +712,9 @@ with a weaker model.
 `CharacterLiteral`: named C escapes, other printable ASCII as itself, every
 other byte as a two-digit lowercase `\xHH`, and a value above 255 refused.
 Consequently `'+'` is admitted and `'\0'` is a NUL. The admitted equivalence
-corpus gains the `chars` function covering `'A'`, `'\n'`, `'\x01'`, `'\0'`,
-`'\\'`, `'\''`, `'+'` and `'0'`. This is the only cross-item delta; no other
-frozen input moves.
+corpus gains the `chars` function covering `'A'`, `'\n'`, `'\0'`, `'\\'`,
+`'\''`, `'+'` and `'0'`. This is the only cross-item delta; no other frozen
+input moves.
 
 ### 14.9 No admitted unit is missing
 
@@ -726,8 +726,10 @@ the sentence: no admitted unit is missing.
 
 The link-time initialization runs over the whole closure: the `ExecRun` rows
 `init <unit>` and `init program` call `initializeUnit` and
-`initializeProgram` over all 18 units and over the composed program, each
-reporting its global and deduplicated-string counts.
+`initializeProgram` over all 18 units and over the composed program. The
+program row asserts the program's global and deduplicated-string counts and
+prints the bare `PASS init program`; each unit row prints its own
+`globals=<n> strings=<m>` counts.
 
 ### 14.10 The gate and its observed output
 
@@ -789,10 +791,9 @@ bash tests/newuidmap/refinement/admission/run.sh \
 ```
 
 It prints `PASS axioms`, then 53 `PASS witness <row>` rows and the
-expression driver's own `53 passed, 0 failed`; then 36 statement rows, the 18
-`PASS init <unit>: globals=<n> strings=<m>` rows and `PASS init program:
-globals=<n> strings=<m>`, ending with `55 passed, 0 failed`; then
-`PASS mode witness`.
+expression driver's own `53 passed, 0 failed`; then the 36 statement rows,
+`PASS init program`, the 18 `PASS init <unit>: globals=<n> strings=<m>` rows,
+ending with `55 passed, 0 failed`; then `PASS mode witness`.
 
 The third invocation types and initialises the imported units twice:
 
