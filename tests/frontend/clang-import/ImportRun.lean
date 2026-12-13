@@ -96,6 +96,13 @@
   kind, construct and position are equal when both are refused. Rows:
   `equivalence-signature`, `equivalence-admitted`, `equivalence-refused`.
 
+  `--docs` reads `docs/planning/newuidmap-refinement-importer.md` and
+  `census.tsv`, builds the de-duplicated required-token list (every distinct
+  census kind plus the driver's fixed vocabulary), and checks one row,
+  `docs-page`: each token must occur in the page text. Its in-memory control
+  deletes every `TSpec_typeof_expr` from a copy and requires exactly that token
+  to be reported missing. The row checks presence, not placement.
+
   With no argument `--read` runs. Rows are `PASS <row>` or `FAIL <row>:
   <detail>`; the run ends with `N passed, M failed`. Exit status: 0 when every
   row passed, 1 on a row failure, 2 on a usage or setup error.
@@ -197,6 +204,7 @@ private inductive Mode where
   | refusals
   | corpus
   | equivalence
+  | docs
   deriving BEq
 
 /-- The corpus mode's inputs, accumulated from its option arguments. -/
@@ -213,7 +221,7 @@ private inductive Request where
 private def usage : String :=
   "usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] \
     [--corpus --dumps DIR --source DIR --build DIR --reference FILE] \
-    [--equivalence --dumps DIR] [--help]"
+    [--equivalence --dumps DIR] [--docs] [--help]"
 
 private def parseArgs (args : List String) : Except String Request :=
   let rec go (modes : List Mode) (acc : OptAcc) :
@@ -226,6 +234,7 @@ private def parseArgs (args : List String) : Except String Request :=
     | "--refusals" :: rest => go (.refusals :: modes) acc rest
     | "--corpus" :: rest => go (.corpus :: modes) acc rest
     | "--equivalence" :: rest => go (.equivalence :: modes) acc rest
+    | "--docs" :: rest => go (.docs :: modes) acc rest
     | "--dumps" :: v :: rest => go modes { acc with dumps := some v } rest
     | "--source" :: v :: rest => go modes { acc with source := some v } rest
     | "--build" :: v :: rest => go modes { acc with build := some v } rest
@@ -2529,6 +2538,86 @@ private def runEquivalence (t0 : Tally) (dumps : String) :
         pure (.error 2)
     go t0 equivalenceFixtures texts
 
+/-! ## docs row (slice S6) -/
+
+private def docsPagePath : String :=
+  "docs/planning/newuidmap-refinement-importer.md"
+
+private def docsFixedTokens : List String :=
+  [ "--read", "--decls", "--exprs", "--refusals", "--corpus", "--equivalence",
+    "--docs",
+    "unresolvedType", "unsupportedNode", "malformedDump",
+    "OffsetOfExpr", "GCCAsmStmt", "DesignatedInitExpr",
+    "RecoveryExpr", "AtomicExpr",
+    "drop", "refuse",
+    "CabsEgeneric", "TSpec_typeof_expr", "TSpec_typeof_type", "R2/R4",
+    "Sealean/C/Frontend/Translate.lean:366",
+    "Sealean/C/Frontend/Translate.lean:812",
+    "55 project kinds", "92 kinds", "990", "28,725 project nodes",
+    "18 units", "17 ok", "1 refused" ]
+
+/-- The distinct `kind` column of `census.tsv`, in first-occurrence order. -/
+private def censusKinds (text : String) : Except String (List String) :=
+  match tsvLines text with
+  | [] => .error "census.tsv: empty table"
+  | header :: rows =>
+    if header != censusHeader then
+      .error s!"census.tsv: expected the header {censusHeader}, got '{header}'"
+    else
+      let rec go (acc : List String) :
+          List String → Except String (List String)
+        | [] => pure acc.reverse
+        | line :: rest =>
+          match line.splitOn "\t" with
+          | [_, kind, _] =>
+            if acc.contains kind then go acc rest
+            else go (kind :: acc) rest
+          | _ =>
+            .error s!"census.tsv: expected three tab-separated fields in '{line}'"
+      go [] rows
+
+private def containsToken (text token : String) : Bool :=
+  (text.splitOn token).length > 1
+
+private def firstMissingToken (text : String) (tokens : List String) :
+    Option String :=
+  tokens.find? fun token => !containsToken text token
+
+private def missingTokens (text : String) (tokens : List String) :
+    List String :=
+  tokens.filter fun token => !containsToken text token
+
+private def runDocs (t0 : Tally) : IO (Except UInt32 Tally) := do
+  match (← readAll [docsPagePath, censusPath]) with
+  | .error e =>
+    IO.eprintln s!"setup: {e}"
+    pure (.error 2)
+  | .ok [pageText, censusText] =>
+    match censusKinds censusText with
+    | .error e =>
+      IO.eprintln s!"setup: {e}"
+      pure (.error 2)
+    | .ok kinds =>
+      let tokens := distinct (kinds ++ docsFixedTokens)
+      match firstMissingToken pageText tokens with
+      | some token =>
+        let t ← failRow t0 "docs-page" s!"missing page token: {token}"
+        pure (.ok t)
+      | none =>
+        let mutated := pageText.replace "TSpec_typeof_expr" ""
+        let missing := missingTokens mutated tokens
+        if missing != ["TSpec_typeof_expr"] then
+          let t ← failRow t0 "docs-page"
+            "the in-memory deletion of TSpec_typeof_expr was not reported missing"
+          pure (.ok t)
+        else do
+          let t ← passRowDetail t0 "docs-page"
+            s!"{tokens.length} tokens present"
+          pure (.ok t)
+  | .ok _ =>
+    IO.eprintln "setup: unexpected file list"
+    pure (.error 2)
+
 end ImportRun
 
 def main (args : List String) : IO UInt32 := do
@@ -2598,5 +2687,9 @@ def main (args : List String) : IO UInt32 := do
         | none =>
           IO.eprintln ImportRun.usage
           return 2
+      | .docs =>
+        match (← ImportRun.runDocs t) with
+        | .ok t' => t := t'
+        | .error code => return code
     IO.println s!"{t.passed} passed, {t.failed} failed"
     return if t.failed = 0 then 0 else 1

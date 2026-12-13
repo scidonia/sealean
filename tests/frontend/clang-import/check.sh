@@ -3,7 +3,7 @@
 #
 # usage: check.sh [--read] [--decls] [--exprs] [--refusals]
 #                 [--corpus --dumps DIR --source DIR --build DIR]
-#                 [--equivalence --dumps DIR] [--help]
+#                 [--equivalence --dumps DIR] [--docs] [--help]
 #
 # The script builds `Sealean.C.Frontend.ClangImport` (which builds the reader
 # and the vendored Cabs syntax), runs `ImportRun.lean`, prints the driver's
@@ -20,7 +20,7 @@ usage() {
   cat <<'USAGE'
 usage: check.sh [--read] [--decls] [--exprs] [--refusals]
                 [--corpus --dumps DIR --source DIR --build DIR]
-                [--equivalence --dumps DIR] [--help]
+                [--equivalence --dumps DIR] [--docs] [--help]
   --read        read the committed excerpts and check the reader's five rows
   --decls       read the committed declaration excerpts and check the S2 rows
   --exprs       read the expression and statement excerpts and check the S3 rows
@@ -31,6 +31,8 @@ usage: check.sh [--read] [--decls] [--exprs] [--refusals]
   --equivalence import the three committed equivalence dumps and check that
                 the import route and the hand parser translate to the same
                 program, or refuse at the same position; requires --dumps
+  --docs        check that the item page states every required token derived
+                from census.tsv and the harness vocabulary
   --dumps DIR   with --corpus, the R0 dump directory holding ast/<unit>.ast.txt,
                 layout/<unit>.layout.txt and pp/<unit>.i; with --equivalence,
                 the directory holding eq-signature.ast.txt,
@@ -56,7 +58,7 @@ build_dir=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --read|--decls|--exprs|--refusals) modes+=("$1"); shift ;;
+    --read|--decls|--exprs|--refusals|--docs) modes+=("$1"); shift ;;
     --corpus) corpus=1; modes+=("$1"); shift ;;
     --equivalence) equivalence=1; modes+=("$1"); shift ;;
     --dumps)
