@@ -66,11 +66,10 @@ bash tests/frontend/semantics-coverage/run.sh --replay \
 - **Boundary.** `bash tests/frontend/semantics-coverage/run.sh --ladder`, with
   **no** `--dumps`, `--source` or `--build`: this mode reads only the committed
   inputs and is runnable on a fresh checkout. The ladder is checked against the
-  committed C-level census and its own committed rendering; the replay's typed
-  import rows are the admission gate's own `PASS type` rows, and the
-  per-constructor kind-to-typed-spelling cross-check is not implemented in this
-  item — it is recorded as a residual in the page's limits — so this scenario
-  claims only the C-level census.
+  committed C-level census and its own committed rendering. The typed-census
+  cross-check is not part of this mode: the ladder's `executed` rows rest on the
+  committed C-level census columns and the replay's admission typed rows, and
+  the per-constructor kind-to-typed-spelling mapping is a recorded residual.
 - **Observable outcome.** The ladder is compared with the committed census and
   with its own committed rendering, reported as one row per comparison:
 
