@@ -99,7 +99,7 @@ The C statements map onto the branches as follows.
 | `xmalloc_T(bufsize)` in `write_mapping` (`lib/idmapping.c:192-194`) | `Mem.nextFresh m` | `Mem.nextFresh` (`Sealean/Semantics/Alloc.lean:23`) |
 | the `%lu %lu %lu` `seprintf` loop (`lib/idmapping.c:197-207`) | `cLoopEncode 0 (cBufsize rows.length) rows` | `cLoopEncode` (`:155`) |
 | `write_full` at the descriptor with the serializer's length (`lib/idmapping.c:216-222`) | `(cWriteFull nbytes steps).1 = 0` | `cWriteFull` (`:189`) |
-| `write_full == -1` → exit (`lib/idmapping.c:217-221`); `close` failure → exit (`:222-225`); `free(buf)` (`:226`); `main` returns `EXIT_SUCCESS` (`src/newuidmap.c:150`) | the result constructor | `.delivered` / `.writeFailure` |
+| `write_full == -1` → exit (`lib/idmapping.c:217-221`); `close` failure → exit (`:222-225`); `free(buf)` (`:226-228`, the statement at `:227`); `main` returns `EXIT_SUCCESS` (`src/newuidmap.c:150`) | the result constructor | `.delivered` / `.writeFailure` |
 
 The last row is the post-write control, not a `res`-valued return:
 `write_mapping` is `void` and exits on a failed write or a failed close, and
