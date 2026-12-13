@@ -296,15 +296,6 @@ emit_rows() {
 
 transcript_mode() {
   local ok=1
-  if [ -z "$nss" ]; then
-    nss=$scratch/shim
-    if ! bash tests/newuidmap/refinement/admission/shim-nss.sh \
-        --source "$source" --build "$build" --out "$nss" > "$scratch/shim.log" 2>&1; then
-      echo "FAIL transcript: shim-nss.sh did not produce its dumps"
-      tail -20 "$scratch/shim.log" >&2
-      return 1
-    fi
-  fi
   if ! "$LAKE" build Sealean.C.Source.Admission.Check \
       Sealean.C.Frontend.ClangImport > "$scratch/transcript-build.log" 2>&1; then
     echo "FAIL transcript: the gate's Lean modules did not build"
@@ -374,7 +365,7 @@ if [ "$transcript" -eq 1 ]; then
     nss=$scratch/shim
     if ! bash tests/newuidmap/refinement/admission/shim-nss.sh \
         --source "$source" --build "$build" --out "$nss" > "$scratch/shim.log" 2>&1; then
-      fail "transcript-units: shim-nss.sh did not produce its dumps"
+      fail "transcript: shim-nss.sh did not produce its dumps"
       tail -20 "$scratch/shim.log" >&2
     fi
   fi

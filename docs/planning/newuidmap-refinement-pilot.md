@@ -98,8 +98,15 @@ The C statements map onto the branches as follows.
 | `verify_ranges` over the row array | the `cVerifyRanges … then` branch | `cVerifyRanges` (`:119`) |
 | `xmalloc_T(bufsize)` in `write_mapping` (`lib/idmapping.c:192-194`) | `Mem.nextFresh m` | `Mem.nextFresh` (`Sealean/Semantics/Alloc.lean:23`) |
 | the `%lu %lu %lu` `seprintf` loop (`lib/idmapping.c:197-207`) | `cLoopEncode 0 (cBufsize rows.length) rows` | `cLoopEncode` (`:155`) |
-| `write_full` at the descriptor with the serializer's length, result `res` (`lib/idmapping.c:216-222`) | `(cWriteFull nbytes steps).1 = 0` | `cWriteFull` (`:189`) |
-| `free(buf)`; return `res == 0 ? EXIT_SUCCESS : EXIT_FAILURE` | the result constructor | `.delivered` / `.writeFailure` |
+| `write_full` at the descriptor with the serializer's length (`lib/idmapping.c:216-222`) | `(cWriteFull nbytes steps).1 = 0` | `cWriteFull` (`:189`) |
+| `write_full == -1` → exit (`lib/idmapping.c:217-221`); `close` failure → exit (`:222-225`); `free(buf)` (`:226`); `main` returns `EXIT_SUCCESS` (`src/newuidmap.c:150`) | the result constructor | `.delivered` / `.writeFailure` |
+
+The last row is the post-write control, not a `res`-valued return:
+`write_mapping` is `void` and exits on a failed write or a failed close, and
+`main` returns `EXIT_SUCCESS`. The two result constructors are the
+`write_full` result (`0` or `-1`), not the process exit status: a `close`
+failure after a successful write exits `EXIT_FAILURE`
+(`lib/idmapping.c:222-225`) and lies outside the flow's observable (P18).
 
 The parts of `write_mapping` the flow does not model — `bzero` of the buffer,
 `strcmp` against the lowering rule, `geteuid`/`prctl`/`seteuid`/`capset`,
@@ -187,10 +194,14 @@ R5's equalities are consumed as follows. F2's `getMapRanges_refines`
 exact product at `bufsize (RowsToC rs).length`; F9's `cBufsize_eq_bufSize`
 (`:709`) rewrites that limit to the model's `bufSize`; and F10's
 `writeFull_refines` (`:771`) is the C result's range and count discipline. The
-delivery's `bytes = requestBytes rs` is not assumed: it follows from F8 at the
-`cBufsize` limit together with `cLoopEncode_rows`, which is what ties the loop's
-own byte list to the model's `requestBytes` that `BytesAt`, `decode` and the
-boundary speak about.
+delivery's `bytes = requestBytes rs` is not assumed: F8 at the `cBufsize` limit
+gives the loop's product as exactly
+`((requestBytes rs).length, requestBytes rs)`, which is the pair `cPilotFlow`
+carries, and that is what ties the loop's own byte list to the model's
+`requestBytes` that `BytesAt`, `decode` and the boundary speak about.
+`cLoopEncode_rows` states the general form of the same fact for any successful
+loop (`bs = cEncode rows` and `q = pos + bs.length`); the delivery uses F8
+directly.
 
 The composition is `cPilotFlow_delivered_of_verify` (`:263`), the workhorse. At
 the C-side acceptance hypothesis — the *check* form,
