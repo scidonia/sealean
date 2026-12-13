@@ -1,10 +1,63 @@
 # Semantics-coverage gate behaviour contract
 
 The gate is `tests/frontend/semantics-coverage/run.sh`. This file states the
-scenario the ladder mode is held to. GC1 (the dump-based replay) and GC3 (the
-page check) are the gate's other modes and are delivered with those modes; the
-ladder mode below does not depend on them, and `run.sh` refuses `--replay` and
-`--docs` until they exist.
+scenarios the gate's modes are held to: GC1 the dump-based replay, GC2 the
+committed census, GC3 the record and axiom check. The modes are independent and
+may be selected together; each selected mode reports its own `PASS mode <name>`
+or `FAIL mode <name>` line.
+
+### GC1 — the replay reproduces byte-identically
+
+- **Actor.** A release engineer running the repository's gate from the
+  repository root on the recording host.
+- **Boundary.** The process boundary of `bash
+  tests/frontend/semantics-coverage/run.sh --replay --dumps DIR --source DIR
+  --build DIR`, with the recorded dumps as inputs. No Lean evaluation is
+  stubbed: the gate builds `Sealean.C.Frontend.ClangImport` first and then
+  invokes the admission gate
+  (`tests/newuidmap/refinement/admission/run.sh`) twice with `--import
+  --witness` over the same inputs.
+- **Observable outcome.** Exit status 0 and a report carrying, in order,
+  `PASS replay-deterministic`, `PASS replay-closure`, `PASS replay-init` and
+  `PASS mode replay`. The determinism row requires both admission runs to exit
+  0, requires their captured stdout to be `cmp`-equal, and requires the
+  admission run's own `PASS import-deterministic` row. The closure row requires
+  exactly 18 `PASS type ` rows; the init row requires exactly 19 `PASS init `
+  rows; the mode row is reported only when the admission run also printed
+  `PASS mode import` and `PASS mode witness`. An absent dumps, source or build
+  directory is a `FAIL`, never a skip.
+- **Expected failure (pre-item state).** At the base revision there is no
+  `tests/frontend/semantics-coverage`, so on a fresh `git archive 408ed4a`
+  extraction the same command fails at the shell with `bash:
+  tests/frontend/semantics-coverage/run.sh: No such file or directory` and exit
+  127. Classification: prerequisite-absence — the subject implementation is
+  absent at the nominated revision — which `rule://scidonia-bdd-guide`
+  classifies as prerequisite-blocked rather than a valid red or a scaffolding
+  defect. The gate's discrimination is therefore evidenced by its own deletion
+  control below, not by that exit code.
+- **Deletion control.** `--replay --negative` copies the dump tree to a scratch
+  directory, deletes one unit's AST dump (`commonio.ast.txt`, or the first
+  `*.ast.txt` when it is absent) — the deletion is the perturbation — and runs
+  the same replay against the copy. A nonzero result or a report differing from
+  the passing run prints `REJECT negative-replay` followed by `PASS
+  negative-replay`; a copy that reproduces the passing report prints `FAIL
+  negative-replay: ...` and fails the mode.
+- **Fixtures / scenario paths.**
+  `tests/frontend/semantics-coverage/coverage.contract.md` (GC1);
+  `tests/frontend/semantics-coverage/run.sh`; the recorded dumps under the
+  `--dumps` root, the pinned `--source` tree and the configured `--build`
+  directory.
+- **Focused command (remote, from the repository root).**
+
+```sh
+bash tests/frontend/semantics-coverage/run.sh --replay \
+  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
+  --build "$HOME/r0-build3"
+```
+
+  and `bash tests/frontend/semantics-coverage/run.sh --replay --negative
+  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" --build
+  "$HOME/r0-build3"` for the deletion control.
 
 ### GC2 — the census has no silent residual
 
@@ -59,3 +112,63 @@ ladder mode below does not depend on them, and `run.sh` refuses `--replay` and
 - **Focused command.** `bash tests/frontend/semantics-coverage/run.sh --ladder`,
   and `bash tests/frontend/semantics-coverage/run.sh --ladder --negative` for
   the mutation control.
+
+### GC3 — the record matches the delivered state
+
+- **Actor.** The same engineer.
+- **Boundary.** `bash tests/frontend/semantics-coverage/run.sh --docs`, a
+  Lean-free check over the committed page, runnable without a build.
+- **Observable outcome.** `docs/planning/newuidmap-semantics-coverage.md`
+  exists and contains each required token, reported one row per token as
+  `PASS docs-<token>`, followed by `PASS mode docs`. The page's prose is
+  line-wrapped and a token may begin a sentence, so the check folds line breaks
+  to spaces and matches each token as a fixed string, case-insensitively. A
+  missing page prints `FAIL mode docs: page not found: ...`; a missing token
+  prints `FAIL docs-<token>: token missing from ...` and fails the mode. The
+  tokens:
+
+  | token | what it fixes |
+  | --- | --- |
+  | `executor-refinement branch` | the route decision |
+  | `IR is **retained**` | the IR is kept, not unified |
+  | `--ladder`, `--replay`, `--docs`, `--axioms` | the four modes |
+  | `PASS census residuals=1` | the ladder's residual count |
+  | `row-faithful oracle` | the reconciliation's oracle premise |
+  | `the observable is the returned value` | the refinement's observable |
+  | `not equated` | the final heap is not claimed equal |
+  | `externStep_post` | the reconciliation theorem |
+  | `executorRefines_witness` | the predicate's inhabitation |
+
+- **Axiom table.** The same mode pair's `--axioms` half builds `Coverage`,
+  `Reconcile` and `Refinement` and elaborates
+  `tests/frontend/semantics-coverage/AxiomCheck.lean`. It requires exactly one
+  `#print axioms` report per declaration below, no axiom outside
+  `{propext, Classical.choice, Quot.sound}`, and no `sorryAx`:
+
+  | declaration |
+  | --- |
+  | `ladder_length` |
+  | `ladder_nodup` |
+  | `ladder_covers` |
+  | `ladder_no_orphan` |
+  | `ladder_reasoned` |
+  | `ladder_no_unowned_residual` |
+  | `errnoOfCode_errnoCodeOf` |
+  | `readErrno_writeErrno` |
+  | `externStep_post` |
+  | `externStep_malloc_reconciled` |
+  | `executorRefines_witness` |
+
+  `ExecutorRefines` is a definition, not a theorem, and is not censused.
+- **Expected failure.** At the base revision neither the page nor the gate
+  exists, so the mode cannot run; that is prerequisite-absence, not an
+  assertion-level red. Once the page lands, an omitted token is the mode's own
+  failure row.
+- **Fixtures / scenario paths.**
+  `tests/frontend/semantics-coverage/coverage.contract.md` (GC3);
+  `docs/planning/newuidmap-semantics-coverage.md`;
+  `tests/frontend/semantics-coverage/AxiomCheck.lean`; the three theorem
+  modules.
+- **Focused command.**
+  `bash tests/frontend/semantics-coverage/run.sh --docs`, and
+  `bash tests/frontend/semantics-coverage/run.sh --axioms` for the census.
