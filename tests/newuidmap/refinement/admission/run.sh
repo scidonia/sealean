@@ -154,11 +154,30 @@ if ! "$LAKE" build \
 fi
 
 # The extern step's kernel checks are not imported by the rows-only driver, so
-# they are elaborated here; a failure is a build failure like any other.
-if ! "$LAKE" env lean "$admission/ExternStepCheck.lean" > /dev/null 2>&1; then
+# they are elaborated here under the same axiom policy as the census.
+esc_out=$("$LAKE" env lean "$admission/ExternStepCheck.lean" 2>&1) || {
   echo "FAIL build: ExternStepCheck.lean did not elaborate"
   exit 1
+}
+if grep -q "sorryAx" <<<"$esc_out"; then
+  echo "FAIL build: ExternStepCheck.lean reports sorryAx"
+  exit 1
 fi
+while IFS= read -r line; do
+  esc_names=${line#*\[}
+  esc_names=${esc_names%\]*}
+  IFS=',' read -ra esc_parts <<<"$esc_names"
+  for esc_part in "${esc_parts[@]}"; do
+    esc_ax=$(printf '%s' "$esc_part" | tr -d '[:space:]')
+    case "$esc_ax" in
+      ""|propext|Classical.choice|Quot.sound) ;;
+      *)
+        echo "FAIL build: ExternStepCheck.lean reports unexpected axiom '$esc_ax'"
+        exit 1
+        ;;
+    esac
+  done
+done < <(grep "depends on axioms:" <<<"$esc_out")
 
 axiom_names=(
   Sealean.C.Source.libSig_covers_rows

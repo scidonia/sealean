@@ -875,15 +875,19 @@ The observables are each command's exit status and its stdout. Every invocation
 builds the gate's Lean modules once and runs the axiom census, then runs the
 selected modes in selection order; `--dumps`, `--source` and `--build` are
 required by `--import` and `--witness` (exit 2 when one is missing), and
-`--units` is accepted only with `--import` (exit 2 otherwise). A build failure
-prints `FAIL build: lake build failed` and exits 1.
+`--units` is accepted only with `--import` (exit 2 otherwise). A failure of the
+module build prints `FAIL build: lake build failed`, a failure of the extern
+step's kernel-check elaboration prints `FAIL build: ExternStepCheck.lean did
+not elaborate`, and an unexpected axiom or `sorryAx` in that elaboration prints
+`FAIL build: ExternStepCheck.lean reports ...`; each exits 1.
 
 **Inputs.**
 
 | path | role |
 | --- | --- |
-| `tests/newuidmap/refinement/admission/run.sh` | the front end: module build, axiom census and one mode function per selection |
+| `tests/newuidmap/refinement/admission/run.sh` | the front end: module build, the extern step's kernel-check elaboration, the axiom census and one mode function per selection |
 | `tests/newuidmap/refinement/admission/AxiomCheck.lean` | the 26 `#print axioms` reports the census reads |
+| `tests/newuidmap/refinement/admission/ExternStepCheck.lean` | the extern step's kernel checks, elaborated on every invocation under the census's axiom policy |
 | `tests/newuidmap/refinement/admission/AdmitRun.lean` | the scope, negative-control and page rows |
 | `tests/newuidmap/refinement/admission/ClosureRun.lean`, `RegistryRun.lean`, `EvalRun.lean`, `ExecRun.lean`, `TypeRun.lean` | the drivers of A1, A3, A4 and A5 |
 | `tests/newuidmap/refinement/admission/shim-nss.sh` | writes the `nss` dumps into the invocation's scratch directory |
@@ -901,10 +905,11 @@ each driver prints its own `N passed, M failed`, and the front end prints one
 For the first invocation, in this order: `PASS axioms`; the five scope rows
 `PASS scope-units`, `PASS scope-off-profile`, `PASS scope-required`,
 `PASS no-missing`, `PASS closure-distinct` and `5 passed, 0 failed`; the nine
-ClosureRun rows and `9 passed, 0 failed`; the five registry rows of A1 and
-`5 passed, 0 failed`; the negative controls' five `REJECT <control>: <detail>`
-lines, five `PASS negative-<control>` lines and `5 passed, 0 failed`; then
-`PASS mode closure`, `PASS mode registry`, `PASS mode negative`.
+ClosureRun rows and `9 passed, 0 failed`, then `PASS mode closure`; the five
+registry rows of A1 and `5 passed, 0 failed`, then `PASS mode registry`; the
+negative controls' five `REJECT <control>: <detail>` lines, five
+`PASS negative-<control>` lines and `5 passed, 0 failed`, then
+`PASS mode negative`.
 
 For the second: `PASS axioms`; the 53 witness rows and `53 passed, 0 failed`;
 the 36 statement rows, the bare `PASS init program` row and the 18
