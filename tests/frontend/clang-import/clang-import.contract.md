@@ -10,35 +10,38 @@ line on stderr, and the run ends with `N passed, M failed`. The harness exits
 `0` when every selected row passed, `1` on a row failure and `2` on a usage,
 setup or build error.
 
-The harness has four modes. `--read` runs the five reader rows on three committed
+The harness has five modes. `--read` runs the five reader rows on three committed
 excerpts; `--decls` runs the seven declaration rows on the S2 fixtures; `--exprs`
 runs the six expression rows on four committed excerpts; `--refusals` runs the
-six refusal-and-twin rows. The modes may be given together, and the total line
-counts the union — `--read --decls --exprs --refusals` totals twenty-four. With
-no argument it runs `--read`; `--help` prints the usage and exits 0; any other
-argument prints the usage on stderr and exits 2 without building or running a
-row. Each mode pre-reads every fixture it needs, so an unreadable one is a
-`setup:` line and exit 2 before any row.
+six refusal-and-twin rows; `--corpus` runs fifty-six rows over the eighteen
+pinned units. The modes may be given together, and the total line counts the
+union — `--read --decls --exprs --refusals` totals twenty-four, and the full
+union is eighty. With no argument it runs `--read`; `--help` prints the usage and
+exits 0; any other argument prints the usage on stderr and exits 2 without
+building or running a row. Each mode pre-reads every input it needs, so an
+unreadable one is a `setup:` line and exit 2 before any row.
 
 ## Scope of this section
 
-The sections below bind slices S1, S2 and S3. S1 binds the reader
+The sections below bind slices S1 to S4. S1 binds the reader
 (`Sealean/C/Frontend/ClangAst.lean`), the harness (`check.sh`), the driver
 (`ImportRun.lean`) and its excerpts plus their manifest, and states the input
 grammar as built, by exercising it. S2 binds the type environment and the
 declaration mapping (`Sealean/C/Frontend/ClangImport.lean`) and its fixtures.
 S3 binds the expression and statement mapping and the refusal corpus
 (`ClangImport.lean` continued) and its four expression excerpts plus the
-refusal excerpts.
+refusal excerpts. S4 binds the eighteen-unit corpus, the census cross-check and
+the signature rows.
 
-CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's; CL6 and CL7 are S3's.
+CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's; CL6 and CL7 are S3's; CL8,
+CL9 and CL10 are S4's.
 **CL1** — the input and trusted-frontend boundary as a stated claim — is pinned
 with the page at slice S6, because the slices ship no normative document beyond
 the module comments; the rows here fix the grammar those words will describe,
 and CL1's statement must not contradict them. Later slices append their own
 `### CL<n>` sections to this file, so the sections stand in the order they were
 pinned — CL2, CL3, CL4, CL5, CL13, CL6, CL7 — and the ids are the ledger's, not a
-reading sequence.
+reading sequence. S4's three sections are appended after them.
 
 One revision is recorded rather than silently absorbed. The S1 sections carry
 the filter's **containment clause** — a loc-less node whose nearest located
@@ -555,6 +558,144 @@ stay green as the affirmative controls.
 
 The subject's byte identity for this run: `ClangImport.lean` baseline
 `0b21e6cd…`, cut `fff092fb…`, `ImportRun.lean` unchanged.
+
+### CL8 — the corpus outcome and the derived expectation
+
+Nineteen rows over the eighteen pinned units: one per unit and one that derives
+what the per-unit rows must say.
+
+**Actor.** A developer running `bash tests/frontend/clang-import/check.sh
+--corpus --dumps DIR --source DIR --build DIR` on the Cloud worker.
+
+**External boundary.** The process boundary of that command. The harness builds
+both frontend modules, runs `lake env lean --run …/ImportRun.lean --corpus
+…`, and the driver imports each unit from the dump directory. The rows are never
+phrased as a call to `importUnit` or to the derivation helper.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `<dumps>/ast/<unit>.ast.txt` | the eighteen text-AST dumps R0's pipeline produced |
+| `<dumps>/layout/<unit>.layout.txt` | the matching record-layout dumps (bit widths) |
+| `<dumps>/pp/<unit>.i` | the preprocessed text the dumps were made from; CL10's second word source |
+| `c/Newuidmap/admission/closure.tsv` (read-only) | the unit list: `kind = tu`, eighteen rows |
+| `tests/frontend/clang-import/census.tsv` | the pinned project census, 990 data rows, that the derivation reads |
+| `ImportRun.lean`, `ClangImport.lean` | the rows and the subject |
+
+**Observable outcome.** `PASS` on all nineteen rows, and `--corpus` alone totals
+`56 passed, 0 failed`.
+
+1. **`corpus-<unit>`** — one row per unit in `closure.tsv`. A unit that imports
+   prints `ok`; a refused unit prints
+   `<kind> <construct> <file>:<line>:<col>`. The observed run is **17 `ok` and 1
+   refused**: `corpus-nss` prints
+   `unsupportedNode RecoveryExpr …/lib/nss.c:41:71`. This row **reports and does
+   not assert**: it carries no expectation to fail against, so a cut changes its
+   printed text rather than failing it, and that change is evidence without being
+   a red. The single expectation comparison in this group is `corpus-derived`
+   (item 2), which also carries the coverage clause, so a unit absent from the
+   report reds there rather than passing here.
+2. **`corpus-derived`** — the derivation, from `census.tsv` and the refused-kind
+   table, of what every `corpus-<unit>` row must say: a unit is expected to
+   import exactly when no refused kind appears in its census row, and otherwise
+   to be refused at the **first refused-kind node in document order of the
+   projected forest**, whose construct and position the driver finds by parsing
+   the dump itself rather than by asking the importer. The row asserts kind,
+   construct and position equality for the refused units and `ok` for the rest,
+   and prints the distribution (`17 ok, 1 refused`). A refused *type string* is
+   not derivable from a kind census, so such a unit reds this row as
+   `derived imports, observed unresolvedType …` — the grammar-gap signal, which
+   the run reports; after the S4 fallback no corpus unit fires it, and the row's
+   report says the signal is unexercised rather than that the grammar is
+   complete.
+
+**Focused command.** `bash tests/frontend/clang-import/check.sh --corpus
+--dumps "$HOME/r0-build2/admission" --source "$HOME/shadow-src" --build
+"$HOME/r0-build2"`, with `PYTHON` set to the worker's interpreter.
+
+**Mock shape.** None: committed tables, generated dumps and the built library.
+There is no clock, network, service or model.
+
+**Non-vacuity.**
+
+| cut | edit | must red | controls |
+| --- | --- | --- | --- |
+| U | `RecoveryExpr` mapped to its first child instead of refused — the mapper accepts what the derivation says it may not | `corpus-derived` (`nss: derived a refusal at RecoveryExpr …/lib/nss.c:41:71, the unit imported`) and S3's `refuse-recovery` | every `corpus-*` row — `corpus-nss` now *prints* `ok`, a change of reported text and not a red, because that row carries no expectation — and every `census-*` row |
+| U2 | the derivation's refused-kind set omits `RecoveryExpr` — the expectation accepts what the mapper refuses | `corpus-derived` only (nss is derived `ok`, observed refused) | `corpus-nss`, which still reports the correct observed refusal, and every other row |
+
+### CL9 — the census cross-check
+
+Nineteen rows: eighteen per-unit census rows and one that checks the independent
+instrument against the pin.
+
+**Actor, boundary and mock shape.** As CL8.
+
+**Inputs.** `census.tsv` (990 data rows: 18 units × 55 kinds, 28,725 project
+nodes, ASCII/LF); `ast-census.py` and its `--tsv` mode; the dumps; the reader's
+`census` and `projectNodes`.
+
+**Observable outcome.** `PASS` on all nineteen rows.
+
+1. **`census-<unit>`** — the reader's per-unit, per-kind project census equals the
+   unit's rows in `census.tsv`, and the unit's total equals the pin's. The
+   reader's census counts only project-located nodes, so a kept loc-less type or
+   association node is excluded (the rule CL2 binds).
+2. **`census-reference`** — a fresh `ast-census.py --tsv` run over the same dumps
+   equals `census.tsv`, reporting `18 units x 55 kinds, 28725 project nodes` and
+   no differing unit or kind. The run **never rewrites** the pin, so the
+   instrument's own change is visible as a red instead of being absorbed. Three
+   relations stand: reader ↔ pin, script ↔ pin, therefore reader ↔ script.
+
+**Independence of the two sides.** The instrument gained a `--tsv` output mode so
+that one script can produce the pin and be re-read densely; its **default report
+is unchanged** (563 lines, four sections), so the shape the 55-kind figure was
+read from still exists. The comparison reads the *script's* output and never the
+importer's, so neither side can confirm itself: `census-<unit>` is the reader
+against a frozen table, `census-reference` is a second implementation against the
+same frozen table.
+
+**Focused command.** As CL8, with `PYTHON` set; a missing interpreter or a
+missing dump is a `setup:` line and exit 2 before any row.
+
+**Non-vacuity.**
+
+| cut | edit | must red | controls |
+| --- | --- | --- | --- |
+| V | the reader's `census` counts every node, dropping the located rule | the eighteen `census-<unit>` rows | `census-reference` (the script and the pin are both unchanged, so this row is the control that shows the two halves are independent) |
+| X | `ast-census.py --tsv` counts a kind it should exclude (for example `TranslationUnitDecl`) | `census-reference` | the eighteen `census-<unit>` rows |
+
+### CL10 — the signature rows
+
+Eighteen rows, one per unit: what each unit imports must agree with the source
+the dump was made from.
+
+**Actor, boundary and mock shape.** As CL8.
+
+**Inputs.** The dumps; `<dumps>/pp/<unit>.i`; `--source`; `ImportRun.lean`.
+
+**Observable outcome.** `PASS` on all eighteen rows. Each row first requires
+**at least one** imported definition, so a unit that imports nothing fails rather
+than passing vacuously (`expected at least one definition, found 0`). Then, for
+each imported function definition whose presumed location is a project file, it
+asserts that the name occurs as an identifier word **in the presumed file or in
+the unit's preprocessed text**, and reports which source matched and how many
+definitions it checked (`sig-open`: 2 definitions, both literal on their presumed
+lines; `sig-xgetpwnam`/`sig-xgetpwuid`: 5 definitions, 1 matched only in the
+preprocessed text, because `XFUNCTION_NAME` generates those names). For
+`signature`, `admitted` and `open` the stricter on-the-presumed-line check
+applies as well.
+
+**Focused command.** As CL8. A missing `pp/<unit>.i` is a `setup:` line and exit
+2, never a silent fall back to the file-only check.
+
+**Non-vacuity.**
+
+| cut | edit | must red | controls |
+| --- | --- | --- | --- |
+| Y | `importUnit` returns an empty `TUnit []` instead of the mapped declarations | every `sig-<unit>` (each at the at-least-one-definition guard) and `corpus-derived` | the seventeen `corpus-*` rows for units derived `ok`, `corpus-nss` (which prints `ok` without asserting), and every `census-*` row — the census does not depend on the mapper |
+| W | the signature check reads only the presumed file (the preprocessed-text source removed) | `sig-xgetpwnam`, `sig-xgetpwuid` — 5 definitions, none matched in the file | the other sixteen `sig-<unit>` rows |
+| W2 | the `open` row's presumed line is changed to a line that does not carry the name, leaving the file and preprocessed sources alone | `sig-open` at its on-the-presumed-line assertion for both definitions | the other seventeen `sig-<unit>` rows, which do not take the stricter check |
 
 This file is test-only documentation. It gates nothing: `check.sh` does not read
 it. It records the rows' contracts, including the behavior each row rules out,

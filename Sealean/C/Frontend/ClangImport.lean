@@ -734,9 +734,12 @@ declarator is applied around it. -/
     pure (assembleAbs ptr direct, rest)
 
 /-- Expand a system typedef: parse its printed underlying type and apply the
-surrounding declarator around it. A cycle or an over-deep chain is a refusal;
-so is an underlying type the grammar cannot read (an anonymous record, for
-example). -/
+surrounding declarator around it. A cycle or an over-deep chain is a refusal.
+When the resolved spelling is outside the printed-type grammar (an anonymous
+record, for example) the written name is kept instead: it is the source's own
+spelling, and resolving a name is `Translate`'s business, not the import's.
+The fallback is confined to this expansion; a directly printed anonymous tag is
+still refused. -/
   private partial def expandBase (ctx : TypeCtx) (entry : TypedefEntry)
       (outerQuals : List cabs_type_qualifier) (rest : List Tok) :
       Except ImportError (type_name × List Tok) := do
@@ -752,17 +755,22 @@ example). -/
         visited := entry.name :: ctx.visited
         depth := ctx.depth + 1
         source := innerText }
-    let (innerTn, restInner) ← parseTypeName innerCtx (lexTokens innerText)
-    if !restInner.isEmpty then
-      throw (errUnresolved innerText "trailing tokens after a typedef's type" unknownPos)
-    let (ptr, after) ← parsePointers ctx rest
-    let (direct, after) ← parseDirect ctx after
-    let absO := assembleAbs ptr direct
-    let (innerSpecs, innerQuals, absE) :=
-      match innerTn with
-      | Type_name _ specs quals _ abs => (specs, quals, abs)
-    pure (Type_name (Attrs []) innerSpecs (outerQuals ++ innerQuals) []
-      (composeAbs absE absO), after)
+    let applyOuter (innerSpecs : List cabs_type_specifier)
+        (innerQuals : List cabs_type_qualifier) (absE : Option abstract_declarator) :
+        Except ImportError (type_name × List Tok) := do
+      let (ptr, after) ← parsePointers ctx rest
+      let (direct, after) ← parseDirect ctx after
+      let absO := assembleAbs ptr direct
+      pure (Type_name (Attrs []) innerSpecs (outerQuals ++ innerQuals) []
+        (composeAbs absE absO), after)
+    match parseTypeName innerCtx (lexTokens innerText) with
+    | .ok (Type_name _ innerSpecs innerQuals _ absE, []) =>
+      applyOuter innerSpecs innerQuals absE
+    | .ok (_, _ :: _) =>
+      throw (errUnresolved innerText
+        "trailing tokens after a typedef's type" unknownPos)
+    | .error _ =>
+      applyOuter [TSpec (locOf none) (TSpec_name (identAt none entry.name))] [] none
 
   private partial def parseSpecs (ctx : TypeCtx) (acc : SpecAcc) :
       List Tok → Except ImportError (SpecAcc × List Tok)
@@ -1327,7 +1335,11 @@ example). -/
 end
 
 /-- Parse a printed type spelling, expanding a system typedef by the canonical
-part Clang printed when there is one and keeping a project typedef's name. -/
+part Clang printed when there is one and keeping a project typedef's name.
+When the canonical spelling is outside the printed-type grammar but the source's
+own spelling is not, the written spelling is used: it is what the source says,
+and the typedef expansion's own fallback keeps a written name as `TSpec_name`
+where the resolved spelling cannot be read. -/
 def parseTypeStringWith (env : TypeEnv) (sugar : String) (canonical : Option String) :
     Except ImportError type_name :=
   let s := trimStr sugar
@@ -1341,7 +1353,13 @@ def parseTypeStringWith (env : TypeEnv) (sugar : String) (canonical : Option Str
     | .ok (tn, []) => .ok tn
     | .ok (_, _ :: _) => .error (errUnresolved ctx.source
         "trailing tokens after the type spelling" unknownPos)
-    | .error e => .error e
+    | .error e =>
+      if spelling == s then .error e
+      else
+        let written : TypeCtx := { env := env, source := s }
+        match parseTypeName written (lexTokens s) with
+        | .ok (tn, []) => .ok tn
+        | _ => .error e
 
 /-- Parse one self-contained printed type spelling (no canonical part). -/
 def parseTypeString (s : String) : Except ImportError type_name :=
@@ -1662,8 +1680,11 @@ private def decodedBytesOf (parts : List String) : Nat :=
     | [] => 0) 0
 
 /-- Check a literal's decoded bytes plus its terminating NUL against the array
-bound its printed type carries. A missing bound is a malformed dump rather than
-a guess. -/
+bound its printed type carries. The bound is the type of the whole initialized
+array, so a literal that fills a declared `char[1024]` must fit inside it; a
+literal that does not fit is a decoding error (or an invalid program Clang
+would have rejected) and is refused. A missing bound is a malformed dump rather
+than a guess. -/
 private def checkLiteralBound (kind construct : String) (p : Option Pos)
     (sugar text : String) : Except ImportError Unit :=
   match arrayBoundOfPrinted sugar.toList with
@@ -1671,9 +1692,9 @@ private def checkLiteralBound (kind construct : String) (p : Option Pos)
       s!"{kind} has no printed array bound: '{sugar}'" (p.getD unknownPos))
   | some n =>
     let bytes := decodedBytesOf (splitBody text.toList)
-    if bytes + 1 == n then pure ()
+    if bytes + 1 ≤ n then pure ()
     else .error (errMalformed construct
-      s!"{kind} prints {bytes} decoded bytes but its array bound is {n}; expected {bytes} + 1 = {n}"
+      s!"{kind} prints {bytes} decoded bytes but its array bound is {n}; the literal does not fit"
       (p.getD unknownPos))
 
 private def isTreePrefixChar (c : Char) : Bool :=
@@ -1812,6 +1833,7 @@ is dropped and its operand mapped; a kind with no Cabs form is refused. -/
         let l := locOf n.loc
         match op with
         | "=" => .ok (CabsExpression l (CabsEassign Assign lhs rhs))
+        | "," => .ok (CabsExpression l (CabsEcomma lhs rhs))
         | _ =>
           match binOpNodeOf op with
           | some b => .ok (CabsExpression l (CabsEbinary b lhs rhs))

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Census the project-file nodes of Clang text AST dumps.
 
-usage: ast-census.py SOURCE BUILD ASTDIR [--sample N]
+usage: ast-census.py SOURCE BUILD ASTDIR [--sample N] [--tsv]
 
 Reads `<ASTDIR>/<unit>.ast.txt` (top-level dumps only; the repeated
 `.fixed` copies R0's inventory left behind are ignored) and reports, per
 unit, the node kinds whose resolved location lies in the source tree or the
 build tree, plus a sample of their text lines.  This is an analysis aid for
 the importer fixtures, not part of the importer.
+
+`--tsv` prints the machine-readable census instead of the report: a
+`unit\tkind\tcount` table with one row for every top-level unit and every
+project kind, so a unit's absent kinds are explicit zeros.  The pinned
+`census.tsv` is this mode's output.
 """
 import os
 import re
@@ -24,6 +29,7 @@ def main():
     sample = 0
     if "--sample" in sys.argv:
         sample = int(sys.argv[sys.argv.index("--sample") + 1])
+    tsv = "--tsv" in sys.argv
     srcdir = os.path.realpath(src) + "/"
     builddir = os.path.realpath(build) + "/"
     units = sorted(
@@ -40,6 +46,7 @@ def main():
     if "--kind-samples" in sys.argv:
         ksamples = int(sys.argv[sys.argv.index("--kind-samples") + 1])
     risk_rows = []
+    per_unit = {}
     for unit in units:
         path = os.path.join(astdir, unit + ".ast.txt")
         cur_file = None
@@ -99,8 +106,17 @@ def main():
             if sample and len(samples) < sample:
                 samples.append((unit, rel, line.rstrip("\n")))
         total[unit] = nproj
-        top = ", ".join(f"{k}:{v}" for k, v in counts.most_common(12))
-        print(f"{unit}\t{nproj}\t{top}")
+        per_unit[unit] = counts
+        if not tsv:
+            top = ", ".join(f"{k}:{v}" for k, v in counts.most_common(12))
+            print(f"{unit}\t{nproj}\t{top}")
+    if tsv:
+        kind_order = sorted(project_kinds)
+        print("unit\tkind\tcount")
+        for unit in units:
+            for kind in kind_order:
+                print(f"{unit}\t{kind}\t{per_unit[unit][kind]}")
+        return
     print("--- totals by unit ---")
     for unit, n in total.items():
         print(f"{unit}\t{n}")

@@ -1,7 +1,8 @@
 /-
   Driver for the Clang printed-text-AST importer harness.
 
-  usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] [--help]
+  usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals]
+    [--corpus --dumps DIR --source DIR --build DIR --reference FILE] [--help]
 
   `--read` reads the committed excerpt `fixtures/open-decls.ast.txt` and the
   crafted `fixtures/nested-project.ast.txt` and `fixtures/generic-selection.ast.txt`
@@ -64,6 +65,28 @@
   - `refuse-recovery` / `twin-recovery`
   - `refuse-atomic` / `twin-atomic`
   - `refuse-unknown` / `twin-unknown`
+
+  `--corpus` imports the 18 units `c/newuidmap/admission/closure.tsv` names
+  (`kind = tu`) from `--dumps`, with `--source` and `--build` as the project
+  roots, and checks:
+
+  - `corpus-<unit>`     the unit's observed outcome, `ok` or
+                        `kind construct file:line:col`;
+  - `corpus-derived`    every observed outcome equals the expectation derived
+                        from `census.tsv` and the refused-kind table: a unit
+                        imports exactly when its census row names no refused
+                        kind, and otherwise is refused at the first refused
+                        kind node in document order of the projected forest;
+  - `census-<unit>`     the reader's per-kind project census equals the pinned
+                        `census.tsv` rows for that unit;
+  - `census-reference`  the pinned `census.tsv` equals `ast-census.py`'s
+                        reading of the same dumps (`--reference`, a file
+                        `check.sh` produces from the script);
+  - `sig-<unit>`        every imported function definition's name is a word in
+                        the project file its presumed location names, or, where
+                        a macro produced the name, in the unit's preprocessed
+                        text (`--dumps/pp/<unit>.i`); for the `open` unit it
+                        also occurs on the presumed line.
 
   With no argument `--read` runs. Rows are `PASS <row>` or `FAIL <row>:
   <detail>`; the run ends with `N passed, M failed`. Exit status: 0 when every
@@ -158,29 +181,44 @@ private inductive Mode where
   | decls
   | exprs
   | refusals
+  | corpus
+  deriving BEq
+
+/-- The corpus mode's inputs, accumulated from its option arguments. -/
+private structure OptAcc where
+  dumps : Option String := none
+  source : Option String := none
+  build : Option String := none
+  reference : Option String := none
 
 private inductive Request where
   | help
-  | run (modes : List Mode)
+  | run (modes : List Mode) (opts : OptAcc)
 
 private def usage : String :=
-  "usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] [--help]"
+  "usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] \
+    [--corpus --dumps DIR --source DIR --build DIR --reference FILE] [--help]"
 
 private def parseArgs (args : List String) : Except String Request :=
-  let rec go (modes : List Mode) : List String → Except String (List Mode)
-    | [] => .ok modes.reverse
-    | "--read" :: rest => go (.read :: modes) rest
-    | "--decls" :: rest => go (.decls :: modes) rest
-    | "--exprs" :: rest => go (.exprs :: modes) rest
-    | "--refusals" :: rest => go (.refusals :: modes) rest
+  let rec go (modes : List Mode) (acc : OptAcc) :
+      List String → Except String Request
+    | [] =>
+      if modes.isEmpty then .error usage else .ok (.run modes.reverse acc)
+    | "--read" :: rest => go (.read :: modes) acc rest
+    | "--decls" :: rest => go (.decls :: modes) acc rest
+    | "--exprs" :: rest => go (.exprs :: modes) acc rest
+    | "--refusals" :: rest => go (.refusals :: modes) acc rest
+    | "--corpus" :: rest => go (.corpus :: modes) acc rest
+    | "--dumps" :: v :: rest => go modes { acc with dumps := some v } rest
+    | "--source" :: v :: rest => go modes { acc with source := some v } rest
+    | "--build" :: v :: rest => go modes { acc with build := some v } rest
+    | "--reference" :: v :: rest =>
+      go modes { acc with reference := some v } rest
     | _ => .error usage
   match args with
-  | [] => .ok (.run [.read])
+  | [] => .ok (.run [.read] {})
   | ["--help"] => .ok .help
-  | _ => match go [] args with
-    | .ok modes =>
-      if modes.isEmpty then .error usage else .ok (.run modes)
-    | .error e => .error e
+  | _ => go [] {} args
 
 /-! ## Row bookkeeping -/
 
@@ -1973,6 +2011,402 @@ private def runDecls (t0 : Tally) : IO (Except UInt32 Tally) := do
     let t ← declsTuRow t
     pure (.ok t)
 
+/-! ## Corpus mode: the 18 pinned units, their census and their signatures
+
+  `--corpus` imports every translation unit R0's `closure.tsv` names, checks the
+  reader's project census against the pinned `census.tsv` and against the
+  independent `ast-census.py` reading of the same dumps, and checks each
+  imported function definition's name against the project source text it was
+  read from. The derived expectation is computed, not pinned: a unit imports
+  exactly when its census row names no refused kind, and otherwise it is refused
+  at the first refused-kind node in document order of the projected forest. -/
+
+private structure CorpusOpts where
+  dumps : String
+  source : String
+  build : String
+  reference : String
+
+private def closurePath : String := "c/newuidmap/admission/closure.tsv"
+
+private def censusPath : String := "tests/frontend/clang-import/census.tsv"
+
+private def passRowDetail (t : Tally) (row detail : String) : IO Tally := do
+  IO.println s!"PASS {row}: {detail}"
+  pure { t with passed := t.passed + 1 }
+
+private def importKindName : ImportErrorKind → String
+  | .unresolvedType => "unresolvedType"
+  | .unsupportedNode => "unsupportedNode"
+  | .malformedDump => "malformedDump"
+
+private def observedText (r : Except ImportError translation_unit) : String :=
+  match r with
+  | .ok _ => "ok"
+  | .error e => s!"{importKindName e.kind} {e.construct} {showPos e.position}"
+
+/-! ### The census table -/
+
+private structure CensusRow where
+  unit : String
+  kind : String
+  count : Nat
+
+private def censusHeader : String := "unit\tkind\tcount"
+
+private def tsvLines (text : String) : List String :=
+  (text.splitOn "\n").filter (fun l => !l.isEmpty)
+
+private def parseCensusTsv (name text : String) : Except String (List CensusRow) :=
+  match tsvLines text with
+  | [] => .error s!"{name}: empty census table"
+  | header :: rows =>
+    if header != censusHeader then
+      .error s!"{name}: expected the header {censusHeader}, got '{header}'"
+    else
+      rows.mapM fun line =>
+        match line.splitOn "\t" with
+        | [unit, kind, count] =>
+          match count.toNat? with
+          | some n => .ok { unit := unit, kind := kind, count := n }
+          | none => .error s!"{name}: unreadable count '{count}' in '{line}'"
+        | _ => .error s!"{name}: expected three tab-separated fields in '{line}'"
+
+private def censusRowsFor (rows : List CensusRow) (unit : String) :
+    List (String × Nat) :=
+  (rows.filter (fun r => r.unit == unit)).map (fun r => (r.kind, r.count))
+
+private def censusUnitPresent (rows : List CensusRow) (unit : String) : Bool :=
+  rows.any (fun r => r.unit == unit)
+
+private def censusTotal (rows : List (String × Nat)) : Nat :=
+  rows.foldl (fun acc p => acc + p.2) 0
+
+private def distinct (xs : List String) : List String :=
+  xs.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+
+private def compareCensus (unit : String) (expected observed : List (String × Nat)) :
+    Except String Unit :=
+  let exp := expected.filter (fun p => p.2 != 0)
+  let obs := observed.filter (fun p => p.2 != 0)
+  let rec go : List (String × Nat) → List (String × Nat) → Except String Unit
+    | [], [] => pure ()
+    | (k, n) :: es, (k', n') :: os =>
+      if k == k' then
+        if n == n' then go es os
+        else throw s!"{unit}: kind {k}: expected {n}, got {n'}"
+      else if k < k' then
+        throw s!"{unit}: kind {k}: expected {n}, no such project node"
+      else
+        throw s!"{unit}: kind {k'}: unexpected {n'} project node(s)"
+    | (k, n) :: _, [] =>
+      throw s!"{unit}: kind {k}: expected {n}, no such project node"
+    | [], (k', n') :: _ =>
+      throw s!"{unit}: kind {k'}: unexpected {n'} project node(s)"
+  go exp obs
+
+private def compareCensusTables (committed reference : List CensusRow) :
+    Except String Unit := do
+  for r in committed do
+    match reference.find? (fun x => x.unit == r.unit && x.kind == r.kind) with
+    | some x =>
+      if x.count != r.count then
+        throw s!"unit {r.unit} kind {r.kind}: census.tsv {r.count}, ast-census.py {x.count}"
+    | none =>
+      throw s!"unit {r.unit} kind {r.kind}: absent from ast-census.py's table"
+  for x in reference do
+    match committed.find? (fun r => r.unit == x.unit && r.kind == x.kind) with
+    | some _ => pure ()
+    | none =>
+      throw s!"unit {x.unit} kind {x.kind}: absent from census.tsv"
+
+/-! ### The unit list -/
+
+private def corpusUnits (text : String) : Except String (List String) := do
+  let units := (tsvLines text).filterMap fun line =>
+    match line.splitOn "\t" with
+    | "tu" :: unit :: _ => some unit
+    | _ => none
+  if units.isEmpty then throw "closure.tsv: no kind = tu rows"
+  else pure units
+
+/-! ### The derived expectation
+
+  A kind census cannot entail a refused *type string*, so the derivation covers
+  node-kind refusals only. A unit that refuses on a type string is reported as
+  `derived imports, observed unresolvedType ...` by the `corpus-derived` row:
+  that mismatch is the grammar-gap finding, not a reason to weaken the row. -/
+
+private def refusedKinds : List String := ["AtomicExpr", "RecoveryExpr"]
+
+private inductive Derived where
+  | imports
+  | refuses (construct : String) (pos : Pos)
+
+private partial def firstRefused (hits : List String) : List Node → Option Node
+  | [] => none
+  | n :: rest =>
+    if n.loc.isSome && hits.contains n.kind then some n
+    else
+      match firstRefused hits n.children with
+      | some found => some found
+      | none => firstRefused hits rest
+
+private def deriveOutcome (roots : Roots) (dump : Dump) (kinds : List String) :
+    Except String Derived :=
+  let hits := refusedKinds.filter (fun k => kinds.contains k)
+  if hits.isEmpty then pure .imports
+  else
+    match firstRefused hits (projectNodes roots.source roots.build dump).nodes with
+    | some n =>
+      match n.loc with
+      | some p => pure (.refuses n.kind p)
+      | none => .error "the first refused-kind node carries no location"
+    | none =>
+      .error s!"census.tsv names refused kinds {hits} but the projection holds no such node"
+
+private def compareDerived (unit : String)
+    (observed : Except ImportError translation_unit) (derived : Derived) :
+    Except String Unit :=
+  match observed, derived with
+  | .ok _, .imports => pure ()
+  | .error e, .refuses kind pos =>
+    if e.kind != .unsupportedNode then
+      throw s!"{unit}: derived a refusal at {kind} {showPos pos}, observed {importKindName e.kind} {e.construct} {showPos e.position}"
+    else if e.construct != kind then
+      throw s!"{unit}: derived {kind} {showPos pos}, observed {importKindName e.kind} {e.construct} {showPos e.position}"
+    else if e.position != pos then
+      throw s!"{unit}: derived {kind} at {showPos pos}, observed it at {showPos e.position}"
+    else pure ()
+  | .ok _, .refuses kind pos =>
+    throw s!"{unit}: derived a refusal at {kind} {showPos pos}, the unit imported"
+  | .error e, .imports =>
+    throw s!"{unit}: derived an import, observed {importKindName e.kind} {e.construct} {showPos e.position}"
+
+/-! ### The source-text check -/
+
+private def importedDefSites : translation_unit → List (Option String × CerbLocation.Loc)
+  | TUnit ds => ds.filterMap fun d =>
+    match d with
+    | EDecl_func (FunDef loc _ _ (Declarator _ dd) _) => some (directName? dd, loc)
+    | _ => none
+
+private def isWordChar (c : Char) : Bool := c.isAlpha || c.isDigit || c = '_'
+
+private partial def isPrefixOf : List Char → List Char → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs => a == b && isPrefixOf as bs
+
+/-- `name` occurs in `text` as a whole identifier: the character before and the
+character after the match are not identifier characters. -/
+private def wordOccurs (text name : String) : Bool :=
+  let nameChars := name.toList
+  if nameChars.isEmpty then false
+  else
+    let rec go (prev : Option Char) : List Char → Bool
+      | [] => false
+      | c :: cs =>
+        (isPrefixOf nameChars (c :: cs) &&
+          (match prev with
+            | some p => !isWordChar p
+            | none => true) &&
+          (match (c :: cs).drop nameChars.length with
+            | next :: _ => !isWordChar next
+            | [] => true))
+        || go (some c) cs
+    go none text.toList
+
+private def lineAt (text : String) (n : Nat) : Option String :=
+  if n == 0 then none else (text.splitOn "\n")[n - 1]?
+
+/-- Check each imported definition's name against the project source: the
+presumed file, or the unit's preprocessed text where a macro produced the name.
+The count of preprocessed-text matches is reported so a row that silently
+stopped testing the presumed files is visible. -/
+private def sigCheck (unit : String) (ppText : String)
+    (defs : List (Option String × CerbLocation.Loc)) :
+    IO (Except String (Nat × Nat)) := do
+  let lineUnit := unit == "open"
+  let rec go (total ppMatches : Nat) :
+      List (Option String × CerbLocation.Loc) → IO (Except String (Nat × Nat))
+    | [] => pure (.ok (total, ppMatches))
+    | (name?, loc) :: rest =>
+      match name?, loc with
+      | some name, .point p => do
+        match (← readFileOr p.file) with
+        | .error e => pure (.error s!"the definition {name}: {e}")
+        | .ok text =>
+          let fromPp := !wordOccurs text name
+          if fromPp && !wordOccurs ppText name then
+            pure (.error s!"the definition {name} is not a word in {p.file} or in the unit's preprocessed text")
+          else if lineUnit then
+            match lineAt text p.line with
+            | none =>
+              pure (.error s!"the definition {name}: {p.file} has no line {p.line}")
+            | some line =>
+              if wordOccurs line name then
+                go (total + 1) (if fromPp then ppMatches + 1 else ppMatches) rest
+              else pure (.error s!"the definition {name} is not on {p.file}:{p.line}")
+          else
+            go (total + 1) (if fromPp then ppMatches + 1 else ppMatches) rest
+      | some name, _ =>
+        pure (.error s!"the definition {name} carries no presumed location")
+      | none, _ => pure (.error "an imported definition has no declarator name")
+  go 0 0 defs
+
+/-! ### The corpus run -/
+
+private structure ParsedUnit where
+  unit : String
+  astText : String
+  layoutText : String
+  ppText : String
+  dump : Dump
+
+private structure UnitRun where
+  unit : String
+  astText : String
+  layoutText : String
+  ppText : String
+  dump : Dump
+  derived : Except String Derived
+  observed : Except ImportError translation_unit
+
+private def parseUnitDumps (units : List String) (texts : List String) :
+    Except String (List ParsedUnit) := do
+  let rec go (us : List String) (ts : List String) (acc : List ParsedUnit) :
+      Except String (List ParsedUnit) :=
+    match us, ts with
+    | [], [] => pure acc.reverse
+    | u :: us', ast :: layout :: pp :: rest => do
+      match parseDump ast with
+      | .error e => throw s!"{u}: {e.message} (line {e.line})"
+      | .ok dump =>
+        go us' rest
+          ({ unit := u, astText := ast, layoutText := layout,
+             ppText := pp, dump := dump } :: acc)
+    | _, _ => throw "the corpus dump list does not match the unit list"
+  go units texts []
+
+private def runCorpus (t0 : Tally) (o : CorpusOpts) : IO (Except UInt32 Tally) := do
+  match (← readAll [closurePath, censusPath, o.reference]) with
+  | .error e =>
+    IO.eprintln s!"setup: {e}"
+    pure (.error 2)
+  | .ok [closureText, censusText, referenceText] =>
+    match corpusUnits closureText, parseCensusTsv censusPath censusText,
+        parseCensusTsv "ast-census.py" referenceText with
+    | .ok units, .ok censusRows, .ok referenceRows => do
+      let unitPaths := units.flatMap (fun u =>
+        [s!"{o.dumps}/ast/{u}.ast.txt", s!"{o.dumps}/layout/{u}.layout.txt",
+         s!"{o.dumps}/pp/{u}.i"])
+      match (← readAll unitPaths) with
+      | .error e =>
+        IO.eprintln s!"setup: {e}"
+        pure (.error 2)
+      | .ok texts =>
+        match parseUnitDumps units texts with
+        | .error e =>
+          IO.eprintln s!"setup: {e}"
+          pure (.error 2)
+        | .ok parsed => do
+          let roots : Roots := { source := o.source, build := o.build }
+          let runs : List UnitRun := parsed.map fun p =>
+            let kinds := (censusRowsFor censusRows p.unit)
+              |>.filter (fun q => q.2 != 0) |>.map (fun q => q.1)
+            { unit := p.unit
+              astText := p.astText
+              layoutText := p.layoutText
+              ppText := p.ppText
+              dump := p.dump
+              derived :=
+                if censusUnitPresent censusRows p.unit then
+                  deriveOutcome roots p.dump kinds
+                else .error s!"census.tsv has no rows for {p.unit}"
+              observed := importUnit roots p.astText p.layoutText }
+          let mut t := t0
+          for r in runs do
+            t ← passRowDetail t s!"corpus-{r.unit}" (observedText r.observed)
+          let derivedCheck : Except String Unit := do
+            for r in runs do
+              let derived ← r.derived
+              compareDerived r.unit r.observed derived
+          let derivedOks :=
+            (runs.filter (fun r => match r.derived with
+              | .ok .imports => true
+              | _ => false)).length
+          let derivedRefusals := runs.filterMap fun r =>
+            match r.derived with
+            | .ok (.refuses kind pos) => some s!"{r.unit} {kind} {showPos pos}"
+            | _ => none
+          -- A kind census cannot derive a refused type string, so a unit that
+          -- derives `imports` and refuses one is a grammar gap. The report says
+          -- whether that signal was exercised, rather than implying the printed
+          -- grammar is complete.
+          let typeGaps := runs.filter fun r =>
+            match r.derived, r.observed with
+            | .ok .imports, .error e => e.kind == .unresolvedType
+            | _, _ => false
+          let typeSignal :=
+            if typeGaps.isEmpty then "; refused type strings unexercised"
+            else s!"; {typeGaps.length} refused type string(s)"
+          let derivedDetail :=
+            (if derivedRefusals.isEmpty then s!"{derivedOks} ok, 0 refused"
+             else s!"{derivedOks} ok, {derivedRefusals.length} refused ({(String.intercalate ", " derivedRefusals)})")
+            ++ typeSignal
+          match derivedCheck with
+          | .ok () => t ← passRowDetail t "corpus-derived" derivedDetail
+          | .error e => t ← failRow t "corpus-derived" e
+          for r in runs do
+            let expected := censusRowsFor censusRows r.unit
+            let observed := census (projectNodes o.source o.build r.dump).nodes
+            let detail :=
+              s!"{censusTotal observed} project nodes, {observed.length} kinds"
+            if !censusUnitPresent censusRows r.unit then
+              t ← failRow t s!"census-{r.unit}"
+                s!"census.tsv has no rows for {r.unit}"
+            else
+              match compareCensus r.unit expected observed with
+              | .ok () => t ← passRowDetail t s!"census-{r.unit}" detail
+              | .error e => t ← failRow t s!"census-{r.unit}" e
+          match compareCensusTables censusRows referenceRows with
+          | .ok () =>
+            let nUnits := (distinct (censusRows.map (fun r => r.unit))).length
+            let nKinds := (distinct (censusRows.map (fun r => r.kind))).length
+            t ← passRowDetail t "census-reference"
+              s!"{nUnits} units x {nKinds} kinds, {censusTotal (censusRows.map (fun r => (r.unit, r.count)))} project nodes"
+          | .error e => t ← failRow t "census-reference" e
+          for r in runs do
+            match r.observed with
+            | .ok tu =>
+              let defs := importedDefSites tu
+              if defs.isEmpty then
+                t ← failRow t s!"sig-{r.unit}"
+                  "expected at least one definition, found 0"
+              else
+                match (← sigCheck r.unit r.ppText defs) with
+                | .error detail => t ← failRow t s!"sig-{r.unit}" detail
+                | .ok (total, ppMatches) =>
+                  let extra :=
+                    if ppMatches == 0 then ""
+                    else s!", {ppMatches} matched in the preprocessed text"
+                  t ← passRowDetail t s!"sig-{r.unit}"
+                    s!"{total} function definitions{extra}"
+            | .error _ =>
+              t ← passRowDetail t s!"sig-{r.unit}"
+                "the unit is refused; it imports no definition"
+          pure (.ok t)
+    | .ok _, .error e, _ | .ok _, _, .error e =>
+      IO.eprintln s!"setup: {e}"
+      pure (.error 2)
+    | .error e, _, _ =>
+      IO.eprintln s!"setup: {e}"
+      pure (.error 2)
+  | .ok _ =>
+    IO.eprintln "setup: unexpected file list"
+    pure (.error 2)
+
 end ImportRun
 
 def main (args : List String) : IO UInt32 := do
@@ -1983,7 +2417,20 @@ def main (args : List String) : IO UInt32 := do
   | .ok .help =>
     IO.println ImportRun.usage
     return 0
-  | .ok (.run modes) =>
+  | .ok (.run modes opts) =>
+    let corpus : Option ImportRun.CorpusOpts :=
+      match opts.dumps, opts.source, opts.build, opts.reference with
+      | some dumps, some source, some build, some reference =>
+        some { dumps := dumps, source := source, build := build, reference := reference }
+      | _, _, _, _ => none
+    let hasOpts := opts.dumps.isSome || opts.source.isSome || opts.build.isSome
+      || opts.reference.isSome
+    if modes.contains .corpus && corpus.isNone then
+      IO.eprintln ImportRun.usage
+      return 2
+    if !modes.contains .corpus && hasOpts then
+      IO.eprintln ImportRun.usage
+      return 2
     let mut t : ImportRun.Tally := {}
     for mode in modes do
       match mode with
@@ -2003,5 +2450,14 @@ def main (args : List String) : IO UInt32 := do
         match (← ImportRun.runRefusals t) with
         | .ok t' => t := t'
         | .error code => return code
+      | .corpus =>
+        match corpus with
+        | some o =>
+          match (← ImportRun.runCorpus t o) with
+          | .ok t' => t := t'
+          | .error code => return code
+        | none =>
+          IO.eprintln ImportRun.usage
+          return 2
     IO.println s!"{t.passed} passed, {t.failed} failed"
     return if t.failed = 0 then 0 else 1
