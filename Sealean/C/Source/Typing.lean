@@ -340,13 +340,135 @@ inductive LibParam where
   | varargs
 deriving Repr, DecidableEq
 
+/-- The declared parameter count of a signature: the parameters before a
+trailing varargs position. -/
+def declaredCount : List LibParam → Nat
+  | [] => 0
+  | .varargs :: _ => 0
+  | _ :: ps => 1 + declaredCount ps
+
+/-- Whether a signature carries a trailing varargs position. -/
+def isVariadic (ps : List LibParam) : Bool := decide (LibParam.varargs ∈ ps)
+
+/-- A registered library signature: the symbol's exact C spelling, its
+parameter kinds and result type, the number of declared parameters, whether the
+prototype is variadic, and whether the entry is one of the frozen external
+inventory's rows. `params` carries the trailing `.varargs` position after the
+declared parameters, so its length is `declared + (if variadic then 1 else 0)`. -/
+structure ExternSigEntry where
+  name : String
+  params : List LibParam
+  result : STy
+  declared : Nat
+  variadic : Bool
+  /-- Whether the entry is one of the frozen external inventory's rows. -/
+  frozen : Bool
+deriving Repr, DecidableEq
+
+/-- The library signatures the source layer binds: one entry per frozen
+external inventory row (`Sealean.Extern.rows`, 85 symbols), derived from the
+pinned declaration's parameter and result types, followed by the two
+front-end-only `jpeg_*` signatures. `have_sub_uids` and `seprintf` are the
+pinned source's own functions, not external inventory rows, and are bound
+separately below. -/
+def externSigs : List ExternSigEntry :=
+  [
+  { name := "__assert_fail", params := [.objPtr, .objPtr, .size, .objPtr], result := .void, declared := 4, variadic := false, frozen := true },
+  { name := "__builtin_c23_va_start", params := [.objPtr, .objPtr], result := .void, declared := 2, variadic := false, frozen := true },
+  { name := "__builtin_va_end", params := [.objPtr], result := .void, declared := 1, variadic := false, frozen := true },
+  { name := "__errno_location", params := [], result := .ptr .int, declared := 0, variadic := false, frozen := true },
+  { name := "abort", params := [], result := .void, declared := 0, variadic := false, frozen := true },
+  { name := "access", params := [.objPtr, .size], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "atexit", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "bzero", params := [.objPtr, .size], result := .void, declared := 2, variadic := false, frozen := true },
+  { name := "calloc", params := [.size, .size], result := .ptr .void, declared := 2, variadic := false, frozen := true },
+  { name := "close", params := [.size], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "dlclose", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "dlerror", params := [], result := .ptr .u8, declared := 0, variadic := false, frozen := true },
+  { name := "dlopen", params := [.objPtr, .size], result := .ptr .void, declared := 2, variadic := false, frozen := true },
+  { name := "dlsym", params := [.objPtr, .objPtr], result := .ptr .void, declared := 2, variadic := false, frozen := true },
+  { name := "exit", params := [.size], result := .void, declared := 1, variadic := false, frozen := true },
+  { name := "explicit_bzero", params := [.objPtr, .size], result := .void, declared := 2, variadic := false, frozen := true },
+  { name := "fchmod", params := [.size, .size], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "fchown", params := [.size, .size, .size], result := .int, declared := 3, variadic := false, frozen := true },
+  { name := "fclose", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "fdatasync", params := [.size], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "fdopen", params := [.size, .objPtr], result := .ptr .void, declared := 2, variadic := false, frozen := true },
+  { name := "ferror", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "fflush", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "fgets", params := [.objPtr, .size, .objPtr], result := .ptr .u8, declared := 3, variadic := false, frozen := true },
+  { name := "fileno", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "fopen", params := [.objPtr, .objPtr], result := .ptr .void, declared := 2, variadic := false, frozen := true },
+  { name := "fprintf", params := [.objPtr, .objPtr, .varargs], result := .int, declared := 2, variadic := true, frozen := true },
+  { name := "fputs", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "free", params := [.objPtr], result := .void, declared := 1, variadic := false, frozen := true },
+  { name := "fseek", params := [.objPtr, .size, .size], result := .int, declared := 3, variadic := false, frozen := true },
+  { name := "fstat", params := [.size, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "fsync", params := [.size], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "getc", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "geteuid", params := [], result := .u32, declared := 0, variadic := false, frozen := true },
+  { name := "getgid", params := [], result := .u32, declared := 0, variadic := false, frozen := true },
+  { name := "getline", params := [.objPtr, .objPtr, .objPtr], result := .long, declared := 3, variadic := false, frozen := true },
+  { name := "getlogin", params := [], result := .ptr .u8, declared := 0, variadic := false, frozen := true },
+  { name := "getpid", params := [], result := .int, declared := 0, variadic := false, frozen := true },
+  { name := "getpwnam", params := [.objPtr], result := .ptr (.struct "passwd" 48 8), declared := 1, variadic := false, frozen := true },
+  { name := "getpwnam_r", params := [.objPtr, .objPtr, .objPtr, .size, .objPtr], result := .int, declared := 5, variadic := false, frozen := true },
+  { name := "getpwuid", params := [.size], result := .ptr (.struct "passwd" 48 8), declared := 1, variadic := false, frozen := true },
+  { name := "getpwuid_r", params := [.size, .objPtr, .objPtr, .size, .objPtr], result := .int, declared := 5, variadic := false, frozen := true },
+  { name := "getuid", params := [], result := .u32, declared := 0, variadic := false, frozen := true },
+  { name := "kill", params := [.size, .size], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "lckpwdf", params := [], result := .int, declared := 0, variadic := false, frozen := true },
+  { name := "link", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "malloc", params := [.size], result := .ptr .void, declared := 1, variadic := false, frozen := true },
+  { name := "memcpy", params := [.objPtr, .objPtr, .size], result := .void, declared := 3, variadic := false, frozen := true },
+  { name := "mkostemp", params := [.objPtr, .size], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "open", params := [.objPtr, .size, .varargs], result := .int, declared := 2, variadic := true, frozen := true },
+  { name := "prctl", params := [.size, .varargs], result := .int, declared := 1, variadic := true, frozen := true },
+  { name := "printf", params := [.objPtr, .varargs], result := .int, declared := 1, variadic := true, frozen := true },
+  { name := "putc", params := [.size, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "qsort", params := [.objPtr, .size, .size, .objPtr], result := .void, declared := 4, variadic := false, frozen := true },
+  { name := "read", params := [.size, .objPtr, .size], result := .long, declared := 3, variadic := false, frozen := true },
+  { name := "reallocarray", params := [.objPtr, .size, .size], result := .ptr .void, declared := 3, variadic := false, frozen := true },
+  { name := "rename", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "seteuid", params := [.size], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "sleep", params := [.size], result := .u32, declared := 1, variadic := false, frozen := true },
+  { name := "sscanf", params := [.objPtr, .objPtr, .varargs], result := .int, declared := 2, variadic := true, frozen := true },
+  { name := "stat", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "stpcpy", params := [.objPtr, .objPtr], result := .ptr .u8, declared := 2, variadic := false, frozen := true },
+  { name := "strcasecmp", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "strchr", params := [.objPtr, .size], result := .ptr .u8, declared := 2, variadic := false, frozen := true },
+  { name := "strcmp", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "strcpy", params := [.objPtr, .objPtr], result := .ptr .u8, declared := 2, variadic := false, frozen := true },
+  { name := "strdup", params := [.objPtr], result := .ptr .u8, declared := 1, variadic := false, frozen := true },
+  { name := "strerror", params := [.size], result := .ptr .u8, declared := 1, variadic := false, frozen := true },
+  { name := "strlen", params := [.objPtr], result := .u64, declared := 1, variadic := false, frozen := true },
+  { name := "strncasecmp", params := [.objPtr, .objPtr, .size], result := .int, declared := 3, variadic := false, frozen := true },
+  { name := "strncmp", params := [.objPtr, .objPtr, .size], result := .int, declared := 3, variadic := false, frozen := true },
+  { name := "strsep", params := [.objPtr, .objPtr], result := .ptr .u8, declared := 2, variadic := false, frozen := true },
+  { name := "strspn", params := [.objPtr, .objPtr], result := .u64, declared := 2, variadic := false, frozen := true },
+  { name := "strtoimax", params := [.objPtr, .objPtr, .size], result := .long, declared := 3, variadic := false, frozen := true },
+  { name := "strtoumax", params := [.objPtr, .objPtr, .size], result := .u64, declared := 3, variadic := false, frozen := true },
+  { name := "syscall", params := [.size, .varargs], result := .long, declared := 1, variadic := true, frozen := true },
+  { name := "syslog", params := [.size, .objPtr, .varargs], result := .void, declared := 2, variadic := true, frozen := true },
+  { name := "ulckpwdf", params := [], result := .int, declared := 0, variadic := false, frozen := true },
+  { name := "unlink", params := [.objPtr], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "usleep", params := [.size], result := .int, declared := 1, variadic := false, frozen := true },
+  { name := "utime", params := [.objPtr, .objPtr], result := .int, declared := 2, variadic := false, frozen := true },
+  { name := "vasprintf", params := [.objPtr, .objPtr, .objPtr], result := .int, declared := 3, variadic := false, frozen := true },
+  { name := "vfprintf", params := [.objPtr, .objPtr, .objPtr], result := .int, declared := 3, variadic := false, frozen := true },
+  { name := "vsnprintf", params := [.objPtr, .size, .objPtr, .objPtr], result := .int, declared := 4, variadic := false, frozen := true },
+  { name := "write", params := [.size, .objPtr, .size], result := .long, declared := 3, variadic := false, frozen := true },
+  { name := "jpeg_read_scanlines", params := [.objPtr, .objPtr, .size], result := .int, declared := 3, variadic := false, frozen := false },
+  { name := "jpeg_destroy_decompress", params := [.objPtr], result := .void, declared := 1, variadic := false, frozen := false },
+  ]
+
 /-- The library functions the source layer binds, as their parameter kinds and
-result type: `memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`,
-`have_sub_uids` and `seprintf`; a name outside the table is untyped. -/
-def libSig : String → Option (List LibParam × STy)
-  | "memcpy" => some ([.objPtr, .objPtr, .size], .void)
-  | "jpeg_read_scanlines" => some ([.objPtr, .objPtr, .size], .int)
-  | "jpeg_destroy_decompress" => some ([.objPtr], .void)
+result type. External inventory rows come from `externSigs`; `have_sub_uids`
+and `seprintf` are the pinned source's own functions, which the reader binds
+even though they are not external inventory rows. A name outside the table is
+untyped. -/
+def libSig (name : String) : Option (List LibParam × STy) :=
+  match name with
   /- `bool have_sub_uids(const char *owner, uid_t start, unsigned long count)`,
   `lib/subordinateio.c:638-651`; the `_Bool` result is `u8`. -/
   | "have_sub_uids" => some ([.objPtr, .size, .size], .u8)
@@ -354,7 +476,10 @@ def libSig : String → Option (List LibParam × STy)
   `lib/string/sprintf/seprintf.h:21-43`; the trailing arguments are the format
   arguments. -/
   | "seprintf" => some ([.objPtr, .objPtr, .objPtr, .varargs], .ptr .u8)
-  | _ => none
+  | _ =>
+    match externSigs.find? (fun e => e.name = name) with
+    | some e => some (e.params, e.result)
+    | none => none
 
 example : libSig "have_sub_uids" = some ([.objPtr, .size, .size], .u8) := by
   decide
