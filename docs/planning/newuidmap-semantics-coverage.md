@@ -57,12 +57,12 @@ the recorded dumps, every one of the eighteen units of
 pinned list is `closureUnits`, `:350`, with `closureUnits_length = 18`), and
 initialised by `Admission/Init.lean` (`initializeProgram`, `:139`). The
 initialisation reserves the errno cell, interns the strings, allocates the
-globals and runs the static initialisers; the executor's construct surface —
-every admitted statement, expression, call, statement expression, `_Generic`
-selection, member access, bitfield, jump, label and switch — is the surface the
-gate's replay exercises. Running each unit's entry *function* on inputs is the
-flow item's workload (S6); this item establishes the executor over the closure's
-terms and initialisation, not a `main` run (see §8).
+globals and runs the static initialisers. The gate's replay pins the closure's
+import, typing, link and initialisation, and the admission gate's construct
+witnesses exercise the executor's rules on *hand-built* admitted terms; the
+witnesses are not the closure's own function bodies. Executing each unit's body
+on inputs is the flow item's workload (S6); this item establishes the executor
+over the closure's terms and its initialisation, not a `main` run (see §8).
 
 The execution of a typed function is `runProgram`/`runUnit`/`runDef`
 (`Admission/Exec.lean:684`, :691, :676); a statement is `execStmt` (`:660`)
@@ -207,10 +207,12 @@ The gate is `tests/frontend/semantics-coverage/run.sh`. Its modes:
   `CoverageRun.lean` over the committed census and ladder, and requires the six
   checks and the final `PASS census residuals=1`; `--negative` adds the render
   and census-sums mutation controls.
-- `--replay --dumps DIR --source DIR --build DIR`: runs the admitted closure's
-  import, link, initialisation and construct witnesses twice over the recorded
-  dumps and requires byte-identical output, the eighteen `PASS type` and
-  `PASS init` rows, and the deterministic-import row.
+- `--replay --dumps DIR --source DIR --build DIR`: runs the admission gate's
+  import, link, initialisation and hand-built construct witnesses twice over the
+  recorded dumps and requires byte-identical output, the eighteen `PASS type`
+  and `PASS init` rows, and the deterministic-import row. The typed import rows
+  and the initialisation rows are the closure's; the construct witnesses are
+  the admission gate's own terms, not the closure's bodies.
 - `--docs`: requires this page's route, mode, residual-count, reconciliation
   and heap-limit wording and the axiom table.
 - `--axioms`: the kernel census over the new theorems.
@@ -286,6 +288,8 @@ the list is explicit.
 | source-layer errno (`strtou`'s `ERANGE` read) | adding errno to `SState` breaks the helper closure; the executor's cell is the observed channel | the item that reopens §1 |
 | source frontend lowerings (the fifteen `frontend-gap` kinds) | not needed on this branch: the closure is imported, not translated | a frontend item, or the unification branch |
 | `strtoumax`/`strtoimax` at base 0 | the pinned call is base 0 while the frozen row is base 10 | the extern-contract item |
+| executing the closure's own function bodies | the replay pins import, typing, link and initialisation and the admission gate's hand-built construct witnesses; the units' bodies are not invoked | S6 |
+| per-constructor kind→typed-spelling census cross-check | the ladder's dispositions rest on the committed C-level census and the admission gate's typed import rows; the mapping check is not implemented | a coverage follow-up |
 | `main` with argv and `/etc/subuid` | R6's pilot flow (admission page §14.11) | S6 |
 | IR retirement/unification | rejected by §1 | — |
 
