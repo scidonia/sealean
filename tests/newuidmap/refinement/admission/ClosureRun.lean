@@ -122,14 +122,23 @@ def missingFrom (xs ys : List String) : List String :=
   xs.filter (fun x => !ys.contains x)
 
 /-- The closure comparison: the constant against the table's `tu` rows, both
-ways, with both counts pinned at eighteen. -/
+ways, with both counts pinned at eighteen.
+
+A named unit difference is reported on its own, so a unit dropped from either
+side is `missing <unit>` or `unexpected <unit>`; the count is reported when the
+two sides name the same units but one side is short, and the empty constant is
+reported by its count alone. -/
 def closureFailures (fileUnits : List String) : List String :=
-  (if closureUnits.length = 18 then []
-   else [s!"expected 18 units, got {closureUnits.length}"]) ++
-    (if fileUnits.length = 18 then []
-     else [s!"expected 18 table units, got {fileUnits.length}"]) ++
+  let diffs :=
     (missingFrom fileUnits closureUnits).map (fun u => s!"missing {u}") ++
-    (missingFrom closureUnits fileUnits).map (fun u => s!"unexpected {u}")
+      (missingFrom closureUnits fileUnits).map (fun u => s!"unexpected {u}")
+  if closureUnits.isEmpty then [s!"expected 18 units, got 0"]
+  else if !diffs.isEmpty then diffs
+  else
+    (if closureUnits.length = 18 then []
+     else [s!"expected 18 units, got {closureUnits.length}"]) ++
+      (if fileUnits.length = 18 then []
+       else [s!"expected 18 table units, got {fileUnits.length}"])
 
 /-- The distinctness of the closure constant. -/
 def distinctFailures : List String :=

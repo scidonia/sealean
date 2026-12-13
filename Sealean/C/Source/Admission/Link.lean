@@ -24,9 +24,13 @@ Unit names carry no `.`, so the qualified key of a `static` definition cannot
 collide with a C spelling.
 
 `WholeProgram` carries the resolved symbol table, the interned string pools in
-link order and the entry definition. The projection into the execution state
-belongs to the execution slice, which owns that state; this module deliberately
-carries symbol-level data only.
+link order and the entry definition. The projection into `ExecCtx` is the
+execution state's own construction (`State.lean`): `ExecCtx` also carries the
+units' record and enumerator tables and the function address table, which a link
+does not produce, and it builds them from the units it links. The two
+resolutions agree — `WholeProgram.funcOf?` prefers a definition in the calling
+unit and then the non-`static` definition of the spelling, which is the rule
+`ExecCtx.funcOf?` applies.
 
 The two pinned tables are the closure constants: `closureUnits` is the eighteen
 `kind=tu` subjects of `c/newuidmap/admission/closure.tsv`, and `targetUnits` is
