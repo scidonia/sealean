@@ -98,8 +98,9 @@ location. Five cases cover the closure:
 A directly printed anonymous tag is refused `unresolvedType` (an anonymous type
 has no Cabs spelling); a parseable system canonical still expands. The
 closure's only project typedef is `cleanup_function`, a function-pointer type
-with **12** occurrences, one per unit. A `typeof` with a canonical part takes
-the printed canonical type. A `typeof` without one prints its operand as C
+with **12** occurrences across twelve of the eighteen units. A `typeof` with a
+canonical part takes the printed canonical type. A `typeof` without one prints
+its operand as C
 expression text; the closure has **30** distinct such spellings across **9**
 units, all inside the printed-expression operand grammar, which is parsed
 rather than refused. Text outside that grammar is refused `unresolvedType`
@@ -180,6 +181,16 @@ drops (`ImplicitCastExpr`, `ParenExpr`, `ConstantExpr`, `OpaqueValueExpr`,
 `__extension__`); the rest are mapped. `VAArgExpr` is mapped but unexercised.
 The default rule covers `FloatingLiteral` and any future kind.
 
+Two printed-type conventions are pinned by the `--equivalence` row. A printed
+`(void)` is one abstract `void` parameter — the Cabs form of a prototype with
+no parameters, the same shape the hand parser emits for `void f(void)` — while
+a printed `()` is an empty, unprototyped parameter list. A `union` definition
+is mapped like a record, but to `TSpec_union` rather than `TSpec_struct`
+(the record mapping reads the keyword its printed line carries); `Translate`
+refuses it at `Sealean/C/Frontend/Translate.lean:364`. No pinned unit has a
+union definition, so the corpus exercises neither the union arm nor any change
+in its counts.
+
 Two R4 admission decisions are already fixed at the syntax layer:
 `PredefinedExpr` is emitted as `CabsEstring` from its `StringLiteral` child, and
 the printed value is bound-checked against the type's byte count; `RecoveryExpr`
@@ -243,14 +254,15 @@ setup).
 - `--read` — five rows over the committed excerpts: the project census, the
   resolved locations, the drop boundary, the crafted containment violation, and
   the loc-less `_Generic` association block.
-- `--decls` — seven rows over the declaration excerpts: type expansion, system
+- `--decls` — eight rows over the declaration excerpts: type expansion, system
   typedefs, the type-grammar refusal with its twin, the `typeof` operand and
-  its refusal, the enum excerpt, and the record translation unit with its
-  bitfield width from the layout excerpt.
-- `--exprs` — six rows over the expression and statement excerpts: the call and
-  literal translation unit, the `_Generic` statement expression, member access
-  and casts, GNU `?:`, the ten-construct coverage claim, and the `PredefinedExpr`
-  value rule.
+  its refusal, the enum excerpt, the record translation unit with its bitfield
+  width from the layout excerpt, and the function-pointer typedef with its two
+  prototypes' translation unit.
+- `--exprs` — seven rows over the expression and statement excerpts: the call
+  and literal translation unit, the `_Generic` statement expression, member
+  access and casts, GNU `?:`, the multi-declarator `for`-initializer, the
+  ten-construct coverage claim, and the `PredefinedExpr` value rule.
 - `--refusals` — six rows: `RecoveryExpr`, `AtomicExpr` and the default rule,
   each with a twin that imports.
 - `--corpus` — fifty-six rows: one reporting row per unit, the derived
@@ -264,12 +276,13 @@ setup).
   fixtures are `eq-signature`, `eq-admitted` and `eq-refused`; `gen-dumps.sh`
   is their only producer.
 - `--docs` — one row (`docs-page`): every token derived from `census.tsv`'s
-  kind column and the fixed vocabulary below must occur in this page. It checks
-  presence, not placement; the review reads the prose.
+  kind column and the driver's fixed vocabulary (`docsFixedTokens` in
+  `tests/frontend/clang-import/ImportRun.lean`) must occur in this page. It
+  checks presence, not placement; a reader checks the prose.
 
 The independent instruments are the census script (a second reading of the same
 dumps), the source-text signature check, and the hand parser via
-`--equivalence`. Each mode may be selected alone; the full union is 84 rows.
+`--equivalence`. Each mode may be selected alone; the full union is 86 rows.
 
 ## 9. Reproduction
 
@@ -319,5 +332,8 @@ name both the corpus dumps and the fixtures.
   the importer emits the decimal spelling. Exact program equality on the
   equivalence fixtures therefore uses decimal literals (`0xFF` and `255` have
   the same value, but only the latter is reproducible).
+- The `malformedDump` refusal path and the `unresolvedType` case where a name
+  is absent from both the printed and canonical spellings are implemented but
+  not exercised by a row.
 - `--docs` checks token presence only; it does not check that a token sits in
   the claim it belongs to.
