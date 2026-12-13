@@ -18,6 +18,8 @@
 #   --dumps DIR    the recorded dump root (--transcript)
 #   --source DIR   the pinned shadow-utils tree (--transcript)
 #   --build DIR    the configured build directory (--transcript)
+#   --nss DIR      the shim-nss.sh output directory (--transcript; built
+#                  automatically from --source/--build when omitted)
 #   --system-layouts FILE  the admitted system layout table (--transcript)
 #   --help         print this text
 #

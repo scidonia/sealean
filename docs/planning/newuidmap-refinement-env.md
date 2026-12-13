@@ -23,7 +23,7 @@ revision `038dee1d`; the admitted units are R4's closure
   typed bodies is a **trusted-transcription boundary**: a stated premise, checked
   structurally by `tests/newuidmap/refinement/env/transcripts.tsv` (construct
   counts, parameter/variadic shape and the direct-call/referenced-global
-  signature), and not proof evidence.
+  signature), and not proof evidence. The gate does not compare the Lean transcription to the IR; it freezes the typed body's census.
 - **The parse and the resolution are unconditional.** `cSplitColon_eq`,
   `cParseLine_eq`, `cLoadRows_eq`, `cGetUid_eq` and `cResolveName_eq` quantify
   over every input.
@@ -71,9 +71,10 @@ the parse accepts.
 
 `get_uid` is `a2i(uid_t, &uid, str, NULL, 10, , )`: one decimal token, the whole
 field consumed, a sign admitted only for zero, and a value within `uid_t`. The
-module transcribes `strtoumax` at base 10 (`cScanDec`), the `strtou_` bounds and
-trailing-junk classification (`cStrtouDec`), the `strtou_noneg` probe
-(`cStrtoiProbeDec`, `cStrtoUNonegDec`) and the `a2i` macro (`cGetUid`).
+module transcribes `strtoumax` at base 10 as `cScanDec`, and fuses the
+`strtou_` bounds and whole-field classification, the `strtou_noneg` probe's
+negative rule and the `a2i` macro into `cGetUid`; `cGetUid_eq` proves the fused
+function equals `numField`.
 `cResolveName` keeps C's branch: a numeric field goes through `getpwuid`, a
 non-numeric one through `getpwnam`.
 
@@ -184,12 +185,14 @@ theorem cEnv_authorized {db : List PwEntry} {ls : List (List Char)} {u : Nat}
 
 The hypotheses are the environment premises: a passwd snapshot with unique names
 (N13's A3), no numeric login name, no numeric stored owner field, and the
-caller's name among the snapshot's names. The gate's concrete rows are the two numeric configurations of §5; the
-model-level positive `Covers` witness and its third-uid negative control are the
-ones `tests/newuidmap/env/Check.lean` records for the same `File.lean`
-theorems, and this gate does not recompute the C scan at that store. The
+caller's name among the snapshot's names. The gate's concrete rows are the two numeric configurations of §5. For the
+conditional statements, the positive `Covers` witness and its third-uid negative
+control are the ones `tests/newuidmap/env/Check.lean` records for the same
+`File.lean` theorems; this gate does not recompute the C scan at that store. The
 conditional statement therefore rests on `scanBackend_covers` and the numeric
-disposition, not on a duplicated positive fixture here.
+disposition, not on a duplicated positive fixture here. The kernel proofs of
+§4 are what exercise the advance branch; the concrete gate rows instantiate the
+numeric statements and the empty-store conditional equality.
 
 ## 5. The numeric-login-name disposition
 
@@ -239,11 +242,15 @@ theorem numericName_no_uniform_correspondence :
           (FileBackend.scan (snapOf db u) (rowsOf db ls)).hasRange owner start count)
 ```
 
-Both witnesses satisfy every environment premise of §4, so the disagreement is
-inside the admitted space, not excluded by the hypotheses. The last theorem
-proves that the non-numeric conditions cannot be dropped: the claim is narrowed
-to the non-numeric regime by an explicitly proved two-sided counterexample, not
-by a caveat.
+Both witnesses satisfy the two premises the numeric statements carry —
+`PwNamesUnique numericDb` and the caller's name membership — while the two
+non-numeric premises of §4 fail by construction: the database's name is the
+numeral `"1000"` and the relevant stored field is a numeral (`"1000"` in the
+first direction, `"7"` in the second). The disagreement is therefore exactly the
+failure of `NonNumericNames`/`NonNumericOwners`, and it is inside the admitted
+input space. The last theorem proves that the non-numeric conditions cannot be
+dropped: the claim is narrowed to the non-numeric regime by an explicitly proved
+two-sided counterexample, not by a caveat.
 
 ## 6. The trusted-transcription boundary and the premises
 
@@ -275,6 +282,7 @@ shows it is harmless exactly under `owner ∈ (snapOf db u).names`.
 report for each of the 15 theorems and the two condition propositions
 `NonNumericNames` and `NonNumericOwners` — 17 reports. Every report names only
 `propext`, `Classical.choice` and `Quot.sound`; none names `sorryAx`. The
+allowed set is written `propext, Classical.choice, Quot.sound`. The
 `#guard` rows exercise the decidable structural functions (the split, the parse,
 the load, the numeric field and the resolution) and the two lookup intervals;
 `#guard` is never used for `cScan`/`cHaveRange`, which are well-founded
@@ -283,8 +291,8 @@ conditional equality.
 
 guard rows: 26
 
-The observed census classes are: the split and the parse (`propext`,
-`Quot.sound`); the numeric field and the resolution (`propext`,
+The observed census classes are: the split, the parse and the load
+(`propext`, `Quot.sound`); the numeric field and the resolution (`propext`,
 `Classical.choice`, `Quot.sound`); the matching, the loop, the covering
 decision and the numeric disposition (`propext`, `Classical.choice`,
 `Quot.sound`). The two interface propositions report the allowed set. The module

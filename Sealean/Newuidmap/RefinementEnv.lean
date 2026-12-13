@@ -122,8 +122,9 @@ theorem cSplitColon_eq (l : List Char) : cSplitColon l = splitColon l := by
 
 /-- `subordinate_parse` below the newline: the length guard, the three-field
 refusal, and the two `a2i(unsigned long, …, 0, …)` calls transcribed by R5's
-`cA2i`. The field split is N13's `splitColon`, the frozen model of
-`strsep2arr_a(line, ":", fields)`. -/
+`cA2i`. The field split is the independent `cSplitColon`, proved equal to N13's
+`splitColon` (the frozen model of `strsep2arr_a(line, ":", fields)`) by
+`cSplitColon_eq`. -/
 def cParseLine (l : List Char) : Option RawRow :=
   if l.length < 1024 then
     match cSplitColon l with
@@ -375,7 +376,7 @@ def NonNumericOwners (db : List PwEntry) (ls : List (List Char)) : Prop :=
   ∀ r ∈ loadRows ls, numField r.ownerField.toList = none
 
 /-- The raw store's row resolved into a policy delegation, if it resolves. -/
-def resolvedRaw (db : List PwEntry) (r : RawRow) : Option Delegation :=
+private def resolvedRaw (db : List PwEntry) (r : RawRow) : Option Delegation :=
   match resolveName db r.ownerField with
   | some p => some ⟨p, r.start, r.count⟩
   | none => none

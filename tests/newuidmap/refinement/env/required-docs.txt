@@ -18,3 +18,15 @@ NonNumericOwners
 guard rows: 26
 trusted-transcription boundary
 kernel receipt
+strsep2arr
+does not compare the Lean transcription
+propext, Classical.choice, Quot.sound
+## 1. Scope and boundary
+## 2. The pinned functions
+## 3. The parse
+## 4. The owner matching
+## 5. The numeric-login-name
+## 6. The trusted-transcription
+## 7. Fixtures
+## 8. Kernel receipt
+## 9. Reproduction

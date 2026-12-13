@@ -18,7 +18,7 @@ body's behavior-bearing operations: the direct-call designators as a sorted
 `<name>:<count>` multiset (`none` when empty), and the count of indirect calls.
 Together this is a census, not a proof: it freezes which typed body the
 transcription was checked against.
-`tests/newuidmap/refinement/pilot/run.sh` compares this output with the committed
+`tests/newuidmap/refinement/env/run.sh` compares this output with the committed
 `transcripts.tsv` and greps the literal anchors in the raw dump.
 
 Exit status: 0 every selected unit checked and every target function was found,
