@@ -295,8 +295,9 @@ are `cVerifyRange`/`cVerifyRanges`. The two globals in `verify_ranges` are the
 program name and `stderr`; the other function rows read none.
 
 The callee names were cross-checked against the admitted program call table
-`c/newuidmap/admission/calls.tsv`, which carries one row per called symbol; 28
-of the 29 observed designator names occur there. The exception is
+`c/newuidmap/admission/calls.tsv`, which carries a row per called symbol except
+that two compiler builtins have two rows each; 28 of the 29 observed designator
+names occur there. The exception is
 `strtou_noneg`, an admitted inline definition recorded by
 `c/newuidmap/admission/constructs.tsv` under the `inline-def` kind at
 `lib/atoi/strtoi/strtou_noneg.h:21`, `:25`, not a called symbol of its own. The
@@ -408,8 +409,8 @@ shadow-utils tree, and the configured build holding `config.h`. The gate builds
 the `nss` shim itself with
 `tests/newuidmap/refinement/admission/shim-nss.sh` when `--nss` is omitted.
 
-Expected rows: `PASS build Sealean.Newuidmap.Refinement`; `PASS axioms all (23
-reports)`; `PASS no-sorry`; `PASS negative-axioms`; `PASS digest`; one `PASS
+Expected rows: `PASS build Sealean.Newuidmap.Refinement`; `PASS no-sorry`;
+`PASS axioms all (23 reports)`; `PASS negative-axioms`; `PASS digest`; one `PASS
 transcript <unit>/<function>` per table row; `PASS transcript-macro
 idmapping/a2i`; `PASS negative-drop-row`; `PASS negative-add-row`; `PASS
 negative-change-count`; `PASS negative-change-call`; `PASS
