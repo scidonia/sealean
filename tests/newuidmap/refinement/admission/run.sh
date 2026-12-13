@@ -166,6 +166,9 @@ axiom_names=(
   Sealean.C.Source.contractCall_faithful
   Sealean.C.Source.externCallExecC_unregistered
   Sealean.C.Source.externCallExecC_registered
+  Sealean.C.Source.externCallExecO_faithful
+  Sealean.C.Source.externCallExecO_unregistered
+  Sealean.C.Source.contractCall_witness_malloc
   Sealean.C.Source.adaptArgs_open_short
   Sealean.C.Source.adaptArgs_open_full
   Sealean.C.Source.adaptArgs_getpwuid_r

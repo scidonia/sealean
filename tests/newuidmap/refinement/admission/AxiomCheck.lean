@@ -7,9 +7,12 @@ The registry and signature rows rest on the source layer's signature table:
 witnesses `libSig_witness_getpwnam` and `libSig_witness_memcpy_unchanged`. The
 extern step rests on `memOfWorld_worldOf`, `contractCall_post`,
 `contractCall_faithful`, `externCallExecC_unregistered`,
-`externCallExecC_registered` and the six `adaptArgs_*` laws. The closure rests
-on `closureUnits_length`, `closureUnits_nodup`, `closureUnits_eq_pinned`,
-`targetUnits_subset` and `closureUnits_subset`.
+`externCallExecC_registered`, the computable dispatch's faithfulness
+`externCallExecO_faithful`, its unregistered fallback
+`externCallExecO_unregistered`, the malloc witness `contractCall_witness_malloc`
+and the six `adaptArgs_*` laws. The closure rests on `closureUnits_length`,
+`closureUnits_nodup`, `closureUnits_eq_pinned`, `targetUnits_subset` and
+`closureUnits_subset`.
 
 `tests/newuidmap/refinement/admission/run.sh` requires exactly one report per
 name below, each naming only `propext`, `Classical.choice`, `Quot.sound` or no
@@ -32,6 +35,9 @@ import Sealean.C.Source.Admission.Link
 #print axioms Sealean.C.Source.contractCall_faithful
 #print axioms Sealean.C.Source.externCallExecC_unregistered
 #print axioms Sealean.C.Source.externCallExecC_registered
+#print axioms Sealean.C.Source.externCallExecO_faithful
+#print axioms Sealean.C.Source.externCallExecO_unregistered
+#print axioms Sealean.C.Source.contractCall_witness_malloc
 #print axioms Sealean.C.Source.adaptArgs_open_short
 #print axioms Sealean.C.Source.adaptArgs_open_full
 #print axioms Sealean.C.Source.adaptArgs_getpwuid_r

@@ -463,12 +463,18 @@ def externSigs : List ExternSigEntry :=
   ]
 
 /-- The library functions the source layer binds, as their parameter kinds and
-result type. External inventory rows come from `externSigs`; `have_sub_uids`
-and `seprintf` are the pinned source's own functions, which the reader binds
-even though they are not external inventory rows. A name outside the table is
-untyped. -/
+result type. External inventory rows come from `externSigs`; `memcpy`,
+`have_sub_uids` and `seprintf` keep direct cases. `memcpy`'s value is the
+inventory's frozen row, and the direct form leaves `libSig "memcpy"`
+definitionally reducible, which the WAL decoder's `externCallExec` reduction
+relies on; `have_sub_uids` and `seprintf` are the pinned source's own
+functions, which the reader binds even though they are not external inventory
+rows. A name outside the table is untyped. -/
 def libSig (name : String) : Option (List LibParam × STy) :=
   match name with
+  /- `void *memcpy(void *dest, const void *src, size_t n)`, a frozen inventory
+  row; the direct case keeps the call's reduction computable. -/
+  | "memcpy" => some ([.objPtr, .objPtr, .size], .void)
   /- `bool have_sub_uids(const char *owner, uid_t start, unsigned long count)`,
   `lib/subordinateio.c:638-651`; the `_Bool` result is `u8`. -/
   | "have_sub_uids" => some ([.objPtr, .size, .size], .u8)
