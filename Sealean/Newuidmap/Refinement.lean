@@ -572,7 +572,13 @@ private theorem cPrintUGo_digits (fuel m : Nat) (acc : List UInt8) (hm : 0 < m) 
 
 /-- F6: `%lu`'s div/mod loop is the canonical decimal rendering. -/
 theorem cPrintU_refines (n : Nat) : cPrintU n = digitBytes n := by
-  sorry
+  unfold cPrintU digitBytes
+  by_cases h : n = 0
+  · subst h
+    rfl
+  · have hpos : 0 < n := Nat.pos_of_ne_zero h
+    simp only [h, ite_false]
+    simpa [Nat.toDigits] using cPrintUGo_digits (n + 1) n [] hpos
 
 /-- The C row rendering is `encodeRow`. -/
 private theorem cEncodeRow_eq (r : CMapRange) : cEncodeRow r = encodeRow r := by
@@ -580,7 +586,9 @@ private theorem cEncodeRow_eq (r : CMapRange) : cEncodeRow r = encodeRow r := by
 
 /-- F7: one row and the whole text are the model's encoder. -/
 theorem encode_refines (rows : List CMapRange) : cEncode rows = encode rows := by
-  sorry
+  induction rows with
+  | nil => rfl
+  | cons r rs ih => simp [cEncode, encode, cEncodeRow_eq, ih]
 
 /-- One C `seprintf` step is the model's step. -/
 private theorem cSeprintfStep_eq (pos limit : Nat) (r : CMapRange) :
@@ -590,14 +598,21 @@ private theorem cSeprintfStep_eq (pos limit : Nat) (r : CMapRange) :
 /-- F8: the `seprintf` loop is the model's formatting loop. -/
 theorem loopEncode_refines (pos limit : Nat) (rows : List CMapRange) :
     cLoopEncode pos limit rows = loopEncode pos limit rows := by
-  sorry
+  induction rows generalizing pos with
+  | nil => rfl
+  | cons r rs ih =>
+      simp only [cLoopEncode, loopEncode, cSeprintfStep_eq]
+      cases h : seprintfStep pos limit r with
+      | none => rfl
+      | some pos' => simp only [ih pos', cEncodeRow_eq]; rfl
 
 /-- F8: on the `parseRows` image the loop succeeds with exactly `requestBytes`. -/
 theorem writeMapping_refines {is : List RowInputs} {rs : List ParsedRow}
     (h : parseRows is = some rs) :
     cLoopEncode 0 (bufsize (RowsToC rs).length) (RowsToC rs) =
       some ((requestBytes rs).length, requestBytes rs) := by
-  sorry
+  rw [loopEncode_refines]
+  exact loopEncode_request (rowsBounded_toC_of_parseRows h)
 
 /-- A successful `seprintf` step lands before the limit. -/
 private theorem seprintfStep_lt {pos limit q : Nat} {r : CMapRange}
@@ -640,7 +655,13 @@ private theorem loopEncode_lt_of_ne_nil {pos limit q : Nat} {rows : List CMapRan
 /-- F8: a successful loop finishes before the buffer limit. -/
 theorem loopEncode_some_lt {pos limit q : Nat} {rows : List CMapRange} {bs : List UInt8}
     (hpos : pos < limit) (h : cLoopEncode pos limit rows = some (q, bs)) : q < limit := by
-  sorry
+  rw [loopEncode_refines] at h
+  by_cases hne : rows = []
+  · subst hne
+    simp only [loopEncode, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨hq, -⟩ := h
+    omega
+  · exact loopEncode_lt_of_ne_nil h hne
 
 /-- F8: a failed loop names the row that does not fit. -/
 theorem loopEncode_overflow {pos limit : Nat} {rows : List CMapRange}
@@ -648,20 +669,67 @@ theorem loopEncode_overflow {pos limit : Nat} {rows : List CMapRange}
     ∃ (pre : List CMapRange) (r : CMapRange) (post : List CMapRange),
       rows = pre ++ r :: post ∧
         limit ≤ pos + (encode pre).length + (encodeRow r).length := by
-  sorry
+  rw [loopEncode_refines] at h
+  induction rows generalizing pos with
+  | nil => simp [loopEncode] at h
+  | cons r rs ih =>
+      simp only [loopEncode] at h
+      cases hs : seprintfStep pos limit r with
+      | none =>
+          refine ⟨[], r, rs, rfl, ?_⟩
+          have hfail : ¬ pos + (encodeRow r).length < limit := by
+            intro hlt
+            rw [seprintfStep_fit pos limit r hlt] at hs
+            simp at hs
+          simp only [encode, List.length_nil]
+          omega
+      | some pos' =>
+          simp only [hs] at h
+          cases ht : loopEncode pos' limit rs with
+          | none =>
+              obtain ⟨pre', r', post', hsplit, hbound⟩ := ih (pos := pos') ht
+              refine ⟨r :: pre', r', post', by simp [hsplit], ?_⟩
+              have hpos' : pos' = pos + (encodeRow r).length := by
+                by_cases hlt : pos + (encodeRow r).length < limit
+                · rw [seprintfStep_fit pos limit r hlt] at hs
+                  simp only [Option.some.injEq] at hs
+                  omega
+                · rw [show seprintfStep pos limit r = none by simp [seprintfStep, hlt]] at hs
+                  cases hs
+              simp only [encode, List.length_append]
+              rw [hpos'] at hbound
+              omega
+          | some p =>
+              simp only [ht] at h
+              simp at h
 
 /-! ## Serialization: the buffer size and the allocation failure -/
 
 /-- F9: the C `bufsize` macro is the model's `bufSize`. -/
 theorem cBufsize_eq_bufSize (ranges : Nat) : cBufsize ranges = bufSize ranges := by
-  sorry
+  unfold cBufsize cUlongDigits bufSize ulongDigits ulongWidth
+  rfl
 
 /-- F9: the `xmalloc_T` failure is an exit with no request. -/
 theorem bufsize_allocFailure {v : Verifier} {is : List RowInputs} {rs : List ParsedRow}
     {m : Mem} (hv : verifyInputs v is = some rs) (hm : Mem.nextFresh m = false) :
     XmallocExit [.int ((cBufsize (RowsToC rs).length : Int))] m ∧
       newuidmapWrite v is m = .allocFailure := by
-  sorry
+  have hparse : parseRows is = some rs := by
+    cases hp : parseRows is with
+    | none =>
+        have hnone : verifyInputs v is = none := by simp [verifyInputs, hp]
+        rw [hnone] at hv
+        simp at hv
+    | some rs' =>
+        have hvr : verifyRows v rs' = some rs := by simpa [verifyInputs, hp] using hv
+        have hout : rs = rs' := (verifyRows_some_iff.mp hvr).1
+        rw [hout]
+  have hb := rowsBounded_toC_of_parseRows hparse
+  have hres := newuidmapWrite_allocFailure hv hb hm
+  have hx := xmallocExit_of_writeMapping_none hb ((writeMapping_none_iff hb).mpr hm)
+  refine ⟨?_, hres⟩
+  simpa [cBufsize_eq_bufSize] using hx
 
 /-! ## The write request -/
 
