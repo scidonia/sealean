@@ -1,1 +1,10 @@
 unit	function	expressions	statements	parameters	variadic	anchor
+idmapping	get_map_ranges	282	67	3	false	get_map_ranges
+idmapping	strtou_	113	25	6	false	strtou_
+idmapping	strtou_noneg	32	7	6	false	strtou_noneg
+idmapping	strtoi_	123	25	6	false	strtoi_
+idmapping	write_mapping	323	84	5	false	%lu %lu %lu
+write_full	write_full	31	15	3	false	write_full
+newuidmap	verify_range	26	8	2	false	verify_range
+newuidmap	verify_ranges	41	11	3	false	not allowed
+idmapping	a2i	-	-	-	-	strtou_noneg

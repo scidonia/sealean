@@ -77,65 +77,121 @@ def unitInputs (astDir dumps : String) (nss : String) (u : String) : String × S
 
 /-! ## The construct-node census -/
 
-mutual
+/-- One node of the typed tree, for the census walk. -/
+inductive Node where
+  | expr (e : TExpr)
+  | init (i : TInit)
+  | stmt (s : TStmt)
+
+/-- Sum two-component counts. -/
+private def sumPairs (l : List (Nat × Nat)) : Nat × Nat :=
+  l.foldl (fun acc p => (acc.1 + p.1, acc.2 + p.2)) (0, 0)
+
+/-- Expression and statement nodes reachable from one typed node. The walk is a
+test-time census, not a proof device, so it is a `partial` function. -/
+partial def nodeCounts : Node → Nat × Nat
+  | .expr (.ident _ _ _) => (1, 0)
+  | .expr (.intConst _ _) => (1, 0)
+  | .expr (.strLit _ _) => (1, 0)
+  | .expr (.generic e _) =>
+      let p := nodeCounts (.expr e); (1 + p.1, p.2)
+  | .expr (.subscript b i _) =>
+      let p := nodeCounts (.expr b); let q := nodeCounts (.expr i)
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .expr (.call c args _ _) =>
+      let p := nodeCounts (.expr c)
+      let q := sumPairs (args.map (fun a => nodeCounts (.expr a)))
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .expr (.member b _ _ _ _ _ _) =>
+      let p := nodeCounts (.expr b); (1 + p.1, p.2)
+  | .expr (.memberPtr b _ _ _ _ _ _) =>
+      let p := nodeCounts (.expr b); (1 + p.1, p.2)
+  | .expr (.postIncr e _) =>
+      let p := nodeCounts (.expr e); (1 + p.1, p.2)
+  | .expr (.postDecr e _) =>
+      let p := nodeCounts (.expr e); (1 + p.1, p.2)
+  | .expr (.compound _ inits) =>
+      let p := sumPairs (inits.map (fun i => nodeCounts (.init i)))
+      (1 + p.1, p.2)
+  | .expr (.unary _ e _) =>
+      let p := nodeCounts (.expr e); (1 + p.1, p.2)
+  | .expr (.sizeofType _) => (1, 0)
+  | .expr (.sizeofExpr e _) =>
+      let p := nodeCounts (.expr e); (1 + p.1, p.2)
+  | .expr (.cast _ e) =>
+      let p := nodeCounts (.expr e); (1 + p.1, p.2)
+  | .expr (.binary _ l r _) =>
+      let p := nodeCounts (.expr l); let q := nodeCounts (.expr r)
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .expr (.cond c a b _) =>
+      let p := nodeCounts (.expr c); let q := nodeCounts (.expr a)
+      let r := nodeCounts (.expr b)
+      (1 + p.1 + q.1 + r.1, p.2 + q.2 + r.2)
+  | .expr (.condGNU c b _) =>
+      let p := nodeCounts (.expr c); let q := nodeCounts (.expr b)
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .expr (.assign _ l r _) =>
+      let p := nodeCounts (.expr l); let q := nodeCounts (.expr r)
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .expr (.comma l r _) =>
+      let p := nodeCounts (.expr l); let q := nodeCounts (.expr r)
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .expr (.stmtExpr body value _) =>
+      let p := sumPairs (body.map (fun s => nodeCounts (.stmt s)))
+      let q := match value with | some e => nodeCounts (.expr e) | none => (0, 0)
+      (1 + p.1 + q.1, p.2 + q.2)
+  | .init (.expr e) => nodeCounts (.expr e)
+  | .init (.list items) => sumPairs (items.map (fun i => nodeCounts (.init i)))
+  | .stmt (.block ss) =>
+      let p := sumPairs (ss.map (fun s => nodeCounts (.stmt s)))
+      (p.1, 1 + p.2)
+  | .stmt (.decl ds) =>
+      let p := sumPairs (ds.map (fun d =>
+        match d.2.2 with | some i => nodeCounts (.init i) | none => (0, 0)))
+      (p.1, 1 + p.2)
+  | .stmt (.expr e) =>
+      let p := nodeCounts (.expr e); (p.1, 1 + p.2)
+  | .stmt .null => (0, 1)
+  | .stmt (.ifThen c t e) =>
+      let p := nodeCounts (.expr c); let q := nodeCounts (.stmt t)
+      let r := match e with | some s => nodeCounts (.stmt s) | none => (0, 0)
+      (p.1 + q.1 + r.1, 1 + p.2 + q.2 + r.2)
+  | .stmt (.switch c b) =>
+      let p := nodeCounts (.expr c); let q := nodeCounts (.stmt b)
+      (p.1 + q.1, 1 + p.2 + q.2)
+  | .stmt (.while c b) =>
+      let p := nodeCounts (.expr c); let q := nodeCounts (.stmt b)
+      (p.1 + q.1, 1 + p.2 + q.2)
+  | .stmt (.doWhile b c) =>
+      let p := nodeCounts (.stmt b); let q := nodeCounts (.expr c)
+      (p.1 + q.1, 1 + p.2 + q.2)
+  | .stmt (.forLoop i c p b) =>
+      let pi := match i with | some s => nodeCounts (.stmt s) | none => (0, 0)
+      let pc := match c with | some e => nodeCounts (.expr e) | none => (0, 0)
+      let pp := match p with | some e => nodeCounts (.expr e) | none => (0, 0)
+      let pb := nodeCounts (.stmt b)
+      (pi.1 + pc.1 + pp.1 + pb.1, 1 + pi.2 + pc.2 + pp.2 + pb.2)
+  | .stmt (.label _ b) =>
+      let p := nodeCounts (.stmt b); (p.1, 1 + p.2)
+  | .stmt (.case _ b) =>
+      let p := nodeCounts (.stmt b); (p.1, 1 + p.2)
+  | .stmt (.default b) =>
+      let p := nodeCounts (.stmt b); (p.1, 1 + p.2)
+  | .stmt (.goto _) => (0, 1)
+  | .stmt .continue => (0, 1)
+  | .stmt .break => (0, 1)
+  | .stmt (.return e) =>
+      let p := match e with | some e => nodeCounts (.expr e) | none => (0, 0)
+      (p.1, 1 + p.2)
 
 /-- Expression nodes in a typed expression. -/
-def exprNodes : TExpr → Nat
-  | .ident _ _ _ => 1
-  | .intConst _ _ => 1
-  | .strLit _ _ => 1
-  | .generic e _ => 1 + exprNodes e
-  | .subscript b i _ => 1 + exprNodes b + exprNodes i
-  | .call c args _ _ => 1 + exprNodes c + (args.map exprNodes).sum
-  | .member b _ _ _ _ _ _ => 1 + exprNodes b
-  | .memberPtr b _ _ _ _ _ _ => 1 + exprNodes b
-  | .postIncr e _ => 1 + exprNodes e
-  | .postDecr e _ => 1 + exprNodes e
-  | .compound _ inits => 1 + (inits.map initNodes).sum
-  | .unary _ e _ => 1 + exprNodes e
-  | .sizeofType _ => 1
-  | .sizeofExpr e _ => 1 + exprNodes e
-  | .cast _ e => 1 + exprNodes e
-  | .binary _ l r _ => 1 + exprNodes l + exprNodes r
-  | .cond c a b _ => 1 + exprNodes c + exprNodes a + exprNodes b
-  | .condGNU c b _ => 1 + exprNodes c + exprNodes b
-  | .assign _ l r _ => 1 + exprNodes l + exprNodes r
-  | .comma l r _ => 1 + exprNodes l + exprNodes r
-  | .stmtExpr body value _ =>
-      1 + (body.map stmtNodes).sum +
-        (match value with | some e => exprNodes e | none => 0)
+def exprNodes (e : TExpr) : Nat := (nodeCounts (.expr e)).1
 
-/-- Expression nodes in a typed initializer. -/
-def initNodes : TInit → Nat
-  | .expr e => exprNodes e
-  | .list items => (items.map initNodes).sum
+/-- Expression nodes in a typed statement's body. -/
+def bodyExprCount (s : TStmt) : Nat := (nodeCounts (.stmt s)).1
 
-/-- Statement nodes in a typed statement. -/
-def stmtNodes : TStmt → Nat
-  | .block ss => 1 + (ss.map stmtNodes).sum
-  | .decl ds =>
-      1 + (ds.map (fun p =>
-        match p.2.2 with | some i => initNodes i | none => 0)).sum
-  | .expr e => 1 + exprNodes e
-  | .null => 1
-  | .ifThen c t e =>
-      1 + exprNodes c + stmtNodes t + (match e with | some s => stmtNodes s | none => 0)
-  | .switch c b => 1 + exprNodes c + stmtNodes b
-  | .while c b => 1 + exprNodes c + stmtNodes b
-  | .doWhile b c => 1 + stmtNodes b + exprNodes c
-  | .forLoop i c p b =>
-      1 + (match i with | some s => stmtNodes s | none => 0) +
-        (match c with | some e => exprNodes e | none => 0) +
-        (match p with | some e => exprNodes e | none => 0) + stmtNodes b
-  | .label _ b => 1 + stmtNodes b
-  | .case _ b => 1 + stmtNodes b
-  | .default b => 1 + stmtNodes b
-  | .goto _ => 1
-  | .continue => 1
-  | .break => 1
-  | .return e => 1 + (match e with | some e => exprNodes e | none => 0)
-
-end
+/-- Statement nodes in a typed statement's body. -/
+def bodyStmtCount (s : TStmt) : Nat := (nodeCounts (.stmt s)).2
 
 /-- The functions the transcription was checked against, in frozen order. -/
 def targets : List (String × List String) :=
@@ -146,16 +202,17 @@ def targets : List (String × List String) :=
 
 def boolText (b : Bool) : String := if b then "true" else "false"
 
+/-- The frozen census rows, one per target function present in the typed table. -/
 def tableRows (units : List (String × TypedUnit)) : List String :=
-  targets.filterMap (fun (u, fs) =>
-    match units.find? (fun p => p.1 = u) with
-    | none => none
-    | some (_, typed) =>
-        some (fs.filterMap (fun f =>
+  List.flatten (units.map (fun (u, typed) =>
+    match targets.find? (fun p => p.1 = u) with
+    | none => []
+    | some (_, fs) =>
+        fs.filterMap (fun f =>
           match typed.funcs.find? (fun g => g.name = f) with
           | none => none
           | some g =>
-              some s!"TABLE {u}\t{g.name}\t{exprNodes g.body}\t{stmtNodes g.body}\t{g.params.length}\t{boolText g.variadic}"))).flatten
+              some s!"TABLE {u}\t{g.name}\t{bodyExprCount g.body}\t{bodyStmtCount g.body}\t{g.params.length}\t{boolText g.variadic}")))
 
 /-! ## Entry point -/
 

@@ -772,12 +772,15 @@ theorem writeFull_refines (count : Nat) (steps : List WriteStep) :
     ((cWriteFull count steps).1 = 0 ∨ (cWriteFull count steps).1 = -1) ∧
       ((cWriteFull count steps).1 = 0 → (cWriteFull count steps).2 = count) ∧
       ((cWriteFull count steps).1 = -1 → (cWriteFull count steps).2 ≤ count) := by
-  sorry
+  have h := cWriteFullGo_spec (steps.length + count + 1) count 0 steps
+  simpa [cWriteFull] using h
 
 /-- F10: the single full-write step succeeds with the whole count. -/
 theorem cWriteFull_full (count : Nat) :
     cWriteFull count [.wrote count] = (0, count) := by
-  sorry
+  cases count with
+  | zero => simp [cWriteFull, cWriteFullGo]
+  | succ count => simp [cWriteFull, cWriteFullGo]
 
 /-- F10: the model's `write_full` post holds at the loop's result. -/
 theorem writeFull_kernel_post (buf : Block) (off : Nat) (request : List UInt8)
@@ -789,7 +792,9 @@ theorem writeFull_kernel_post (buf : Block) (off : Nat) (request : List UInt8)
         ((cWriteFull request.length steps).1 : Int)).post
         [.int (fd : Int), .ptr buf off, .int (request.length : Int)]
         m (.int ((cWriteFull request.length steps).1 : Int)) m := by
-  sorry
+  intro _
+  have h := writeFull_refines request.length steps
+  exact ⟨rfl, rfl, h.1⟩
 
 /-- F11: the C loop's `(0, count)` result is the `res = 0` at which the write
 request hands the verified buffer to the model's `write_full` step. -/
@@ -804,6 +809,7 @@ theorem writeFull_pilot_compatible {v : Verifier} {is : List RowInputs}
             [.const (.int (fd : Int)) .i32, .const (.ptr buf 0) (.ptr .void),
               .const (.int ((requestBytes rows).length : Int)) .u64] dest, k⟩
         (finish (bindDest env dest (.int 0)) m k) := by
-  sorry
+  refine ⟨cWriteFull_full _, ?_⟩
+  exact writeRequest_step h (Or.inl rfl) env dest k
 
 end Sealean.Newuidmap

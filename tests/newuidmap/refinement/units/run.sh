@@ -272,6 +272,7 @@ emit_rows() {
   local file=$1
   while IFS=$'\t' read -r u f e s p v anchor; do
     [ -n "${u:-}" ] || continue
+    [ "$u" = "unit" ] && continue
     if [ "$e" = "-" ]; then
       if [ -n "${anchor:-}" ] && grep -Fq -- "$anchor" "$(ast_dump "$u")"; then
         pass "transcript-macro $u/$f"
@@ -302,6 +303,12 @@ transcript_mode() {
       tail -20 "$scratch/shim.log" >&2
       return 1
     fi
+  fi
+  if ! "$LAKE" build Sealean.C.Source.Admission.Check \
+      Sealean.C.Frontend.ClangImport > "$scratch/transcript-build.log" 2>&1; then
+    echo "FAIL transcript: the gate's Lean modules did not build"
+    tail -30 "$scratch/transcript-build.log" >&2
+    return 1
   fi
   if ! "$LAKE" env lean --run "$dir/TranscriptRun.lean" \
       --dumps "$dumps" --source "$source" --build "$build" --nss "$nss" \
