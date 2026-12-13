@@ -51,3 +51,15 @@ uint64_t f(uint64_t *a, uint64_t n) {
   sink(n);
   return x;
 }
+
+uint64_t chars(uint64_t n) {
+  uint64_t x = 0;
+  x = x + 'A';
+  x = x + '\n';
+  x = x + '\0';
+  x = x + '\\';
+  x = x + '\'';
+  x = x + '+';
+  x = x + '0';
+  return x;
+}

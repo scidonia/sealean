@@ -12,7 +12,7 @@ expression rules need (`assignableC`, `commonType`).
 A record's layout is never fabricated. The nine project records come from the
 object model's pinned definitions (`Sealean.C.Source.recordDefs`), packed by
 `Sealean.C.Obj.packRecord`; their emitted struct definitions must pack to the
-same rows. The seven system-header records the closure reads come from
+same rows. The eight system-header records the closure reads come from
 `tests/newuidmap/refinement/admission/system-layouts.tsv`, transcribed below
 with the offsets that file records. A tag in neither table is `.opaque`: a
 pointer to it is an ordinary eight-byte pointer, and a by-value object, member
@@ -531,13 +531,14 @@ def projectRecordInfos : List RecordInfo :=
 private def sysField (name : String) (offset : Nat) (ty : OTy) : FieldLayout :=
   { name, offset, ty, bitOffset := none, bitWidth := none }
 
-/-- The seven system-header records the closure reads, transcribed from
+/-- The eight system-header records the closure reads, transcribed from
 `tests/newuidmap/refinement/admission/system-layouts.tsv`. That file is the
 derivation record: `system-layouts.c` is preprocessed and laid out under the
 build's headers, and each row below is its `record/size/align/field/offset/ty`
-columns in declaration order. `struct stat`'s three time fields are the
-table's `i64` spellings at their recorded offsets; the nested `struct timespec`
-is not otherwise modelled. -/
+columns in declaration order. `struct stat`'s three time fields are nested
+`struct timespec` values at their recorded offsets, which is how the closure
+reaches them: `st_atime`, `st_mtime` and `st_ctime` expand to
+`st_atim.tv_sec`, `st_mtim.tv_sec` and `st_ctim.tv_sec`. -/
 def systemRecordInfos : List RecordInfo :=
   [ { name := "passwd", size := 48, align := 8
       fields :=
@@ -560,9 +561,13 @@ def systemRecordInfos : List RecordInfo :=
         , sysField "st_size" 48 .i64
         , sysField "st_blksize" 56 .i64
         , sysField "st_blocks" 64 .i64
-        , sysField "st_atim" 72 .i64
-        , sysField "st_mtim" 88 .i64
-        , sysField "st_ctim" 104 .i64 ] }
+        , sysField "st_atim" 72 (.record "timespec" 16 8)
+        , sysField "st_mtim" 88 (.record "timespec" 16 8)
+        , sysField "st_ctim" 104 (.record "timespec" 16 8) ] }
+  , { name := "timespec", size := 16, align := 8
+      fields :=
+        [ sysField "tv_sec" 0 .i64
+        , sysField "tv_nsec" 8 .i64 ] }
   , { name := "utimbuf", size := 16, align := 8
       fields :=
         [ sysField "actime" 0 .i64
@@ -605,11 +610,13 @@ def recordInfoOf? (name : String) : Option RecordInfo :=
 /-! The tables' own guards: every member lies inside its record, at its
 alignment. -/
 
-#guard (systemRecordInfos.length == 7)
+#guard (systemRecordInfos.length == 8)
 #guard (projectRecordInfos.length == 9)
 #guard ((systemRecordOf? "passwd").map (fun r => r.size) == some 48)
 #guard ((systemRecordOf? "passwd").bind (fun r => (r.field? "pw_shell").map (fun f => f.offset)) == some 40)
 #guard ((systemRecordOf? "stat").bind (fun r => (r.field? "st_ctim").map (fun f => f.offset)) == some 104)
+#guard ((systemRecordOf? "timespec").map (fun r => r.size) == some 16)
+#guard ((systemRecordOf? "timespec").bind (fun r => (r.field? "tv_sec").map (fun f => f.offset)) == some 0)
 #guard ((systemRecordOf? "open_how").map (fun r => r.align) == some 8)
 #guard (systemRecordInfos.all (fun r =>
   r.fields.all (fun f => decide (f.offset + Obj.sizeOf f.ty ≤ r.size) &&
@@ -1212,7 +1219,7 @@ def resolveDAD (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
 
 /-- Resolve a project struct definition's members and check them against the
 pinned row for the tag. The tag must be one of the object model's nine records
-or one of the seven system-header records: a project definition of a tag with
+or one of the eight system-header records: a project definition of a tag with
 no pinned member table is refused, because its layout would otherwise be
 invented. -/
 def packUnitRecord (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)

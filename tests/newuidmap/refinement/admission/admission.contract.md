@@ -305,3 +305,161 @@ spelling with a registered one (`extern-unregistered-equivalence` fails);
 mutate `memOfWorld` or `worldOf` (`extern-projection` fails); remove the
 `malloc` row from the lookup (`extern-malloc-witness` fails). The unmutated run
 is the affirmative control.
+
+### A3 — whole-program type checking over the admitted closure
+
+**Revision.** The first version of this section let the `nss` row pass at
+`functions=0 globals=0 expressions=0 statements=0`: `shim-nss.sh` had emitted an
+ANSI-colored AST (`\x1b[0;1;32mTranslationUnitDecl` and the like), the
+importer's line scanner treated every colored line as a continuation of the
+first, and the unit imported as nothing while the row still counted as a pass.
+This revision records that observation and closes it: the shim no longer emits
+color and fails closed on a dump it cannot read, and the driver fails a unit
+that imports no definition, so an empty unit is a failed row rather than a
+pass. The delivered `nss` row checks 13 functions.
+
+**Actor.** A developer running the whole-program checker driver from the
+repository root on the host that holds the pinned shadow-utils tree and its
+configured build.
+
+**External boundary.** The process boundary of
+
+```sh
+lake env lean --run tests/newuidmap/refinement/admission/TypeRun.lean \
+  --units all \
+  --dumps "$HOME/r0-build2/admission" \
+  --source "$HOME/shadow-src" \
+  --build "$HOME/r0-build2" \
+  --system-layouts tests/newuidmap/refinement/admission/system-layouts.tsv \
+  --nss <shim-nss.sh output directory>
+```
+
+The observables are the command's exit status and its stdout and stderr rows.
+`--units all` selects the 18 `kind = tu` rows of
+`c/newuidmap/admission/closure.tsv`. The unit `nss` is read from the `--nss`
+directory that `shim-nss.sh` writes (`nss.ast.txt`, `nss.layout.txt`), because
+its unshimmed dump carries the `__atomic_*` builtins the importer refuses;
+`--units all` without `--nss` is a setup error (exit 2), never a silent skip.
+
+The `nss` route is the committed single-threaded atomic scope. `atomic-shim.h`
+includes `<stdatomic.h>` and redefines its three macro spellings —
+`atomic_load`, `atomic_store` and `atomic_flag_test_and_set` — as byte accesses
+to the same storage; `shim-nss.sh` writes an `atomic-scope.h` that rewrites the
+two type spellings `atomic_flag` and `atomic_bool` to `unsigned char`, so all
+five spellings denote the same one-byte object. The world model has one thread,
+so an atomic object is an ordinary object: this is a recorded scope, not a
+claim about a concurrent implementation. The script disables clang's color,
+strips the escape sequences that remain, and fails closed when a dump is empty
+or does not start at a `TranslationUnitDecl`.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/newuidmap/refinement/admission/TypeRun.lean` | the driver: unit selection, table agreement, the per-unit rows and the crafted refusal rows |
+| `tests/newuidmap/refinement/admission/system-layouts.tsv` | the 36 field rows of the eight system-header records, in declaration order with each field's recorded offset and object-model type |
+| `c/newuidmap/admission/closure.tsv` | the closure table whose 18 `kind = tu` rows are the selected units |
+| `$HOME/r0-build2/admission/ast`, `$HOME/r0-build2/admission/layout` | the pinned per-unit Clang dumps the driver imports (`<unit>.ast.txt`, `<unit>.layout.txt`); `--ast` overrides the first |
+| `shim-nss.sh` output directory | `nss.ast.txt` and `nss.layout.txt` for the `nss` unit |
+| `Sealean/C/Source/Admission/Types.lean` | the subject: the nine project records, the eight transcribed system records and the checker's type rules |
+| `Sealean/C/Source/Admission/IR.lean`, `Check.lean` | the subject: the importer's IR and the checker, including `systemRecordInfos` |
+| `Sealean/C/Frontend/ClangImport.lean` | the subject: the dump importer |
+| `$HOME/shadow-src`, `$HOME/r0-build2` | the pinned shadow-utils tree and the configured build the dumps were produced from |
+
+**Observable outcome.** The command exits 0 and stdout is one
+`PASS type <unit>: functions=<n> globals=<m> expressions=<e> statements=<s>`
+row for each closure unit in table order — `newuidmap`, `get_pid`, `getdef`,
+`idmapping`, `fprintf`, `myname`, `pwmem`, `shadowlog`, `seprintf`,
+`stprintf`, `subordinateio`, `write_full`, `xgetpwnam`, `xgetpwuid`,
+`commonio`, `open`, `nss`, `aprintf` — with the shimmed unit's row pinned at
+
+```text
+PASS type nss: functions=13 globals=0 expressions=372 statements=194
+```
+
+(the other rows print their own counts). The refusal rows and the total follow:
+
+```text
+PASS refuse-pointer-depth-3
+PASS refuse-false-static-assert
+PASS refuse-unknown-identifier
+PASS refuse-opaque-member
+PASS refuse-union
+PASS refuse-asm
+25 passed, 0 failed
+```
+
+The `system-layouts` agreement prints no row of its own, but it is checked
+first and contributes one to the counter: a passing run therefore prints 24
+`PASS` lines and the total `25 passed, 0 failed`, while a table mismatch prints
+`FAIL system-layouts: <detail>` and the total is one larger on the failed side.
+
+The rows assert:
+
+1. **type `<unit>`** — the unit's dump is imported into one whole-program
+   symbol table and every function in it is checked; the row prints the
+   checker's definition counts and construct census totals. An importer or
+   checker refusal prints `FAIL type <unit>: <construct> at
+   <file>:<line>:<col> <reason>` and the run exits 1. A missing dump prints
+   `FAIL type <unit>: import at <unknown> <detail>` (or `layout`). A unit whose
+   typed IR carries neither a function nor an object prints `FAIL type <unit>:
+   the unit imports no definition` and the run exits 1: every admitted closure
+   unit defines at least one, so an empty unit is a reading defect and not an
+   admitted unit.
+2. **system-layouts** — the table's data rows equal, row for row and in order,
+   the transcribed `systemRecordInfos` of `Types.lean`; a disagreement prints
+   the disagreeing row count and the first missing and extra rows, and is
+   counted as a failed row.
+3. **refuse-`<shape>`** — each of the six crafted terms lies outside the
+   admitted surface and must be refused with its expected construct: a
+   three-level pointer declarator, a false static assertion, an unknown
+   identifier, a member access through a pointer to a record outside both
+   record tables, a union type specifier and inline assembly. A term the
+   checker admits prints `FAIL refuse-<shape>: admitted` and the run exits 1.
+
+**Focused command.** The boundary command above, from the repository root,
+after `shim-nss.sh --source "$HOME/shadow-src" --build "$HOME/r0-build2" --out
+<directory>` has written the `nss` dumps. It needs Lean and the built library
+(the driver imports `Sealean.C.Source.Admission.Check` and
+`Sealean.C.Frontend.ClangImport`), the pinned dumps, and gcc and clang for the
+shim; no compiler of the closure, service or network is involved at check time.
+
+**Mock shape.** None. The inputs are the pinned Clang dumps, the committed
+tables and the shim's dumps; the only boundaries are `lake env lean --run` and
+the file reads.
+
+**Non-vacuity.** The red is reconstructed in an isolated copy of `61178be`
+(`git archive 61178be | tar -x -C <fresh temporary directory outside the
+repository>`), whose driver has no `--nss` option and whose `--units all`
+selects the 17 unshimmed units. The same command without `--nss` then prints
+`FAIL type commonio: CabsEmemberof at <shadow-src>/lib/commonio.c:283:14 member
+access on non-record type long` and `23 passed, 1 failed`, exit 1: the pre-fix
+table typed `struct stat`'s `st_atim`, `st_mtim` and `st_ctim` as `i64`, while
+commonio's `st_atime`, `st_mtime` and `st_ctime` macros expand to
+`sb.st_atim.tv_sec`, `sb.st_mtim.tv_sec` and `sb.st_ctim.tv_sec`, so the
+checker met a member access on a scalar. The correction does not weaken the
+checker: the table models `struct timespec` as an eighth system record (size
+16, align 8, `tv_sec` at offset 0, `tv_nsec` at 8), types the three `stat`
+fields as `record timespec`, and the checker resolves the exact member chain
+instead of treating the field as a scalar. On the delivered tree the same
+command prints the 24 `PASS` lines and `25 passed, 0 failed`.
+
+Mutations in a scratch copy: change one offset in `system-layouts.tsv`
+(`st_size` recorded at 52 instead of 48), and `system-layouts` fails with `36
+rows disagree with the transcribed 36: missing [stat 144 8 st_size 48 i64],
+extra [stat 144 8 st_size 52 i64]` and the run exits 1; dropping a row or
+changing a row's type has the same effect. The opaque-record path is exercised
+by `refuse-opaque-member`, a member access through a pointer to a record in
+neither table: it is refused with the expected construct
+(`CabsEmemberofptr`); if the checker admitted the term the row would print
+`FAIL refuse-opaque-member: admitted` and the run would exit 1. Each of the
+other five refusal rows fails the same way if its crafted term is admitted.
+The unmutated run is the affirmative control.
+
+The first green of this contract, kept in the revision record above, was
+vacuous on `nss`: a colorized dump made the importer return an empty unit,
+which the row printed as `functions=0 globals=0` and passed. The same defect is
+now a failed row: give the driver a dump the importer reads as empty (the
+earlier colorized dump was one) and it prints `FAIL type nss: the unit imports
+no definition` and exits 1, while the plain shim dump gives the `functions=13`
+row pinned above.

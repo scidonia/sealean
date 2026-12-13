@@ -9,6 +9,11 @@ Rows:
   the unit checked, with its definition counts and construct census totals.
 - `FAIL type <unit>: <construct> at <file>:<line>:<col> <reason>`
   the unit was refused, either by the importer or by the checker.
+- `FAIL type <unit>: the unit imports no definition`
+  the unit checked but its typed IR carries no function and no object. Every
+  admitted unit of the closure defines at least one, so an empty unit is a
+  reading defect (an unreadable dump imported as nothing) rather than an
+  admitted unit.
 - `PASS refuse-<shape>` / `FAIL refuse-<shape>: ...`
   a crafted term outside the admitted surface was refused with the expected
   construct (or was admitted, which fails the row).
@@ -26,10 +31,15 @@ Run from the repository root:
     --system-layouts tests/newuidmap/refinement/admission/system-layouts.tsv \
     [--ast DIR]
 
-`--units all` selects the `kind = tu` rows of `c/newuidmap/admission/closure.tsv`
-except `nss`, whose atomic operations are admitted through the committed
-preprocessed shim on the consolidated gate's route rather than this unshimmed
-one. `--ast DIR` overrides the dump's `ast` subdirectory.
+`--units all` selects every `kind = tu` row of
+`c/newuidmap/admission/closure.tsv`, `nss` included. The unit `nss` is read from
+`--nss DIR`, the output directory of `shim-nss.sh` holding `nss.ast.txt` and
+`nss.layout.txt`: its atomic operations are admitted through the committed
+preprocessed shim because the unshimmed dump carries the `__atomic_*` builtins
+the importer refuses. `--units all` without `--nss` is therefore a setup error,
+never a silent skip. An explicit `--units` list without `--nss` keeps reading
+the dumps, which serves focused runs. `--ast DIR` overrides the dump's `ast`
+subdirectory.
 -/
 import Sealean.C.Source.Admission.Check
 import Sealean.C.Frontend.ClangImport
@@ -47,6 +57,7 @@ structure Options where
   units : Option String := none
   systemLayouts : Option String := none
   ast : Option String := none
+  nss : Option String := none
 deriving Repr
 
 def parseOptions : List String → Except String Options
@@ -69,10 +80,13 @@ def parseOptions : List String → Except String Options
   | "--ast" :: v :: rest => do
       let o ← parseOptions rest
       return { o with ast := some v }
+  | "--nss" :: v :: rest => do
+      let o ← parseOptions rest
+      return { o with nss := some v }
   | a :: _ => throw s!"unexpected argument: {a}"
 
 def usage : String :=
-  "usage: TypeRun --dumps DIR --source DIR --build DIR --units LIST|all --system-layouts FILE [--ast DIR]"
+  "usage: TypeRun --dumps DIR --source DIR --build DIR --units LIST|all --system-layouts FILE [--nss DIR] [--ast DIR]"
 
 /-! ## Inputs -/
 
@@ -90,11 +104,17 @@ def parseClosureUnits (text : String) : List String :=
     | "tu" :: u :: _ => some u
     | _ => none)
 
-/-- Expand the `--units` selector. -/
-def selectedUnits (closureText : String) (spec : String) : Except String (List String) :=
+/-- Expand the `--units` selector. `all` includes `nss`, so it needs the shim
+output directory the unit is read from; an explicit list is taken as given. -/
+def selectedUnits (closureText : String) (spec : String)
+    (nss : Option String) : Except String (List String) :=
   if spec = "all" then
-    let us := (parseClosureUnits closureText).filter (fun u => u ≠ "nss")
-    if us.isEmpty then .error "closure.tsv has no kind = tu rows" else .ok us
+    match nss with
+    | none =>
+        .error "--units all includes nss, which is read from --nss DIR (shim-nss.sh output); pass --nss or name the units explicitly"
+    | some _ =>
+        let us := parseClosureUnits closureText
+        if us.isEmpty then .error "closure.tsv has no kind = tu rows" else .ok us
   else
     let us := (spec.splitOn ",").map (fun s => s.trimAscii.toString)
     let us := us.filter (fun s => !s.isEmpty)
@@ -125,6 +145,16 @@ def transcribedRows : List String :=
   systemRecordInfos.flatMap (fun r =>
     r.fields.map (fun f =>
       s!"{r.name}\t{r.size}\t{r.align}\t{f.name}\t{f.offset}\t{otySpell f.ty}"))
+
+/-- The AST and layout input files of a unit: `nss` from the shim output when
+`--nss` is given, every other unit (and `nss` without the shim) from the dumps. -/
+def unitInputs (astDir dumps : String) (nss : Option String) (u : String) :
+    String × String :=
+  match nss with
+  | some dir =>
+      if u = "nss" then (s!"{dir}/nss.ast.txt", s!"{dir}/nss.layout.txt")
+      else (s!"{astDir}/{u}.ast.txt", s!"{dumps}/layout/{u}.layout.txt")
+  | none => (s!"{astDir}/{u}.ast.txt", s!"{dumps}/layout/{u}.layout.txt")
 
 /-- The data rows of a system-layout file. -/
 def dataRows (text : String) : List String :=
@@ -262,7 +292,7 @@ def main (args : List String) : IO UInt32 := do
   let closureText ← match (← readFileOr "c/newuidmap/admission/closure.tsv") with
     | .ok t => pure t
     | .error e => IO.eprintln s!"setup: {e}"; IO.Process.exit 2
-  let units ← match selectedUnits closureText unitSpec with
+  let units ← match selectedUnits closureText unitSpec opts.nss with
     | .ok us => pure us
     | .error e => IO.eprintln s!"setup: {e}"; IO.Process.exit 2
   let layoutText ← match (← readFileOr layoutsFile) with
@@ -281,8 +311,7 @@ def main (args : List String) : IO UInt32 := do
   let mut imported : List (String × translation_unit) := []
   let mut importFailures : List String := []
   for u in units do
-    let astPath := s!"{astDir}/{u}.ast.txt"
-    let layoutPath := s!"{dumps}/layout/{u}.layout.txt"
+    let (astPath, layoutPath) := unitInputs astDir dumps opts.nss u
     match (← readFileOr astPath), (← readFileOr layoutPath) with
     | .ok astText, .ok unitLayout =>
         match Sealean.C.Frontend.ClangImport.importUnit roots astText unitLayout with
@@ -310,8 +339,12 @@ def main (args : List String) : IO UInt32 := do
     | .ok typed =>
         let fs := typed.funcs.length
         let gs := typed.globals.length
-        IO.println s!"PASS type {u}: functions={fs} globals={gs} expressions={typed.exprTotal} statements={typed.stmtTotal}"
-        passed := passed + 1
+        if fs = 0 && gs = 0 then
+          IO.println s!"FAIL type {u}: the unit imports no definition"
+          failed := failed + 1
+        else
+          IO.println s!"PASS type {u}: functions={fs} globals={gs} expressions={typed.exprTotal} statements={typed.stmtTotal}"
+          passed := passed + 1
     | .error e =>
         IO.println s!"FAIL type {u}: {e.construct} at {reportLoc e.loc} {e.reason}"
         failed := failed + 1

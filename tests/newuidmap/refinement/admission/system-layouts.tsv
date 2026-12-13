@@ -1,12 +1,13 @@
-# The system records the pinned closure reads.
+# The eight system records the pinned closure reads.
 #
 # Derived by `system-layouts.c`: the build's gcc preprocesses it with the
 # build's include flags, clang prints every record layout, and each field below
 # is transcribed in declaration order with its recorded offset. The types use
 # the object-model spelling: `ptr i8` is `char *`, `ptr void` is `void *`,
 # `ptr i32` is `int *`, `i64` is `long`, `u64` is `unsigned long`, `u32` is
-# `unsigned int`, `i32` is `int`. `struct timespec` is a field of `struct stat`
-# only; the closure does not name it, so it is not a row of its own.
+# `unsigned int`, `i32` is `int`. `struct timespec` is a row because the closure
+# reaches it through `struct stat`'s time macros: `st_atime`, `st_mtime` and
+# `st_ctime` expand to `st_atim.tv_sec`, `st_mtim.tv_sec` and `st_ctim.tv_sec`.
 #
 # The nine project records are not here; `Sealean.C.Source.recordDefs` carries
 # them from `c/newuidmap/admission/layouts.tsv`. A member access on a system
@@ -31,9 +32,11 @@ stat	144	8	st_rdev	40	u64
 stat	144	8	st_size	48	i64
 stat	144	8	st_blksize	56	i64
 stat	144	8	st_blocks	64	i64
-stat	144	8	st_atim	72	i64
-stat	144	8	st_mtim	88	i64
-stat	144	8	st_ctim	104	i64
+stat	144	8	st_atim	72	record timespec
+stat	144	8	st_mtim	88	record timespec
+stat	144	8	st_ctim	104	record timespec
+timespec	16	8	tv_sec	0	i64
+timespec	16	8	tv_nsec	8	i64
 utimbuf	16	8	actime	0	i64
 utimbuf	16	8	modtime	8	i64
 option	32	8	name	0	ptr i8
