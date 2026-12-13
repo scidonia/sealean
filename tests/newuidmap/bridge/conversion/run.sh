@@ -121,12 +121,17 @@ pass() {
   echo "PASS $1"
 }
 
-# B1: the bridge directory holds exactly the two modules.
+# B1: the bridge directory holds at least the two S0 modules. Sibling
+# bridge modules (Authorization, Serialization, Write, Environment, Pilot)
+# are added by the parallel bridge items, so this is a containment check.
 bridge_files=$(find Sealean/Newuidmap/Bridge -maxdepth 1 -type f -name '*.lean' \
   -printf '%f\n' | sort)
-expected_files=$'Conversion.lean\nInterface.lean'
-if [ "$bridge_files" != "$expected_files" ]; then
-  fail census-b1 "expected Conversion.lean and Interface.lean, got: ${bridge_files//$'\n'/, }"
+missing=""
+for f in Conversion.lean Interface.lean; do
+  printf '%s\n' "$bridge_files" | grep -qx "$f" || missing="$missing $f"
+done
+if [ -n "$missing" ]; then
+  fail census-b1 "missing bridge module(s):$missing"
 else
   pass census-b1
 fi
