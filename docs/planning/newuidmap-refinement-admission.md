@@ -706,7 +706,8 @@ The `nss` atomic scope rewrites five spellings in the generated
 `atomic_bool` become `unsigned char`. The rewrite is justified by the
 single-threaded world model and is confined to the generated shim headers.
 The `foreign-indirect` row records that a foreign call through an indirect
-target faults with `invalidPointer`; the numeric-name gap is left to R5.
+target faults with `invalidPointer`; the numeric-name gap is the environment
+layer's (R7), not a per-unit refinement (R5).
 
 ### 14.7 The R0 decisions honoured
 
@@ -872,7 +873,8 @@ the detail before their `PASS negative-<control>` line.
 This admission does not claim any compiler, binary, ABI, linker or
 machine-code correspondence. The executor runs the typed IR and link-time
 initialization, not native code. An end-to-end `main` with environment inputs
-is R5, as is the numeric-name gap recorded in the scope table. There is no
+is R6's pilot flow, and the numeric-name regime recorded in the scope table is
+R7's environment layer. There is no
 kernel application of a mapping, no NSS plugin semantics, no `commonio` store
 equality beyond the write request, and no portability claim: widths, offsets,
 tool versions and every digest are observations of one recording host and one

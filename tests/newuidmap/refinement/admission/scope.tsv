@@ -45,7 +45,7 @@ off-profile	tcbfuncs.c	WITH_TCB off (lib/Makefile.am:299)
 off-profile	utmp.c	ENABLE_LOGIND off selects it (lib/Makefile.am:314)
 scope	nss-atomics	atomic_load, atomic_store and atomic_flag_test_and_set are redefined as byte accesses over the same storage (atomic-shim.h), and the atomic_flag and atomic_bool type spellings become unsigned char in the generated atomic-scope.h; the world model is single-threaded, so an atomic object is an ordinary one-byte object
 scope	foreign-indirect	an NSS plugin dispatch through dlsym is outside the closure; its function pointer is modelled as invalidPointer
-scope	numeric-name	the numeric-name mapping resolution is R5's gap: stated here, not decided
+scope	numeric-name	the numeric-name mapping resolution is R6/R7's scope (pilot flow and environment layer): stated here, not decided
 scope	system-records	the eight system-layouts.tsv records: passwd, stat, timespec, utimbuf, option, open_how, __user_cap_header_struct, __user_cap_data_struct
 scope	open	the contract carries the mode the C two-argument form omits; adaptArgs supplies mode 0 for a two-argument call
 scope	sscanf	the pinned call's argument shape already matches the contract; adaptArgs leaves it unchanged

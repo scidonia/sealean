@@ -76,17 +76,17 @@ Four gap rows of the admission study belong to this layer:
 
 | Gap row | `calls.tsv` side | Anchor |
 |---|---|---|
-| libc and syscall interface | 83 `external` rows plus 2 compiler-builtin symbols | `Sealean/C/Source/Typing.lean:346 def libSig` |
+| libc and syscall interface | 83 `external` rows plus 2 compiler-builtin symbols | `Sealean/C/Source/Typing.lean:473 def libSig` |
 | file and descriptor state | the 27 `fd/file` rows | `Sealean/C/Source/Exec.lean:689 def externCallExec` |
 | errno channel | the `errno` row (`__errno_location`) | `Sealean/C/Source/Syntax.lean:276 inductive SExpr` |
-| passwd and group lookup | the 6 `passwd/group` rows | `Sealean/C/Source/Typing.lean:346 def libSig` |
+| passwd and group lookup | the 6 `passwd/group` rows | `Sealean/C/Source/Typing.lean:473 def libSig` |
 
 The layer supplies the semantic contracts and the exported table. It does not
-touch `Sealean/C/Source`; R4 edits that path and registers the table after R2.
-The registration has two parts:
+touch `Sealean/C/Source`; the admission registered the table there after R2, and
+both parts of the registration below are in place:
 
-- `libSig` (`Sealean/C/Source/Typing.lean:346`,
-  `String → Option (List LibParam × STy)`) gains an entry for each of the 85
+- `libSig` (`Sealean/C/Source/Typing.lean:473`,
+  `String → Option (List LibParam × STy)`) carries an entry for each of the 85
   spellings `Sym.toString` emits: the symbol's parameter kinds
   (`LibParam.objPtr`, `.size`, `.varargs`) and its result `STy`. The row's
   `role` and `arity` are table fields and do not fit this type.
