@@ -4,7 +4,7 @@ The kernel census and the checked witnesses of the per-unit refinements.
 `tests/newuidmap/refinement/units/run.sh` requires exactly one `#print axioms`
 report per name below, each naming only `propext`, `Classical.choice`,
 `Quot.sound` or no axiom at all, and no `sorryAx` anywhere. The `#guard` rows
-inhabit the ledger's success, failure, rejection and overflow branches; the
+inhabit the statements' success, failure, rejection and overflow branches; the
 `example`s apply the theorems at the model's checked fixtures. This file
 defines nothing; it is elaborated with `lake env lean`.
 -/

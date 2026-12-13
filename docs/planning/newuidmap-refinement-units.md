@@ -17,12 +17,18 @@ per-unit refinement groups of `newuidmap`:
 
 The proofs live in `Sealean/Newuidmap/Refinement.lean`. The C side there is an
 **independent Lean transcription** of the pinned source's control flow at the
-admitted vocabulary. Its correspondence to the typed IR body of the pinned
-units is the gate's **trusted-transcription boundary**; it is checked against
-the recorded dumps, and it is not proof evidence. The four groups are proved
-against the model-level record of `docs/newuidmap.md`: the readers are N2
-(`Conversion`), N6 (`Serialize`), N9 (`Verify`), N10 (`Write`) and N11
-(`Pilot`).
+admitted vocabulary. What the gate checks about the admitted body is its
+construct census, its parameter/variadic shape, and its
+direct-call/referenced-global signature; it does not compare the Lean
+transcription to the IR. That correspondence is the gate's
+**trusted-transcription boundary**: a stated premise, not proof evidence. The
+typed bodies come from R1's importer (`Sealean/C/Frontend/ClangImport.lean`)
+under R4's dump gate (`tests/newuidmap/refinement/admission/run.sh`,
+`tests/newuidmap/refinement/admission/TypeRun.lean:307-330`), and the callee
+names are cross-checked against the admitted program call table
+`c/newuidmap/admission/calls.tsv`. The four groups are proved against the
+model-level record of `docs/newuidmap.md`: the readers are N2 (`Conversion`),
+N6 (`Serialize`), N9 (`Verify`), N10 (`Write`) and N11 (`Pilot`).
 
 The page describes the statements; the executable check is
 `tests/newuidmap/refinement/units/run.sh`.
@@ -215,12 +221,33 @@ and table are outside this change and are not edited; this page records the
 corrected assignment. The atomic shim and the 15 off-profile units remain R4's
 scope.
 
+### All-input quantification and record compatibility (A5)
+
+The statements quantify over the whole admitted space: `a2i_refines` for every
+`s : List Char` and every `lo ≤ hi ≤ convU64Max`; `getMapRanges_refines` for
+every `List RowInputs` at the admitted read shape; `verifyRange_refines` for
+every `Verifier` and row; `verifyRanges_refines` for every parsed row list; and
+the write-request rows for every `newuidmapWrite` result and every finite
+`List WriteStep`. Each headline theorem is compatible with the model-level
+record of `docs/newuidmap.md` through the definition and named result below.
+
+| Theorem(s) | Compared definition | Record | Record anchor |
+|---|---|---|---|
+| `a2i_refines`, `a2iRef_refines` | `parseRef` | N2 (`Conversion.lean`) | `parseRef_ok_iff` (:598) |
+| `getMapRanges_refines`, `getMapRanges_none_iff`, `getMapRanges_argc_reject`, `getMapRanges_negative`, `getMapRanges_allocFailure` | `parseRows` | N2 | `parseRows_sound` (:887), `parseRows_complete` (:917) |
+| `verifyRange_refines`, `verifyRange_refines_authorized` | `verifyRange`, `Authorized` | N9 (`Verify.lean`) | `verifyRange_sound` (:100) |
+| `verifyRanges_refines`, `verifyRanges_rejected` | `verifyRows`, `newuidmapWrite` rejection | N9, N10 (`Write.lean`) | `verifyRows_some_iff` (:122); `writeRequest_rejected` (:444) |
+| `cPrintU_refines`, `encode_refines`, `loopEncode_refines`, `writeMapping_refines`, `loopEncode_some_lt`, `loopEncode_overflow` | `digitBytes`, `encode`, `loopEncode`, `requestBytes` | N6 (`Serialize.lean`) | `encode_injective` (:379), `encode_length_lt_bufsize` (:242) |
+| `cBufsize_eq_bufSize`, `bufsize_allocFailure` | `bufSize`, `XmallocExit` | N3 (`Alloc.lean`) | `bufSize_u64_bound` (:644), `xmalloc_exit_no_return` (:941) |
+| `writeFull_refines`, `cWriteFull_full`, `writeFull_kernel_post` | the `write_full` post | N10; `Sealean/Newuidmap/Extern.lean` | `writeRequest_post` (:391); `write_full` post (:465) |
+| `writeFull_pilot_compatible` | `writeRequest_step`, `pilot_compose` | N10, N11 (`Pilot.lean`) | `writeRequest_step` (:412); `pilot_compose` (:224) |
+
 ## 8. The units gate
 
 `tests/newuidmap/refinement/units/run.sh` always builds
 `Sealean.Newuidmap.Refinement`, runs the axiom census over the selected group,
 scans the module for a `sorry` token, and checks `source-digest.tsv`.
-`--transcript` adds the transcription census and its three negative controls;
+`--transcript` adds the transcription census and its five negative controls;
 `--docs` checks this page against `required-docs.txt`.
 
 The 23 census names are the F1–F11 theorems above. The gate elaborates
@@ -231,27 +258,59 @@ naming only `propext, Classical.choice, Quot.sound` (or nothing), and no
 The transcript check reads the recorded dumps through `ClangImport.importUnit`
 and `checkTranslationUnit`, exactly as
 `tests/newuidmap/refinement/admission/TypeRun.lean` does, and freezes the
-per-function census:
+per-function census. The nine compared columns are the construct counts, the
+parameter/variadic shape, and the
+direct-call/referenced-global signature:
 
-| Unit | Function | Expressions | Statements | Parameters | Variadic | Literal anchor |
-|---|---|---|---|---|---|---|
-| `idmapping` | `get_map_ranges` | 282 | 67 | 3 | false | `get_map_ranges` |
-| `idmapping` | `strtou_` | 113 | 25 | 6 | false | `strtou_` |
-| `idmapping` | `strtou_noneg` | 32 | 7 | 6 | false | `strtou_noneg` |
-| `idmapping` | `strtoi_` | 123 | 25 | 6 | false | `strtoi_` |
-| `idmapping` | `write_mapping` | 323 | 84 | 5 | false | `%lu %lu %lu` |
-| `write_full` | `write_full` | 31 | 15 | 3 | false | `write_full` |
-| `newuidmap` | `verify_range` | 26 | 8 | 2 | false | `verify_range` |
-| `newuidmap` | `verify_ranges` | 41 | 11 | 3 | false | `not allowed` |
-| `idmapping` | `a2i` (macro) | — | — | — | — | `strtou_noneg` |
+| Unit | Function | Exprs | Stmts | Params | Variadic | Direct calls | Globals | Indirect | Anchor |
+|---|---|---:|---:|---:|---|---|---|---:|---|
+| `idmapping` | `get_map_ranges` | 282 | 67 | 3 | false | `__errno_location:lib:6 calloc:lib:2 fprintf:lib:6 free:lib:3 log_get_logfd:func:6 log_get_progname:func:6 strtou_noneg:func:3` | none | 0 | `get_map_ranges` |
+| `idmapping` | `strtou_` | 113 | 25 | 6 | false | `__errno_location:lib:4 strtoumax:lib:1` | none | 0 | `strtou_` |
+| `idmapping` | `strtou_noneg` | 32 | 7 | 6 | false | `strtoi_:func:1 strtou_:func:1` | none | 0 | `strtou_noneg` |
+| `idmapping` | `strtoi_` | 123 | 25 | 6 | false | `__errno_location:lib:4 strtoimax:lib:1` | none | 0 | `strtoi_` |
+| `idmapping` | `write_mapping` | 323 | 84 | 5 | false | `__errno_location:lib:7 bzero:lib:1 close:lib:1 exit:lib:8 exit_if_null_:func:1 fprintec:func:3 fprintf:lib:5 free:lib:1 geteuid:lib:2 log_get_logfd:func:8 log_get_progname:func:8 mallocarray:func:2 maps_lower_root:func:1 my_capset:func:1 prctl:lib:1 samedev_openat:func:1 seprintf:func:1 seteuid:lib:1 strcmp:lib:2 write_full:func:1` | none | 0 | `%lu %lu %lu` |
+| `write_full` | `write_full` | 31 | 15 | 3 | false | `__errno_location:lib:1 write:lib:1` | none | 0 | `write_full` |
+| `newuidmap` | `verify_range` | 26 | 8 | 2 | false | `have_sub_uids:func:1` | none | 0 | `verify_range` |
+| `newuidmap` | `verify_ranges` | 41 | 11 | 3 | false | `exit:lib:1 fprintf:lib:1 verify_range:func:1` | `Prog:1 stderr:1` | 0 | `not allowed` |
+| `idmapping` | `a2i` (macro) | — | — | — | — | — | — | — | `strtou_noneg` |
+
+The `calls` cell is the sorted multiset `<name>:<func|lib>:<count>` of a
+body's direct callees: every `.call` node whose callee is an `.ident` `.func`
+or `.libFunc` designator under `CallKind.direct`. The designator kind is part
+of the frozen value, so a library call (`lib`) cannot stand in for a project
+function (`func`). The `globals` cell is the sorted multiset `<name>:<count>`
+of `.ident _ .global _` references (`none` when empty), and `indirect` counts
+`CallKind.indirect` calls, which is zero for all eight function rows. A count
+multiset is frozen rather than a bare set because a dropped or duplicated call
+must be visible: `get_map_ranges` carries three `strtou_noneg` expansions and
+two `calloc` calls, and the counts record both. The `a2i` row is a macro with
+no `FunctionDecl`; its expansion is covered by the `get_map_ranges`,
+`strtou_noneg`, `strtou_` and `strtoi_` rows, and its new fields stay `—`.
+
+Read the rows against §2: `get_map_ranges` is `cGetMapRanges`/`cGetMapRangesGo`/
+`cRow`, `strtou_`/`strtou_noneg`/`strtoi_` are `cStrtou`/`cStrtoUNoneg`/
+`cStrtoiProbe`, `write_mapping` is `cLoopEncode`/`cSeprintfStep`/`cBufsize`,
+`write_full` is `cWriteFull`/`cWriteFullGo`, and `verify_range`/`verify_ranges`
+are `cVerifyRange`/`cVerifyRanges`. The two globals in `verify_ranges` are the
+program name and `stderr`; the other function rows read none.
+
+The callee names were cross-checked against the admitted program call table
+`c/newuidmap/admission/calls.tsv`, which carries one row per called symbol; 28
+of the 29 observed designator names occur there. The exception is
+`strtou_noneg`, an admitted inline definition recorded by
+`c/newuidmap/admission/constructs.tsv` under the `inline-def` kind at
+`lib/atoi/strtoi/strtou_noneg.h:21`, `:25`, not a called symbol of its own. The
+observed `TABLE` row is authoritative. The observed rows are frozen in
+`transcripts.tsv` with the anchor as a tenth column.
 
 The expression and statement columns count construct nodes of the typed body
 (expressions and statements separately); the macro row has no `FunctionDecl`
 and is folded onto its expansion's anchor. The first `--transcript` run
-populated the numeric columns; they are frozen in `transcripts.tsv`.
+populated the numeric and signature columns; they are frozen in
+`transcripts.tsv`.
 
 The anchors are literal text verified in the unit's recorded `ast.txt`. The
-original ledger's source-expression anchors (`ranges * 3 != argc`, `ENOTSUP`,
+first draft's source-expression anchors (`ranges * 3 != argc`, `ENOTSUP`,
 `ECANCELED`, `EINTR`, `range->count == 0`, `QChar_of(s)`) are absent from the
 dumps because Clang's AST prints structured nodes rather than joined source
 expressions. They were replaced by literals that do occur: the two body
@@ -261,8 +320,24 @@ the named function. The numeric `TABLE` row is the structural check; the anchor
 only ties that row to the dump text. The transcript check is therefore a
 structural/dump-anchor check, not proof evidence.
 
-The gate's negative controls drop a row, add a row, and change a frozen count;
-each mutation is rejected and prints `REJECT`, then the control row passes.
+The gate's five negative controls drop a row, add a row, change a frozen
+construct count, change a call signature and change a global signature; each
+mutation is rejected and prints `REJECT`, then the control row passes. A sixth
+control, `negative-axioms`, substitutes a stub `lake` whose `env lean` fails
+and requires the axiom census to print `FAIL axioms conversion` and the gate to
+exit 1.
+
+**What the signature freezes, and what it does not.** The census and the
+signature freeze the admitted body's behavior-bearing operations: its direct
+callees, the designators they resolve to, the globals it reads, and the absence
+of indirect calls. The gate does not compare the Lean transcription to the IR,
+and it does not certify statement-level control flow or expression semantics;
+that residue is the stated trusted-transcription premise. The typed bodies come
+from R1's importer (`Sealean/C/Frontend/ClangImport.lean`) under R4's dump gate
+(`tests/newuidmap/refinement/admission/run.sh`,
+`tests/newuidmap/refinement/admission/TypeRun.lean:307-330`). A settlement that
+proved the transcription's semantics equal the typed body's would need an IR
+interpreter or symbolic executor; that is not this page's claim.
 
 ## 9. The kernel receipt
 
@@ -306,8 +381,9 @@ axioms, and `cBufsize_eq_bufSize` depends on no axiom at all.
 - The numeric-name regime is the R7 environment's.
 - The end-to-end `main` is the R6 pilot flow's.
 - No `commonio` store equality and no NSS plugin semantics.
-- The transcription is trusted: the gate freezes the dump census, and the gate
-  is not proof evidence.
+- The transcription is trusted: the gate freezes the admitted body's construct
+  census and its direct-call/referenced-global signature, but it does not
+  compare the Lean transcription to the IR, and the gate is not proof evidence.
 - `write_full`'s partial prefix and the target file's bytes are outside `Mem`.
 - `EINTR` is not modelled by R3.
 
@@ -333,7 +409,8 @@ the `nss` shim itself with
 `tests/newuidmap/refinement/admission/shim-nss.sh` when `--nss` is omitted.
 
 Expected rows: `PASS build Sealean.Newuidmap.Refinement`; `PASS axioms all (23
-reports)`; `PASS no-sorry`; `PASS digest`; one `PASS transcript <unit>/<function>`
-per table row; `PASS transcript-macro idmapping/a2i`; `PASS negative-drop-row`;
-`PASS negative-add-row`; `PASS negative-change-count`; `PASS docs-page`; `PASS
-docs-tokens`; `PASS mode all`.
+reports)`; `PASS no-sorry`; `PASS negative-axioms`; `PASS digest`; one `PASS
+transcript <unit>/<function>` per table row; `PASS transcript-macro
+idmapping/a2i`; `PASS negative-drop-row`; `PASS negative-add-row`; `PASS
+negative-change-count`; `PASS negative-change-call`; `PASS
+negative-change-global`; `PASS docs-page`; `PASS docs-tokens`; `PASS mode all`.

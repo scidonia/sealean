@@ -10,9 +10,8 @@ to the model's own definition over all admitted inputs. The correspondence of
 the transcription to the admitted typed IR body is a trusted-transcription
 boundary checked by `tests/newuidmap/refinement/units`, not proof evidence.
 
-The transcription definitions feed the statements of the formalization ledger:
-F1/F2 conversion, F3–F5 authorization, F6–F9 serialization, F10/F11 the write
-request. The statements are the approved ledger's, byte for byte.
+The transcription definitions feed the statements below: F1/F2 conversion,
+F3–F5 authorization, F6–F9 serialization, F10/F11 the write request.
 -/
 
 import Sealean.Newuidmap.Conversion
@@ -98,7 +97,8 @@ def cGetMapRangesGo : List RowInputs → Option (List CMapRange)
       | some r => (cGetMapRangesGo is).map (fun rs => r :: rs)
 
 /-- `get_map_ranges(ranges, argc, argv)`: the three refusals and the parsed rows;
-`fresh` is the `calloc_T` success branch. The read is `argv[0..ranges)`. -/
+`fresh` is the `calloc_T` success branch. The read is the admitted `argv` row
+list, whose length is `ranges` at the call site (`argv.length = ranges.toNat`). -/
 def cGetMapRanges (ranges argc : Int) (argv : List RowInputs) (fresh : Bool) :
     Option (List CMapRange) :=
   if ranges < 0 ∨ argc < 0 then none
@@ -266,7 +266,7 @@ private theorem cStrtou_some_of_ok {s : List Char} {sg : Sign} {v : Nat}
   rw [cStrtou, cStrtoumax_some h]
   simp [hneg, hov, hrange, hrest]
 
-/-! ## Formalization ledger -/
+/-! ## The statements -/
 
 /-- F1: the `a2i` chain's stored value and status are exactly `parseRef`'s. -/
 theorem a2i_refines (s : List Char) (lo hi : Nat) (hlo : lo ≤ hi) (hhi : hi ≤ convU64Max) :

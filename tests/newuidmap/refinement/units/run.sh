@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The per-unit refinement gate: the kernel axiom census over the 23 ledger
+# The per-unit refinement gate: the kernel axiom census over the 23 refinement
 # theorems, the no-`sorry` scan, the source digest, the frozen transcription
-# census over the recorded dumps, the gate's three negative controls, and the
-# units page.
+# census over the recorded dumps, the gate's negative controls, and the units
+# page.
 #
 # usage: run.sh [--group NAME]... [MODE...] [OPTIONS]
 #
@@ -178,7 +178,6 @@ else
 fi
 
 # --- the axiom census -------------------------------------------------------
-axioms_ok=1
 check_axioms() {
   local g=$1
   local -a names
@@ -195,7 +194,7 @@ check_axioms() {
   if ! out=$("$LAKE" env lean "$dir/Check.lean" 2>&1); then
     echo "FAIL axioms $g: Check.lean failed to elaborate"
     printf '%s\n' "$out" | tail -40 >&2
-    axioms_ok=0
+    failed=$((failed + 1))
     return 1
   fi
   for name in "${names[@]}"; do
@@ -232,13 +231,38 @@ check_axioms() {
     joined=$(printf '%s; ' "${detail[@]}")
     echo "FAIL axioms $g: ${joined%; }"
     failed=$((failed + 1))
-    axioms_ok=0
     return 1
   fi
 }
 for g in "${groups[@]}"; do
   check_axioms "$g" || true
 done
+
+# The axiom gate's negative control: a stub `lake` whose `env lean` fails must
+# make the census fail this gate with exit status 1.
+axioms_control() {
+  local stub=$scratch/lake-stub out status
+  cat > "$stub" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = env ]; then
+  echo "stub lake: forced Check.lean elaboration failure" >&2
+  exit 1
+fi
+exit 0
+STUB
+  chmod +x "$stub"
+  if out=$(LAKE=$stub UNITS_AXIOMS_CONTROL=1 bash "$dir/run.sh" --group conversion 2>&1); then
+    status=0
+  else
+    status=$?
+  fi
+  if [ "$status" -eq 1 ] && grep -Fq "FAIL axioms conversion" <<<"$out"; then
+    pass negative-axioms
+  else
+    fail "negative-axioms: a failing Check.lean elaboration did not fail the gate (exit $status)"
+  fi
+}
+[ "${UNITS_AXIOMS_CONTROL:-0}" -eq 1 ] || axioms_control
 
 # --- the source digest ------------------------------------------------------
 if [ -f "$digest" ] && sha256sum -c "$digest" > "$scratch/digest.log" 2>&1; then
@@ -254,15 +278,17 @@ fi
 # --- the transcription census ----------------------------------------------
 ast_dump() { printf '%s/ast/%s.ast.txt' "$dumps" "$1"; }
 
-# Compare the observed TABLE rows with a transcript table.
-# Expects six columns in each; rows whose expression column is `-` are macros
-# and are checked by their anchor only.
+# Compare the observed TABLE rows with a transcript table. The nine compared
+# columns are the TABLE payload (unit, function, expressions, statements,
+# parameters, variadic, calls, globals, indirect); the anchor column is the
+# tenth and is checked against the dump text instead. Rows whose expression
+# column is `-` are macros and are checked by their anchor only.
 table_matches() {
   local file=$1
-  awk -F'\t' 'NR>1 && $3!="-"{print $1"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6}' "$file" \
-    | sort > "$scratch/expected.six"
-  sort "$scratch/observed.six" > "$scratch/observed.sorted"
-  if ! cmp -s "$scratch/expected.six" "$scratch/observed.sorted"; then
+  awk -F'\t' 'NR>1 && $3!="-"{print $1"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6"\t"$7"\t"$8"\t"$9}' "$file" \
+    | sort > "$scratch/expected.nine"
+  sort "$scratch/observed.nine" > "$scratch/observed.sorted"
+  if ! cmp -s "$scratch/expected.nine" "$scratch/observed.sorted"; then
     return 1
   fi
   return 0
@@ -270,7 +296,7 @@ table_matches() {
 
 emit_rows() {
   local file=$1
-  while IFS=$'\t' read -r u f e s p v anchor; do
+  while IFS=$'\t' read -r u f e s p v calls globals indirect anchor; do
     [ -n "${u:-}" ] || continue
     [ "$u" = "unit" ] && continue
     if [ "$e" = "-" ]; then
@@ -285,7 +311,7 @@ emit_rows() {
       fail "transcript $u/$f: anchor not found in $(ast_dump "$u")"
       continue
     fi
-    if grep -Fxq "$u	$f	$e	$s	$p	$v" "$scratch/observed.six"; then
+    if grep -Fxq "$u	$f	$e	$s	$p	$v	$calls	$globals	$indirect" "$scratch/observed.nine"; then
       pass "transcript $u/$f"
     else
       fail "transcript $u/$f: frozen row not in the observed census"
@@ -318,21 +344,22 @@ transcript_mode() {
     return 1
   fi
   grep -E '^(FAIL|NOTE)' "$scratch/transcript.log" || true
-  awk -F'\t' '/^TABLE /{sub(/^TABLE /,""); print $1"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6}' \
-    "$scratch/transcript.log" > "$scratch/observed.six"
+  awk -F'\t' '/^TABLE /{sub(/^TABLE /,""); print $1"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6"\t"$7"\t"$8"\t"$9}' \
+    "$scratch/transcript.log" > "$scratch/observed.nine"
 
   if table_matches "$table"; then
     emit_rows "$table"
   else
     echo "FAIL transcript-set: the observed census differs from $table"
-    diff "$scratch/expected.six" "$scratch/observed.sorted" || true
+    diff "$scratch/expected.nine" "$scratch/observed.sorted" || true
     ok=0
   fi
 
-  # The three negative controls: a dropped row, an added row, and a changed
-  # frozen count must each be rejected.
+  # The five negative controls: a dropped row, an added row, a changed frozen
+  # construct count, a changed call signature, and a changed global signature
+  # must each be rejected.
   local control
-  for control in drop-row add-row change-count; do
+  for control in drop-row add-row change-count change-call change-global; do
     cp "$table" "$scratch/negative.tsv"
     case "$control" in
       drop-row)
@@ -340,10 +367,19 @@ transcript_mode() {
           "$table" > "$scratch/negative.tsv"
         ;;
       add-row)
-        printf 'TABLE\tghost\t1\t1\t1\tfalse\tghost-anchor\n' >> "$scratch/negative.tsv"
+        printf 'TABLE\tghost\t1\t1\t1\tfalse\tghost:lib:1\tnone\t0\tghost-anchor\n' \
+          >> "$scratch/negative.tsv"
         ;;
       change-count)
         awk -F'\t' 'BEGIN{OFS="\t"} NR>1 && $3!="-" && !done{$3=$3+1; done=1} {print}' \
+          "$table" > "$scratch/negative.tsv"
+        ;;
+      change-call)
+        awk -F'\t' 'BEGIN{OFS="\t"} NR>1 && $3!="-" && !done{$7="ghost:lib:1"; done=1} {print}' \
+          "$table" > "$scratch/negative.tsv"
+        ;;
+      change-global)
+        awk -F'\t' 'BEGIN{OFS="\t"} NR>1 && $3!="-" && !done{$8="ghost:1"; done=1} {print}' \
           "$table" > "$scratch/negative.tsv"
         ;;
     esac

@@ -23,3 +23,6 @@ propext, Classical.choice, Quot.sound
 R6 pilot flow
 R7 environment
 omp-proof
+direct-call/referenced-global signature
+does not compare the Lean transcription
+c/newuidmap/admission/calls.tsv

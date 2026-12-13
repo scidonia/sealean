@@ -5,11 +5,15 @@ Run this driver to read the recorded dumps through the same importer and checker
 path as `tests/newuidmap/refinement/admission/TypeRun.lean`, find each pinned
 function in the typed table, and print one row per function:
 
-  TABLE <unit>\t<function>\t<expressions>\t<statements>\t<parameters>\t<variadic>
+  TABLE <unit>\t<function>\t<expressions>\t<statements>\t<parameters>\t<variadic>\t<calls>\t<globals>\t<indirect>
 
 The expression and statement columns are construct-node counts of the typed
-body, walking every child of every admitted node. They are a census, not a proof:
-they freeze which typed body the transcription was checked against.
+body, walking every child of every admitted node. The last three columns are the
+body's behavior-bearing operations: the direct-call designators as a sorted
+`<name>:<func|lib>:<count>` multiset, the referenced globals as a sorted
+`<name>:<count>` multiset (`none` when empty), and the count of indirect calls.
+Together this is a census, not a proof: it freezes which typed body the
+transcription was checked against.
 `tests/newuidmap/refinement/units/run.sh` compares this output with the committed
 `transcripts.tsv` and greps the literal anchors in the raw dump.
 
@@ -193,6 +197,105 @@ def bodyExprCount (s : TStmt) : Nat := (nodeCounts (.stmt s)).1
 /-- Statement nodes in a typed statement's body. -/
 def bodyStmtCount (s : TStmt) : Nat := (nodeCounts (.stmt s)).2
 
+/-! ## The behavior-bearing call signature -/
+
+/-- A body's direct-call designators, referenced globals and indirect-call
+count. The lists are association lists, one entry per distinct name. -/
+structure CallSig where
+  calls : List (String × Nat) := []
+  globals : List (String × Nat) := []
+  indirect : Nat := 0
+
+/-- Add one occurrence of `name` to an association list. -/
+private def bump (name : String) (acc : List (String × Nat)) : List (String × Nat) :=
+  match acc.find? (fun p => p.1 = name) with
+  | some _ => acc.map (fun p => if p.1 = name then (p.1, p.2 + 1) else p)
+  | none => (name, 1) :: acc
+
+/-- Accumulate the behavior-bearing operations reachable from one typed node:
+a direct call is a `.call` node whose callee is a `.ident` function or library
+designator, a global is any `.ident _ .global _` reference, and an indirect call
+is a `.call` node of `CallKind.indirect`. -/
+partial def sigWalk : Node → CallSig → CallSig
+  | .expr (.ident n k _), acc =>
+      match k with
+      | .global => { acc with globals := bump n acc.globals }
+      | _ => acc
+  | .expr (.call callee args kind _), acc =>
+      let acc :=
+        match kind, callee with
+        | .direct, .ident n .func _ => { acc with calls := bump s!"{n}:func" acc.calls }
+        | .direct, .ident n .libFunc _ => { acc with calls := bump s!"{n}:lib" acc.calls }
+        | .indirect, _ => { acc with indirect := acc.indirect + 1 }
+        | _, _ => acc
+      let acc := sigWalk (.expr callee) acc
+      args.foldl (fun a e => sigWalk (.expr e) a) acc
+  | .expr (.intConst _ _), acc => acc
+  | .expr (.strLit _ _), acc => acc
+  | .expr (.generic e _), acc => sigWalk (.expr e) acc
+  | .expr (.subscript b i _), acc => sigWalk (.expr i) (sigWalk (.expr b) acc)
+  | .expr (.member b _ _ _ _ _ _), acc => sigWalk (.expr b) acc
+  | .expr (.memberPtr b _ _ _ _ _ _), acc => sigWalk (.expr b) acc
+  | .expr (.postIncr e _), acc => sigWalk (.expr e) acc
+  | .expr (.postDecr e _), acc => sigWalk (.expr e) acc
+  | .expr (.compound _ inits), acc => inits.foldl (fun a i => sigWalk (.init i) a) acc
+  | .expr (.unary _ e _), acc => sigWalk (.expr e) acc
+  | .expr (.sizeofType _), acc => acc
+  | .expr (.sizeofExpr e _), acc => sigWalk (.expr e) acc
+  | .expr (.cast _ e), acc => sigWalk (.expr e) acc
+  | .expr (.binary _ l r _), acc => sigWalk (.expr r) (sigWalk (.expr l) acc)
+  | .expr (.cond c a b _), acc =>
+      sigWalk (.expr b) (sigWalk (.expr a) (sigWalk (.expr c) acc))
+  | .expr (.condGNU c b _), acc => sigWalk (.expr b) (sigWalk (.expr c) acc)
+  | .expr (.assign _ l r _), acc => sigWalk (.expr r) (sigWalk (.expr l) acc)
+  | .expr (.comma l r _), acc => sigWalk (.expr r) (sigWalk (.expr l) acc)
+  | .expr (.stmtExpr body value _), acc =>
+      let acc := body.foldl (fun a s => sigWalk (.stmt s) a) acc
+      match value with | some e => sigWalk (.expr e) acc | none => acc
+  | .init (.expr e), acc => sigWalk (.expr e) acc
+  | .init (.list items), acc => items.foldl (fun a i => sigWalk (.init i) a) acc
+  | .stmt (.block ss), acc => ss.foldl (fun a s => sigWalk (.stmt s) a) acc
+  | .stmt (.decl ds), acc =>
+      ds.foldl (fun a d =>
+        match d.2.2 with | some i => sigWalk (.init i) a | none => a) acc
+  | .stmt (.expr e), acc => sigWalk (.expr e) acc
+  | .stmt .null, acc => acc
+  | .stmt (.ifThen c t e), acc =>
+      let acc := sigWalk (.stmt t) (sigWalk (.expr c) acc)
+      match e with | some s => sigWalk (.stmt s) acc | none => acc
+  | .stmt (.switch c b), acc => sigWalk (.stmt b) (sigWalk (.expr c) acc)
+  | .stmt (.while c b), acc => sigWalk (.stmt b) (sigWalk (.expr c) acc)
+  | .stmt (.doWhile b c), acc => sigWalk (.expr c) (sigWalk (.stmt b) acc)
+  | .stmt (.forLoop i c p b), acc =>
+      let acc := match i with | some s => sigWalk (.stmt s) acc | none => acc
+      let acc := match c with | some e => sigWalk (.expr e) acc | none => acc
+      let acc := match p with | some e => sigWalk (.expr e) acc | none => acc
+      sigWalk (.stmt b) acc
+  | .stmt (.label _ b), acc => sigWalk (.stmt b) acc
+  | .stmt (.case _ b), acc => sigWalk (.stmt b) acc
+  | .stmt (.default b), acc => sigWalk (.stmt b) acc
+  | .stmt (.goto _), acc => acc
+  | .stmt .continue, acc => acc
+  | .stmt .break, acc => acc
+  | .stmt (.return e), acc =>
+      match e with | some e => sigWalk (.expr e) acc | none => acc
+
+/-- The accumulated signature of a typed statement tree. -/
+def bodySig (s : TStmt) : CallSig := sigWalk (.stmt s) {}
+
+/-- Sort the entries by name. -/
+private def sortedPairs (ps : List (String × Nat)) : List (String × Nat) :=
+  ps.mergeSort (fun a b =>
+    match compare a.1 b.1 with
+    | .gt => false
+    | _ => true)
+
+/-- Render a name count multiset as one table cell. -/
+private def renderPairs (ps : List (String × Nat)) : String :=
+  match ps with
+  | [] => "none"
+  | _ => String.intercalate " " ((sortedPairs ps).map (fun p => s!"{p.1}:{p.2}"))
+
 /-- The functions the transcription was checked against, in frozen order. -/
 def targets : List (String × List String) :=
   [ ("idmapping", ["get_map_ranges", "strtou_", "strtou_noneg", "strtoi_",
@@ -212,7 +315,8 @@ def tableRows (units : List (String × TypedUnit)) : List String :=
           match typed.funcs.find? (fun g => g.name = f) with
           | none => none
           | some g =>
-              some s!"TABLE {u}\t{g.name}\t{bodyExprCount g.body}\t{bodyStmtCount g.body}\t{g.params.length}\t{boolText g.variadic}")))
+              let sig := bodySig g.body
+              some s!"TABLE {u}\t{g.name}\t{bodyExprCount g.body}\t{bodyStmtCount g.body}\t{g.params.length}\t{boolText g.variadic}\t{renderPairs sig.calls}\t{renderPairs sig.globals}\t{sig.indirect}")))
 
 /-! ## Entry point -/
 
