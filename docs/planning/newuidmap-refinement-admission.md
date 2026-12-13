@@ -7,9 +7,10 @@ SeaLean syntax, typing and execution gaps against it, the importer
 architecture, the explicit unsupported and off-profile surface, and a frozen
 admission target for the whole-program item.
 
-It is a study. It admits nothing, states no Lean theorem, and changes no Lean
-module. The inventories and the unsupported list are derived from the pinned
-source and the built closure by `c/newuidmap/admission/build.sh`,
+Sections 1-13 are a study: they admit nothing, state no Lean theorem, and
+change no Lean module. Section 14 records the admission itself. The study's
+inventories and the unsupported list are derived from the pinned source and
+the built closure by `c/newuidmap/admission/build.sh`,
 `inventory.sh` and `contract.sh`; the page's factual tables are those
 committed files, and the digests below are asserted by `contract.sh`.
 
@@ -392,7 +393,7 @@ because the closure is not the pin's six units. The load-bearing gaps:
 - **Interface.** `Assignable` requires identical pointer types
   (`Sealean/C/Source/Typing.lean:159`), so the allocator family's `void *`
   does not assign to a `T *`. `libSig` knows five names
-  (`Typing.lean:346`) against 83 external symbols, `externCallExec` models
+  (`Typing.lean:473`) against 83 external symbols, `externCallExec` models
   `memcpy` only (`Sealean/C/Source/Exec.lean:689`), and there is no `errno`
   channel, no file state and no passwd/group contract. `Program` is one
   unit's function list (`Translate.lean:1350`), so the eighteen-unit link has
@@ -574,7 +575,7 @@ directions, the page digests and the existing pin contract, and with
 mutated; C2, C5 and C7 each add a second control, so fifteen controls run
 under `--recorded-host`).
 
-## 13. What this page does not claim
+## 13. What the study does not claim
 
 - No Lean theorem, model change or kernel-checked statement.
 - No C admission: §8 names rules, it does not add them.
@@ -592,8 +593,10 @@ privilege-separated program is imported from its recorded dump, typed under
 the C source semantics, composed by the link step and executed by the
 whole-program executor. This section records which units were admitted, what
 the typed surface and the system records are, how the gate reports them, and
-what the result does not claim. Sections 1-13, including every
-`<!-- generated: ... -->` digest line, are unchanged by this section.
+what the result does not claim. Sections 1-13 remain the study the admission
+was derived from: their inventories, tables and every
+`<!-- generated: ... -->` digest line are unchanged, and the page's framing
+notes that the admission section now follows them.
 
 ### 14.1 The admitted closure
 
@@ -660,10 +663,10 @@ dispatch in its own `externStep` (`Sealean/C/Source/Admission/Exec.lean`),
 which reads and writes the `errnoPointer` cell around the call so an oracle's
 error number is observable to the caller.
 
-### 14.5 The axiom census
+### 14.5 The kernel checks
 
 Every theorem the admission rests on is `sorry`-free and is checked by the
-gate's kernel axiom census:
+gate's kernel checks. The axiom census is:
 
 ```sh
 lake env lean tests/newuidmap/refinement/admission/AxiomCheck.lean
@@ -675,6 +678,16 @@ step and the argument adapter, and 5 for the pinned closure. Each report names
 only `propext`, `Classical.choice` and `Quot.sound`, or no axiom at all;
 `sorryAx` is rejected wherever it appears. The gate's own row is `PASS axioms`;
 it carries no count.
+
+On every invocation the gate also elaborates
+`tests/newuidmap/refinement/admission/ExternStepCheck.lean`, after the module
+build and before the census, and fails the invocation if it does not
+elaborate, if its output names `sorryAx`, or if any `depends on axioms:` line
+names an axiom outside the same allowed set. That module carries 19 reports;
+the five `memcpy_post_witness`, `memcpy_registered_post`,
+`memcpy_oracle_post`, `jpeg_not_registered` and `unregistered_step` are
+outside the census's 26 names, and the exactly-one-report rule is the
+census's, not the elaboration's.
 
 ### 14.6 The scope record
 
