@@ -2,7 +2,8 @@
 # Build the Clang printed-text-AST importer and run the importer harness.
 #
 # usage: check.sh [--read] [--decls] [--exprs] [--refusals]
-#                 [--corpus --dumps DIR --source DIR --build DIR] [--help]
+#                 [--corpus --dumps DIR --source DIR --build DIR]
+#                 [--equivalence --dumps DIR] [--help]
 #
 # The script builds `Sealean.C.Frontend.ClangImport` (which builds the reader
 # and the vendored Cabs syntax), runs `ImportRun.lean`, prints the driver's
@@ -17,27 +18,38 @@ cd "$root" || exit 2
 
 usage() {
   cat <<'USAGE'
-usage: check.sh [--read] [--decls] [--exprs] [--refusals] [--corpus --dumps DIR --source DIR --build DIR] [--help]
-  --read      read the committed excerpts and check the reader's four rows
-  --decls     read the committed declaration excerpts and check the S2 rows
-  --exprs     read the expression and statement excerpts and check the S3 rows
-  --refusals  read the refusal excerpts and check the S3 refusal rows
-  --corpus    import the 18 units named by c/newuidmap/admission/closure.tsv
-              and check the corpus, census and signature rows; requires the
-              three directories below
-  --dumps DIR the R0 dump directory, holding ast/<unit>.ast.txt,
-              layout/<unit>.layout.txt and pp/<unit>.i
-  --source DIR the source tree the dumps' presumed locations point into
-  --build DIR the build tree the dumps' presumed locations point into
-  --help      show this message
-  (no args)   run --read
+usage: check.sh [--read] [--decls] [--exprs] [--refusals]
+                [--corpus --dumps DIR --source DIR --build DIR]
+                [--equivalence --dumps DIR] [--help]
+  --read        read the committed excerpts and check the reader's five rows
+  --decls       read the committed declaration excerpts and check the S2 rows
+  --exprs       read the expression and statement excerpts and check the S3 rows
+  --refusals    read the refusal excerpts and check the S3 refusal rows
+  --corpus      import the 18 units named by c/newuidmap/admission/closure.tsv
+                and check the corpus, census and signature rows; requires the
+                three directories below
+  --equivalence import the three committed equivalence dumps and check that
+                the import route and the hand parser translate to the same
+                program, or refuse at the same position; requires --dumps
+  --dumps DIR   with --corpus, the R0 dump directory holding ast/<unit>.ast.txt,
+                layout/<unit>.layout.txt and pp/<unit>.i; with --equivalence,
+                the directory holding eq-signature.ast.txt,
+                eq-admitted.ast.txt and eq-refused.ast.txt
+  --source DIR  the source tree the corpus dumps' presumed locations point into
+  --build DIR   the build tree the corpus dumps' presumed locations point into
+  --help        show this message
+  (no args)     run --read
 The independent census used by --corpus runs ast-census.py; set PYTHON to a
-python3 executable when `python3` is not on PATH.
+python3 executable when `python3` is not on PATH. --source and --build are
+corpus-only. Selecting --corpus and --equivalence together needs one --dumps
+directory holding both sets; the R0 directory does not, so run the modes
+separately.
 USAGE
 }
 
 modes=()
 corpus=0
+equivalence=0
 dumps_dir=""
 source_dir=""
 build_dir=""
@@ -46,6 +58,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --read|--decls|--exprs|--refusals) modes+=("$1"); shift ;;
     --corpus) corpus=1; modes+=("$1"); shift ;;
+    --equivalence) equivalence=1; modes+=("$1"); shift ;;
     --dumps)
       [ $# -ge 2 ] || { usage >&2; exit 2; }
       dumps_dir=$2; shift 2 ;;
@@ -66,7 +79,7 @@ done
 require_dir() {
   # require_dir <flag> <value>
   if [ -z "$2" ]; then
-    echo "setup: --corpus requires --$1 DIR" >&2
+    echo "setup: --$1 requires a directory argument: --$1 DIR" >&2
     exit 2
   fi
   if [ ! -d "$2" ]; then
@@ -84,8 +97,23 @@ if [ "$corpus" -eq 1 ]; then
     echo "setup: --dumps must hold ast/, layout/ and pp/: $dumps_dir" >&2
     exit 2
   fi
-elif [ -n "$dumps_dir$source_dir$build_dir" ]; then
-  echo "setup: --dumps, --source and --build require --corpus" >&2
+fi
+
+if [ "$equivalence" -eq 1 ]; then
+  if [ "$corpus" -eq 0 ] && [ -n "$source_dir$build_dir" ]; then
+    usage >&2
+    exit 2
+  fi
+  require_dir dumps "$dumps_dir"
+  for stem in signature admitted refused; do
+    f="$dumps_dir/eq-$stem.ast.txt"
+    [ -f "$f" ] || {
+      echo "setup: --dumps has no eq-$stem.ast.txt: $f" >&2
+      exit 2
+    }
+  done
+elif [ "$corpus" -eq 0 ] && [ -n "$dumps_dir$source_dir$build_dir" ]; then
+  echo "setup: --dumps, --source and --build require --corpus or --equivalence" >&2
   exit 2
 fi
 
@@ -116,6 +144,8 @@ if [ "$corpus" -eq 1 ]; then
   fi
   args+=(--dumps "$dumps_dir" --source "$source_dir" --build "$build_dir"
     --reference "$reference")
+elif [ "$equivalence" -eq 1 ]; then
+  args+=(--dumps "$dumps_dir")
 fi
 
 "$LAKE" env lean --run tests/frontend/clang-import/ImportRun.lean "${args[@]}"

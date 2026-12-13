@@ -2,7 +2,8 @@
   Driver for the Clang printed-text-AST importer harness.
 
   usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals]
-    [--corpus --dumps DIR --source DIR --build DIR --reference FILE] [--help]
+    [--corpus --dumps DIR --source DIR --build DIR --reference FILE]
+    [--equivalence --dumps DIR] [--help]
 
   `--read` reads the committed excerpt `fixtures/open-decls.ast.txt` and the
   crafted `fixtures/nested-project.ast.txt` and `fixtures/generic-selection.ast.txt`
@@ -88,14 +89,27 @@
                         text (`--dumps/pp/<unit>.i`); for the `open` unit it
                         also occurs on the presumed line.
 
+  `--equivalence` reads the three committed equivalence dumps
+  `--dumps/eq-<stem>.ast.txt` and the matching committed `.i` text, imports and
+  parses the same unit by the two routes, translates both, and checks that they
+  agree: the two `Program`s are equal when both are accepted, and the refusal
+  kind, construct and position are equal when both are refused. Rows:
+  `equivalence-signature`, `equivalence-admitted`, `equivalence-refused`.
+
   With no argument `--read` runs. Rows are `PASS <row>` or `FAIL <row>:
   <detail>`; the run ends with `N passed, M failed`. Exit status: 0 when every
   row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
 import Sealean.C.Frontend.ClangImport
+import Sealean.C.Frontend.Parser
+import Sealean.C.Frontend.Translate
+import Sealean.C.Source.Program
 
 open Sealean.C.Frontend.ClangAst
 open Sealean.C.Frontend.ClangImport
+open Sealean.C.Frontend.Parser
+open Sealean.C.Frontend.Translate
+open Sealean.C.Source
 
 namespace ImportRun
 
@@ -182,6 +196,7 @@ private inductive Mode where
   | exprs
   | refusals
   | corpus
+  | equivalence
   deriving BEq
 
 /-- The corpus mode's inputs, accumulated from its option arguments. -/
@@ -197,7 +212,8 @@ private inductive Request where
 
 private def usage : String :=
   "usage: ImportRun.lean [--read] [--decls] [--exprs] [--refusals] \
-    [--corpus --dumps DIR --source DIR --build DIR --reference FILE] [--help]"
+    [--corpus --dumps DIR --source DIR --build DIR --reference FILE] \
+    [--equivalence --dumps DIR] [--help]"
 
 private def parseArgs (args : List String) : Except String Request :=
   let rec go (modes : List Mode) (acc : OptAcc) :
@@ -209,6 +225,7 @@ private def parseArgs (args : List String) : Except String Request :=
     | "--exprs" :: rest => go (.exprs :: modes) acc rest
     | "--refusals" :: rest => go (.refusals :: modes) acc rest
     | "--corpus" :: rest => go (.corpus :: modes) acc rest
+    | "--equivalence" :: rest => go (.equivalence :: modes) acc rest
     | "--dumps" :: v :: rest => go modes { acc with dumps := some v } rest
     | "--source" :: v :: rest => go modes { acc with source := some v } rest
     | "--build" :: v :: rest => go modes { acc with build := some v } rest
@@ -2407,6 +2424,111 @@ private def runCorpus (t0 : Tally) (o : CorpusOpts) : IO (Except UInt32 Tally) :
     IO.eprintln "setup: unexpected file list"
     pure (.error 2)
 
+/-! ## Equivalence rows (slice S5) -/
+
+private structure EquivFixture where
+  stem : String
+  sourcePath : String
+  presumed : String
+  accepted : Bool
+
+private def equivalenceFixtures : List EquivFixture :=
+  [ { stem := "signature"
+      sourcePath := "tests/frontend/units/signature.c.i"
+      presumed := "/src/signature.c"
+      accepted := true },
+    { stem := "admitted"
+      sourcePath := fixtures ++ "/eq-admitted.c.i"
+      presumed := "/src/admitted.c"
+      accepted := true },
+    { stem := "refused"
+      sourcePath := fixtures ++ "/eq-refused.c.i"
+      presumed := "/src/eq-refused.c"
+      accepted := false } ]
+
+private def translateKindName : TranslateErrorKind → String
+  | .unsupportedConstruct => "unsupportedConstruct"
+  | .typeError => "typeError"
+  | .malformedUnit => "malformedUnit"
+
+private def parseKindName : Sealean.C.Frontend.Lexer.ParseErrorKind → String
+  | .lexical => "lexical"
+  | .unsupportedConstruct => "unsupportedConstruct"
+
+private def showTranslateError (e : TranslateError) : String :=
+  s!"{translateKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+
+private def firstDifferingFunction (a b : Program) : Option String :=
+  let rec go : List SFunc → List SFunc → Option String
+    | f :: fs, g :: gs => if f.name != g.name then some f.name else go fs gs
+    | f :: _, [] => some f.name
+    | [], g :: _ => some g.name
+    | [], [] => none
+  go a.funcs b.funcs
+
+/-- The hand parser is the reference route: its refusal is the expected one. -/
+private def compareTranslateErrors (importErr parserErr : TranslateError) :
+    Except String Unit := do
+  if parserErr.kind != importErr.kind then
+    throw s!"kind: expected {translateKindName parserErr.kind}, got {translateKindName importErr.kind}"
+  if parserErr.construct != importErr.construct then
+    throw s!"construct: expected {parserErr.construct}, got {importErr.construct}"
+  if parserErr.file != importErr.file || parserErr.line != importErr.line
+      || parserErr.col != importErr.col then
+    throw s!"position: expected {parserErr.file}:{parserErr.line}:{parserErr.col}, got {importErr.file}:{importErr.line}:{importErr.col}"
+
+private def equivalenceRow (f : EquivFixture) (dumpText sourceText : String) :
+    Except String Unit := do
+  match (importUnit roots dumpText ""), (parseUnit f.presumed sourceText) with
+  | .error e, _ =>
+    throw s!"{f.stem}: the import route refused {importKindName e.kind} {e.construct} at {showPos e.position}"
+  | .ok _, .error e =>
+    throw s!"{f.stem}: the parser route refused {parseKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+  | .ok imported, .ok parsed =>
+    match translateUnit imported, translateUnit parsed with
+    | .ok importProgram, .ok parserProgram =>
+      if f.accepted then
+        if importProgram == parserProgram then pure ()
+        else
+          let suffix :=
+            match firstDifferingFunction importProgram parserProgram with
+            | some name => s!", first differing function: {name}"
+            | none => ""
+          throw s!"the two routes produced different programs{suffix}"
+      else
+        throw s!"{f.stem}: both routes accepted; expected both routes to refuse"
+    | .error importError, .ok _ =>
+      throw s!"{f.stem}: the parser route accepted, the import route refused {showTranslateError importError}"
+    | .ok _, .error parserError =>
+      throw s!"{f.stem}: the import route accepted, the parser route refused {showTranslateError parserError}"
+    | .error importError, .error parserError =>
+      if f.accepted then
+        throw s!"{f.stem}: both routes refused; the import route refused {showTranslateError importError}"
+      else
+        compareTranslateErrors importError parserError
+
+private def runEquivalence (t0 : Tally) (dumps : String) :
+    IO (Except UInt32 Tally) := do
+  let paths := equivalenceFixtures.flatMap fun f =>
+    [f.sourcePath, s!"{dumps}/eq-{f.stem}.ast.txt"]
+  match (← readAll paths) with
+  | .error e =>
+    IO.eprintln s!"setup: {e}"
+    pure (.error 2)
+  | .ok texts =>
+    let rec go (t : Tally) (fs : List EquivFixture) (ts : List String) :
+        IO (Except UInt32 Tally) :=
+      match fs, ts with
+      | [], [] => pure (.ok t)
+      | f :: fs', sourceText :: dumpText :: rest => do
+        let t ← pureRow t s!"equivalence-{f.stem}"
+          (equivalenceRow f dumpText sourceText)
+        go t fs' rest
+      | _, _ => do
+        IO.eprintln "setup: unexpected equivalence file list"
+        pure (.error 2)
+    go t0 equivalenceFixtures texts
+
 end ImportRun
 
 def main (args : List String) : IO UInt32 := do
@@ -2423,12 +2545,20 @@ def main (args : List String) : IO UInt32 := do
       | some dumps, some source, some build, some reference =>
         some { dumps := dumps, source := source, build := build, reference := reference }
       | _, _, _, _ => none
+    let equivalence := modes.contains .equivalence
     let hasOpts := opts.dumps.isSome || opts.source.isSome || opts.build.isSome
       || opts.reference.isSome
     if modes.contains .corpus && corpus.isNone then
       IO.eprintln ImportRun.usage
       return 2
-    if !modes.contains .corpus && hasOpts then
+    if equivalence && opts.dumps.isNone then
+      IO.eprintln ImportRun.usage
+      return 2
+    if !modes.contains .corpus && !equivalence && hasOpts then
+      IO.eprintln ImportRun.usage
+      return 2
+    if !modes.contains .corpus
+        && (opts.source.isSome || opts.build.isSome || opts.reference.isSome) then
       IO.eprintln ImportRun.usage
       return 2
     let mut t : ImportRun.Tally := {}
@@ -2454,6 +2584,15 @@ def main (args : List String) : IO UInt32 := do
         match corpus with
         | some o =>
           match (← ImportRun.runCorpus t o) with
+          | .ok t' => t := t'
+          | .error code => return code
+        | none =>
+          IO.eprintln ImportRun.usage
+          return 2
+      | .equivalence =>
+        match opts.dumps with
+        | some dumps =>
+          match (← ImportRun.runEquivalence t dumps) with
           | .ok t' => t := t'
           | .error code => return code
         | none =>

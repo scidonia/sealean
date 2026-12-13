@@ -951,7 +951,9 @@ still refused. -/
     | [] => failType ctx "unbalanced array declarator"
 
   /-- A parenthesised parameter list; the opening parenthesis has already been
-  consumed. A lone `void` parameter is the empty list C prints for `(void)`. -/
+  consumed. A `(void)` list keeps its lone `void` parameter, as the hand
+  parser's `parseFunctionDecl` does, so the two front ends emit the same Cabs
+  for a `void f(void)` declaration. -/
   private partial def parseParams (ctx : TypeCtx) :
       List Tok → Except ImportError (parameter_type_list × List Tok)
     | t :: rest =>
@@ -961,7 +963,7 @@ still refused. -/
         match after with
         | c :: after =>
           if tokIs c ")" then
-            pure (Params (if isVoidOnly ps then [] else ps) variadic (Attrs []), after)
+            pure (Params ps variadic (Attrs []), after)
           else failType ctx "parameter list is not closed"
         | [] => failType ctx "unbalanced parameter list"
     | [] => failType ctx "unbalanced parameter list"
@@ -984,6 +986,7 @@ still refused. -/
         else pure (ps, false, rest)
       | [] => pure (ps, false, [])
 
+  /-- A lone `void` parameter list: the `(void)` prototype's only entry. -/
   private partial def isVoidOnly (ps : List parameter_declaration) : Bool :=
     match ps with
     | [PDeclaration_abs_decl _ specs none] =>
@@ -2251,16 +2254,18 @@ private def parameterDecl (ctx : DeclCtx) (n : Node) :
 
 /-- The return specifiers, the return declarator and the variadic flag of a
 function declaration, read from its printed `ret (params)` type. The parameter
-spellings inside the printed type are discarded: the declaration's
-`ParmVarDecl` children carry the parameters and their names. -/
+spellings inside the printed type are discarded in favour of the declaration's
+`ParmVarDecl` children, which carry the parameters and their names; a lone
+`void` parameter has no child, so the printed list supplies it. -/
 private def functionShape (ctx : DeclCtx) (n : Node) (name : String)
     (params : List parameter_declaration) :
     Except ImportError (List cabs_type_specifier × List cabs_type_qualifier ×
       declarator) :=
-  let build (abs : Option abstract_declarator) (variadic : Bool) : declarator :=
+  let build (ps : List parameter_declaration) (abs : Option abstract_declarator)
+      (variadic : Bool) : declarator :=
     concretize abs
       (DDecl_function (identifierDeclarator n.loc name)
-        (Params params variadic (Attrs [])))
+        (Params ps variadic (Attrs [])))
   match nodeType n with
   | none => .error (errMalformed n.kind "no printed function type" (nodePos n))
   | some (sugar, _) =>
@@ -2270,17 +2275,21 @@ private def functionShape (ctx : DeclCtx) (n : Node) (name : String)
     | .ok (Type_name _ specs quals _ abs, []) =>
       match abs with
       | some (AbsDecl_direct p (DAbs_function inner ptl)) =>
-        -- The whole spelling parsed: its return specifiers and variadic flag
-        -- are kept; the parameter list is rebuilt from the children.
-        let variadic := match ptl with
-          | Params _ v _ => v
+        -- The whole spelling parsed: its return specifiers, a lone `void`
+        -- parameter and the variadic flag are kept; a named parameter list is
+        -- rebuilt from the children.
+        let (printedParams, variadic) := match ptl with
+          | Params ps v _ => (ps, v)
+        let declParams :=
+          if params.isEmpty && isVoidOnly printedParams then printedParams
+          else params
         let absRet := match inner with
           | none =>
               match p with
               | some ptr => some (AbsDecl_pointer ptr)
               | none => none
           | some d => some (AbsDecl_direct p d)
-        .ok (specs, quals, build absRet variadic)
+        .ok (specs, quals, build declParams absRet variadic)
       | _ =>
           .error (errMalformed n.kind
             "printed type is not a function type" (nodePos n))
@@ -2296,7 +2305,7 @@ private def functionShape (ctx : DeclCtx) (n : Node) (name : String)
       | some (retToks, _inside, variadic) =>
         match parseTypeName ctxT retToks with
         | .ok (tn, []) =>
-          .ok (specsOf tn, qualsOf tn, build (absOf tn) variadic)
+          .ok (specsOf tn, qualsOf tn, build params (absOf tn) variadic)
         | .ok (_, _ :: _) =>
           .error (errMalformed n.kind
             "trailing tokens in a function's return type" (nodePos n))

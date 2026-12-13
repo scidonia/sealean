@@ -10,20 +10,21 @@ line on stderr, and the run ends with `N passed, M failed`. The harness exits
 `0` when every selected row passed, `1` on a row failure and `2` on a usage,
 setup or build error.
 
-The harness has five modes. `--read` runs the five reader rows on three committed
+The harness has six modes. `--read` runs the five reader rows on three committed
 excerpts; `--decls` runs the seven declaration rows on the S2 fixtures; `--exprs`
 runs the six expression rows on four committed excerpts; `--refusals` runs the
 six refusal-and-twin rows; `--corpus` runs fifty-six rows over the eighteen
-pinned units. The modes may be given together, and the total line counts the
-union — `--read --decls --exprs --refusals` totals twenty-four, and the full
-union is eighty. With no argument it runs `--read`; `--help` prints the usage and
+pinned units; `--equivalence` runs the three equivalence rows over the committed
+dumps. The modes may be given together, and the total line counts the union —
+`--read --decls --exprs --refusals` totals twenty-four, and the full union is
+eighty-three. With no argument it runs `--read`; `--help` prints the usage and
 exits 0; any other argument prints the usage on stderr and exits 2 without
 building or running a row. Each mode pre-reads every input it needs, so an
 unreadable one is a `setup:` line and exit 2 before any row.
 
 ## Scope of this section
 
-The sections below bind slices S1 to S4. S1 binds the reader
+The sections below bind slices S1 to S5. S1 binds the reader
 (`Sealean/C/Frontend/ClangAst.lean`), the harness (`check.sh`), the driver
 (`ImportRun.lean`) and its excerpts plus their manifest, and states the input
 grammar as built, by exercising it. S2 binds the type environment and the
@@ -31,17 +32,19 @@ declaration mapping (`Sealean/C/Frontend/ClangImport.lean`) and its fixtures.
 S3 binds the expression and statement mapping and the refusal corpus
 (`ClangImport.lean` continued) and its four expression excerpts plus the
 refusal excerpts. S4 binds the eighteen-unit corpus, the census cross-check and
-the signature rows.
+the signature rows. S5 binds the equivalence rows, the committed equivalence
+dumps and the importer's `(void)` fix.
 
 CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's; CL6 and CL7 are S3's; CL8,
-CL9 and CL10 are S4's.
+CL9 and CL10 are S4's; CL11 is S5's.
 **CL1** — the input and trusted-frontend boundary as a stated claim — is pinned
 with the page at slice S6, because the slices ship no normative document beyond
 the module comments; the rows here fix the grammar those words will describe,
 and CL1's statement must not contradict them. Later slices append their own
 `### CL<n>` sections to this file, so the sections stand in the order they were
 pinned — CL2, CL3, CL4, CL5, CL13, CL6, CL7 — and the ids are the ledger's, not a
-reading sequence. S4's three sections are appended after them.
+reading sequence. S4's three sections are appended after them, and S5's section
+after those.
 
 One revision is recorded rather than silently absorbed. The S1 sections carry
 the filter's **containment clause** — a loc-less node whose nearest located
@@ -700,6 +703,113 @@ applies as well.
 | Y | `importUnit` returns an empty `TUnit []` instead of the mapped declarations | every `sig-<unit>` (each at the at-least-one-definition guard) and `corpus-derived` | the seventeen `corpus-*` rows for units derived `ok`, `corpus-nss` (which prints `ok` without asserting), and every `census-*` row — the census does not depend on the mapper |
 | W | the signature check reads only the presumed file (the preprocessed-text source removed) | `sig-xgetpwnam`, `sig-xgetpwuid` — 5 definitions, none matched in the file | the other sixteen `sig-<unit>` rows |
 | W2 | the `open` row's presumed line is changed to a line that does not carry the name, leaving the file and preprocessed sources alone | `sig-open` at its on-the-presumed-line assertion — one `FAIL` line, `the definition samedev_openat is not on …/open.c:32`, because the check returns at the first failing definition and a single run cannot report a second | the other seventeen `sig-<unit>` rows, which do not take the stricter check |
+
+### CL11 — equivalence with the hand parser
+
+Three rows, one per committed equivalence fixture. Each runs the importer's
+route and the repository's hand parser over the same input and compares what
+`Translate` emits: the two `Program`s when both routes accept, or the two
+refusals' kind, construct, file, line and column when both refuse.
+
+**Actor.** A developer running `bash tests/frontend/clang-import/check.sh
+--equivalence --dumps tests/frontend/clang-import/fixtures` on the Cloud worker
+from the copied worktree root.
+
+**External boundary.** The process boundary of
+
+```sh
+bash tests/frontend/clang-import/check.sh --equivalence \
+  --dumps tests/frontend/clang-import/fixtures
+```
+
+The harness builds `Sealean.C.Frontend.ClangImport` and runs `lake env lean
+--run tests/frontend/clang-import/ImportRun.lean --equivalence --dumps DIR`;
+the driver imports `Parser`, `Translate` and `Program`, and reads each
+fixture's committed `.i` text and committed dump. The rows are never phrased as
+a call to `importUnit`, `parseUnit`, `translateUnit` or any other internal
+function, and no row edits a fixture.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `fixtures/eq-signature.ast.txt` | the dump of `tests/frontend/units/signature.c.i`, 28 lines, addresses normalized to `0x0`, presumed paths under `/src` |
+| `fixtures/eq-admitted.ast.txt` | the dump of `fixtures/eq-admitted.c.i`, 311 lines; that fixture is `tests/frontend/units/admitted.c.i` with `0xFF` written `255` |
+| `fixtures/eq-refused.ast.txt` | the dump of `fixtures/eq-refused.c.i`, 16 lines; that fixture is `# 1 "/src/eq-refused.c"` followed by `char c;` |
+| `fixtures/eq-admitted.c.i`, `fixtures/eq-refused.c.i` | the parser route's text for those two rows; the signature row parses the inherited `tests/frontend/units/signature.c.i` |
+| `fixtures/equivalence.manifest.tsv` | the dumps' own record: fixture, `.i` input, presumed name, the `clang -x c -std=gnu2x -fsyntax-only -Xclang -ast-dump` command, the marker and address normalization, and the line count; separate from `fixtures/manifest.tsv`, which `extract-excerpts.sh` rebuilds wholesale |
+| `gen-dumps.sh` | the only producer of the three dumps: it rewrites the first cpp marker to the driver's presumed name, normalizes every space-prefixed heap address to `0x0`, writes the manifest atomically, and fails on an empty or machine-local dump |
+| `ImportRun.lean` | the rows: `equivalenceFixtures`, `equivalenceRow`, `compareTranslateErrors`, `runEquivalence` |
+| `Sealean/C/Frontend/ClangImport.lean` | the subject: `importUnit`, `functionShape`, `parseParams`, `varDeclarationOf` |
+| `Sealean/C/Frontend/Parser.lean`, `Sealean/C/Frontend/Translate.lean` | read-only: the reference route and the translation comparison |
+
+**Observable outcome.** The command exits 0, stdout carries `PASS
+equivalence-signature`, `PASS equivalence-admitted` and `PASS
+equivalence-refused`, and the run's total is `3 passed, 0 failed`. The
+assertions, per row:
+
+1. **Both accepted** (`signature`, `admitted`) — both routes import or parse and
+   both `translateUnit` calls return a `Program`, and the two `Program`s are
+   equal. The structure has `DecidableEq` and carries no locations, so this is
+   exact program equality, not an isomorphism or a modulo-literal comparison. A
+   difference prints `the two routes produced different programs`, with
+   `, first differing function: <name>` when the function-name lists differ.
+2. **Both refused** (`refused`) — both routes import or parse and both
+   `translateUnit` calls refuse with the same kind, construct, file, line and
+   column. The observed shared refusal is `unsupportedConstruct`,
+   `Declaration_base`, `/src/eq-refused.c:1:6`, detail
+   `file-scope object definition`. The parser route's error is the expected
+   side, and a difference prints `kind: expected …, got …`,
+   `construct: expected …, got …` or `position: expected …, got …`.
+3. **Branch** — a branch mismatch is a row failure: an import or parse refusal
+   where acceptance is expected (`<stem>: the import route refused …`,
+   `<stem>: the parser route refused …`), both routes accepting a fixture that
+   must refuse, or both refusing one that must accept. A parse-level refusal of
+   `refused` cannot satisfy the row, because the comparison is between the two
+   `translateUnit` refusals.
+
+**The `(void)` fix this row pinned.** The first run on the committed bytes
+failed `equivalence-signature`: `void f(void)` imported to `Params [] false`,
+an unprototyped list, which `Translate` refuses (`unsupportedConstruct Params at
+/src/signature.c:5:6`), while the hand parser emits the lone abstract-`void`
+parameter that `paramsOf` accepts. `functionShape` now emits the printed
+lone-`void` parameter list when the `ParmVarDecl` children are empty (`()`
+still emits `Params []`, and non-empty children still supply the named
+parameters), and `parseParams` keeps the lone `void` entry for the
+printed-type/function-pointer path; `isVoidOnly` is the shared test. The four
+shapes the two sites cover, checked against the built mapping, are
+`void f(void) {}` and `void g(void);` → `Params [abs void]`, `void h();` →
+`Params []`, and `typedef void (*p)(void);` keeping the parameter. The pre-fix
+failure is this row's red, and the S1–S4 rows re-ran green on the fixed bytes
+(`24 passed, 0 failed`).
+
+**The recorded limit.** The text AST prints an integer literal's value and type
+and no radix (`IntegerLiteral … 'int' 255`), so the importer emits the decimal
+spelling and cannot reproduce the hand parser's `hexNum`. The admitted
+equivalence input is therefore the committed decimal-only copy, and exact
+`Program` equality is asserted on it. This is a representational limit of the
+dump, not a mapping claim; the page states it.
+
+**Focused command.** The command above, after `~/.elan/bin/lake build`. The
+dumps and the `.i` texts are committed, so no clang, network, model, service or
+`PYTHON` is involved.
+
+**Mock shape.** None: committed text and the built library; no clock, network,
+model, service or mutable global.
+
+**Non-vacuity.**
+
+| cut | edit | must red | controls |
+| --- | --- | --- | --- |
+| Z | in `varDeclarationOf`, the init-declarator's location becomes `CerbLocation.Loc.unknown` instead of `locOf n.loc` (`[InitDecl (locOf n.loc) decl init]` → `[InitDecl CerbLocation.Loc.unknown decl init]`) | `equivalence-refused` at its position comparison: `position: expected /src/eq-refused.c:1:6, got :0:0` | `equivalence-signature`, `equivalence-admitted` (a `Program` carries no locations, so their equality is unaffected), the S1–S4 union (`--read --decls --exprs --refusals`, green at `24 passed, 0 failed` on the S5 bytes), and every `--corpus` row — the test comparators ignore `InitDecl`/`TSpec` locations, the refusal rows assert import-level refusals, and the corpus only imports |
+
+The cut is one line of `ClangImport.lean` (as of the S5 commit), reachable from
+the row's own action (`varDeclarationOf` ← `mapVarDecl` ← `mapDecl` ←
+`importUnit` ← the row ← `check.sh`) and deterministic: no clock, thread,
+network or scheduler is involved. The pre-fix `(void)` failure is `equivalence-signature`'s own red on
+the committed bytes and is the evidence for the importer fix; cut Z is the
+evidence for `equivalence-refused`. Cut Z is run on a throwaway copy of the S5
+commit with a distinct worktree basename, outside the repository.
 
 This file is test-only documentation. It gates nothing: `check.sh` does not read
 it. It records the rows' contracts, including the behavior each row rules out,
