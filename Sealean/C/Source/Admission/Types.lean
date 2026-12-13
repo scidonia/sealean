@@ -266,6 +266,42 @@ def commonArith (a b : CTy) : CTy :=
   else if b.rank < a.rank then a
   else intLike a.rank (a.isUnsigned || b.isUnsigned)
 
+mutual
+
+/-- Whether two types are compatible in an assignment or a function
+signature: identical, or two pointers whose targets are compatible. -/
+def typeCompatible (a b : CTy) : Bool :=
+  a == b ||
+    (match a, b with
+     | .ptr x, .ptr y => ptrCompatible x y
+     | _, _ => false)
+
+/-- Whether two pointer targets are compatible for assignment and conditional
+merging. `void *` interchanges with every pointer; the two byte spellings
+`.i8` and `.u8` interchange because the frozen library signatures spell
+`char *` as `.ptr .u8` while the source's plain `char` is `.i8`; a record tag
+interchanges with its own opaque spelling; function types compare
+parameter-wise under the same relation (the recorded operations table erases
+`FILE *` to `void *`). -/
+def ptrCompatible (a b : CTy) : Bool :=
+  if a == b then true
+  else if a.isVoid || b.isVoid then true
+  else if (a == .i8 && b == .u8) || (a == .u8 && b == .i8) then true
+  else match a, b with
+    | .record n _ _, .opaque m => n = m
+    | .opaque m, .record n _ _ => n = m
+    | .func r1 p1 v1, .func r2 p2 v2 =>
+        typeCompatible r1 r2 && v1 = v2 && listTypeCompatible p1 p2
+    | _, _ => false
+
+/-- Pairwise type compatibility of two lists. -/
+def listTypeCompatible : List CTy → List CTy → Bool
+  | [], [] => true
+  | a :: as, b :: bs => typeCompatible a b && listTypeCompatible as bs
+  | _, _ => false
+
+end
+
 /-- The type of a conditional's two value arms, where both are arithmetic or
 both are pointers. A pointer/null-constant pair is the caller's case. -/
 def commonType (a b : CTy) : Option CTy :=
@@ -275,8 +311,7 @@ def commonType (a b : CTy) : Option CTy :=
   else match a, b with
     | .ptr x, .ptr y =>
         if x == y then some (.ptr x)
-        else if x.isVoid then some (.ptr y)
-        else if y.isVoid then some (.ptr x)
+        else if ptrCompatible x y then some (.ptr (if x.isVoid then y else x))
         else none
     | .void, .void => some .void
     | _, _ => none
@@ -291,10 +326,7 @@ def assignable (src dst : CTy) : Bool :=
   if src == dst then true
   else if src.isInteger && dst.isInteger then true
   else match src, dst with
-    | .ptr _, .ptr .void => true
-    | .ptr .void, .ptr _ => true
-    | .ptr (.record n _ _), .ptr (.opaque m) => n = m
-    | .ptr (.opaque m), .ptr (.record n _ _) => n = m
+    | .ptr x, .ptr y => ptrCompatible x y
     | _, _ => false
 
 /-- Whether an array of `n` bytes can be initialised from a string literal of
@@ -395,6 +427,41 @@ end
 def pointerDepth : Option pointer_declarator → Nat
   | none => 0
   | some (.PDecl _ _ _ inner) => 1 + pointerDepth inner
+
+mutual
+
+/-- The deepest pointer chain a declarator carries, counting nested declarators. -/
+def declaratorDepth : declarator → Nat
+  | .Declarator p dd => pointerDepth p + directDeclDepth dd
+
+/-- The deepest pointer chain a direct declarator's inner declarator carries. -/
+def directDeclDepth : direct_declarator → Nat
+  | .DDecl_identifier _ _ => 0
+  | .DDecl_declarator d => declaratorDepth d
+  | .DDecl_array dd _ => directDeclDepth dd
+  | .DDecl_function dd _ => directDeclDepth dd
+
+end
+
+mutual
+
+/-- The deepest pointer chain an abstract declarator carries. -/
+def abstractDepth : abstract_declarator → Nat
+  | .AbsDecl_pointer p => pointerDepth p
+  | .AbsDecl_direct p dad => pointerDepth p + directAbstractDepth dad
+
+/-- The deepest pointer chain a direct abstract declarator carries. -/
+def directAbstractDepth : direct_abstract_declarator → Nat
+  | .DAbs_abs_declarator a => abstractDepth a
+  | .DAbs_array none _ => 0
+  | .DAbs_array (some d) _ => directAbstractDepth d
+  | .DAbs_function none _ => 0
+  | .DAbs_function (some d) _ => directAbstractDepth d
+
+end
+
+/-- The admission's pointer-depth bound: the recorded closure reaches two. -/
+def maxPointerDepth : Nat := 2
 
 /-- Apply a pointer chain to a base type. -/
 def applyPointers : Option pointer_declarator → CTy → CTy
@@ -782,9 +849,12 @@ def decodeStringChunks (chunks : List String) : Option (List Nat) :=
 /-- Evaluate a constant integer expression over the enumerators already known.
 The forms are integer and character constants, enumerator names, unary
 `+ - ~ !`, the arithmetic and bitwise binary operators, shifts, comparisons,
-C-style casts and a ternary. Anything else is `none`, which the caller reports
-as a refusal. -/
-def evalConstInt (constants : List (String × Int)) : cabs_expression → Option Int
+C-style casts, `sizeof` of a type or an expression (through the supplied
+callbacks), and a ternary. Anything else is `none`, which the caller reports as
+a refusal. -/
+def evalConstIntWith (sizeofTy : type_name → Option Int)
+    (sizeofExpr : cabs_expression → Option Int)
+    (constants : List (String × Int)) : cabs_expression → Option Int
   | CabsExpression _ e =>
     match e with
     | CabsEconst (CabsInteger_const (text, _)) =>
@@ -792,8 +862,10 @@ def evalConstInt (constants : List (String × Int)) : cabs_expression → Option
     | CabsEconst (CabsCharacter_const (_, body)) => decodeCharBody body
     | CabsEident (Identifier _ name) =>
         (constants.find? (fun c => c.1 = name)).map (fun c => c.2)
+    | CabsEsizeof_type tn => sizeofTy tn
+    | CabsEsizeof_expr ex => sizeofExpr ex
     | CabsEunary op a =>
-        match evalConstInt constants a with
+        match evalConstIntWith sizeofTy sizeofExpr constants a with
         | none => none
         | some x =>
             match op with
@@ -802,9 +874,10 @@ def evalConstInt (constants : List (String × Int)) : cabs_expression → Option
             | CabsNot => some (if x = 0 then 1 else 0)
             | CabsBnot => some (-x - 1)
             | CabsAddress | CabsIndirection => none
-    | CabsEcast _ a => evalConstInt constants a
+    | CabsEcast _ a => evalConstIntWith sizeofTy sizeofExpr constants a
     | CabsEbinary op a b =>
-        match evalConstInt constants a, evalConstInt constants b with
+        match evalConstIntWith sizeofTy sizeofExpr constants a,
+            evalConstIntWith sizeofTy sizeofExpr constants b with
         | some x, some y =>
             match op with
             | CabsMul => some (x * y)
@@ -830,14 +903,20 @@ def evalConstInt (constants : List (String × Int)) : cabs_expression → Option
                 if 0 ≤ x && 0 ≤ y then some (Int.ofNat (x.toNat ||| y.toNat)) else none
         | _, _ => none
     | CabsEcondGNU a b =>
-        match evalConstInt constants a with
-        | some x => if x ≠ 0 then some x else evalConstInt constants b
+        match evalConstIntWith sizeofTy sizeofExpr constants a with
+        | some x => if x ≠ 0 then some x else evalConstIntWith sizeofTy sizeofExpr constants b
         | none => none
     | CabsEcond c a b =>
-        match evalConstInt constants c with
-        | some x => if x ≠ 0 then evalConstInt constants a else evalConstInt constants b
+        match evalConstIntWith sizeofTy sizeofExpr constants c with
+        | some x =>
+            if x ≠ 0 then evalConstIntWith sizeofTy sizeofExpr constants a
+            else evalConstIntWith sizeofTy sizeofExpr constants b
         | none => none
     | _ => none
+
+/-- Evaluate a constant integer expression with no `sizeof` spelling. -/
+def evalConstInt (constants : List (String × Int)) (e : cabs_expression) : Option Int :=
+  evalConstIntWith (fun _ => none) (fun _ => none) constants e
 
 /-! ## Type-form resolution -/
 
@@ -957,7 +1036,7 @@ def resolveSpecial (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
         | some (Identifier _ name), some _ => .ok (.enum name .i32)
         | some (Identifier _ name), none =>
             match ctx.prog.enumOf? name with
-            | some e => pure e.base
+            | some e => pure (.enum name e.base)
             | none => failAt ctx "TSpec_enum" loc s!"unknown enum tag {name}"
         | none, _ => failAt ctx "TSpec_enum" loc "anonymous enum is outside the admitted surface"
     | .TSpec_name (Identifier _ name) =>
@@ -1004,7 +1083,11 @@ def resolveDeclarator (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
   | 0 => failAt ctx "Declarator" (declaratorLoc d) "type resolution fuel exhausted"
   | f + 1 =>
       match d with
-      | .Declarator p dd => resolveDirect f ctx typeofC (applyPointers p base) dd
+      | .Declarator p dd =>
+          if declaratorDepth d > maxPointerDepth then
+            failAt ctx "Declarator" (declaratorLoc d)
+              s!"pointer depth {declaratorDepth d} exceeds the admitted {maxPointerDepth}"
+          else resolveDirect f ctx typeofC (applyPointers p base) dd
 
 /-- Resolve a direct declarator around a base type. -/
 def resolveDirect (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
@@ -1100,9 +1183,13 @@ def resolveAbstract (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
   match fuel with
   | 0 => failAt ctx "abstract_declarator" CerbLocation.Loc.unknown "type resolution fuel exhausted"
   | f + 1 =>
-      match a with
-      | .AbsDecl_pointer p => pure (applyPointers p base)
-      | .AbsDecl_direct p dad => resolveDAD f ctx typeofC (applyPointers p base) dad
+      if abstractDepth a > maxPointerDepth then
+        failAt ctx "abstract_declarator" CerbLocation.Loc.unknown
+          s!"pointer depth {abstractDepth a} exceeds the admitted {maxPointerDepth}"
+      else
+        match a with
+        | .AbsDecl_pointer p => pure (applyPointers p base)
+        | .AbsDecl_direct p dad => resolveDAD f ctx typeofC (applyPointers p base) dad
 
 /-- Resolve a direct abstract declarator. -/
 def resolveDAD (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
@@ -1144,8 +1231,21 @@ def packUnitRecord (fuel : Nat) (ctx : Ctx) (typeofC : TypeofFn)
               if size = pinned.size && align = pinned.align && fls == pinned.fields then
                 pure pinned
               else
+                let spell (f : FieldLayout) : String :=
+                  s!"{f.name}@{f.offset}:{CTy.fmt (CTy.ofOTy f.ty)}#{f.bitOffset}/{f.bitWidth}"
+                let fieldDiff :=
+                  let names := fls.map (fun f => f.name)
+                  match names.find? (fun n =>
+                    match fls.find? (fun f => f.name = n), pinned.fields.find? (fun f => f.name = n) with
+                    | some a, some b => a != b
+                    | _, _ => true) with
+                  | some n =>
+                      let sa := (fls.find? (fun (f : FieldLayout) => f.name = n)).map spell |>.getD "?"
+                      let sb := (pinned.fields.find? (fun (f : FieldLayout) => f.name = n)).map spell |>.getD "?"
+                      s!"; member {n}: emitted {sa}, pinned {sb}"
+                  | none => s!"; members {String.intercalate ", " (fls.map spell)} vs {String.intercalate ", " (pinned.fields.map spell)}"
                 failAt ctx "TSpec_struct" loc
-                  s!"the emitted definition of record {tag} packs to size {size}, align {align}, which disagrees with the pinned row (size {pinned.size}, align {pinned.align})"
+                  s!"the emitted definition of record {tag} packs to size {size}, align {align}, which disagrees with the pinned row (size {pinned.size}, align {pinned.align}){fieldDiff}"
           | none =>
               failAt ctx "TSpec_struct" loc s!"the emitted definition of record {tag} has a malformed member"
       | none =>

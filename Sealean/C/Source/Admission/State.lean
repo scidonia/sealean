@@ -316,12 +316,70 @@ inductive Callee where
   | indirect (v : Val)
 deriving Repr
 
+/-- How a piece of code left the current function: normally, or by a `return`
+carrying the expression's value (`none` for `return;`). -/
+inductive Flow where
+  | normal
+  | ret (v : Option Val)
+deriving Repr
+
+/-- An evaluation result: the threaded state, the flow, and the value when the
+flow is normal. A `ret` short-circuits the rest of the expression or statement
+list it appears in, which is what a `return` inside a GNU statement expression
+must do. -/
+abbrev EvalM (α : Type) := WState → Except Fault (WState × Flow × Option α)
+
+namespace EvalM
+
+/-- A completed computation with a value. -/
+def pure (a : α) : EvalM α := fun st => .ok (st, .normal, some a)
+
+/-- Sequence two computations, dropping the second once a `return` has
+happened. -/
+def bind (f : EvalM α) (g : α → EvalM β) : EvalM β := fun st =>
+  match f st with
+  | .error e => .error e
+  | .ok (st', fl, none) => .ok (st', fl, none)
+  | .ok (st', .normal, some a) => g a st'
+  | .ok (st', .ret v, some _) => .ok (st', .ret v, none)
+
+/-- A fault. -/
+def fail (e : Fault) : EvalM α := fun _ => .error e
+
+/-- Lift a plain state-and-value result. -/
+def lift (r : Except Fault (WState × α)) : EvalM α := fun _ =>
+  match r with
+  | .error e => .error e
+  | .ok (st, a) => .ok (st, .normal, some a)
+
+/-- The current state. -/
+def get : EvalM WState := fun st => .ok (st, .normal, some st)
+
+/-- Replace the state. -/
+def set (st : WState) : EvalM Unit := fun _ => .ok (st, .normal, some ())
+
+/-- Update the state. -/
+def modify (f : WState → WState) : EvalM Unit := fun st => .ok (f st, .normal, some ())
+
+/-- Leave the current function with an optional value. -/
+def ret {α : Type} (v : Option Val) : EvalM α := fun st => .ok (st, .ret v, none)
+
+/-- Leave the current function from a computation that has already produced a
+new state. -/
+def abort (st : WState) (v : Option Val) : EvalM α := fun _ => .ok (st, .ret v, none)
+
+end EvalM
+
+instance : Monad EvalM where
+  pure := EvalM.pure
+  bind := EvalM.bind
+
 /-- The two operations expression evaluation needs from the statement side: a
 call, and the execution of a GNU statement expression's statement list whose
 last expression statement's value is returned. -/
 structure Hooks where
-  call : Nat → WState → Callee → List Val → CTy → Except Fault (WState × Val)
-  block : Nat → WState → List TStmt → Except Fault (WState × Option Val)
+  call : Nat → Callee → List Val → CTy → EvalM Val
+  block : Nat → List TStmt → EvalM (Option Val)
 
 /-! ## Frame sizing -/
 

@@ -119,15 +119,24 @@ pointer target. -/
 def assignOk (ty : CTy) (te : TExpr) : Bool :=
   assignableC te.ty ty || (ty.isPointer && isNullConst te)
 
+/-- The C prototype's result type. The frozen inventory's `memcpy` row records
+a legacy `.void` result; the C prototype returns the destination pointer, which
+is the value the recorded code uses, so the checker types the call by the
+prototype. -/
+def libCResult (name : String) (ret : STy) : CTy :=
+  match name, ret with
+  | "memcpy", .void => .ptr .void
+  | _, _ => libResultTy ret
+
 /-- The function type a `libSig` entry denotes: object-pointer and size
 parameters spelled as `void *` and `unsigned long`, with a trailing varargs
 position where the signature has one. -/
-def libFuncTy (ps : List LibParam) (ret : STy) : CTy :=
+def libFuncTy (name : String) (ps : List LibParam) (ret : STy) : CTy :=
   let paramTy : LibParam → CTy
     | .objPtr => .ptr .void
     | .size => .u64
     | .varargs => .u64
-  .func (libResultTy ret) ((ps.filter (fun p => !(decide (p = .varargs)))).map paramTy)
+  .func (libCResult name ret) ((ps.filter (fun p => !(decide (p = .varargs)))).map paramTy)
     (ps.any (fun p => decide (p = .varargs)))
 
 /-- The integer constant's type from its spelling and suffix. -/
@@ -224,8 +233,8 @@ def binaryType (op : cabs_binary_operator) (a b : TExpr) : Option CTy :=
 
 /-- The merged value type of a conditional's two arms. -/
 def condTy (a b : TExpr) : Option CTy :=
-  let ta := a.ty
-  let tb := b.ty
+  let ta := a.ty.decay
+  let tb := b.ty.decay
   if ta.isInteger && tb.isInteger then some (CTy.commonArith ta tb)
   else if ta.isVoid && tb.isVoid then some .void
   else if ta.isPointer && tb.isPointer then CTy.commonType ta tb
@@ -275,9 +284,8 @@ def staticAssertText (lit : cabs_string_literal) : String :=
 the expression checker is available (the program-context pass). -/
 def noTypeof (unit : String) : TypeofFn :=
   fun e =>
-    AdmitError.of unit "TSpec_typeof_expr" (cabsExprLoc e)
-      "typeof is not resolved while the program context is built"
-
+    (AdmitError.of unit "TSpec_typeof_expr" (cabsExprLoc e)
+      "typeof is not resolved while the program context is built")
 /-- The member table of a record tag, with the member. -/
 def recordField? (prog : ProgramCtx) (tag field : String) :
     Option (RecordInfo × FieldLayout) :=
@@ -366,14 +374,14 @@ structure RawRecord where
 def checkFileStorage (unit : String) (loc : CerbLocation.Loc)
     (scs : List storage_class_specifier) : Except AdmitError Unit :=
   if scs.contains .SC_auto then
-    AdmitError.of unit "storage_class_specifier" loc
-      "block-scope storage class auto is outside the admitted surface"
+    (AdmitError.of unit "storage_class_specifier" loc
+      "block-scope storage class auto is outside the admitted surface")
   else if scs.contains .SC_register then
-    AdmitError.of unit "storage_class_specifier" loc
-      "block-scope storage class register is outside the admitted surface"
+    (AdmitError.of unit "storage_class_specifier" loc
+      "block-scope storage class register is outside the admitted surface")
   else if scs.contains .SC_Thread_local then
-    AdmitError.of unit "storage_class_specifier" loc
-      "thread-local storage is outside the admitted surface"
+    (AdmitError.of unit "storage_class_specifier" loc
+      "thread-local storage is outside the admitted surface")
   else pure ()
 
 /-- One external declaration's contribution to the pre-pass. -/
@@ -402,7 +410,8 @@ def gatherUnit (unit : String) (tu : translation_unit) : Except AdmitError Gathe
           let name ← match declaratorName? d with
             | some n => pure n
             | none => AdmitError.of unit "EDecl_func" loc "function definition has no name"
-          let static := specs.storage_classes.contains .SC_static
+          let static := specs.storage_classes.contains .SC_static ||
+            specs.function_specifiers.contains .FS_inline
           go rest { g with decls := g.decls ++
             [{ unit, name, specs, decl := d, loc, static, defn := true }] }
       | .EDecl_decl (.Declaration_base _ specs ds) => do
@@ -428,23 +437,20 @@ def gatherUnit (unit : String) (tu : translation_unit) : Except AdmitError Gathe
                   let name ← match declaratorName? d with
                     | some n => pure n
                     | none => AdmitError.of unit "Declaration_base" loc "declaration has no name"
-                  let static := specs.storage_classes.contains .SC_static
+                  let static := specs.storage_classes.contains .SC_static ||
+                    specs.function_specifiers.contains .FS_inline
                   addDecls rest { g with decls := g.decls ++
                     [{ unit, name, specs, decl := d, loc, static, defn := init.isSome }] }
             let g ← addDecls ds g
             go rest g
       | .EDecl_decl (.Declaration_static_assert _) => go rest g
       | .EDecl_decl (.Declaration_attribute _) =>
-          AdmitError.of unit "Declaration_attribute" CerbLocation.Loc.unknown
-            "declaration attributes are outside the admitted surface"
-      | .EDecl_decl _ => go rest g
-      | .EDecl_func _ =>
-          AdmitError.of unit "external_declaration" CerbLocation.Loc.unknown
-            "an unexpected function definition shape"
+          (AdmitError.of unit "Declaration_attribute" CerbLocation.Loc.unknown
+            "declaration attributes are outside the admitted surface")
       | .EDecl_funcCN _ | .EDecl_lemmaCN _ | .EDecl_predCN _ | .EDecl_datatypeCN _
       | .EDecl_type_synCN _ | .EDecl_fun_specCN _ =>
-          AdmitError.of unit "external_declaration" CerbLocation.Loc.unknown
-            "CN declarations are outside the admitted surface"
+          (AdmitError.of unit "external_declaration" CerbLocation.Loc.unknown
+            "CN declarations are outside the admitted surface")
   match tu with
   | .TUnit eds => go eds {}
 
@@ -461,8 +467,8 @@ def addEnum (enums : List EnumInfo) (r : RawEnum) : Except AdmitError (List Enum
               match evalConstInt (prior ++ acc) e with
               | some v => pure v
               | none =>
-                  AdmitError.of r.unit "TSpec_enum" (cabsExprLoc e)
-                    s!"enumerator {name} is not a constant integer expression"
+                  (AdmitError.of r.unit "TSpec_enum" (cabsExprLoc e)
+                    s!"enumerator {name} is not a constant integer expression")
           | none => pure (prev + 1)
         match acc.find? (fun c => c.1 = name) with
         | some (_, old) =>
@@ -625,6 +631,22 @@ def collectLabelsList : Nat → List cabs_statement → List String
 end
 
 
+/-- The parameter list of a function declarator, if it has one. -/
+def declParams? : direct_declarator → Option parameter_type_list
+  | .DDecl_function _ ptl => some ptl
+  | .DDecl_declarator (.Declarator _ dd) => declParams? dd
+  | .DDecl_array dd _ => declParams? dd
+  | .DDecl_identifier _ _ => none
+
+/-- The parameter list of a declarator, if it is a function declarator. -/
+def declaratorParams? : declarator → Option parameter_type_list
+  | .Declarator _ dd => declParams? dd
+
+/-- The parameter declarations of a parameter list. -/
+def ptlParams : parameter_type_list → List parameter_declaration
+  | .Params ps _ _ => ps
+
+
 /-! ## Expression and statement checking -/
 
 mutual
@@ -666,8 +688,8 @@ def checkExprAt (fuel : Nat) (ctx : Ctx) (e : cabs_expression_)
             | none => (fail ctx.unit "CabsCharacter_const" loc
                 s!"character constant '{body}' is not a single character")
         | .CabsFloating_const _ =>
-            fail ctx.unit "CabsFloating_const" loc
-              "floating constants are outside the admitted surface"
+            (fail ctx.unit "CabsFloating_const" loc
+              "floating constants are outside the admitted surface")
     | .CabsEstring lit => do
         bumpE "CabsEstring"
         let chunks := match lit with
@@ -817,7 +839,7 @@ def checkExprAt (fuel : Nat) (ctx : Ctx) (e : cabs_expression_)
         pure (.comma ta tb tb.ty)
     | .CabsEgcc_statement ss => do
         bumpE "CabsEgcc_statement"
-        let body ← checkStmtList f ctx .void [] 0 0 ss
+        let body ← checkStmtList f ctx .void [] false false ss
         match body.reverse with
         | .expr te :: _ => pure (.stmtExpr body (some te) te.ty)
         | _ => pure (.stmtExpr body none .void)
@@ -865,7 +887,7 @@ def identify (fuel : Nat) (ctx : Ctx) (name : String) (loc : CerbLocation.Loc) :
           | some fn => pure (.func, fn.ty)
           | none =>
             match libSig name with
-            | some (ps, ret) => pure (.libFunc, libFuncTy ps ret)
+            | some (ps, ret) => pure (.libFunc, libFuncTy name ps ret)
             | none =>
               match libraryGlobalTy name with
               | some t => pure (.global, t)
@@ -877,20 +899,22 @@ def pickGeneric (fuel : Nat) (ctx : Ctx) (control : CTy)
     M cabs_expression :=
   match fuel with
   | 0 => fail ctx.unit "CabsEgeneric" loc "checker fuel exhausted"
-  | f + 1 =>
-    let rec go (as_ : List cabs_generic_association) (dflt : Option cabs_expression) :
-        M cabs_expression :=
-      match as_ with
-      | [] =>
-          match dflt with
-          | some e => pure e
-          | none => fail ctx.unit "CabsEgeneric" loc
-              "no association matches the controlling expression's type"
-      | .GA_default e :: rest => go rest (some e)
-      | .GA_type tn e :: rest => do
-          let ty ← liftE (resolveTypeName f ctx (noTypeof ctx.unit) tn (cabsTypeNameLoc tn))
-          if ty.decay == control.decay then pure e else go rest dflt
-    go assocs none
+  | f + 1 => pickGenericArm f ctx control assocs none loc
+
+/-- Walk the `_Generic` associations in order: the first whose type matches the
+controlling expression's type, otherwise the default arm. -/
+def pickGenericArm : Nat → Ctx → CTy → List cabs_generic_association →
+    Option cabs_expression → CerbLocation.Loc → M cabs_expression
+  | 0, ctx, _, _, _, loc => fail ctx.unit "CabsEgeneric" loc "checker fuel exhausted"
+  | _, ctx, _, [], none, loc =>
+      fail ctx.unit "CabsEgeneric" loc "no association matches the controlling expression's type"
+  | _, _, _, [], some e, _ => pure e
+  | f + 1, ctx, control, .GA_default e :: rest, _, loc =>
+      pickGenericArm f ctx control rest (some e) loc
+  | f + 1, ctx, control, .GA_type tn e :: rest, dflt, loc => do
+      let ty ← liftE (resolveTypeName f ctx (noTypeof ctx.unit) tn (cabsTypeNameLoc tn))
+      if ty.decay == control.decay then pure e
+      else pickGenericArm f ctx control rest dflt loc
 
 /-- Check a call: the callee classifies as a project function, a library
 signature, or a value of function-pointer type. -/
@@ -957,7 +981,7 @@ def callLibrary (fuel : Nat) (ctx : Ctx) (name : String) (ps : List LibParam)
         go fixed tes
       if !ok || !kindsOk then
         fail ctx.unit "CabsEcall" loc s!"arguments do not match the signature of {name}"
-      else pure (.call (.ident name .libFunc (libFuncTy ps ret)) tes .direct (libResultTy ret))
+      else pure (.call (.ident name .libFunc (libFuncTy name ps ret)) tes .direct (libCResult name ret))
 
 /-- Check a call through a function-pointer value. -/
 def callValue (fuel : Nat) (ctx : Ctx) (callee : cabs_expression)
@@ -971,34 +995,28 @@ def callValue (fuel : Nat) (ctx : Ctx) (callee : cabs_expression)
       | .ptr (.func ret params variadic) => do
           let tes ← checkExprList f ctx args
           let ok ← checkArgsAgainst f ctx params variadic tes loc
-          if !ok then fail ctx.unit "CabsEcall" loc
-            "arguments do not match the called function pointer's type"
+          if !ok then (fail ctx.unit "CabsEcall" loc
+            "arguments do not match the called function pointer's type")
           else pure (.call ce tes .indirect ret)
       | _ => (fail ctx.unit "CabsEcall" loc
           s!"called object has type {CTy.fmt ce.ty}, not a function or function pointer")
-/-- Check an argument list against a declared parameter list. -/
+/-- The declared parameters' arguments are assignment-compatible, position by
+position; extra arguments are unconstrained. -/
+def prefixOk : List CTy → List TExpr → Bool
+  | [], _ => true
+  | p :: ps, t :: ts => assignOk p t && prefixOk ps ts
+  | _ :: _, [] => false
+
+/-- Check an argument list against a declared parameter list. A variadic
+prototype supplies at least its declared parameters; a fixed prototype exactly
+its declared parameters. -/
 def checkArgsAgainst (fuel : Nat) (ctx : Ctx) (params : List CTy) (variadic : Bool)
     (tes : List TExpr) (loc : CerbLocation.Loc) : M Bool :=
   match fuel with
   | 0 => fail ctx.unit "CabsEcall" loc "checker fuel exhausted"
   | f + 1 =>
-    if variadic then
-      if tes.length < params.length then pure false
-      else
-        let rec go (ps : List CTy) (ts : List TExpr) : Bool :=
-          match ps, ts with
-          | [], _ => true
-          | p :: ps, t :: ts => assignOk p t && go ps ts
-          | _, [] => false
-        pure (go params tes)
-    else if tes.length ≠ params.length then pure false
-    else
-      let rec go (ps : List CTy) (ts : List TExpr) : Bool :=
-        match ps, ts with
-        | [], [] => true
-        | p :: ps, t :: ts => assignOk p t && go ps ts
-        | _, _ => false
-      pure (go params tes)
+    if variadic then pure (tes.length ≥ params.length && prefixOk params tes)
+    else pure (tes.length = params.length && prefixOk params tes)
 
 /-- Check a list of expressions. -/
 def checkExprList (fuel : Nat) (ctx : Ctx) (es : List cabs_expression) : M (List TExpr) :=
@@ -1029,25 +1047,27 @@ def checkInit (fuel : Nat) (ctx : Ctx) (ty : CTy) (i : initializer_) : M TInit :
                 | some bytes =>
                     if CTy.stringFits ty bytes.length then do
                       let te ← checkExpr f ctx e
-                      pure (.expr te)
+                      pure (TInit.expr te)
                     else (fail ctx.unit "Init_expr" loc
                         s!"string of {bytes.length} bytes does not fit {CTy.fmt ty}")
                 | none => fail ctx.unit "Init_expr" loc "undecodable string literal"
-            | _ => fail ctx.unit "Init_expr" (cabsExprLoc e)
-                "an array initializer must be a string literal or a brace list"
+            | _ => (fail ctx.unit "Init_expr" (cabsExprLoc e)
+                "an array initializer must be a string literal or a brace list")
         | .record tag size align => do
             let te ← checkExpr f ctx e
-            if assignOk ty te then pure (.expr te)
-            else fail ctx.unit "Init_expr" (cabsExprLoc e)
-              s!"cannot initialize {CTy.fmt ty} from {CTy.fmt te.ty}"
-        | .opaque tag => fail ctx.unit "Init_expr" (cabsExprLoc e)
-            s!"aggregate initializer for opaque record {tag}"
+            if assignOk ty te then pure (TInit.expr te)
+            else (fail ctx.unit "Init_expr" (cabsExprLoc e)
+              s!"cannot initialize {CTy.fmt ty} from {CTy.fmt te.ty}")
+        | .opaque tag => (fail ctx.unit "Init_expr" (cabsExprLoc e)
+            s!"aggregate initializer for opaque record {tag}")
         | _ => do
             let te ← checkExpr f ctx e
-            if assignOk ty te then pure (.expr te)
-            else fail ctx.unit "Init_expr" (cabsExprLoc e)
-              s!"cannot initialize {CTy.fmt ty} from {CTy.fmt te.ty}"
-    | .Init_list loc items => checkInitList f ctx ty items
+            if assignOk ty te then pure (TInit.expr te)
+            else (fail ctx.unit "Init_expr" (cabsExprLoc e)
+              s!"cannot initialize {CTy.fmt ty} from {CTy.fmt te.ty}")
+    | .Init_list loc items => do
+        let xs ← checkInitList f ctx ty items
+        pure (TInit.list xs)
 
 /-- Check an initializer list positionally against a target type. -/
 def checkInitList (fuel : Nat) (ctx : Ctx) (ty : CTy)
@@ -1058,98 +1078,109 @@ def checkInitList (fuel : Nat) (ctx : Ctx) (ty : CTy)
     let firstDesignator := items.findSome? (fun it => it.1)
     match firstDesignator with
     | some _ =>
-        fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-          "designated initializers are outside the admitted surface"
+        (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+          "designated initializers are outside the admitted surface")
     | none =>
       match ty with
       | .array elem n => do
           if n ≠ 0 && items.length > n then
-            fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-              s!"too many entries for {CTy.fmt ty}"
-          else do
-            let rec go (its : List (Option (List designator) × initializer_))
-                (acc : List TInit) : M (List TInit) :=
-              match its with
-              | [] => pure acc
-              | (_, i) :: rest => do
-                  let ti ← checkInit f ctx elem i
-                  go rest (acc ++ [ti])
-            pure (.list (← go items []))
+            (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+              s!"too many entries for {CTy.fmt ty}")
+          else checkInitArray f ctx elem items []
       | .record tag size align => do
           match ctx.prog.recordOf? tag with
           | some r => do
               if items.length > r.fields.length then
-                fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-                  s!"too many entries for {CTy.fmt ty}"
-              else do
-                let rec go (its : List (Option (List designator) × initializer_))
-                    (fs : List FieldLayout) (acc : List TInit) : M (List TInit) :=
-                  match its, fs with
-                  | [], _ => pure acc
-                  | (_, i) :: rest, fl :: frest => do
-                      let ti ← checkInit f ctx (CTy.ofOTy fl.ty) i
-                      match ti, fl.bitWidth with
-                      | .expr (.intConst v _), some w =>
-                          if v < 0 || v ≥ (2 : Int) ^ w then
-                            fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-                              s!"initializer {v} does not fit bitfield {fl.name}:{w}"
-                          else go rest frest (acc ++ [ti])
-                      | _, _ => go rest frest (acc ++ [ti])
-                  | _, [] => fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-                      s!"too many entries for {CTy.fmt ty}"
-                pure (.list (← go items r.fields []))
-          | none => fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-              s!"aggregate initializer for opaque record {tag}"
-      | .opaque tag => fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-          s!"aggregate initializer for opaque record {tag}"
+                (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+                  s!"too many entries for {CTy.fmt ty}")
+              else checkInitRecord f ctx ty items r.fields []
+          | none => (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+              s!"aggregate initializer for opaque record {tag}")
+      | .opaque tag => (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+          s!"aggregate initializer for opaque record {tag}")
       | t =>
           match items with
           | [(_, i)] => do
               let ti ← checkInit f ctx t i
-              pure (.list [ti])
-          | _ => fail ctx.unit "Init_list" CerbLocation.Loc.unknown
-              s!"a scalar initializer must have exactly one entry, found {items.length}"
+              pure [ti]
+          | _ => (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+              s!"a scalar initializer must have exactly one entry, found {items.length}")
+
+/-- Check an array initializer's entries positionally. -/
+def checkInitArray : Nat → Ctx → CTy →
+    List (Option (List designator) × initializer_) → List TInit → M (List TInit)
+  | 0, ctx, _, _, _ => fail ctx.unit "Init_list" CerbLocation.Loc.unknown "checker fuel exhausted"
+  | _, _, _, [], acc => pure acc
+  | f + 1, ctx, elem, (_, i) :: rest, acc => do
+      let ti ← checkInit f ctx elem i
+      checkInitArray f ctx elem rest (acc ++ [ti])
+
+/-- Check a record initializer's entries against the packed member order,
+including a constant bitfield entry's width. -/
+def checkInitRecord : Nat → Ctx → CTy → List (Option (List designator) × initializer_) →
+    List FieldLayout → List TInit → M (List TInit)
+  | 0, ctx, _, _, _, _ => fail ctx.unit "Init_list" CerbLocation.Loc.unknown "checker fuel exhausted"
+  | _, _, _, [], _, acc => pure acc
+  | _, ctx, ty, _, [], _ =>
+      fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+        s!"too many entries for {CTy.fmt ty}"
+  | f + 1, ctx, ty, (_, i) :: rest, fl :: frest, acc => do
+      let ti ← checkInit f ctx (CTy.ofOTy fl.ty) i
+      match ti, fl.bitWidth with
+      | TInit.expr (TExpr.intConst v _), some w =>
+          if v < 0 || v ≥ (2 : Int) ^ w then
+            (fail ctx.unit "Init_list" CerbLocation.Loc.unknown
+              s!"initializer {v} does not fit bitfield {fl.name}:{w}")
+          else checkInitRecord f ctx ty rest frest (acc ++ [ti])
+      | _, _ => checkInitRecord f ctx ty rest frest (acc ++ [ti])
 
 /-- Check a statement. -/
 def checkStmt (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
-    (loops switches : Nat) (s : cabs_statement) : M TStmt :=
+    (inLoop inSwitch : Bool) (s : cabs_statement) : M TStmt :=
   match fuel with
   | 0 => fail ctx.unit "CabsStatement" (cabsStmtLoc s) "checker fuel exhausted"
   | f + 1 =>
     match s with
-    | .CabsStatement loc _ body => checkStmtAt f ctx ret labels loops switches body loc
+    | .CabsStatement loc _ body => checkStmtAt f ctx ret labels inLoop inSwitch body loc
 
 /-- Check a statement's constructor. -/
 def checkStmtAt (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
-    (loops switches : Nat) (s : cabs_statement_) (loc : CerbLocation.Loc) : M TStmt :=
+    (inLoop inSwitch : Bool) (s : cabs_statement_) (loc : CerbLocation.Loc) : M TStmt :=
   match fuel with
   | 0 => fail ctx.unit "CabsStatement" loc "checker fuel exhausted"
   | f + 1 =>
     match s with
     | .CabsSlabel (Identifier _ name) body => do
         bumpS "CabsSlabel"
-        let b ← checkStmt f ctx ret labels loops switches body
-        pure (.label name b)
+        let b ← checkStmt f ctx ret labels inLoop inSwitch body
+        pure (TStmt.label name b)
     | .CabsScase e body => do
         bumpS "CabsScase"
-        match evalConstInt ctx.prog.enumConstants e with
+        match evalConstIntWith
+          (fun tn => match resolveTypeName f ctx (noTypeof ctx.unit) tn (cabsTypeNameLoc tn) with
+            | .ok t => some t.sizeOf
+            | .error _ => none)
+          (fun ex => match pureTypeof f ctx ex with
+            | .ok t => some t.sizeOf
+            | .error _ => none)
+          ctx.prog.enumConstants e with
         | some v =>
-            if switches = 0 then fail ctx.unit "CabsScase" loc "case label outside a switch"
+            if !inSwitch then fail ctx.unit "CabsScase" loc "case label outside a switch"
             else do
-              let b ← checkStmt f ctx ret labels loops switches body
-              pure (.case v b)
-        | none => fail ctx.unit "CabsScase" (cabsExprLoc e)
-            "case value is not a constant integer expression"
+              let b ← checkStmt f ctx ret labels inLoop inSwitch body
+              pure (TStmt.case v b)
+        | none => (fail ctx.unit "CabsScase" (cabsExprLoc e)
+            "case value is not a constant integer expression")
     | .CabsSdefault body => do
         bumpS "CabsSdefault"
-        if switches = 0 then fail ctx.unit "CabsSdefault" loc "default label outside a switch"
+        if !inSwitch then fail ctx.unit "CabsSdefault" loc "default label outside a switch"
         else do
-          let b ← checkStmt f ctx ret labels loops switches body
-          pure (.default b)
+          let b ← checkStmt f ctx ret labels inLoop inSwitch body
+          pure (TStmt.default b)
     | .CabsSblock ss => do
         bumpS "CabsSblock"
-        let bs ← checkStmtList f ctx ret labels loops switches ss
-        pure (.block bs)
+        let bs ← checkStmtList f ctx ret labels inLoop inSwitch ss
+        pure (TStmt.block bs)
     | .CabsSdecl d => do
         bumpS "CabsSdecl"
         let (st, _) ← checkDecl f ctx d
@@ -1162,37 +1193,37 @@ def checkStmtAt (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
     | .CabsSexpr e => do
         bumpS "CabsSexpr"
         let te ← checkExpr f ctx e
-        pure (.expr te)
+        pure (TStmt.expr te)
     | .CabsSif c t e => do
         bumpS "CabsSif"
         let tc ← checkExpr f ctx c
         if !tc.ty.isScalar then fail ctx.unit "CabsSif" loc "condition is not a scalar"
         else do
-          let tt ← checkStmt f ctx ret labels loops switches t
+          let tt ← checkStmt f ctx ret labels inLoop inSwitch t
           let te ← match e with
-            | some s => some <$> checkStmt f ctx ret labels loops switches s
+            | some s => some <$> checkStmt f ctx ret labels inLoop inSwitch s
             | none => pure none
-          pure (.ifThen tc tt te)
+          pure (TStmt.ifThen tc tt te)
     | .CabsSswitch c body => do
         bumpS "CabsSswitch"
         let tc ← checkExpr f ctx c
         if !tc.ty.isInteger then fail ctx.unit "CabsSswitch" loc "switch condition is not an integer"
         else do
-          let b ← checkStmt f ctx ret labels loops (switches + 1) body
-          pure (.switch tc b)
+          let b ← checkStmt f ctx ret labels inLoop true body
+          pure (TStmt.switch tc b)
     | .CabsSwhile c body => do
         bumpS "CabsSwhile"
         let tc ← checkExpr f ctx c
         if !tc.ty.isScalar then fail ctx.unit "CabsSwhile" loc "condition is not a scalar"
         else do
-          let b ← checkStmt f ctx ret labels (loops + 1) switches body
-          pure (.while tc b)
+          let b ← checkStmt f ctx ret labels true inSwitch body
+          pure (TStmt.while tc b)
     | .CabsSdo c body => do
         bumpS "CabsSdo"
         let tc ← checkExpr f ctx c
-        let b ← checkStmt f ctx ret labels (loops + 1) switches body
+        let b ← checkStmt f ctx ret labels true inSwitch body
         if !tc.ty.isScalar then fail ctx.unit "CabsSdo" loc "condition is not a scalar"
-        else pure (.doWhile b tc)
+        else pure (TStmt.doWhile b tc)
     | .CabsSfor init cond post body => do
         bumpS "CabsSfor"
         let (initStmt, ctx') ← match init with
@@ -1212,36 +1243,36 @@ def checkStmtAt (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
         let postTe ← match post with
           | some e => some <$> checkExpr f ctx' e
           | none => pure none
-        let b ← checkStmt f ctx' ret labels (loops + 1) switches body
-        pure (.forLoop initStmt condTe postTe b)
+        let b ← checkStmt f ctx' ret labels true inSwitch body
+        pure (TStmt.forLoop initStmt condTe postTe b)
     | .CabsSgoto (Identifier _ name) => do
         bumpS "CabsSgoto"
-        if labels.contains name then pure (.goto name)
+        if labels.contains name then pure (TStmt.goto name)
         else fail ctx.unit "CabsSgoto" loc s!"goto to unknown label {name}"
     | .CabsScontinue => do
         bumpS "CabsScontinue"
-        if loops = 0 then fail ctx.unit "CabsScontinue" loc "continue outside a loop"
+        if !inLoop then fail ctx.unit "CabsScontinue" loc "continue outside a loop"
         else pure .continue
     | .CabsSbreak => do
         bumpS "CabsSbreak"
-        if loops = 0 && switches = 0 then fail ctx.unit "CabsSbreak" loc "break outside a loop or switch"
+        if !inLoop && !inSwitch then fail ctx.unit "CabsSbreak" loc "break outside a loop or switch"
         else pure .break
     | .CabsSreturn e => do
         bumpS "CabsSreturn"
         match e with
-        | none => pure (.return none)
+        | none => pure (TStmt.return none)
         | some e => do
             let te ← checkExpr f ctx e
             if ret.isVoid then
-              if te.ty.isVoid then pure (.return (some te))
-              else fail ctx.unit "CabsSreturn" (cabsExprLoc e)
-                s!"a void function cannot return a value of type {CTy.fmt te.ty}"
-            else if assignOk ret te then pure (.return (some te))
-            else fail ctx.unit "CabsSreturn" (cabsExprLoc e)
-              s!"cannot return {CTy.fmt te.ty} from a function returning {CTy.fmt ret}"
+              if te.ty.isVoid then pure (TStmt.return (some te))
+              else (fail ctx.unit "CabsSreturn" (cabsExprLoc e)
+                s!"a void function cannot return a value of type {CTy.fmt te.ty}")
+            else if assignOk ret te then pure (TStmt.return (some te))
+            else (fail ctx.unit "CabsSreturn" (cabsExprLoc e)
+              s!"cannot return {CTy.fmt te.ty} from a function returning {CTy.fmt ret}")
     | .CabsSpar _ =>
         fail ctx.unit "CabsSpar" loc "the parallel-statement form is outside the admitted surface"
-    | .CabsSasm _ _ _ _ =>
+    | .CabsSasm _ _ _ =>
         fail ctx.unit "CabsSasm" loc "inline assembly is outside the admitted surface"
     | .CabsScaseGNU _ _ _ =>
         fail ctx.unit "CabsScaseGNU" loc "GNU case ranges are outside the admitted surface"
@@ -1251,7 +1282,7 @@ def checkStmtAt (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
 /-- Check a statement list, extending the visible bindings across declarations
 in the block. -/
 def checkStmtList (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
-    (loops switches : Nat) : List cabs_statement → M (List TStmt)
+    (inLoop inSwitch : Bool) : List cabs_statement → M (List TStmt)
   | [] => pure []
   | .CabsStatement _ _ (.CabsSdecl d) :: rest => match fuel with
     | 0 => fail ctx.unit "CabsSblock" CerbLocation.Loc.unknown "checker fuel exhausted"
@@ -1259,15 +1290,15 @@ def checkStmtList (fuel : Nat) (ctx : Ctx) (ret : CTy) (labels : List String)
         bumpS "CabsSdecl"
         let (st, binds) ← checkDecl f ctx d
         let ctx' := { ctx with locals := binds ++ ctx.locals }
-        let more ← checkStmtList f ctx' ret labels loops switches rest
+        let more ← checkStmtList f ctx' ret labels inLoop inSwitch rest
         match st with
         | some s => pure (s :: more)
         | none => pure more
   | s :: rest => match fuel with
     | 0 => fail ctx.unit "CabsSblock" CerbLocation.Loc.unknown "checker fuel exhausted"
     | f + 1 => do
-        let one ← checkStmt f ctx ret labels loops switches s
-        let more ← checkStmtList f ctx ret labels loops switches rest
+        let one ← checkStmt f ctx ret labels inLoop inSwitch s
+        let more ← checkStmtList f ctx ret labels inLoop inSwitch rest
         pure (one :: more)
 
 /-- Check a declaration; return its initializer statement and its bindings. -/
@@ -1279,25 +1310,31 @@ def checkDecl (fuel : Nat) (ctx : Ctx) (d : cabs_declaration) :
     match d with
     | .Declaration_base _ specs decls =>
         if specs.storage_classes.contains .SC_typedef then
-          fail ctx.unit "SC_typedef" CerbLocation.Loc.unknown
-            "a typedef inside a block is outside the admitted surface"
+          (fail ctx.unit "SC_typedef" CerbLocation.Loc.unknown
+            "a typedef inside a block is outside the admitted surface")
         else do
           let (entries, binds) ← checkInitDecls f ctx specs decls
           if entries.isEmpty then pure (none, binds)
           else pure (some (.decl entries), binds)
     | .Declaration_static_assert (.Static_assert e msg) =>
-        match evalConstInt ctx.prog.enumConstants e with
+        match evalConstIntWith
+          (fun tn => match resolveTypeName f ctx (noTypeof ctx.unit) tn (cabsTypeNameLoc tn) with
+            | .ok t => some t.sizeOf
+            | .error _ => none)
+          (fun ex => match pureTypeof f ctx ex with
+            | .ok t => some t.sizeOf
+            | .error _ => none)
+          ctx.prog.enumConstants e with
         | some v =>
             if v = 0 then
-              fail ctx.unit "Declaration_static_assert" (cabsExprLoc e)
-                s!"static assertion failed: {staticAssertText msg}"
+              (fail ctx.unit "Declaration_static_assert" (cabsExprLoc e)
+                s!"static assertion failed: {staticAssertText msg}")
             else pure (none, [])
-        | none => fail ctx.unit "Declaration_static_assert" (cabsExprLoc e)
-            "static assertion is not a constant expression"
+        | none => (fail ctx.unit "Declaration_static_assert" (cabsExprLoc e)
+            "static assertion is not a constant expression")
     | .Declaration_attribute _ =>
-        fail ctx.unit "Declaration_attribute" CerbLocation.Loc.unknown
-          "declaration attributes are outside the admitted surface"
-
+        (fail ctx.unit "Declaration_attribute" CerbLocation.Loc.unknown
+          "declaration attributes are outside the admitted surface")
 /-- Check a declaration's init-declarators. -/
 def checkInitDecls (fuel : Nat) (ctx : Ctx) (specs : specifiers)
     (decls : List init_declarator) :
@@ -1325,15 +1362,19 @@ def checkInitDecls (fuel : Nat) (ctx : Ctx) (specs : specifiers)
 /-- The types of a `typeof` operand, checked by the expression rules. The
 resolved type is the operand's checked type; the operand itself is not a term
 of the IR, so its side tables are not retained. -/
-def typeofTy (fuel : Nat) (ctx : Ctx) (e : cabs_expression) : M CTy := do
-  let te ← checkExpr fuel ctx e
-  pure te.ty
+def typeofTy : Nat → Ctx → cabs_expression → M CTy
+  | 0, _, _ => fail "" "TSpec_typeof_expr" CerbLocation.Loc.unknown "checker fuel exhausted"
+  | f + 1, ctx, e => do
+      let te ← checkExpr f ctx e
+      pure te.ty
 
 /-- The pure `typeof` callback for the type resolver, evaluated against the
 checker at a strictly smaller fuel. -/
 def pureTypeof : Nat → Ctx → TypeofFn
-  | 0, _, _ => .error { unit := "", construct := "TSpec_typeof_expr"
-      loc := CerbLocation.Loc.unknown, reason := "checker fuel exhausted" }
+  | 0, _, _ =>
+      .error { unit := "", construct := "TSpec_typeof_expr"
+               loc := CerbLocation.Loc.unknown
+               reason := "checker fuel exhausted" }
   | f + 1, ctx, e =>
       match (typeofTy f ctx e) {} with
       | (.ok t, _) => .ok t
@@ -1354,14 +1395,14 @@ def checkFuncDef (fuel : Nat) (prog : ProgramCtx) (unit : String)
           | none => fail unit "EDecl_func" loc "function definition has no name"
         match ty with
         | .func ret params variadic => do
-            let ptl ← match declParams? d with
+            let ptl ← match declaratorParams? d with
               | some ptl => pure (ptlParams ptl)
               | none => pure []
             let rs ← liftE (resolveParamList f ctx0 (pureTypeof f ctx0) ptl)
             let named := rs.filter (fun p => !p.2.isVoid)
             if named.length ≠ params.length then
-              fail unit "EDecl_func" loc
-                "the definition's parameter list disagrees with its declared type"
+              (fail unit "EDecl_func" loc
+                "the definition's parameter list disagrees with its declared type")
             else do
               let bindings : List (String × CTy) :=
                 List.zipWith (fun (p : Option String × CTy) (t : CTy) =>
@@ -1371,21 +1412,10 @@ def checkFuncDef (fuel : Nat) (prog : ProgramCtx) (unit : String)
                 fail unit "CabsSlabel" loc "duplicate label in a function body"
               else do
                 let ctx := { ctx0 with locals := bindings }
-                let tbody ← checkStmt f ctx ret labels 0 0 body
+                let tbody ← checkStmt f ctx ret labels false false body
                 let static := specs.storage_classes.contains .SC_static
                 pure { name, ret, params := bindings, variadic, body := tbody, static }
         | _ => fail unit "EDecl_func" loc "a function definition does not have a function type"
-
-/-- The parameter list of a function declarator, if it has one. -/
-def declParams? : direct_declarator → Option parameter_type_list
-  | .DDecl_function _ ptl => some ptl
-  | .DDecl_declarator (.Declarator _ dd) => declParams? dd
-  | .DDecl_array dd _ => declParams? dd
-  | .DDecl_identifier _ _ => none
-
-/-- The parameter declarations of a parameter list. -/
-def ptlParams : parameter_type_list → List parameter_declaration
-  | .Params ps _ _ => ps
 
 /-- Check a file-scope declaration. -/
 def checkExternalDecl (fuel : Nat) (prog : ProgramCtx) (unit : String)
@@ -1405,18 +1435,24 @@ def checkExternalDecl (fuel : Nat) (prog : ProgramCtx) (unit : String)
         else
           checkExternalInitDecls f ctx specs decls
     | .Declaration_static_assert (.Static_assert e msg) =>
-        match evalConstInt prog.enumConstants e with
+        match evalConstIntWith
+          (fun tn => match resolveTypeName f ctx (noTypeof unit) tn (cabsTypeNameLoc tn) with
+            | .ok t => some t.sizeOf
+            | .error _ => none)
+          (fun ex => match pureTypeof f ctx ex with
+            | .ok t => some t.sizeOf
+            | .error _ => none)
+          prog.enumConstants e with
         | some v =>
             if v = 0 then
-              fail unit "Declaration_static_assert" (cabsExprLoc e)
-                s!"static assertion failed: {staticAssertText msg}"
+              (fail unit "Declaration_static_assert" (cabsExprLoc e)
+                s!"static assertion failed: {staticAssertText msg}")
             else pure ([], [], [])
-        | none => fail unit "Declaration_static_assert" (cabsExprLoc e)
-            "static assertion is not a constant expression"
+        | none => (fail unit "Declaration_static_assert" (cabsExprLoc e)
+            "static assertion is not a constant expression")
     | .Declaration_attribute _ =>
-        fail unit "Declaration_attribute" CerbLocation.Loc.unknown
-          "declaration attributes are outside the admitted surface"
-
+        (fail unit "Declaration_attribute" CerbLocation.Loc.unknown
+          "declaration attributes are outside the admitted surface")
 /-- Check the init-declarators of a file-scope declaration. -/
 def checkExternalInitDecls (fuel : Nat) (ctx : Ctx) (specs : specifiers)
     (decls : List init_declarator) : M (List TFunc × List TGlobal × List TDecl) :=
@@ -1431,12 +1467,12 @@ def checkExternalInitDecls (fuel : Nat) (ctx : Ctx) (specs : specifiers)
           | some n => pure n
           | none => fail ctx.unit "Declaration_base" loc "declaration has no name"
         let (fs, gs, ds) ←
-          if ty.isFunc then pure ([], [], [.func name ty])
+          if ty.isFunc then pure ([], [], [TDecl.func name ty])
           else match init with
             | some i => do
                 let ti ← checkInit f ctx ty i
                 pure ([], [.mk name ty (some ti) (specs.storage_classes.contains .SC_static)], [])
-            | none => pure ([], [], [.global name ty])
+            | none => pure ([], [], [TDecl.global name ty])
         let (fs2, gs2, ds2) ← checkExternalInitDecls f ctx specs rest
         pure (fs ++ fs2, gs ++ gs2, ds ++ ds2)
 
@@ -1453,8 +1489,8 @@ def checkExternals (fuel : Nat) (prog : ProgramCtx) (unit : String) :
               pure ([tf], [], [])
           | .EDecl_decl d => checkExternalDecl f prog unit d
           | .EDecl_magic _ => pure ([], [], [])
-          | _ => fail unit "external_declaration" CerbLocation.Loc.unknown
-              "CN declarations are outside the admitted surface"
+          | _ => (fail unit "external_declaration" CerbLocation.Loc.unknown
+              "CN declarations are outside the admitted surface")
         let (fs2, gs2, ds2) ← checkExternals f prog unit rest
         pure (fs ++ fs2, gs ++ gs2, ds ++ ds2)
 
