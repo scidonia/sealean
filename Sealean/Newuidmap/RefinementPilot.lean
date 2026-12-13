@@ -73,12 +73,12 @@ theorem cGetMyPwent_none_iff {login : Option String}
         exact ⟨h, fun cp _ hlogin => by simp at hlogin⟩
     | some c =>
         by_cases hc : c = ""
-        · simp only [cGetMyPwent, if_pos hc] at h
+        · simp only [cGetMyPwent, ite_eq_left hc] at h
           refine ⟨h, ?_⟩
           intro cp pw hlogin hne _
           obtain rfl := Option.some.inj hlogin
           exact absurd hc hne
-        · simp only [cGetMyPwent, if_neg hc] at h
+        · simp only [cGetMyPwent, ite_eq_right hc] at h
           cases hbn : byName c with
           | none =>
               simp only [hbn] at h
@@ -89,9 +89,9 @@ theorem cGetMyPwent_none_iff {login : Option String}
               cases hq
           | some q =>
               by_cases hq : q.uid = ruid
-              · simp only [hbn, if_pos hq] at h
+              · simp only [hbn, ite_eq_left hq] at h
                 cases h
-              · simp only [hbn, if_neg hq] at h
+              · simp only [hbn, ite_eq_right hq] at h
                 refine ⟨h, ?_⟩
                 intro cp pw hlogin _ hq'
                 obtain rfl := Option.some.inj hlogin
@@ -121,9 +121,9 @@ theorem cGetMyPwent_uid {login : Option String}
       exact hby ruid pw h
   | some c =>
       by_cases hc : c = ""
-      · simp only [cGetMyPwent, if_pos hc] at h
+      · simp only [cGetMyPwent, ite_eq_left hc] at h
         exact hby ruid pw h
-      · simp only [cGetMyPwent, if_neg hc] at h
+      · simp only [cGetMyPwent, ite_eq_right hc] at h
         cases hbn : byName c with
         | none =>
             simp only [hbn] at h
@@ -131,10 +131,10 @@ theorem cGetMyPwent_uid {login : Option String}
         | some q =>
             simp only [hbn] at h
             by_cases hq : q.uid = ruid
-            · simp only [if_pos hq] at h
+            · simp only [ite_eq_left hq] at h
               obtain rfl := Option.some.inj h
               exact hq
-            · simp only [if_neg hq] at h
+            · simp only [ite_eq_right hq] at h
               exact hby ruid pw h
 
 theorem cGetMyPwent_caller {login : Option String}
@@ -158,10 +158,10 @@ theorem cRangeCount_shape {argc : Int} (h2 : 2 ≤ argc) (hmod : argc % 3 = 2) :
   have hc : cRangeCount argc = argc / 3 := cRangeCount_eq argc
   constructor <;> omega
 
-theorem cRangeCount_reject {argc : Int} (h2 : 2 ≤ argc) (hmod : argc % 3 ≠ 2) :
+theorem cRangeCount_reject {argc : Int} (hmod : argc % 3 ≠ 2) :
     cRangeCount argc * 3 ≠ argc - 2 := by
-  have hc : cRangeCount argc = argc / 3 := cRangeCount_eq argc
-  omega
+  have hc : cRangeCount argc = argc / 3 := by simp [cRangeCount]
+  rw [hc]; omega
 
 theorem cRangeCount_of_shape {argc n : Nat} (h : argc = 2 + 3 * n) :
     cRangeCount (argc : Int) = (n : Int) ∧
