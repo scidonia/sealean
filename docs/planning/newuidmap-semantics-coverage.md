@@ -53,12 +53,14 @@ executor's `(WState × Val)` cannot carry.
 The admission executor executes the whole admitted link closure's terms. Over
 the recorded dumps, every one of the eighteen units of
 `c/newuidmap/admission/closure.tsv` is imported from its Clang AST, typed by
-`Admission/Check.lean`, linked by `Admission/Link.lean` (`link`, `:326`; the
-pinned list is `closureUnits`, `:350`, with `closureUnits_length = 18`), and
-initialised by `Admission/Init.lean` (`initializeProgram`, `:139`). The
-initialisation reserves the errno cell, interns the strings, allocates the
-globals and runs the static initialisers. The gate's replay pins the closure's
-import, typing, link and initialisation, and the admission gate's construct
+`Admission/Check.lean`, composed into the executor's link-time tables from the
+typed units (`ExecCtx.ofUnits`; the pinned list is `closureUnits`,
+`Admission/Link.lean:350`, with `closureUnits_length = 18`), and initialised by
+`Admission/Init.lean` (`initializeProgram`, `:139`). The initialisation reserves
+the errno cell, interns the strings, allocates the globals and runs the static
+initialisers. The gate's replay pins the closure's import, typing, link-time
+tables and initialisation (it does not invoke the admission gate's `--closure`
+link rows), and the admission gate's construct
 witnesses exercise the executor's rules on *hand-built* admitted terms; the
 witnesses are not the closure's own function bodies. Executing each unit's body
 on inputs is the flow item's workload (S6); this item establishes the executor
@@ -69,9 +71,11 @@ The execution of a typed function is `runProgram`/`runUnit`/`runDef`
 over the compiled instruction machine (`compileStmt` :106, `machineAt` :641).
 The executor's construct surface is cited by the ladder: every admitted
 `TExpr`/`TStmt` constructor (`Admission/IR.lean:61-131`) has a rule in
-`Admission/Eval.lean` or `Admission/Exec.lean`, and the closure's recorded
-typed units carry the constructor counts the gate re-reads
-(`TypedUnit.exprCounts`/`stmtCounts`, `Admission/IR.lean:190-196`).
+`Admission/Eval.lean` or `Admission/Exec.lean`; the closure's typed units carry
+per-constructor counts (`TypedUnit.exprCounts`/`stmtCounts`,
+`Admission/IR.lean:190-196`) that the admission gate prints. The ladder's
+per-kind checks use the committed C-level census; the per-constructor
+kind-to-typed-spelling cross-check is a recorded residual (§8).
 
 ## 3. The coverage ladder
 
@@ -150,9 +154,10 @@ is followed by `readErrno obj'.mem = .ok e`, via the object-model
 `Sealean/Semantics/ExternWorld.lean:196-231`). The concrete instance is
 `externStep_malloc_reconciled`: the `malloc` row
 (`Sealean/Semantics/ExternFd.lean:2205`), signature `.size → .ptr .void`
-(`Typing.lean:422`), and the witness pair of `malloc_witness`
-(`ExternFd.lean:2423`) through a hand-built oracle and the initialised errno
-state.
+(`Typing.lean:422`), and a hand-built oracle answering the allocation at the
+initialised heap, whose post is `allocPost_mallocMem` (`Reconcile.lean`). The
+literal `malloc_witness` pair is at `Mem.empty` with next identity 1 and cannot
+satisfy `allocPost` at the errno-state heap (next identity `2 ^ 20 + 1`).
 
 The source layer's own gap is unchanged and explicit: `externExec` is not
 claimed to refine the row, `memOfWorld_errno_blind` (S0) stays true, and the
@@ -195,9 +200,10 @@ residual in §8.
 `uint64_t seven(void) { return 7; }`: the executor run returns `.int 7` and the
 source run of the same program returns `.int 7`, so the predicate is not
 vacuous. The executor half is a kernel-reduced computation at a small fuel; the
-source half is the one-step `SHaltsTo` composition followed by
-`SHaltsTo_deterministic` and `SDiverges_not_halts`, the same idiom S0 used for
-`twoStmt`.
+source half is the one-step `SHaltsTo` composition and the specialised
+`seven_step_ret_outcome` / `seven_halts_ret_outcome` helpers
+(`Refinement.lean:143-181`), which restate the terminal-uniqueness and
+no-divergence consequences for this witness state.
 
 ## 6. The deterministic gate
 
@@ -208,13 +214,14 @@ The gate is `tests/frontend/semantics-coverage/run.sh`. Its modes:
   checks and the final `PASS census residuals=1`; `--negative` adds the render
   and census-sums mutation controls.
 - `--replay --dumps DIR --source DIR --build DIR`: runs the admission gate's
-  import, link, initialisation and hand-built construct witnesses twice over the
-  recorded dumps and requires byte-identical output, the eighteen `PASS type`
+  import, typing, link-time tables, initialisation and hand-built construct
+  witnesses twice over the recorded dumps and requires byte-identical output,
+  the eighteen `PASS type`
   and `PASS init` rows, and the deterministic-import row. The typed import rows
   and the initialisation rows are the closure's; the construct witnesses are
   the admission gate's own terms, not the closure's bodies.
 - `--docs`: requires this page's route, mode, residual-count, reconciliation
-  and heap-limit wording and the axiom table.
+  and heap-limit wording; the axiom table is the `--axioms` mode's.
 - `--axioms`: the kernel census over the new theorems.
 
 The determinism criterion is not "the report looks right": the gate compares
@@ -288,7 +295,7 @@ the list is explicit.
 | source-layer errno (`strtou`'s `ERANGE` read) | adding errno to `SState` breaks the helper closure; the executor's cell is the observed channel | the item that reopens §1 |
 | source frontend lowerings (the fifteen `frontend-gap` kinds) | not needed on this branch: the closure is imported, not translated | a frontend item, or the unification branch |
 | `strtoumax`/`strtoimax` at base 0 | the pinned call is base 0 while the frozen row is base 10 | the extern-contract item |
-| executing the closure's own function bodies | the replay pins import, typing, link and initialisation and the admission gate's hand-built construct witnesses; the units' bodies are not invoked | S6 |
+| executing the closure's own function bodies | the replay pins import, typing, link-time tables and initialisation and the admission gate's hand-built construct witnesses; the units' bodies are not invoked | S6 |
 | per-constructor kind→typed-spelling census cross-check | the ladder's dispositions rest on the committed C-level census and the admission gate's typed import rows; the mapping check is not implemented | a coverage follow-up |
 | `main` with argv and `/etc/subuid` | R6's pilot flow (admission page §14.11) | S6 |
 | IR retirement/unification | rejected by §1 | — |
@@ -344,7 +351,7 @@ census and reports an empty `excess` list for every row. All three receipts are
 
 | module | source sha256 | receipt | trace sha256 | build log sha256 | jobs |
 | --- | --- | --- | --- | --- | --- |
-| `Coverage.lean` | `1df8c03c…` | `evidence-s1/coverage/coverage/proof-receipt.json` (`be0999a3…`) | `8858a35d…` | `777ed76a…` | 14 |
+| `Coverage.lean` | `339f6674…` | `evidence-s1/coverage2/coverage/proof-receipt.json` (`3c6eb004…`) | `ea4652b2…` | `7ddcd051…` | 14 |
 | `Reconcile.lean` | `3e96430d…` | `evidence-s1/reconcile/reconcile/proof-receipt.json` (`51cc1411…`) | `b7c9b575…` | `6fc61aa6…` | 34 |
 | `Refinement.lean` | `06244f3c…` | `evidence-s1/refinement/refinement/proof-receipt.json` (`b5932102…`) | `4415abc2…` | `f5aa0fa3…` | 64 |
 

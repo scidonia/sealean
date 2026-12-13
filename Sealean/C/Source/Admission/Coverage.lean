@@ -21,8 +21,10 @@ import Sealean.C.Source.Admission.IR
 namespace Sealean.C.Source.Admission
 
 /-- What an executor rule and a source rule the construct has, and how it is
-dispositioned. Strings are the constructor spellings; the gate checks them
-against the typed census. -/
+dispositioned. Strings are the constructor spellings; the gate checks the
+committed rendering against the table, and the per-constructor typed
+cross-check is a recorded residual (the gate's ladder-sums check reads the
+C-level census). -/
 inductive CoverageDisposition where
   | executed | witnessed | frontendGap | offProfile | residual
   deriving DecidableEq, Repr, BEq
