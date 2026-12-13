@@ -137,11 +137,18 @@ or reachability claim is made.
 ## newuidmap
 
 The newuidmap authorization theory is a model-level Lean development of the UID-map
-policy, the pinned check-and-format path and the `/etc/subuid` environment. It does
-not claim C source execution, compilation or kernel application.
+policy, the pinned check-and-format path and the `/etc/subuid` environment. A
+kernel-checked refinement extends it to the pinned shadow-utils closure at a stated
+boundary: its theorems relate Lean transcriptions of the admitted control flow to
+the theory for every admitted input, while the agreement between each transcription
+and its admitted typed IR body is a named premise, not a theorem, so the
+source-level reading holds only through that premise. Neither part claims compiler,
+binary, ABI, linker, machine-code or kernel-application correspondence.
 
-- [docs/newuidmap.md](docs/newuidmap.md) — the programme record: theorem chain, axioms, source gates, build and differential results, boundary.
+- [docs/newuidmap.md](docs/newuidmap.md) — the programme record: the model theorem chain, axioms, source gates, build and differential results and boundary, and §13–§19's refinement theorem, axioms, admission gate, trusted contracts and exclusions.
 - [docs/planning/ROADMAP.newuidmap.md](docs/planning/ROADMAP.newuidmap.md) — the N0–N14 work DAG.
+- [docs/planning/ROADMAP.newuidmap-refinement.md](docs/planning/ROADMAP.newuidmap-refinement.md) — the R0–R8 refinement DAG.
+- Refinement item pages: [admission](docs/planning/newuidmap-refinement-admission.md), [importer](docs/planning/newuidmap-refinement-importer.md), [ABI](docs/planning/newuidmap-refinement-abi.md), [extern contracts](docs/planning/newuidmap-refinement-extern.md), [units](docs/planning/newuidmap-refinement-units.md), [pilot](docs/planning/newuidmap-refinement-pilot.md) and [environment](docs/planning/newuidmap-refinement-env.md).
 - [docs/planning/newuidmap-policy.md](docs/planning/newuidmap-policy.md) — `Covers`/`Authorized` and the endpoint decision.
 - [docs/planning/newuidmap-source-pin.md](docs/planning/newuidmap-source-pin.md) — the shadow-utils pin and LP64 profile.
 - Item pages: [conversion](docs/planning/newuidmap-conversion.md), [allocation](docs/planning/newuidmap-alloc.md), [extern contracts](docs/planning/newuidmap-extern.md), [serializer](docs/planning/newuidmap-serialize.md), [grammar admission](docs/planning/newuidmap-grammar.md), [file backend](docs/planning/newuidmap-file.md), [verifier](docs/planning/newuidmap-verify.md), [write request](docs/planning/newuidmap-write.md), [pilot](docs/planning/newuidmap-pilot.md), [environment](docs/planning/newuidmap-env.md) and [differential](docs/planning/newuidmap-differential.md).

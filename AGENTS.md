@@ -106,6 +106,24 @@ nix dev shell; `lake build` is the whole build.
   `--e2e-fixtures`, `--docs` and `--rows --reference EXE` need neither. The trace
   check needs Lean.
 
+- newuidmap refinement checks (conditional): none is part of `lake build`. The
+  admission gate reads the committed admission tables and, with the pinned tree,
+  re-derives them: `bash tests/newuidmap/refinement/admission/run.sh --closure
+  --registry --negative --source DIR`; `--witness` and `--import` also need the
+  recorded dumps and configured build (`--dumps DIR/admission --source DIR
+  --build DIR`); `--docs` checks the admission page. The three item gates build
+  their module, scan for `sorry`, and require exactly one `#print axioms` report
+  per census name within `{propext, Classical.choice, Quot.sound}`:
+  `bash tests/newuidmap/refinement/units/run.sh --group all --transcript --docs`,
+  `.../pilot/run.sh --transcript --docs` (it re-runs the units transcript) and
+  `.../env/run.sh --transcript --docs`, each with `--dumps`, `--source` and
+  `--build`. The modules are `Sealean/Newuidmap/Refinement.lean`,
+  `RefinementPilot.lean` and `RefinementEnv.lean`; the record is
+  `docs/newuidmap.md` §13–§19; the observed gate rows are on the item pages (the
+  admission page §14.10 for the admission gate). The admission inputs are built
+  by the admission page §12 from the pinned shadow-utils checkout the newuidmap
+  checks above use.
+
 ## Allowed axioms
 
 Every theorem may depend only on `propext`, `Classical.choice` and `Quot.sound`.

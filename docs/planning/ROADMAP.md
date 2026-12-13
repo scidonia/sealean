@@ -556,9 +556,9 @@ policy, the pinned conversion and serializer, the allocation and extern contract
 the file-backend scan, the verifier and write request at the model's `write_full`
 step, the pilot composition, and the `/etc/subuid` parse and owner resolution. The
 pinned source is shadow-utils `038dee1d`; the record is
-[../newuidmap.md](../newuidmap.md). The chain is Lean over the model's definitions:
-it does not claim C source execution, compilation, compiler/binary correspondence,
-kernel application of a mapping, or an NSS plugin.
+[../newuidmap.md](../newuidmap.md). The model chain is Lean over the model's
+definitions; the refinement below holds at its trusted-transcription boundary, and
+compiler, binary, ABI, linker, kernel and NSS correspondence stays excluded.
 
 ## newuidmap refinement programme (scope decision)
 
@@ -586,3 +586,25 @@ grant/refusal correspondence unless a later item closes it. The libc and syscall
 interface is a trusted contract layer enumerated in the record. This paragraph
 is the scope decision this file requires for a correspondence claim; the
 programme is [ROADMAP.newuidmap-refinement.md](ROADMAP.newuidmap-refinement.md).
+
+### Delivery status
+
+The refinement programme is delivered (R0–R8). Sections 13–19 of
+[../newuidmap.md](../newuidmap.md) state the all-input refinement theorem at its
+trusted-transcription boundary — the agreement between each Lean transcription and
+its admitted typed IR body is a named premise, not a theorem, so the source-level
+reading, including this section's "executed under SeaLean's C semantics", holds
+only through that premise — and its axioms, the admission gate reproduction, the
+trusted contracts and assumptions,
+the corpus demoted to regression fixtures, and the revised exclusions; the item
+pages [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) and
+its six siblings are normative for their own statements. The gates are
+`tests/newuidmap/refinement/admission/run.sh` (modes `--closure`, `--registry`,
+`--negative`, `--witness`, `--import`, `--docs`),
+`tests/newuidmap/refinement/units/run.sh`,
+`tests/newuidmap/refinement/pilot/run.sh` and
+`tests/newuidmap/refinement/env/run.sh`; none is part of `lake build`. The
+numeric-login-name correspondence stays excluded: the environment refinement
+narrows it to the non-numeric regime with a proved two-sided counterexample
+(record section 14.3), so it is bounded rather than closed. This status adds no
+correspondence class and does not change the scope decision above.
