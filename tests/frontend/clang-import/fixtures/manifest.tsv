@@ -1,0 +1,31 @@
+# fixture	unit	selector	lines	substitution	project_nodes
+# a layout excerpt has no AST nodes; its project_nodes column is -
+open-decls.ast.txt	open	FunctionDecl samedev_openat	1-19	source->/src,build->/build	4
+nested-project.ast.txt	crafted	TypedefDecl with a project FunctionDecl child	-	-	1
+commonio-entry.ast.txt	commonio	RecordDecl struct commonio_entry definition	1-10	source->/src,build->/build	8
+commonio-entry.layout.txt	commonio	layout block struct commonio_entry	1092-1099	source->/src,build->/build	-
+prototypes-typedef.ast.txt	commonio	TypedefDecl cleanup_function through FunctionDecl del_cleanup	1-13	source->/src,build->/build	6
+mallocarray.ast.txt	commonio	FunctionDecl mallocarray prototype	1-7	source->/src,build->/build	6
+subid-enums.ast.txt	subordinateio	EnumDecl subid_type through EnumDecl subid_status	1-27	source->/src,build->/build	20
+field-anonymous.ast.txt	crafted	record with an anonymous struct field (refusal)	-	-	2
+field-named.ast.txt	crafted	same record with a named struct field (twin)	-	-	2
+getnum-typeof.ast.txt	crafted	file-scope VarDecl with the dump's typeof spelling	-	-	1
+getnum-plain.ast.txt	crafted	same declaration with an int type (twin)	-	-	1
+typedef-decl.ast.txt	commonio	TypedefDecl cleanup_function and its loc-less type children	1-5	source->/src,build->/build	1
+getnum-operand-refusal.ast.txt	crafted	typeof operand outside the printed grammar (a sizeof expression)	-	-	1
+getnum-operand-twin.ast.txt	crafted	same declaration with an in-grammar identifier operand (twin)	-	-	1
+association.ast.txt	crafted	project GenericSelectionExpr with a loc-less case association	-	-	5
+for-multi-decl.ast.txt	crafted	a for-initializer with two declarators	-	-	15
+system-typedef.ast.txt	crafted	chained system typedef in a larger type and an opaque FILE *	-	-	2
+system-typedef-project.ast.txt	crafted	the same shape carrying the project typedef cleanup_function	-	-	2
+open-body.ast.txt	open	FunctionDecl samedev_openat definition	1-30	source->/src,build->/build	28
+getnum-generic.ast.txt	subordinateio	FunctionDecl append_range definition (getnum.h expansion)	1-125	source->/src,build->/build	107
+expr-members.ast.txt	getdef	FunctionDecl getdef_bool definition	1-63	source->/src,build->/build	62
+gnu-cond.ast.txt	subordinateio	FunctionDecl reallocarrayf definition	1-55	source->/src,build->/build	54
+refusal-recovery.ast.txt	nss	RecoveryExpr subtree in a crafted return statement	-	source->/src,build->/build	11
+twin-recovery.ast.txt	crafted	the same crafted function without the RecoveryExpr subtree	-	-	3
+predefined-value.ast.txt	commonio	PredefinedExpr __PRETTY_FUNCTION__ and its StringLiteral child in a crafted initializer	-	source->/src,build->/build	4
+refusal-atomic.ast.txt	nss	AtomicExpr subtree in a crafted return statement	-	source->/src,build->/build	8
+twin-atomic.ast.txt	crafted	the same crafted function without the AtomicExpr subtree	-	-	3
+refusal-unknown.ast.txt	crafted	a FloatingLiteral outside the table in a crafted function	-	-	4
+twin-unknown.ast.txt	crafted	the same crafted function without the unknown node	-	-	3

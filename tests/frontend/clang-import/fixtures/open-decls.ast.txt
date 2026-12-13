@@ -1,0 +1,19 @@
+TranslationUnitDecl 0x5e2fda801818 <<invalid sloc>> <invalid sloc>
+|-TypedefDecl 0x5e2fda8023f0 <<invalid sloc>> <invalid sloc> implicit __int128_t '__int128'
+| `-BuiltinType 0x5e2fda801de0 '__int128'
+|-TypedefDecl 0x5e2fda802460 <<invalid sloc>> <invalid sloc> implicit __uint128_t 'unsigned __int128'
+| `-BuiltinType 0x5e2fda801e00 'unsigned __int128'
+|-TypedefDecl 0x5e2fda802770 <<invalid sloc>> <invalid sloc> implicit __NSConstantString 'struct __NSConstantString_tag'
+| `-RecordType 0x5e2fda802540 'struct __NSConstantString_tag'
+|   `-Record 0x5e2fda8024b8 '__NSConstantString_tag'
+|-TypedefDecl 0x5e2fda802098 <<invalid sloc>> <invalid sloc> implicit __builtin_ms_va_list 'char *'
+| `-PointerType 0x5e2fda802050 'char *'
+|   `-BuiltinType 0x5e2fda8018c0 'char'
+|-TypedefDecl 0x5e2fda802380 <<invalid sloc>> <invalid sloc> implicit __builtin_va_list 'struct __va_list_tag[1]'
+| `-ConstantArrayType 0x5e2fda802330 'struct __va_list_tag[1]' 1 
+|   `-RecordType 0x5e2fda802170 'struct __va_list_tag'
+|     `-Record 0x5e2fda8020f0 '__va_list_tag'
+|-FunctionDecl 0x5e2fda86a3d8 </src/lib/fs/open/open.h:13:1, col:65> col:12 samedev_openat 'int (int, const char *, int)' extern
+| |-ParmVarDecl 0x5e2fda86a1e0 <col:27, col:31> col:31 dirfd 'int'
+| |-ParmVarDecl 0x5e2fda86a260 <col:38, col:50> col:50 path 'const char *'
+| `-ParmVarDecl 0x5e2fda86a2e0 <col:56, col:60> col:60 flags 'int'

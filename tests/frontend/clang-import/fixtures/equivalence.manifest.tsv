@@ -1,0 +1,4 @@
+# fixture	input	presumed	command	normalization	lines
+eq-signature.ast.txt	tests/frontend/units/signature.c.i	/src/signature.c	clang -x c -std=gnu2x -fsyntax-only -Xclang -ast-dump	marker->/src,addresses->0x0	28
+eq-admitted.ast.txt	tests/frontend/clang-import/fixtures/eq-admitted.c.i	/src/admitted.c	clang -x c -std=gnu2x -fsyntax-only -Xclang -ast-dump	marker->/src,addresses->0x0	311
+eq-refused.ast.txt	tests/frontend/clang-import/fixtures/eq-refused.c.i	/src/eq-refused.c	clang -x c -std=gnu2x -fsyntax-only -Xclang -ast-dump	marker->/src,addresses->0x0	16

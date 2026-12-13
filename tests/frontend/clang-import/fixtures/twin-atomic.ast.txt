@@ -1,0 +1,4 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x2001 </src/lib/nss.c:60:1, col:12> col:6 atomic_holder 'void (void)'
+| `-CompoundStmt 0x2002 </src/lib/nss.c:60:14, col:20>
+|   `-ReturnStmt 0x2003 </src/lib/nss.c:61:2, col:10>

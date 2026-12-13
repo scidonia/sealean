@@ -1,0 +1,10 @@
+TranslationUnitDecl 0x5f8aa6338818 <<invalid sloc>> <invalid sloc>
+|-RecordDecl 0x5f8aa64cc468 </src/lib/commonio.h:22:1, line:28:1> line:22:8 struct commonio_entry definition
+| |-FieldDecl 0x5f8aa64cc528 </src/lib/commonio.h:23:12, col:18> col:18 referenced line 'char *'
+| |-FieldDecl 0x5f8aa64cc590 <line:24:12, col:18> col:18 referenced eptr 'void *'
+| |-FieldDecl 0x5f8aa64cc698 <line:25:28, col:51> col:51 referenced prev 'struct commonio_entry *'
+| |-FieldDecl 0x5f8aa64cc710 <line:26:24, col:47> col:47 referenced next 'struct commonio_entry *'
+| `-FieldDecl 0x5f8aa64cc7b0 <line:27:2, col:15> col:7 referenced changed 'bool'
+|   `-ConstantExpr 0x5f8aa64cc790 <col:15> 'int'
+|     |-value: Int 1
+|     `-IntegerLiteral 0x5f8aa64cc760 <col:15> 'int' 1
