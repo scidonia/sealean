@@ -124,7 +124,7 @@ def cmpOpOf : TBOp → Option Val.CmpOp
   | _ => none
 
 /-- The binary operation of a compound assignment. -/
-def assignOpOf : TAssignOp → TBOp
+def compoundBinOp : TAssignOp → TBOp
   | .assign => .add
   | .add => .add
   | .sub => .sub
@@ -571,7 +571,7 @@ def evalExpr (ctx : ExecCtx) (h : Hooks) : Nat → TExpr → EvalM Val
           let old ← readLValue lv
           let v ← evalExpr ctx h fuel rhs
           let st ← EvalM.get
-          match applyBin st.obj (assignOpOf op) lv.ty lv.ty rhs.ty old v with
+          match applyBin st.obj (compoundBinOp op) lv.ty lv.ty rhs.ty old v with
           | .error f => EvalM.fail f
           | .ok new => do
               let new' ← convertM lv.ty new

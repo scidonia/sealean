@@ -150,15 +150,22 @@ def compileStmt (st : CompState) (s : TStmt) :
            { s2 with breakL := s0.breakL, contL := s0.contL })
   | .doWhile body c => do
       let (k, s0) := freshLabel st "do"
-      let cont := k ++ "cont"
+      let top := k ++ "cont"
+      -- `continue` runs the condition, so its label sits on the condition and
+      -- not on the loop's entry.
+      let cont := k ++ "cond"
       let fin := k ++ "end"
       let s1 := { s0 with breakL := fin :: s0.breakL, contL := cont :: s0.contL }
       let (bodyCode, s2) ← compileStmt s1 body
-      .ok ([.mark cont st.depth] ++ bodyCode ++
-           [.jumpIfTrue c cont, .mark fin st.depth],
+      .ok ([.mark top st.depth] ++ bodyCode ++
+           [.mark cont st.depth, .jumpIfTrue c top, .mark fin st.depth],
            { s2 with breakL := s0.breakL, contL := s0.contL })
   | .forLoop init cond post body => do
       let (k, s0) := freshLabel st "for"
+      -- `continue` runs the post expression and then the condition, so the
+      -- continuation label sits after the body and before the post expression;
+      -- the back edge from the post expression targets the condition.
+      let condL := k ++ "cond"
       let cont := k ++ "cont"
       let fin := k ++ "end"
       let inner : CompState :=
@@ -174,9 +181,9 @@ def compileStmt (st : CompState) (s : TStmt) :
       let (postCode, s4) ← match post with
         | some e => .ok ([.eval e], s3)
         | none => .ok ([], s3)
-      .ok ([.enterScope] ++ initCode ++ [.mark cont (st.depth + 1)] ++ condCode ++
-           bodyCode ++ postCode ++
-           [.jump cont, .mark fin (st.depth + 1), .exitScope],
+      .ok ([.enterScope] ++ initCode ++ [.mark condL (st.depth + 1)] ++ condCode ++
+           bodyCode ++ [.mark cont (st.depth + 1)] ++ postCode ++
+           [.jump condL, .mark fin (st.depth + 1), .exitScope],
            { s4 with depth := st.depth, breakL := s0.breakL, contL := s0.contL })
   | .label name body => do
       let (bodyCode, s1) ← compileStmt st body
@@ -572,7 +579,8 @@ def runFunctionWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
           match compileBody [f.body] with
           | .error e => .error e
           | .ok code =>
-              match m.run fuel code 0 none st1 with
+              let st1' := { st1 with frames := frame :: st1.frames }
+              match m.run fuel code 0 none st1' with
               | .error e => .error e
               | .ok (st2, fl, _) =>
                   let st3 := match st2.frames with
