@@ -505,6 +505,36 @@ private def characterBody (text : String) : String :=
   | '\'' :: rest => String.ofList (rest.take (rest.length - 1))
   | _ => text
 
+private def hexDigitChar (d : Nat) : Char :=
+  if d < 10 then Char.ofNat (48 + d) else Char.ofNat (87 + d)
+
+/-- The body of a character constant whose printed form is its numeric value,
+in the hand parser's convention: the source-spelling text between the quotes.
+Named escapes are used where C has one, other printable ASCII stands for
+itself, and every other byte is a two-digit lowercase `\x` escape. A value
+that is not a single byte is a multi-character constant, which has no admitted
+meaning. -/
+private def characterBodyOfValue (value : Nat) : Option String :=
+  match value with
+  | 0 => some "\\0"
+  | 7 => some "\\a"
+  | 8 => some "\\b"
+  | 9 => some "\\t"
+  | 10 => some "\\n"
+  | 11 => some "\\v"
+  | 12 => some "\\f"
+  | 13 => some "\\r"
+  | 34 => some "\\\""
+  | 39 => some "\\'"
+  | 92 => some "\\\\"
+  | _ =>
+    if 32 ≤ value && value ≤ 126 then
+      some (String.singleton (Char.ofNat value))
+    else if value < 256 then
+      some ("\\x" ++ String.singleton (hexDigitChar (value / 16)) ++
+        String.singleton (hexDigitChar (value % 16)))
+    else none
+
 private def stringLiteral (p : Option Pos) (text : String) : cabs_string_literal :=
   (none, [(locOf p, splitBody text.toList)])
 
@@ -1761,10 +1791,14 @@ is dropped and its operand mapped; a kind with no Cabs form is refused. -/
     | "IntegerLiteral" =>
       .ok (CabsExpression (locOf n.loc) (CabsEconst (integerLiteral n)))
     | "CharacterLiteral" =>
-      match (lineScan n.text).tailWords.find? isAllDigits with
+      match (lineScan n.text).tailWords.find? isAllDigits >>= natOf with
       | some value =>
-        .ok (CabsExpression (locOf n.loc)
-          (CabsEconst (CabsCharacter_const (none, value))))
+        match characterBodyOfValue value with
+        | some body =>
+          .ok (CabsExpression (locOf n.loc)
+            (CabsEconst (CabsCharacter_const (none, body))))
+        | none => .error (errMalformed n.kind "multi-character character constant"
+            (nodePos n))
       | none => .error (errMalformed n.kind "character constant without a value"
           (nodePos n))
     | "StringLiteral" =>

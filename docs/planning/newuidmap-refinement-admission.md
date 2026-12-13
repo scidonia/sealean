@@ -7,9 +7,10 @@ SeaLean syntax, typing and execution gaps against it, the importer
 architecture, the explicit unsupported and off-profile surface, and a frozen
 admission target for the whole-program item.
 
-It is a study. It admits nothing, states no Lean theorem, and changes no Lean
-module. The inventories and the unsupported list are derived from the pinned
-source and the built closure by `c/newuidmap/admission/build.sh`,
+Sections 1-13 are a study: they admit nothing, state no Lean theorem, and
+change no Lean module. Section 14 records the admission itself. The study's
+inventories and the unsupported list are derived from the pinned source and
+the built closure by `c/newuidmap/admission/build.sh`,
 `inventory.sh` and `contract.sh`; the page's factual tables are those
 committed files, and the digests below are asserted by `contract.sh`.
 
@@ -392,7 +393,7 @@ because the closure is not the pin's six units. The load-bearing gaps:
 - **Interface.** `Assignable` requires identical pointer types
   (`Sealean/C/Source/Typing.lean:159`), so the allocator family's `void *`
   does not assign to a `T *`. `libSig` knows five names
-  (`Typing.lean:346`) against 83 external symbols, `externCallExec` models
+  (`Typing.lean:473`) against 83 external symbols, `externCallExec` models
   `memcpy` only (`Sealean/C/Source/Exec.lean:689`), and there is no `errno`
   channel, no file state and no passwd/group contract. `Program` is one
   unit's function list (`Translate.lean:1350`), so the eighteen-unit link has
@@ -574,7 +575,7 @@ directions, the page digests and the existing pin contract, and with
 mutated; C2, C5 and C7 each add a second control, so fifteen controls run
 under `--recorded-host`).
 
-## 13. What this page does not claim
+## 13. What the study does not claim
 
 - No Lean theorem, model change or kernel-checked statement.
 - No C admission: §8 names rules, it does not add them.
@@ -584,3 +585,295 @@ under `--recorded-host`).
 - No portability claim: widths, offsets, tool versions and the `config.h`
   digest are observations of one recording host and one toolchain.
 - No `newuidmap` runtime behaviour or mapping correctness.
+
+## 14. Whole-program admission (R4)
+
+R4 admits the whole `newuidmap` closure: every compilation unit of the
+privilege-separated program is imported from its recorded dump, typed under
+the C source semantics, composed by the link step and executed by the
+whole-program executor. This section records which units were admitted, what
+the typed surface and the system records are, how the gate reports them, and
+what the result does not claim. Sections 1-13 remain the study the admission
+was derived from: their inventories, tables and every
+`<!-- generated: ... -->` digest line are unchanged, and the page's framing
+notes that the admission section now follows them.
+
+### 14.1 The admitted closure
+
+The closure is the 18 units of `c/newuidmap/admission/closure.tsv`, in the
+table's order:
+
+`newuidmap`, `get_pid`, `getdef`, `idmapping`, `fprintf`, `myname`, `pwmem`,
+`shadowlog`, `seprintf`, `stprintf`, `subordinateio`, `write_full`,
+`xgetpwnam`, `xgetpwuid`, `commonio`, `open`, `nss`, `aprintf`.
+
+`nss` is admitted through `tests/newuidmap/refinement/admission/shim-nss.sh`,
+which generates `atomic-scope.h` around the committed `atomic-shim.h`,
+force-includes it in the preprocessing step and writes the dump the importer
+reads; it is the only unit that needs that rewrite. Every unit's dump is
+imported, typed and initialised. `TypeRun` prints one row per unit carrying its
+function, global, expression and statement counts, and the `--import` mode runs
+`TypeRun` twice over the same inputs and compares the two outputs byte for byte.
+
+### 14.2 The typed surface and the system records
+
+The typed surface measured over the recorded dumps is 21 expression, 16
+statement and 12 type-specifier constructors
+(`Sealean/C/Source/Admission/Check.lean:14-15`).
+
+`system-layouts.tsv` carries eight system records over its 36 data rows:
+`passwd`, `stat`, `timespec`, `utimbuf`, `option`, `open_how`,
+`__user_cap_header_struct` and `__user_cap_data_struct`. `struct stat`'s
+`st_atim@72`, `st_mtim@88` and `st_ctim@104` are each the nested record
+`record timespec 16 8`, with `tv_sec@0` and `tv_nsec@8`, because `st_atime`,
+`st_mtime` and `st_ctime` expand to `sb.st_atim.tv_sec` and its siblings. The
+`commonio` unit reaches `sb.st_atim.tv_sec` through two member accesses, so its
+`PASS type commonio` row can only pass when the nested record is laid out as
+stated.
+
+### 14.3 Registration and the argument shapes
+
+The 85 frozen signatures of `Sealean.Extern.rows` are transcribed in
+`signatures.tsv` and bound by `libSig`, which resolves every one of those
+spellings with the C prototype's parameter kinds, declared count and variadic
+flag. `memcpy` keeps a direct case in `libSig` with its frozen `.void`
+signature, definitionally equal to the registry row, so the legacy
+`externCallExec "memcpy"` reduction that the WAL decoder proof depends on is
+preserved while the registry still covers all 85 spellings.
+
+The four recorded argument-shape rows in `scope.tsv` are `open`, the two
+passwd lookups, `sscanf` and `syscall`. `adaptArgs` is the adapter: `open`'s
+two-argument call gains mode `0`; `getpwnam_r` and `getpwuid_r` drop the
+caller's `struct passwd *` at index `1`; `sscanf` and `syscall` are passed
+unchanged because their pinned calls already match their contracts, their
+declarations differing in arity only, and `syscall` has no `adaptArgs` pattern
+case at all. The six laws are `adaptArgs_open_short`, `adaptArgs_open_full`,
+`adaptArgs_getpwuid_r`, `adaptArgs_getpwnam_r`, `adaptArgs_memcpy` and
+`adaptArgs_sscanf`.
+
+### 14.4 The contract-aware extern step
+
+The contract-aware dispatch is `externCallExecC` (the specification) and
+`externCallExecO` (its computable counterpart) in
+`Sealean/C/Source/ExternStep.lean`, applied to the argument list after
+`adaptArgs`. It is not inside `externExec` in `Sealean/C/Source/Exec.lean`,
+which keeps only its `memcpy` case and otherwise faults `undefinedValue`, nor
+inside `externCallExec`. The whole-program executor repeats the same row
+dispatch in its own `externStep` (`Sealean/C/Source/Admission/Exec.lean`),
+which reads and writes the `errnoPointer` cell around the call so an oracle's
+error number is observable to the caller.
+
+### 14.5 The kernel checks
+
+Every theorem the admission rests on is `sorry`-free and is checked by the
+gate's kernel checks. The axiom census is:
+
+```sh
+lake env lean tests/newuidmap/refinement/admission/AxiomCheck.lean
+```
+
+The census checks exactly one report for each of 26 theorems: 7 for the
+signature table, 14 for the projection, the contract dispatch, the computable
+step and the argument adapter, and 5 for the pinned closure. Each report names
+only `propext`, `Classical.choice` and `Quot.sound`, or no axiom at all;
+`sorryAx` is rejected wherever it appears. The gate's own row is `PASS axioms`;
+it carries no count.
+
+On every invocation the gate also elaborates
+`tests/newuidmap/refinement/admission/ExternStepCheck.lean`, after the module
+build and before the census, and fails the invocation if it does not
+elaborate, if its output names `sorryAx`, or if any `depends on axioms:` line
+names an axiom outside the same allowed set. That module carries 19 reports;
+the five `memcpy_post_witness`, `memcpy_registered_post`,
+`memcpy_oracle_post`, `jpeg_not_registered` and `unregistered_step` are
+outside the census's 26 names, and the exactly-one-report rule is the
+census's, not the elaboration's.
+
+### 14.6 The scope record
+
+`scope.tsv` carries 18 `unit` rows, one per admitted unit; 15 `off-profile`
+rows, one per unit the declared profile excludes, each keeping its
+`target.tsv` reason; and 10 `scope` rows. The gate requires nine of those
+scope rows exactly once: `nss-atomics`, `foreign-indirect`, `numeric-name`,
+`system-records`, `open`, `sscanf`, `syscall`, `passwd-lookups` and
+`__builtin_c23_va_start`. The tenth, `variadic-body`, records that extra
+variadic arguments bind in `Frame.variadic` and that the typed IR has no
+`va_start` or `va_arg` node.
+
+The `nss` atomic scope rewrites five spellings in the generated
+`atomic-scope.h` and `atomic-shim.h`: `atomic_load`, `atomic_store` and
+`atomic_flag_test_and_set` become byte accesses, and `atomic_flag` and
+`atomic_bool` become `unsigned char`. The rewrite is justified by the
+single-threaded world model and is confined to the generated shim headers.
+The `foreign-indirect` row records that a foreign call through an indirect
+target faults with `invalidPointer`; the numeric-name gap is left to R5.
+
+### 14.7 The R0 decisions honoured
+
+The admission honours the R0 model decisions. `PredefinedExpr` is a
+compile-time string constant emitted as a `CabsEstring` from its
+`StringLiteral` child, so it is never evaluated at run time. `RecoveryExpr` is
+refused by the importer with `unsupportedNode`. `typeof` is resolved by R2's
+typing, so its value is the operand's checked type and never a guessed
+spelling. The `nss` atomic scope is the shim rewrite described above, and the
+off-profile units are excluded by the declared profile rather than admitted
+with a weaker model.
+
+### 14.8 The character-literal delta
+
+`ClangImport.lean` renders the hand parser's canonical body for a
+`CharacterLiteral`: named C escapes, other printable ASCII as itself, every
+other byte as a two-digit lowercase `\xHH`, and a value above 255 refused.
+Consequently `'+'` is admitted and `'\0'` is a NUL. The admitted equivalence
+corpus gains the `chars` function covering `'A'`, `'\n'`, `'\0'`, `'\\'`,
+`'\''`, `'+'` and `'0'`. This is the only cross-item delta; no other frozen
+input moves.
+
+### 14.9 No admitted unit is missing
+
+The Lean closure `closureUnits` equals the 18 `tu` rows of `closure.tsv` in
+both directions and is distinct; every unit that `target.tsv` admits is
+present. The gate compares the tables both ways and prints `PASS no-missing`,
+`PASS closure` and `PASS closure-distinct`, and the observation they carry is
+the sentence: no admitted unit is missing.
+
+The link-time initialization runs over the whole closure: the `ExecRun` rows
+`init <unit>` and `init program` call `initializeUnit` and
+`initializeProgram` over all 18 units and over the composed program. The
+program row asserts the program's global and deduplicated-string counts and
+prints the bare `PASS init program`; each unit row prints its own
+`globals=<n> strings=<m>` counts.
+
+### 14.10 The gate and its observed output
+
+The gate is `tests/newuidmap/refinement/admission/run.sh`. Four invocations
+were observed from the repository root on the recording host; each exits 0
+when every selected mode passed.
+
+```sh
+bash tests/newuidmap/refinement/admission/run.sh \
+  --closure --registry --negative --source "$HOME/shadow-src"
+```
+
+```text
+PASS axioms
+PASS scope-units
+PASS scope-off-profile
+PASS scope-required
+PASS no-missing
+PASS closure-distinct
+5 passed, 0 failed
+PASS closure
+PASS closure-distinct
+PASS closure-target
+PASS link-missing
+PASS link-duplicate
+PASS link-signature
+PASS link-entry
+PASS link-extern
+PASS link-static
+9 passed, 0 failed
+PASS mode closure
+PASS registry-coverage
+PASS registry-arity
+PASS registry-arity-exceptions: getpwnam_r declared 5 = arity.min 4 + 1 (drops struct passwd *), getpwuid_r declared 5 = arity.min 4 + 1 (drops struct passwd *)
+PASS registry-tsv
+PASS registry-legacy
+5 passed, 0 failed
+PASS mode registry
+REJECT drop-unit: scope unit newuidmap is not a closure.tsv tu row
+PASS negative-drop-unit
+REJECT add-unit: closure.tsv unit synthetic-unit has no scope row
+PASS negative-add-unit
+REJECT flip-kind: scope unit newuidmap is not a closure.tsv tu row
+PASS negative-flip-kind
+REJECT drop-target: targetUnits names aprintf, which target.tsv does not admit
+PASS negative-drop-target
+REJECT drop-scope: scope nss-atomics has 0 rows, expected exactly one
+PASS negative-drop-scope
+5 passed, 0 failed
+PASS mode negative
+```
+
+The second invocation covers the expression and statement witnesses:
+
+```sh
+bash tests/newuidmap/refinement/admission/run.sh \
+  --witness --dumps "$HOME/r0-build2/admission" \
+  --source "$HOME/shadow-src" --build "$HOME/r0-build2"
+```
+
+It prints `PASS axioms`, then 53 `PASS witness <row>` rows and the
+expression driver's own `53 passed, 0 failed`; then the 36 statement rows,
+`PASS init program`, the 18 `PASS init <unit>: globals=<n> strings=<m>` rows,
+ending with `55 passed, 0 failed`; then `PASS mode witness`.
+
+The third invocation types and initialises the imported units twice:
+
+```sh
+bash tests/newuidmap/refinement/admission/run.sh \
+  --import --dumps "$HOME/r0-build2/admission" \
+  --source "$HOME/shadow-src" --build "$HOME/r0-build2"
+```
+
+```text
+PASS axioms
+PASS type newuidmap: functions=6 globals=1 expressions=245 statements=99
+PASS type get_pid: functions=11 globals=0 expressions=582 statements=156
+PASS type getdef: functions=21 globals=4 expressions=1256 statements=340
+PASS type idmapping: functions=15 globals=0 expressions=813 statements=288
+PASS type fprintf: functions=2 globals=0 expressions=44 statements=21
+PASS type myname: functions=1 globals=0 expressions=28 statements=14
+PASS type pwmem: functions=7 globals=0 expressions=168 statements=81
+PASS type shadowlog: functions=4 globals=2 expressions=23 statements=12
+PASS type seprintf: functions=4 globals=0 expressions=70 statements=36
+PASS type stprintf: functions=2 globals=0 expressions=34 statements=19
+PASS type subordinateio: functions=61 globals=3 expressions=2300 statements=821
+PASS type write_full: functions=1 globals=0 expressions=27 statements=15
+PASS type xgetpwnam: functions=5 globals=0 expressions=148 statements=77
+PASS type xgetpwuid: functions=5 globals=0 expressions=148 statements=77
+PASS type commonio: functions=49 globals=2 expressions=2483 statements=958
+PASS type open: functions=2 globals=0 expressions=17 statements=5
+PASS type nss: functions=13 globals=0 expressions=372 statements=194
+PASS type aprintf: functions=5 globals=0 expressions=76 statements=43
+PASS refuse-pointer-depth-3
+PASS refuse-false-static-assert
+PASS refuse-unknown-identifier
+PASS refuse-opaque-member
+PASS refuse-union
+PASS refuse-asm
+25 passed, 0 failed
+PASS import-deterministic
+PASS mode import
+```
+
+The fourth invocation checks this section:
+
+```sh
+bash tests/newuidmap/refinement/admission/run.sh --docs
+```
+
+```text
+PASS axioms
+PASS docs-page
+PASS docs-tokens
+2 passed, 0 failed
+PASS mode docs
+```
+
+The gate prints no combined total: each driver prints its own `N passed, M
+failed`, and each selected mode adds one `PASS mode <m>` or `FAIL mode <m>`
+line. A check whose expectation does not hold prints `FAIL <row>: <detail>`
+and fails its mode; the five negative controls print `REJECT <control>` with
+the detail before their `PASS negative-<control>` line.
+
+### 14.11 Limits
+
+This admission does not claim any compiler, binary, ABI, linker or
+machine-code correspondence. The executor runs the typed IR and link-time
+initialization, not native code. An end-to-end `main` with environment inputs
+is R5, as is the numeric-name gap recorded in the scope table. There is no
+kernel application of a mapping, no NSS plugin semantics, no `commonio` store
+equality beyond the write request, and no portability claim: widths, offsets,
+tool versions and every digest are observations of one recording host and one
+toolchain. No `newuidmap` runtime behaviour or mapping correctness is claimed.

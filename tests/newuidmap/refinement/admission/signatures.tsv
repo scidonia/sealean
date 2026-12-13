@@ -1,0 +1,118 @@
+# The 85 frozen external signatures of the whole-program admission: one row per
+# symbol of Sealean.Extern.rows, derived from the pinned declaration's printed
+# FunctionDecl type (the R0 dumps) and its declaring header anchor.
+#
+# params: the declaration's LibParam kinds in order; objPtr is a pointer, array
+# or function-pointer parameter, size an integral one, and a trailing varargs
+# the declaration's `...`. result: the canonical STy of the declaration's result
+# at the LP64 target, except memcpy, whose source-layer binding is void.
+# declared: the number of parameters before the trailing varargs. variadic:
+# whether the declaration ends in `...`. prototype: the declaration rendered
+# from the printed function type, with its header anchor; a project header is
+# relative to the pinned shadow source.
+#
+# Nontrivial result spellings:
+#   .ptr .u8    char * result
+#   .ptr .void  void * or FILE * (opaque) result
+#   .ptr .int   int * result (__errno_location)
+#   .ptr (.struct "passwd" 48 8)  struct passwd * (the LP64 pwd.h record)
+#   .u32        unsigned int / __uid_t / __gid_t
+#   .u64        unsigned long / size_t / uintmax_t
+#   .long       long / ssize_t / __ssize_t / intmax_t
+#   .void       void result
+#
+# contract-note: where the declaration text and the frozen contract's argument
+# shape (the row's arity in Sealean.Extern.rows) differ, this column says why.
+# `open`, `sscanf` and `syscall` declare trailing ... while the contract fixes
+# three arguments; `getpwnam_r` and `getpwuid_r` declare five fixed parameters
+# while the contract models four, omitting the `struct passwd *` out-parameter;
+# the builtin's printed type ends in ... while its C23 form takes two fixed
+# arguments. The difference is expected: the contract models the call the
+# program makes. Marshalling a C argument list onto a contract's argument shape
+# is the R5 boundary, not a typing refusal.
+symbol	params	result	declared	variadic	prototype	contract-note
+__assert_fail	objPtr,objPtr,size,objPtr	.void	4	false	void __assert_fail(const char *, const char *, unsigned int, const char *) __attribute__((noreturn)) [<assert.h>:67]	
+__builtin_c23_va_start	objPtr,objPtr	.void	2	false	void __builtin_c23_va_start(struct __va_list_tag *, ...) [lib/io/fprintf.h]	the printed type ends in ...; the C23 builtin takes two fixed arguments (the va_list and the pointer to the last named parameter)
+__builtin_va_end	objPtr	.void	1	false	void __builtin_va_end(struct __va_list_tag *) [lib/io/fprintf.h]	
+__errno_location		.ptr .int	0	false	int * __errno_location(void) [<errno.h>:37]	
+abort		.void	0	false	void abort(void) __attribute__((noreturn)) [<stdlib.h>]	
+access	objPtr,size	.int	2	false	int access(const char *, int) [<unistd.h>]	
+atexit	objPtr	.int	1	false	int atexit(void (*)(void)) [<stdlib.h>]	
+bzero	objPtr,size	.void	2	false	void bzero(void *, unsigned long) [<strings.h>]	
+calloc	size,size	.ptr .void	2	false	void * calloc(unsigned long, unsigned long) [<stdlib.h>]	
+close	size	.int	1	false	int close(int) [<unistd.h>]	
+dlclose	objPtr	.int	1	false	int dlclose(void *) [<dlfcn.h>]	
+dlerror		.ptr .u8	0	false	char * dlerror(void) [<dlfcn.h>]	
+dlopen	objPtr,size	.ptr .void	2	false	void * dlopen(const char *, int) [<dlfcn.h>]	
+dlsym	objPtr,objPtr	.ptr .void	2	false	void * dlsym(void *restrict, const char *restrict) [<dlfcn.h>]	
+exit	size	.void	1	false	void exit(int) __attribute__((noreturn)) [<stdlib.h>]	
+explicit_bzero	objPtr,size	.void	2	false	void explicit_bzero(void *, size_t) [<string.h>:466]	
+fchmod	size,size	.int	2	false	int fchmod(int, __mode_t) [<sys/stat.h>]	
+fchown	size,size,size	.int	3	false	int fchown(int, __uid_t, __gid_t) [<unistd.h>]	
+fclose	objPtr	.int	1	false	int fclose(FILE *) [<stdio.h>]	
+fdatasync	size	.int	1	false	int fdatasync(int) [<unistd.h>]	
+fdopen	size,objPtr	.ptr .void	2	false	FILE * fdopen(int, const char *) [<stdio.h>]	
+ferror	objPtr	.int	1	false	int ferror(FILE *) [<stdio.h>]	
+fflush	objPtr	.int	1	false	int fflush(FILE *) [<stdio.h>]	
+fgets	objPtr,size,objPtr	.ptr .u8	3	false	char * fgets(char *restrict, int, FILE *restrict) [<stdio.h>]	
+fileno	objPtr	.int	1	false	int fileno(FILE *) [<stdio.h>]	
+fopen	objPtr,objPtr	.ptr .void	2	false	FILE * fopen(const char *, const char *) [<stdio.h>]	
+fprintf	objPtr,objPtr,varargs	.int	2	true	int fprintf(FILE *restrict, const char *restrict, ...) [<stdio.h>]	
+fputs	objPtr,objPtr	.int	2	false	int fputs(const char *restrict, FILE *restrict) [<stdio.h>]	
+free	objPtr	.void	1	false	void free(void *) [<stdlib.h>]	
+fseek	objPtr,size,size	.int	3	false	int fseek(FILE *, long, int) [<stdio.h>]	
+fstat	size,objPtr	.int	2	false	int fstat(int, struct stat *) [<sys/stat.h>]	
+fsync	size	.int	1	false	int fsync(int) [<unistd.h>]	
+getc	objPtr	.int	1	false	int getc(FILE *) [<stdio.h>]	
+geteuid		.u32	0	false	__uid_t geteuid(void) [<unistd.h>]	
+getgid		.u32	0	false	__gid_t getgid(void) [<unistd.h>]	
+getline	objPtr,objPtr,objPtr	.long	3	false	__ssize_t getline(char **restrict, size_t *restrict, FILE *restrict) [<stdio.h>]	
+getlogin		.ptr .u8	0	false	char * getlogin(void) [<unistd.h>]	
+getpid		.int	0	false	__pid_t getpid(void) [<unistd.h>]	
+getpwnam	objPtr	.ptr (.struct "passwd" 48 8)	1	false	struct passwd * getpwnam(const char *) [<pwd.h>]	
+getpwnam_r	objPtr,objPtr,objPtr,size,objPtr	.int	5	false	int getpwnam_r(const char *restrict, struct passwd *restrict, char *restrict, size_t, struct passwd **restrict) [<pwd.h>]	contract arity 4/false; the declaration has five fixed parameters
+getpwuid	size	.ptr (.struct "passwd" 48 8)	1	false	struct passwd * getpwuid(__uid_t) [<pwd.h>]	
+getpwuid_r	size,objPtr,objPtr,size,objPtr	.int	5	false	int getpwuid_r(__uid_t, struct passwd *restrict, char *restrict, size_t, struct passwd **restrict) [<pwd.h>]	contract arity 4/false; the declaration has five fixed parameters
+getuid		.u32	0	false	__uid_t getuid(void) [<unistd.h>]	
+kill	size,size	.int	2	false	int kill(__pid_t, int) [<signal.h>]	
+lckpwdf		.int	0	false	int lckpwdf(void) [<shadow.h>]	
+link	objPtr,objPtr	.int	2	false	int link(const char *, const char *) [<unistd.h>]	
+malloc	size	.ptr .void	1	false	void * malloc(unsigned long) [<stdlib.h>]	
+memcpy	objPtr,objPtr,size	.void	3	false	void * memcpy(void *, const void *, unsigned long) [<string.h>:43]	
+mkostemp	objPtr,size	.int	2	false	int mkostemp(char *, int) [<stdlib.h>]	
+open	objPtr,size,varargs	.int	2	true	int open(const char *, int, ...) [<fcntl.h>]	contract arity 3/false; the declaration is two fixed parameters plus trailing ...
+prctl	size,varargs	.int	1	true	int prctl(int, ...) [<sys/prctl.h>:42]	
+printf	objPtr,varargs	.int	1	true	int printf(const char *, ...) [<stdio.h>]	
+putc	size,objPtr	.int	2	false	int putc(int, FILE *) [<stdio.h>]	
+qsort	objPtr,size,size,objPtr	.void	4	false	void qsort(void *, size_t, size_t, __compar_fn_t) [<stdlib.h>:970]	
+read	size,objPtr,size	.long	3	false	ssize_t read(int, void *, size_t) [<unistd.h>]	
+reallocarray	objPtr,size,size	.ptr .void	3	false	void * reallocarray(void *, size_t, size_t) [<stdlib.h>]	
+rename	objPtr,objPtr	.int	2	false	int rename(const char *, const char *) [<stdio.h>]	
+seteuid	size	.int	1	false	int seteuid(__uid_t) [<unistd.h>]	
+sleep	size	.u32	1	false	unsigned int sleep(unsigned int) [<unistd.h>]	
+sscanf	objPtr,objPtr,varargs	.int	2	true	int sscanf(const char *restrict, const char *restrict, ...) [<stdio.h>]	contract arity 3/false; the declaration is two fixed parameters plus trailing ...
+stat	objPtr,objPtr	.int	2	false	int stat(const char *restrict, struct stat *restrict) [<sys/stat.h>]	
+stpcpy	objPtr,objPtr	.ptr .u8	2	false	char * stpcpy(char *, const char *) [<string.h>]	
+strcasecmp	objPtr,objPtr	.int	2	false	int strcasecmp(const char *, const char *) [<strings.h>]	
+strchr	objPtr,size	.ptr .u8	2	false	char * strchr(const char *, int) [<string.h>]	
+strcmp	objPtr,objPtr	.int	2	false	int strcmp(const char *, const char *) [<string.h>]	
+strcpy	objPtr,objPtr	.ptr .u8	2	false	char * strcpy(char *, const char *) [<string.h>]	
+strdup	objPtr	.ptr .u8	1	false	char * strdup(const char *) [<string.h>]	
+strerror	size	.ptr .u8	1	false	char * strerror(int) [<string.h>]	
+strlen	objPtr	.u64	1	false	unsigned long strlen(const char *) [<string.h>]	
+strncasecmp	objPtr,objPtr,size	.int	3	false	int strncasecmp(const char *, const char *, unsigned long) [<strings.h>]	
+strncmp	objPtr,objPtr,size	.int	3	false	int strncmp(const char *, const char *, unsigned long) [<string.h>]	
+strsep	objPtr,objPtr	.ptr .u8	2	false	char * strsep(char **restrict, const char *restrict) [<string.h>]	
+strspn	objPtr,objPtr	.u64	2	false	unsigned long strspn(const char *, const char *) [<string.h>]	
+strtoimax	objPtr,objPtr,size	.long	3	false	intmax_t strtoimax(const char *restrict, char **restrict, int) [<inttypes.h>]	
+strtoumax	objPtr,objPtr,size	.u64	3	false	uintmax_t strtoumax(const char *restrict, char **restrict, int) [<inttypes.h>]	
+syscall	size,varargs	.long	1	true	long syscall(long, ...) [<unistd.h>]	contract arity 3/false; the declaration is one fixed parameter plus trailing ...
+syslog	size,objPtr,varargs	.void	2	true	void syslog(int, const char *, ...) [<sys/syslog.h>]	
+ulckpwdf		.int	0	false	int ulckpwdf(void) [<shadow.h>]	
+unlink	objPtr	.int	1	false	int unlink(const char *) [<unistd.h>]	
+usleep	size	.int	1	false	int usleep(__useconds_t) [<unistd.h>]	
+utime	objPtr,objPtr	.int	2	false	int utime(const char *, const struct utimbuf *) [<utime.h>]	
+vasprintf	objPtr,objPtr,objPtr	.int	3	false	int vasprintf(char **restrict, const char *restrict, struct __va_list_tag *) [<stdio.h>]	
+vfprintf	objPtr,objPtr,objPtr	.int	3	false	int vfprintf(FILE *restrict, const char *restrict, struct __va_list_tag *) [<stdio.h>]	
+vsnprintf	objPtr,size,objPtr,objPtr	.int	4	false	int vsnprintf(char *restrict, unsigned long, const char *restrict, struct __va_list_tag *) [<stdio.h>]	
+write	size,objPtr,size	.long	3	false	ssize_t write(int, const void *, size_t) [<unistd.h>]	
