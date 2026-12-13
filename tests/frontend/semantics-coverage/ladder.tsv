@@ -1,0 +1,28 @@
+kind	units	occurrences	executor	source	disposition	reason	closes
+atomic-expr	1	1	call	-	residual	SExpr has no atomic node (Syntax.lean:276-343); nss_init's __atomic_test_and_set reaches the executor as the shim call (lib/nss.c:61)	extern-contract item; nss atomic shim
+attribute	102	181	-	-	executed	ClangImport drops every *Attr child (ClangImport.lean:1522-1525); Translate refuses non-empty Attrs (Translate.lean:477); no runtime form	-
+bitfield	6	6	member,memberPtr	-	frontend-gap	TExpr.member/memberPtr carry bitOffset/bitWidth (IR.lean:75-81); SExpr.fieldLoad has no bitfield geometry (Syntax.lean:303)	-
+break	18	18	break	-	frontend-gap	SStmt has no break (Syntax.lean:396-416); Translate refuses CabsSbreak (Translate.lean:1217)	-
+compound-assign	5	5	assign	assign,arith	executed	SStmt.assign over SExpr.arith is the source form (Syntax.lean:285,409; SLValue.toExpr :378); TExpr.assign keeps the compound TAssignOp (IR.lean:100)	-
+compound-literal	43	51	compound	-	frontend-gap	SExpr has no compound literal (Syntax.lean:276-343); Translate refuses CabsEcompound (Translate.lean:812)	-
+continue	18	18	continue	-	frontend-gap	SStmt has no continue (Syntax.lean:396-416); Translate refuses CabsScontinue (Translate.lean:1217)	-
+cstyle-cast	14	613	cast	cast	executed	CabsEcast lowers to SExpr.cast (Translate.lean:770; Syntax.lean:296); the checker types TExpr.cast (IR.lean:92)	-
+enum	24	24	-	-	frontend-gap	STy has no enum type (Syntax.lean:73-85); Translate refuses TSpec_enum (Translate.lean:365); the typed unit records TEnum (IR.lean:174)	-
+enum-constant	72	72	ident	-	frontend-gap	Translate refuses TSpec_enum (Translate.lean:365); no source enum-constant node (Syntax.lean:276-343); TExpr.ident with IdentKind.enumConst (IR.lean:63)	-
+function-pointer	160	160	ident,call	-	frontend-gap	SExpr has no function-pointer value and a call names a callee (Syntax.lean:276-343,413); TExpr.ident/call (IR.lean:63,71)	-
+generic-selection	28	47	generic	-	frontend-gap	Translate refuses CabsEgeneric (Translate.lean:812); TExpr.generic keeps the selected arm (IR.lean:69)	-
+goto	41	41	goto	-	frontend-gap	SStmt has no goto (Syntax.lean:396-416); Translate refuses CabsSgoto (Translate.lean:1217)	-
+implicit-cast	129	5697	cast	cast	executed	ClangImport drops ImplicitCastExpr (ClangImport.lean:79,1788); the checker records the conversion as TExpr.cast (IR.lean:92)	-
+init-list	10	152	TInit.list	declArray	executed	a braced initializer is SStmt.declArray's entry list (Syntax.lean:405; translateStringArg :661); TInit.list (IR.lean:129-131)	-
+inline-def	220	220	TFunc	SFunc	executed	an inline definition is SFunc (Syntax.lean:498); the executor's TFunc carries the body (IR.lean:136)	-
+label	19	19	label	-	frontend-gap	SStmt has no label (Syntax.lean:396-416); Translate refuses CabsSlabel (Translate.lean:1217)	-
+member-arrow	62	436	memberPtr	fieldLoad,addrOfField,decay	executed	CabsEmemberofptr lowers to SExpr.fieldLoad (Translate.lean:809; Syntax.lean:303); &base->f and array decay are addrOfField/decay (:307,:311); TExpr.memberPtr (IR.lean:78)	-
+member-dot	11	35	member	fieldLoad	frontend-gap	general member access is outside the source subset (Syntax.lean:42-48); SExpr.fieldLoad is the pointer form only (Translate.lean:809); TExpr.member (IR.lean:75)	-
+restrict	296	296	-	-	executed	Q_restrict is a type qualifier (ClangImport.lean:590) dropped at type names (Translate.lean:673-687); no IR node carries it	-
+static-assert	1	1	-	-	executed	a static assertion is decided at translation time and emits no statement (Syntax.lean:37-38); checkStaticAssert (Translate.lean:975-991)	-
+stmt-expr	55	59	stmtExpr	-	frontend-gap	Translate refuses CabsEgcc_statement (Translate.lean:812); TExpr.stmtExpr keeps body and value (IR.lean:105)	-
+string-literal	69	280	strLit	declArray	executed	SExpr has no string node (Syntax.lean:276-343); a library-call argument is hoisted to a declArray (Translate.lean:661-669); TExpr.strLit (IR.lean:67)	-
+struct-def	87	87	TRecord	struct	frontend-gap	STy.struct records size and alignment (Syntax.lean:84); Translate admits a bare struct tag only (Translate.lean:355-363); TRecord (IR.lean:166)	-
+switch	4	4	switch,case,default	-	frontend-gap	SStmt has no switch (Syntax.lean:396-416); Translate refuses CabsSswitch (Translate.lean:1217); TStmt.switch/case/default (IR.lean:115,120-121)	-
+typeof-decl	25	25	-	-	executed	the checker resolves typeof to its operand's CTy (Check.lean:1362-1379) and the declaration keeps that type; no IR node names typeof	-
+varargs-fn	69	69	TFunc,call	externCall	frontend-gap	Translate refuses a variadic function (Translate.lean:544); SStmt.externCall fixes arity from libSig (Syntax.lean:415); TFunc.variadic and TExpr.call (IR.lean:140,71)	-
