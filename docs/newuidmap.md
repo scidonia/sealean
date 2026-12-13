@@ -795,7 +795,7 @@ PASS import-deterministic
 PASS mode import
 ```
 
-The fourth invocation checks this section:
+The fourth invocation checks the admission page's §14.10:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh --docs
