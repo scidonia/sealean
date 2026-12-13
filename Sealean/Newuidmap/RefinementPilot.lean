@@ -64,19 +64,85 @@ theorem cGetMyPwent_none_iff {login : Option String}
     cGetMyPwent login byName byUid ruid = none ↔
       byUid ruid = none ∧
         ∀ (cp : String) (pw : CallerPasswd),
-          login = some cp → cp ≠ "" → byName cp = some pw → pw.uid ≠ ruid := by sorry
+          login = some cp → cp ≠ "" → byName cp = some pw → pw.uid ≠ ruid := by
+  constructor
+  · intro h
+    cases login with
+    | none =>
+        simp only [cGetMyPwent] at h
+        exact ⟨h, fun cp _ hlogin => by simp at hlogin⟩
+    | some c =>
+        by_cases hc : c = ""
+        · simp only [cGetMyPwent, if_pos hc] at h
+          refine ⟨h, ?_⟩
+          intro cp pw hlogin hne _
+          obtain rfl := Option.some.inj hlogin
+          exact absurd hc hne
+        · simp only [cGetMyPwent, if_neg hc] at h
+          cases hbn : byName c with
+          | none =>
+              simp only [hbn] at h
+              refine ⟨h, ?_⟩
+              intro cp pw hlogin _ hq
+              obtain rfl := Option.some.inj hlogin
+              rw [hbn] at hq
+              cases hq
+          | some q =>
+              by_cases hq : q.uid = ruid
+              · simp only [hbn, if_pos hq] at h
+                cases h
+              · simp only [hbn, if_neg hq] at h
+                refine ⟨h, ?_⟩
+                intro cp pw hlogin _ hq'
+                obtain rfl := Option.some.inj hlogin
+                rw [hbn] at hq'
+                obtain rfl := Option.some.inj hq'
+                exact hq
+  · rintro ⟨hby, hall⟩
+    cases login with
+    | none => simpa [cGetMyPwent] using hby
+    | some c =>
+        by_cases hc : c = ""
+        · simpa [cGetMyPwent, hc] using hby
+        · cases hbn : byName c with
+          | none => simpa [cGetMyPwent, hc, hbn] using hby
+          | some q =>
+              have hq : q.uid ≠ ruid := hall c q rfl hc hbn
+              simp [cGetMyPwent, hc, hbn, hq, hby]
 
 theorem cGetMyPwent_uid {login : Option String}
     {byName : String → Option CallerPasswd} {byUid : Nat → Option CallerPasswd} {ruid : Nat}
     (hby : ∀ (u : Nat) (p : CallerPasswd), byUid u = some p → p.uid = u)
     {pw : CallerPasswd} (h : cGetMyPwent login byName byUid ruid = some pw) :
-    pw.uid = ruid := by sorry
+    pw.uid = ruid := by
+  cases login with
+  | none =>
+      simp only [cGetMyPwent] at h
+      exact hby ruid pw h
+  | some c =>
+      by_cases hc : c = ""
+      · simp only [cGetMyPwent, if_pos hc] at h
+        exact hby ruid pw h
+      · simp only [cGetMyPwent, if_neg hc] at h
+        cases hbn : byName c with
+        | none =>
+            simp only [hbn] at h
+            exact hby ruid pw h
+        | some q =>
+            simp only [hbn] at h
+            by_cases hq : q.uid = ruid
+            · simp only [if_pos hq] at h
+              obtain rfl := Option.some.inj h
+              exact hq
+            · simp only [if_neg hq] at h
+              exact hby ruid pw h
 
 theorem cGetMyPwent_caller {login : Option String}
     {byName : String → Option CallerPasswd} {byUid : Nat → Option CallerPasswd} {ruid : Nat}
     (hby : ∀ (u : Nat) (p : CallerPasswd), byUid u = some p → p.uid = u)
     {pw : CallerPasswd} (h : cGetMyPwent login byName byUid ruid = some pw) :
-    (callerSnapshot pw).uid = ruid ∧ pw.name ∈ (callerSnapshot pw).names := by sorry
+    (callerSnapshot pw).uid = ruid ∧ pw.name ∈ (callerSnapshot pw).names :=
+  ⟨cGetMyPwent_uid hby h, callerSnapshot_name pw⟩
 
 /-! ## The entry's range count -/
 
@@ -88,25 +154,45 @@ theorem cRangeCount_eq (argc : Int) : cRangeCount argc = argc / 3 := by
   rw [show (argc - 2) + 2 = argc by omega]
 
 theorem cRangeCount_shape {argc : Int} (h2 : 2 ≤ argc) (hmod : argc % 3 = 2) :
-    cRangeCount argc * 3 = argc - 2 ∧ 0 ≤ cRangeCount argc := by sorry
+    cRangeCount argc * 3 = argc - 2 ∧ 0 ≤ cRangeCount argc := by
+  have hc : cRangeCount argc = argc / 3 := cRangeCount_eq argc
+  constructor <;> omega
 
 theorem cRangeCount_reject {argc : Int} (h2 : 2 ≤ argc) (hmod : argc % 3 ≠ 2) :
-    cRangeCount argc * 3 ≠ argc - 2 := by sorry
+    cRangeCount argc * 3 ≠ argc - 2 := by
+  have hc : cRangeCount argc = argc / 3 := cRangeCount_eq argc
+  omega
 
 theorem cRangeCount_of_shape {argc n : Nat} (h : argc = 2 + 3 * n) :
     cRangeCount (argc : Int) = (n : Int) ∧
       (cRangeCount (argc : Int)).toNat = n ∧
-      cRangeCount (argc : Int) * 3 = (argc : Int) - 2 := by sorry
+      cRangeCount (argc : Int) * 3 = (argc : Int) - 2 := by
+  subst h
+  have hcast : ((2 + 3 * n : Nat) : Int) = 2 + 3 * (n : Int) := by omega
+  have hdiv : cRangeCount ((2 + 3 * n : Nat) : Int) = (n : Int) := by
+    rw [cRangeCount_eq, hcast]
+    omega
+  refine ⟨hdiv, ?_, ?_⟩
+  · rw [hdiv]; simp
+  · rw [hdiv]; omega
 
 theorem cGetMapRanges_entry_reject {argc : Int} (argv : List RowInputs) (fresh : Bool)
     (h : argc < 2 ∨ argc % 3 ≠ 2) :
-    cGetMapRanges (cRangeCount argc) (argc - 2) argv fresh = none := by sorry
+    cGetMapRanges (cRangeCount argc) (argc - 2) argv fresh = none := by
+  rcases h with hlt | hmod
+  · exact getMapRanges_negative _ _ _ _ (Or.inr (by omega))
+  · have hc : cRangeCount argc = argc / 3 := cRangeCount_eq argc
+    exact getMapRanges_argc_reject _ _ _ _ (by omega)
 
 theorem cEntry_readShape {argcC : Nat} {argv : List RowInputs}
     (h : argcC = 2 + 3 * argv.length) :
     0 ≤ cRangeCount (argcC : Int) ∧
       argv.length = (cRangeCount (argcC : Int)).toNat ∧
-      cRangeCount (argcC : Int) * 3 = (argcC : Int) - 2 := by sorry
+      cRangeCount (argcC : Int) * 3 = (argcC : Int) - 2 := by
+  obtain ⟨h1, h2, h3⟩ := cRangeCount_of_shape (n := argv.length) h
+  refine ⟨?_, ?_, h3⟩
+  · rw [h1]; simp
+  · rw [← h2]
 
 /-! ## The flow -/
 
