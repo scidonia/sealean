@@ -427,18 +427,52 @@ private theorem cVerifyRange_true_iff (v : Verifier) (r : CMapRange) :
 /-- F3: `verify_range`'s decision is `verifyRange`'s. -/
 theorem verifyRange_refines (v : Verifier) (r : CMapRange) :
     cVerifyRange v r = verifyRange v (MapRange.ofC r) := by
-  sorry
+  apply Bool.eq_iff_iff.mpr
+  rw [cVerifyRange_true_iff, verifyRange_true_iff]
+  simp only [MapRange.ofC]
+  constructor
+  · rintro ⟨h0, hsub | ⟨hc, hu⟩⟩
+    · exact ⟨h0, Or.inl hsub⟩
+    · exact ⟨h0, Or.inr ⟨hc, hu.symm⟩⟩
+  · rintro ⟨h0, hsub | ⟨hc, hu⟩⟩
+    · exact ⟨h0, Or.inl hsub⟩
+    · exact ⟨h0, Or.inr ⟨hc, hu.symm⟩⟩
 
 /-- F3: a positive `verify_range` answer is `Authorized`. -/
 theorem verifyRange_refines_authorized {v : Verifier} {r : CMapRange}
     (h : cVerifyRange v r = true) :
     Authorized v.rows v.snap (MapRange.ofC r) := by
-  sorry
+  have h' : verifyRange v (MapRange.ofC r) = true := by
+    rw [← verifyRange_refines]
+    exact h
+  exact verifyRange_sound h'
 
 /-- F4: "every row passes" is exactly `verifyRows` returning a list. -/
 theorem verifyRanges_refines (v : Verifier) (rs : List ParsedRow) :
     cVerifyRanges v (RowsToC rs) = (verifyRows v rs).isSome := by
-  sorry
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+      have h1 : verifyRange v r.toMap = cVerifyRange v (ParsedRow.toC r) := by
+        simpa [ParsedRow.toMap, ParsedRow.toC, MapRange.ofC] using
+          (verifyRange_refines v (ParsedRow.toC r)).symm
+      simp only [RowsToC, List.map_cons, cVerifyRanges]
+      unfold verifyRows
+      rw [h1]
+      cases h : cVerifyRange v (ParsedRow.toC r) with
+      | false => simp
+      | true =>
+          cases hv : verifyRows v rs with
+          | none =>
+              have hi := ih
+              simp only [RowsToC] at hi
+              rw [hi, hv]
+              simp
+          | some rs' =>
+              have hi := ih
+              simp only [RowsToC] at hi
+              rw [hi, hv]
+              simp
 
 /-- F5: a rejected traversal yields `.rejected` and issues no request. -/
 theorem verifyRanges_rejected {v : Verifier} {is : List RowInputs} {rs : List ParsedRow}
@@ -446,7 +480,16 @@ theorem verifyRanges_rejected {v : Verifier} {is : List RowInputs} {rs : List Pa
     (hf : cVerifyRanges v (RowsToC rs) = false) (m : Mem) :
     newuidmapWrite v is m = .rejected ∧
       ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by
-  sorry
+  have hsome : (verifyRows v rs).isSome = false := by
+    rw [← verifyRanges_refines v rs]
+    exact hf
+  have hnone : verifyRows v rs = none := by
+    cases hv : verifyRows v rs with
+    | none => rfl
+    | some x => rw [hv] at hsome; simp at hsome
+  have hvi : verifyInputs v is = none := by
+    simp [verifyInputs, hparse, hnone]
+  exact ⟨newuidmapWrite_rejected hvi m, writeRequest_rejected hvi m⟩
 
 /-! ## Serialization: the decimal rendering -/
 
