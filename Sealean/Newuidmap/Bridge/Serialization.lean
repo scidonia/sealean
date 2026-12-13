@@ -16,7 +16,6 @@ cannot discharge from the tree are named: the returned-value half, the
 format-rendering premise and the heap-agreement premise.
 -/
 import Sealean.Newuidmap.Write
-import Sealean.Newuidmap.Bridge.Interface
 import Sealean.C.Source.Admission.Refinement
 import Sealean.C.Source.Admission.Reconcile
 import Sealean.C.Source.Exec
