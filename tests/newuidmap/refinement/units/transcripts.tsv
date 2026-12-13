@@ -1,0 +1,10 @@
+unit	function	expressions	statements	parameters	variadic	calls	globals	indirect	anchor
+idmapping	get_map_ranges	282	67	3	false	__errno_location:lib:6 calloc:lib:2 fprintf:lib:6 free:lib:3 log_get_logfd:func:6 log_get_progname:func:6 strtou_noneg:func:3	none	0	get_map_ranges
+idmapping	strtou_	113	25	6	false	__errno_location:lib:4 strtoumax:lib:1	none	0	strtou_
+idmapping	strtou_noneg	32	7	6	false	strtoi_:func:1 strtou_:func:1	none	0	strtou_noneg
+idmapping	strtoi_	123	25	6	false	__errno_location:lib:4 strtoimax:lib:1	none	0	strtoi_
+idmapping	write_mapping	323	84	5	false	__errno_location:lib:7 bzero:lib:1 close:lib:1 exit:lib:8 exit_if_null_:func:1 fprintec:func:3 fprintf:lib:5 free:lib:1 geteuid:lib:2 log_get_logfd:func:8 log_get_progname:func:8 mallocarray:func:2 maps_lower_root:func:1 my_capset:func:1 prctl:lib:1 samedev_openat:func:1 seprintf:func:1 seteuid:lib:1 strcmp:lib:2 write_full:func:1	none	0	%lu %lu %lu
+write_full	write_full	31	15	3	false	__errno_location:lib:1 write:lib:1	none	0	write_full
+newuidmap	verify_range	26	8	2	false	have_sub_uids:func:1	none	0	verify_range
+newuidmap	verify_ranges	41	11	3	false	exit:lib:1 fprintf:lib:1 verify_range:func:1	Prog:1 stderr:1	0	not allowed
+idmapping	a2i	-	-	-	-	-	-	-	strtou_noneg
