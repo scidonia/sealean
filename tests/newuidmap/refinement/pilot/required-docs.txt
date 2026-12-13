@@ -1,0 +1,32 @@
+## 1. Status and scope
+## 2. The flow transcription
+## 3. The entry and the initialisation
+## 4. The verifier and the serializer
+## 5. The flow theorem
+## 6. Rejection and allocation failure
+## 7. The write failure and the boundary
+## 8. The three witnesses
+## 9. Admitted inputs and premises
+## 10. The trusted-transcription boundary
+## 11. Scope
+## 12. What this item does not claim
+## 13. The pilot gate
+## 14. The kernel receipt
+## 15. Reproduction
+pilot_compose
+cPilotFlow
+delivered
+noRequest
+allocFailure
+writeFailure
+cGetMyPwent
+cRangeCount
+trusted-transcription boundary
+propext, Classical.choice, Quot.sound
+R7 environment
+P1
+P18
+Mem.nextFresh
+c/newuidmap/admission/calls.tsv
+does not compare the Lean transcription
+0a297c5b
