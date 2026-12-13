@@ -311,6 +311,26 @@ TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
 |       `-IntegerLiteral 0x1005 <col:30> 'int' 1
 EOF
 
+cat > "$out/for-multi-decl.ast.txt" <<'EOF'
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x1001 </src/lib/xtest.c:5:1, col:22> col:6 for_multi 'void ()'
+| `-CompoundStmt 0x1002 </src/lib/xtest.c:5:24, col:58>
+|   `-ForStmt 0x1003 <line:6:3, col:36>
+|     |-DeclStmt 0x1004 <col:8, col:24>
+|     | |-VarDecl 0x1005 <col:8, col:11> col:11 used i 'int' cinit
+|     | | `-IntegerLiteral 0x1006 <col:13> 'int' 0
+|     | `-VarDecl 0x1007 <col:16, col:21> col:21 used j 'int' cinit
+|     |   `-IntegerLiteral 0x1008 <col:23> 'int' 1
+|     |-<<<NULL>>>
+|     |-BinaryOperator 0x1009 <col:27, col:32> 'int' '<'
+|     | |-ImplicitCastExpr 0x100a <col:27> 'int' <LValueToRValue>
+|     | | `-DeclRefExpr 0x100b <col:27> 'int' lvalue Var 0x1005 'i' 'int'
+|     | `-IntegerLiteral 0x100c <col:31> 'int' 2
+|     |-UnaryOperator 0x100d <col:34, col:36> 'int' postfix '++'
+|     | `-DeclRefExpr 0x100e <col:34> 'int' lvalue Var 0x1005 'i' 'int'
+|     `-CompoundStmt 0x100f <col:38, col:39>
+EOF
+
 cat > "$out/system-typedef.ast.txt" <<'EOF'
 TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
 |-TypedefDecl 0x1001 </usr/include/x86_64-linux-gnu/sys/capability.h:35:1, col:23> col:23 cap_user_data_t 'struct __user_cap_data_struct *'
@@ -455,6 +475,7 @@ manifest_row typedef-decl.ast.txt commonio "TypedefDecl cleanup_function and its
 manifest_row getnum-operand-refusal.ast.txt crafted "typeof operand outside the printed grammar (a sizeof expression)" -
 manifest_row getnum-operand-twin.ast.txt crafted "same declaration with an in-grammar identifier operand (twin)" -
 manifest_row association.ast.txt crafted "project GenericSelectionExpr with a loc-less case association" -
+manifest_row for-multi-decl.ast.txt crafted "a for-initializer with two declarators" -
 manifest_row system-typedef.ast.txt crafted "chained system typedef in a larger type and an opaque FILE *" -
 manifest_row system-typedef-project.ast.txt crafted "the same shape carrying the project typedef cleanup_function" -
 manifest_row open-body.ast.txt open "FunctionDecl samedev_openat definition" "$(printf '1-%s' "$(wc -l < "$out/open-body.ast.txt")")"

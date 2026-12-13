@@ -10,41 +10,46 @@ line on stderr, and the run ends with `N passed, M failed`. The harness exits
 `0` when every selected row passed, `1` on a row failure and `2` on a usage,
 setup or build error.
 
-The harness has six modes. `--read` runs the five reader rows on three committed
-excerpts; `--decls` runs the seven declaration rows on the S2 fixtures; `--exprs`
-runs the six expression rows on four committed excerpts; `--refusals` runs the
-six refusal-and-twin rows; `--corpus` runs fifty-six rows over the eighteen
-pinned units; `--equivalence` runs the three equivalence rows over the committed
-dumps. The modes may be given together, and the total line counts the union —
-`--read --decls --exprs --refusals` totals twenty-four, and the full union is
-eighty-three. With no argument it runs `--read`; `--help` prints the usage and
-exits 0; any other argument prints the usage on stderr and exits 2 without
-building or running a row. Each mode pre-reads every input it needs, so an
-unreadable one is a `setup:` line and exit 2 before any row.
+The harness has seven modes. `--read` runs the five reader rows on four
+committed excerpts (`open-decls`, `typedef-decl`, `nested-project`,
+`association`); `--decls` runs the eight declaration rows on the S2 fixtures;
+`--exprs` runs the seven expression rows on six committed excerpts
+(`open-body`, `getnum-generic`, `expr-members`, `gnu-cond`, `predefined-value`,
+`for-multi-decl`); `--refusals` runs the six refusal-and-twin rows; `--corpus`
+runs fifty-six rows over the eighteen pinned units; `--equivalence` runs the
+three equivalence rows over the committed dumps; `--docs` runs the one page row
+over the page and the census table. The modes may be given together, and the
+total line counts the union — `--read --decls --exprs --refusals` totals
+twenty-six, and the full union is eighty-six. With no argument it runs
+`--read`; `--help` prints the usage and exits 0; any other argument prints the
+usage on stderr and exits 2 without building or running a row. Each mode
+pre-reads every input it needs, so an unreadable one is a `setup:` line and
+exit 2 before any row.
 
 ## Scope of this section
 
-The sections below bind slices S1 to S5. S1 binds the reader
+The sections below bind slices S1 to S6. S1 binds the reader
 (`Sealean/C/Frontend/ClangAst.lean`), the harness (`check.sh`), the driver
 (`ImportRun.lean`) and its excerpts plus their manifest, and states the input
 grammar as built, by exercising it. S2 binds the type environment and the
 declaration mapping (`Sealean/C/Frontend/ClangImport.lean`) and its fixtures.
 S3 binds the expression and statement mapping and the refusal corpus
-(`ClangImport.lean` continued) and its four expression excerpts plus the
+(`ClangImport.lean` continued) and its six expression excerpts plus the
 refusal excerpts. S4 binds the eighteen-unit corpus, the census cross-check and
 the signature rows. S5 binds the equivalence rows, the committed equivalence
-dumps and the importer's `(void)` fix.
+dumps and the importer's `(void)` fix. S6 binds the page, its token row and the
+item gate.
 
 CL2 and CL3 are S1's; CL4, CL5 and CL13 are S2's; CL6 and CL7 are S3's; CL8,
-CL9 and CL10 are S4's; CL11 is S5's.
+CL9 and CL10 are S4's; CL11 is S5's; CL1, CL12 and CL14 are S6's.
 **CL1** — the input and trusted-frontend boundary as a stated claim — is pinned
 with the page at slice S6, because the slices ship no normative document beyond
 the module comments; the rows here fix the grammar those words will describe,
 and CL1's statement must not contradict them. Later slices append their own
 `### CL<n>` sections to this file, so the sections stand in the order they were
 pinned — CL2, CL3, CL4, CL5, CL13, CL6, CL7 — and the ids are the ledger's, not a
-reading sequence. S4's three sections are appended after them, and S5's section
-after those.
+reading sequence. S4's three sections are appended after them, S5's section
+after those, and S6's three after S5's.
 
 One revision is recorded rather than silently absorbed. The S1 sections carry
 the filter's **containment clause** — a loc-less node whose nearest located
@@ -320,8 +325,9 @@ so no dump can contain one.
 
 ### CL5 — declaration mapping and the layout-dump bitfield
 
-Two rows pin the declaration layer end to end: the imported `translation_unit`
-of a record, compared structurally, and of the generated subid enums.
+Three rows pin the declaration layer end to end: the imported
+`translation_unit` of a record, compared structurally, of the generated subid
+enums, and of the function-pointer typedef with its two prototypes.
 
 **Actor, boundary and mock shape.** As CL4.
 
@@ -331,12 +337,14 @@ of a record, compared structurally, and of the generated subid enums.
 | --- | --- |
 | `tests/frontend/clang-import/fixtures/commonio-entry.ast.txt` | `commonio`'s `struct commonio_entry` definition, 8 project nodes |
 | `tests/frontend/clang-import/fixtures/commonio-entry.layout.txt` | the matching record-layout block: `line`, `eptr`, `prev`, `next`, and `changed` at `32:0-0`, so the width is 1 |
+| `tests/frontend/clang-import/fixtures/prototypes-typedef.ast.txt` | `commonio`'s `TypedefDecl cleanup_function` through `FunctionDecl del_cleanup`: the function-pointer typedef and the two prototypes, 6 project nodes |
 | `tests/frontend/clang-import/fixtures/subid-enums.ast.txt` | `subordinateio`'s two generated `EnumDecl`s, 20 project nodes |
-| `tests/frontend/clang-import/ImportRun.lean` | `compareTU`, `expectedCommonioEntry`, `expectedSubidEnums`, `declsTuRow`, `declsEnumsRow` |
+| `tests/frontend/clang-import/ImportRun.lean` | `compareTU`, `expectedCommonioEntry`, `expectedSubidEnums`, `expectedPrototypesTypedef`, `declsTuRow`, `declsEnumsRow`, `declsTypedefTuRow` |
 | `Sealean/C/Frontend/ClangImport.lean` | the subject: the declaration mapping and the layout reader |
 | `Sealean/C/Frontend/Cabs.lean` | read-only: the constructors compared |
 
-**Observable outcome.** `PASS decls-tu` and `PASS decls-enums`; the assertions:
+**Observable outcome.** `PASS decls-tu`, `PASS decls-enums` and `PASS
+decls-typedef-tu`; the assertions:
 
 1. **`decls-tu`** — `commonio-entry.ast.txt` with its layout excerpt imports to
    a `translation_unit` that `compareTU` finds equal to exactly one record
@@ -351,6 +359,14 @@ of a record, compared structurally, and of the generated subid enums.
    `subid_status` = `SUBID_STATUS_SUCCESS 0`, `SUBID_STATUS_UNKNOWN_USER 1`,
    `SUBID_STATUS_ERROR_CONN 2`, `SUBID_STATUS_ERROR 3`, each enumerator's value
    bound to its own initializer.
+3. **`decls-typedef-tu`** — `prototypes-typedef.ast.txt` imports to a
+   `translation_unit` that `compareTU` finds equal to a hand-built expected
+   translation unit carrying the function-pointer typedef
+   `cleanup_function 'void (*)(void *)'` with `SC_typedef` storage, plus the
+   `add_cleanup` and `del_cleanup` prototypes, whose `cleanup_function`
+   parameters stay the project name rather than an expanded pointer type. A
+   difference is reported at its path (`decls[0].decl…`), naming the first
+   constructor or field where the two sides diverge.
 
 **Comparator.** `compareTU` is the driver's own structural comparator, not
 `tests/parser/CabsDiff.lean`'s `compareTranslationUnit`, because that read-only
@@ -363,9 +379,18 @@ so a construct outside its set is a row failure rather than a silent pass.
 **Focused command.** `bash tests/frontend/clang-import/check.sh --decls`.
 
 **Non-vacuity.** Cut I: enumerator initializers emitted as `none` →
-`decls-enums` reds at the first differing enumerator; controls the other six.
+`decls-enums` reds at the first differing enumerator; controls the other seven.
 Cut J: `SDecl_bitfield` emitted as `SDecl_simple` → `decls-tu` reds at the
-`changed` field; controls the other six. Each isolates its row.
+`changed` field; controls the other seven. Each isolates its row.
+
+The `decls-typedef-tu` row's red is the pre-fix mapping, taken in a throwaway
+copy of the worktree outside the repository whose only difference is
+`mapTypedefDecl` replaced by an empty mapping. The typedef declaration is then
+absent, so `decls[0]` is `add_cleanup` and the expected `SC_typedef` storage has
+no counterpart: the row fails at its own assertion, `FAIL decls-typedef-tu:
+decls[0].decl.specifiers.storage: expected more elements at index 0`, while the
+other seven `--decls` rows pass and the run totals `7 passed, 1 failed` with
+exit 1. On the fixed bytes the run totals `8 passed, 0 failed`.
 
 ### CL13 — the printed-expression operand grammar
 
@@ -422,8 +447,10 @@ import succeeded`; controls the other six.
 
 ### CL6 — the expression and statement mapping
 
-Five rows pin the mapping over four committed excerpts, and a sixth pins the
-coverage relation that makes the criterion checkable at all.
+Seven rows pin the mapping over six committed excerpts: five exercise the
+mapped expressions and statements, a sixth pins the coverage relation that
+makes the criterion checkable at all, and a seventh pins a multi-declarator
+`for`-initializer.
 
 **Actor.** A developer running `bash tests/frontend/clang-import/check.sh
 --exprs` from the repository root.
@@ -444,11 +471,12 @@ to `mapExpr`, `mapStmt`, the selection desugar or any other internal function.
 | `fixtures/expr-members.ast.txt` | `getdef`'s `getdef_bool`, the smallest pinned function carrying a member access, a C-style cast, a string literal and an `if` |
 | `fixtures/gnu-cond.ast.txt` | `subordinateio`'s `reallocarrayf`: the `lib/alloc/reallocf.h` `BinaryConditionalOperator` |
 | `fixtures/predefined-value.ast.txt` | the `commonio` `__PRETTY_FUNCTION__` node with its `StringLiteral` child |
+| `fixtures/for-multi-decl.ast.txt` | crafted: a `/src/lib/xtest.c:5` `for (int i = 0, j = 1; i < 2; i++)`, whose `DeclStmt` initializer holds two `VarDecl`s (`i` with `IntegerLiteral` `0`, `j` with `IntegerLiteral` `1`), the shape that makes the multi-declarator mapping observable |
 | `fixtures/manifest.tsv` | every excerpt's unit, selector, line range, substitution and project-node count; crafted ones labelled `crafted` |
 | `extract-excerpts.sh` | regenerates every excerpt from a dump, rewriting roots and absolutizing a relative endpoint |
 | `ImportRun.lean`, `ClangImport.lean` | the rows and the subject |
 
-**Observable outcome.** `PASS` on all six rows; the assertions:
+**Observable outcome.** `PASS` on all seven rows; the assertions:
 
 1. **`exprs-tu`** — `open-body.ast.txt` imports to a `translation_unit` equal to
    the expected one under the comparator: the body's two statements, the
@@ -477,6 +505,17 @@ to `mapExpr`, `mapStmt`, the selection desugar or any other internal function.
 6. **`predefined-value`** — the emitted `CabsEstring`'s bytes equal the node's
    `StringLiteral` child's text and `#bytes + 1` equals the bound in the node's
    own `'const char[N]'`.
+7. **`exprs-for-init`** — `for-multi-decl.ast.txt` imports to a `CabsSfor`
+   whose initializer is one `FC_decl` holding a `Declaration_base` with exactly
+   two `InitDecl`s, the first named `i` with integer initializer `0` and the
+   second named `j` with integer initializer `1`. The row fails at its own
+   assertion when the pre-fix mapping keeps only the first declarator:
+   `expected two InitDecl entries, found 1: [i]`.
+
+By inspection, the mapper refuses a declaration child of a for-initializer that
+is not a `VarDecl` (ignoring type and attribute nodes) with `errUnsupported` —
+`unsupportedNode`, with that child's kind and its own position — rather than
+skipping it; no committed fixture exercises that refusal.
 
 **The ten-construct coverage table.** This is the criterion's force; it is a
 table in the driver, not prose.
@@ -496,6 +535,15 @@ table in the driver, not prose.
 
 The compound literal is exercised by `exprs-generic` and is not a coverage entry,
 because C6's list does not name it.
+
+**Non-vacuity.** The `exprs-for-init` row's red is the pre-fix mapping, taken
+in a throwaway copy of the worktree outside the repository: only
+`Sealean/C/Frontend/ClangImport.lean` is reverted to `fa85b55`, while
+`ImportRun.lean`, the fixture and every other path keep the current bytes. The
+row then fails at its own assertion, `FAIL exprs-for-init: expected two InitDecl
+entries, found 1: [i]`, because the pre-fix for-initializer mapping keeps only
+the first declarator. No other `--exprs` fixture carries a multi-declarator
+for-initializer, so the other six expression rows are the controls.
 
 **Focused command.** `bash tests/frontend/clang-import/check.sh --exprs`, run on
 the worker after `~/.elan/bin/lake build`.
@@ -531,7 +579,7 @@ program prints `expected a unsupportedNode refusal, the import succeeded`.
 | cut | edit | must red | controls |
 | --- | --- | --- | --- |
 | K *(observed)* | `CabsSblock` from only a block's first statement | `exprs-tu` (`expected more elements at index 1`), and `exprs-members`, `exprs-gnu-cond`, `exprs-coverage` (naming `call`) | the refusal rows and every S1/S2 row |
-| L *(observed)* | `ImplicitCastExpr` mapped to `CabsEcast` whose `type_name` is the **fabricated** `TSpec_int` with no abstract declarator, instead of dropped — never the node's printed type, which would send the cut through the type parser and import-refuse on `size_t` or `<dependent type>` before the comparator is reached | `exprs-tu` at its comparator (`decls[0].func.body.statements[1].expr.callee: expression constructors differ`, never an `unresolvedType`), and `exprs-generic` (no `CabsEgcc_statement` with the expected last statement), `exprs-members` (the `!def_loaded` `if` is missing), `exprs-gnu-cond` (its operands are casts), `exprs-coverage` (naming `call`) | the five read rows, the seven decls rows, `predefined-value`, and all six refusal/twin rows — observed 19 passed, 5 failed, exit 1 |
+| L *(observed)* | `ImplicitCastExpr` mapped to `CabsEcast` whose `type_name` is the **fabricated** `TSpec_int` with no abstract declarator, instead of dropped — never the node's printed type, which would send the cut through the type parser and import-refuse on `size_t` or `<dependent type>` before the comparator is reached | `exprs-tu` at its comparator (`decls[0].func.body.statements[1].expr.callee: expression constructors differ`, never an `unresolvedType`), and `exprs-generic` (no `CabsEgcc_statement` with the expected last statement), `exprs-members` (the `!def_loaded` `if` is missing), `exprs-gnu-cond` (its operands are casts), `exprs-coverage` (naming `call`) | the five read rows, the eight decls rows, `predefined-value`, and all six refusal/twin rows — observed 19 passed, 5 failed, exit 1 |
 | M | the selected association emitted as `CabsEgeneric` with every association | `exprs-generic`, and `exprs-coverage` (naming `_Generic`) | the other expr rows |
 | N | a `->` member access emitted as `CabsEmemberof` | `exprs-members`, and `exprs-coverage` (naming its four constructs) | the other expr rows |
 | O | `BinaryConditionalOperator` emitted as `CabsEcond` of the control and the first opaque child | `exprs-gnu-cond`, and `exprs-coverage` (naming `?:`) | the other expr rows |
@@ -542,7 +590,7 @@ program prints `expected a unsupportedNode refusal, the import succeeded`.
 | T | `PredefinedExpr` emits the enclosing function's name instead of the child's text | `predefined-value` | the other expr rows |
 
 K and L are observed reds on the current bytes; M, N, O, P, Q, R, S and T are the
-runner's set. Each cut is one line or one table entry in `ClangImport.lean`, and
+cut set. Each cut is one line or one table entry in `ClangImport.lean`, and
 each reaches the row from the harness's own action.
 
 A cut that reds `exprs-coverage` in addition reds it because the coverage table
@@ -628,7 +676,7 @@ a per-unit reporting row.
 
 | cut | edit | must red | controls |
 | --- | --- | --- | --- |
-| U | `RecoveryExpr` mapped to its first child instead of refused — the mapper accepts what the derivation says it may not. `nss` does **not** then import: it runs on and refuses at its next refused kind, `AtomicExpr` `…/lib/nss.c:61:5` | `corpus-derived` at its construct comparison (`nss: derived RecoveryExpr …41:71, observed unsupportedNode AtomicExpr …61:5`) and S3's `refuse-recovery` | every `corpus-*` row — `corpus-nss` *prints* that `AtomicExpr` refusal, a change of reported text and not a red, because that row carries no expectation — and every `census-*` row |
+| U | `RecoveryExpr` mapped to its first child instead of refused — the mapper accepts what the derivation says it may not. `nss` does **not** then import: it runs on and refuses at its next refused kind, `AtomicExpr` `…/lib/nss.c:61:5` | `corpus-derived` at its construct comparison (`nss: derived RecoveryExpr …41:71, observed unsupportedNode AtomicExpr …61:5`) and S3's `refuse-recovery` | every per-unit `corpus-<unit>` reporting row — `corpus-nss` *prints* that `AtomicExpr` refusal, a change of reported text and not a red, because that row carries no expectation — and every `census-*` row |
 | U2 | the derivation's refused-kind set omits `RecoveryExpr`, so it still expects a refusal — at the next refused kind, `AtomicExpr` `…/nss.c:61:5` | `corpus-derived` only, at its construct comparison (`derived AtomicExpr …61:5, observed unsupportedNode RecoveryExpr …41:71`) | `corpus-nss`, which still prints the correct observed refusal, and every other row. Deriving `ok` would require omitting *both* refused kinds, which would no longer isolate `RecoveryExpr` |
 
 ### CL9 — the census cross-check
@@ -681,17 +729,23 @@ the dump was made from.
 
 **Inputs.** The dumps; `<dumps>/pp/<unit>.i`; `--source`; `ImportRun.lean`.
 
-**Observable outcome.** `PASS` on all eighteen rows. Each row first requires
-**at least one** imported definition, so a unit that imports nothing fails rather
-than passing vacuously (`expected at least one definition, found 0`). Then, for
-each imported function definition whose presumed location is a project file, it
-asserts that the name occurs as an identifier word **in the presumed file or in
-the unit's preprocessed text**, and reports which source matched and how many
-definitions it checked (`sig-open`: 2 definitions, both literal on their presumed
-lines; `sig-xgetpwnam`/`sig-xgetpwuid`: 5 definitions, 1 matched only in the
-preprocessed text, because `XFUNCTION_NAME` generates those names). For
-`signature`, `admitted` and `open` the stricter on-the-presumed-line check
-applies as well.
+**Observable outcome.** `PASS` on all eighteen rows. The rows are the eighteen
+`closure.tsv` units; the corpus has no `signature` or `admitted` unit, those
+being the equivalence fixtures of CL11. A unit that imports first requires **at
+least one** imported function definition, so an importing unit whose mapping
+produces none fails rather than passing vacuously (`expected at least one
+definition, found 0`). A unit the importer refuses — `nss` on this closure —
+passes instead as `the unit is refused; it imports no definition`, so the row
+states the refusal outcome rather than demanding a definition the unit cannot
+have. Then, for each imported function definition whose presumed location is a
+project file, the row asserts that the name occurs as an identifier word **in
+the presumed file or in the unit's preprocessed text**, and reports which source
+matched and how many definitions it checked (`sig-open`: 2 definitions, both
+literal on their presumed lines; `sig-xgetpwnam`/`sig-xgetpwuid`: 5 definitions,
+1 matched only in the preprocessed text, because `XFUNCTION_NAME` generates
+those names). `open` is additionally checked on its presumed line: each imported
+definition's name must occur on the line its presumed location names, not merely
+somewhere in the file.
 
 **Focused command.** As CL8. A missing `pp/<unit>.i` is a `setup:` line and exit
 2, never a silent fall back to the file-only check.
@@ -810,6 +864,244 @@ network or scheduler is involved. The pre-fix `(void)` failure is `equivalence-s
 the committed bytes and is the evidence for the importer fix; cut Z is the
 evidence for `equivalence-refused`. Cut Z is run on a throwaway copy of the S5
 commit with a distinct worktree basename, outside the repository.
+
+### CL1 — the input and the trusted-frontend boundary
+
+The importer's input is the Clang **text** AST of the gcc-preprocessed text,
+paired with the record-layout dump, and Clang is trusted for exactly four
+items. No row asserts these sentences directly: the page states them, the
+`docs-page` row (CL12) checks that the page carries their vocabulary, and the
+rows named below exercise the grammar each sentence describes. This section
+states the claim the page makes and binds each part of it to that sentence and
+those rows; it does not restate CL2–CL13 and must not contradict them.
+
+**The input.** The page's §1 says the importer "turns the Clang text AST of the
+pinned closure into the repository's vendored Cabs syntax", and its §3 dumps
+"the gcc-preprocessed text of each linked unit" with `clang -x c -std=gnu2x
+-fsyntax-only -Xclang -ast-dump`, paired with `-Xclang
+-fdump-record-layouts-complete` for the record-layout dump. The reader's grammar
+for the printed lines is fixed by CL2's `read-census` and
+`read-location` and by CL3's three rows; the layout dump is consumed only where
+a bitfield width is needed (`decls-tu`, CL5). The JSON route is refused: the
+page's §2 says "The JSON dump is not used: its main-file nodes omit `file` and
+`line`, and the text dump carries the presumed locations the mapping needs",
+and every mode's inputs are text dumps and `.i` texts — no mode accepts, reads
+or produces a JSON dump.
+
+**The four trusted items.** The page's §2 trusts Clang for exactly four things,
+each bound here to the row that fixes the grammar it names:
+
+| trusted item | page sentence (§2) | rows |
+| --- | --- | --- |
+| the printed syntactic shape, one node per line, with each node's presumed file, line and column | "the printed syntactic shape of the tree it emits, one node per line, including each node's presumed file, line and column" | `read-census`, `read-location` (CL2); `read-boundary`, `read-invariant`, `read-association` (CL3) |
+| the canonical type spelling used where a system typedef, `typeof` or `_Generic` is desugared | "the canonical type spelling printed beside a type string, used only where a system typedef, `typeof` or `_Generic` is desugared" | `type-system-typedef` (CL4); `typeof-operand` (CL13); `exprs-generic` (CL6) |
+| the selected association of a `GenericSelectionExpr` | "the selected association of a `GenericSelectionExpr`, which Clang's type computation fixes" | `exprs-generic` (CL6), where only the selected association remains |
+| the bit width of a bitfield member | "the bit width of a bitfield member, which only the record-layout dump prints" | `decls-tu` (CL5), whose `SDecl_bitfield` width comes from the layout excerpt |
+
+**The re-derived list.** The page's §2 re-derives everything else, and the rows
+show each item is mapped rather than imported:
+
+| re-derived item | page sentence (§2) | rows |
+| --- | --- | --- |
+| every conversion; all 5,697 `ImplicitCastExpr` nodes are dropped, never imported as casts | "every conversion (all **5,697** `ImplicitCastExpr` nodes are dropped, never imported as casts)" | `exprs-tu` (CL6): its operands are the bare operands of their casts, and cut L shows that a fabricated cast reds the row; `census-*` count the kind's nodes without importing them (CL9) |
+| array and function decay | "array and function decay" | the expression rows compare the operands as the source wrote them (CL6); no decay node appears in a compared tree |
+| typing and `STy` | "typing and `STy`" | every row compares Cabs syntax and none consults a type or `STy` judgment (CL5, CL6) |
+| constant folding | "constant folding" | `ConstantExpr` is a drop in the construct table, not a value source (CL7) |
+| record layout beyond the bit width | "record layout beyond the bit width" | `decls-tu` reads the bit width and nothing else from the layout excerpt (CL5) |
+| every fault rule | "every fault rule" | no mode or module computes a fault rule; the compared output is syntax (CL5, CL6) |
+| no diagnostic, layout value beyond the bit width or folded constant imported as a fact | "No Clang diagnostic, layout value beyond the bit width, or folded constant is imported as a fact" | the refusal rows carry every unmapped form as an explicit refusal and never import a diagnostic (CL7) |
+
+**What the claim is not.** It is not a claim that Clang's printed values are
+true of the source beyond those four items, and it is not an admission or a
+typing claim: the page's §10 says R1 admits nothing. Where the page and a row
+in this file appear to disagree, the row's observable outcome is the one that
+runs, and the disagreement is a defect in the page.
+
+### CL12 — the page's required tokens
+
+One row pins that the item page states the vocabulary the importer, the census
+and the refusal list are described in. The row decides presence; the content
+census at the end of this section is the checklist a reading judges placement
+against.
+
+**Actor.** A developer running `bash tests/frontend/clang-import/check.sh --docs`
+from the repository root, or on the Cloud worker from the copied worktree root.
+
+**External boundary.** The process boundary of
+
+```sh
+bash tests/frontend/clang-import/check.sh --docs
+```
+
+The harness builds the driver and runs `lake env lean --run
+tests/frontend/clang-import/ImportRun.lean --docs`; the driver reads the two
+text files, derives the token list and prints the row. The row is never phrased
+as a call to `censusKinds`, `firstMissingToken` or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `docs/planning/newuidmap-refinement-importer.md` | the page under test; its ten sections are the content census below |
+| `tests/frontend/clang-import/census.tsv` | the frozen census: 990 data rows under its header; the row reads the distinct `kind` column in first-occurrence order and refuses any other header, or a line that is not three tab-separated fields, as a `setup:` line and exit 2 |
+| `tests/frontend/clang-import/ImportRun.lean` | `runDocs`, `censusKinds`, `docsFixedTokens`, `containsToken`, `missingTokens` |
+| `tests/frontend/clang-import/check.sh` | the `--docs` mode: no other inputs, no dumps, no `PYTHON` |
+
+**The token list.** The row builds one de-duplicated list, the census kinds
+first and the driver's fixed vocabulary after. From `census.tsv` it reads all
+55 distinct kinds — `AllocSizeAttr` through `WhileStmt` — so a kind added to
+the census becomes a required page token without a driver edit. From the
+driver it takes the seven mode flags (`--read`, `--decls`, `--exprs`,
+`--refusals`, `--corpus`, `--equivalence`, `--docs`); the import error kinds
+`unresolvedType`, `unsupportedNode` and `malformedDump`; the refused and absent
+node kinds `RecoveryExpr`, `AtomicExpr`, `OffsetOfExpr`, `GCCAsmStmt` and
+`DesignatedInitExpr`; the disposition words `drop` and `refuse`; the R4
+literals `CabsEgeneric`, `TSpec_typeof_expr`, `TSpec_typeof_type` and `R2/R4`;
+the anchors `Sealean/C/Frontend/Translate.lean:366` and
+`Sealean/C/Frontend/Translate.lean:812`; and the figure phrases `55 project
+kinds`, `92 kinds`, `990`, `28,725 project nodes`, `18 units`, `17 ok` and
+`1 refused`. Every token must occur as a substring of the page text.
+
+**Observable outcome.** The command exits 0, stdout carries `PASS docs-page:
+<n> tokens present` where `n` is the de-duplicated count (the row does not
+assert a total), and the run's total is `1 passed, 0 failed`. A missing token
+fails at the first absent one in list order: `FAIL docs-page: missing page
+token: <token>` on stderr, total `0 passed, 1 failed`, exit 1. An unreadable
+file, a `census.tsv` with the wrong header or a malformed row is `setup:` on
+stderr and exit 2 before any row.
+
+**The in-memory control.** After the presence check passes, the driver deletes
+every occurrence of `TSpec_typeof_expr` from its in-memory copy of the page and
+re-runs the same missing-token check on the mutated text. Exactly
+`["TSpec_typeof_expr"]` must be reported, because presence is substring-based
+and one deletion would leave another occurrence; anything else fails with `FAIL
+docs-page: the in-memory deletion of TSpec_typeof_expr was not reported
+missing`. The page on disk is never written. The control is the row's
+non-vacuity: the detector that passed must find the token when it is removed
+from the text it just passed on.
+
+**Focused command.** `bash tests/frontend/clang-import/check.sh --docs`, after
+`~/.elan/bin/lake build`. It needs Lean and the built driver only; no clang,
+gcc, network, model, service or `PYTHON` is involved.
+
+**Mock shape.** None: two checked-in text files and the built driver; no clock,
+network, model, service or mutable global.
+
+**Non-vacuity.**
+
+| cut | edit | must red | controls |
+| --- | --- | --- | --- |
+| AA | in a throwaway copy of the worktree with a distinct basename, remove every occurrence of `RecoveryExpr` from the page | `docs-page` at its own missing-token assertion: `FAIL docs-page: missing page token: RecoveryExpr` | every other row of every mode, and the copy's page still carries every other token |
+
+Cut AA reaches the row from the harness's own action (`check.sh` reads the
+mutated page) and is deterministic: a text file, no clock, thread, network or
+scheduler. It is run outside the repository, on a copy, so the committed page
+is never edited by the cut.
+
+**The content census.** The row establishes presence, nothing more. The page is
+read against these ten sections, each for the claim it must carry:
+
+1. **Scope and position** — R1, base `b3a4fc8`, the text AST of the
+   gcc-preprocessed text, R0 §9, no admission and no typing.
+2. **The trusted-frontend boundary** — the four trusted items, the re-derived
+   list with 5,697 `ImplicitCastExpr` nodes dropped, the no-imported-fact
+   sentence, and the refusal of the JSON route.
+3. **The input and the dump grammar** — both Clang commands, 137,639 lines /
+   10,852,430 bytes, largest and smallest units, `.fixed` skipped by name, one
+   node per line, the prefix/kind/location/type grammar, the non-location angle
+   tokens, capitalised kinds against the loc-less lowercase `case`, quote-aware
+   type strings.
+4. **The project/system filter** — both roots, the containment clause, the
+   whole-subtree drop with its violation report, zero corpus violations,
+   `generated/`, and 8 of 18 units printing a loc-less `case` block.
+5. **The type convention** — the case table, one environment read before the
+   filter, `cleanup_function`'s 12 occurrences, the `atomic_flag` fallback, the
+   printed-expression operand grammar, `_Generic` as a node against `_Generic`
+   in operand text, and 30 spellings across 9 units.
+6. **The construct table** — all 55 project kinds with counts and dispositions,
+   `ast-census.py` and the 92 whole-dump kinds, the five node-kind refusals,
+   the five attribute drops, the five wrapper drops, `VAArgExpr` mapped but
+   unexercised, the two R4 admission decisions fixed at the syntax layer
+   (`PredefinedExpr` emitted as `CabsEstring` from its `StringLiteral` child and
+   bound-checked, `RecoveryExpr` refused rather than mapped), and one
+   printed-type convention: `(void)` is one abstract `void` parameter against
+   `()` as an unprototyped list. Separately, a `union` definition maps to
+   `TSpec_union` and is refused downstream at `Translate.lean:364`, unexercised
+   because no pinned unit has a union definition.
+7. **The refusal list and the interfaces** — `RecoveryExpr` 4 nodes and
+   `AtomicExpr` 1 node, both only in `nss`, the type refusals, `malformedDump`,
+   the interface table with its `Translate` anchors, both R4 interface
+   statements, and the 17 ok / 1 refused distribution stated as not an
+   importability claim.
+8. **Tests** — the seven modes and their rows, the fixtures, the 56-row corpus,
+   the derived expectation, the three independent instruments, the frozen
+   `census.tsv`, and the 86-row union.
+9. **Reproduction** — each committed input, each mode's command, the
+   two-invocation gate, `gen-dumps.sh` and `extract-excerpts.sh`.
+10. **Limits** — no admission or typing claim, one Clang version (21.1.8), one
+    profile (`gnu2x`), one recording host, the reviewed equivalence snapshots,
+    the decimal-spelling limit, and that `--docs` checks presence only.
+
+A token in the wrong section passes the row and fails this reading; that is why
+the row is not offered as evidence of placement.
+
+### CL14 — the item gate and the full union
+
+The item gate is one remote invocation: the build, the axiom check, the parser
+source gate and two harness invocations. The first invocation selects six modes
+because one `--dumps` directory cannot name both the R0 corpus and the
+committed fixtures; the second selects `--equivalence` over the fixtures.
+
+**Command** (from the copied worktree root on the worker):
+
+```sh
+/home/gavin/.omp/run/sealean-newuidmap/remote-run3.sh n-r1c /tmp/wt-refinement-r1 500% 28G '
+  ~/.elan/bin/lake build && bash tests/checks/axioms.sh && \
+  bash tools/check_parser_source.sh --gate && \
+  PYTHON=/nix/store/9qkpw9669q6w9nl6bmh2k35nq76i52nf-python3-3.13.18/bin/python3 \
+    bash tests/frontend/clang-import/check.sh --read --decls --exprs --refusals \
+      --corpus --docs --dumps "$HOME/r0-build2/admission" \
+      --source "$HOME/shadow-src" --build "$HOME/r0-build2" && \
+  bash tests/frontend/clang-import/check.sh --equivalence \
+    --dumps tests/frontend/clang-import/fixtures
+'
+```
+
+**Expected totals.** The first harness invocation prints `83 passed, 0 failed`
+(26 read/decls/exprs/refusals + 56 corpus + 1 docs); the second prints `3
+passed, 0 failed`; together they are the 86-row union (83 + 3). The gate
+commands (`lake build`, `tests/checks/axioms.sh`,
+`tools/check_parser_source.sh --gate`) exit 0, and the remote command as a whole
+exits 0 exactly when every chained command does.
+
+**Observed.** The documented command ran in one remote invocation on lane n-r1c
+over the final worktree bytes and exited 0. `lake build` printed `Build
+completed successfully (89 jobs).`; `bash tests/checks/axioms.sh` exited 0;
+`bash tools/check_parser_source.sh --gate` printed `source gate OK` with C
+revision `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37`, and
+its report carried `16 axiom reports within {propext, Classical.choice,
+Quot.sound}`. The first harness invocation printed `83 passed, 0 failed`,
+including `PASS docs-page: 83 tokens present`; the `--equivalence` invocation
+printed `3 passed, 0 failed`; together they are the 86-row union (83 + 3). The
+byte-identity `git diff --stat` command below, which now also names
+`Sealean/C/Frontend/Translate.lean`, `Sealean/C/Frontend/Parser.lean` and
+`Sealean/C/Frontend/Cabs.lean`, printed nothing when run locally.
+
+**Byte identity.** On the worker or locally, read-only, this must print
+nothing:
+
+```sh
+git diff --stat b3a4fc8 -- c/newuidmap/admission \
+  docs/planning/newuidmap-refinement-admission.md \
+  tests/frontend/check.sh tests/frontend/TranslateRun.lean \
+  tests/frontend/frontend.contract.md tests/frontend/units \
+  tests/frontend/refusal \
+  Sealean/C/Frontend/Translate.lean Sealean/C/Frontend/Parser.lean \
+  Sealean/C/Frontend/Cabs.lean
+```
+
+It shows that R0's page and tables and the existing frontend harness are
+byte-identical to the base revision; only the owned paths move.
 
 This file is test-only documentation. It gates nothing: `check.sh` does not read
 it. It records the rows' contracts, including the behavior each row rules out,

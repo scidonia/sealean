@@ -126,6 +126,7 @@ else
 fi
 
 if ! "$LAKE" build Sealean.C.Frontend.ClangImport; then
+  echo "setup: the importer build failed" >&2
   exit 2
 fi
 

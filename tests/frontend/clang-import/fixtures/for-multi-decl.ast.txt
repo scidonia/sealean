@@ -1,0 +1,17 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x1001 </src/lib/xtest.c:5:1, col:22> col:6 for_multi 'void ()'
+| `-CompoundStmt 0x1002 </src/lib/xtest.c:5:24, col:58>
+|   `-ForStmt 0x1003 <line:6:3, col:36>
+|     |-DeclStmt 0x1004 <col:8, col:24>
+|     | |-VarDecl 0x1005 <col:8, col:11> col:11 used i 'int' cinit
+|     | | `-IntegerLiteral 0x1006 <col:13> 'int' 0
+|     | `-VarDecl 0x1007 <col:16, col:21> col:21 used j 'int' cinit
+|     |   `-IntegerLiteral 0x1008 <col:23> 'int' 1
+|     |-<<<NULL>>>
+|     |-BinaryOperator 0x1009 <col:27, col:32> 'int' '<'
+|     | |-ImplicitCastExpr 0x100a <col:27> 'int' <LValueToRValue>
+|     | | `-DeclRefExpr 0x100b <col:27> 'int' lvalue Var 0x1005 'i' 'int'
+|     | `-IntegerLiteral 0x100c <col:31> 'int' 2
+|     |-UnaryOperator 0x100d <col:34, col:36> 'int' postfix '++'
+|     | `-DeclRefExpr 0x100e <col:34> 'int' lvalue Var 0x1005 'i' 'int'
+|     `-CompoundStmt 0x100f <col:38, col:39>

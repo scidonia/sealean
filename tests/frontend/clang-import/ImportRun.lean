@@ -6,7 +6,7 @@
     [--equivalence --dumps DIR] [--help]
 
   `--read` reads the committed excerpt `fixtures/open-decls.ast.txt` and the
-  crafted `fixtures/nested-project.ast.txt` and `fixtures/generic-selection.ast.txt`
+  crafted `fixtures/nested-project.ast.txt` and `fixtures/association.ast.txt`
   and checks five rows:
 
   - `read-census`     the project-node kind histogram of the open excerpt, and
@@ -23,7 +23,7 @@
                       project `_Generic` selection is kept with its project
                       expression, and no violation is reported.
 
-  `--decls` reads the committed declaration excerpts and checks five rows:
+  `--decls` reads the committed declaration excerpts and checks eight rows:
 
   - `type-expansion`        a system typedef expands to concrete specifiers and
                             a project typedef stays its name;
@@ -35,11 +35,16 @@
                             generic selection structure, with a plain twin;
   - `typeof-operand-refusal` a `typeof` operand outside the printed expression
                             grammar is refused, with an in-grammar twin;
+  - `decls-enums`           the `subid_type` and `subid_status` enum declarations
+                            with their enumerators;
   - `decls-tu`              the `commonio_entry` record's imported translation
                             unit equals the expected Cabs, with the bitfield
-                            width from the layout excerpt.
+                            width from the layout excerpt;
+  - `decls-typedef-tu`      the `cleanup_function` function-pointer typedef and
+                            the two prototype declarations' imported translation
+                            unit equals the expected Cabs.
 
-  `--exprs` reads the expression and statement excerpts and checks five rows:
+  `--exprs` reads the expression and statement excerpts and checks seven rows:
 
   - `exprs-tu`        the `samedev_openat` definition's imported translation
                       unit equals the expected Cabs (a call whose arguments are
@@ -58,7 +63,9 @@
   - `exprs-coverage`  the ten expression constructs the slice pins, each
                       claimed by the row that exercises it and that row passing;
   - `predefined-value`  a `PredefinedExpr`'s emitted bytes equal its
-                        `StringLiteral` child and `#bytes + 1 == N`.
+                        `StringLiteral` child and `#bytes + 1 == N`;
+  - `exprs-for-init`    a `for`-initializer with two declared names is one
+                        `FC_decl` whose `Declaration_base` has both `InitDecl`s.
 
   `--refusals` reads the refusal excerpts and checks the refusal rows and their
   twins:
@@ -160,6 +167,8 @@ private def systemTypedefProjectPath : String :=
   fixtures ++ "/system-typedef-project.ast.txt"
 
 private def openBodyPath : String := fixtures ++ "/open-body.ast.txt"
+
+private def forMultiDeclPath : String := fixtures ++ "/for-multi-decl.ast.txt"
 
 private def getnumGenericPath : String := fixtures ++ "/getnum-generic.ast.txt"
 
@@ -1490,6 +1499,46 @@ private def openBodyExpected : translation_unit :=
      CabsStatement u (Attrs []) (CabsSreturn (some call))])
   TUnit [EDecl_func (FunDef u (Attrs []) (specsFor [TSpec_int] []) decl body)]
 
+private def expectedPrototypesTypedef : translation_unit :=
+  let fnPtrParam : parameter_declaration :=
+    PDeclaration_abs_decl (Attrs []) (specsFor [TSpec_void] [])
+      (some (AbsDecl_pointer (PDecl u (Attrs []) [] none)))
+  let cleanupDecl : declarator :=
+    Declarator none
+      (DDecl_function
+        (DDecl_declarator
+          (Declarator (some (PDecl u (Attrs []) [] none))
+            (DDecl_identifier (Attrs []) (ident "cleanup_function"))))
+        (Params [fnPtrParam] false (Attrs [])))
+  let typedefDecl : external_declaration :=
+    EDecl_decl (Declaration_base (Attrs [])
+      { emptySpecifiers with
+        storage_classes := [SC_typedef]
+        type_specifiers := [ts TSpec_void] }
+      [InitDecl u cleanupDecl none])
+  let addCleanup : external_declaration :=
+    EDecl_decl (Declaration_base (Attrs []) (specsFor [TSpec_void] [])
+      [InitDecl u
+        (Declarator none
+          (DDecl_function (DDecl_identifier (Attrs []) (ident "add_cleanup"))
+            (Params [paramOf "pcf" [TSpec_name (ident "cleanup_function")] [] false,
+                     paramOf "arg" [TSpec_void] [] true] false (Attrs []))))
+        none])
+  let delCleanup : external_declaration :=
+    EDecl_decl (Declaration_base (Attrs []) (specsFor [TSpec_void] [])
+      [InitDecl u
+        (Declarator none
+          (DDecl_function (DDecl_identifier (Attrs []) (ident "del_cleanup"))
+            (Params [paramOf "pcf" [TSpec_name (ident "cleanup_function")] [] false]
+              false (Attrs []))))
+        none])
+  TUnit [typedefDecl, addCleanup, delCleanup]
+
+private def declsTypedefTuRow (t0 : Tally) : IO Tally := do
+  match (← importAst prototypesTypedefPath) with
+  | .error e => pureRow t0 "decls-typedef-tu" (.error e)
+  | .ok tu => pureRow t0 "decls-typedef-tu" (compareTU tu expectedPrototypesTypedef)
+
 /-! ### Literal bounds, read from the dump -/
 
 private def firstSingleQuoted (line : String) : Option String :=
@@ -1896,6 +1945,42 @@ private def predefinedValueRow (t0 : Tally) : IO Tally := do
           else .ok ()
         pureRow t0 "predefined-value" check
 
+private def initIntValue (want : String) : Option initializer_ → Bool
+  | some (Init_expr (CabsExpression _ (CabsEconst (CabsInteger_const (v, _))))) =>
+    v == want
+  | _ => false
+
+private def forInitDecls (tu : translation_unit) : List (List init_declarator) :=
+  (tuStatements tu).filterMap (fun s => match s with
+    | CabsStatement _ _ (CabsSfor init _ _ _) =>
+      match init with
+      | some (FC_decl _ (Declaration_base _ _ ids)) => some ids
+      | _ => none
+    | _ => none)
+
+private def forInitDetail (ids : List init_declarator) : Except String Unit :=
+  match ids with
+  | [InitDecl _ di i, InitDecl _ dj j] =>
+    let names := [(declName? di).getD "?", (declName? dj).getD "?"]
+    if names != ["i", "j"] then
+      .error s!"expected declarators i and j, found {names}"
+    else if !initIntValue "0" i || !initIntValue "1" j then
+      .error "expected integer initializers 0 and 1 on i and j"
+    else .ok ()
+  | _ =>
+    let names := ids.map (fun (InitDecl _ d _) => (declName? d).getD "?")
+    .error s!"expected two InitDecl entries, found {ids.length}: {names}"
+
+private def forInitCheck (tu : translation_unit) : Except String Unit :=
+  match (forInitDecls tu) with
+  | [] => .error "no CabsSfor with an FC_decl initializer in the imported unit"
+  | ids :: _ => forInitDetail ids
+
+private def exprsForInitRow (t0 : Tally) : IO Tally := do
+  match (← importAst forMultiDeclPath) with
+  | .error e => pureRow t0 "exprs-for-init" (.error e)
+  | .ok tu => pureRow t0 "exprs-for-init" (forInitCheck tu)
+
 /-! ### Refusal rows -/
 
 private def refusalRow (t0 : Tally) (row path : String) (kind : ImportErrorKind)
@@ -1972,7 +2057,8 @@ private def exprsCoverageRow (t0 : Tally) (outcomes : List (String × Bool)) :
 /-! ### expr and refusal modes -/
 
 private def exprsFixtures : List String :=
-  [openBodyPath, getnumGenericPath, exprMembersPath, gnuCondPath]
+  [openBodyPath, getnumGenericPath, exprMembersPath, gnuCondPath,
+   predefinedPath, forMultiDeclPath]
 
 private def refusalFixtures_ : List String :=
   [refusalRecoveryPath, twinRecoveryPath, refusalAtomicPath,
@@ -1993,11 +2079,12 @@ private def runExprs (t0 : Tally) : IO (Except UInt32 Tally) := do
   let ok3 := t3.failed == t2.failed
   let t4 ← exprsGnuCondRow t3
   let ok4 := t4.failed == t3.failed
-  let t5 ← exprsCoverageRow t4
+  let t5 ← exprsForInitRow t4
+  let t6 ← exprsCoverageRow t5
     [("exprs-tu", ok1), ("exprs-generic", ok2), ("exprs-members", ok3),
      ("exprs-gnu-cond", ok4)]
-  let t6 ← predefinedValueRow t5
-  pure (.ok t6)
+  let t7 ← predefinedValueRow t6
+  pure (.ok t7)
 
 private def runRefusals (t0 : Tally) : IO (Except UInt32 Tally) := do
   for path in refusalFixtures_ do
@@ -2035,6 +2122,7 @@ private def runDecls (t0 : Tally) : IO (Except UInt32 Tally) := do
     let t ← typeofOperandRefusalRow t
     let t ← declsEnumsRow t
     let t ← declsTuRow t
+    let t ← declsTypedefTuRow t
     pure (.ok t)
 
 /-! ## Corpus mode: the 18 pinned units, their census and their signatures

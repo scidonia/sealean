@@ -15,6 +15,7 @@ typedef-decl.ast.txt	commonio	TypedefDecl cleanup_function and its loc-less type
 getnum-operand-refusal.ast.txt	crafted	typeof operand outside the printed grammar (a sizeof expression)	-	-	1
 getnum-operand-twin.ast.txt	crafted	same declaration with an in-grammar identifier operand (twin)	-	-	1
 association.ast.txt	crafted	project GenericSelectionExpr with a loc-less case association	-	-	5
+for-multi-decl.ast.txt	crafted	a for-initializer with two declarators	-	-	15
 system-typedef.ast.txt	crafted	chained system typedef in a larger type and an opaque FILE *	-	-	2
 system-typedef-project.ast.txt	crafted	the same shape carrying the project typedef cleanup_function	-	-	2
 open-body.ast.txt	open	FunctionDecl samedev_openat definition	1-30	source->/src,build->/build	28

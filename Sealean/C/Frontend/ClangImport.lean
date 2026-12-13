@@ -91,7 +91,9 @@
   that list, and a branch that maps to several statements becomes a block.
   `for` clauses are read from the five printed slots (a `<<<NULL>>>` line is an
   omitted slot), so `FC_expr`/`FC_decl` and the optional condition and update
-  are faithful.
+  are faithful. A declaration for-initializer's `VarDecl`s become one
+  `Declaration_base` carrying every `InitDecl` in printed order; a
+  non-`VarDecl` declaration child is a named refusal.
 
   A bitfield member is `SDecl_bitfield` only when the paired layout dump prints
   a width for that member, which is `last - first + 1` from the layout's
@@ -2157,14 +2159,33 @@ refused by the expression mapper's default rule. -/
           | none => pure none
           | some i =>
             if i.kind == "DeclStmt" then
-              match (i.children.filter (fun c =>
-                  !isTypeNodeKind c.kind && !isAttrKind c.kind)).find?
-                  (fun c => c.kind == "VarDecl") with
-              | some v => do
-                let d ← varDeclarationOf ctx v
-                pure (some (FC_decl (locOf i.loc) d))
-              | none => .error (errMalformed n.kind
-                  "a declaration for-initializer holds no VarDecl" (nodePos i))
+              let kids := i.children.filter (fun c =>
+                !isTypeNodeKind c.kind && !isAttrKind c.kind)
+              match kids.find? (fun c => c.kind != "VarDecl") with
+              | some other => .error (errUnsupported other.kind
+                  "node kind inside a for-initializer declaration has no mapped Cabs declaration"
+                  (nodePos other))
+              | none =>
+                match kids with
+                | [] => .error (errMalformed n.kind
+                    "a declaration for-initializer holds no VarDecl" (nodePos i))
+                | first :: rest => do
+                  let base ← varDeclarationOf ctx first
+                  match base with
+                  | Declaration_base attrs specs inits => do
+                    let restInits ← rest.mapM (fun c => do
+                      let d ← varDeclarationOf ctx c
+                      match d with
+                      | Declaration_base _ _ ins => pure ins
+                      | _ => .error (errUnsupported c.kind
+                          "a for-initializer VarDecl did not map to a base declaration"
+                          (nodePos c)))
+                    pure (some (FC_decl (locOf i.loc)
+                      (Declaration_base attrs specs
+                        (inits ++ restInits.flatMap id))))
+                  | _ => .error (errUnsupported first.kind
+                      "a for-initializer VarDecl did not map to a base declaration"
+                      (nodePos first))
             else do
               let e ← mapExpr ctx i
               pure (some (FC_expr e))
@@ -2403,8 +2424,10 @@ private def mapRecordDecl (ctx : DeclCtx) (n : Node) :
         else
           .ok (Struct_declaration (Attrs []) (Attrs []) (specsOf tn) (qualsOf tn) []
             [SDecl_simple decl]))
+    let recordSpec :=
+      if scan.pre.any (fun w => w == "union") then TSpec_union else TSpec_struct
     let spec := TSpec (locOf n.loc)
-      (TSpec_struct (Attrs []) (tag.map (identAt n.loc)) (some groups))
+      (recordSpec (Attrs []) (tag.map (identAt n.loc)) (some groups))
     .ok [EDecl_decl (Declaration_base (Attrs [])
       (specifiersOf [spec] [] (storageOfNode n) []) [])]
 
