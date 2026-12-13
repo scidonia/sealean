@@ -1,0 +1,8 @@
+unit	function	expressions	statements	parameters	variadic	calls	globals	indirect	anchor
+subordinateio	subordinate_parse	299	40	1	false	__errno_location:lib:2 strcmp:lib:3 strcpy:lib:1 strlen:lib:1 strsep2arr:func:1 strtou_noneg:func:2	none	0	subordinate_parse
+subordinateio	find_range	93	29	3	false	commonio_next:func:2 commonio_rewind:func:2 is_same_user:func:1 strcmp:lib:3	none	0	find_range
+subordinateio	is_same_user	31	13	2	false	getpw_uid_or_nam:func:2	none	0	is_same_user
+subordinateio	have_range	93	35	4	false	find_range:func:2 sub_gid_close:func:1 sub_gid_open:func:1 sub_uid_close:func:1 sub_uid_open:func:1	subordinate_uid_db:2	0	have_range
+subordinateio	strsep2arr	34	10	4	false	__errno_location:lib:1 strsep:lib:1	none	0	strsep2arr
+commonio	name_is_nis	19	8	1	false	strprefix_:func:2	none	0	name_is_nis
+commonio	commonio_next	49	19	1	false	__errno_location:lib:1	none	0	commonio_next
