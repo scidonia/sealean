@@ -4,8 +4,9 @@ This page is the normative record of the environment refinement in
 `Sealean/Newuidmap/RefinementEnv.lean`: the pinned `newuidmap` environment
 layer's `/etc/subuid` line parse, load, owner resolution, owner matching and
 covering decision, transcribed as Lean functions and proved equal to the
-theory's `parseLine`, `loadRows`, `numField`, `resolveName`, `rowsOf`, `snapOf`,
-`findRange`, `scan`, `haveRange` and `FileBackend.scan`.
+theory's `parseLine`, `loadRows`, `numField`, `resolveName`, `findRange`,
+`scan`, `haveRange` and `FileBackend.scan`, with the statements read over the
+theory's `rowsOf` store and `snapOf` snapshot.
 
 The model-level record is `docs/planning/newuidmap-env.md` (N13). The pinned
 source is the shadow-utils tree of `docs/planning/newuidmap-source-pin.md` at
@@ -51,21 +52,23 @@ dependency, and introduces no axiom.
 
 | C construct | Lean transcription |
 | --- | --- |
-| `strsep2arr_a(rangebuf, ":", fields)` (`lib/string/strtok/strsep2arr.h`; `lib/subordinateio.c:110`) | `cSplitColon` |
-| `subordinate_parse` (`lib/subordinateio.c:95-129`) | `cParseLine` |
-| `commonio_open`'s `name_is_nis` + `commonio_next` (`lib/commonio.c:474-477`, `:1156-1179`) | `cLoadRows` |
-| `get_uid` (`lib/atoi/getnum.h:37-41`) | `cScanDec`, `cGetUid` |
-| `getpw_uid_or_nam` (`lib/shadow/passwd/getpw.h:17-23`) | `cResolveName` |
-| `is_same_user` (`lib/subordinateio.c:159-178`) | `cSameUser` |
-| `find_range` (`lib/subordinateio.c:210-272`) | `cFirstPass`, `cSecondPass`, `cFindRange` |
-| `have_range` (`lib/subordinateio.c:559-605`) | `cScan`, `cHaveRange` |
+| `strsep2arr_a(rangebuf, ":", fields)` (`lib/string/strtok/strsep2arr.h:21-24`; call at `lib/subordinateio.c:111`) | `cSplitColon` |
+| `subordinate_parse` (`lib/subordinateio.c:97-130`) | `cParseLine` |
+| `commonio_open`'s `name_is_nis` skip (`lib/commonio.c:614`; `name_is_nis` at `:486-489`) and `commonio_next` (`lib/commonio.c:1173-1196`) | `cLoadRows` |
+| `get_uid` (`lib/atoi/getnum.h:43-47`) | `cScanDec`, `cGetUid` |
+| `getpw_uid_or_nam` (`lib/shadow/passwd/getpw.h:21-27`) | `cResolveName` |
+| `is_same_user` (`lib/subordinateio.c:160-179`) | `cSameUser` |
+| `find_range` (`lib/subordinateio.c:211-273`) | `cFirstPass`, `cSecondPass`, `cFindRange` |
+| `have_range` (`lib/subordinateio.c:560-606`) | `cScan`, `cHaveRange` |
 
 `cSplitColon` is an independent `strsep`-step recursion: it consumes a maximal
 separator-free field with `takeWhile`/`dropWhile`, then the separator, then the
-rest. `strsep2arr` returns `-1` with `errno = E2BIG` when the field count differs
-from `countof(fields)=3`, so `subordinate_parse`'s three-field refusal is the
-refusal of a split that is not exactly three fields; the split therefore carries
-the trailing-separator and extra-field cases. `cLoadRows` filters a NIS line
+rest. `strsep2arr_a`'s macro answers `-1` exactly when the split has not produced
+`countof(fields)=3` fields; `strsep2arr` itself returns `-1` with
+`errno = E2BIG` only for a line carrying more than three, so
+`subordinate_parse`'s three-field refusal is the refusal of a split that is not
+exactly three fields. The split therefore carries the trailing-separator and
+extra-field cases. `cLoadRows` filters a NIS line
 before the parse (`nisLine`, N13's frozen `name_is_nis`) and keeps only the lines
 the parse accepts.
 
@@ -258,10 +261,11 @@ The Lean transcriptions are compared with the admitted typed bodies only
 structurally. `tests/newuidmap/refinement/env/transcripts.tsv` freezes one row per
 C function (`subordinate_parse`, `find_range`, `is_same_user`, `have_range`,
 `strsep2arr`, `name_is_nis`, `commonio_next`) and the gate checks each row's
-construct counts, parameter/variadic shape and direct-call/referenced-global
-signature against the R0 dumps. `absences.tsv` records the four inline
-definitions (`getpw_uid_or_nam`, `get_uid` in `xgetpwnam` and `xgetpwuid`) that
-the typed table does not carry as `FunctionDecl`s; the page states that their
+construct counts, parameter/variadic shape, direct-call and referenced-global
+signatures and indirect-call count against the R0 dumps, plus the row's literal
+anchor in the raw AST. `absences.tsv` records the four (unit, function)
+inline definitions — `getpw_uid_or_nam` and `get_uid`, each in `xgetpwnam` and
+`xgetpwuid` — that the typed table does not carry as `FunctionDecl`s; their
 correspondence is stated, not checked. The gate's five mutation controls (drop a
 row, add a row, change a construct count, change a call signature, change a
 global signature) each must be rejected.
@@ -286,8 +290,9 @@ allowed set is written `propext, Classical.choice, Quot.sound`. The
 `#guard` rows exercise the decidable structural functions (the split, the parse,
 the load, the numeric field and the resolution) and the two lookup intervals;
 `#guard` is never used for `cScan`/`cHaveRange`, which are well-founded
-recursions. The `example`s instantiate the numeric statements and the empty-store
-conditional equality.
+recursions. The `example`s restate the no-uniform-correspondence claim,
+instantiate the numeric statements, establish the three premises at `aliceDb`,
+and state the conditional equality at the empty store.
 
 guard rows: 26
 
