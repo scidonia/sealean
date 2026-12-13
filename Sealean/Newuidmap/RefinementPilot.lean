@@ -279,7 +279,13 @@ theorem cPilotFlow_parseReject {v : Verifier} {is : List RowInputs} {m : Mem}
     (hargc : ranges * 3 = argc) (hM : parseRows is = none) (steps : List WriteStep) :
     cPilotFlow v ranges argc is true m steps = .noRequest ∧
       newuidmapWrite v is m = .rejected ∧
-      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by sorry
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by
+  have hget : cGetMapRanges ranges argc is true = none := by
+    rw [getMapRanges_refines ranges argc is hlo hlen hargc, hM]
+    rfl
+  have hnone : verifyInputs v is = none := by simp [verifyInputs, hM]
+  exact ⟨by simp [cPilotFlow, hget], newuidmapWrite_rejected hnone m,
+    writeRequest_rejected hnone m⟩
 
 theorem cPilotFlow_verifyReject {v : Verifier} {is : List RowInputs} {rs : List ParsedRow}
     {ranges argc : Int} (hparse : parseRows is = some rs)
@@ -288,7 +294,12 @@ theorem cPilotFlow_verifyReject {v : Verifier} {is : List RowInputs} {rs : List 
     (m : Mem) (steps : List WriteStep) :
     cPilotFlow v ranges argc is true m steps = .noRequest ∧
       newuidmapWrite v is m = .rejected ∧
-      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by sorry
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by
+  have hget : cGetMapRanges ranges argc is true = some (RowsToC rs) := by
+    rw [getMapRanges_refines ranges argc is hlo hlen hargc, hparse]
+    rfl
+  obtain ⟨hrej, hnot⟩ := verifyRanges_rejected hparse hcheck m
+  exact ⟨by simp [cPilotFlow, hget, hcheck], hrej, hnot⟩
 
 theorem cPilotFlow_scanReject {snap : IdentitySnapshot} {rows : List Delegation}
     {owner : String} (hcoh : SnapshotCoherent rows snap) (howner : owner ∈ snap.names)
@@ -302,11 +313,32 @@ theorem cPilotFlow_scanReject {snap : IdentitySnapshot} {rows : List Delegation}
         = .noRequest ∧
       newuidmapWrite (pilotVerifier snap rows owner hcoh howner) is m = .rejected ∧
       ¬ WriteResult.IsRequest
-        (newuidmapWrite (pilotVerifier snap rows owner hcoh howner) is m) := by sorry
+        (newuidmapWrite (pilotVerifier snap rows owner hcoh howner) is m) := by
+  obtain ⟨r, hr, hfalse, hself⟩ := hmiss
+  obtain ⟨-, hsnap', hfile, hnss⟩ := pilotVerifier_fields snap rows owner hcoh howner
+  have howner' : (pilotVerifier snap rows owner hcoh howner).owner = owner := rfl
+  have hrow : verifyRange (pilotVerifier snap rows owner hcoh howner) r.toMap = false := by
+    refine (verifyRange_eq_false_iff _ _).mpr (Or.inr ⟨?_, ?_⟩)
+    · rw [hnss, hfile, howner', haveSubUids_file]
+      exact hfalse
+    · intro h
+      rw [hsnap'] at h
+      exact hself ⟨h.1, h.2⟩
+  have hnone : verifyRows (pilotVerifier snap rows owner hcoh howner) rs = none :=
+    verifyRows_none_iff.mpr ⟨r, hr, hrow⟩
+  have hcheck : cVerifyRanges (pilotVerifier snap rows owner hcoh howner) (RowsToC rs) = false := by
+    rw [verifyRanges_refines, hnone]
+    rfl
+  have hget : cGetMapRanges ranges argc is true = some (RowsToC rs) := by
+    rw [getMapRanges_refines ranges argc is hlo hlen hargc, hparse]
+    rfl
+  obtain ⟨hrej, hnot⟩ := verifyRanges_rejected hparse hcheck m
+  exact ⟨by simp [cPilotFlow, hget, hcheck], hrej, hnot⟩
 
 theorem cPilotFlow_mapAllocReject {v : Verifier} {is : List RowInputs}
     {ranges argc : Int} {m : Mem} {steps : List WriteStep} :
-    cPilotFlow v ranges argc is false m steps = .noRequest := by sorry
+    cPilotFlow v ranges argc is false m steps = .noRequest := by
+  simp [cPilotFlow, getMapRanges_allocFailure]
 
 theorem cPilotFlow_allocFailure {snap : IdentitySnapshot} {rows : List Delegation}
     {owner : String} (hcoh : SnapshotCoherent rows snap) (howner : owner ∈ snap.names)
@@ -320,7 +352,22 @@ theorem cPilotFlow_allocFailure {snap : IdentitySnapshot} {rows : List Delegatio
       newuidmapWrite (pilotVerifier snap rows owner hcoh howner) is m = .allocFailure ∧
       XmallocExit [.int ((bufSize (RowsToC rs).length : Int))] m ∧
       ¬ WriteResult.IsRequest
-        (newuidmapWrite (pilotVerifier snap rows owner hcoh howner) is m) := by sorry
+        (newuidmapWrite (pilotVerifier snap rows owner hcoh howner) is m) := by
+  have hacc : verifyInputs (pilotVerifier snap rows owner hcoh howner) is = some rs :=
+    pilot_inputs_of_scan hcoh howner hparse hgrant
+  have hb : RowsBounded (RowsToC rs) := rowsBounded_toC_of_parseRows hparse
+  have hcheck : cVerifyRanges (pilotVerifier snap rows owner hcoh howner) (RowsToC rs) = true := by
+    have hv := hacc
+    simp only [verifyInputs, hparse] at hv
+    rw [verifyRanges_refines, hv]
+    rfl
+  have hget : cGetMapRanges ranges argc is true = some (RowsToC rs) := by
+    rw [getMapRanges_refines ranges argc is hlo hlen hargc, hparse]
+    rfl
+  obtain ⟨hres, hx, hnot⟩ :=
+    writeRequest_allocFailure (v := pilotVerifier snap rows owner hcoh howner) hacc hb hm
+  refine ⟨by simp [cPilotFlow, hget, hcheck, hm], hres, ?_, hnot⟩
+  simpa [cBufsize_eq_bufSize] using hx
 
 theorem cPilotFlow_writeFailure {snap : IdentitySnapshot} {rows : List Delegation}
     {owner : String} (hcoh : SnapshotCoherent rows snap) (howner : owner ∈ snap.names)
@@ -344,7 +391,27 @@ theorem cPilotFlow_writeFailure {snap : IdentitySnapshot} {rows : List Delegatio
             .extern (writeFullVerified buf 0 (requestBytes rs).length (-1) (Or.inr rfl))
               [.const (.int (fd : Int)) .i32, .const (.ptr buf 0) (.ptr .void),
                 .const (.int ((requestBytes rs).length : Int)) .u64] dest, k⟩
-          (finish (bindDest env dest (.int (-1))) m' k) := by sorry
+          (finish (bindDest env dest (.int (-1))) m' k) := by
+  have hacc : verifyInputs (pilotVerifier snap rows owner hcoh howner) is = some rs :=
+    pilot_inputs_of_scan hcoh howner hparse hgrant
+  have hb : RowsBounded (RowsToC rs) := rowsBounded_toC_of_parseRows hparse
+  have hcheck : cVerifyRanges (pilotVerifier snap rows owner hcoh howner) (RowsToC rs) = true := by
+    have hv := hacc
+    simp only [verifyInputs, hparse] at hv
+    rw [verifyRanges_refines, hv]
+    rfl
+  have hget : cGetMapRanges ranges argc is true = some (RowsToC rs) := by
+    rw [getMapRanges_refines ranges argc is hlo hlen hargc, hparse]
+    rfl
+  have hloop : cLoopEncode 0 (cBufsize (RowsToC rs).length) (RowsToC rs) =
+      some ((requestBytes rs).length, requestBytes rs) := by
+    rw [cBufsize_eq_bufSize]
+    exact writeMapping_refines hparse
+  obtain ⟨buf, m', hreq, -⟩ := newuidmapWrite_requested hacc hb hm
+  obtain ⟨hpre, hpost⟩ := writeRequest_post (fd := fd) hreq (Or.inr rfl)
+  refine ⟨?_, buf, m', hreq, hpre, hpost,
+    writeRequest_step (fd := fd) hreq (Or.inr rfl) env dest k⟩
+  simp [cPilotFlow, hget, hcheck, hm, hloop, hfail]
 
 /-! ## The three witnesses -/
 
