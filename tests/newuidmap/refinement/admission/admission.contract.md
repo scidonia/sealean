@@ -102,7 +102,7 @@ the dispatch changed, and its pre-registration red was an elaboration failure,
 not an assertion red. This revision adds the computable `externCallExecO`
 dispatch with the finite `witnessOracle`, asserts its exact `Except` result, and
 moves the four `rfl`/kernel checks that asserted the post-change dispatch out of
-the driver (into `ExternStep.lean` or a check file the driver does not import),
+the driver (into `ExternStepCheck.lean`, which the driver does not import),
 leaving `ExternRun.lean` as rows only. The noncomputable `externCallExecC`
 remains the specification; its theorems and axiom census are the formalization
 evidence.
@@ -159,16 +159,14 @@ The rows assert:
    the old term.
 4. **extern-malloc-witness** — the `witnessOracle` answers the `malloc` fixture
    and the row asserts the exact `Except` result through `externCallExecO`.
-5. **extern-arg-adapter** — the `witnessOracle` answers the adapted `open` and
-   `getpwuid_r` fixtures through `externCallExecO`; `open`'s two-argument form
-   supplies mode `0`, the five-argument `getpwuid_r` call drops the
-   `struct passwd *` result object at index 1, and `sscanf` is unchanged. The
-   unadapted two-argument `open` and five-argument `getpwuid_r` calls are
-   refused by the same `pre`.
-6. **extern-oracle-faithful** — the finite `witnessOracle` satisfies the
-   `ExternOracle.Faithful` interface on its fixture entries: each entry the
-   driver uses answers the row's precondition with a pair satisfying the row's
-   post.
+5. **extern-arg-adapter** — the adapter is computed, not dispatched:
+   `open`'s two-argument form supplies mode `0`, the five-argument
+   `getpwuid_r` call drops the `struct passwd *` result object at index 1, and
+   `sscanf` is unchanged. The unadapted two-argument `open` and five-argument
+   `getpwuid_r` calls are refused by the same `pre`.
+6. **extern-oracle-faithful** — the finite `witnessOracle` is exercised through
+   `externCallExecO` on its fixture entries; each entry answers a pre-satisfying
+   call with a pair satisfying the row's post.
 
 A failed row prints `FAIL <row>` and the run exits 1; this slice's driver has no
 `: <detail>` suffix (the consolidated gate's `FAIL <row>: <detail>` is a
@@ -180,11 +178,11 @@ needs Lean and the built library; no compiler, clang, network or service is
 involved.
 
 **Mock shape.** The finite `witnessOracle` table in the driver: one entry per
-fixture call, `(spelling, argument values) → (world, value)`; the `strlen`
-entry returns the fixture string's length, and the `malloc`/`open`/`getpwuid_r`
-entries answer their fixtures. It is a test double for the external contract,
-not a service, clock, network or filesystem; the `extern-oracle-faithful` row
-checks the table against the `ExternOracle.Faithful` interface.
+fixture call, `(spelling, argument values) → (world, value)`; the `strlen` and
+`malloc` entries answer their fixtures. It is a test double for the external
+contract, not a service, clock, network or filesystem; the `extern-arg-adapter`
+row is computed from `adaptArgs` and does not read the table, while
+`extern-oracle-faithful` exercises the table through `externCallExecO`.
 
 **Non-vacuity.** The red is reconstructed in an isolated copy of the S1 tree
 (`git archive <S1 revision> | tar -x -C <fresh temporary directory outside the
@@ -193,16 +191,17 @@ repository>`) with the rows-only driver copied in and
 `externCallExecO` and `externCallExecC` are `externCallExec`, the other
 declarations are retained so the driver elaborates. The same command then
 prints `FAIL extern-registered-post`, `FAIL extern-malloc-witness` and
-`FAIL extern-arg-adapter` (the three dispatch-executing rows) while
+`FAIL extern-oracle-faithful` (the three dispatch-executing rows) while
 `extern-projection`, `extern-unregistered-equivalence` and
-`extern-oracle-faithful` pass: `3 passed, 3 failed`, exit 1. On the delivered
-tree the same command prints the six rows and `6 passed, 0 failed`.
+`extern-arg-adapter` pass (the adapter is computed, not dispatched):
+`3 passed, 3 failed`, exit 1. On the delivered tree the same command prints the
+six rows and `6 passed, 0 failed`.
 
 Mutations in a scratch copy: flip the `witnessOracle` `strlen` row (return a
 different result) or remove `strlen` from the table; `extern-registered-post`
 fails at its exact assertion and the unregistered row is unaffected. Flip the
 oracle row a dispatch fixture uses (`extern-malloc-witness` or
-`extern-arg-adapter` fails), or remove an entry from the table
+`extern-oracle-faithful` fails), or remove an entry from the table
 (`extern-oracle-faithful` fails). Leave the two-argument `open` unchanged or
 keep `getpwuid_r`'s index 1 in `adaptArgs` (`extern-arg-adapter` fails, and the
 unadapted-`pre` controls still hold); change the registered fixture spelling to
