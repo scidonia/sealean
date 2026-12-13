@@ -697,12 +697,13 @@ the page's recording in
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
 §14.10: the `--witness` invocation printed 53 witness rows, 36 statement rows,
 18 `init <unit>` rows and `55 passed`. A fresh run of the same invocations, made
-for this record on the recording host, printed 5 passed for each of the closure,
-registry and negative groups, 55 passed for the witness group, 25 passed for the
-import group with `PASS import-deterministic`, and 2 passed for the docs group.
-The same run gave the units gate `21 passed`, the pilot gate `22 passed`, and
-the environment gate `24 passed` with `PASS docs-guards (26)`; all four gate
-scripts exited 0.
+for this record on the recording host, printed 5 passed for the scope driver and
+9 for the link driver in the closure group, 5 for the registry group, 5 for the
+negative group, 55 for the witness group, 25 for the import group with
+`PASS import-deterministic`, and 2 for the docs group. The same run gave the
+units gate `21 passed`, the pilot gate `22 passed`, and the environment gate
+`24 passed` with `PASS docs-guards (26)`; the admission, units, pilot and
+environment gate scripts all exited 0.
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -858,6 +859,14 @@ observes `PASS no-missing`, `PASS closure-distinct`, the 18 `PASS type <unit>`
 rows and `PASS import-deterministic`; the 18 `init <unit>` rows assert each
 unit's global and deduplicated-string counts after link-time initialization.
 
+The scope record also honours the R0 decisions. `PredefinedExpr` is a
+compile-time string constant emitted as a `CabsEstring`; `RecoveryExpr` is
+refused by the importer with `unsupportedNode`; `typeof` is resolved by the
+source typing (R2); and the `nss` atomic scope is the shim rewrite above. The
+character-literal delta renders a `CharacterLiteral` in the hand parser's
+canonical form, admits `'+'` and treats `'\0'` as NUL, and adds the `chars`
+equivalence corpus row — the only cross-item delta.
+
 The limits are the study's: the executor runs the typed IR and link-time
 initialization, not native code, and no compiler, binary, ABI, linker or
 machine-code correspondence and no kernel application is claimed. The
@@ -931,16 +940,17 @@ and the loaded plugin lie outside the refinement.
 The differential corpus is regression fixtures, not the refinement's evidence;
 the corpus demoted here is the 41-row conversion differential, the 25-row,
 23-row and e2e groups, and the three control rows. The 41-row conversion
-differential compares the pinned `a2i` path with the Lean reference; the
-25-row, 23-row and e2e groups sample the row list and the byte
-boundary at `requestBytes`; the three control rows check that the comparison
-discriminates; the conversion self-check's five differing rows show the
-comparison is sensitive. §14's quantification over the admitted space is the
-evidence, and this section governs §7's harnesses' reading.
+differential compares the pinned `a2i` path with the Lean reference and ends
+`41 rows compared, 0 mismatches`, the tail §7 records; the 25-row, 23-row and
+e2e groups sample the row list and the byte boundary at `requestBytes`; the
+three control rows check that the comparison discriminates; the conversion
+self-check's five differing rows show the comparison is sensitive. §14's
+quantification over the admitted space is the evidence, and this section
+governs §7's harnesses' reading.
 
 | Corpus | Rows observed | What it samples |
 | --- | ---: | --- |
-| conversion differential | 41 passed, 0 failed, 2 skipped | the pinned `a2i` path against the Lean reference |
+| conversion differential | 41 rows compared, 0 mismatches | the pinned `a2i` path against the Lean reference |
 | row harness | 25 passed, 0 failed, 2 skipped | row parsing and the accepted list |
 | e2e fixtures / live / trace | 7 / 22 / 23 | the byte boundary's `requestBytes` |
 | controls | 3 passed, 0 failed, 0 skipped | expected-side and subject-side discrimination |
@@ -1029,10 +1039,10 @@ The expected rows are the item pages': the admission gate's four mode groups in
 §15 above and admission §14.10; the units gate's transcript and census in
 `newuidmap-refinement-units.md` §11; the pilot gate's rows in
 `newuidmap-refinement-pilot.md` §13; and the environment gate's rows in
-`newuidmap-refinement-env.md` §9. A fresh run of the block above, made for this
-record on the recording host, is the run whose counts §15 cites: `21 passed` and
-`PASS mode all` for units, `22 passed` and `PASS mode pilot`, and `24 passed`
-with `PASS docs-guards (26)` and `PASS mode env`.
+`newuidmap-refinement-env.md` §7–§9. A fresh run of the block above, made
+for this record on the recording host, is the run whose counts §15 cites:
+`21 passed` and `PASS mode all` for units, `22 passed` and `PASS mode pilot`,
+and `24 passed` with `PASS docs-guards (26)` and `PASS mode env`.
 
 The receipt recipe is the corrected one: a plain build records no `trace:`
 compile action, so the module's oleans and IR are removed and the build is run
