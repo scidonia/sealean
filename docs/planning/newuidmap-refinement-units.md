@@ -55,12 +55,12 @@ The transcriptions are the definitions at the head of
 
 | Definition | C shape | Line |
 |---|---|---|
-| `CScan`, `cStrtoumax` | `strtoumax(s, endp, 0)` | `:33`, `:41` |
-| `cStrtoiProbe` | `strtoi_(s, NULL, 0, 0, 1, status)` | `:51` |
-| `cStrtou` | `strtou_(s, NULL, 0, lo, hi, status)` | `:61` |
-| `cStrtoUNoneg` | `strtou_noneg` | `:72` |
-| `cA2i` | the `a2i` macro | `:79` |
-| `cRow`, `cGetMapRangesGo`, `cGetMapRanges` | the row loop and `get_map_ranges` | `:84`, `:93`, `:102` |
+| `CScan`, `cStrtoumax` | `strtoumax(s, endp, 0)` | `:32`, `:40` |
+| `cStrtoiProbe` | `strtoi_(s, NULL, 0, 0, 1, status)` | `:50` |
+| `cStrtou` | `strtou_(s, NULL, 0, lo, hi, status)` | `:60` |
+| `cStrtoUNoneg` | `strtou_noneg` | `:71` |
+| `cA2i` | the `a2i` macro | `:78` |
+| `cRow`, `cGetMapRangesGo`, `cGetMapRanges` | the row loop and `get_map_ranges` | `:83`, `:92`, `:102` |
 | `cVerifyRange`, `cVerifyRanges` | `verify_range`, `verify_ranges` | `:112`, `:119` |
 | `cPrintUGo`, `cPrintU` | `%lu` rendering | `:127`, `:134` |
 | `cEncodeRow`, `cEncode` | the row text and the whole text | `:137`, `:140` |
@@ -103,7 +103,7 @@ wrong-`argc`, negative-count, and `calloc_T`-failure refusals. A parse failure's
 `free` is not modelled: the model's `none` is the observable.
 
 P1's gap is explicit here: R3's `strtoumax` contract is base-10 only
-(`Sealean/Semantics/ExternString.lean:387`, `:400`, `:415`), while the pinned
+(`Sealean/Semantics/ExternString.lean:391`, `:400`, `:415`), while the pinned
 call sites pass base `0`. The base-0 scan is transcribed with the model's own
 `scanSignedNum` (`Sealean/Newuidmap/Conversion.lean:131`); R3's contract is not
 claimed to model base 0.
@@ -202,7 +202,7 @@ image again for serialization; a live buffer with `off = 0`; and a finite
 
 | # | Premise | Anchor | Assumed |
 |---|---|---|---|
-| P1 | R3's `strtoumax` is base-10; the call sites pass base 0 | `Sealean/Semantics/ExternString.lean:387`, `:400`, `:415`; `Sealean/Newuidmap/Conversion.lean:5-10` | the base-0 scan is transcribed; the R3 contract is not claimed for base 0 |
+| P1 | R3's `strtoumax` is base-10; the call sites pass base 0 | `Sealean/Semantics/ExternString.lean:391`, `:400`, `:415`; `Sealean/Newuidmap/Conversion.lean:5-10` | the base-0 scan is transcribed; the R3 contract is not claimed for base 0 |
 | P2 | R3 leaves the format descriptor to this item | `Sealean/Semantics/ExternString.lean:14`, `:491-525` | the descriptor is exactly `"%lu %lu %lu\n"` |
 | P3 | LP64 widths; `struct map_range` is three `unsigned long`s | `Sealean/C/Source/Abi.lean:207-209`; `Sealean/Newuidmap/Alloc.lean:615`, `:618`, `:621`; `Sealean/C/Source/Typing.lean:450` | the numeric bounds and `%lu` width |
 | P4 | R4 admits the 18-unit closure and records the dumps | `docs/planning/newuidmap-refinement-admission.md:601-650`; `tests/newuidmap/refinement/admission/run.sh`; `c/newuidmap/admission/closure.tsv` | the typed bodies are the dumps'; the transcription is trusted |
