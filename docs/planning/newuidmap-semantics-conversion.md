@@ -25,7 +25,7 @@ contracts are on
   transition. The frozen `Sealean.Extern.strtoumaxPost` and `strtoimaxPost`
   contracts are unchanged; the new predicates are bridge-layer contracts over
   `Sealean.Extern.World` and `Val`.
-- **Scope wall (W1).** A global `Base0OracleContract witnessOracle` is **not**
+- **Scope boundary.** A global `Base0OracleContract witnessOracle` is **not**
   asserted. Public `WitnessBase0Post` is stated with `witnessBase0Scan =
   parseDigits` (decimal, capped at `imaxValue`), and the answer restriction that
   keeps `witnessOracle` away from leading-zero/hex strings lives in private
@@ -271,10 +271,10 @@ theorem witnessOracle_base0_witnessArgs {name : String} {args : List Val}
 
 This derives the exact base-0 post (not just decimal `WitnessBase0Post`) on the
 three pinned argument strings `"1000"`, `"100000"` and `"1"` from public
-`witnessOracle_realizes`/`WitnessBase0Post` plus the public witness state cells
-and `witnessArgStrings`, connecting the decimal `parseDigits` answer to the raw
-base-0 scan on digit-only strings. No private helper of `Pinned.lean` is named in
-the statement or proof.
+`witnessOracle_realizes`/`WitnessBase0Post` plus the `witnessState` heap cell
+contents of the three argument blocks, connecting the decimal `parseDigits`
+answer to the raw base-0 scan on digit-only strings. No private helper of
+`Pinned.lean` is named in the statement or proof.
 
 **V17 — `pinned_conversion_externStep`.**
 
@@ -327,10 +327,10 @@ theorem pinned_conversion_consumer :
 V18 combines `witnessOracle_realizes` and `witness_stages` with the concrete
 `externStep` consumption of V17. It asserts `WitnessOracleContract witnessOracle`
 and the full pinned-row stage chain, not a global `Base0OracleContract`; the
-reason is the W1 scope wall in §1. V16 is the standalone exact-post contract
+reason is the scope boundary in §1. V16 is the standalone exact-post contract
 over the three pinned witness argument strings and is not a premise of V18;
 V17 derives its own concrete upper-string post, and V18's proof consumes V17
-and `witness_stages` (a deviation from the plan's step 1.8 wording).
+and `witness_stages`.
 
 ## 6. Checks and negative controls
 
