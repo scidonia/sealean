@@ -382,6 +382,41 @@ record; the witness is recorded here.
 The witness axiom census on the delivered bytes reports no axioms for
 `witness_imported_bodies` and `witness_row_encoding`, `propext` for
 `witness_verify_ranges_dispatch`, and `propext`, `Classical.choice`,
-`Quot.sound` for the remaining nine witness theorems; no row contains
-`sorryAx`. The kernel receipt for `Sealean/Newuidmap/Bridge/Pinned.lean` is
-retained outside the repository and reported with the run evidence.
+`Quot.sound` for the other eight witness theorems; no row contains `sorryAx`.
+
+| declaration | axioms |
+| --- | --- |
+| `witness_imported_bodies` | none |
+| `witnessState_ready` | propext, Classical.choice, Quot.sound |
+| `witness_verify_ranges_dispatch` | propext |
+| `witnessOracle_realizes` | propext, Classical.choice, Quot.sound |
+| `witness_stages` | propext, Classical.choice, Quot.sound |
+| `witness_continuous` | propext, Classical.choice, Quot.sound |
+| `have_range_grant_reachable` | propext, Classical.choice, Quot.sound |
+| `selfmap_branch_reachable` | propext, Classical.choice, Quot.sound |
+| `verify_range_refusal_reachable` | propext, Classical.choice, Quot.sound |
+| `witness_row_encoding` | none |
+| `pinned_witness_delivery` | propext, Classical.choice, Quot.sound |
+
+The kernel receipt for `Sealean/Newuidmap/Bridge/Pinned.lean` is retained
+outside the repository at `evidence-d2c/proof-receipt.json`. It binds the
+committed module bytes (source sha256
+`3973545da221a0008dbce8143efde89a9f76173b62b342665747c2d7bf280573`), target
+`Sealean`, toolchain `leanprover/lean4:v4.35.0`, and a fresh whole-module build
+(`provenance.kind = "fresh"`, `status = "completed"`, `Build completed
+successfully (42 jobs).`) with 2414 import rows and the 11 assumption rows.
+The root OLean sha256 is
+`12b95b72093bc7d952a30804f0206b0cde72317f7f3fc1cd4f0810136f2e7f53`, the
+setup sha256 is
+`9411bc37790526f4eba0db54ad979c53b3e8e9443d6cb101bd11bd3b596eb970`, the
+trace `module.olean.trace` sha256 is
+`05270f7b862224e99ebea35916c39623cb6594cc064461f30829bae1ae2fc9a1`, the
+build log sha256 is
+`b24ea51d92d96833cdb460b4199838451d042742246e9ed04e3085b776c8f046`, the
+assumption report `axioms.txt` sha256 is
+`b64724a126f9f0c18b664f845ddf70a288bbc564b8f33b847e9393eae217d70e`, the
+`proof-receipt.json` sha256 is
+`52e31a33ee76793e8964ec758fb9479dbe1b5e0a69191163f54c1af7403a4a72`, and
+the `omp-proof axioms` report sha256 is
+`e767ba25d622a5fcaeb6a5e6292a3e3c61ff88509ffd984ce59ae8fcb5dd623f`. The
+axiom replay exits 0 with every `excess` list empty.
