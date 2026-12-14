@@ -20,11 +20,13 @@ import Sealean.C.Source.Admission.Refinement
 import Sealean.C.Source.Admission.Reconcile
 import Sealean.C.Source.Exec
 import Sealean.Semantics.ExternString
+import Sealean.Newuidmap.Bridge.Pinned
 
 namespace Sealean.Newuidmap.Bridge
 
 open Sealean.C.Source
 open Sealean.C.Source.Admission
+open Sealean.C.Obj
 open Sealean.Extern
 
 /-! ## The byte projection -/
@@ -611,5 +613,399 @@ theorem mallocMem_fresh_ne_errnoCell :
   show mallocMem.next ≠ errnoCellBlock
   rw [show mallocMem.next = errnoCellBlock + 1 from rfl]
   decide
+
+/-! ## Row-formatting contracts -/
+
+/-- The twelve bytes of the selected formatter format string `"%lu %lu %lu\n"`. -/
+def formatRowBytes : List UInt8 :=
+  [37, 108, 117, 32, 37, 108, 117, 32, 37, 108, 117, 10]
+
+/-- Exact formatting result for one row at the selected call site. -/
+def FormatRowArgs (r : CMapRange) (w : Sealean.Extern.World)
+    (b : Block) (o : Offset) (n : Nat) (fb : Block) (fo : Offset)
+    (ap : Block) (apo : Offset) (w' : Sealean.Extern.World) (v : Val) : Prop :=
+  (encodeRow r).length < n ∧
+    Sealean.Extern.CStringAt w.mem fb fo formatRowBytes ∧
+    v = .int ((encodeRow r).length : Int) ∧
+    w' = { w with mem :=
+      Sealean.Extern.memWriteBytes w.mem b o (encodeRow r ++ [0]) }
+
+def FormatRowPost (r : CMapRange) (w : Sealean.Extern.World)
+    (args : List Val) (w' : Sealean.Extern.World) (v : Val) : Prop :=
+  ∃ (b fb ap : Block) (o fo apo n : Nat),
+    args = [.ptr b o, .int (n : Int), .ptr fb fo, .ptr ap apo] ∧
+    b ≠ 0 ∧
+    FormatRowArgs r w b o n fb fo ap apo w' v
+
+def FormatterOracleContract (r : CMapRange) (o : Sealean.C.Source.ExternOracle) : Prop :=
+  ∀ (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val),
+    o w "vsnprintf" args = some (w', v) →
+    FormatRowPost r w args w' v
+
+/-! ## Row-formatting theorem signatures -/
+
+theorem formatRowPost_unique {r : CMapRange} {w : Sealean.Extern.World}
+    {args : List Val} {w₁ w₂ : Sealean.Extern.World} {v₁ v₂ : Val}
+    (h₁ : FormatRowPost r w args w₁ v₁)
+    (h₂ : FormatRowPost r w args w₂ v₂) :
+    w₁ = w₂ ∧ v₁ = v₂ := by
+  rcases h₁ with ⟨b₁, fb₁, ap₁, o₁, fo₁, apo₁, n₁, hargs₁, _, hfmt₁⟩
+  rcases h₂ with ⟨b₂, fb₂, ap₂, o₂, fo₂, apo₂, n₂, hargs₂, _, hfmt₂⟩
+  rcases hfmt₁ with ⟨_, _, hv₁, hw₁⟩
+  rcases hfmt₂ with ⟨_, _, hv₂, hw₂⟩
+  have hArgs : ([.ptr b₁ o₁, .int (n₁ : Int), .ptr fb₁ fo₁, .ptr ap₁ apo₁] : List Val) =
+      ([.ptr b₂ o₂, .int (n₂ : Int), .ptr fb₂ fo₂, .ptr ap₂ apo₂] : List Val) :=
+    hargs₁.symm.trans hargs₂
+  rw [List.cons.injEq] at hArgs
+  obtain ⟨hfirst, _⟩ := hArgs
+  simp only [Val.ptr.injEq] at hfirst
+  obtain ⟨hb, ho⟩ := hfirst
+  have hb₂ : b₂ = b₁ := hb.symm
+  have ho₂ : o₂ = o₁ := ho.symm
+  subst b₂; subst o₂
+  exact ⟨hw₁.trans hw₂.symm, hv₁.trans hv₂.symm⟩
+
+theorem formatRowPost_implies_vsnprintfPost {r : CMapRange}
+    {w : Sealean.Extern.World} {args : List Val} {w' : Sealean.Extern.World}
+    {v : Val} (hpre : Sealean.Extern.vsnprintfPre w args = true)
+    (h : FormatRowPost r w args w' v) :
+    Sealean.Extern.vsnprintfPost w args w' v := by
+  rcases h with ⟨b, fb, ap, o, fo, apo, nrow, hargs, hbne, hfmt⟩
+  rcases hfmt with ⟨hlt, hC, hv, hw⟩
+  rw [hargs] at hpre
+  unfold Sealean.Extern.vsnprintfPre at hpre
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at hpre
+  have hrest := hpre.2
+  have hle : 0 ≤ (nrow : Int) := hrest.1.2
+  have hor : (nrow : Int) = 0 ∨
+      (w.mem.inBounds b o (nrow : Int).toNat = true ∧
+        w.mem.writable b o (nrow : Int).toNat = true) := hrest.2
+  have hnpos : 0 < nrow := by
+    have := Sealean.Newuidmap.encodeRow_length_pos r
+    omega
+  have hinB : w.mem.inBounds b o (nrow : Int).toNat = true := by
+    rcases hor with h0 | hp
+    · exfalso
+      omega
+    · exact hp.1
+  unfold Mem.inBounds at hinB
+  cases hblk : w.mem.blocks b with
+  | none =>
+      rw [hblk] at hinB
+      cases hinB
+  | some blk =>
+      rw [hblk] at hinB
+      simp only [decide_eq_true_eq] at hinB
+      have hfit : o + nrow ≤ blk.size := by
+        have hnt : (nrow : Int).toNat = nrow :=
+          Int.ofNat_inj.mp (Int.toNat_of_nonneg hle)
+        simpa [hnt] using hinB
+      have hin2 : o + (encodeRow r ++ [0]).length ≤ blk.size := by
+        have hlen1 : (encodeRow r ++ [0]).length ≤ nrow := by
+          simp only [List.length_append, List.length_singleton]
+          omega
+        omega
+      unfold Sealean.Extern.vsnprintfPost
+      refine ⟨b, o, nrow, fb, fo, ap, apo, encodeRow r, hargs, hbne, hv,
+        Or.inr (Or.inr ⟨hnpos, hlt, ?_, ?_, ?_⟩), ?_, ?_, ?_⟩
+      · rw [hw]
+      · intro i hi
+        have hcell := Sealean.Extern.memWriteBytes_cell_self w.mem b o
+          (encodeRow r ++ [0]) hblk hin2 (i := i)
+          (by
+            have hlen1 : (encodeRow r ++ [0]).length = (encodeRow r).length + 1 := by simp
+            omega)
+        rw [hw]
+        rw [Sealean.Extern.getD_append_left (encodeRow r) [0] hi] at hcell
+        exact hcell
+      · have hcell := Sealean.Extern.memWriteBytes_cell_self w.mem b o
+          (encodeRow r ++ [0]) hblk hin2 (i := (encodeRow r).length)
+          (by simp)
+        rw [hw]
+        rw [Sealean.Extern.getD_append_at (encodeRow r) [0]] at hcell
+        simpa using hcell
+      · rw [hw]
+      · rw [hw]
+      · rw [hw]
+
+theorem formatRowArgs_bytesAt_decode {r : CMapRange} {w : Sealean.Extern.World}
+    {b : Block} {o : Offset} {n : Nat} {fb : Block} {fo : Offset}
+    {ap : Block} {apo : Offset} {w' : Sealean.Extern.World} {v : Val}
+    (h : FormatRowArgs r w b o n fb fo ap apo w' v)
+    {blk : Alloc} (hblk : w.mem.blocks b = some blk)
+    (hin : o + (encodeRow r ++ [0]).length ≤ blk.size) :
+    bytesAt w'.mem b o (encodeRow r).length = encodeRow r ∧
+      decode (bytesAt w'.mem b o (encodeRow r).length) = some [r] := by
+  rcases h with ⟨hlt, hC, hv, hw⟩
+  have hbytes : bytesAt w'.mem b o (encodeRow r).length = encodeRow r := by
+    rw [hw]
+    apply bytesAt_eq_of_cells
+    intro i hi
+    have hcell := Sealean.Extern.memWriteBytes_cell_self w.mem b o
+      (encodeRow r ++ [0]) hblk hin (i := i)
+      (by
+        have hlen1 : (encodeRow r ++ [0]).length = (encodeRow r).length + 1 := by simp
+        omega)
+    rw [Sealean.Extern.getD_append_left (encodeRow r) [0] hi] at hcell
+    exact hcell
+  refine ⟨hbytes, ?_⟩
+  rw [hbytes]
+  simpa [Sealean.Newuidmap.encode] using Sealean.Newuidmap.decode_encode [r]
+
+theorem formatRowPost_exact_bytes {r : CMapRange} {w : Sealean.Extern.World}
+    {args : List Val} {w' : Sealean.Extern.World} {v : Val}
+    (hpre : Sealean.Extern.vsnprintfPre w args = true)
+    (h : FormatRowPost r w args w' v) :
+    ∃ (b : Block) (o : Offset) (n : Nat) (fb : Block) (fo : Offset)
+      (ap : Block) (apo : Offset),
+      args = [.ptr b o, .int (n : Int), .ptr fb fo, .ptr ap apo] ∧
+      bytesAt w'.mem b o (encodeRow r).length = encodeRow r ∧
+      decode (bytesAt w'.mem b o (encodeRow r).length) = some [r] := by
+  rcases h with ⟨b, fb, ap, o, fo, apo, nrow, hargs, hbne, hfmt⟩
+  rw [hargs] at hpre
+  unfold Sealean.Extern.vsnprintfPre at hpre
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at hpre
+  have hrest := hpre.2
+  have hle : 0 ≤ (nrow : Int) := hrest.1.2
+  have hor : (nrow : Int) = 0 ∨
+      (w.mem.inBounds b o (nrow : Int).toNat = true ∧
+        w.mem.writable b o (nrow : Int).toNat = true) := hrest.2
+  have hlt : (encodeRow r).length < nrow := hfmt.1
+  have hnpos : 0 < nrow := by
+    have := Sealean.Newuidmap.encodeRow_length_pos r
+    omega
+  have hinB : w.mem.inBounds b o (nrow : Int).toNat = true := by
+    rcases hor with h0 | hp
+    · exfalso
+      omega
+    · exact hp.1
+  unfold Mem.inBounds at hinB
+  cases hblk : w.mem.blocks b with
+  | none =>
+      rw [hblk] at hinB
+      cases hinB
+  | some blk =>
+      rw [hblk] at hinB
+      simp only [decide_eq_true_eq] at hinB
+      have hfit : o + nrow ≤ blk.size := by
+        have hnt : (nrow : Int).toNat = nrow :=
+          Int.ofNat_inj.mp (Int.toNat_of_nonneg hle)
+        simpa [hnt] using hinB
+      have hin : o + (encodeRow r ++ [0]).length ≤ blk.size := by
+        have hlen1 : (encodeRow r ++ [0]).length ≤ nrow := by
+          simp only [List.length_append, List.length_singleton]
+          omega
+        omega
+      obtain ⟨hb, hd⟩ := formatRowArgs_bytesAt_decode hfmt hblk hin
+      exact ⟨b, o, nrow, fb, fo, ap, apo, hargs, hb, hd⟩
+
+theorem externStep_vsnprintf_post {r : CMapRange} {o : Sealean.C.Source.ExternOracle}
+    {st : WState} {vs : List Val} {st' : WState} {v : Val}
+    {ps : List LibParam} {ret : STy} {vs' : List Val}
+    {e0 : Option Sealean.Extern.Errno}
+    {rrow : Sealean.Extern.SymbolSpec}
+    (hrow : Sealean.C.Source.rowOf? "vsnprintf" = some rrow)
+    (hsig : Sealean.C.Source.libSig "vsnprintf" = some (ps, ret))
+    (hadapt : Sealean.C.Source.Admission.adaptLibVals vs ps = .ok vs')
+    (he0 : Sealean.C.Source.Admission.readErrno st.obj.mem = .ok e0)
+    (hcontract : FormatterOracleContract r o)
+    (h : Sealean.C.Source.Admission.externStep o st "vsnprintf" vs =
+      .ok (st', v)) :
+    ∃ (w' : Sealean.Extern.World),
+      o { st.world with mem := st.obj.mem, errno := e0 } "vsnprintf"
+          (Sealean.C.Source.adaptArgs "vsnprintf" vs') = some (w', v) ∧
+      FormatRowPost r
+        { st.world with mem := st.obj.mem, errno := e0 }
+        (Sealean.C.Source.adaptArgs "vsnprintf" vs') w' v ∧
+      st'.world = { w' with mem := st'.obj.mem } ∧
+      Sealean.C.Source.Admission.readErrno st'.obj.mem = .ok w'.errno := by
+  unfold Sealean.C.Source.Admission.externStep at h
+  rw [hsig] at h
+  dsimp only at h
+  rw [hadapt] at h
+  dsimp only at h
+  rw [hrow] at h
+  dsimp only at h
+  rw [he0] at h
+  dsimp only at h
+  cases hans : o { st.world with mem := st.obj.mem, errno := e0 } "vsnprintf"
+      (Sealean.C.Source.adaptArgs "vsnprintf" vs') with
+  | none =>
+      rw [hans] at h
+      cases h
+  | some p =>
+      obtain ⟨w', v'⟩ := p
+      rw [hans] at h
+      dsimp only at h
+      cases hw : Sealean.C.Source.Admission.writeErrno
+          { st.obj with mem := w'.mem } w'.errno with
+      | error f =>
+          rw [hw] at h
+          cases h
+      | ok obj' =>
+          rw [hw] at h
+          dsimp only at h
+          injection h with hpair
+          injection hpair with hst hv
+          have hpost := hcontract
+            { st.world with mem := st.obj.mem, errno := e0 }
+            (Sealean.C.Source.adaptArgs "vsnprintf" vs') w' v' hans
+          refine ⟨w', by simpa [hv] using hans, by simpa [hv] using hpost, ?_, ?_⟩
+          · rw [← hst]
+            rfl
+          · rw [← hst]
+            exact readErrno_writeErrno hw
+
+theorem executorFormatRow_of_externStep {r : CMapRange} {o : Sealean.C.Source.ExternOracle}
+    {st : WState} {vs : List Val} {st' : WState} {v : Val}
+    {ps : List LibParam} {ret : STy} {vs' : List Val}
+    {e0 : Option Sealean.Extern.Errno}
+    {rrow : Sealean.Extern.SymbolSpec}
+    (hrow : Sealean.C.Source.rowOf? "vsnprintf" = some rrow)
+    (hsig : Sealean.C.Source.libSig "vsnprintf" = some (ps, ret))
+    (hadapt : Sealean.C.Source.Admission.adaptLibVals vs ps = .ok vs')
+    (he0 : Sealean.C.Source.Admission.readErrno st.obj.mem = .ok e0)
+    (hpre : Sealean.Extern.vsnprintfPre
+      { st.world with mem := st.obj.mem, errno := e0 }
+      (Sealean.C.Source.adaptArgs "vsnprintf" vs') = true)
+    (hcontract : FormatterOracleContract r o)
+    (h : Sealean.C.Source.Admission.externStep o st "vsnprintf" vs =
+      .ok (st', v))
+    {b : Block} {off : Offset}
+    (hargs : ∃ (n : Nat) (fb : Block) (fo : Offset) (ap : Block) (apo : Offset),
+      Sealean.C.Source.adaptArgs "vsnprintf" vs' =
+        [.ptr b off, .int (n : Int), .ptr fb fo, .ptr ap apo])
+    (hb : b ≠ Sealean.C.Source.Admission.errnoCellBlock) :
+    ∃ (w' : Sealean.Extern.World),
+      o { st.world with mem := st.obj.mem, errno := e0 } "vsnprintf"
+          (Sealean.C.Source.adaptArgs "vsnprintf" vs') = some (w', v) ∧
+      FormatRowPost r
+        { st.world with mem := st.obj.mem, errno := e0 }
+        (Sealean.C.Source.adaptArgs "vsnprintf" vs') w' v ∧
+      v = .int ((encodeRow r).length : Int) ∧
+      bytesAt st'.obj.mem b off (encodeRow r).length = encodeRow r ∧
+      decode (bytesAt st'.obj.mem b off (encodeRow r).length) = some [r] := by
+  obtain ⟨w', hans, hpost, _hworld, _herrno⟩ :=
+    externStep_vsnprintf_post hrow hsig hadapt he0 hcontract h
+  obtain ⟨n, fb, fo, ap, apo, harg⟩ := hargs
+  obtain ⟨b0, o0, n0, fb0, fo0, ap0, apo0, harg0, hbytes0, hdec0⟩ :=
+    formatRowPost_exact_bytes hpre hpost
+  rw [harg] at harg0
+  simp only [List.cons.injEq, Val.ptr.injEq, Val.int.injEq, and_true] at harg0
+  obtain ⟨⟨hb0, ho0⟩, _, _, _⟩ := harg0
+  rw [← hb0, ← ho0] at hbytes0 hdec0
+  have hval : v = .int ((encodeRow r).length : Int) := by
+    rcases hpost with ⟨b1, fb1, ap1, o1, fo1, apo1, n1, _, _, hfmt⟩
+    exact hfmt.2.2.1
+  unfold Sealean.C.Source.Admission.externStep at h
+  rw [hsig] at h
+  dsimp only at h
+  rw [hadapt] at h
+  dsimp only at h
+  rw [hrow] at h
+  dsimp only at h
+  rw [he0] at h
+  dsimp only at h
+  rw [hans] at h
+  dsimp only at h
+  cases hw : Sealean.C.Source.Admission.writeErrno
+      { st.obj with mem := w'.mem } w'.errno with
+  | error f =>
+      rw [hw] at h
+      dsimp only at h
+      cases h
+  | ok obj' =>
+      rw [hw] at h
+      dsimp only at h
+      injection h with hpair
+      injection hpair with hst _hv
+      have hmem : st'.obj.mem = obj'.mem := by
+        rw [← hst]
+        rfl
+      have hwS : Sealean.C.Obj.storeScalar { mem := w'.mem, eff := st.obj.eff }
+          { block := Sealean.C.Source.Admission.errnoCellBlock, off := 0 } .i32
+          (.int (Sealean.C.Source.Admission.errnoCodeOf w'.errno)) = .ok obj' := by
+        unfold Sealean.C.Source.Admission.writeErrno at hw
+        exact hw
+      have hmemBytes : bytesAt obj'.mem b off (encodeRow r).length =
+          bytesAt w'.mem b off (encodeRow r).length := by
+        unfold bytesAt
+        apply List.map_congr_left
+        intro i _hi
+        have hframe := (Sealean.C.Obj.storeScalar_frame hwS).1 b (off + i) hb
+        rw [hframe]
+      have hbytes : bytesAt st'.obj.mem b off (encodeRow r).length = encodeRow r := by
+        rw [hmem, hmemBytes, hbytes0]
+      have hdec : decode (bytesAt st'.obj.mem b off (encodeRow r).length) = some [r] := by
+        rw [hbytes]
+        rw [← hbytes0]
+        exact hdec0
+      exact ⟨w', hans, hpost, hval, hbytes, hdec⟩
+
+set_option maxHeartbeats 0 in
+theorem witnessOracle_formatterContract :
+    FormatterOracleContract witnessBridgeRow witnessOracle := by
+  intro w args w' v h
+  have hreal := witnessOracle_realizes
+  unfold WitnessOracleContract at hreal
+  rcases hreal with ⟨_, _, _, _, _, _, _, _, _, _, _, _, hVsn, _, _, _⟩
+  have hposts := hVsn w args w' v h
+  rcases hposts with ⟨hcore, hrow⟩
+  rcases hcore with
+    ⟨bc, oc, nc, fbc, foc, apc, apoc, outc, hargsc, hbne_c, hvc, _, _, _, _⟩
+  rcases hrow with ⟨b, fb, ap, o, fo, apo, n, hargs, hn, hC, hv, hw⟩
+  have hargseq : ([.ptr b o, .int (n : Int), .ptr fb fo, .ptr ap apo] : List Val) =
+      [.ptr bc oc, .int (nc : Int), .ptr fbc foc, .ptr apc apoc] := by
+    rw [← hargs, hargsc]
+  simp only [List.cons.injEq, Val.ptr.injEq, Val.int.injEq, and_true] at hargseq
+  obtain ⟨hbeq, _⟩ := hargseq
+  obtain ⟨hb_eq, _⟩ := hbeq
+  have hbne : b ≠ 0 := by
+    intro hb0
+    rw [hb_eq] at hb0
+    exact hbne_c hb0
+  have hwb : witnessRowBytes = encodeRow witnessBridgeRow := witness_row_encoding.1
+  refine ⟨b, fb, ap, o, fo, apo, n, hargs, hbne, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [hn, ← hwb]
+    decide
+  · simpa [formatRowBytes, witnessFormatBytes] using hC
+  · rw [hv, hwb]
+  · rw [hw, hwb]
+
+theorem pinned_serialization_consumer :
+    FormatterOracleContract witnessBridgeRow witnessOracle ∧
+    (∃ stMap stVerify stWrite mapsPtr mapsBlk,
+      runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges"
+          witnessFuel witnessState [.int 1, .int 3, .ptr witnessArgvBlock 0]
+        = .ok (stMap, mapsPtr) ∧
+      mapsPtr = .ptr mapsBlk 0 ∧
+      loadScalar stMap.obj { block := mapsBlk, off := 0 } .u64 =
+        .ok (.int (witnessRowUpper : Int)) ∧
+      loadScalar stMap.obj { block := mapsBlk, off := 8 } .u64 =
+        .ok (.int (witnessRowLower : Int)) ∧
+      loadScalar stMap.obj { block := mapsBlk, off := 16 } .u64 =
+        .ok (.int (witnessRowCount : Int)) ∧
+      runUnit witnessCtx witnessOracle "newuidmap" "verify_ranges"
+          witnessFuel stMap [.ptr witnessPwBlock 0, .int 1, mapsPtr]
+        = .ok (stVerify, .undef) ∧
+      runUnit witnessCtx witnessOracle "idmapping" "write_mapping"
+          witnessFuel stVerify [.int 0, .int 1, mapsPtr,
+            .ptr witnessMapPathBlock 0, .int (witnessPwUid : Int)]
+        = .ok (stWrite, .undef) ∧
+      stWrite.world.files witnessMapPathBytes = encodeRow witnessBridgeRow ∧
+      decode (stWrite.world.files witnessMapPathBytes) =
+        some [witnessBridgeRow]) := by
+  obtain ⟨hwb, _, hdec, _⟩ := witness_row_encoding
+  refine ⟨witnessOracle_formatterContract, ?_⟩
+  obtain ⟨stMap, stVerify, stWrite, mapsPtr, mapsBlk,
+    h1, h2, h3, h4, h5, h6, h7, h8⟩ := witness_stages
+  refine ⟨stMap, stVerify, stWrite, mapsPtr, mapsBlk,
+    h1, h2, h3, h4, h5, h6, h7, ?_, ?_⟩
+  · rw [h8]
+    exact hwb
+  · rw [h8]
+    exact hdec
 
 end Sealean.Newuidmap.Bridge

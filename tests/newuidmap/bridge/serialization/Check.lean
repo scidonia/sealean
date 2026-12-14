@@ -3,8 +3,9 @@ The axiom census for the serialization bridge.
 
 `run.sh` builds `Sealean.Newuidmap.Bridge.Serialization`, elaborates this file,
 and requires exactly one `#print axioms` report per listed declaration, naming
-only the repository's allowed axioms with no `sorryAx`. Nineteen names are the
-module's own theorems; nine are the inherited carriers its proofs rest on. The
+only the repository's allowed axioms with no `sorryAx`. Twenty-seven names are
+the module's own theorems; nine are the inherited carriers its proofs rest on.
+The thirty-six reports in total include the eight row-formatting contracts. The
 evaluator-level guard rows live in `Fixtures.lean`, so this file stays a pure
 census.
 -/
@@ -38,3 +39,11 @@ import Sealean.Newuidmap.Bridge.Serialization
 #print axioms Sealean.Newuidmap.loopEncode_rows
 #print axioms Sealean.Newuidmap.bytesAt_writeBytes
 #print axioms Sealean.C.Source.Admission.executorRefines_witness
+#print axioms Sealean.Newuidmap.Bridge.formatRowPost_unique
+#print axioms Sealean.Newuidmap.Bridge.formatRowPost_implies_vsnprintfPost
+#print axioms Sealean.Newuidmap.Bridge.formatRowArgs_bytesAt_decode
+#print axioms Sealean.Newuidmap.Bridge.formatRowPost_exact_bytes
+#print axioms Sealean.Newuidmap.Bridge.externStep_vsnprintf_post
+#print axioms Sealean.Newuidmap.Bridge.executorFormatRow_of_externStep
+#print axioms Sealean.Newuidmap.Bridge.witnessOracle_formatterContract
+#print axioms Sealean.Newuidmap.Bridge.pinned_serialization_consumer
