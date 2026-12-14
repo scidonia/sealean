@@ -328,9 +328,86 @@ valid. -/
 def WorldValid (w : Sealean.Extern.World) : Prop :=
   w.wellFormedB = true ∧ HeapValid w.mem
 
+private theorem heapValid_allocZeroed {m : Mem} (h : HeapValid m) (size : Nat) :
+    HeapValid (Mem.allocZeroed m size).1 := by
+  obtain ⟨h0, hpos, hnone⟩ := h
+  refine ⟨?_, ?_, ?_⟩
+  · simp [Mem.allocZeroed, Nat.ne_of_lt hpos, h0]
+  · show 0 < m.next + 1
+    exact Nat.lt_trans hpos (Nat.lt_succ_self m.next)
+  · intro b hb
+    have hb' : m.next + 1 ≤ b := by simpa [Mem.allocZeroed] using hb
+    have hbne : b ≠ m.next := by
+      intro heq
+      rw [heq] at hb'
+      exact Nat.not_succ_le_self m.next hb'
+    simp [Mem.allocZeroed, hbne]
+    exact hnone b (Nat.le_trans (Nat.le_succ m.next) hb')
+
+private theorem heapValid_alloc {m : Mem} (h : HeapValid m) (n : Nat) :
+    HeapValid (Mem.alloc m n).1 := by
+  obtain ⟨h0, hpos, hnone⟩ := h
+  refine ⟨?_, ?_, ?_⟩
+  · simp [Mem.alloc, Nat.ne_of_lt hpos, h0]
+  · show 0 < m.next + 1
+    exact Nat.lt_trans hpos (Nat.lt_succ_self m.next)
+  · intro b hb
+    have hb' : m.next + 1 ≤ b := by simpa [Mem.alloc] using hb
+    have hbne : b ≠ m.next := by
+      intro heq
+      rw [heq] at hb'
+      exact Nat.not_succ_le_self m.next hb'
+    simp [Mem.alloc, hbne]
+    exact hnone b (Nat.le_trans (Nat.le_succ m.next) hb')
+
+private theorem worldValid_allocZeroed {w : Sealean.Extern.World} (hw : WorldValid w)
+    (size : Nat) :
+    WorldValid { w with mem := (Mem.allocZeroed w.mem size).1 } := by
+  obtain ⟨hwf, hh⟩ := hw
+  refine ⟨?_, heapValid_allocZeroed hh size⟩
+  unfold Sealean.Extern.World.wellFormedB at hwf ⊢
+  simp only [Bool.and_eq_true, and_assoc] at hwf ⊢
+  rcases hwf with ⟨hf1, hf2, hf3, hf4, hf5, hf6, hf7, hf8, hf9⟩
+  refine ⟨hf1, hf2, hf3, ?_, ?_, hf6, hf7, hf8, hf9⟩
+  · simp [Mem.allocZeroed]
+  · obtain ⟨h0, hpos, hnone⟩ := hh
+    have hdead : w.mem.blocks (w.mem.next + 1) = none :=
+      hnone (w.mem.next + 1) (Nat.le_succ _)
+    simp [Mem.allocZeroed, hdead]
+
+private theorem worldValid_alloc {w : Sealean.Extern.World} (hw : WorldValid w)
+    (n : Nat) :
+    WorldValid { w with mem := (Mem.alloc w.mem n).1 } := by
+  obtain ⟨hwf, hh⟩ := hw
+  refine ⟨?_, heapValid_alloc hh n⟩
+  unfold Sealean.Extern.World.wellFormedB at hwf ⊢
+  simp only [Bool.and_eq_true, and_assoc] at hwf ⊢
+  rcases hwf with ⟨hf1, hf2, hf3, hf4, hf5, hf6, hf7, hf8, hf9⟩
+  refine ⟨hf1, hf2, hf3, ?_, ?_, hf6, hf7, hf8, hf9⟩
+  · simp [Mem.alloc]
+  · obtain ⟨h0, hpos, hnone⟩ := hh
+    have hdead : w.mem.blocks (w.mem.next + 1) = none :=
+      hnone (w.mem.next + 1) (Nat.le_succ _)
+    simp [Mem.alloc, hdead]
+
+private theorem worldValid_setErrno {w : Sealean.Extern.World} (hw : WorldValid w)
+    (e : Sealean.Extern.Errno) :
+    WorldValid { w with errno := some e } := by
+  obtain ⟨hwf, hh⟩ := hw
+  refine ⟨?_, by simpa using hh⟩
+  simpa [Sealean.Extern.World.wellFormedB] using hwf
+
+private theorem failedFrom_setErrno (w : Sealean.Extern.World) (e : Sealean.Extern.Errno) :
+    Sealean.Extern.failedFrom w e { w with errno := some e } := by
+  unfold Sealean.Extern.failedFrom
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- A valid heap has an allocatable next identity. -/
 theorem heapValid_nextFresh {m : Mem} (h : HeapValid m) : Mem.nextFresh m = true := by
-  sorry
+  obtain ⟨h0, hpos, hnone⟩ := h
+  unfold Mem.nextFresh
+  rw [Bool.and_eq_true]
+  exact ⟨decide_eq_true hpos, Option.isNone_iff_eq_none.mpr (hnone m.next (Nat.le_refl _))⟩
 
 /-- `calloc_T` succeeds over a valid initial heap and preserves heap validity. -/
 theorem calloc_validHeap_success {args : List Val} {m : Mem} (hvalid : HeapValid m)
@@ -339,7 +416,18 @@ theorem calloc_validHeap_success {args : List Val} {m : Mem} (hvalid : HeapValid
       callocKernel.exec args m = .ok (.ptr m.next 0) (Mem.allocZeroed m size).1 ∧
       callocPost args m (.ptr m.next 0) (Mem.allocZeroed m size).1 ∧
       HeapValid (Mem.allocZeroed m size).1 := by
-  sorry
+  have hsome : (callocSizeOf args).isSome = true := hpre
+  obtain ⟨size, hsize⟩ := Option.isSome_iff_exists.mp hsome
+  have hfresh : Mem.nextFresh m = true := heapValid_nextFresh hvalid
+  obtain ⟨v, m', hexec, hpost⟩ := callocKernel_satisfies args m hpre
+  have hexec' : callocKernel.exec args m =
+      .ok (.ptr m.next 0) (Mem.allocZeroed m size).1 := by
+    simp [callocKernel, hsize, hfresh]
+  rw [hexec'] at hexec
+  injection hexec with hv hm
+  subst hv
+  subst hm
+  exact ⟨size, hsize, hexec', hpost, heapValid_allocZeroed hvalid size⟩
 
 /-- `xmalloc_T` normal return succeeds over a valid initial heap and preserves
 heap validity. -/
@@ -349,7 +437,21 @@ theorem xmalloc_validHeap_success {args : List Val} {m : Mem} (hvalid : HeapVali
       xmallocKernel.exec args m = .ok (.ptr m.next 0) (Mem.alloc m n).1 ∧
       allocPost args m (.ptr m.next 0) (Mem.alloc m n).1 ∧
       HeapValid (Mem.alloc m n).1 := by
-  sorry
+  have hsome : (allocSizeOf args).isSome = true := by
+    have h := hpre
+    unfold allocPre at h
+    rw [Bool.and_eq_true] at h
+    exact h.1
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hsome
+  obtain ⟨v, m', hexec, hpost⟩ := xmallocKernel_satisfies args m hpre
+  have hexec' : xmallocKernel.exec args m =
+      .ok (.ptr m.next 0) (Mem.alloc m n).1 := by
+    simp [xmallocKernel, hpre, allocKernel, hn]
+  rw [hexec'] at hexec
+  injection hexec with hv hm
+  subst hv
+  subst hm
+  exact ⟨n, hn, hexec', hpost, heapValid_alloc hvalid n⟩
 
 /-- ExternFd `calloc` outcomes over a valid world/heap: success with validity
 preserved and resource failure with `ENOMEM` and the heap unchanged. -/
@@ -361,7 +463,32 @@ theorem calloc_validWorld_outcomes (w : Sealean.Extern.World) (hw : WorldValid w
       (∃ w', Sealean.Extern.callocPost w [.int (n : Int), .int (s : Int)] w'
           (.ptr 0 0) ∧ w'.mem = w.mem ∧
           Sealean.Extern.failedFrom w .enomem w' ∧ WorldValid w') := by
-  sorry
+  have hwf : w.wellFormedB = true := hw.1
+  have hh : HeapValid w.mem := hw.2
+  obtain ⟨h0, hpos, hnone⟩ := hh
+  have hpre : Sealean.Extern.callocPre w [.int (n : Int), .int (s : Int)] = true := by
+    unfold Sealean.Extern.callocPre
+    rw [Bool.and_eq_true]
+    refine ⟨hwf, ?_⟩
+    simp [Int.natCast_nonneg n, Int.natCast_nonneg s]
+  refine ⟨hpre, ?_, ?_⟩
+  · refine ⟨{ w with mem := (Mem.allocZeroed w.mem (n * s)).1 }, ?_,
+      worldValid_allocZeroed hw (n * s)⟩
+    unfold Sealean.Extern.callocPost
+    refine Or.inl ⟨n, s, w.mem.next, Alloc.zeroed (n * s), rfl, rfl,
+      Nat.pos_iff_ne_zero.mp hpos, hnone w.mem.next (Nat.le_refl _), rfl, ?_, ?_,
+      rfl, ?_, ?_, rfl, rfl, rfl⟩
+    · simp [Mem.allocZeroed]
+    · simp [Mem.allocZeroed]
+    · intro o ho
+      simp [Mem.allocZeroed, Mem.cell?, Alloc.zeroed, ho]
+    · intro x hx
+      simp [Mem.allocZeroed, hx]
+  · refine ⟨{ w with errno := some .enomem }, ?_, rfl, ?_,
+      worldValid_setErrno hw .enomem⟩
+    · unfold Sealean.Extern.callocPost
+      exact Or.inr ⟨n, s, rfl, rfl, rfl, rfl⟩
+    · exact failedFrom_setErrno w .enomem
 
 /-- ExternFd `malloc` outcomes over a valid world/heap: success with validity
 preserved and resource failure with `ENOMEM` and the heap unchanged. -/
@@ -373,7 +500,36 @@ theorem malloc_validWorld_outcomes (w : Sealean.Extern.World) (hw : WorldValid w
       (∃ w', Sealean.Extern.mallocPost w [.int (n : Int)] w'
           (.ptr 0 0) ∧ w'.mem = w.mem ∧
           Sealean.Extern.failedFrom w .enomem w' ∧ WorldValid w') := by
-  sorry
+  have hwf : w.wellFormedB = true := hw.1
+  have hh : HeapValid w.mem := hw.2
+  have hnn : (0 : Int) ≤ (n : Int) := Int.natCast_nonneg n
+  have hsize : allocSizeOf [.int (n : Int)] = some n := by
+    simp [allocSizeOf, hnn]
+  have hpreAlloc : allocPre [.int (n : Int)] w.mem = true := by
+    unfold allocPre
+    rw [Bool.and_eq_true]
+    exact ⟨by simp [hsize], heapValid_nextFresh hh⟩
+  have hpre : Sealean.Extern.mallocPre w [.int (n : Int)] = true := by
+    unfold Sealean.Extern.mallocPre
+    rw [Bool.and_eq_true]
+    exact ⟨hwf, hpreAlloc⟩
+  obtain ⟨v, m', hexec, hpost⟩ := allocKernel_satisfies [.int (n : Int)] w.mem hpreAlloc
+  have hexec' : allocKernel.exec [.int (n : Int)] w.mem =
+      .ok (.ptr w.mem.next 0) (Mem.alloc w.mem n).1 := by
+    simp [allocKernel, hsize]
+  rw [hexec'] at hexec
+  injection hexec with hv hm
+  subst hv
+  subst hm
+  refine ⟨hpre, ?_, ?_⟩
+  · refine ⟨{ w with mem := (Mem.alloc w.mem n).1 }, ?_, worldValid_alloc hw n⟩
+    unfold Sealean.Extern.mallocPost
+    exact Or.inl ⟨n, rfl, hpost, rfl, rfl, rfl⟩
+  · refine ⟨{ w with errno := some .enomem }, ?_, rfl, ?_,
+      worldValid_setErrno hw .enomem⟩
+    · unfold Sealean.Extern.mallocPost
+      exact Or.inr ⟨n, rfl, rfl, rfl, rfl⟩
+    · exact failedFrom_setErrno w .enomem
 
 /-- ExternFd `reallocarray` resource failure from a valid world/heap. -/
 theorem realloc_validWorld_resourceFailure (w : Sealean.Extern.World) (hw : WorldValid w)
@@ -382,7 +538,11 @@ theorem realloc_validWorld_resourceFailure (w : Sealean.Extern.World) (hw : Worl
     ∃ w', Sealean.Extern.reallocPost w [.ptr b 0, .int (n : Int), .int (s : Int)] w'
         (.ptr 0 0) ∧ w'.mem = w.mem ∧
         Sealean.Extern.failedFrom w .enomem w' ∧ WorldValid w' := by
-  sorry
+  have _ := hpre
+  refine ⟨{ w with errno := some .enomem }, ?_, rfl, ?_, worldValid_setErrno hw .enomem⟩
+  · unfold Sealean.Extern.reallocPost
+    exact Or.inr ⟨b, n, s, rfl, rfl, rfl, rfl⟩
+  · exact failedFrom_setErrno w .enomem
 
 /-! ## Derived backend agreement -/
 
@@ -394,7 +554,8 @@ def haveSubUidsAnswer (nss : Option NssHandle) (file : FileBackend) (owner : Str
 /-- The named external-wrapper answer agrees with the verifier's backend call. -/
 theorem haveSubUidsAnswer_agrees (v : Verifier) :
     BackendAgrees v (haveSubUidsAnswer v.nss v.file v.owner) := by
-  sorry
+  intro start count
+  rfl
 
 /-- The stable snapshot's file-backend answer function. -/
 def stableSnapshotAnswer (s : StableDelegationSnapshot) : BackendAnswers :=
@@ -409,7 +570,8 @@ def stableVerifier (s : StableDelegationSnapshot) : Verifier :=
 /-- The stable-snapshot verifier agrees with its file-backend answer. -/
 theorem stableVerifier_backendAgrees (s : StableDelegationSnapshot) :
     BackendAgrees (stableVerifier s) (stableSnapshotAnswer s) := by
-  sorry
+  intro start count
+  simp [stableSnapshotAnswer, stableVerifier, Verifier.ofFile, haveSubUids]
 
 /-- `Verifier.sound` for the stable-snapshot verifier. -/
 theorem stableVerifier_sound (s : StableDelegationSnapshot) :
@@ -417,13 +579,15 @@ theorem stableVerifier_sound (s : StableDelegationSnapshot) :
       haveSubUids (stableVerifier s).nss (stableVerifier s).file (stableVerifier s).owner
         start count = true →
       Covers (stableVerifier s).rows (stableVerifier s).snap ⟨0, start, count⟩ := by
-  sorry
+  intro start count h
+  exact (stableVerifier s).sound start count h
 
 /-- Acceptance at the derived backend agreement implies `Authorized`. -/
 theorem stableVerifier_accept_authorized (s : StableDelegationSnapshot) {r : CMapRange}
     (h : cVerifyRangeWith (stableSnapshotAnswer s) (stableVerifier s).snap.uid r = true) :
     Authorized (stableVerifier s).rows (stableVerifier s).snap (MapRange.ofC r) := by
-  sorry
+  exact cVerifyRangeWith_accept_authorized (v := stableVerifier s)
+    (ans := stableSnapshotAnswer s) (stableVerifier_backendAgrees s) h
 
 /-- The external `have_sub_uids` kernel post derives coverage over the stable
 snapshot. -/
@@ -432,7 +596,10 @@ theorem stableVerifier_kernel_post_covers (s : StableDelegationSnapshot)
     (hpost : (haveSubUidsKernel s.owner (nameBytes s.owner) none s.backend).post
       [.ptr b o, .int (start : Int), .int (count : Int)] m (.int 1) m) :
     Covers s.rows s.snap ⟨0, start, count⟩ := by
-  sorry
+  have hpos : s.backend.hasRange s.owner start count = true := by
+    have h := haveSubUidsKernel_true hpost
+    simpa [haveSubUids] using h
+  exact stableSnapshot_haveRange_sound s hpos
 
 /-- The external `have_sub_uids` kernel post derives parsed-row authorization. -/
 theorem stableVerifier_kernel_post_authorized (s : StableDelegationSnapshot)
@@ -441,6 +608,10 @@ theorem stableVerifier_kernel_post_authorized (s : StableDelegationSnapshot)
       [.ptr b o, .int (r.lower : Int), .int (r.count : Int)] m (.int 1) m)
     (hcount : 0 < r.count) :
     Authorized s.rows s.snap r.toMap := by
-  sorry
+  have hcov : Covers s.rows s.snap ⟨0, r.lower, r.count⟩ :=
+    stableVerifier_kernel_post_covers s hpost
+  refine Authorized.of_covers ?_ ?_
+  · simpa [ParsedRow.toMap] using hcount
+  · simpa [ParsedRow.toMap, Covers, MapRange.Mem] using hcov
 
 end Sealean.Newuidmap.Bridge

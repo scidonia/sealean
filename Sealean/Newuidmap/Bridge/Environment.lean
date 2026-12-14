@@ -204,24 +204,25 @@ def StableDelegationSnapshot.backend (s : StableDelegationSnapshot) : FileBacken
 /-- A stable snapshot is coherent with its loaded rows. -/
 theorem stableSnapshot_coherent (s : StableDelegationSnapshot) :
     SnapshotCoherent s.rows s.snap := by
-  sorry
+  simpa [StableDelegationSnapshot.rows, StableDelegationSnapshot.snap, s.stable]
+    using snapshotCoherent_rowsOf (db := s.loadDb) (ls := s.lines) (u := s.uid) s.unique
 
 /-- The stable snapshot's lookup answers only stored, snapshot-owned rows. -/
 theorem stableSnapshot_lookupSound (s : StableDelegationSnapshot) :
     LookupSound (findRange s.snap s.rows) s.rows s.snap := by
-  sorry
+  exact findRange_lookupSound (stableSnapshot_coherent s)
 
 /-- The stable snapshot's lookup answers every snapshot-owned containing row. -/
 theorem stableSnapshot_lookupCovers (s : StableDelegationSnapshot) :
     LookupCovers (findRange s.snap s.rows) s.rows s.snap := by
-  sorry
+  exact findRange_lookupCovers s.rows s.snap
 
 /-- The selected `have_range` loop is sound at the stable snapshot. -/
 theorem stableSnapshot_scan_sound (s : StableDelegationSnapshot) :
     ∀ start stop, scan (findRange s.snap s.rows) s.owner start stop = true →
       ∀ u, start ≤ u → u ≤ stop →
         ∃ d ∈ s.rows, OwnerResolves s.snap d ∧ InRange d.start d.count u := by
-  sorry
+  exact scan_sound (findRange_lookupSound (stableSnapshot_coherent s)) s.ownerMem
 
 /-- The selected `have_range` loop is complete at the stable snapshot under
 lookup completeness. -/
@@ -230,14 +231,16 @@ theorem stableSnapshot_scan_complete (s : StableDelegationSnapshot) :
       (∀ u, start ≤ u → u ≤ stop →
         ∃ d ∈ s.rows, OwnerResolves s.snap d ∧ InRange d.start d.count u) →
       scan (findRange s.snap s.rows) s.owner start stop = true := by
-  sorry
+  exact scan_complete (findRange_lookupCovers s.rows s.snap) s.ownerMem
 
 /-- A positive `have_range` answer at the stable snapshot covers the policy
 interval. -/
 theorem stableSnapshot_haveRange_sound (s : StableDelegationSnapshot)
     {start count : Nat} (h : s.backend.hasRange s.owner start count = true) :
     Covers s.rows s.snap ⟨0, start, count⟩ := by
-  sorry
+  have h' : (FileBackend.scan s.snap s.rows).hasRange s.owner start count = true := by
+    simpa [StableDelegationSnapshot.backend] using h
+  exact scanBackend_covers (stableSnapshot_coherent s) s.ownerMem h'
 
 /-- A nonempty policy interval covered by the stable snapshot's rows is answered
 positively by the snapshot's file backend. -/
@@ -245,7 +248,9 @@ theorem stableSnapshot_haveRange_complete (s : StableDelegationSnapshot)
     {start count : Nat} (hpos : 0 < count)
     (hcov : Covers s.rows s.snap ⟨0, start, count⟩) :
     s.backend.hasRange s.owner start count = true := by
-  sorry
+  have h' : (FileBackend.scan s.snap s.rows).hasRange s.owner start count = true :=
+    scanBackend_complete (rows := s.rows) (snap := s.snap) s.ownerMem hpos hcov
+  simpa [StableDelegationSnapshot.backend] using h'
 
 /-- The C `have_range` transcription covers through the stable snapshot's file
 backend in the admitted non-numeric regime. -/
@@ -254,7 +259,18 @@ theorem stableSnapshot_cHaveRange_covers (s : StableDelegationSnapshot)
     {start count : Nat}
     (h : cHaveRange s.loadDb s.lines s.owner start count = true) :
     Covers s.rows s.snap ⟨0, start, count⟩ := by
-  sorry
+  have howner : s.owner ∈ (snapOf s.loadDb s.uid).names := by
+    simpa [StableDelegationSnapshot.snap, s.stable] using s.ownerMem
+  have heq := cHaveRange_eq (db := s.loadDb) (ls := s.lines) (u := s.uid)
+    s.unique hn ho howner start count
+  have hscan : (FileBackend.scan (snapOf s.loadDb s.uid) (rowsOf s.loadDb s.lines)).hasRange
+      s.owner start count = true := by
+    rw [← heq]
+    exact h
+  have hbackend : s.backend.hasRange s.owner start count = true := by
+    simpa [StableDelegationSnapshot.backend, StableDelegationSnapshot.snap,
+      StableDelegationSnapshot.rows, s.stable] using hscan
+  exact stableSnapshot_haveRange_sound s hbackend
 
 #print axioms envRows_eq
 #print axioms envObs_eq
