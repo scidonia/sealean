@@ -132,7 +132,9 @@ def writeProbeMarker : List UInt8 := [87, 82, 73, 84, 69]
 
 /-- Probe oracle for the pinned serializer stage: only the exact target `write`
 call with arguments `[.int fd, .ptr buf off, .int len]` appends
-`writeProbeMarker` and returns `len`; every other call delegates to `o` while
+`writeProbeMarker` and returns `len`; the tail `close` of target fd and `free`
+of target buf are stubbed as no-op successes so the buffer and descriptor
+remain live at the run endpoint; every other call delegates to `o` while
 preserving the incoming log, and `o`'s log changes are discarded so only the
 target call can introduce a marker. -/
 def writeProbeOracle (o : ExternOracle) (fd : Nat) (buf : Block)
@@ -141,6 +143,10 @@ def writeProbeOracle (o : ExternOracle) (fd : Nat) (buf : Block)
     if decide (name = "write" ∧
         args = [.int (fd : Int), .ptr buf off, .int (len : Int)]) then
       some ({ w with log := writeProbeMarker :: w.log }, .int (len : Int))
+    else if decide (name = "close" ∧ args = [.int (fd : Int)]) then
+      some (w, .int 0)
+    else if decide (name = "free" ∧ args = [.ptr buf 0]) then
+      some (w, .undef)
     else
       match o w name args with
       | some (w', v) => some ({ w' with log := w.log }, v)
@@ -158,7 +164,19 @@ def PinnedWriteMappingReach (req : PinnedWriteRequest) : Prop :=
       "idmapping" "write_mapping" req.fuel req.stVerify
       [.int (req.inputFd : Int), .int (req.parsed.length : Int),
        req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .ok (stEnd, vEnd) ∧
-    stEnd.world.log = writeProbeMarker :: req.stVerify.world.log
+    stEnd.world.log = writeProbeMarker :: req.stVerify.world.log ∧
+    req.callState = stEnd
+
+/-- A real probe run of the pinned serializer stage from `stVerify` leaves the
+log unchanged: either the run completed without logging a probe marker, or it
+faulted. -/
+def PinnedWriteMappingNoCall (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat)
+    (stVerify : WState) (fd : Nat) (buf : Block) (off : Offset) (len : Nat)
+    (args : List Val) : Prop :=
+  match runUnit ctx (writeProbeOracle o fd buf off len)
+      "idmapping" "write_mapping" fuel stVerify args with
+  | .ok (stEnd, _) => stEnd.world.log = stVerify.world.log
+  | .error _ => True
 
 /-- The runtime caller's passwd record binds `pw_uid` at offset 16 to `uid`. -/
 def CallerPasswdBound (req : PinnedWriteRequest) (uid : Nat) : Prop :=
@@ -172,12 +190,17 @@ snapshot caller `v.snap.uid`. -/
 def CallerBound (req : PinnedWriteRequest) (v : Verifier) : Prop :=
   req.uid = v.snap.uid ∧ CallerPasswdBound req v.snap.uid
 
-/-- Named pinned trace-absence predicate for the allocation exit: no probe
-target write call is logged from the serializer stage. This names the absence
-condition explicitly; C17's model/transcription allocation corollary does not
-derive it from the model heap's `Mem.nextFresh = false`. -/
+/-- Named pinned trace-absence predicate for the allocation exit: the probe run
+of the pinned serializer stage leaves the log unchanged and no probe target
+write call is logged. This names the absence condition explicitly; the model
+allocation corollary does not derive it from the model heap's
+`Mem.nextFresh = false`. -/
 def PinnedAllocationExitNoWrite (req : PinnedWriteRequest) : Prop :=
-  ¬ PinnedWriteMappingReach req
+  PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify req.inputFd
+      req.buf req.off req.len
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)] ∧
+    ¬ PinnedWriteMappingReach req
 
 /-- The one exact trusted premise for D4: the pinned verifier accepted the
 shared parsed rows for the bound caller/backend agreement, the reached pinned
@@ -521,6 +544,43 @@ theorem pinned_refusal_no_realized_request
   intro hreal
   exact pinned_refusal_excludes_realization hreal hrej
 
+theorem pinned_no_call_no_reach {req : PinnedWriteRequest}
+    (hnc : PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify
+      req.inputFd req.buf req.off req.len
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)])
+    (hmarker : writeProbeMarker ≠ []) : ¬ PinnedWriteMappingReach req := by
+  intro hreach
+  obtain ⟨stEnd, vEnd, hrun, hlog, hcall⟩ := hreach
+  unfold PinnedWriteMappingNoCall at hnc
+  rw [hrun] at hnc
+  have heq : writeProbeMarker :: req.stVerify.world.log = req.stVerify.world.log := by
+    rw [← hlog]
+    exact hnc
+  have hlen := congrArg List.length heq
+  simp only [List.length_cons] at hlen
+  omega
+
+theorem pinned_allocation_exit_no_write {req : PinnedWriteRequest}
+    (hnc : PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify
+      req.inputFd req.buf req.off req.len
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)])
+    (hmarker : writeProbeMarker ≠ []) : PinnedAllocationExitNoWrite req :=
+  ⟨hnc, pinned_no_call_no_reach hnc hmarker⟩
+
+theorem pinned_refusal_forecloses_write
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hrej : cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = false)
+    (hnc : PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify
+      req.inputFd req.buf req.off req.len
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)])
+    (hmarker : writeProbeMarker ≠ []) :
+    ¬ PinnedWriteRequestRealizes req v ans ∧ ¬ PinnedWriteMappingReach req :=
+  ⟨pinned_refusal_no_realized_request hrej,
+    pinned_no_call_no_reach hnc hmarker⟩
+
 theorem pinned_parse_refusal_no_request
     {v : Verifier} {is : List RowInputs} {ranges argc : Int}
     {m : Mem} {steps : List WriteStep}
@@ -618,8 +678,13 @@ private theorem witnessCtx_eq_reqFast : witnessCtx = witnessReqFastCtx := by
 
 private def witnessCallBuf : Block := 58
 
+private def witnessCallEntry : Sealean.Extern.FdEntry :=
+  { path := witnessMapPathBytes, off := 0, readable := true, writable := true,
+    append := false, eof := false }
+
 private theorem witness_stages_loads :
     ∃ (stMap stVerify stEnd : WState) (vEnd : Val)
+      (stCall' : WState) (vCall : Val)
       (mapsPtr : Val) (mapsBlk : Block),
       runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges" witnessFuel
           witnessState [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (stMap, mapsPtr) ∧
@@ -646,9 +711,17 @@ private theorem witness_stages_loads :
           "idmapping" "write_mapping" witnessFuel stVerify
           [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
            .int (witnessPwUid : Int)] = .ok (stEnd, vEnd) ∧
-      stEnd.world.log = writeProbeMarker :: stVerify.world.log := by
+      stEnd.world.log = writeProbeMarker :: stVerify.world.log ∧
+      Sealean.Extern.memBytesEqB stEnd.obj.mem witnessCallBuf 0 witnessRowBytes = true ∧
+      stEnd.world.fds.lookup 0 = some witnessCallEntry ∧
+      Sealean.Extern.CStringAtB stEnd.obj.mem witnessMapPathBlock 0
+        witnessMapPathBytes = true ∧
+      Sealean.C.Source.Admission.externStep witnessOracle stEnd "write"
+        [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)] =
+          .ok (stCall', vCall) := by
   rw [witnessCtx_eq_reqFast]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals (try rfl)
 
 private theorem witness_shared_mapRows (st : WState) (mapsPtr : Val) (mapsBlk : Block)
@@ -734,133 +807,26 @@ private theorem witness_requestBytes_eq :
   simpa [requestBytes, RowsToC, ParsedRow.toC, witnessBridgeParsedRow, witnessBridgeRow]
     using witness_row_encoding.2.1
 
-private def witnessCallMem : Mem :=
-  { witnessState.obj.mem with
-    blocks := fun b =>
-      if b = witnessCallBuf then
-        some { size := 16,
-               data := fun i => MemVal.byte (witnessRowBytes.getD i 0),
-               writable := fun _ => true }
-      else witnessState.obj.mem.blocks b }
+private theorem witness_call_mapFileBound {st : WState}
+    (hfds : st.world.fds.lookup 0 = some witnessCallEntry)
+    (hcstr : Sealean.Extern.CStringAtB st.obj.mem witnessMapPathBlock 0
+      witnessMapPathBytes = true) :
+    MapFileTargetBound st 0 (.ptr witnessMapPathBlock 0) witnessMapPathBytes := by
+  refine ⟨witnessMapPathBlock, 0, rfl, ?_, witnessCallEntry, hfds, rfl⟩
+  exact (Sealean.Extern.cstringAtB_eq).mp hcstr
 
-private def witnessCallState : WState :=
-  { witnessState with
-    obj := { witnessState.obj with mem := witnessCallMem },
-    world := { witnessState.world with mem := witnessCallMem } }
-
-private def witnessCallEntry : Sealean.Extern.FdEntry :=
-  { path := witnessMapPathBytes, off := 0, readable := true, writable := true,
-    append := false, eof := false }
-
-private def witnessCallAfter : Sealean.Extern.World :=
-  { witnessCallState.world with
-    fds := witnessCallState.world.fds.update 0
-      { witnessCallEntry with off := witnessCallEntry.off + witnessRowBytes.length },
-    files := fun p =>
-      if p = witnessCallEntry.path then
-        Sealean.Extern.fileSplice (witnessCallState.world.files witnessCallEntry.path)
-          witnessCallEntry.off witnessRowBytes
-      else witnessCallState.world.files p }
-
-private def witnessCallObj' : Sealean.C.Obj.ObjMem :=
-  match writeErrno { witnessCallState.obj with mem := witnessCallAfter.mem }
-      witnessCallAfter.errno with
-  | .ok obj => obj
-  | .error _ => witnessCallState.obj
-
-private def witnessCallSt' : WState :=
-  { witnessCallState.setObj witnessCallObj' with
-    world := { witnessCallAfter with mem := witnessCallObj'.mem } }
-
-private theorem witness_call_memBytesEq :
-    Sealean.Extern.memBytesEq witnessCallState.obj.mem witnessCallBuf 0
-      witnessRowBytes := by
-  intro i hi
-  have hlen : witnessRowBytes.length = 14 := by decide
-  have hblocks : witnessCallState.obj.mem.blocks witnessCallBuf =
-      some { size := 16,
-             data := fun i => MemVal.byte (witnessRowBytes.getD i 0),
-             writable := fun _ => true } := by
-    rfl
-  have hi16 : 0 + i < 16 := by omega
-  simp only [Mem.cell?, hblocks]
-  rw [if_pos hi16]
-  simp only [Nat.zero_add]
-
-private theorem witness_call_mapFileBound :
-    MapFileTargetBound witnessCallState 0 (.ptr witnessMapPathBlock 0)
-      witnessMapPathBytes := by
-  refine ⟨witnessMapPathBlock, 0, rfl, ?_, ?_⟩
-  · unfold Sealean.Extern.CStringAt
-    decide
-  · refine ⟨witnessCallEntry, rfl, rfl⟩
-
-private theorem witness_call_writeErrno :
-    writeErrno { witnessCallState.obj with mem := witnessCallAfter.mem }
-      witnessCallAfter.errno = .ok witnessCallObj' := by
-  unfold witnessCallObj' writeErrno storeScalar chunkOf?
-  rfl
-
-private theorem witness_call_oracle :
-    witnessOracle witnessCallState.world "write"
+private theorem witness_call_observed_of_step {st st' : WState} {v : Val}
+    (hstep : Sealean.C.Source.Admission.externStep witnessOracle st "write"
       [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)] =
-      some (witnessCallAfter, .int (witnessRowBytes.length : Int)) := by
-  have hmemB : Sealean.Extern.memBytesEqB witnessCallState.world.mem witnessCallBuf 0
-      witnessRowBytes = true := by
-    rw [Sealean.Extern.memBytesEqB_eq]
-    simpa [witnessCallState] using witness_call_memBytesEq
-  have hlookup : witnessCallState.world.fds.lookup (0 : Nat) =
-      some witnessCallEntry := rfl
-  simp only [witnessOracle, hlookup, hmemB, witnessCallAfter, witnessCallEntry]
-  rfl
-
-private theorem readErrno_witnessCallState :
-    Sealean.C.Source.Admission.readErrno witnessCallState.obj.mem = .ok none := by
-  unfold Sealean.C.Source.Admission.readErrno
-  rfl
-
-private theorem witness_call_externStep :
-    Sealean.C.Source.Admission.externStep witnessOracle witnessCallState "write"
-      [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)] =
-      .ok (witnessCallSt', .int (witnessRowBytes.length : Int)) := by
-  unfold Sealean.C.Source.Admission.externStep
-  rw [show Sealean.C.Source.libSig "write" = some ([.size, .objPtr, .size], .long) by
-    decide]
-  dsimp only
-  rw [show Sealean.C.Source.Admission.adaptLibVals
-      [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)]
-      [.size, .objPtr, .size] =
-      .ok [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)] by rfl]
-  dsimp only
-  cases hr : Sealean.C.Source.rowOf? "write" with
-  | none =>
-      have hsome : (Sealean.C.Source.rowOf? "write").isSome = true := by decide
-      rw [hr] at hsome
-      cases hsome
-  | some rrow =>
-      dsimp only
-      rw [readErrno_witnessCallState]
-      dsimp only
-      rw [show ({ witnessCallState.world with
-          mem := witnessCallState.obj.mem, errno := none } : Sealean.Extern.World) =
-          witnessCallState.world from rfl]
-      rw [show Sealean.C.Source.adaptArgs "write"
-          [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)] =
-          [.int 0, .ptr witnessCallBuf 0, .int (witnessRowBytes.length : Int)] from rfl]
-      rw [witness_call_oracle]
-      dsimp only
-      rw [witness_call_writeErrno]
-      rfl
-
-private theorem witness_call_observed :
-    WriteCallObserved witnessOracle witnessCallState 0 witnessCallBuf 0
+        .ok (st', v)) :
+    WriteCallObserved witnessOracle st 0 witnessCallBuf 0
       (requestBytes [witnessBridgeParsedRow]).length := by
-  refine ⟨witnessCallSt', .int (witnessRowBytes.length : Int), ?_⟩
+  refine ⟨st', v, ?_⟩
   have hlenInt : ((requestBytes [witnessBridgeParsedRow]).length : Int) =
       (witnessRowBytes.length : Int) := by
     rw [witness_requestBytes_eq]
   rw [hlenInt]
-  exact witness_call_externStep
+  exact hstep
 
 theorem pinned_write_request_witness :
     ∃ (req : PinnedWriteRequest) (v : Verifier) (ans : BackendAnswers),
@@ -881,8 +847,9 @@ theorem pinned_write_request_witness :
       decode (requestBytes [witnessBridgeParsedRow]) = some [witnessBridgeRow] ∧
       (∀ c ∈ RowsToC [witnessBridgeParsedRow],
         Authorized v.rows v.snap (MapRange.ofC c)) := by
-  obtain ⟨stMap, stVerify, stEnd, vEnd, mapsPtr, mapsBlk, hget, hmapsPtr, hm0, hm8, hm16,
-    hpasswd, hverify, hv0, hv8, hv16, hprobe, hlog⟩ := witness_stages_loads
+  obtain ⟨stMap, stVerify, stEnd, vEnd, stCall', vCall, mapsPtr, mapsBlk,
+    hget, hmapsPtr, hm0, hm8, hm16, hpasswd, hverify, hv0, hv8, hv16, hprobe, hlog,
+    hmemB, hfds, hcstr, hstep⟩ := witness_stages_loads
   have hparseRows : parseRows [witnessGrantInputs] = some [witnessBridgeParsedRow] := by
     decide
   let req : PinnedWriteRequest :=
@@ -907,7 +874,7 @@ theorem pinned_write_request_witness :
       buf := witnessCallBuf
       off := 0
       len := (requestBytes [witnessBridgeParsedRow]).length
-      callState := witnessCallState
+      callState := stEnd
       entryShape := by
         refine ⟨by decide, by decide, by decide, by decide⟩
       args0Shape := rfl
@@ -917,16 +884,19 @@ theorem pinned_write_request_witness :
       verifyStage := hverify
       sharedVerify := ⟨hparseRows,
         witness_shared_mapRows stVerify mapsPtr mapsBlk hmapsPtr hv0 hv8 hv16⟩
-      call := witness_call_observed }
-  have hmemReq : Sealean.Extern.memBytesEq witnessCallState.obj.mem witnessCallBuf 0
+      call := witness_call_observed_of_step hstep }
+  have hmemReq : Sealean.Extern.memBytesEq stEnd.obj.mem witnessCallBuf 0
       (requestBytes [witnessBridgeParsedRow]) := by
     rw [witness_requestBytes_eq]
-    exact witness_call_memBytesEq
+    exact (Sealean.Extern.memBytesEqB_eq).mp hmemB
+  have hmapEnd : MapFileTargetBound stEnd 0 (.ptr witnessMapPathBlock 0)
+      witnessMapPathBytes :=
+    witness_call_mapFileBound hfds hcstr
   have hcaller : CallerBound req witnessGrantVerifier := by
     refine ⟨rfl, witnessPwBlock, 0, rfl, ?_⟩
     simpa [req, witnessGrantVerifier, alice, witnessPwUid] using hpasswd
   have hreach : PinnedWriteMappingReach req := by
-    refine ⟨stEnd, vEnd, ?_, ?_⟩
+    refine ⟨stEnd, vEnd, ?_, ?_, rfl⟩
     · simpa [req] using hprobe
     · simpa [req] using hlog
   have hreal : PinnedWriteRequestRealizes req witnessGrantVerifier witnessGrantAnswer := by
@@ -938,7 +908,7 @@ theorem pinned_write_request_witness :
         decide
       simpa [req, h14] using (show (14 : Nat) < 2 ^ 64 by decide)
     · simpa [req] using hmemReq
-    · simpa [req] using witness_call_mapFileBound
+    · simpa [req] using hmapEnd
   have hwritePost : WriteOracleContract witnessOracle := by
     rcases witnessOracle_realizes with
       ⟨_, _, _, _, _, _, _, hwrite, _, _, _, _, _, _, _, _⟩
@@ -958,7 +928,7 @@ theorem pinned_write_request_witness :
   refine ⟨req, witnessGrantVerifier, witnessGrantAnswer, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, hreal, hwritePost, witnessOracle_realizes,
     witnessOracle_formatterContract, ?_, ?_, ?_⟩
-  · simpa [req] using witness_call_mapFileBound
+  · simpa [req] using hmapEnd
   · exact hdecode
   · exact hauth
 
