@@ -316,3 +316,558 @@ module's sha256, which the receipt binds). The whole-project gate was run from a
 cold `.lake`: `lake build` reported `Build completed successfully (118 jobs)`,
 `tests/checks/axioms.sh` exited 0, and `tools/check_parser_source.sh --gate`
 printed `source gate OK` with 16 axiom reports.
+
+## 10. D4 scope and status
+
+- **Delivered.** The additive bridge corollaries in
+  `Sealean/Newuidmap/Bridge/Write.lean`; the pinned write-request module
+  `Sealean/Newuidmap/Bridge/WriteRequest.lean`; the pinned all-input
+  conditional theorem over the reached `write(2)` call boundary under one
+  exact trusted premise; the output initialized-prefix invariant; refusal,
+  parse-refusal, buffer-allocation and row-allocation no-request corollaries;
+  termination/fault freedom and the pinned witness fuel bound; the three
+  nonvacuity witnesses; and the `tests/newuidmap/bridge/writereq` harness.
+- **Trust boundary.** D4 states its request conclusion at the reached call
+  boundary under `PinnedWriteRequestRealizes`; it does not claim a committed
+  all-input IR-to-transcription equivalence between the pinned typed bodies
+  and the transcription. `PinnedWriteRequestRealizes` is supplied as a
+  theorem hypothesis and realized concretely by the genuine-grant witness.
+- **Owned paths.** `Sealean/Newuidmap/Bridge/Write.lean`,
+  `Sealean/Newuidmap/Bridge/WriteRequest.lean` (new),
+  `tests/newuidmap/bridge/write`, `tests/newuidmap/bridge/writereq` (new),
+  and this page.
+- **Counts.** The pinned write-request census has 35 declarations and the
+  fixture file has 13 guard rows; the page records `writereq census rows: 35`
+  and `writereq guard rows: 13`. The S4 section keeps its own `census rows:
+  18`, `guard rows: 9` and G1–G3 rows.
+
+## 11. Shared parsed mapping-array relation and pinned layout
+
+`MapRangeRecordAt`, `MappingArrayRows` and `ParsedMappingArray` name one live
+array relation used by both the verifier and the serializer. The record layout
+is the pinned `struct map_range` layout: three `u64` fields at offsets 0, 8 and
+16 (`upper`, `lower`, `count`) with a 24-byte stride, matching
+`pinned_witness_layout` in `Sealean/C/Source/Admission/Pinned.lean`.
+
+```lean
+def MapRangeRecordAt (st : WState) (b : Block) (off : Offset)
+    (r : CMapRange) : Prop :=
+  loadScalar st.obj { block := b, off := off } .u64 =
+      .ok (.int (r.upper : Int)) ∧
+  loadScalar st.obj { block := b, off := off + 8 } .u64 =
+      .ok (.int (r.lower : Int)) ∧
+  loadScalar st.obj { block := b, off := off + 16 } .u64 =
+      .ok (.int (r.count : Int))
+
+def MappingArrayRows (st : WState) (mapsPtr : Val) (rows : List CMapRange) : Prop :=
+  ∃ (b : Block) (off : Offset),
+    mapsPtr = .ptr b off ∧
+      ∀ i : Nat, i < rows.length →
+        MapRangeRecordAt st b (off + 24 * i) (rows.getD i ⟨0, 0, 0⟩)
+
+def ParsedMappingArray (st : WState) (is : List RowInputs) (mapsPtr : Val)
+    (parsed : List ParsedRow) : Prop :=
+  parseRows is = some parsed ∧ MappingArrayRows st mapsPtr (RowsToC parsed)
+```
+
+`PinnedWriteRequest` carries the same relation at both the conversion state
+(`shared`) and the verifier/serializer input state (`sharedVerify`), together
+with the prefix stage equations (`mapStage`, `verifyStage`), the entry shape
+tying the row list to `ranges`/`argc`/`argvBlk`, and the observed call boundary
+(`call : WriteCallObserved`). `parsedMappingArray_consumers` exposes the parsed
+row list and the live record relation at the pointer; `pinned_shared_array_verify`
+re-exposes the verifier/serializer-input relation `req.sharedVerify`. Both the
+verifier and serializer therefore consume the same `RowsToC parsed`.
+
+The call-boundary, prefix, oracle, target-handle and entry-shape predicates:
+
+```lean
+def WriteCallObserved (o : ExternOracle) (st : WState) (fd : Nat)
+    (buf : Block) (off : Offset) (len : Nat) : Prop :=
+  ∃ (st' : WState) (v : Val),
+    Sealean.C.Source.Admission.externStep o st "write"
+      [.int (fd : Int), .ptr buf off, .int (len : Int)] = .ok (st', v)
+
+def OutputInitializedPrefix (m : Mem) (b : Block) (off len : Nat) : Prop :=
+  ∀ i : Nat, i < len → ∃ u : UInt8, m.cell? b (off + i) = some (.byte u)
+
+def WriteOracleContract (o : ExternOracle) : Prop :=
+  ∀ (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val),
+    o w "write" args = some (w', v) →
+      Sealean.Extern.writePost w args w' v
+
+def MapFileTargetBound (st : WState) (fd : Nat) (mapFile : Val)
+    (path : List UInt8) : Prop :=
+  ∃ (b : Block) (o : Offset),
+    mapFile = .ptr b o ∧
+      Sealean.Extern.CStringAt st.obj.mem b o path ∧
+      ∃ e : Sealean.Extern.FdEntry,
+        st.world.fds.lookup fd = some e ∧ e.path = path
+
+def EntryShape (is : List RowInputs) (ranges argc : Int)
+    (argvBlk : Block) : Prop :=
+  0 ≤ ranges ∧ is.length = ranges.toNat ∧ ranges * 3 = argc ∧ argvBlk ≠ 0
+```
+
+The concrete fixture inputs are `witnessGrantInputs` (`1000,100000,1`),
+`witnessBridgeParsedRow` (`⟨witnessRowUpper, witnessRowLower, witnessRowCount⟩`)
+and `refusalInputs` (`[⟨0,1000,2⟩]`).
+
+## 12. Exact theorem statements
+
+The additive bridge corollaries in `Sealean/Newuidmap/Bridge/Write.lean`
+preserve every existing S4 declaration and add:
+
+```lean
+theorem requestBytes_decode (rs : List ParsedRow) :
+    decode (requestBytes rs) = some (RowsToC rs)
+
+theorem writeRequest_request_full {v : Verifier} {is : List RowInputs}
+    {rows : List ParsedRow} {m₀ m : Mem} {buf : Block} {fd : Nat}
+    (h : newuidmapWrite v is m₀ = .request rows buf m) :
+    writeMapping m₀ rows = some (buf, m) ∧
+      BytesAt m buf 0 (requestBytes rows) ∧
+      Mem.InitializedRange m buf 0 (requestBytes rows).length ∧
+      decode (requestBytes rows) = some (RowsToC rows) ∧
+      (∀ c ∈ RowsToC rows, Authorized v.rows v.snap (MapRange.ofC c)) ∧
+      (∀ res : Int, res = 0 ∨ res = -1 →
+        (writeFullKernel buf 0 (requestBytes rows).length res).pre
+            [.int (fd : Int), .ptr buf 0,
+             .int ((requestBytes rows).length : Int)] m = true ∧
+        (writeFullKernel buf 0 (requestBytes rows).length res).post
+            [.int (fd : Int), .ptr buf 0,
+             .int ((requestBytes rows).length : Int)] m (.int res) m)
+
+theorem writeRequest_rejected_no_request {v : Verifier} {is : List RowInputs}
+    {m : Mem} (h : verifyInputs v is = none) :
+    newuidmapWrite v is m = .rejected ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m)
+
+theorem writeRequest_allocFailure_no_request {v : Verifier} {is : List RowInputs}
+    {rows : List ParsedRow} (hv : verifyInputs v is = some rows)
+    (hb : RowsBounded (RowsToC rows)) {m : Mem} (hm : Mem.nextFresh m = false) :
+    newuidmapWrite v is m = .allocFailure ∧
+      XmallocExit [.int ((bufSize (RowsToC rows).length : Int))] m ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m)
+```
+
+The shared-relation and carrier lemmas in `WriteRequest.lean`:
+
+```lean
+theorem parsedMappingArray_consumers {st : WState} {is : List RowInputs}
+    {mapsPtr : Val} {parsed : List ParsedRow}
+    (h : ParsedMappingArray st is mapsPtr parsed) :
+    parseRows is = some parsed ∧
+      ∃ (b : Block) (off : Offset),
+        mapsPtr = .ptr b off ∧
+          ∀ i : Nat, i < parsed.length →
+            MapRangeRecordAt st b (off + 24 * i)
+              ((RowsToC parsed).getD i ⟨0, 0, 0⟩)
+
+theorem pinned_shared_array_verify (req : PinnedWriteRequest) :
+    ParsedMappingArray req.stVerify req.is req.mapsPtr req.parsed
+
+theorem writeCall_boundary_observes {o : ExternOracle} {st : WState}
+    {fd : Nat} {buf : Block} {off : Offset} {len : Nat}
+    {st' : WState} {v : Val} {ps : List LibParam} {ret : STy}
+    {vs' : List Val} {e0 : Option Sealean.Extern.Errno}
+    {rrow : Sealean.Extern.SymbolSpec}
+    (hrow : Sealean.C.Source.rowOf? "write" = some rrow)
+    (hsig : Sealean.C.Source.libSig "write" = some (ps, ret))
+    (hadapt : Sealean.C.Source.Admission.adaptLibVals
+      [.int (fd : Int), .ptr buf off, .int (len : Int)] ps = .ok vs')
+    (he0 : Sealean.C.Source.Admission.readErrno st.obj.mem = .ok e0)
+    (hcontract : WriteOracleContract o)
+    (h : Sealean.C.Source.Admission.externStep o st "write"
+      [.int (fd : Int), .ptr buf off, .int (len : Int)] = .ok (st', v)) :
+    ∃ w' : Sealean.Extern.World,
+      o { st.world with mem := st.obj.mem, errno := e0 } "write"
+          (Sealean.C.Source.adaptArgs "write" vs') = some (w', v) ∧
+        Sealean.Extern.writePost
+          { st.world with mem := st.obj.mem, errno := e0 }
+          (Sealean.C.Source.adaptArgs "write" vs') w' v ∧
+        st'.world = { w' with mem := st'.obj.mem } ∧
+        Sealean.C.Source.Admission.readErrno st'.obj.mem = .ok w'.errno
+
+theorem cVerifyRangesWith_true_iff (ans : BackendAnswers) (uid : Nat)
+    (rs : List CMapRange) :
+    cVerifyRangesWith ans uid rs = true ↔
+      ∀ r ∈ rs, cVerifyRangeWith ans uid r = true
+```
+
+The main pinned request theorem observes the reached `write(2)` call boundary
+before the write result, carries the target-handle relation and request bytes,
+allows both `writePost` outcomes, and derives the initialized prefix:
+
+```lean
+theorem pinned_write_request_boundary
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hreal : PinnedWriteRequestRealizes req v ans)
+    (hwc : WriteOracleContract req.o) :
+    ∃ (st' : WState) (v' : Val) (e0 : Option Sealean.Extern.Errno)
+      (w' : Sealean.Extern.World),
+      Sealean.C.Source.Admission.readErrno req.callState.obj.mem = .ok e0 ∧
+      Sealean.C.Source.Admission.externStep req.o req.callState "write"
+        [.int (req.inputFd : Int), .ptr req.buf req.off,
+          .int (req.len : Int)] = .ok (st', v') ∧
+      req.o { req.callState.world with mem := req.callState.obj.mem, errno := e0 }
+        "write" [.int (req.inputFd : Int), .ptr req.buf req.off,
+          .int (req.len : Int)] = some (w', v') ∧
+      Sealean.Extern.writePost
+        { req.callState.world with mem := req.callState.obj.mem, errno := e0 }
+        [.int (req.inputFd : Int), .ptr req.buf req.off,
+          .int (req.len : Int)] w' v' ∧
+      ((∃ bytes : List UInt8, bytes.length = req.len ∧
+          Sealean.Extern.memBytesEq req.callState.obj.mem req.buf req.off bytes ∧
+          v' = .int (bytes.length : Int)) ∨
+        (v' = .int (-1) ∧ w'.errno = some Sealean.Extern.Errno.eio)) ∧
+      st'.world = { w' with mem := st'.obj.mem } ∧
+      Sealean.C.Source.Admission.readErrno st'.obj.mem = .ok w'.errno ∧
+      req.len = (requestBytes req.parsed).length ∧
+      MapFileTargetBound req.callState req.inputFd req.mapFile req.mapFilePath ∧
+      Sealean.Extern.memBytesEq req.callState.obj.mem req.buf req.off
+        (requestBytes req.parsed) ∧
+      Sealean.Newuidmap.Bridge.execBytesAt req.callState req.buf req.off req.len =
+        requestBytes req.parsed ∧
+      OutputInitializedPrefix req.callState.obj.mem req.buf req.off req.len
+```
+
+The decode and authorization theorem, and the initialized-prefix theorem:
+
+```lean
+theorem pinned_write_request_decode_authorized
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hreal : PinnedWriteRequestRealizes req v ans) :
+    parseRows req.is = some req.parsed ∧
+      ParsedMappingArray req.stVerify req.is req.mapsPtr req.parsed ∧
+      cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = true ∧
+      decode (requestBytes req.parsed) = some (RowsToC req.parsed) ∧
+      ∀ c ∈ RowsToC req.parsed, Authorized v.rows v.snap (MapRange.ofC c)
+
+theorem pinned_write_request_initialized_prefix
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hreal : PinnedWriteRequestRealizes req v ans)
+    {blk : Alloc}
+    (hblk : req.callState.obj.mem.blocks req.buf = some blk)
+    (hfit : req.off + req.len ≤ blk.size) :
+    OutputInitializedPrefix req.callState.obj.mem req.buf req.off req.len ∧
+      Mem.InitializedRange req.callState.obj.mem req.buf req.off req.len ∧
+      Sealean.Newuidmap.Bridge.bytesAt req.callState.obj.mem req.buf req.off req.len =
+        requestBytes req.parsed
+```
+
+The refusal and allocation corollaries state that a rejected verifier, parse
+refusal, row-array allocation refusal or buffer allocation failure issues no
+map-write request in the model and transcription flow, and that refusal is
+incompatible with a realized pinned request:
+
+```lean
+theorem pinned_verify_refusal_no_request
+    {v : Verifier} {ans : BackendAnswers} {is : List RowInputs}
+    {rs : List ParsedRow} {ranges argc : Int} {m : Mem} {steps : List WriteStep}
+    (hparse : parseRows is = some rs) (hans : BackendAgrees v ans)
+    (hdec : cVerifyRangesWith ans v.snap.uid (RowsToC rs) = false)
+    (hlo : 0 ≤ ranges) (hlen : is.length = ranges.toNat)
+    (hargc : ranges * 3 = argc) :
+    verifyInputs v is = none ∧
+      newuidmapWrite v is m = .rejected ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) ∧
+      cPilotFlow v ranges argc is true m steps = .noRequest
+
+theorem pinned_refusal_excludes_realization
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hreal : PinnedWriteRequestRealizes req v ans)
+    (hrej : cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = false) :
+    False
+
+theorem pinned_parse_refusal_no_request
+    {v : Verifier} {is : List RowInputs} {ranges argc : Int}
+    {m : Mem} {steps : List WriteStep}
+    (hparse : parseRows is = none) (hlo : 0 ≤ ranges)
+    (hlen : is.length = ranges.toNat) (hargc : ranges * 3 = argc) :
+    verifyInputs v is = none ∧
+      newuidmapWrite v is m = .rejected ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) ∧
+      cPilotFlow v ranges argc is true m steps = .noRequest
+
+theorem pinned_parse_refusal_no_boundary
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hreal : PinnedWriteRequestRealizes req v ans)
+    (hparse : parseRows req.is = none) : False
+
+theorem pinned_allocation_failure_no_request
+    {v : Verifier} {ans : BackendAnswers} {is : List RowInputs}
+    {rs : List ParsedRow} {ranges argc : Int} {m : Mem} {steps : List WriteStep}
+    (hparse : parseRows is = some rs) (hans : BackendAgrees v ans)
+    (hdec : cVerifyRangesWith ans v.snap.uid (RowsToC rs) = true)
+    (hlo : 0 ≤ ranges) (hlen : is.length = ranges.toNat)
+    (hargc : ranges * 3 = argc) (hm : Mem.nextFresh m = false) :
+    verifyInputs v is = some rs ∧
+      newuidmapWrite v is m = .allocFailure ∧
+      XmallocExit [.int ((bufSize (RowsToC rs).length : Int))] m ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) ∧
+      cPilotFlow v ranges argc is true m steps = .allocFailure
+
+theorem pinned_row_allocation_refusal_no_request
+    {v : Verifier} {is : List RowInputs} {ranges argc : Int}
+    {m : Mem} {steps : List WriteStep} :
+    cGetMapRanges ranges argc is false = none ∧
+      cPilotFlow v ranges argc is false m steps = .noRequest
+```
+
+Fault freedom, the pinned witness fuel bound, and the three nonvacuity
+witnesses:
+
+```lean
+theorem pinned_request_fault_free (req : PinnedWriteRequest) :
+    (∃ st' v', runUnit req.ctx req.o "idmapping" "get_map_ranges" req.fuel
+        req.st0 req.args0 = .ok (st', v')) ∧
+    (∃ st' v', runUnit req.ctx req.o "newuidmap" "verify_ranges" req.fuel
+        req.stMap [req.pw, .int (req.parsed.length : Int), req.mapsPtr] =
+          .ok (st', v')) ∧
+    (∃ st' v', Sealean.C.Source.Admission.externStep req.o req.callState "write"
+        [.int (req.inputFd : Int), .ptr req.buf req.off, .int (req.len : Int)] =
+          .ok (st', v'))
+
+theorem witness_fuel_bound :
+    witnessFuel = 1024 ∧
+      ∃ st' : WState,
+        runProgram witnessCtx witnessOracle "d2Witness" witnessFuel witnessState
+          witnessEntryArgs = .ok (st', .int 0) ∧
+        st'.world.files witnessMapPathBytes = witnessRowBytes
+
+theorem pinned_write_request_witness :
+    ∃ (req : PinnedWriteRequest) (v : Verifier) (ans : BackendAnswers),
+      req.ctx = witnessCtx ∧ req.o = witnessOracle ∧ req.st0 = witnessState ∧
+      req.args0 = [.int 1, .int 3, .ptr witnessArgvBlock 0] ∧
+      req.ranges = 1 ∧ req.argc = 3 ∧ req.argvBlk = witnessArgvBlock ∧
+      req.is = [witnessGrantInputs] ∧
+      req.parsed = [witnessBridgeParsedRow] ∧
+      req.inputFd = 0 ∧ req.mapFile = .ptr witnessMapPathBlock 0 ∧
+      req.mapFilePath = witnessMapPathBytes ∧
+      req.len = (requestBytes [witnessBridgeParsedRow]).length ∧
+      PinnedWriteRequestRealizes req v ans ∧
+      WriteOracleContract witnessOracle ∧
+      WitnessOracleContract witnessOracle ∧
+      FormatterOracleContract witnessBridgeRow witnessOracle ∧
+      MapFileTargetBound req.callState 0 (.ptr witnessMapPathBlock 0)
+        witnessMapPathBytes ∧
+      decode (requestBytes [witnessBridgeParsedRow]) = some [witnessBridgeRow] ∧
+      (∀ c ∈ RowsToC [witnessBridgeParsedRow],
+        Authorized v.rows v.snap (MapRange.ofC c))
+
+theorem pinned_selfmap_witness :
+    (∃ st' : WState,
+      runUnit witnessCtx witnessOracle "newuidmap" "verify_range" witnessFuel
+        witnessState [.ptr witnessPwBlock 0, .ptr witnessSelfmapRangeBlock 0] =
+          .ok (st', .int 1)) ∧
+    (∃ (buf : Block) (m' : Mem),
+      newuidmapWrite pilotTwoRow [selfMapInputs] Mem.empty =
+          .request [⟨1000, 1000, 1⟩] buf m' ∧
+      BytesAt m' buf 0 (requestBytes [⟨1000, 1000, 1⟩]) ∧
+      Mem.InitializedRange m' buf 0 (requestBytes [⟨1000, 1000, 1⟩]).length ∧
+      decode (requestBytes [⟨1000, 1000, 1⟩]) = some [⟨1000, 1000, 1⟩] ∧
+      Authorized pilotTwoRow.rows pilotTwoRow.snap (MapRange.ofC ⟨1000, 1000, 1⟩))
+
+theorem pinned_refusal_witness :
+    (∃ st' : WState,
+      runUnit witnessCtx witnessOracle "newuidmap" "verify_range" witnessFuel
+        witnessState [.ptr witnessPwBlock 0, .ptr witnessRefusalRangeBlock 0] =
+          .ok (st', .int 0)) ∧
+    parseRows refusalInputs = some [⟨0, 1000, 2⟩] ∧
+    verifyInputs pilotTwoRow refusalInputs = none ∧
+    (∀ m : Mem,
+      newuidmapWrite pilotTwoRow refusalInputs m = .rejected ∧
+        ¬ WriteResult.IsRequest (newuidmapWrite pilotTwoRow refusalInputs m)) ∧
+    (∀ (m : Mem) (steps : List WriteStep),
+      cPilotFlow pilotTwoRow 1 3 refusalInputs true m steps = .noRequest)
+```
+
+## 13. Trust boundary and consumed contracts
+
+The one exact trusted premise is `PinnedWriteRequestRealizes`:
+
+```lean
+def PinnedWriteRequestRealizes (req : PinnedWriteRequest)
+    (v : Verifier) (ans : BackendAnswers) : Prop :=
+  BackendAgrees v ans ∧
+    cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = true ∧
+    req.inputFd < 2 ^ 64 ∧
+    req.len < 2 ^ 64 ∧
+    req.len = (requestBytes req.parsed).length ∧
+    Sealean.Extern.memBytesEq req.callState.obj.mem req.buf req.off
+      (requestBytes req.parsed) ∧
+    MapFileTargetBound req.callState req.inputFd req.mapFile req.mapFilePath
+```
+
+It carries the pinned verifier's acceptance of the shared parsed rows under
+`BackendAgrees`, the descriptor and length bounds needed for the `write` row's
+`size` argument adaptation, the request-byte length and memory relation, and
+the target-handle relation between the input descriptor and the map-file path.
+It does not state `decode`, policy authorization or prefix initialization; those
+are derived from `decode_encode`, `cVerifyRangeWith_accept_authorized`, the
+policy definitions and `memBytesEq` / `initializedRange_of_cells`. It also omits
+`write_mapping` completion and final-file equality, so a write error returned
+after the boundary remains covered by `writePost`'s failure branch.
+
+**Consumed contracts.** The pinned stage and witness facts are EXEC2's pinned
+execution boundary (`witness_stages`, `witness_continuous`, `witnessFuel = 1024`,
+`have_range_grant_reachable`, `selfmap_branch_reachable`,
+`verify_range_refusal_reachable`, `witness_row_encoding`,
+`pinned_witness_delivery`). The serializer grammar and render contracts are
+CONV3's per-call surface (`WriteOracleContract`, `FormatterOracleContract`,
+`FormatRowArgs`, `FormatRowPost`, `ExecutorRequestBytes`,
+`sourceRequestBytes_of_executor`, `executorFormatRow_of_externStep`); no global
+`Base0OracleContract witnessOracle` is assumed. The caller and backend
+agreements are AUTH3's `BackendAgrees`, `StableDelegationSnapshot`,
+stable-snapshot/backend-agreement contracts and
+`cVerifyRangeWith_accept_authorized`. The frozen `write` row is consumed
+through `writePost` under `WriteOracleContract`.
+
+**Trusted, unchanged.** D2's pinned artifact, manifest, Clang dumps and typed
+elaboration; D3a/D3b carriers and frozen extern contracts; the 85 frozen extern
+contracts; the `Sealean.Mem`/`World` model and Clang parser; `ExecutorRefines`
+remains value-only.
+
+**Excluded, unchanged.** Compiler, binary, ABI, linker, machine-code and
+kernel-installation correspondence; NSS plugin semantics; live `commonio`
+store equality; numeric-login-name correspondence; target-file bytes outside
+`Mem`; relational reconciliation. No all-input IR-to-transcription equivalence
+is claimed.
+
+## 14. Initialized prefix, boundary-before-result and termination
+
+`OutputInitializedPrefix` is the cellwise invariant: every cell in
+`[off, off + len)` is a concrete byte. `pinned_write_request_initialized_prefix`
+derives it from the boundary memory relation `memBytesEq`, together with
+`Mem.InitializedRange` and exact `bytesAt` readback of `requestBytes req.parsed`
+under a live block and extent. The same relation appears inside
+`pinned_write_request_boundary`.
+
+The request conclusion is stated at the reached `write(2)` call boundary before
+the write result. Both `writePost` outcomes are allowed: a full write returning
+the written count, or `-1` with `EIO`. The premise deliberately omits
+`write_mapping` completion and final-file equality, so a later `-1` or exit
+after the boundary is outside the request conclusion while `writePost`'s
+failure branch still holds at the boundary. The initialized prefix and decode
+do not depend on the write result.
+
+Termination and fault freedom are stated separately from the trusted premise:
+`runUnit` and `runProgram` are total structural recursions on fuel, so no
+divergence is possible and a too-small fuel yields `.error` rather than a
+request. `pinned_request_fault_free` records the `.ok` equations for the
+conversion and verifier prefix stages and the reached call boundary; the
+request record does not require `write_mapping` completion. `witness_fuel_bound`
+fixes the concrete pinned witness fuel (`1024`) and the final file bytes of the
+pinned run.
+
+The three nonvacuity witnesses are `pinned_write_request_witness` (genuine
+grant row `1000,100000,1` with the constructed call state, fd 0 on `uid_map`,
+map-file path block, `WriteOracleContract`, `WitnessOracleContract`,
+`FormatterOracleContract`, decode and `Authorized`), `pinned_selfmap_witness`
+(pinned singleton self-map branch plus the model request, prefix, decode and
+authorization) and `pinned_refusal_witness` (pinned `verify_range` refusal plus
+model rejection and transcription `.noRequest`).
+
+## 15. Harnesses and negative controls
+
+The existing S4 harness `tests/newuidmap/bridge/write/run.sh` is preserved: its
+18-name census, 9 guard rows, 3 gap rows, negative controls and page checks all
+remain, with `source-digest.tsv` refreshed for the new `Write.lean` bytes and
+D4 tokens added to `required-docs.txt`.
+
+The new harness is `tests/newuidmap/bridge/writereq/run.sh`, with modes
+`--axioms`, `--fixtures`, `--digest`, `--docs`, `--negative` and `--all`
+(default all). It:
+
+- builds `Sealean.Newuidmap.Bridge.WriteRequest` (and its imported
+  `Sealean.Newuidmap.Bridge.Write`), scans `WriteRequest.lean` and `Write.lean`
+  for `sorry`, `sorryAx`, `native_decide` and new `axiom`, and checks the
+  declaration census;
+- elaborates `Check.lean` and requires exactly one `#print axioms` report for
+  each of the 35 census names within `{propext, Classical.choice, Quot.sound}`
+  with no `sorryAx`, and compares the page table with the reports;
+- elaborates `Fixtures.lean` and enforces its 13 `#guard` rows;
+- checks `source-digest.tsv` over `Write.lean`, `WriteRequest.lean`,
+  `Check.lean`, `Fixtures.lean` and `run.sh`;
+- checks the page's required tokens and its `writereq` census and guard counts;
+- runs positive-control-guarded negative controls: a duplicated census report,
+  a falsified guard, a stale page token and stale census/guard counts, a
+  mutated source digest, injected forbidden tokens (`sorry`, `sorryAx`,
+  `native_decide`, `axiom`) and a failing `lake env lean` stub.
+
+The observed remote gate output on the copied worker bytes is recorded in the
+D4 receipt section below.
+
+## 16. Axiom census for the 35 pinned write-request declarations
+
+The following table is the kernel assumption report produced by
+`lake env lean tests/newuidmap/bridge/writereq/Check.lean` on the worker. The
+harness compares every row with the report it parses, so a row that overstates
+its set fails the gate; no row contains `sorryAx`.
+
+| declaration | axioms |
+| --- | --- |
+| `requestBytes_decode` | `propext`, `Classical.choice`, `Quot.sound` |
+| `writeRequest_request_full` | `propext`, `Classical.choice`, `Quot.sound` |
+| `writeRequest_rejected_no_request` | `propext` |
+| `writeRequest_allocFailure_no_request` | `propext`, `Classical.choice`, `Quot.sound` |
+| `MapRangeRecordAt` | `propext`, `Classical.choice`, `Quot.sound` |
+| `MappingArrayRows` | `propext`, `Classical.choice`, `Quot.sound` |
+| `ParsedMappingArray` | `propext`, `Classical.choice`, `Quot.sound` |
+| `WriteCallObserved` | `propext`, `Classical.choice`, `Quot.sound` |
+| `OutputInitializedPrefix` | none |
+| `WriteOracleContract` | `propext` |
+| `MapFileTargetBound` | `propext` |
+| `EntryShape` | none |
+| `PinnedWriteRequest` | `propext`, `Classical.choice`, `Quot.sound` |
+| `PinnedWriteRequestRealizes` | `propext`, `Classical.choice`, `Quot.sound` |
+| `witnessGrantInputs` | `propext`, `Classical.choice`, `Quot.sound` |
+| `witnessBridgeParsedRow` | none |
+| `refusalInputs` | none |
+| `parsedMappingArray_consumers` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_shared_array_verify` | `propext`, `Classical.choice`, `Quot.sound` |
+| `writeCall_boundary_observes` | `propext`, `Classical.choice`, `Quot.sound` |
+| `cVerifyRangesWith_true_iff` | `propext`, `Quot.sound` |
+| `pinned_write_request_boundary` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_write_request_decode_authorized` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_write_request_initialized_prefix` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_verify_refusal_no_request` | `propext`, `Quot.sound` |
+| `pinned_refusal_excludes_realization` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_parse_refusal_no_request` | `propext`, `Quot.sound` |
+| `pinned_parse_refusal_no_boundary` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_allocation_failure_no_request` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_row_allocation_refusal_no_request` | `propext` |
+| `pinned_request_fault_free` | `propext`, `Classical.choice`, `Quot.sound` |
+| `witness_fuel_bound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_write_request_witness` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_selfmap_witness` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_refusal_witness` | `propext`, `Classical.choice`, `Quot.sound` |
+
+## 17. D4 module digests and receipts
+
+The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
+changes that module additively, so the D4 module digest below is the new byte
+identity. The receipt, trace and build-log rows for the D4 modules are filled
+from the final remote receipt run; the source hashes are the module bytes.
+
+| module | source sha256 | receipt | trace sha256 | build log sha256 |
+| --- | --- | --- | --- | --- |
+| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | pending final D4 receipt | pending final D4 receipt | pending final D4 receipt |
+| `WriteRequest.lean` | `13b8be8c984091cdc9183814b9bfdeb74edf6602170e3ea9d7ef81a61cad98ee` | pending final D4 receipt | pending final D4 receipt | pending final D4 receipt |
+
+Target `Sealean`; toolchain `leanprover/lean4:v4.35.0`; allowance
+`[propext, Classical.choice, Quot.sound]`; `omp-proof axioms` must report zero
+excess and no `sorryAx` when the receipts are issued.
+
+Observed remote harness runs on the worker bytes under Lean 4.35.0:
+
+- `bash tests/newuidmap/bridge/write/run.sh --all`: exit 0, `36 passed, 0 failed`
+  (the 18-name census, 9 guard rows, 3 gap rows and all controls remain green).
+- `bash tests/newuidmap/bridge/writereq/run.sh --all`: exit 0,
+  `59 passed, 0 failed` (35 reports, 13 guard rows, digest, page checks and all
+  negative controls with their positive controls).
+- `lake env lean tests/newuidmap/bridge/writereq/Check.lean`: exit 0, one
+  `#print axioms` report for each of the 35 declarations in the §16 table, no
+  `sorryAx`.
