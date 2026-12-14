@@ -44,7 +44,7 @@ of it to these definitions, no compiler/binary/ABI correspondence and no kernel
 application is claimed. §13–§19 state two layers: the transcription refinement,
 whose theorem, axioms, gate, trusted contracts and exclusions stand at the
 trusted-transcription boundary (T3, §16), and the C-semantics bridge programme
-(S0–S6) of
+(S0–S7) of
 [ROADMAP.newuidmap-semantics.md](planning/ROADMAP.newuidmap-semantics.md), which
 narrows T3 at named boundaries under enumerated interface and heap premises.
 Whole-body execution of a closure function and a single raw execution of `main`
@@ -528,7 +528,7 @@ transcription and its admitted typed IR body is the stated premise (P4/P12), not
 a theorem. The source-level reading — the pinned source executed under SeaLean's
 C semantics yielding these observables — is reached only through that premise.
 
-The C-semantics bridge programme — the S0–S6 DAG of
+The C-semantics bridge programme — the S0–S7 DAG of
 [ROADMAP.newuidmap-semantics.md](planning/ROADMAP.newuidmap-semantics.md), whose
 scope decision is the "newuidmap C-semantics bridge" section of
 [ROADMAP.md](planning/ROADMAP.md) — narrows that premise at named boundaries; it
@@ -631,9 +631,9 @@ types, links and initialises the whole 18-unit closure in the admission executor
 states the executor-refinement predicate `ExecutorRefines` (the returned value
 only) and inhabits it at one witness, and pins the coverage ladder and the
 deterministic replay gate; S2–S5 are the per-unit
-bridges at the authorization backend interface, the three serialization transfer
-premises, the write composition boundary with G1–G3 open, and the environment
-observable projection; S6 composes the flow at the per-unit boundary and pins
+bridges at the authorization backend interface, the serialization transfer's
+returned-value, payload and heap premises, the write composition boundary with
+G1–G3 open, and the environment observable projection; S6 composes the flow at the per-unit boundary and pins
 the three obstructions to a raw run; S7 is this record. The residue — frame
 sizing, whole-body execution, unemitted bodies, source extern transitions, a
 heap/block mapping and the narrowed typed census — is §18.1's, owned by the
@@ -1150,9 +1150,9 @@ without it, and none of them is a proved relation.
 `haveSubUids v.nss v.file v.owner` at every interval; `Verifier.sound` says a
 positive `haveSubUids` answer covers the interval with snapshot-owned rows.
 Totality is trusted because the executor faults rather than returning an answer.
-Both constructions inhabit it — the file backend by `scanBackend_sound` from
-`SnapshotCoherent`, the plugin by `NssHandle.Sound` with the permission-to-rows
-tie. The premise is load-bearing: on a non-empty non-self-map row the decision
+The file backend inhabits it by `scanBackend_sound` from `SnapshotCoherent`; the
+plugin side would inhabit it under `NssHandle.Sound` with the permission-to-rows
+tie, and that interface is still pending (E3). The premise is load-bearing: on a non-empty non-self-map row the decision
 *is* the answer (`cVerifyRangeWith_is_answer`). The store and NSS backend states
 are excluded (E3/E4).
 
@@ -1305,11 +1305,12 @@ are recorded here. The docstrings at
 `int seven(void)` while `sevenFunc.ret := .u64` and the coverage page's witness
 is `uint64_t seven(void)`.
 `Sealean/C/Source/Admission/Reconcile.lean:155` defines an unused `mallocW0`.
-And the S1 run plan's C3 evidence cites `$HOME/r0-build2` while that item's runs
-used `$HOME/r0-build3`; the record's own refinement block at §19 legitimately
-names `$HOME/r0-build2`, the root R0–R8 recorded its gates with, so the two are
-different citations rather than one stale path. Each is a documentation or
-dead-definition defect outside the theorem chain, and none changes a theorem.
+And the S1 item's recorded run plan cites `$HOME/r0-build2` for its C3 evidence
+while that item's runs used `$HOME/r0-build3`; the record's own refinement block
+at §19 legitimately names `$HOME/r0-build2`, the root R0–R8 recorded its gates
+with, so the two are different citations rather than one stale path. Each is a
+documentation or dead-definition defect outside the theorem chain, and none
+changes a theorem.
 X6 is the fourth: the narrowed typed census.
 
 ## 19. Reproduction of the refinement
@@ -1427,13 +1428,15 @@ bash tests/frontend/semantics-coverage/run.sh --replay \
   --build "$HOME/r0-build3"
 ```
 
-Each command is the programme's own check. This record did not re-run the bridge
-or item harnesses: every row it states is the row its item page records at the
-revision the page names, and the C-semantics runs the item pages record used
+Each command is the programme's own check. This record did not re-run the full
+item harnesses: the focused modes §7 records were run on this revision, and every
+other row it states is the row its item page records at the revision the page
+names. The C-semantics runs the item pages record used
 `$HOME/r0-build3` (authorization and coverage, the two pages that name roots).
 The refinement block above writes `$HOME/r0-build2` because that is the root the
 R0–R8 gates were recorded with; the two citations are not interchangeable, and
-the S1 plan's own `$HOME/r0-build2` citation is the residual §18.1 records.
+the S1 item's recorded run plan citing `$HOME/r0-build2` is the residual §18.1
+records.
 
 Two recipe corrections apply to the receipts behind §14.4 and §14.5. The build
 trace is `.lake/build/lib/lean/<path>/<Module>.trace` — no `.olean.` infix —
