@@ -126,12 +126,68 @@ structure PinnedWriteRequest where
   sharedVerify : ParsedMappingArray stVerify is mapsPtr parsed
   call : WriteCallObserved o callState inputFd buf off len
 
+/-- Marker placed in `World.log` by the write-boundary probe on the exact
+target `write` call. -/
+def writeProbeMarker : List UInt8 := [87, 82, 73, 84, 69]
+
+/-- Probe oracle for the pinned serializer stage: only the exact target `write`
+call with arguments `[.int fd, .ptr buf off, .int len]` appends
+`writeProbeMarker` and returns `len`; every other call delegates to `o` while
+preserving the incoming log, and `o`'s log changes are discarded so only the
+target call can introduce a marker. -/
+def writeProbeOracle (o : ExternOracle) (fd : Nat) (buf : Block)
+    (off : Offset) (len : Nat) : ExternOracle :=
+  fun w name args =>
+    if decide (name = "write" ∧
+        args = [.int (fd : Int), .ptr buf off, .int (len : Int)]) then
+      some ({ w with log := writeProbeMarker :: w.log }, .int (len : Int))
+    else
+      match o w name args with
+      | some (w', v) => some ({ w' with log := w.log }, v)
+      | none => none
+
+/-- Operational reach of the exact target write call from the pinned serializer
+stage: running the pinned `write_mapping` unit from `stVerify` under the probe
+oracle succeeds and logs exactly one `writeProbeMarker`, proving the pinned
+program reaches the call `[.int req.inputFd, .ptr req.buf req.off, .int
+req.len]` (the probe returns success regardless of the real write result). -/
+def PinnedWriteMappingReach (req : PinnedWriteRequest) : Prop :=
+  ∃ (stEnd : WState) (vEnd : Val),
+    runUnit req.ctx
+      (writeProbeOracle req.o req.inputFd req.buf req.off req.len)
+      "idmapping" "write_mapping" req.fuel req.stVerify
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .ok (stEnd, vEnd) ∧
+    stEnd.world.log = writeProbeMarker :: req.stVerify.world.log
+
+/-- The runtime caller's passwd record binds `pw_uid` at offset 16 to `uid`. -/
+def CallerPasswdBound (req : PinnedWriteRequest) (uid : Nat) : Prop :=
+  ∃ (b : Block) (o : Offset),
+    req.pw = .ptr b o ∧
+    loadScalar req.stMap.obj { block := b, off := o + 16 } .u32 =
+      .ok (.int (uid : Int))
+
+/-- The verifier runtime caller (`req.uid`, `req.pw`) is bound to the verifier
+snapshot caller `v.snap.uid`. -/
+def CallerBound (req : PinnedWriteRequest) (v : Verifier) : Prop :=
+  req.uid = v.snap.uid ∧ CallerPasswdBound req v.snap.uid
+
+/-- Named pinned trace-absence predicate for the allocation exit: no probe
+target write call is logged from the serializer stage. This names the absence
+condition explicitly; C17's model/transcription allocation corollary does not
+derive it from the model heap's `Mem.nextFresh = false`. -/
+def PinnedAllocationExitNoWrite (req : PinnedWriteRequest) : Prop :=
+  ¬ PinnedWriteMappingReach req
+
 /-- The one exact trusted premise for D4: the pinned verifier accepted the
 shared parsed rows for the bound caller/backend agreement, the reached pinned
 `write` call boundary carries the transcription's request bytes from the shared
 parsed array with matching length, and the target descriptor resolves to the
-map-file path while the map-file pointer holds that path. It is consumed under
-the CONV3 per-call grammar/render contracts (`WriteOracleContract`,
+map-file path while the map-file pointer holds that path. It also binds the
+runtime caller to the snapshot caller (`CallerBound`) and operationally
+witnesses the pinned serializer reaching the exact target write call under the
+marker probe (`PinnedWriteMappingReach`). It is consumed under the CONV3
+per-call grammar/render contracts (`WriteOracleContract`,
 `FormatterOracleContract`, pinned conversion/serialization consumers; no global
 `Base0OracleContract witnessOracle` is assumed). It does not state decode,
 policy authorization or prefix initialization, and it omits `write_mapping`
@@ -141,6 +197,8 @@ def PinnedWriteRequestRealizes (req : PinnedWriteRequest)
     (v : Verifier) (ans : BackendAnswers) : Prop :=
   BackendAgrees v ans ∧
     cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = true ∧
+    CallerBound req v ∧
+    PinnedWriteMappingReach req ∧
     req.inputFd < 2 ^ 64 ∧
     req.len < 2 ^ 64 ∧
     req.len = (requestBytes req.parsed).length ∧
@@ -325,7 +383,7 @@ theorem pinned_write_request_boundary
       Sealean.Newuidmap.Bridge.execBytesAt req.callState req.buf req.off req.len =
         requestBytes req.parsed ∧
       OutputInitializedPrefix req.callState.obj.mem req.buf req.off req.len := by
-  obtain ⟨hans, hdec, hfd, hlenBound, hlenEq, hmemEq, hmapBound⟩ := hreal
+  obtain ⟨hans, hdec, -, -, hfd, hlenBound, hlenEq, hmemEq, hmapBound⟩ := hreal
   obtain ⟨st', v', hstep⟩ := req.call
   have hsig : Sealean.C.Source.libSig "write" =
       some ([.size, .objPtr, .size], .long) := by decide
@@ -396,7 +454,7 @@ theorem pinned_write_request_decode_authorized
       cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = true ∧
       decode (requestBytes req.parsed) = some (RowsToC req.parsed) ∧
       ∀ c ∈ RowsToC req.parsed, Authorized v.rows v.snap (MapRange.ofC c) := by
-  obtain ⟨hans, hdec, -, -, -, -, -⟩ := hreal
+  obtain ⟨hans, hdec, -, -, -, -, -, -, -⟩ := hreal
   refine ⟨req.shared.1, req.sharedVerify, hdec, requestBytes_decode req.parsed, ?_⟩
   intro c hc
   have hrc := (cVerifyRangesWith_true_iff ans v.snap.uid
@@ -413,7 +471,7 @@ theorem pinned_write_request_initialized_prefix
       Mem.InitializedRange req.callState.obj.mem req.buf req.off req.len ∧
       Sealean.Newuidmap.Bridge.bytesAt req.callState.obj.mem req.buf req.off req.len =
         requestBytes req.parsed := by
-  obtain ⟨hans, hdec, -, -, hlenEq, hmemEq, -⟩ := hreal
+  obtain ⟨hans, hdec, -, -, -, -, hlenEq, hmemEq, -⟩ := hreal
   have hprefix : OutputInitializedPrefix req.callState.obj.mem req.buf req.off req.len := by
     intro i hi
     have hi' : i < (requestBytes req.parsed).length := by
@@ -456,6 +514,13 @@ theorem pinned_refusal_excludes_realization
   rw [hrej] at htrue
   cases htrue
 
+theorem pinned_refusal_no_realized_request
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hrej : cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = false) :
+    ¬ PinnedWriteRequestRealizes req v ans := by
+  intro hreal
+  exact pinned_refusal_excludes_realization hreal hrej
+
 theorem pinned_parse_refusal_no_request
     {v : Verifier} {is : List RowInputs} {ranges argc : Int}
     {m : Mem} {steps : List WriteStep}
@@ -476,6 +541,13 @@ theorem pinned_parse_refusal_no_boundary
   have hsome := req.shared.1
   rw [hparse] at hsome
   cases hsome
+
+theorem pinned_parse_refusal_no_realized_request
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hparse : parseRows req.is = none) :
+    ¬ PinnedWriteRequestRealizes req v ans := by
+  intro hreal
+  exact pinned_parse_refusal_no_boundary hreal hparse
 
 theorem pinned_allocation_failure_no_request
     {v : Verifier} {ans : BackendAnswers} {is : List RowInputs}
@@ -544,8 +616,11 @@ private def witnessReqFastCtx : ExecCtx :=
 private theorem witnessCtx_eq_reqFast : witnessCtx = witnessReqFastCtx := by
   rfl
 
+private def witnessCallBuf : Block := 58
+
 private theorem witness_stages_loads :
-    ∃ (stMap stVerify : WState) (mapsPtr : Val) (mapsBlk : Block),
+    ∃ (stMap stVerify stEnd : WState) (vEnd : Val)
+      (mapsPtr : Val) (mapsBlk : Block),
       runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges" witnessFuel
           witnessState [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (stMap, mapsPtr) ∧
       mapsPtr = .ptr mapsBlk 0 ∧
@@ -555,6 +630,8 @@ private theorem witness_stages_loads :
         .ok (.int (witnessRowLower : Int)) ∧
       loadScalar stMap.obj { block := mapsBlk, off := 16 } .u64 =
         .ok (.int (witnessRowCount : Int)) ∧
+      loadScalar stMap.obj { block := witnessPwBlock, off := 16 } .u32 =
+        .ok (.int (witnessPwUid : Int)) ∧
       runUnit witnessCtx witnessOracle "newuidmap" "verify_ranges" witnessFuel stMap
         [.ptr witnessPwBlock 0, .int 1, mapsPtr] = .ok (stVerify, .undef) ∧
       loadScalar stVerify.obj { block := mapsBlk, off := 0 } .u64 =
@@ -562,9 +639,16 @@ private theorem witness_stages_loads :
       loadScalar stVerify.obj { block := mapsBlk, off := 8 } .u64 =
         .ok (.int (witnessRowLower : Int)) ∧
       loadScalar stVerify.obj { block := mapsBlk, off := 16 } .u64 =
-        .ok (.int (witnessRowCount : Int)) := by
+        .ok (.int (witnessRowCount : Int)) ∧
+      runUnit witnessCtx
+          (writeProbeOracle witnessOracle 0 witnessCallBuf 0
+            (requestBytes [witnessBridgeParsedRow]).length)
+          "idmapping" "write_mapping" witnessFuel stVerify
+          [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
+           .int (witnessPwUid : Int)] = .ok (stEnd, vEnd) ∧
+      stEnd.world.log = writeProbeMarker :: stVerify.world.log := by
   rw [witnessCtx_eq_reqFast]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals (try rfl)
 
 private theorem witness_shared_mapRows (st : WState) (mapsPtr : Val) (mapsBlk : Block)
@@ -649,8 +733,6 @@ private theorem witness_requestBytes_eq :
     requestBytes [witnessBridgeParsedRow] = witnessRowBytes := by
   simpa [requestBytes, RowsToC, ParsedRow.toC, witnessBridgeParsedRow, witnessBridgeRow]
     using witness_row_encoding.2.1
-
-private def witnessCallBuf : Block := 20
 
 private def witnessCallMem : Mem :=
   { witnessState.obj.mem with
@@ -799,8 +881,8 @@ theorem pinned_write_request_witness :
       decode (requestBytes [witnessBridgeParsedRow]) = some [witnessBridgeRow] ∧
       (∀ c ∈ RowsToC [witnessBridgeParsedRow],
         Authorized v.rows v.snap (MapRange.ofC c)) := by
-  obtain ⟨stMap, stVerify, mapsPtr, mapsBlk, hget, hmapsPtr, hm0, hm8, hm16,
-    hverify, hv0, hv8, hv16⟩ := witness_stages_loads
+  obtain ⟨stMap, stVerify, stEnd, vEnd, mapsPtr, mapsBlk, hget, hmapsPtr, hm0, hm8, hm16,
+    hpasswd, hverify, hv0, hv8, hv16, hprobe, hlog⟩ := witness_stages_loads
   have hparseRows : parseRows [witnessGrantInputs] = some [witnessBridgeParsedRow] := by
     decide
   let req : PinnedWriteRequest :=
@@ -840,8 +922,15 @@ theorem pinned_write_request_witness :
       (requestBytes [witnessBridgeParsedRow]) := by
     rw [witness_requestBytes_eq]
     exact witness_call_memBytesEq
+  have hcaller : CallerBound req witnessGrantVerifier := by
+    refine ⟨rfl, witnessPwBlock, 0, rfl, ?_⟩
+    simpa [req, witnessGrantVerifier, alice, witnessPwUid] using hpasswd
+  have hreach : PinnedWriteMappingReach req := by
+    refine ⟨stEnd, vEnd, ?_, ?_⟩
+    · simpa [req] using hprobe
+    · simpa [req] using hlog
   have hreal : PinnedWriteRequestRealizes req witnessGrantVerifier witnessGrantAnswer := by
-    refine ⟨witnessGrant_backendAgrees, ?_, ?_, ?_, rfl, ?_, ?_⟩
+    refine ⟨witnessGrant_backendAgrees, ?_, hcaller, hreach, ?_, ?_, rfl, ?_, ?_⟩
     · simpa [req, RowsToC, ParsedRow.toC] using witnessGrant_verifyRows
     · simpa [req] using (show (0 : Nat) < 2 ^ 64 by decide)
     · have h14 : (requestBytes [witnessBridgeParsedRow]).length = 14 := by
