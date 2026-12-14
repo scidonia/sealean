@@ -60,6 +60,18 @@ agreement at the buffer. Each is named in §3, and §5 shows why the tree cannot
 discharge them. This is a narrow, measured result, not the unconditional
 theorem the roadmap sentence describes.
 
+**D3a row-formatting contracts.** A second, strengthening layer for the
+selected `"%lu %lu %lu\n"` call site is stated in the same module and recorded
+in §11: `formatRowBytes`, `FormatRowArgs`, `FormatRowPost` and
+`FormatterOracleContract` indexed by the intended row, with functional output `formatRowPost_unique`,
+implication to the frozen post under `vsnprintfPre`, exact readback/decode,
+an `externStep` carrier with the errno-cell frame, and pinned consumer
+theorems over public `Pinned.lean` names. The frozen `vsnprintf` row and the
+negative gap theorems of §5 remain true and unchanged; the new contracts make
+the per-call rendering exact rather than refuting the frozen row. §7's
+census and declared tokens now cover the 36 reports and 18 guard rows,
+including these eight formatter theorems.
+
 ## 2. The bridge statement
 
 The request text is observed as a list of bytes at a heap offset. Both layers
@@ -275,36 +287,55 @@ term; the page does not claim it as evidence.
 
 The harness is `bash tests/newuidmap/bridge/serialization/run.sh`; its
 `--dumps` mode additionally reads the recorded closure dumps and checks the
-admitted `write_mapping` body's shape. The kernel receipt and its supporting
-artifacts live in an evidence directory outside the tree, at
-`run/sealean-newuidmap/evidence-s3/evidence-s3` under the run root:
+admitted `write_mapping` body's shape.
+
+The current D3a receipt evidence directory is the external `evidence-d3a`
+directory; the current page and module declare:
 
 ```text
 census rows: 5
-guard rows: 10
-axioms: 28
-module digest: sha256:bc184c6a51169d2d028cb68cef3c4f7fb4f0f8995d9c6e77e6e15c47689a11b6
+guard rows: 18
+axioms: 36
+module digest: sha256:b7d124035106e3cd5655684440963a1a13807cb2619771317877b03d627179f5
 ```
 
 ```text
-evidence-s3/proof-receipt.json
-evidence-s3/assumptions.txt
-evidence-s3/axioms.txt
-evidence-s3/axioms-census.json
-evidence-s3/module.olean.trace
-evidence-s3/build.log
+evidence-d3a/serialization/proof-receipt.json
+evidence-d3a/serialization/assumptions.txt
+evidence-d3a/serialization/axioms.txt
+evidence-d3a/serialization/axioms-report.json
+evidence-d3a/serialization/module.olean.trace
+evidence-d3a/serialization/build.log
 ```
 
 The receipt binds `Sealean.Newuidmap.Bridge.Serialization` at source
-`bc184c6a51169d2d028cb68cef3c4f7fb4f0f8995d9c6e77e6e15c47689a11b6` (the
-committed module bytes), target `Sealean`, toolchain
-`leanprover/lean4:v4.35.0`, a fresh whole-module build (`Build completed
-successfully (73 jobs).`), and the 28 assumption rows. Its trace is
-`module.olean.trace` with sha256
-`6c583979689acaf16c8ec70c6ee07b6c53154afd215fc5d07fed250fe07db994`; the build
-log's sha256 is
-`0fce8ad5d05b355dcdede73949958d1595dff8e0650e223f6a11b87c34d66069`. The
-`omp-proof axioms` replay exits 0 with every `excess` list empty.
+`sha256:b7d124035106e3cd5655684440963a1a13807cb2619771317877b03d627179f5`
+and records target `Sealean`, toolchain `leanprover/lean4:v4.35.0`, a fresh
+whole-module build (`Build completed successfully (79 jobs).`), and this 36-row
+assumption set with no `sorryAx`. The receipt file `proof-receipt.json` has
+sha256 `9192c12a217094da52a9df34d584d73d52e2af7ca0585c3a1c8d9cb1acb6fbc2`;
+`assumptions.txt` and `axioms.txt` have sha256
+`256687b3e0a5a9a8754807637464ab84968ab6d8ffcc6f06dfa369b95581c17f`;
+`axioms-report.json` has sha256
+`c9571d4fbe452619b61eb562acc890d4033948718c5b5653debf0ee667c39e37`;
+`module.olean.trace` has sha256
+`1852c74b232f8b0718c8ef6670071e125c71bc491f28ffe3fd643babf4dcbbf9`;
+`build.log` has sha256
+`4bb89784578b9a580c3a4727339f6f00305c6be4197dfa66fe2cbfbff7df7d6c`;
+and `base-pins.json` has sha256
+`bcb5e98fdcca23bd20ac2d74d69b530273dc32631800f4b43ee59800cc9d0a5f`. The
+`omp-proof axioms` replay exits 0 with all 36 rows and every `excess` list empty.
+The earlier S3 record, retained as history at
+`run/sealean-newuidmap/evidence-s3/evidence-s3`, recorded the earlier module
+counts `guard rows: 10` and `axioms: 28`, bound source
+`bc184c6a51169d2d028cb68cef3c4f7fb4f0f8995d9c6e77e6e15c47689a11b6`, trace
+sha256 `6c583979689acaf16c8ec70c6ee07b6c53154afd215fc5d07fed250fe07db994`,
+build-log sha256 `0fce8ad5d05b355dcdede73949958d1595dff8e0650e223f6a11b87c34d66069`,
+28 assumption rows and the preserved S3 evidence names `evidence-s3/proof-receipt.json`,
+`evidence-s3/assumptions.txt`, `evidence-s3/axioms.txt`,
+`evidence-s3/axioms-census.json`, `evidence-s3/module.olean.trace` and
+`evidence-s3/build.log`. The `omp-proof axioms` replay exits 0 with every
+`excess` list empty.
 
 The axiom census reported by `Check.lean`:
 
@@ -338,8 +369,19 @@ The axiom census reported by `Check.lean`:
 | `loopEncode_rows` (inherited) | `propext`, `Quot.sound` |
 | `bytesAt_writeBytes` (inherited) | `propext`, `Classical.choice`, `Quot.sound` |
 | `executorRefines_witness` (inherited) | `propext`, `Classical.choice`, `Quot.sound` |
+| `formatRowPost_unique` | `propext` |
+| `formatRowPost_implies_vsnprintfPost` | `propext`, `Classical.choice`, `Quot.sound` |
+| `formatRowArgs_bytesAt_decode` | `propext`, `Classical.choice`, `Quot.sound` |
+| `formatRowPost_exact_bytes` | `propext`, `Classical.choice`, `Quot.sound` |
+| `externStep_vsnprintf_post` | `propext`, `Classical.choice`, `Quot.sound` |
+| `executorFormatRow_of_externStep` | `propext`, `Classical.choice`, `Quot.sound` |
+| `witnessOracle_formatterContract` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_serialization_consumer` | `propext`, `Classical.choice`, `Quot.sound` |
 
-The module has no `sorry`, no `axiom` declaration and no `native_decide`. The
+The 36 reports match `tests/newuidmap/bridge/serialization/Check.lean` (27
+module theorems plus 9 inherited carriers). The eight D3a formatter rows are
+listed at the end and their axiom sets are the observed results. The module
+has no `sorry`, no `axiom` declaration and no `native_decide`. The
 repository gate is the standard one; on the delivered tree it exits 0:
 
 ```sh
@@ -389,9 +431,217 @@ are unconditional too, but they are negative facts.
 
 The module imports `Sealean.Newuidmap.Write`,
 `Sealean.C.Source.Admission.Refinement`, `Sealean.C.Source.Admission.Reconcile`,
-`Sealean.C.Source.Exec` and `Sealean.Semantics.ExternString`, and opens
+`Sealean.C.Source.Exec`, `Sealean.Semantics.ExternString` and (for the D3a
+formatter contracts) `Sealean.Newuidmap.Bridge.Pinned`, and opens
 `Sealean.C.Source`, `Sealean.C.Source.Admission` and `Sealean.Extern`. It adds
 no dependency and no axiom. The inherited statements it cites and their owning
 harnesses are listed on [newuidmap-refinement-units.md](newuidmap-refinement-units.md)
 §8 and [newuidmap-write.md](newuidmap-write.md); the executor reconciliation is
 [newuidmap-semantics-coverage.md](newuidmap-semantics-coverage.md) §4.
+
+## 11. Row-formatting contracts
+
+The D3a layer fixes the per-call formatter contract at the selected
+`"%lu %lu %lu\n"` call site. It is stated in the same module over the frozen
+`vsnprintf` row's four-argument shape `(buf, n, format, va_list)`, so it does not
+model arbitrary format strings or variadic conversions outside that call site.
+
+### 11.1 Definitions
+
+```lean
+def formatRowBytes : List UInt8 :=
+  [37, 108, 117, 32, 37, 108, 117, 32, 37, 108, 117, 10]
+
+def FormatRowArgs (r : CMapRange) (w : Sealean.Extern.World)
+    (b : Block) (o : Offset) (n : Nat) (fb : Block) (fo : Offset)
+    (ap : Block) (apo : Offset) (w' : Sealean.Extern.World) (v : Val) : Prop :=
+  (encodeRow r).length < n ∧
+    Sealean.Extern.CStringAt w.mem fb fo formatRowBytes ∧
+    v = .int ((encodeRow r).length : Int) ∧
+    w' = { w with mem :=
+      Sealean.Extern.memWriteBytes w.mem b o (encodeRow r ++ [0]) }
+
+def FormatRowPost (r : CMapRange) (w : Sealean.Extern.World)
+    (args : List Val) (w' : Sealean.Extern.World) (v : Val) : Prop :=
+  ∃ (b fb ap : Block) (o fo apo n : Nat),
+    args = [.ptr b o, .int (n : Int), .ptr fb fo, .ptr ap apo] ∧
+    b ≠ 0 ∧
+    FormatRowArgs r w b o n fb fo ap apo w' v
+
+def FormatterOracleContract (r : CMapRange) (o : Sealean.C.Source.ExternOracle) : Prop :=
+  ∀ (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val),
+    o w "vsnprintf" args = some (w', v) →
+    FormatRowPost r w args w' v
+```
+
+`formatRowBytes` is the exact twelve bytes of `"%lu %lu %lu\n"`, equal by
+`decide` to `witnessFormatBytes`. `FormatRowArgs` requires strict length fit of
+the NUL-terminated row `encodeRow r ++ [0]` in an `n`-byte buffer, the format
+string at `(fb, fo)`, the returned length `(encodeRow r).length`, and the exact
+post-world with only `mem` changed to the written bytes. `FormatRowPost` existentially
+binds the call's four arguments and requires a non-zero buffer block; it fixes
+one row `r : CMapRange` as an explicit input, so two different rows are not
+interchangeable and a given row determines the output. `FormatterOracleContract`
+is indexed by that row `r` and requires every `"vsnprintf"` answer of the oracle
+to satisfy `FormatRowPost r`; it has no existential row witness, so for fixed
+inputs and row the output is unique.
+
+### 11.2 Theorems F1–F8
+
+| ID | theorem | what it establishes |
+| --- | --- | --- |
+| F1 | `formatRowPost_unique` | for fixed `r`, `w` and `args`, two `FormatRowPost` results have the same world and value: `w₁ = w₂ ∧ v₁ = v₂` |
+| F2 | `formatRowPost_implies_vsnprintfPost` | under `vsnprintfPre w args = true`, `FormatRowPost r w args w' v` implies the frozen `vsnprintfPost w args w' v` |
+| F3 | `formatRowArgs_bytesAt_decode` | under block lookup `w.mem.blocks b = some blk` and fit `o + (encodeRow r ++ [0]).length ≤ blk.size`, readback gives `bytesAt w'.mem b o (encodeRow r).length = encodeRow r` and `decode … = some [r]` |
+| F4 | `formatRowPost_exact_bytes` | from `vsnprintfPre` and `FormatRowPost`, derives the exact argument shape, readback bytes and decode `some [r]` without exposing the block witness to the caller |
+| F5 | `externStep_vsnprintf_post` | for fixed row `r` and `FormatterOracleContract r o`, an executor `externStep` on `"vsnprintf"` yields the oracle answer, a `FormatRowPost r` at the passed world, `st'.world = { w' with mem := st'.obj.mem }`, and errno readback |
+| F6 | `executorFormatRow_of_externStep` | for fixed row `r` adds `vsnprintfPre`, fixed argument offsets and `b ≠ errnoCellBlock`; transfers exact row bytes and decode to `st'.obj.mem`, framing every cell outside the reserved errno cell |
+| F7 | `witnessOracle_formatterContract` | `FormatterOracleContract witnessBridgeRow witnessOracle`, derived from public `witnessOracle_realizes` + `WitnessVsnprintfRowPost` + `witness_row_encoding` |
+| F8 | `pinned_serialization_consumer` | `FormatterOracleContract witnessBridgeRow witnessOracle` alongside the pinned `get_map_ranges`/`verify_ranges`/`write_mapping` stage chain, ending with `stWrite.world.files witnessMapPathBytes = encodeRow witnessBridgeRow` and its decode `some [witnessBridgeRow]` |
+
+**F1 eliminates the distinct-output gap.** The frozen `vsnprintf` post remains
+existential in the rendered bytes (`vsnprintfPost_underdetermined` in §5), but
+`FormatRowPost` takes the rendered row `r` as an explicit input and is
+deterministic in its value and world for fixed `(r, w, args)`: F1 shows no two
+distinct worlds or values satisfy it for the same row, world and arguments, and
+`FormatterOracleContract r o` carries that fixed row rather than an existential
+row. **F2 connects the strengthened contract to the frozen row:** whenever the
+frozen precondition holds, F1's unique output also satisfies the frozen
+`vsnprintfPost`. Together they replace the underdetermined frozen row at this
+call site without changing the frozen row or refuting the S3 gap measurement.
+
+**F3/F4 give exact readback and decoding.** `formatRowArgs_bytesAt_decode`
+recovers `encodeRow r` from `w'.mem` at the buffer and decodes it back to `[r]`
+under the block-fit premise, using `bytesAt_eq_of_cells` and `decode_encode`.
+`formatRowPost_exact_bytes` derives that block fit from the `vsnprintfPre`
+bounds on `(b, o, n)` and the strict `(encodeRow r).length < n` condition, so a
+caller of `FormatRowPost` gets the bytes and decode without a separate block
+witness.
+
+**F5/F6 carry the row contract through the executor with the errno frame.**
+`externStep_vsnprintf_post` mirrors the frozen row branch of `externStep`: the
+adapted arguments and read errno build the oracle world, the oracle answer
+supplies the fixed-row witness through `FormatterOracleContract r o`, and
+`writeErrno` gives `st'.world` and the readback via `readErrno_writeErrno`.
+`executorFormatRow_of_externStep` adds `vsnprintfPre` and the argument-shape
+witness for the output buffer `(b, off)`, then uses `storeScalar_frame` on the
+`writeErrno` result to show that every cell in block `b ≠ errnoCellBlock` is
+unchanged from `w'.mem`; hence `bytesAt st'.obj.mem b off (encodeRow r).length =
+encodeRow r` and its decode `some [r]` hold on the executor's own heap.
+
+**F7/F8 use only public `Pinned.lean` names.** `witnessOracle_formatterContract`
+destructures `witnessOracle_realizes` to obtain the `vsnprintf` clause
+(`vsnprintfPost` and `WitnessVsnprintfRowPost`), instantiates the row
+`witnessBridgeRow`, and uses `witness_row_encoding` to rewrite
+`witnessRowBytes = encodeRow witnessBridgeRow`, the 14-byte length < 67
+`witnessBufsize` bound and `formatRowBytes = witnessFormatBytes`.
+`pinned_serialization_consumer` cites `witness_stages` and rewrites the final
+file bytes with `witness_row_encoding` and `decode_encode`. No private helper of
+`Pinned.lean` is named in either statement or proof.
+
+Exact F1 and F2 statements:
+
+```lean
+theorem formatRowPost_unique {r : CMapRange} {w : Sealean.Extern.World}
+    {args : List Val} {w₁ w₂ : Sealean.Extern.World} {v₁ v₂ : Val}
+    (h₁ : FormatRowPost r w args w₁ v₁)
+    (h₂ : FormatRowPost r w args w₂ v₂) :
+    w₁ = w₂ ∧ v₁ = v₂
+
+theorem formatRowPost_implies_vsnprintfPost {r : CMapRange}
+    {w : Sealean.Extern.World} {args : List Val} {w' : Sealean.Extern.World}
+    {v : Val} (hpre : Sealean.Extern.vsnprintfPre w args = true)
+    (h : FormatRowPost r w args w' v) :
+    Sealean.Extern.vsnprintfPost w args w' v
+```
+
+F5 concludes, for fixed row `r` and `hcontract : FormatterOracleContract r o`:
+
+```lean
+∃ (w' : Sealean.Extern.World),
+  o { st.world with mem := st.obj.mem, errno := e0 } "vsnprintf"
+      (Sealean.C.Source.adaptArgs "vsnprintf" vs') = some (w', v) ∧
+  FormatRowPost r
+    { st.world with mem := st.obj.mem, errno := e0 }
+    (Sealean.C.Source.adaptArgs "vsnprintf" vs') w' v ∧
+  st'.world = { w' with mem := st'.obj.mem } ∧
+  Sealean.C.Source.Admission.readErrno st'.obj.mem = .ok w'.errno
+```
+
+F6 concludes, for fixed row `r`, `hcontract : FormatterOracleContract r o`,
+`b ≠ errnoCellBlock` and an argument-shape witness for `(b, off)`:
+
+```lean
+∃ (w' : Sealean.Extern.World),
+  o { st.world with mem := st.obj.mem, errno := e0 } "vsnprintf"
+      (Sealean.C.Source.adaptArgs "vsnprintf" vs') = some (w', v) ∧
+  FormatRowPost r
+    { st.world with mem := st.obj.mem, errno := e0 }
+    (Sealean.C.Source.adaptArgs "vsnprintf" vs') w' v ∧
+  v = .int ((encodeRow r).length : Int) ∧
+  bytesAt st'.obj.mem b off (encodeRow r).length = encodeRow r ∧
+  decode (bytesAt st'.obj.mem b off (encodeRow r).length) = some [r]
+```
+
+### 11.3 Checks and negative controls
+
+The serialization harness `bash tests/newuidmap/bridge/serialization/run.sh`
+checks five census rows, eighteen guard rows and the 36-name axiom census, plus
+three negative controls run after affirmative controls:
+
+| row | what it checks |
+| --- | --- |
+| b1 | the module exists and the harness directory contains exactly `BodyRun.lean`, `Check.lean`, `Fixtures.lean`, `run.sh` |
+| b2 | the seven committed-table gap rows, including the `vsnprintf` row and `seprintf` absence in `ExternInventory.lean` |
+| b3 | eighteen guard rows in `Fixtures.lean`, matching this page's declared `guard rows: 18` |
+| b4 | exactly one axiom report per censused name, allowed set only, no `sorryAx`, and no declaration-position `sorry`/`axiom`/`native_decide` in the module |
+| b5 | this page's declared counts (`census rows: 5`, `guard rows: 18`, `axioms: 36`), required tokens and module digest |
+| h2 | admitted `write_mapping` body formatting-loop shape; explicit `SKIP h2-write-mapping: no --dumps` when dump roots are not supplied |
+| negative `sorryAx` | after the baseline `Check.lean` passes, appended `theorem injected_sorry : True := by sorry` is rejected with `sorryAx` |
+| negative `page-count` | after the baseline page is accepted, mutating the `axioms: 36` line to `axioms: 37` is rejected |
+| negative `page-token` | after the baseline page is accepted, removing `formatRowPost_unique` is rejected |
+
+The eight D3a `#guard` rows appended to `Fixtures.lean` (total 18) cover
+`formatRowBytes` length and exact bytes, equality with `witnessFormatBytes`, the
+14-byte row length and its fit under `witnessBufsize`, and the encode/decode
+round trip for `⟨1000, 100000, 1⟩` and `witnessBridgeRow`/`witnessRowBytes`.
+Observed commands and outputs from the repository root on the remote worker under
+the shared Lean lock:
+
+```text
+$ lake env lean tests/newuidmap/bridge/serialization/Check.lean
+exit 0; 36 'depends on axioms' reports (see §7)
+$ lake env lean tests/newuidmap/bridge/serialization/Fixtures.lean
+exit 0; no output
+$ bash tests/newuidmap/bridge/serialization/run.sh
+exit 0
+PASS build
+PASS census-b1 files
+PASS census-b2 gap rows 7
+PASS census-b3 guard rows 18
+PASS census-b4 axioms 36
+PASS census-b5 page tokens
+SKIP h2-write-mapping: no --dumps
+PASS negative sorryAx
+PASS negative page-count
+PASS negative page-token
+run.sh: census rows 5, guard rows 18, axioms 36
+$ bash tests/newuidmap/bridge/serialization/run.sh --negative
+exit 0
+PASS build
+PASS negative sorryAx
+PASS negative page-count
+PASS negative page-token
+```
+
+The `--dumps` admitted-body row is the explicit `SKIP h2-write-mapping: no
+--dumps` when no dump roots are supplied; with the recorded dump roots the
+serialization harness prints `PASS h2-write-mapping args=upper,lower,count`. The
+three negative controls each run after their affirmative control and no `FAIL`
+line was emitted. The final remote gate record `evidence-d3a/gates-final.log` (sha256
+`da26d29b57bf456ca469a2f1faaa5570cb2da00bb1c533e6344905b293d0c70f`) shows
+exit 0 for the full `lake build` (125 jobs), `tests/checks/axioms.sh`, both serialization
+harness modes with the admitted-body row passing under the dump roots, the
+conversion harness, the authorization gate, the pinned and pinned-witness
+gates, and the coverage ladder including `--axioms`.

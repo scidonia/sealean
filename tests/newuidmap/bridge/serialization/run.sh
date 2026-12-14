@@ -5,7 +5,7 @@
 # `#print axioms` report per censused declaration) and Fixtures.lean (the
 # evaluator-level guard rows), then checks the five census rows: the module
 # and this directory's contents, the seven committed-table gap rows, the guard
-# row count, the twenty-eight-name axiom census, and the page's declared
+# row count, the thirty-six-name axiom census, and the page's declared
 # tokens. Without `--dumps` the admitted-body row is the explicit SKIP; with
 # the three dump roots it runs BodyRun.lean over the recorded `idmapping` AST.
 #
@@ -14,7 +14,7 @@
 #
 #   --only      require an axiom report only for the named declarations (a
 #               narrower re-check); Check.lean is elaborated in full either way
-#   --negative  run only the two negative controls, each after an affirmative
+#   --negative  run only the three negative controls, each after an affirmative
 #               control that the same detector accepts the unmodified input
 #   --dumps     run BodyRun.lean and the h2-write-mapping row
 #
@@ -34,12 +34,25 @@ harness=tests/newuidmap/bridge/serialization
 module=Sealean/Newuidmap/Bridge/Serialization.lean
 page=docs/planning/newuidmap-semantics-serialization.md
 
+page_required_tokens=(
+  formatRowBytes
+  FormatRowPost
+  FormatterOracleContract
+  formatRowPost_unique
+  formatRowPost_implies_vsnprintfPost
+  formatRowPost_exact_bytes
+  externStep_vsnprintf_post
+  executorFormatRow_of_externStep
+  witnessOracle_formatterContract
+  pinned_serialization_consumer
+)
+
 usage() {
   cat <<'EOF'
 usage: run.sh [--only name[,name...]] [--negative]
               [--dumps DIR --source DIR --build DIR]
   --only      require an axiom report only for the named declarations
-  --negative  run only the two negative controls
+  --negative  run only the three negative controls
   --dumps     run BodyRun.lean and the h2-write-mapping row
 EOF
 }
@@ -121,7 +134,7 @@ if [ "$negative_only" -eq 1 ] && [ -n "$dumps" ]; then
   exit 2
 fi
 
-# The nineteen theorem declarations of the module.
+# The twenty-seven theorem declarations of the module.
 new_theorems=(
   seprintfStep_some_iff
   bytesAt_length
@@ -142,6 +155,14 @@ new_theorems=(
   vsnprintf_is_a_row
   executorBytes_of_externStep
   mallocMem_fresh_ne_errnoCell
+  formatRowPost_unique
+  formatRowPost_implies_vsnprintfPost
+  formatRowArgs_bytesAt_decode
+  formatRowPost_exact_bytes
+  externStep_vsnprintf_post
+  executorFormatRow_of_externStep
+  witnessOracle_formatterContract
+  pinned_serialization_consumer
 )
 
 # The nine inherited carriers of the module's import closure. `loopEncode_overflow`
@@ -279,14 +300,20 @@ page_ok() {
     page_failure="census-b5 page tokens: census rows: ${census:-missing}"
     return 1
   fi
-  if [ "$guards" != "10" ]; then
+  if [ "$guards" != "18" ]; then
     page_failure="census-b5 page tokens: guard rows: ${guards:-missing}"
     return 1
   fi
-  if [ "$axioms" != "28" ]; then
+  if [ "$axioms" != "36" ]; then
     page_failure="census-b5 page tokens: axioms: ${axioms:-missing}"
     return 1
   fi
+  for tok in "${page_required_tokens[@]}"; do
+    if ! grep -qF -- "$tok" "$file"; then
+      page_failure="census-b5 page tokens: missing token $tok"
+      return 1
+    fi
+  done
   if [ "$digest" != "sha256:$module_sha" ]; then
     page_failure="census-b5 page tokens: module digest: ${digest:-missing} (module sha256:$module_sha)"
     return 1
@@ -294,7 +321,7 @@ page_ok() {
   return 0
 }
 
-# Run the two negative controls, each behind the affirmative control that the
+# Run the three negative controls, each behind the affirmative control that the
 # same detector accepts the unmodified input.
 run_negatives() {
   local real_out injected_out tmp rc
@@ -330,18 +357,32 @@ EOF
 
   tmp=$(mktemp -d)
   cp "$page" "$tmp/page.md"
-  sed -i 's/^axioms: 28$/axioms: 29/' "$tmp/page.md"
-  if ! grep -qx 'axioms: 29' "$tmp/page.md"; then
+  sed -i 's/^axioms: 36$/axioms: 37/' "$tmp/page.md"
+  if ! grep -qx 'axioms: 37' "$tmp/page.md"; then
     fail_line "negative page-count: mutation did not apply"
-    rm -rf "$tmp"
-    return
-  fi
-  if ! page_ok "$page"; then
+  elif ! page_ok "$page"; then
     fail_line "negative page-count: baseline page rejected: $page_failure"
   elif page_ok "$tmp/page.md"; then
     fail_line "negative page-count: mutated page not rejected"
   else
     pass "negative page-count"
+  fi
+  rm -rf "$tmp"
+
+  tmp=$(mktemp -d)
+  cp "$page" "$tmp/page.md"
+  sed -i 's/formatRowPost_unique//g' "$tmp/page.md"
+  if grep -qF 'formatRowPost_unique' "$tmp/page.md"; then
+    fail_line "negative page-token: mutation did not apply"
+    rm -rf "$tmp"
+    return
+  fi
+  if ! page_ok "$page"; then
+    fail_line "negative page-token: baseline page rejected: $page_failure"
+  elif page_ok "$tmp/page.md"; then
+    fail_line "negative page-token: mutated page not rejected"
+  else
+    pass "negative page-token"
   fi
   rm -rf "$tmp"
 }
@@ -422,14 +463,14 @@ if [ "$b2" -eq 0 ]; then
   pass "census-b2 gap rows 7"
 fi
 
-# b3: ten guard rows in Fixtures.lean, matching the page's declared count.
+# b3: eighteen guard rows in Fixtures.lean, matching the page's declared count.
 page_guards=$(grep -oE 'guard rows: [0-9]+' "$page" | awk '{print $3}' | head -1)
 fixture_guards=$(grep -cE '^[[:space:]]*#guard' "$harness/Fixtures.lean" || true)
-if [ "$page_guards" != "10" ] || [ "$fixture_guards" != "10" ] || \
+if [ "$page_guards" != "18" ] || [ "$fixture_guards" != "18" ] || \
    [ "$fixture_guards" != "$page_guards" ]; then
   fail_line "census-b3 guard rows ${page_guards:-missing} != $fixture_guards"
 else
-  pass "census-b3 guard rows 10"
+  pass "census-b3 guard rows 18"
 fi
 
 # b4: one axiom report per censused name, allow-list only, no sorryAx; and no
@@ -487,10 +528,10 @@ fi
 
 run_negatives
 
-summary_axioms=28
+summary_axioms=36
 if [ -n "$only" ]; then
   summary_axioms=${#names[@]}
 fi
-echo "run.sh: census rows 5, guard rows 10, axioms $summary_axioms"
+echo "run.sh: census rows 5, guard rows 18, axioms $summary_axioms"
 
 exit "$status"

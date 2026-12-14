@@ -23,3 +23,11 @@ open Sealean.Newuidmap (encodeRow encode bufsize seprintfStep)
 #guard seprintfStep 0 6 ⟨0, 0, 0⟩ = none
 #guard Sealean.Extern.rows.any (fun r => r.sym.toString == "vsnprintf") = true
 #guard Sealean.Extern.rows.any (fun r => r.sym.toString == "seprintf") = false
+#guard formatRowBytes.length = 12
+#guard formatRowBytes = [37, 108, 117, 32, 37, 108, 117, 32, 37, 108, 117, 10]
+#guard formatRowBytes = Sealean.Newuidmap.Bridge.witnessFormatBytes
+#guard (encodeRow ⟨1000, 100000, 1⟩).length = 14
+#guard 14 < Sealean.Newuidmap.Bridge.witnessBufsize
+#guard Sealean.Newuidmap.decode (encodeRow ⟨1000, 100000, 1⟩) = some [⟨1000, 100000, 1⟩]
+#guard Sealean.Newuidmap.Bridge.witnessRowBytes = encodeRow Sealean.Newuidmap.Bridge.witnessBridgeRow
+#guard Sealean.Newuidmap.decode Sealean.Newuidmap.Bridge.witnessRowBytes = some [Sealean.Newuidmap.Bridge.witnessBridgeRow]
