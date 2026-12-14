@@ -229,15 +229,19 @@ private def compileFnsAt (fuel : Nat) : CompileFns :=
               .ok (one ++ more, s2) })
     fuel
 
-/-- Compile one statement. -/
+/-- Compile one statement. Each nested block alternates a statement level and a
+list level in the dispatcher, so twice the statement weight bounds the
+recursion depth. -/
 def compileStmt (st : CompState) (s : TStmt) :
     Except Fault (List RawInstr × CompState) :=
-  (compileFnsAt (stmtWeight s + 1)).stmt st s
+  (compileFnsAt (2 * stmtWeight s)).stmt st s
 
-/-- Compile a statement list. -/
+/-- Compile a statement list. The list step plus its statement and list
+sub-steps stay within twice the list weight and one level. -/
 def compileList (st : CompState) (ss : List TStmt) :
     Except Fault (List RawInstr × CompState) :=
-  (compileFnsAt (blockWeight ss + 1)).list st ss
+  (compileFnsAt (2 * blockWeight ss + 1)).list st ss
+
 
 /-! ## Label resolution -/
 

@@ -282,7 +282,8 @@ check_no_sorry() {
   local bad=0 file
   for file in "$module" "$check" "$regenerate" \
       Sealean/Newuidmap/Bridge/Pinned.lean \
-      "$dir/WitnessCheck.lean" "$dir/WitnessRun.lean"; do
+      "$dir/WitnessCheck.lean" "$dir/WitnessRun.lean" \
+      "$dir/SemanticsCheck.lean"; do
     if grep -nE '(^|[^[:alnum:]_])(sorry|sorryAx|native_decide)([^[:alnum:]_]|$)' "$file" >"$scratch/nosorry.log"; then
       fail "nosorry: forbidden proof token in $file"
       cat "$scratch/nosorry.log" >&2
@@ -365,6 +366,7 @@ check_negative() {
 witness_module=Sealean/Newuidmap/Bridge/Pinned.lean
 witness_check=$dir/WitnessCheck.lean
 witness_run=$dir/WitnessRun.lean
+semantics_check=$dir/SemanticsCheck.lean
 witness_trace=$dir/trace.tsv
 witness_names=(
   witness_imported_bodies
@@ -445,8 +447,20 @@ run_witness_trace() {
   pass "witness (7 trace rows)"
 }
 
+run_semantics_check() {
+  local guard_count out
+  guard_count=$(grep -cE '^[[:space:]]*#guard([[:space:]]|$)' "$semantics_check" || true)
+  [ "$guard_count" -eq 9 ] || { fail "semantics-check: expected nine guards, found $guard_count"; return 1; }
+  if ! out=$("$LAKE" env lean "$semantics_check" 2>&1); then
+    fail "semantics-check: SemanticsCheck.lean did not elaborate"
+    printf '%s\n' "$out" | tail -30 >&2
+    return 1
+  fi
+  pass "semantics-check (nine guards)"
+}
+
 check_witness() {
-  run_witness_trace "$witness_trace"
+  run_semantics_check && run_witness_trace "$witness_trace"
 }
 
 check_witness_negative() {

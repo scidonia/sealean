@@ -11,7 +11,8 @@ continuous witness:
   declared direct callee still faults `invalidPointer`.
 
 Each `#guard` row is checked by elaboration; the harness runs this file under
-`--witness`.
+`--witness`; the compiler guards also cover empty and nested blocks, whose
+dispatcher levels are bounded by the doubled syntax weight.
 -/
 import Sealean.Newuidmap.Bridge.Pinned
 
@@ -114,6 +115,21 @@ def unknownCallOk : Bool :=
   | .error .invalidPointer => true
   | _ => false
 
+def emptyBlockListOk : Bool :=
+  match compileList CompState.empty [.block []] with
+  | .ok ([.enterScope, .exitScope], _) => true
+  | _ => false
+
+def nestedBlockStmtOk : Bool :=
+  match compileStmt CompState.empty (.block [.block []]) with
+  | .ok ([.enterScope, .enterScope, .exitScope, .exitScope], _) => true
+  | _ => false
+
+def blockBodyOk : Bool :=
+  match compileBody [.block [.null]] with
+  | .ok _ => true
+  | _ => false
+
 end SemanticsCheck
 
 #guard SemanticsCheck.ptrCompoundOk (SemanticsCheck.ptrCompoundExpr "calloc" .libFunc)
@@ -122,3 +138,6 @@ end SemanticsCheck
 #guard SemanticsCheck.aggCompoundOk
 #guard SemanticsCheck.builtinCallOk
 #guard SemanticsCheck.unknownCallOk
+#guard SemanticsCheck.emptyBlockListOk
+#guard SemanticsCheck.nestedBlockStmtOk
+#guard SemanticsCheck.blockBodyOk
