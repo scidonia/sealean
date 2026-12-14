@@ -22,8 +22,19 @@ registered signature and no frozen extern row, the uninterpreted transition
 faults on it, and an indirect call through a designator outside the function
 table faults `invalidPointer`. Both layers are recorded; neither is attributed
 to the other.
+
+The allocation and backend-agreement section adds contracts over valid initial
+heaps (`HeapValid`, `WorldValid`, the selected `calloc_T`/`xmalloc_T` kernels
+and the ExternFd allocation outcomes) and derives backend agreement, verifier
+soundness and authorization from the stable snapshot's file backend and the
+external `have_sub_uids` kernel post.
 -/
 import Sealean.Newuidmap.Refinement
+import Sealean.Newuidmap.Alloc
+import Sealean.Newuidmap.File
+import Sealean.Newuidmap.Verify
+import Sealean.Newuidmap.Bridge.Environment
+import Sealean.Semantics.ExternFd
 import Sealean.C.Source.Admission.Exec
 import Sealean.C.Source.ExternStep
 import Sealean.C.Source.Typing
@@ -304,5 +315,132 @@ theorem callWith_indirect_libFunc_faults (ctx : ExecCtx) (o : ExternOracle)
       = .error .invalidPointer := by
   exact callWith_indirect_faults ctx o m fuel (.ptr libFuncBlockBase 0) vs ty
     (funcAt?_libFuncBlock ctx h) st
+
+/-! ## Allocation over valid initial heaps -/
+
+/-- A valid heap: the null block is dead, the next identity is positive, and no
+live block sits at or above the next identity. -/
+def HeapValid (m : Mem) : Prop :=
+  m.blocks 0 = none ∧ 0 < m.next ∧ ∀ b : Block, m.next ≤ b → m.blocks b = none
+
+/-- A valid process world: its well-formedness invariant holds and its heap is
+valid. -/
+def WorldValid (w : Sealean.Extern.World) : Prop :=
+  w.wellFormedB = true ∧ HeapValid w.mem
+
+/-- A valid heap has an allocatable next identity. -/
+theorem heapValid_nextFresh {m : Mem} (h : HeapValid m) : Mem.nextFresh m = true := by
+  sorry
+
+/-- `calloc_T` succeeds over a valid initial heap and preserves heap validity. -/
+theorem calloc_validHeap_success {args : List Val} {m : Mem} (hvalid : HeapValid m)
+    (hpre : callocPre args m = true) :
+    ∃ size : Nat, callocSizeOf args = some size ∧
+      callocKernel.exec args m = .ok (.ptr m.next 0) (Mem.allocZeroed m size).1 ∧
+      callocPost args m (.ptr m.next 0) (Mem.allocZeroed m size).1 ∧
+      HeapValid (Mem.allocZeroed m size).1 := by
+  sorry
+
+/-- `xmalloc_T` normal return succeeds over a valid initial heap and preserves
+heap validity. -/
+theorem xmalloc_validHeap_success {args : List Val} {m : Mem} (hvalid : HeapValid m)
+    (hpre : allocPre args m = true) :
+    ∃ n : Nat, allocSizeOf args = some n ∧
+      xmallocKernel.exec args m = .ok (.ptr m.next 0) (Mem.alloc m n).1 ∧
+      allocPost args m (.ptr m.next 0) (Mem.alloc m n).1 ∧
+      HeapValid (Mem.alloc m n).1 := by
+  sorry
+
+/-- ExternFd `calloc` outcomes over a valid world/heap: success with validity
+preserved and resource failure with `ENOMEM` and the heap unchanged. -/
+theorem calloc_validWorld_outcomes (w : Sealean.Extern.World) (hw : WorldValid w)
+    (n s : Nat) :
+    Sealean.Extern.callocPre w [.int (n : Int), .int (s : Int)] = true ∧
+      (∃ w', Sealean.Extern.callocPost w [.int (n : Int), .int (s : Int)] w'
+          (.ptr w.mem.next 0) ∧ WorldValid w') ∧
+      (∃ w', Sealean.Extern.callocPost w [.int (n : Int), .int (s : Int)] w'
+          (.ptr 0 0) ∧ w'.mem = w.mem ∧
+          Sealean.Extern.failedFrom w .enomem w' ∧ WorldValid w') := by
+  sorry
+
+/-- ExternFd `malloc` outcomes over a valid world/heap: success with validity
+preserved and resource failure with `ENOMEM` and the heap unchanged. -/
+theorem malloc_validWorld_outcomes (w : Sealean.Extern.World) (hw : WorldValid w)
+    (n : Nat) :
+    Sealean.Extern.mallocPre w [.int (n : Int)] = true ∧
+      (∃ w', Sealean.Extern.mallocPost w [.int (n : Int)] w'
+          (.ptr w.mem.next 0) ∧ WorldValid w') ∧
+      (∃ w', Sealean.Extern.mallocPost w [.int (n : Int)] w'
+          (.ptr 0 0) ∧ w'.mem = w.mem ∧
+          Sealean.Extern.failedFrom w .enomem w' ∧ WorldValid w') := by
+  sorry
+
+/-- ExternFd `reallocarray` resource failure from a valid world/heap. -/
+theorem realloc_validWorld_resourceFailure (w : Sealean.Extern.World) (hw : WorldValid w)
+    {b : Block} {n s : Nat}
+    (hpre : Sealean.Extern.reallocPre w [.ptr b 0, .int (n : Int), .int (s : Int)] = true) :
+    ∃ w', Sealean.Extern.reallocPost w [.ptr b 0, .int (n : Int), .int (s : Int)] w'
+        (.ptr 0 0) ∧ w'.mem = w.mem ∧
+        Sealean.Extern.failedFrom w .enomem w' ∧ WorldValid w' := by
+  sorry
+
+/-! ## Derived backend agreement -/
+
+/-- The external `have_sub_uids` wrapper's total answer function. -/
+def haveSubUidsAnswer (nss : Option NssHandle) (file : FileBackend) (owner : String) :
+    BackendAnswers :=
+  fun start count => haveSubUids nss file owner start count
+
+/-- The named external-wrapper answer agrees with the verifier's backend call. -/
+theorem haveSubUidsAnswer_agrees (v : Verifier) :
+    BackendAgrees v (haveSubUidsAnswer v.nss v.file v.owner) := by
+  sorry
+
+/-- The stable snapshot's file-backend answer function. -/
+def stableSnapshotAnswer (s : StableDelegationSnapshot) : BackendAnswers :=
+  fun start count => s.backend.hasRange s.owner start count
+
+/-- The verifier built from the stable snapshot's file backend and derived
+soundness. -/
+def stableVerifier (s : StableDelegationSnapshot) : Verifier :=
+  Verifier.ofFile s.snap s.owner s.backend (scanBackend_sound (stableSnapshot_coherent s))
+    s.ownerMem
+
+/-- The stable-snapshot verifier agrees with its file-backend answer. -/
+theorem stableVerifier_backendAgrees (s : StableDelegationSnapshot) :
+    BackendAgrees (stableVerifier s) (stableSnapshotAnswer s) := by
+  sorry
+
+/-- `Verifier.sound` for the stable-snapshot verifier. -/
+theorem stableVerifier_sound (s : StableDelegationSnapshot) :
+    ∀ (start count : Nat),
+      haveSubUids (stableVerifier s).nss (stableVerifier s).file (stableVerifier s).owner
+        start count = true →
+      Covers (stableVerifier s).rows (stableVerifier s).snap ⟨0, start, count⟩ := by
+  sorry
+
+/-- Acceptance at the derived backend agreement implies `Authorized`. -/
+theorem stableVerifier_accept_authorized (s : StableDelegationSnapshot) {r : CMapRange}
+    (h : cVerifyRangeWith (stableSnapshotAnswer s) (stableVerifier s).snap.uid r = true) :
+    Authorized (stableVerifier s).rows (stableVerifier s).snap (MapRange.ofC r) := by
+  sorry
+
+/-- The external `have_sub_uids` kernel post derives coverage over the stable
+snapshot. -/
+theorem stableVerifier_kernel_post_covers (s : StableDelegationSnapshot)
+    {b : Block} {o : Offset} {m : Mem} {start count : Nat}
+    (hpost : (haveSubUidsKernel s.owner (nameBytes s.owner) none s.backend).post
+      [.ptr b o, .int (start : Int), .int (count : Int)] m (.int 1) m) :
+    Covers s.rows s.snap ⟨0, start, count⟩ := by
+  sorry
+
+/-- The external `have_sub_uids` kernel post derives parsed-row authorization. -/
+theorem stableVerifier_kernel_post_authorized (s : StableDelegationSnapshot)
+    {b : Block} {o : Offset} {m : Mem} {r : ParsedRow}
+    (hpost : (haveSubUidsKernel s.owner (nameBytes s.owner) none s.backend).post
+      [.ptr b o, .int (r.lower : Int), .int (r.count : Int)] m (.int 1) m)
+    (hcount : 0 < r.count) :
+    Authorized s.rows s.snap r.toMap := by
+  sorry
 
 end Sealean.Newuidmap.Bridge

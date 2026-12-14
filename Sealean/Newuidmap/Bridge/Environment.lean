@@ -25,6 +25,8 @@ admitted closure whose typed bodies arrive only at gate time.
 -/
 
 import Sealean.Newuidmap.RefinementEnv
+import Sealean.Newuidmap.Env
+import Sealean.Newuidmap.File
 import Sealean.C.Source.Admission.Refinement
 import Sealean.C.Source.Admission.Link
 import Sealean.C.Source.Program
@@ -172,6 +174,87 @@ theorem extern_layer_env : (∀ (m : Mem) (vs : List Val), externExec "getpwnam"
 
 theorem closure_env_units : ["subordinateio", "xgetpwnam", "xgetpwuid", "commonio"].all (fun u => closureUnits.contains u) = true := by
   decide
+
+/-- An admitted stable delegation snapshot: the passwd database at load and query
+time, the loaded delegation lines, the caller's uid and name, the load/query
+stability of the passwd snapshot, uniqueness of passwd names, and the caller's
+membership in the query snapshot. -/
+structure StableDelegationSnapshot where
+  loadDb : List PwEntry
+  queryDb : List PwEntry
+  lines : List (List Char)
+  uid : Nat
+  owner : String
+  stable : queryDb = loadDb
+  unique : PwNamesUnique loadDb
+  ownerMem : owner ∈ (snapOf queryDb uid).names
+
+/-- The loaded delegation rows the snapshot's file backend scans. -/
+def StableDelegationSnapshot.rows (s : StableDelegationSnapshot) : List Delegation :=
+  rowsOf s.loadDb s.lines
+
+/-- The caller's identity snapshot at query time. -/
+def StableDelegationSnapshot.snap (s : StableDelegationSnapshot) : IdentitySnapshot :=
+  snapOf s.queryDb s.uid
+
+/-- The file backend built from the stable snapshot's lookup and rows. -/
+def StableDelegationSnapshot.backend (s : StableDelegationSnapshot) : FileBackend :=
+  FileBackend.scan s.snap s.rows
+
+/-- A stable snapshot is coherent with its loaded rows. -/
+theorem stableSnapshot_coherent (s : StableDelegationSnapshot) :
+    SnapshotCoherent s.rows s.snap := by
+  sorry
+
+/-- The stable snapshot's lookup answers only stored, snapshot-owned rows. -/
+theorem stableSnapshot_lookupSound (s : StableDelegationSnapshot) :
+    LookupSound (findRange s.snap s.rows) s.rows s.snap := by
+  sorry
+
+/-- The stable snapshot's lookup answers every snapshot-owned containing row. -/
+theorem stableSnapshot_lookupCovers (s : StableDelegationSnapshot) :
+    LookupCovers (findRange s.snap s.rows) s.rows s.snap := by
+  sorry
+
+/-- The selected `have_range` loop is sound at the stable snapshot. -/
+theorem stableSnapshot_scan_sound (s : StableDelegationSnapshot) :
+    ∀ start stop, scan (findRange s.snap s.rows) s.owner start stop = true →
+      ∀ u, start ≤ u → u ≤ stop →
+        ∃ d ∈ s.rows, OwnerResolves s.snap d ∧ InRange d.start d.count u := by
+  sorry
+
+/-- The selected `have_range` loop is complete at the stable snapshot under
+lookup completeness. -/
+theorem stableSnapshot_scan_complete (s : StableDelegationSnapshot) :
+    ∀ start stop, start ≤ stop →
+      (∀ u, start ≤ u → u ≤ stop →
+        ∃ d ∈ s.rows, OwnerResolves s.snap d ∧ InRange d.start d.count u) →
+      scan (findRange s.snap s.rows) s.owner start stop = true := by
+  sorry
+
+/-- A positive `have_range` answer at the stable snapshot covers the policy
+interval. -/
+theorem stableSnapshot_haveRange_sound (s : StableDelegationSnapshot)
+    {start count : Nat} (h : s.backend.hasRange s.owner start count = true) :
+    Covers s.rows s.snap ⟨0, start, count⟩ := by
+  sorry
+
+/-- A nonempty policy interval covered by the stable snapshot's rows is answered
+positively by the snapshot's file backend. -/
+theorem stableSnapshot_haveRange_complete (s : StableDelegationSnapshot)
+    {start count : Nat} (hpos : 0 < count)
+    (hcov : Covers s.rows s.snap ⟨0, start, count⟩) :
+    s.backend.hasRange s.owner start count = true := by
+  sorry
+
+/-- The C `have_range` transcription covers through the stable snapshot's file
+backend in the admitted non-numeric regime. -/
+theorem stableSnapshot_cHaveRange_covers (s : StableDelegationSnapshot)
+    (hn : NonNumericNames s.loadDb) (ho : NonNumericOwners s.loadDb s.lines)
+    {start count : Nat}
+    (h : cHaveRange s.loadDb s.lines s.owner start count = true) :
+    Covers s.rows s.snap ⟨0, start, count⟩ := by
+  sorry
 
 #print axioms envRows_eq
 #print axioms envObs_eq
