@@ -172,6 +172,12 @@ example : ∃ w', Sealean.Extern.callocPost (Sealean.Extern.World.heapOnly Mem.e
   (calloc_validWorld_outcomes (Sealean.Extern.World.heapOnly Mem.empty)
     emptyValidWorld 2 24).2.2
 
+example : ∃ w', Sealean.Extern.callocPost (Sealean.Extern.World.heapOnly Mem.empty)
+    [.int (2 : Int), .int (24 : Int)] w' (.ptr Mem.empty.next 0) ∧
+    WorldValid w' :=
+  (calloc_validWorld_outcomes (Sealean.Extern.World.heapOnly Mem.empty)
+    emptyValidWorld 2 24).2.1
+
 example : SnapshotCoherent stableAlice.rows stableAlice.snap :=
   stableSnapshot_coherent stableAlice
 
@@ -196,5 +202,11 @@ example : ∃ w', Sealean.Extern.mallocPost (Sealean.Extern.World.heapOnly Mem.e
     WorldValid w' :=
   (malloc_validWorld_outcomes (Sealean.Extern.World.heapOnly Mem.empty)
     emptyValidWorld 4).2.2
+
+example : ∃ w', Sealean.Extern.mallocPost (Sealean.Extern.World.heapOnly Mem.empty)
+    [.int (4 : Int)] w' (.ptr Mem.empty.next 0) ∧
+    WorldValid w' :=
+  (malloc_validWorld_outcomes (Sealean.Extern.World.heapOnly Mem.empty)
+    emptyValidWorld 4).2.1
 
 end Sealean.Newuidmap.Bridge

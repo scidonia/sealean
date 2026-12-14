@@ -37,6 +37,10 @@ open Sealean.C.Source Sealean.C.Source.Admission
 
 def aliceDb : List PwEntry := [⟨"alice", 1000⟩]
 
+/-- A gapped two-row `alice` store: rows at `100` and `500`, each count `1`. -/
+def gappedRows : List Delegation :=
+  [⟨⟨1000, "alice"⟩, 100, 1⟩, ⟨⟨1000, "alice"⟩, 500, 1⟩]
+
 def line (s : String) : List Char := s.toList
 
 /-- The concrete stable delegation snapshot: `alice` with one loaded
@@ -256,5 +260,28 @@ example : ¬ Covers stableAlice.rows stableAlice.snap ⟨0, 100, 3⟩ := by
   simp only [List.mem_cons, List.mem_nil_iff, or_false] at hd
   subst hd
   exact absurd hin (by decide)
+
+private theorem gappedRows_lookup_none :
+    findRange (snapOf aliceDb 1000) gappedRows "alice" 101 = none := by
+  have hnone : firstRow 101 (NameHit "alice" 101) (fun _ h => h.2) gappedRows = none := by
+    simp [firstRow, NameHit, InRange, gappedRows]
+  have hnone2 :
+      firstRow 101 (UidHit (snapOf aliceDb 1000) 101) (fun _ h => h.2) gappedRows = none := by
+    simp [firstRow, UidHit, InRange, gappedRows]
+  simp only [findRange, hnone]
+  rw [ite_eq_left (show "alice" ∈ (snapOf aliceDb 1000).names by
+    simp [snapOf, namesOfUid, aliceDb]), hnone2]
+
+example : (FileBackend.scan (snapOf aliceDb 1000) gappedRows).hasRange
+    "alice" 100 2 = false := by
+  show haveRange (findRange (snapOf aliceDb 1000) gappedRows) "alice" 100 2 = false
+  rw [haveRange_pos _ _ _ _ (by decide)]
+  have hfind : findRange (snapOf aliceDb 1000) gappedRows "alice" 100 =
+      some ⟨⟨⟨1000, "alice"⟩, 100, 1⟩, by decide⟩ := by
+    simp [findRange, firstRow, NameHit, InRange, gappedRows]
+  rw [scan_advance _ "alice" 100 (100 + 2 - 1) (by decide)
+    ⟨⟨⟨1000, "alice"⟩, 100, 1⟩, by decide⟩ hfind (by decide)]
+  change scan (findRange (snapOf aliceDb 1000) gappedRows) "alice" 101 101 = false
+  exact scan_none _ "alice" 101 101 (by decide) gappedRows_lookup_none
 
 end Sealean.Newuidmap.Bridge

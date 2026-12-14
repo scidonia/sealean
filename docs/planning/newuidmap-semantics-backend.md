@@ -131,8 +131,13 @@ The concrete witness `stableAlice` has `loadDb = queryDb = [⟨"alice", 1000⟩]
 `lines = [line "alice:100:2"]`, `uid = 1000`, `owner = "alice"` and rows
 `[⟨⟨1000, "alice"⟩, 100, 2⟩]`. It instantiates coherence, the positive
 `haveRange` answer at `100, 2`, the C transcription under the non-numeric
-premises, and the gap negative example: the interval `⟨0, 100, 3⟩` is not
-covered by the single stored row.
+premises, and the gap negatives: the interval `⟨0, 100, 3⟩` is not covered by
+the single stored row, and the concrete gapped two-row `alice` store
+`gappedRows` (rows at `100, count 1` and `500, count 1`) yields the checked
+`false` answer
+`(FileBackend.scan (snapOf aliceDb 1000) gappedRows).hasRange "alice" 100 2 = false`
+through `haveRange_pos`, `scan_advance` and `scan_none` in both the backend
+fixtures and the environment check file, without adding a `#guard` row.
 
 ## 4. Derived backend agreement
 
@@ -153,14 +158,18 @@ covered by the single stored row.
   snapshot; `stableVerifier_kernel_post_authorized` derives parsed-row
   `Authorized` through `Authorized.of_covers`.
 
-The backend fixtures instantiate the success and resource-failure disjuncts of
-both ExternFd outcomes, the stable snapshot's lookup and agreement,
+Both the backend fixtures and the check file instantiate the success (`.2.1`)
+and resource-failure (`.2.2`) disjuncts of both ExternFd outcomes
+`calloc_validWorld_outcomes` and `malloc_validWorld_outcomes` at
+`World.heapOnly Mem.empty`: success at the fresh-block post
+`.ptr Mem.empty.next 0` with `WorldValid w'`, and resource failure at
+`.ptr 0 0` with unchanged heap, `ENOMEM` and `WorldValid w'`. They also
+instantiate the stable snapshot's lookup and agreement,
 `stableVerifier_accept_authorized` at the non-self-map row `⟨1000, 100, 2⟩`, and
 the kernel-post witness at `nameMem 5 (nameBytes "alice")` through both
 `stableVerifier_kernel_post_covers` and
-`stableVerifier_kernel_post_authorized`. The check file also carries the two
-allocation-success witnesses and the failure witness for `malloc`; no axiom
-outside `{propext, Classical.choice, Quot.sound}` appears.
+`stableVerifier_kernel_post_authorized`; no axiom outside `{propext,
+Classical.choice, Quot.sound}` appears.
 
 ## 5. D2a/D2c rows (accurate record)
 
@@ -214,14 +223,18 @@ rows are cited as recorded; neither is modified by this page's contracts.
 The new gate is `tests/newuidmap/bridge/backend`:
 
 - `Check.lean` prints one `#print axioms` report for each of the 17 census
-  declarations and carries concrete examples for allocation success and
-  resource failure, stable lookup, backend agreement and authorization; it
-  contains no `#guard` rows.
-- `Fixtures.lean` defines `emptyValid`, `emptyValidWorld`, `stableAlice`, the
-  guard rows and the example witnesses; it has 8 `#guard` rows covering
-  `Mem.nextFresh` at `Mem.empty` and `occupiedHeap`, the kernel and ExternFd
-  `callocPre`/`mallocPre`/`reallocPre` rows, the `rowsOf` concrete equality,
-  and `"alice"` membership and `"bob"` non-membership in the snapshot names.
+  declarations and carries concrete examples for kernel allocation success, both
+  ExternFd outcome disjuncts (success and resource failure) for `calloc` and
+  `malloc`, stable lookup, backend agreement and authorization; it contains no
+  `#guard` rows.
+- `Fixtures.lean` defines `emptyValid`, `emptyValidWorld`, `stableAlice`,
+  `gappedRows`, the guard rows and the example witnesses; it has 8 `#guard` rows
+  covering `Mem.nextFresh` at `Mem.empty` and `occupiedHeap`, the kernel and
+  ExternFd `callocPre`/`mallocPre`/`reallocPre` rows, the `rowsOf` concrete
+  equality, and `"alice"` membership and `"bob"` non-membership in the snapshot
+  names. It also carries both disjuncts of each ExternFd `calloc`/`malloc`
+  outcome, the gapped `hasRange ... = false` example and the stable-snapshot
+  witnesses.
 - `run.sh` runs its base rows on every invocation: build
   `Sealean.Newuidmap.Bridge.Authorization`, scan `Authorization.lean` and
   `Environment.lean` for `sorry`, elaborate `Fixtures.lean` and require 8
@@ -312,8 +325,8 @@ The observed source digests on the delivered bytes are:
 | --- | --- |
 | `Sealean/Newuidmap/Bridge/Authorization.lean` | `d5e02b2f02be7bccd149d43bf861e1698b5c788d058d4779a2c6dc3ee252b055` |
 | `Sealean/Newuidmap/Bridge/Environment.lean` | `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470` |
-| `tests/newuidmap/bridge/backend/Check.lean` | `48ef5cbcafc9fe54c25b827fa53ef52491cba96e1fad98d0e894491e463ee7c9` |
-| `tests/newuidmap/bridge/backend/Fixtures.lean` | `5d0d54d8643e93c7d7acb2ac93c88de597f3fc8ba6adc3f25a5aefdbd2550f86` |
+| `tests/newuidmap/bridge/backend/Check.lean` | `42ac9fea8224b973e0541f3d8b63be5a8430c583e62f35eafc7f61933279fa47` |
+| `tests/newuidmap/bridge/backend/Fixtures.lean` | `3b19cea5a4d1dc33ecda9b78d0ee2376913b2d6ea78e17aadd5870e7963e7cef` |
 | `tests/newuidmap/bridge/backend/run.sh` | `12a344a97fc1a3846706d1a801a942e313a4574499aee1403062539bfb04198e` |
 
 The kernel receipts for the two bridge modules were produced on the committed

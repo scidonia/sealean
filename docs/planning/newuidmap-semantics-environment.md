@@ -211,8 +211,11 @@ soundness and completeness, loop soundness and completeness, the positive
 `haveRange` answer at `100, 2`, both the soundness and completeness halves of
 `haveRange`, and `stableSnapshot_cHaveRange_covers` under the non-numeric
 premises. The gap negative example shows `⟨0, 100, 3⟩` is not covered by the
-single stored row; the non-numeric regime remains the boundary of the C
-correspondence, as §5 records.
+single stored row, and the concrete gapped two-row `alice` store `gappedRows`
+(rows at `100, count 1` and `500, count 1`) yields the checked `false` answer
+`(FileBackend.scan (snapOf aliceDb 1000) gappedRows).hasRange "alice" 100 2 = false`
+through `haveRange_pos`, `scan_advance` and `scan_none`; the non-numeric regime
+remains the boundary of the C correspondence, as §5 records.
 
 ## 6.2 D2a/D2c cross-reference
 
