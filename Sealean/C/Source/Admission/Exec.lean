@@ -671,28 +671,17 @@ def blockWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
 
 /-- The machine tower: level `n + 1` runs one step and hands its sub-steps to
 level `n`. Level zero has no fuel left and faults. -/
-def machineAt (ctx : ExecCtx) (o : ExternOracle) : Nat → Machine :=
-  fun fuel =>
-    Nat.rec (motive := fun _ => Machine)
+def machineAt (ctx : ExecCtx) (o : ExternOracle) : Nat → Machine
+  | 0 =>
       { call := fun _ _ _ _ => EvalM.fail .undefinedValue
         block := fun _ _ => EvalM.fail .undefinedValue
         func := fun _ _ _ => EvalM.fail .undefinedValue
         run := fun _ _ _ _ => EvalM.fail .undefinedValue }
-      (fun n ih =>
-        { call := callWith ctx o ih
-          block := blockWith ctx o ih
-          func := runFunctionWith ctx o ih
-          run := runInstrsWith ctx o ih })
-      fuel
-
-namespace machineAt
-
-/-- Compatibility equation for the successor fuel level. -/
-theorem eq_2 (ctx : ExecCtx) (o : ExternOracle) (n : Nat) :
-    (machineAt ctx o (n + 1)).run = runInstrsWith ctx o (machineAt ctx o n) := by
-  rfl
-
-end machineAt
+  | n + 1 =>
+      { call := callWith ctx o (machineAt ctx o n)
+        block := blockWith ctx o (machineAt ctx o n)
+        func := runFunctionWith ctx o (machineAt ctx o n)
+        run := runInstrsWith ctx o (machineAt ctx o n) }
 
 /-! ## Entry points -/
 
