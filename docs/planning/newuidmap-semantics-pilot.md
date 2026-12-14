@@ -30,8 +30,10 @@ boundary, the same posture S2–S4 take.
   `write_full` boundary, S0's parse result and S1's executor refinement (§3);
   the harness and kernel receipt (§8).
 - **Not claimed.** No committed source `Program` for the flow or for any of its
-  units, so no single source run of `main`; no executor run of the closure's
-  bodies; no heap or block correspondence between `WState.obj.mem` and the
+  units, so no single source run of `main`; S6's source-layer flow bridge makes
+  no source `Program` or flow-execution claim (D2c's pinned typed execution
+  witness is separate and §10 records it, not a source `Program` run); no raw
+  executor run of the closure's bodies on the source tree; no heap or block correspondence between `WState.obj.mem` and the
   source `Mem`; no kernel-checked `outOfBounds` for `have_sub_uids` (that fault
   is S2's measured row, §4); no compiler, binary, ABI, linker or machine-code
   correspondence; no kernel application; no claim about the target file.
@@ -136,6 +138,10 @@ functions at `:1241`. O2's transition half is `extern_layer_strtoumax`
 (`Bridge/Serialization.lean:482`); its row half is `haveSubUids_no_row` (`:218`)
 and `seprintf_not_a_row` (`:528`).
 
+The pinned typed execution witness in §10 is separate from S6's source-Program
+obstruction O1–O3: it runs the actual imported bodies over the committed typed
+artifact through the typed executor, not a source `Program`.
+
 The frame fault itself is **S2's measured row**, not a theorem of this item:
 the old `openFrame` packed sizing allocated 45 bytes while the `.decl` handler
 places `status` at `alignTo 41 4 = 44` with extent four, ending at 48. The
@@ -179,7 +185,7 @@ the two-row request, and `Fixtures.lean:26` decides
 | level | state |
 | --- | --- |
 | parse | transcription equality all-input (`getMapRanges_refines`); the C conversion is S0's measured obstruction; `flow_getMapRanges` states the C parse equation from the `parseRows = some rs` premise |
-| authorization | S2's decision equality and rejections all-input at `BackendAgrees`; the executor cannot reach a non-empty decision (measured frame fault) |
+| authorization | S2's decision equality and rejections all-input at `BackendAgrees`; the frame fault was repaired by D1/D2a and the pinned typed-execution witness in §10 reaches a non-empty decision |
 | serializer | S3's transfer to `SourceRequestBytes` conditional on `ExecutorRefines` and the run, the value, the payload and heap agreement; `seprintf` has no transition or row |
 | write | S4's transcription side all-input three-way, the two concrete `write` steps, and the value-only executor transfer; G1–G3 open |
 | flow | the six outcomes composed at the per-unit boundary; O1–O3 pin the absent raw run |
@@ -295,7 +301,8 @@ its set fails the gate. No module in the change carries `sorryAx`, `sorry`, an
 ## 9. What is not claimed
 
 - That the C semantics executes the flow, or any of its units' bodies, on this
-  tree. O1–O3 are the reasons; no committed term exists to reduce.
+  tree (S6's source-layer non-claim; §10 is the pinned typed-executor witness,
+  not a source `Program` run). O1–O3 are the reasons; no committed term exists to reduce.
 - That `hagree` is discharged by a heap correspondence: it holds at the
   zero-payload witness by `rfl`, but no block correspondence between the
   executor's `WState.obj.mem` and the source `Mem` is proved, and the identity
@@ -308,3 +315,119 @@ its set fails the gate. No module in the change carries `sorryAx`, `sorry`, an
   executor's cell is the channel (S1 §8), and S4's `EINTR` retry stays outside
   the frozen row.
 - Anything about the target file's bytes or a partial prefix outside `Mem`.
+
+## 10. Pinned typed execution witness (D2c)
+
+This section records the pinned typed execution witness over the committed
+typed artifact `tests/newuidmap/bridge/pinned/closure.typed.txt` (bound by
+`pin.tsv` to upstream shadow-utils commit
+`038dee1daf6f100f1c5f290d70c0f2aff79c6b37`, the recorded profile config
+fingerprint and the 38 AST/layout dumps). The module is
+`Sealean/Newuidmap/Bridge/Pinned.lean`; it imports the pinned admission module
+read-only, keeps `Bridge/Pilot.lean` and `Bridge/Interface.lean`, and adds the
+witness state, oracle, entry unit, and 11 theorems.
+
+**Fixture and entry.** The genuine-grant row has distinct inside/outside
+fields: `witnessRowUpper = 1000`, `witnessRowLower = 100000`,
+`witnessRowCount = 1`, owner `"alice"` and `pwUid = 1000`; the rendered row is
+`1000 100000 1\n` (`witnessRowBytes`), formatted by `%lu %lu %lu\n` at
+buffer size 67. `witnessState` fixes the explicit block layout: passwd record
+with `pw_uid = 1000`, shareable owner/argument/format strings, argument vector
+pointers, fd 0 on `"uid_map"`, primed `subordinate_uid_db` (`alice:100000:1`)
+and the self-map/refusal range blocks, and the NSS flag/pointer globals.
+`witnessEntryFunc` (`d2Witness`) calls `get_map_ranges`, calls the pinned
+`verify_ranges` through the sixth parameter (indirect dispatch to its pinned
+static address), then calls `write_mapping`; `witnessFuel = 1024`.
+`WitnessStateReady witnessState` is checked by kernel reduction.
+
+**External services.** `WitnessOracleContract witnessOracle` names every
+external service on the path. Frozen row posts apply to `calloc`, `fopen`,
+`__errno_location`, `strcmp`, `bzero`, `geteuid`, `syscall` at 126, `write`,
+`close`, `free`, `__builtin_c23_va_start`, `__builtin_va_end`, and the frozen
+`vsnprintf` post; the four witness-local named contracts are `WitnessBase0Post`
+for base-0 `strtoimax`/`strtoumax`, `WitnessVsnprintfRowPost` for the exact
+rendered row bytes, `WitnessReallocarrayNullPost` for null-base `reallocarray`,
+and `WitnessSyscallOpenat2Post` for `syscall(437, ...)` returning modeled fd 0
+with fd 0 pre-installed at `"uid_map"`.
+
+**Theorems and trace.** The 11 kernel-checked theorems are
+`witness_imported_bodies`, `witnessState_ready`,
+`witness_verify_ranges_dispatch`, `witnessOracle_realizes`,
+`witness_stages`, `witness_continuous`, `have_range_grant_reachable`,
+`selfmap_branch_reachable`, `verify_range_refusal_reachable`,
+`witness_row_encoding` and `pinned_witness_delivery`
+(`witness_continuous` is the continuous entry witness). The staged trace rows
+in `tests/newuidmap/bridge/pinned/trace.tsv` are `C1` conversion
+`1000,100000,1`, `V1` grant/verification, `V2` self-map branch, `V3` refusal,
+`F1` formatted row and write length 14, `W1` entry result 0 and exact file
+bytes, and `R1` ready state. The pinned harness `tests/newuidmap/bridge/pinned/run.sh`
+selects `--witness-axioms`, `--witness` and `--witness-negative`; the
+`--witness-axioms` row requires 11 theorem reports and eight witness guards,
+`--witness` requires the seven trace rows, and `--witness-negative` carries
+positive controls plus three mutation rejections. The witness identity is the
+row of 11 theorem names and the seven trace rows above; no theorem is advertised
+beyond that kernel-checked row.
+
+**Compiler and evaluator guards.** `tests/newuidmap/bridge/pinned/SemanticsCheck.lean`
+elaborates nine `#guard` rows under `--witness`: scalar compound literals in
+`Eval.lean` evaluate to the stored scalar value while aggregate compound
+literals keep the fresh object's address; direct declared library calls with no
+program body in `Exec.lean` dispatch the frozen extern row when `libSig` names
+one and otherwise keep the `invalidPointer` fault; and the evaluator and
+compiler recursions in `Eval.lean` and `Exec.lean` use explicit `Nat.rec`
+dispatchers, with `compileStmt`/`compileList` bounding statement and list
+levels by `2 * stmtWeight` and `2 * blockWeight + 1`; empty, nested and function
+body blocks are covered by the compiler guards. The witness definitions and
+theorem statements are those listed above.
+
+**Trust boundary and exclusions.** Trusted machinery: the committed typed
+artifact and its manifest/regeneration pin, Clang AST/layout dumps and the
+recorded atomic shim, the pinned admission elaboration, and the 85 frozen
+extern contracts. Not claimed: no source `Program` for the pinned units, no
+compiler/ABI/binary/linker/machine/kernel-installation correspondence, no live
+NSS/plugin/store equality, no general conversion/formatter/allocation/file
+contracts (D3a/D3b), no all-input write-request theorem (D4), and no relational
+reconciliation (D5). `verify_ranges` is reached only via the pinned address and
+indirect dispatch. The pinned page (§6) records the pinned artifact's scope;
+this section records the typed-execution witness.
+
+The witness axiom census on the delivered bytes reports no axioms for
+`witness_imported_bodies` and `witness_row_encoding`, `propext` for
+`witness_verify_ranges_dispatch`, and `propext`, `Classical.choice`,
+`Quot.sound` for the other eight witness theorems; no row contains `sorryAx`.
+
+| declaration | axioms |
+| --- | --- |
+| `witness_imported_bodies` | none |
+| `witnessState_ready` | propext, Classical.choice, Quot.sound |
+| `witness_verify_ranges_dispatch` | propext |
+| `witnessOracle_realizes` | propext, Classical.choice, Quot.sound |
+| `witness_stages` | propext, Classical.choice, Quot.sound |
+| `witness_continuous` | propext, Classical.choice, Quot.sound |
+| `have_range_grant_reachable` | propext, Classical.choice, Quot.sound |
+| `selfmap_branch_reachable` | propext, Classical.choice, Quot.sound |
+| `verify_range_refusal_reachable` | propext, Classical.choice, Quot.sound |
+| `witness_row_encoding` | none |
+| `pinned_witness_delivery` | propext, Classical.choice, Quot.sound |
+
+The kernel receipt for `Sealean/Newuidmap/Bridge/Pinned.lean` is retained
+outside the repository. It binds the committed module bytes (source sha256
+`3973545da221a0008dbce8143efde89a9f76173b62b342665747c2d7bf280573`), target
+`Sealean`, toolchain `leanprover/lean4:v4.35.0`, and a fresh whole-module build
+(`provenance.kind = "fresh"`, `status = "completed"`, `Build completed
+successfully (42 jobs).`) with 2414 import rows and the 11 assumption rows.
+The root OLean sha256 is
+`12b95b72093bc7d952a30804f0206b0cde72317f7f3fc1cd4f0810136f2e7f53`, the
+setup sha256 is
+`9411bc37790526f4eba0db54ad979c53b3e8e9443d6cb101bd11bd3b596eb970`, the
+trace `module.olean.trace` sha256 is
+`ef4b55d759b4b4666cd105a28c0a161e3041a11e01dbdd4d7d902c9c2a3e7bbc`, the
+build log sha256 is
+`fa132569be5395a31f1d163b45158e6449331dd0c85396a380238d86248d3ef8`, the
+assumption report `axioms.txt` sha256 is
+`b64724a126f9f0c18b664f845ddf70a288bbc564b8f33b847e9393eae217d70e`, the
+`proof-receipt.json` sha256 is
+`67d71ff6f965c054c69f7ba33936585f8e39e6db0db54f29de6558a37e8f8cd9`, and
+the `omp-proof axioms` report sha256 is
+`e767ba25d622a5fcaeb6a5e6292a3e3c61ff88509ffd984ce59ae8fcb5dd623f`. The
+axiom replay exits 0 with every `excess` list empty.
