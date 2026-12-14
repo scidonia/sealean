@@ -542,7 +542,8 @@ theorem writeTranscribe_witness :
 /-! ## Write-request corollaries -/
 
 theorem requestBytes_decode (rs : List ParsedRow) :
-    decode (requestBytes rs) = some (RowsToC rs) := by sorry
+    decode (requestBytes rs) = some (RowsToC rs) := by
+  simpa [requestBytes] using decode_encode (RowsToC rs)
 
 theorem writeRequest_request_full {v : Verifier} {is : List RowInputs}
     {rows : List ParsedRow} {m₀ m : Mem} {buf : Block} {fd : Nat}
@@ -558,18 +559,26 @@ theorem writeRequest_request_full {v : Verifier} {is : List RowInputs}
              .int ((requestBytes rows).length : Int)] m = true ∧
         (writeFullKernel buf 0 (requestBytes rows).length res).post
             [.int (fd : Int), .ptr buf 0,
-             .int ((requestBytes rows).length : Int)] m (.int res) m) := by sorry
+             .int ((requestBytes rows).length : Int)] m (.int res) m) := by
+  have hwm := newuidmapWrite_request_writeMapping h
+  obtain ⟨-, hbytes, hinit⟩ := writeMapping_spec hwm
+  obtain ⟨-, -, -, -, -, hdec, hauth⟩ := writeRequest_authorized h
+  refine ⟨hwm, hbytes, hinit, hdec, hauth, ?_⟩
+  intro res hres
+  exact writeRequest_post (fd := fd) h hres
 
 theorem writeRequest_rejected_no_request {v : Verifier} {is : List RowInputs}
     {m : Mem} (h : verifyInputs v is = none) :
     newuidmapWrite v is m = .rejected ∧
-      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by sorry
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by
+  exact ⟨newuidmapWrite_rejected h m, writeRequest_rejected h m⟩
 
 theorem writeRequest_allocFailure_no_request {v : Verifier} {is : List RowInputs}
     {rows : List ParsedRow} (hv : verifyInputs v is = some rows)
     (hb : RowsBounded (RowsToC rows)) {m : Mem} (hm : Mem.nextFresh m = false) :
     newuidmapWrite v is m = .allocFailure ∧
       XmallocExit [.int ((bufSize (RowsToC rows).length : Int))] m ∧
-      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by sorry
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by
+  exact writeRequest_allocFailure hv hb hm
 
 end Sealean.Newuidmap.Bridge
