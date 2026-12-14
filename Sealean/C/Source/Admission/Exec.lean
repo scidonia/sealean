@@ -456,7 +456,7 @@ def finishReturn (frame : Frame) (st : WState) (fl : Flow) :
         | .error e => .error e
         | .ok v' =>
             if frame.retTy.isScalar then
-              match frame.retTy.toOTy? with
+              match ctyToOTy? frame.retTy with
               | none => .error .badChunk
               | some t =>
                   match storeScalar st.obj
@@ -590,7 +590,20 @@ def runFunctionWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
                   | .error e => .error e
                   | .ok (st4, v) => .ok (st4, .normal, some v)
 
-/-- Dispatch one call. -/
+/-- Dispatch a library call through the extern step and convert its value to
+the call expression's type. -/
+def externCall (o : ExternOracle) (st : WState) (name : String)
+    (vs : List Val) (ty : CTy) : EvalM Val := do
+  match externStep o st name vs with
+  | .error e => EvalM.fail e
+  | .ok (st', v) => do
+      EvalM.set st'
+      convertM ty v
+
+/-- Dispatch one call. A declaration of a library signature that has no
+project definition in the link table is dispatched through the extern step, so
+the compiler builtins and undeclared-in-body libc symbols route to their
+inventory rows; an unknown direct callee still faults `invalidPointer`. -/
 def callWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
     Nat → Callee → List Val → CTy → EvalM Val
   | 0, _, _, _ => EvalM.fail .undefinedValue
@@ -599,18 +612,17 @@ def callWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
       match callee with
       | .direct name lib =>
           if lib then
-            match externStep o st name vs with
-            | .error e => EvalM.fail e
-            | .ok (st', v) => do
-                EvalM.set st'
-                convertM ty v
+            externCall o st name vs ty
           else
             match st.currentUnit with
             | none => EvalM.fail .undefinedValue
             | some u =>
                 match ctx.funcOf? u name with
                 | some f => m.func fuel f vs
-                | none => EvalM.fail .invalidPointer
+                | none =>
+                    match libSig name with
+                    | some _ => externCall o st name vs ty
+                    | none => EvalM.fail .invalidPointer
       | .indirect v =>
           match ctx.funcAt? v with
           | some f => m.func fuel f vs
@@ -638,8 +650,7 @@ def blockWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
 
 /-- The machine tower: level `n + 1` runs one step and hands its sub-steps to
 level `n`. Level zero has no fuel left and faults. -/
-def machineAt (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat) : Machine :=
-  match fuel with
+def machineAt (ctx : ExecCtx) (o : ExternOracle) : Nat → Machine
   | 0 =>
       { call := fun _ _ _ _ => EvalM.fail .undefinedValue
         block := fun _ _ => EvalM.fail .undefinedValue
@@ -650,8 +661,6 @@ def machineAt (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat) : Machine :=
         block := blockWith ctx o (machineAt ctx o n)
         func := runFunctionWith ctx o (machineAt ctx o n)
         run := runInstrsWith ctx o (machineAt ctx o n) }
-termination_by fuel
-decreasing_by omega
 
 /-! ## Entry points -/
 

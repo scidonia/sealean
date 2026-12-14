@@ -34,6 +34,40 @@ open Sealean Sealean.C.Obj
 
 /-! ## Types as arithmetic types -/
 
+-- A structurally recursive projection from admitted C types to object-model
+-- types, matching `CTy.toOTy?` and reducible in the kernel.
+mutual
+def ctyToOTyList : List CTy → Option (List OTy)
+  | [] => some []
+  | t :: ts =>
+      match ctyToOTy? t, ctyToOTyList ts with
+      | some a, some as => some (a :: as)
+      | _, _ => none
+
+def ctyToOTy? : CTy → Option OTy
+  | .void => some .void
+  | .i8 => some .i8
+  | .u8 => some .u8
+  | .i16 => some .i16
+  | .u16 => some .u16
+  | .i32 => some .i32
+  | .u32 => some .u32
+  | .i64 => some .i64
+  | .u64 => some .u64
+  | .ptr t =>
+      match ctyToOTy? t with
+      | some u => some (.ptr u)
+      | none => some (.ptr .void)
+  | .array t n => (ctyToOTy? t).map (fun u => .array u n)
+  | .record name size align => some (.record name size align)
+  | .opaque _ => none
+  | .enum name base => (ctyToOTy? base).map (fun b => .enum name b)
+  | .func ret params variadic =>
+      match ctyToOTy? ret, ctyToOTyList params with
+      | some r, some ps => some (.func r ps variadic)
+      | _, _ => none
+end
+
 namespace CTy
 
 /-- The arithmetic type of a C type: an enum is its base, a pointer is the
@@ -162,7 +196,7 @@ def zeroRefObj (obj : ObjMem) (r : Ref) (n : Nat) : Except Fault ObjMem :=
 aggregate by copying the source object's bytes. -/
 def storeAtObj (obj : ObjMem) (r : Ref) (ty : CTy) (v : Val) : Except Fault ObjMem :=
   if ty.isScalar then
-    match ty.toOTy? with
+    match ctyToOTy? ty with
     | some t => storeScalar obj r t v
     | none => .error .badChunk
   else
@@ -183,7 +217,7 @@ def readLValue (lv : LValue) : EvalM Val := do
           | .ok v => EvalM.pure v
   | none =>
       if lv.ty.isScalar then
-        match lv.ty.toOTy? with
+        match ctyToOTy? lv.ty with
         | some t =>
             match loadScalar st.obj lv.ref t with
             | .error f => EvalM.fail f
@@ -206,7 +240,7 @@ def writeLValue (lv : LValue) (v : Val) : EvalM Unit := do
       | _ => EvalM.fail .undefinedValue
   | none =>
       if lv.ty.isScalar then
-        match lv.ty.toOTy? with
+        match ctyToOTy? lv.ty with
         | some t =>
             match storeScalar st.obj lv.ref t v with
             | .error f => EvalM.fail f
@@ -478,7 +512,12 @@ def evalExpr (ctx : ExecCtx) (h : Hooks) : Nat → TExpr → EvalM Val
         let r := Mem.alloc st.obj.mem extent
         EvalM.set (st.setObj { st.obj with mem := r.1 })
         initInto ctx h fuel { block := r.2, off := 0 } ty (.list inits)
-        EvalM.pure (.ptr r.2 0)
+        -- A scalar compound literal is an lvalue converted to its stored value;
+        -- an aggregate compound literal is represented by the object's address.
+        if ty.isScalar then
+          readRef { block := r.2, off := 0 } ty
+        else
+          EvalM.pure (.ptr r.2 0)
     | .unary op e ty =>
         match op with
         | .address =>

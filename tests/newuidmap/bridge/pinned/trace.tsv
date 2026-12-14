@@ -1,0 +1,8 @@
+# kind	key	value
+row	C1	convert=1000,100000,1
+row	V1	grant=1,have_sub_uids=1,verify_range=1
+row	V2	selfmap=1
+row	V3	refusal=0
+row	F1	format=1000 100000 1\n,write_len=14
+row	W1	entry=0,file=1000 100000 1\n
+row	R1	state=ready
