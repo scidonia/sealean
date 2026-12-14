@@ -610,8 +610,9 @@ payload, heap or projection premise its own observable needs (T10–T13). The
 composition is therefore "transcription-refines-theory",
 "transcription-is-the-body" and
 "executor-refines-source-at-one-observable-under-a-named-premise". This record
-states the first as proved, the third as proved at each named observable, and
-the second as trusted.
+states the first as proved, the second as trusted, and the third as the
+conditional executor-side bridge theorems of §14.5, each under its named
+premise.
 
 The admitted input space is: any `s : List Char`; `lo ≤ hi ≤ convU64Max`; an
 `argv` at the read shape (`0 ≤ ranges`, `is.length = ranges.toNat`,
@@ -789,8 +790,8 @@ receipt binds and the build's job count:
 
 Each receipt's provenance is `kind = fresh`, `status = completed`, and its
 toolchain is `leanprover/lean4:v4.35.0`. The receipt paths and the trace and
-build-log digests are on the corresponding item page's §8, so this record adds
-no run-state path. `Interface.lean` is the one row that is not a receipt's
+build-log digests are on the corresponding item page's checks-and-receipt
+section, so this record adds no run-state path. `Interface.lean` is the one row that is not a receipt's
 bound module: its bytes are the committed bytes S0 records, and it is in
 `Conversion.lean`'s import closure.
 
@@ -1212,8 +1213,8 @@ quantification over the admitted space is.
 The bridge censuses and the semantics-coverage ladder are regression checks of
 the same kind: they pin the admitted surface — the bridge directory's
 containment, the construct census on both sides, the errno projection and the
-ladder's per-kind dispositions — and they pin determinism by comparing two
-invocations byte for byte. They are not soundness evidence. They do not displace
+ladder's per-kind dispositions — and the replay gate pins determinism by
+comparing two invocations byte for byte. They are not soundness evidence. They do not displace
 T3: no census equates a transcription with its typed body, and no ladder row
 states a theorem about a closure body. §14's quantification and the
 kernel-checked bridge statements of §14.5 are the evidence; this section governs
@@ -1296,8 +1297,7 @@ double-count.
 are recorded here. The docstrings at
 `Sealean/C/Source/Admission/Refinement.lean:13` and `:49` describe
 `int seven(void)` while `sevenFunc.ret := .u64` and the coverage page's witness
-is `uint64_t seven(void)`; the same defect has been recorded under the module
-label `Sealean/Newuidmap/Refinement.lean`, which is not where those lines are.
+is `uint64_t seven(void)`.
 `Sealean/C/Source/Admission/Reconcile.lean:155` defines an unused `mallocW0`.
 And the S1 run plan's C3 evidence cites `$HOME/r0-build2` while that item's runs
 used `$HOME/r0-build3`; the record's own refinement block at §19 legitimately
