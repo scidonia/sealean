@@ -289,8 +289,11 @@ theorem pinned_conversion_externStep :
 ```
 
 The concrete pinned executor call consumes the conversion contract at the upper
-witness string `"1000"`, returning `.int 1000` with no `ERANGE` and leaving the
-end pointer stored at offset `4` of the range block.
+witness string `"1000"`, returning `.int 1000` with no `ERANGE`. Its end-pointer
+argument is `.ptr witnessSelfmapRangeBlock 0`, so the store writes the pointer
+`.ptr witnessArgUpperBlock 4` at offset `0` of `witnessSelfmapRangeBlock`;
+offset `4` is the consumed end within the upper-string block. The V17 statement
+itself asserts only the successful result, returned value and `errno` readback.
 
 **V18 — `pinned_conversion_consumer`.**
 
@@ -324,8 +327,10 @@ theorem pinned_conversion_consumer :
 V18 combines `witnessOracle_realizes` and `witness_stages` with the concrete
 `externStep` consumption of V17. It asserts `WitnessOracleContract witnessOracle`
 and the full pinned-row stage chain, not a global `Base0OracleContract`; the
-reason is the W1 scope wall in §1. V16 remains the single derivation of the
-base-0 post at the pinned argument strings, and V18's proof uses it.
+reason is the W1 scope wall in §1. V16 is the standalone exact-post contract
+over the three pinned witness argument strings and is not a premise of V18;
+V17 derives its own concrete upper-string post, and V18's proof consumes V17
+and `witness_stages` (a deviation from the plan's step 1.8 wording).
 
 ## 6. Checks and negative controls
 
@@ -415,8 +420,7 @@ the remote elaboration (all within `{propext, Classical.choice, Quot.sound}`, no
 | `pinned_conversion_consumer` | `propext`, `Classical.choice`, `Quot.sound` |
 
 The module has no `sorry`, no `axiom` declaration and no `native_decide`. The
-receipt evidence directory is the external `evidence-d3a` directory
-(`run/sealean-newuidmap/evidence-d3a` under the session's evidence root), with the
+receipt evidence directory is the external `evidence-d3a` directory, with the
 receipt artifacts:
 
 ```text

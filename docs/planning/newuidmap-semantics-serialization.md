@@ -287,9 +287,10 @@ term; the page does not claim it as evidence.
 
 The harness is `bash tests/newuidmap/bridge/serialization/run.sh`; its
 `--dumps` mode additionally reads the recorded closure dumps and checks the
-admitted `write_mapping` body's shape. The kernel receipt and its supporting
-artifacts live in an evidence directory outside the tree, at
-`run/sealean-newuidmap/evidence-s3/evidence-s3` under the run root:
+admitted `write_mapping` body's shape.
+
+The current D3a receipt evidence directory is the external `evidence-d3a`
+directory; the current page and module declare:
 
 ```text
 census rows: 5
@@ -297,10 +298,6 @@ guard rows: 18
 axioms: 36
 module digest: sha256:b7d124035106e3cd5655684440963a1a13807cb2619771317877b03d627179f5
 ```
-
-The current D3a receipt evidence directory is the external `evidence-d3a`
-directory (`run/sealean-newuidmap/evidence-d3a` under the session's evidence
-root):
 
 ```text
 evidence-d3a/serialization/proof-receipt.json
@@ -328,7 +325,9 @@ sha256 `9192c12a217094da52a9df34d584d73d52e2af7ca0585c3a1c8d9cb1acb6fbc2`;
 and `base-pins.json` has sha256
 `bcb5e98fdcca23bd20ac2d74d69b530273dc32631800f4b43ee59800cc9d0a5f`. The
 `omp-proof axioms` replay exits 0 with all 36 rows and every `excess` list empty.
-The earlier S3 record, retained as history, bound source
+The earlier S3 record, retained as history at
+`run/sealean-newuidmap/evidence-s3/evidence-s3`, recorded the earlier module
+counts `guard rows: 10` and `axioms: 28`, bound source
 `bc184c6a51169d2d028cb68cef3c4f7fb4f0f8995d9c6e77e6e15c47689a11b6`, trace
 sha256 `6c583979689acaf16c8ec70c6ee07b6c53154afd215fc5d07fed250fe07db994`,
 build-log sha256 `0fce8ad5d05b355dcdede73949958d1595dff8e0650e223f6a11b87c34d66069`,
