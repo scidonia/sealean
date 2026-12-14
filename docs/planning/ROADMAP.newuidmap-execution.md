@@ -62,6 +62,11 @@ kernel receipt.
   the stored scalar value; `Sealean/C/Source/Admission/Eval.lean` is added to
   D2c's owned paths for the scalar compound-literal value fix, with regression
   rows in the pilot/pinned checks and the deviation recorded on the pilot page.
+  It also measured direct calls to declared library functions with no typed
+  body (the compiler builtins in `seprintf`), which the checker emits as direct
+  calls; `Sealean/C/Source/Admission/Exec.lean` is added to D2c's owned paths so
+  a direct call with no program body falls back to the frozen extern row when
+  one exists, preserving the invalidPointer fault otherwise.
 - **Remaining split.** After D1, the execution path is D2a (tentative globals and
   reachability), D2b (pinned admission artifact and regeneration), D2c (pinned
   continuous witness), then D3a (conversion and formatter contracts) and D3b
@@ -235,6 +240,7 @@ boundary; no `sorryAx` and no unrecorded axiom.
         "Sealean/Newuidmap/Bridge/Interface.lean",
         "Sealean/Newuidmap/Bridge/Pinned.lean",
         "Sealean/C/Source/Admission/Eval.lean",
+        "Sealean/C/Source/Admission/Exec.lean",
         "tests/newuidmap/bridge/pilot",
         "tests/newuidmap/bridge/pinned",
         "docs/planning/newuidmap-semantics-pilot.md"
