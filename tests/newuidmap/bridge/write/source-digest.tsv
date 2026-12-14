@@ -1,0 +1,3 @@
+1946c1b5d358bcf7373100ef3bebbc1a2fa19164e4f35e255ee1614c449f275a  Sealean/Newuidmap/Bridge/Write.lean
+e62f6b5490d3e00a84a50bd0fce80d4d4803a258232088f55dcbd4a1d6880ffa  tests/newuidmap/bridge/write/Check.lean
+c31898c634e6d01ed2c44411cf4d7427184b7bc5d4e92a15b3bf50b295a9b22d  tests/newuidmap/bridge/write/Fixtures.lean

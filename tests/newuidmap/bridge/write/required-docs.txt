@@ -1,0 +1,8 @@
+write_full
+EIO
+EINTR
+xmalloc
+value-only
+no committed
+all admitted inputs
+residuals: 3
