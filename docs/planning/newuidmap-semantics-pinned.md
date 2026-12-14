@@ -36,9 +36,14 @@ The manifest binds:
 | pin | `c/newuidmap/admission/profile.tsv` | `177c5770bf6e112f0a43ccbb7ca68e4206e570866a68285406e91e2047a277e0` |
 | shim | `tests/newuidmap/refinement/admission/atomic-shim.h` | `e1c8bc5d22c7c110c242e0996cac95a0eb05f91cd17e539707ba882303b25ec6` |
 | shim | `tests/newuidmap/refinement/admission/shim-nss.sh` | `9863f5012927b2bc426ed070717030e6de36396200d133d8a31dfbea75b299f3` |
-| root | `source` | `/home/sa_109093299163291667573/shadow-bootstrap` |
-| root | `build` | `/home/sa_109093299163291667573/build-shadow-r0` |
+| root | `source` | recorded AST source root, literal below |
+| root | `build` | recorded AST build root, literal below |
 | artifact | `tests/newuidmap/bridge/pinned/closure.typed.txt` | `bece737753fa5233eb2dc0bac13bb11012bf4f34b726f12e2a38061ba8ffa48c` |
+
+```text
+root / source = /home/sa_109093299163291667573/shadow-bootstrap
+root / build  = /home/sa_109093299163291667573/build-shadow-r0
+```
 
 The remaining 38 manifest rows bind dump files: 36 regular AST/layout dumps
 (eighteen units, each with one AST and one layout file) and two separately named shim `nss` dumps. The ordinary `nss` pair is pinned as regular-dump
