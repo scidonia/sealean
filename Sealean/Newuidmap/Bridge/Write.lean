@@ -539,4 +539,37 @@ theorem writeTranscribe_witness :
   · simp only [writeTranscribe, hreq, cWriteFull_wrote_failed _ hcount]
     rw [htake]
 
+/-! ## Write-request corollaries -/
+
+theorem requestBytes_decode (rs : List ParsedRow) :
+    decode (requestBytes rs) = some (RowsToC rs) := by sorry
+
+theorem writeRequest_request_full {v : Verifier} {is : List RowInputs}
+    {rows : List ParsedRow} {m₀ m : Mem} {buf : Block} {fd : Nat}
+    (h : newuidmapWrite v is m₀ = .request rows buf m) :
+    writeMapping m₀ rows = some (buf, m) ∧
+      BytesAt m buf 0 (requestBytes rows) ∧
+      Mem.InitializedRange m buf 0 (requestBytes rows).length ∧
+      decode (requestBytes rows) = some (RowsToC rows) ∧
+      (∀ c ∈ RowsToC rows, Authorized v.rows v.snap (MapRange.ofC c)) ∧
+      (∀ res : Int, res = 0 ∨ res = -1 →
+        (writeFullKernel buf 0 (requestBytes rows).length res).pre
+            [.int (fd : Int), .ptr buf 0,
+             .int ((requestBytes rows).length : Int)] m = true ∧
+        (writeFullKernel buf 0 (requestBytes rows).length res).post
+            [.int (fd : Int), .ptr buf 0,
+             .int ((requestBytes rows).length : Int)] m (.int res) m) := by sorry
+
+theorem writeRequest_rejected_no_request {v : Verifier} {is : List RowInputs}
+    {m : Mem} (h : verifyInputs v is = none) :
+    newuidmapWrite v is m = .rejected ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by sorry
+
+theorem writeRequest_allocFailure_no_request {v : Verifier} {is : List RowInputs}
+    {rows : List ParsedRow} (hv : verifyInputs v is = some rows)
+    (hb : RowsBounded (RowsToC rows)) {m : Mem} (hm : Mem.nextFresh m = false) :
+    newuidmapWrite v is m = .allocFailure ∧
+      XmallocExit [.int ((bufSize (RowsToC rows).length : Int))] m ∧
+      ¬ WriteResult.IsRequest (newuidmapWrite v is m) := by sorry
+
 end Sealean.Newuidmap.Bridge
