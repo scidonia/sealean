@@ -141,13 +141,21 @@ policy, the pinned check-and-format path and the `/etc/subuid` environment. A
 kernel-checked refinement extends it to the pinned shadow-utils closure at a stated
 boundary: its theorems relate Lean transcriptions of the admitted control flow to
 the theory for every admitted input, while the agreement between each transcription
-and its admitted typed IR body is a named premise, not a theorem, so the
-source-level reading holds only through that premise. Neither part claims compiler,
-binary, ABI, linker, machine-code or kernel-application correspondence.
+and its admitted typed IR body is a named premise (T3), not a theorem, so the
+source-level reading holds only through that premise. A C-semantics bridge
+programme continues the refinement and narrows that premise at named boundaries:
+per unit, under an enumerated interface or heap premise, a kernel-checked theorem
+relates an execution over the toolkit's C semantics to the transcription or the
+theory at one stated observable, while the whole-body execution of a closure
+function and a single raw run of `main` remain measured and open. Neither part
+claims compiler, binary, ABI, linker, machine-code or kernel-application
+correspondence.
 
 - [docs/newuidmap.md](docs/newuidmap.md) — the programme record: the model theorem chain, axioms, source gates, build and differential results and boundary, and §13–§19's refinement theorem, axioms, admission gate, trusted contracts and exclusions.
 - [docs/planning/ROADMAP.newuidmap.md](docs/planning/ROADMAP.newuidmap.md) — the N0–N14 work DAG.
 - [docs/planning/ROADMAP.newuidmap-refinement.md](docs/planning/ROADMAP.newuidmap-refinement.md) — the R0–R8 refinement DAG.
+- [docs/planning/ROADMAP.newuidmap-semantics.md](docs/planning/ROADMAP.newuidmap-semantics.md) — the S0–S7 C-semantics bridge DAG.
+- Bridge item pages: [reference and conversion](docs/planning/newuidmap-semantics.md), [coverage](docs/planning/newuidmap-semantics-coverage.md), [authorization](docs/planning/newuidmap-semantics-authorization.md), [serialization](docs/planning/newuidmap-semantics-serialization.md), [write](docs/planning/newuidmap-semantics-write.md), [environment](docs/planning/newuidmap-semantics-environment.md) and [pilot](docs/planning/newuidmap-semantics-pilot.md).
 - Refinement item pages: [admission](docs/planning/newuidmap-refinement-admission.md), [importer](docs/planning/newuidmap-refinement-importer.md), [ABI](docs/planning/newuidmap-refinement-abi.md), [extern contracts](docs/planning/newuidmap-refinement-extern.md), [units](docs/planning/newuidmap-refinement-units.md), [pilot](docs/planning/newuidmap-refinement-pilot.md) and [environment](docs/planning/newuidmap-refinement-env.md).
 - [docs/planning/newuidmap-policy.md](docs/planning/newuidmap-policy.md) — `Covers`/`Authorized` and the endpoint decision.
 - [docs/planning/newuidmap-source-pin.md](docs/planning/newuidmap-source-pin.md) — the shadow-utils pin and LP64 profile.
@@ -169,6 +177,15 @@ of `c/json_parser.c` and `c/json_parser.h` and the canonical body lines, then
 re-elaborates `Sealean/C/SourceSemantics.lean`, `Sealean/C/Source/Program.lean`
 and the source-body modules, so the C bytes are read again rather than taken
 from a cached build.
+
+The newuidmap refinement and C-semantics bridge gates are conditional and are not
+part of `lake build`: the refinement gates
+`tests/newuidmap/refinement/admission/run.sh` and
+`tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the six bridge harnesses
+`tests/newuidmap/bridge/{conversion,authorization,serialization,write,environment,pilot}/run.sh`,
+and the semantics-coverage gate `tests/frontend/semantics-coverage/run.sh`. The
+modes that read the admitted closure need the recorded admission dumps, the
+pinned shadow-utils tree and the configured build.
 
 ## Contract examples
 

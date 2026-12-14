@@ -124,6 +124,32 @@ nix dev shell; `lake build` is the whole build.
   by the admission page §12 from the pinned shadow-utils checkout the newuidmap
   checks above use.
 
+- newuidmap C-semantics bridge checks (conditional): none is part of `lake build`.
+  Each of the six bridge harnesses builds its module and requires exactly one
+  `#print axioms` report per census name within `{propext, Classical.choice,
+  Quot.sound}`, with no `sorryAx`. They are `bash
+  tests/newuidmap/bridge/conversion/run.sh` (the default census is a containment
+  check: `Conversion.lean` and `Interface.lean` must be present in
+  `Sealean/Newuidmap/Bridge`, and sibling bridge modules are permitted),
+  `.../authorization/run.sh --axioms --nosorry --negative`,
+  `.../authorization/run.sh --bodies --negative --dumps DIR/admission
+  --source DIR --build DIR`, `.../serialization/run.sh` and
+  `.../serialization/run.sh --dumps DIR/admission --source DIR --build DIR`,
+  `.../write/run.sh --all`, `.../environment/run.sh` and
+  `.../environment/run.sh --negative`, and `.../pilot/run.sh --all`. A receipt
+  built from one of these modules takes its trace from
+  `.lake/build/lib/lean/<path>/<Module>.trace` (no `.olean.` infix), copied as
+  `module.olean.trace`, and a build helper that caps CPU takes a systemd
+  `CPUQuota` percentage (`1600%` for 16 cores), not a core count. The
+  semantics-coverage gate is `bash
+  tests/frontend/semantics-coverage/run.sh --ladder --negative`,
+  `... --replay --dumps DIR/admission --source DIR --build DIR`, `... --docs`
+  and `... --axioms`; the `--bodies`, `--dumps` and `--replay` modes need the
+  recorded admission dumps, the pinned shadow-utils tree and the configured
+  build. The modules are the bridge modules under `Sealean/Newuidmap/Bridge/`;
+  the record is `docs/newuidmap.md` §13–§19; the observed rows are on the item
+  pages.
+
 ## Allowed axioms
 
 Every theorem may depend only on `propext`, `Classical.choice` and `Quot.sound`.
