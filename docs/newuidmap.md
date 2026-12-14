@@ -10,7 +10,10 @@ write request at the model's `write_full` call step, the pilot composition, and
 the `/etc/subuid` line parse and owner resolution. The work breakdown is
 [ROADMAP.newuidmap.md](planning/ROADMAP.newuidmap.md); the item pages under
 `planning/` are normative for their own statements, and this record summarizes and
-indexes them.
+indexes them. A second programme, the S0–S7 C-semantics bridge
+([ROADMAP.newuidmap-semantics.md](planning/ROADMAP.newuidmap-semantics.md)),
+states the same refinement over the toolkit's C operational semantics; §13–§19
+carry both boundaries.
 
 ## 1. What is claimed
 
@@ -791,9 +794,12 @@ receipt binds and the build's job count:
 Each receipt's provenance is `kind = fresh`, `status = completed`, and its
 toolchain is `leanprover/lean4:v4.35.0`. The receipt paths and the trace and
 build-log digests are on the corresponding item page's checks-and-receipt
-section, so this record adds no run-state path. `Interface.lean` is the one row that is not a receipt's
-bound module: its bytes are the committed bytes S0 records, and it is in
-`Conversion.lean`'s import closure.
+section, with one exception: the environment page identifies its receipt by
+source digest and fresh-build provenance only, and names no receipt path or
+trace/build-log digest. This record adds no run-state path of its own.
+`Interface.lean` is the one row that is not a receipt's bound module: its bytes
+are the committed bytes S0 records, and it is in `Conversion.lean`'s import
+closure.
 
 ### 14.5 The C-semantics bridge theorems
 
