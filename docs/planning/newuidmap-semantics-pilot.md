@@ -111,7 +111,7 @@ the only one whose C side is a source/executor run, and it is the one S3's
 composition conditions. The parse refusal carries the parser's answer
 (`parseRows is = none`) and the entry shape; the row-array refusal carries no
 input premise beyond its universals; the authorization, buffer allocation and
-write branches carry `BackendAgrees` and their named decision or heap premise.
+write branches carry `BackendAgrees` and their named decision, loop result or heap premise.
 
 ## 4. The obstruction facts
 
@@ -170,8 +170,8 @@ Three witness theorems inhabit the flow statements at concrete inputs:
 The delivery witness is degenerate in rows but not in structure: it runs a real
 committed executor, its source refinement, and the `write_full` boundary at
 length zero. The other two are at the model's own fixtures. The write-failure
-branch has no separate witness theorem; its instance is recorded in the plan's
-write-failure witness and in `Fixtures.lean`, which decides
+branch has no separate witness theorem; its instance is `steps = [.failed]` at
+the two-row request, and `Fixtures.lean:26` decides
 `cWriteFull 6 [.failed] = (-1, 0)`.
 
 ## 6. The ladder
