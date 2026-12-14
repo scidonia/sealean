@@ -160,10 +160,14 @@ manifest.
 
 Observed remote checks on the delivered bytes (worker with Lean 4.35.0):
 
+- `lake build`: `Build completed successfully (124 jobs).`
+- `bash tests/checks/axioms.sh`: exit 0 with only the allowed axioms.
 - `lake build Sealean.C.Source.Admission.Pinned`: `Build completed successfully (38 jobs).`
 - `lake env lean tests/newuidmap/bridge/pinned/Check.lean`: four reported theorem axioms within the allowed set, no `sorryAx`, exit 0.
-- `bash tests/newuidmap/bridge/pinned/run.sh --axioms --nosorry --pin --negative`: all checks pass, including seven guards and negative controls.
+- `bash tests/newuidmap/bridge/pinned/run.sh --pin`: `1 passed, 0 failed`.
+- `bash tests/newuidmap/bridge/pinned/run.sh --axioms --nosorry --pin --docs --negative`: `37 passed, 0 failed`.
 - `bash tests/newuidmap/bridge/pinned/run.sh --regenerate ...`: `PASS pin`, `PASS source`, `PASS profile fingerprint`, `PASS regenerate`, `2 passed, 0 failed`.
+- `omp-proof receipt` for the committed `Pinned.lean` source digest `ceff034dcf16d432b93c7a60262f5a838a877ba38c55e518ca931de16eb8ab02` recorded a fresh build for the `Sealean` target on `leanprover/lean4:v4.35.0` with 18 assumption rows. `omp-proof axioms` reported the allowance `[propext, Classical.choice, Quot.sound]`, zero excess on every row, and no `sorryAx`.
 
 The kernel receipt and per-theorem assumption census are recorded externally
 against the committed `Pinned.lean` source digest; they are supporting
