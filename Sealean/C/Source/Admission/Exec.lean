@@ -685,6 +685,15 @@ def machineAt (ctx : ExecCtx) (o : ExternOracle) : Nat → Machine :=
           run := runInstrsWith ctx o ih })
       fuel
 
+namespace machineAt
+
+/-- Compatibility equation for the successor fuel level. -/
+theorem eq_2 (ctx : ExecCtx) (o : ExternOracle) (n : Nat) :
+    (machineAt ctx o (n + 1)).run = runInstrsWith ctx o (machineAt ctx o n) := by
+  rfl
+
+end machineAt
+
 /-! ## Entry points -/
 
 /-- Execute one statement as its own program: compile it, run it, and report

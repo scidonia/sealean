@@ -3,7 +3,7 @@ The kernel census and executable guards of the pinned continuous witness.
 
 `run.sh --witness-axioms` builds `Sealean.Newuidmap.Bridge.Pinned`, elaborates
 this file, and requires exactly one `#print axioms` report per listed theorem,
-naming only the repository's allowed axioms with no `sorryAx`. The eight
+naming only the repository's allowed axioms. The eight
 `#guard` rows exercise the fixture constants, state readiness, static
 `verify_ranges` dispatch, the base-0 digit scanner, and two oracle answers.
 -/
