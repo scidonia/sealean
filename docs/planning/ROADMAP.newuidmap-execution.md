@@ -57,12 +57,13 @@ kernel receipt.
 
 ## Delivery
 
-- **Remaining split.** After D1, the execution path is D2 (tentative globals and
-  one pinned continuous witness), then D3a (conversion and formatter contracts)
-  and D3b (allocation, file lookup and verifier backend contracts) in parallel,
-  then D4 (the write-request theorem) and D5 (publication or relational
-  reconciliation). D2 owns the admission executor and the pinned witness surface;
-  D3a and D3b own disjoint bridge modules; D4 and D5 consume the settled surfaces.
+- **Remaining split.** After D1, the execution path is D2a (tentative globals and
+  reachability), D2b (pinned admission artifact and regeneration), D2c (pinned
+  continuous witness), then D3a (conversion and formatter contracts) and D3b
+  (allocation, file lookup and verifier backend contracts) in parallel, then D4
+  (the write-request theorem) and D5 (publication or relational reconciliation).
+  Each item owns exact files; D2a and D2b precede D2c, and D3a/D3b consume D2c's
+  execution boundary.
 - **D1 delivered.** `openFrame` sizes frames by the cursor-aligned layout
   (`State.lean`: `frameSizeWith`/`stmtLayoutWith`, with initializer extents from
   `initExtent`); the regression theorem `haveSubUids_frame_fits` pins
@@ -96,12 +97,21 @@ boundary; no `sorryAx` and no unrecorded axiom.
   "gate": "lake build && bash tests/checks/axioms.sh && bash tests/newuidmap/bridge/authorization/run.sh --axioms --nosorry && bash tests/frontend/semantics-coverage/run.sh --ladder",
   "interfaces": [
     {
+      "id": "PIN2",
+      "name": "pinned admission artifact and regeneration",
+      "owner": "D2b",
+      "surface": [
+        "Sealean/C/Source/Admission/Pinned.lean",
+        "tests/newuidmap/bridge/pinned"
+      ]
+    },
+    {
       "id": "EXEC2",
       "name": "pinned typed execution boundary",
-      "owner": "D2",
+      "owner": "D2c",
       "surface": [
-        "Sealean/C/Source/Admission",
         "Sealean/Newuidmap/Bridge/Pilot.lean",
+        "Sealean/Newuidmap/Bridge/Interface.lean",
         "Sealean/Newuidmap/Bridge/Pinned.lean"
       ]
     },
@@ -155,41 +165,91 @@ boundary; no `sorryAx` and no unrecorded axiom.
       "commit": "semantics: size frames by cursor-aligned layout"
     },
     {
-      "id": "D2",
-      "title": "Executor reachability and pinned continuous witness",
-      "outcome": "File-scope tentative definitions are allocated and zero-initialised in the admission executor, so have_sub_uids reaches have_range and the singleton self-map branch; one checked typed program is committed or deterministically regenerated and bound to the pinned source/configuration; the Clang/import and target-profile trust is stated; one continuous execution of the actual imported bodies runs from conversion through verification and formatting to an instrumented write request, with a genuine grant carrying distinct inside/outside fields and named contracts for external services.",
+      "id": "D2a",
+      "title": "Tentative static globals and verifier reachability",
+      "outcome": "File-scope tentative definitions are classified as globals and zero-initialised in the admission executor, so have_sub_uids reaches have_range and the singleton self-map branch; the authorization body rows record backend, self-map and refusal reachability without frame or uninitialised-read faults.",
       "dependsOn": [
         "D1"
       ],
       "ownedPaths": [
-        "Sealean/C/Source/Admission",
-        "Sealean/Newuidmap/Bridge/Pilot.lean",
-        "Sealean/Newuidmap/Bridge/Interface.lean",
-        "Sealean/Newuidmap/Bridge/Pinned.lean",
+        "Sealean/C/Source/Admission/Check.lean",
+        "Sealean/C/Source/Admission/Init.lean",
+        "Sealean/C/Source/Admission/Exec.lean",
+        "Sealean/C/Source/Admission/State.lean",
+        "Sealean/C/Source/Admission/Tentative.lean",
+        "Sealean/C/Source/Admission/Types.lean",
         "tests/newuidmap/bridge/authorization",
-        "tests/newuidmap/bridge/pilot",
-        "tests/newuidmap/bridge/pinned",
-        "docs/planning/newuidmap-semantics-pilot.md",
         "docs/planning/newuidmap-semantics-authorization.md"
       ],
       "order": 1,
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "the tentative-global allocation and self-map reachability rows",
-        "the pinned typed program and its upstream binding",
-        "the continuous witness trace",
-        "the stated trust boundary",
+        "tentative-global classification and zero-initialisation",
+        "updated authorization rows reaching the backend, self-map and refusal branches",
         "kernel receipt"
       ],
-      "commit": "semantics: pin the typed executor witness"
+      "commit": "semantics: allocate file-scope tentative globals"
+    },
+    {
+      "id": "D2b",
+      "title": "Pinned admission artifact and deterministic regeneration",
+      "outcome": "One canonical typed admission artifact is committed and deterministically regenerated from the pinned source/configuration and recorded closure dumps, with its manifest digests bound to upstream source and configuration and its import/target-profile trust stated.",
+      "dependsOn": [
+        "D2a"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/Admission/Pinned.lean",
+        "tests/newuidmap/bridge/pinned",
+        "docs/planning/newuidmap-semantics-pinned.md"
+      ],
+      "order": 2,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the canonical artifact and manifest digests bound to pinned source and configuration",
+        "the deterministic regeneration check",
+        "the stated import and target-profile trust",
+        "kernel receipt"
+      ],
+      "commit": "semantics: pin the typed admission artifact"
+    },
+    {
+      "id": "D2c",
+      "title": "Pinned continuous witness",
+      "outcome": "One continuous execution of the actual imported bodies runs from conversion through verification and formatting to an instrumented write request over the pinned artifact, with a genuine grant carrying distinct inside/outside fields and named contracts for external services; the witness trace and nonvacuity rows are checked.",
+      "dependsOn": [
+        "D2a",
+        "D2b"
+      ],
+      "consumes": [
+        "PIN2"
+      ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge/Pilot.lean",
+        "Sealean/Newuidmap/Bridge/Interface.lean",
+        "Sealean/Newuidmap/Bridge/Pinned.lean",
+        "tests/newuidmap/bridge/pilot",
+        "tests/newuidmap/bridge/pinned",
+        "docs/planning/newuidmap-semantics-pilot.md"
+      ],
+      "order": 3,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the continuous witness trace over the pinned artifact",
+        "the genuine-grant inside/outside fixture",
+        "the named external-service contracts",
+        "kernel receipt"
+      ],
+      "commit": "semantics: run the pinned continuous witness"
     },
     {
       "id": "D3a",
       "title": "Conversion and formatter contracts",
       "outcome": "Conversion has an accepted grammar, bounds and return effects; exact decimal render bytes are specified for the selected formatter; both contracts are consumable by the pinned typed execution.",
       "dependsOn": [
-        "D2"
+        "D2c"
       ],
       "consumes": [
         "EXEC2"
@@ -218,7 +278,7 @@ boundary; no `sorryAx` and no unrecorded axiom.
       "title": "Allocation, file lookup and verifier backend contracts",
       "outcome": "Allocation success and failure are modeled over valid initial heaps; file lookup has contracts over an admitted stable snapshot; the selected have_range loop is proved; the backend agreement consumed by the verifier is derived.",
       "dependsOn": [
-        "D2"
+        "D2c"
       ],
       "consumes": [
         "EXEC2"
