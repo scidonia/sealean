@@ -1,0 +1,61 @@
+HeapValid
+WorldValid
+resource failure
+ENOMEM
+occupiedHeap
+XmallocExit
+reallocarray
+null-base
+StableDelegationSnapshot
+have_range
+BackendAgrees
+stableVerifier
+Authorized
+witness
+D2a
+D2c
+pinned witness
+kernel receipt
+census rows: 17
+guard rows: 8
+mutation controls: 6
+fileScopeObjectDecl_classification
+zeroObjectWith_spec
+allocateGlobals_zero_typed
+fileScopeObjectDecl_tentative_examples
+zeroObjectWith_ptr_null
+zeroObjectWith_integer_zero
+zeroObjectWith_array_components
+zeroObjectWith_record_components
+allocateGlobals_tentative_nss
+load_ptr_null_of_zeroObjectAt
+load_u8_zero_of_zeroObjectAt
+zeroable_nss_types
+T1
+T12
+E2
+E3
+E4
+N1
+H1
+upper=1000
+lower=100000
+count=1
+C1
+V1
+V2
+V3
+F1
+W1
+R1
+witness_imported_bodies
+witnessState_ready
+witness_verify_ranges_dispatch
+witnessOracle_realizes
+witness_stages
+witness_continuous
+have_range_grant_reachable
+selfmap_branch_reachable
+verify_range_refusal_reachable
+witness_row_encoding
+pinned_witness_delivery

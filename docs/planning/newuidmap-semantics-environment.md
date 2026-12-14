@@ -5,8 +5,10 @@ This page records the environment half of the newuidmap C-semantics bridge in
 transcription, the environment layer and the admission executor, the
 transcription-side composition with the environment layer, the conditional
 executor-side composition, the numeric-login-name disposition at that
-observable, and the measured gaps the tree cannot yet discharge. The reference
-semantics and the bridge interface are [newuidmap-semantics.md](newuidmap-semantics.md);
+observable, the stable-snapshot delegation and `have_range` contracts, the
+measured gaps the tree cannot yet discharge, and the D2a/D2c cross-reference.
+The reference semantics and the bridge interface are
+[newuidmap-semantics.md](newuidmap-semantics.md);
 the executor refinement and the closure are
 [newuidmap-semantics-coverage.md](newuidmap-semantics-coverage.md); the
 environment transcription and its statements are
@@ -20,9 +22,15 @@ environment transcription and its statements are
   `executor_env_bridge` at the environment-observable interface, under the
   named projection and agreement (§4); the
   two-sided numeric-login-name restatement `envObs_numeric_two_sided` and the
-  non-removability theorem `envObs_no_uniform_correspondence` (§5); the three
-  kernel-checked facts that pin the measured gaps (§6); the harness, the axiom
-  census and the kernel receipt (§7).
+  non-removability theorem `envObs_no_uniform_correspondence` (§5); the
+  stable-snapshot structure `StableDelegationSnapshot` and the eight
+  file-lookup and `have_range` contracts `stableSnapshot_coherent`,
+  `stableSnapshot_lookupSound`, `stableSnapshot_lookupCovers`,
+  `stableSnapshot_scan_sound`, `stableSnapshot_scan_complete`,
+  `stableSnapshot_haveRange_sound`, `stableSnapshot_haveRange_complete` and
+  `stableSnapshot_cHaveRange_covers` (§6.1); the three kernel-checked facts that
+  pin the measured gaps (§6); the D2a/D2c cross-reference (§6.2); the harness,
+  the axiom census and the kernel receipt (§7).
 - **Not claimed.** No source `Program` term for the environment unit, no
   committed typed unit for `subordinateio`, `xgetpwnam`, `xgetpwuid` or
   `commonio`, no source run of the pinned bodies, and no heap correspondence
@@ -158,7 +166,7 @@ scope boundary instead: it is not a gap to close.
 | gap | anchor | fact carried here | closes in |
 | --- | --- | --- | --- |
 | 1 | no emitted source term for the environment unit | `Sealean/C/Source/Program.lean:1051`; inventory `:1241` | `shippedProgram_no_env` and `census-source-frontend` | a frontend that emits the unit as a source `Program` |
-| 2 | no committed typed unit for `subordinateio`/`xgetpwnam`/`xgetpwuid`/`commonio` | `Sealean/C/Source/Admission/Link.lean:350`; no `unit :=` literal for the four environment units; gate-time import | `closure_env_units` and `census-no-committed-unit` (control: `sevenUnit`) | a committed `TypedUnit` or `ExecCtx` term |
+| 2 | no committed typed unit for `subordinateio`/`xgetpwnam`/`xgetpwuid`/`commonio` | `Sealean/C/Source/Admission/Link.lean:350`; no `TypedUnit` definition whose `unit` field names the four environment units (the pinned witness `TGlobal` unit labels are not typed units); gate-time import | `closure_env_units` and `census-no-committed-unit` (control: `sevenUnit`) | a committed `TypedUnit` or `ExecCtx` term |
 | 3 | no `SStep` transition for `getpwuid`/`getpwnam` | `Sealean/C/Source/Exec.lean:141` (`externExec`, one `memcpy` entry) | `extern_layer_env` | an extern-transition extension of `Exec.lean` |
 | 4 | the source frontend refuses the unit's constructs | `c/newuidmap/admission/constructs.tsv` rows at `lib/subordinateio.c:121` and `:123`; `Translate.lean:99,127`; `IR.lean:69,105` | `census-source-frontend` (with `CabsEgeneric`, `CabsEgcc_statement`, `declCell`) | a frontend item |
 | 5 | `ExecutorRefines` equates only the returned value; no block mapping | `Sealean/C/Source/Admission/Refinement.lean:38` (no `r.mem`); S1 page §5, §8 | the environment-observable interface (`cEnvObsOf input` on the executor heap), the `readEnv` parameter and the agreement premise of `EnvExecutorBridge`; `census-value-only` | a heap-level observable or a block-mapping relation |
@@ -171,22 +179,89 @@ affirmative control; row 2's absence is measured with the shared witness unit
 as its control. No source `Program` and no source run of the pinned bodies is
 claimed in this module or by the composition theorem.
 
+## 6.1 Stable-snapshot delegation and the `have_range` loop
+
+`StableDelegationSnapshot` records an admitted delegation snapshot with the
+passwd database at load and query time separated: `loadDb`, `queryDb`, the
+loaded line list `lines`, the caller `uid` and `owner`, the load/query
+stability field `stable : queryDb = loadDb` (A5), uniqueness of passwd names
+`unique : PwNamesUnique loadDb`, and the caller membership
+`ownerMem : owner ∈ (snapOf queryDb uid).names`. Its projections are
+`rows := rowsOf s.loadDb s.lines`, `snap := snapOf s.queryDb s.uid`, and
+`backend := FileBackend.scan s.snap s.rows`.
+
+The eight contracts expose the file backend over this snapshot:
+
+| contract | statement and source |
+| --- | --- |
+| `stableSnapshot_coherent` | `SnapshotCoherent s.rows s.snap`, from `snapshotCoherent_rowsOf` and the stability field |
+| `stableSnapshot_lookupSound` | `LookupSound (findRange s.snap s.rows) s.rows s.snap`, from `findRange_lookupSound` |
+| `stableSnapshot_lookupCovers` | `LookupCovers (findRange s.snap s.rows) s.rows s.snap`, from `findRange_lookupCovers` |
+| `stableSnapshot_scan_sound` | the selected `scan` loop's soundness at the stable snapshot, from `File.scan_sound` |
+| `stableSnapshot_scan_complete` | the selected `scan` loop's completeness at the stable snapshot, from `File.scan_complete` |
+| `stableSnapshot_haveRange_sound` | a positive `s.backend.hasRange s.owner start count` yields `Covers s.rows s.snap ⟨0, start, count⟩`, from `scanBackend_covers` |
+| `stableSnapshot_haveRange_complete` | a nonempty `Covers` interval yields a positive `s.backend.hasRange` answer, from `scanBackend_complete` |
+| `stableSnapshot_cHaveRange_covers` | the C `cHaveRange` transcription covers through the stable snapshot under `NonNumericNames` and `NonNumericOwners`, through `RefinementEnv.cHaveRange_eq` |
+
+The concrete `stableAlice` snapshot in `Check.lean` fixes
+`loadDb = queryDb = [⟨"alice", 1000⟩]`, `lines = [line "alice:100:2"]`,
+`uid = 1000` and `owner = "alice"`, with rows
+`[⟨⟨1000, "alice"⟩, 100, 2⟩]`. The examples instantiate coherence, lookup
+soundness and completeness, loop soundness and completeness, the positive
+`haveRange` answer at `100, 2`, both the soundness and completeness halves of
+`haveRange`, and `stableSnapshot_cHaveRange_covers` under the non-numeric
+premises. The gap negative example shows `⟨0, 100, 3⟩` is not covered by the
+single stored row; the non-numeric regime remains the boundary of the C
+correspondence, as §5 records.
+
+## 6.2 D2a/D2c cross-reference
+
+The D2a tentative-global and typed-zeroing rows are recorded on
+[newuidmap-semantics-authorization.md](newuidmap-semantics-authorization.md)
+§5–§6 and are not restated as new claims here. The twelve kernel rows are
+`fileScopeObjectDecl_classification`, `zeroObjectWith_spec`,
+`allocateGlobals_zero_typed`, `fileScopeObjectDecl_tentative_examples`,
+`zeroObjectWith_ptr_null`, `zeroObjectWith_integer_zero`,
+`zeroObjectWith_array_components`, `zeroObjectWith_record_components`,
+`allocateGlobals_tentative_nss`, `load_ptr_null_of_zeroObjectAt`,
+`load_u8_zero_of_zeroObjectAt` and `zeroable_nss_types`; the measured rows are
+E2 = `ok int 1` (self-map branch), E3 = `ok int 0` (refusal after
+`have_range`), E4 = `ok int 0` (null NSS handle falls through), N1 =
+`ok ptr 0 0` (null backend pointer) and H1 = `ok int 0` (`have_range` reached
+directly with the `alice` owner block).
+
+The D2c pinned typed-execution witness is recorded on
+[newuidmap-semantics-pilot.md](newuidmap-semantics-pilot.md) §10: its genuine
+grant fixture has distinct inside/outside fields `upper=1000`, `lower=100000`
+and `count=1`, owner `"alice"` with `pwUid=1000`; the trace rows are C1
+conversion `1000,100000,1`, V1 grant/verification, V2 self-map branch, V3
+refusal, F1 formatted row and write length 14, W1 entry result 0 and exact
+file bytes, and R1 ready state. The eleven witness theorem names are
+`witness_imported_bodies`, `witnessState_ready`,
+`witness_verify_ranges_dispatch`, `witnessOracle_realizes`, `witness_stages`,
+`witness_continuous`, `have_range_grant_reachable`,
+`selfmap_branch_reachable`, `verify_range_refusal_reachable`,
+`witness_row_encoding` and `pinned_witness_delivery`; `witness_imported_bodies`
+and `witness_row_encoding` carry no axioms, `witness_verify_ranges_dispatch`
+carries `propext`, and the other eight carry `propext`, `Classical.choice` and
+`Quot.sound`. The stable-snapshot contracts do not alter either record.
+
 ## 7. Checks and kernel receipt
 
 `tests/newuidmap/bridge/environment/run.sh` gates the module. Every invocation
 builds `Sealean.Newuidmap.Bridge.Environment`, scans it for `sorry`, elaborates
-the fixtures and requires guard rows: 8, elaborates `Check.lean` for one
+the fixtures and requires guard rows: 11, elaborates `Check.lean` for one
 `#print axioms` report per theorem, checks `source-digest.tsv`, and runs
-census rows: 5 — the module's eight theorems and no ninth; no committed
+census rows: 5 — the module's sixteen theorems and no seventeenth; no committed
 environment unit literal with its control; the value-only refinement observable
 with the memory mention as control; the source frontend's emitted program,
 construct rows and refusal names; and the page's ladder. The fixtures carry
-the transcription's parse, load, owner resolution and closure membership rows,
-and the page declares gap rows: 6.
+the transcription's parse, load, owner resolution, closure membership and
+stable-snapshot row membership rows, and the page declares gap rows: 6.
 
 The mode flags are `--docs` (the page's required tokens and declared counts)
 and `--negative` (seven controls outside the repository: a committed unit
-literal, a stub `lake` failing the axiom census, a page declaring seven guard
+literal, a stub `lake` failing the axiom census, a page declaring ten guard
 rows, a module missing one theorem name, a page without the
 environment-observable interface token, a falsified fixture guard, and a
 construct census missing a `subordinate_parse` row). `--census` is accepted for
@@ -194,7 +269,7 @@ compatibility and selects the `PASS mode census` summary row; it changes no
 other row. `--only` narrows the required axiom reports; `Check.lean` is
 elaborated in full either way.
 
-The axiom census reports, for the eight public statements:
+The axiom census reports, for the sixteen public statements:
 
 | theorem | axioms |
 | --- | --- |
@@ -206,11 +281,27 @@ The axiom census reports, for the eight public statements:
 | `shippedProgram_no_env` | none |
 | `extern_layer_env` | `propext`, `Classical.choice`, `Quot.sound` |
 | `closure_env_units` | none |
+| `stableSnapshot_coherent` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_lookupSound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_lookupCovers` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_scan_sound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_scan_complete` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_haveRange_sound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_haveRange_complete` | `propext`, `Classical.choice`, `Quot.sound` |
+| `stableSnapshot_cHaveRange_covers` | `propext`, `Classical.choice`, `Quot.sound` |
 
-No `sorryAx` appears. The kernel receipt binds the module's source sha256
-`48239717c99a45ceeffdba120aaba750e02fc866cd65f701f6756f39fa3b22b7` to a fresh
-build, the `Sealean` target, the pinned toolchain and the import closure; the
-axiom check reads the eight assumption rows above.
+No `sorryAx` appears. The module's source digest is
+`a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470`, recorded in
+`source-digest.tsv` and checked by `sha256sum -c`. The kernel receipt for this
+module is produced on the final committed bytes with
+`omp-proof receipt Sealean/Newuidmap/Bridge/Environment.lean <evidence-dir>`;
+it binds that source sha256 to a fresh whole-module build
+(`provenance.kind = "fresh"`, `status = "completed"`), target `Sealean`,
+toolchain `leanprover/lean4:v4.35.0`, and the `module.olean.trace` copied from
+`.lake/build/lib/lean/Sealean/Newuidmap/Bridge/Environment.trace`. The
+`omp-proof axioms` replay reads the sixteen assumption rows above with no
+excess axiom and no `sorryAx`; the receipt and gate logs are retained with the
+item evidence on the committed bytes.
 
 ## 8. Trusted and excluded
 

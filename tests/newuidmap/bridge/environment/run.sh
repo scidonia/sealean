@@ -45,6 +45,14 @@ theorems=(
   shippedProgram_no_env
   extern_layer_env
   closure_env_units
+  stableSnapshot_coherent
+  stableSnapshot_lookupSound
+  stableSnapshot_lookupCovers
+  stableSnapshot_scan_sound
+  stableSnapshot_scan_complete
+  stableSnapshot_haveRange_sound
+  stableSnapshot_haveRange_complete
+  stableSnapshot_cHaveRange_covers
 )
 
 census_names=(
@@ -141,13 +149,13 @@ fail() { echo "FAIL $*"; failed=$((failed + 1)); }
 
 # --- the census rows --------------------------------------------------------
 
-# The module declares exactly the eight public theorems, one `^theorem <name>`
-# each and no ninth.
+# The module declares exactly the sixteen public theorems, one `^theorem <name>`
+# each and no seventeenth.
 census_module_check() {
   local r=$1 m=$2 total name count
   [ -f "$r/$m" ] || return 1
   total=$(grep -cE '^theorem ' "$r/$m" || true)
-  [ "$total" = 8 ] || return 1
+  [ "$total" = 16 ] || return 1
   for name in "${theorems[@]}"; do
     count=$(grep -cE "^theorem ${name} " "$r/$m" || true)
     [ "$count" = 1 ] || return 1
@@ -155,12 +163,30 @@ census_module_check() {
 }
 
 # No committed typed unit for the environment, with the shared witness unit as
-# the affirmative control for the same detector.
+# the affirmative control for the same detector. The detector reads only the
+# `unit` field of a `TypedUnit` definition; a `TGlobal`'s unit label in a pinned
+# witness context is not a typed unit.
 census_no_committed_unit() {
-  local r=$1 bad
-  bad=$(grep -rEl 'unit := "(subordinateio|xgetpwnam|xgetpwuid|commonio)"' \
-    "$r/Sealean" 2>/dev/null | wc -l || true)
-  [ "$bad" = 0 ] || return 1
+  local r=$1 hits
+  hits=$(grep -rEl ': TypedUnit' "$r/Sealean" 2>/dev/null | while IFS= read -r f; do
+    awk '
+      function envunit(s) {
+        return s ~ /unit := "(subordinateio|xgetpwnam|xgetpwuid|commonio)"/
+      }
+      {
+        if (!inunit) {
+          if ($0 ~ /^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+|noncomputable[[:space:]]+)*(def|abbrev)[[:space:]].*:[[:space:]]*TypedUnit/) {
+            if (envunit($0)) { print FILENAME; exit }
+            if ($0 !~ /unit := "/) { inunit = 1 }
+          }
+        } else {
+          if (envunit($0)) { print FILENAME; exit }
+          if ($0 ~ /unit := "/) { inunit = 0 }
+          else if ($0 ~ /^[[:space:]]*(def|theorem|private|protected|abbrev|structure|inductive|section|namespace|end)[[:space:]]/) { inunit = 0 }
+        }
+      }' "$f"
+  done)
+  [ -z "$hits" ] || return 1
   grep -rEq 'unit := "seven"' "$r/Sealean"
 }
 
@@ -327,10 +353,10 @@ else
 fi
 
 guards=$(grep -cE '^[[:space:]]*#guard' "$fixtures" || true)
-if [ "$guards" = 8 ]; then
-  pass "guards (8)"
+if [ "$guards" = 11 ]; then
+  pass "guards (11)"
 else
-  fail "guards: expected 8 #guard rows, found $guards"
+  fail "guards: expected 11 #guard rows, found $guards"
 fi
 
 if grep -nE '\bsorry\b' "$module" > "$scratch/sorry.log" 2>/dev/null; then
@@ -354,7 +380,7 @@ fi
 if census_module_check "$root" "$module"; then
   pass census-module
 else
-  fail "census-module: the module does not declare exactly the eight theorems"
+  fail "census-module: the module does not declare exactly the sixteen theorems"
 fi
 if census_no_committed_unit "$root"; then
   pass census-no-committed-unit
@@ -424,7 +450,7 @@ STUB
   for name in "${census_names[@]}"; do
     grep -Fq "PASS $name" <<<"$stub_out" || stub_missing+=" PASS-$name"
   done
-  grep -Fq "PASS guards (8)" <<<"$stub_out" || stub_missing+=" PASS-guards"
+  grep -Fq "PASS guards (11)" <<<"$stub_out" || stub_missing+=" PASS-guards"
   if [ "$stub_status" -eq 1 ] && [ -z "$stub_missing" ]; then
     echo "REJECT negative-axioms"
     pass negative-axioms
@@ -432,11 +458,11 @@ STUB
     fail "negative-axioms: the stub lake did not fail the census as required (exit $stub_status, missing:${stub_missing:-none})"
   fi
 
-  # A page declaring seven guard rows instead of eight is rejected.
+  # A page declaring ten guard rows instead of eleven is rejected.
   mut=$neg/docs
   mkdir -p "$mut"
   cp "$page" "$mut/page.md"
-  sed -i 's/guard rows: 8/guard rows: 7/' "$mut/page.md"
+  sed -i 's/guard rows: 11/guard rows: 10/' "$mut/page.md"
   if docs_status "$mut/page.md" "$fixtures"; then
     fail "negative-docs: the mutated page was accepted"
   else
@@ -444,7 +470,7 @@ STUB
     pass negative-docs
   fi
 
-  # A module missing one of the eight theorem names is rejected.
+  # A module missing one of the sixteen theorem names is rejected.
   mut=$neg/module
   mkdir -p "$mut/Sealean/Newuidmap/Bridge"
   cp "$module" "$mut/$module"

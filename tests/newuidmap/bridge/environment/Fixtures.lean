@@ -25,5 +25,8 @@ def line (s : String) : List Char := s.toList
 #guard decide (cEnvRows aliceDb [line "carol:100:2"] = [])
 #guard decide (cEnvRows numericDb [numericLineOwner] = [])
 #guard closureUnits.contains "subordinateio"
+#guard decide (rowsOf aliceDb [line "alice:100:2"] = [⟨⟨1000, "alice"⟩, 100, 2⟩])
+#guard decide ("alice" ∈ (snapOf aliceDb 1000).names)
+#guard closureUnits.contains "nss"
 
 end Sealean.Newuidmap.Bridge

@@ -6,5 +6,18 @@ measured gap
 environment-observable interface
 numeric-login-name
 census rows: 5
-guard rows: 8
+guard rows: 11
 gap rows: 6
+StableDelegationSnapshot
+stableSnapshot_coherent
+stableSnapshot_lookupSound
+stableSnapshot_lookupCovers
+stableSnapshot_scan_sound
+stableSnapshot_scan_complete
+stableSnapshot_haveRange_sound
+stableSnapshot_haveRange_complete
+stableSnapshot_cHaveRange_covers
+have_range
+D2a
+D2c
+kernel receipt
