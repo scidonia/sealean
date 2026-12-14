@@ -57,6 +57,13 @@ kernel receipt.
 
 ## Delivery
 
+- **D2 delivered.** D2a allocated and typed-zeroed file-scope tentative globals
+  (`Sealean/C/Source/Admission/Tentative.lean`) and updated the authorization
+  rows; D2b committed the canonical 18-unit typed artifact, pin manifest and
+  regeneration harness (`Sealean/C/Source/Admission/Pinned.lean`,
+  `tests/newuidmap/bridge/pinned`); D2c ran the pinned continuous witness over
+  the imported bodies with the scalar compound-literal, direct library-call and
+  `Nat.rec` dispatcher fixes, with kernel receipt and clean axiom census.
 - **D2c scope amendment.** The pinned witness measured scalar compound literals
   such as `(T *){calloc(...)}` evaluating to the temporary's address rather than
   the stored scalar value; `Sealean/C/Source/Admission/Eval.lean` is added to
@@ -361,7 +368,10 @@ boundary; no `sorryAx` and no unrecorded axiom.
         "Sealean/Newuidmap/Refinement.lean",
         "Sealean/Newuidmap/RefinementPilot.lean",
         "Sealean/Newuidmap/Bridge/Publication.lean",
+        "README.md",
+        "AGENTS.md",
         "docs/newuidmap.md",
+        "docs/planning/ROADMAP.md",
         "docs/planning/ROADMAP.newuidmap-semantics.md",
         "docs/planning/newuidmap-semantics-final.md"
       ],
