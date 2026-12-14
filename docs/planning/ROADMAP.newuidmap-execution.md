@@ -57,6 +57,11 @@ kernel receipt.
 
 ## Delivery
 
+- **D2c scope amendment.** The pinned witness measured scalar compound literals
+  such as `(T *){calloc(...)}` evaluating to the temporary's address rather than
+  the stored scalar value; `Sealean/C/Source/Admission/Eval.lean` is added to
+  D2c's owned paths for the scalar compound-literal value fix, with regression
+  rows in the pilot/pinned checks and the deviation recorded on the pilot page.
 - **Remaining split.** After D1, the execution path is D2a (tentative globals and
   reachability), D2b (pinned admission artifact and regeneration), D2c (pinned
   continuous witness), then D3a (conversion and formatter contracts) and D3b
@@ -229,6 +234,7 @@ boundary; no `sorryAx` and no unrecorded axiom.
         "Sealean/Newuidmap/Bridge/Pilot.lean",
         "Sealean/Newuidmap/Bridge/Interface.lean",
         "Sealean/Newuidmap/Bridge/Pinned.lean",
+        "Sealean/C/Source/Admission/Eval.lean",
         "tests/newuidmap/bridge/pilot",
         "tests/newuidmap/bridge/pinned",
         "docs/planning/newuidmap-semantics-pilot.md"
