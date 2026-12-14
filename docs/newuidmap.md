@@ -1183,9 +1183,9 @@ full-write and `EIO` steps (`externStep_write_full`, `externStep_write_eio`) are
 the S4 instances.
 
 **T14 — the flow composition premises (S6).** The parse image and the entry
-shape; S2's `BackendAgrees` and decision; S3's five premises; the write loop's
-result and the model's `writeFullKernel` boundary; and the row-array and buffer
-allocation outcomes. The flow is an all-input statement at these per-unit
+shape; S2's `BackendAgrees` and decision; S3's three transfer premises together
+with `ExecutorRefines` and the run; the write loop's result and the model's
+`writeFullKernel` boundary; and the row-array and buffer allocation outcomes. The flow is an all-input statement at these per-unit
 premises, not over a raw execution.
 
 These are the C-semantics half's premises and they do not replace T1–T8. T3
