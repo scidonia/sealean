@@ -100,127 +100,144 @@ def addDefault (s : CompState) (l : String) : Except Fault CompState :=
 
 /-! ## Compilation -/
 
-mutual
+/-- The mutually recursive compilation operations at one fuel level. -/
+private structure CompileFns where
+  stmt : CompState → TStmt → Except Fault (List RawInstr × CompState)
+  list : CompState → List TStmt → Except Fault (List RawInstr × CompState)
+
+/-- The compiler operations with `fuel` levels available, built with the
+primitive `Nat.rec` recursor so kernel reduction avoids `Nat.brecOn`'s
+course-of-values structure. The public entry points supply the syntax weight as
+fuel, so every recursive call has fuel left. -/
+private def compileFnsAt (fuel : Nat) : CompileFns :=
+  Nat.rec (motive := fun _ => CompileFns)
+    { stmt := fun _ _ => .error .undefinedValue
+      list := fun _ _ => .error .undefinedValue }
+    (fun _fuel prev =>
+      { stmt := fun st s =>
+          match s with
+          | .block ss => do
+              let (body, s1) ← prev.list { st with depth := st.depth + 1 } ss
+              .ok (.enterScope :: (body ++ [.exitScope]), { s1 with depth := st.depth })
+          | .decl ds =>
+              .ok (ds.map (fun d => RawInstr.decl d.1 d.2.1 d.2.2), st)
+          | .expr e => .ok ([.eval e], st)
+          | .null => .ok ([], st)
+          | .ifThen c t e => do
+              let (k, s0) := freshLabel st "if"
+              let (tt, s1) ← prev.stmt s0 t
+              let (ee, s2) ← match e with
+                | some s => prev.stmt s1 s
+                | none => .ok ([], s1)
+              let endL := k ++ "end"
+              match e with
+              | some _ =>
+                  .ok ([.jumpIfFalse c (k ++ "else")] ++ tt ++
+                       [.jump endL, .mark (k ++ "else") st.depth] ++ ee ++
+                       [.mark endL st.depth], s2)
+              | none =>
+                  .ok ([.jumpIfFalse c endL] ++ tt ++ [.mark endL st.depth], s2)
+          | .switch c body => do
+              let (k, s0) := freshLabel st "sw"
+              let endL := k ++ "end"
+              let s1 := { s0 with breakL := endL :: s0.breakL,
+                                  frames := ([], none) :: s0.frames }
+              let (bodyCode, s2) ← prev.stmt s1 body
+              let (frame, rest) ← match s2.frames with
+                | f :: rest => .ok (f, rest)
+                | [] => .error .undefinedValue
+              .ok ([.jumpSwitch c frame.1 frame.2 endL] ++ bodyCode ++
+                   [.mark endL st.depth],
+                   { s2 with breakL := s0.breakL, frames := rest })
+          | .while c body => do
+              let (k, s0) := freshLabel st "wh"
+              let cont := k ++ "cont"
+              let fin := k ++ "end"
+              let s1 := { s0 with breakL := fin :: s0.breakL, contL := cont :: s0.contL }
+              let (bodyCode, s2) ← prev.stmt s1 body
+              .ok ([.mark cont st.depth, .jumpIfFalse c fin] ++ bodyCode ++
+                   [.jump cont, .mark fin st.depth],
+                   { s2 with breakL := s0.breakL, contL := s0.contL })
+          | .doWhile body c => do
+              let (k, s0) := freshLabel st "do"
+              let top := k ++ "cont"
+              -- `continue` runs the condition, so its label sits on the condition and
+              -- not on the loop's entry.
+              let cont := k ++ "cond"
+              let fin := k ++ "end"
+              let s1 := { s0 with breakL := fin :: s0.breakL, contL := cont :: s0.contL }
+              let (bodyCode, s2) ← prev.stmt s1 body
+              .ok ([.mark top st.depth] ++ bodyCode ++
+                   [.mark cont st.depth, .jumpIfTrue c top, .mark fin st.depth],
+                   { s2 with breakL := s0.breakL, contL := s0.contL })
+          | .forLoop init cond post body => do
+              let (k, s0) := freshLabel st "for"
+              -- `continue` runs the post expression and then the condition, so the
+              -- continuation label sits after the body and before the post expression;
+              -- the back edge from the post expression targets the condition.
+              let condL := k ++ "cond"
+              let cont := k ++ "cont"
+              let fin := k ++ "end"
+              let inner : CompState :=
+                { s0 with depth := st.depth + 1, breakL := fin :: s0.breakL,
+                           contL := cont :: s0.contL }
+              let (initCode, s1) ← match init with
+                | some s => prev.stmt inner s
+                | none => .ok ([], inner)
+              let (condCode, s2) ← match cond with
+                | some e => .ok ([.jumpIfFalse e fin], s1)
+                | none => .ok ([], s1)
+              let (bodyCode, s3) ← prev.stmt s2 body
+              let (postCode, s4) ← match post with
+                | some e => .ok ([.eval e], s3)
+                | none => .ok ([], s3)
+              .ok ([.enterScope] ++ initCode ++ [.mark condL (st.depth + 1)] ++ condCode ++
+                   bodyCode ++ [.mark cont (st.depth + 1)] ++ postCode ++
+                   [.jump condL, .mark fin (st.depth + 1), .exitScope],
+                   { s4 with depth := st.depth, breakL := s0.breakL, contL := s0.contL })
+          | .label name body => do
+              let (bodyCode, s1) ← prev.stmt st body
+              .ok (.mark name st.depth :: bodyCode, s1)
+          | .case v body => do
+              let (k, s0) := freshLabel st "case"
+              let lbl := k ++ "c"
+              let s1 ← addCase s0 v lbl
+              let (bodyCode, s2) ← prev.stmt s1 body
+              .ok (.mark lbl st.depth :: bodyCode, s2)
+          | .default body => do
+              let (k, s0) := freshLabel st "def"
+              let lbl := k ++ "d"
+              let s1 ← addDefault s0 lbl
+              let (bodyCode, s2) ← prev.stmt s1 body
+              .ok (.mark lbl st.depth :: bodyCode, s2)
+          | .goto name => .ok ([.jump name], st)
+          | .continue =>
+              match st.contL with
+              | [] => .error .continueOutsideLoop
+              | l :: _ => .ok ([.jump l], st)
+          | .break =>
+              match st.breakL with
+              | [] => .error .breakOutsideLoop
+              | l :: _ => .ok ([.jump l], st)
+          | .return e => .ok ([.ret e], st)
+        list := fun st ss =>
+          match ss with
+          | [] => .ok ([], st)
+          | s :: rest => do
+              let (one, s1) ← prev.stmt st s
+              let (more, s2) ← prev.list s1 rest
+              .ok (one ++ more, s2) })
+    fuel
 
 /-- Compile one statement. -/
 def compileStmt (st : CompState) (s : TStmt) :
     Except Fault (List RawInstr × CompState) :=
-  match s with
-  | .block ss => do
-      let (body, s1) ← compileList { st with depth := st.depth + 1 } ss
-      .ok (.enterScope :: (body ++ [.exitScope]), { s1 with depth := st.depth })
-  | .decl ds =>
-      .ok (ds.map (fun d => RawInstr.decl d.1 d.2.1 d.2.2), st)
-  | .expr e => .ok ([.eval e], st)
-  | .null => .ok ([], st)
-  | .ifThen c t e => do
-      let (k, s0) := freshLabel st "if"
-      let (tt, s1) ← compileStmt s0 t
-      let (ee, s2) ← match e with
-        | some s => compileStmt s1 s
-        | none => .ok ([], s1)
-      let endL := k ++ "end"
-      match e with
-      | some _ =>
-          .ok ([.jumpIfFalse c (k ++ "else")] ++ tt ++
-               [.jump endL, .mark (k ++ "else") st.depth] ++ ee ++
-               [.mark endL st.depth], s2)
-      | none =>
-          .ok ([.jumpIfFalse c endL] ++ tt ++ [.mark endL st.depth], s2)
-  | .switch c body => do
-      let (k, s0) := freshLabel st "sw"
-      let endL := k ++ "end"
-      let s1 := { s0 with breakL := endL :: s0.breakL,
-                          frames := ([], none) :: s0.frames }
-      let (bodyCode, s2) ← compileStmt s1 body
-      let (frame, rest) ← match s2.frames with
-        | f :: rest => .ok (f, rest)
-        | [] => .error .undefinedValue
-      .ok ([.jumpSwitch c frame.1 frame.2 endL] ++ bodyCode ++
-           [.mark endL st.depth],
-           { s2 with breakL := s0.breakL, frames := rest })
-  | .while c body => do
-      let (k, s0) := freshLabel st "wh"
-      let cont := k ++ "cont"
-      let fin := k ++ "end"
-      let s1 := { s0 with breakL := fin :: s0.breakL, contL := cont :: s0.contL }
-      let (bodyCode, s2) ← compileStmt s1 body
-      .ok ([.mark cont st.depth, .jumpIfFalse c fin] ++ bodyCode ++
-           [.jump cont, .mark fin st.depth],
-           { s2 with breakL := s0.breakL, contL := s0.contL })
-  | .doWhile body c => do
-      let (k, s0) := freshLabel st "do"
-      let top := k ++ "cont"
-      -- `continue` runs the condition, so its label sits on the condition and
-      -- not on the loop's entry.
-      let cont := k ++ "cond"
-      let fin := k ++ "end"
-      let s1 := { s0 with breakL := fin :: s0.breakL, contL := cont :: s0.contL }
-      let (bodyCode, s2) ← compileStmt s1 body
-      .ok ([.mark top st.depth] ++ bodyCode ++
-           [.mark cont st.depth, .jumpIfTrue c top, .mark fin st.depth],
-           { s2 with breakL := s0.breakL, contL := s0.contL })
-  | .forLoop init cond post body => do
-      let (k, s0) := freshLabel st "for"
-      -- `continue` runs the post expression and then the condition, so the
-      -- continuation label sits after the body and before the post expression;
-      -- the back edge from the post expression targets the condition.
-      let condL := k ++ "cond"
-      let cont := k ++ "cont"
-      let fin := k ++ "end"
-      let inner : CompState :=
-        { s0 with depth := st.depth + 1, breakL := fin :: s0.breakL,
-                   contL := cont :: s0.contL }
-      let (initCode, s1) ← match init with
-        | some s => compileStmt inner s
-        | none => .ok ([], inner)
-      let (condCode, s2) ← match cond with
-        | some e => .ok ([.jumpIfFalse e fin], s1)
-        | none => .ok ([], s1)
-      let (bodyCode, s3) ← compileStmt s2 body
-      let (postCode, s4) ← match post with
-        | some e => .ok ([.eval e], s3)
-        | none => .ok ([], s3)
-      .ok ([.enterScope] ++ initCode ++ [.mark condL (st.depth + 1)] ++ condCode ++
-           bodyCode ++ [.mark cont (st.depth + 1)] ++ postCode ++
-           [.jump condL, .mark fin (st.depth + 1), .exitScope],
-           { s4 with depth := st.depth, breakL := s0.breakL, contL := s0.contL })
-  | .label name body => do
-      let (bodyCode, s1) ← compileStmt st body
-      .ok (.mark name st.depth :: bodyCode, s1)
-  | .case v body => do
-      let (k, s0) := freshLabel st "case"
-      let lbl := k ++ "c"
-      let s1 ← addCase s0 v lbl
-      let (bodyCode, s2) ← compileStmt s1 body
-      .ok (.mark lbl st.depth :: bodyCode, s2)
-  | .default body => do
-      let (k, s0) := freshLabel st "def"
-      let lbl := k ++ "d"
-      let s1 ← addDefault s0 lbl
-      let (bodyCode, s2) ← compileStmt s1 body
-      .ok (.mark lbl st.depth :: bodyCode, s2)
-  | .goto name => .ok ([.jump name], st)
-  | .continue =>
-      match st.contL with
-      | [] => .error .continueOutsideLoop
-      | l :: _ => .ok ([.jump l], st)
-  | .break =>
-      match st.breakL with
-      | [] => .error .breakOutsideLoop
-      | l :: _ => .ok ([.jump l], st)
-  | .return e => .ok ([.ret e], st)
+  (compileFnsAt (stmtWeight s + 1)).stmt st s
 
 /-- Compile a statement list. -/
-def compileList (st : CompState) : List TStmt →
-    Except Fault (List RawInstr × CompState)
-  | [] => .ok ([], st)
-  | s :: rest => do
-      let (one, s1) ← compileStmt st s
-      let (more, s2) ← compileList s1 rest
-      .ok (one ++ more, s2)
-
-end
+def compileList (st : CompState) (ss : List TStmt) :
+    Except Fault (List RawInstr × CompState) :=
+  (compileFnsAt (blockWeight ss + 1)).list st ss
 
 /-! ## Label resolution -/
 
@@ -485,88 +502,92 @@ def machineHooks (m : Machine) : Hooks :=
 /-- Execute instructions from a program counter, carrying the last expression
 statement's value. -/
 def runInstrsWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
-    Nat → List Instr → Nat → Option Val → EvalM (Option Val)
-  | 0, _, _, _ => EvalM.fail .undefinedValue
-  | fuel + 1, code, pc, last =>
-      match code[pc]? with
-      | none => EvalM.pure last
-      | some ins =>
-          match ins with
-          | .nop => runInstrsWith ctx o m fuel code (pc + 1) last
-          | .eval e => do
-              let v ← evalExpr ctx (machineHooks m) fuel e
-              runInstrsWith ctx o m fuel code (pc + 1) (some v)
-          | .decl name ty init => do
-              let st ← EvalM.get
-              match st.frames.head? with
-              | none => EvalM.fail .undefinedValue
-              | some f =>
-                  let off := alignTo f.cursor ty.alignOf
-                  let extent := ctx.initExtent st.currentUnit ty init
-                  match st.obj.mem.block? f.block with
-                  | none => EvalM.fail .invalidPointer
-                  | some blk =>
-                      if off + extent > blk.size then EvalM.fail .outOfBounds
-                      else do
-                        EvalM.set (st.setTop
-                          { f with cursor := off + extent,
-                                   locals := (name, { off := off, ty := ty }) :: f.locals })
-                        match init with
-                        | none => EvalM.pure ()
-                        | some i =>
-                            initInto ctx (machineHooks m) fuel
-                              { block := f.block, off := off } ty i
-              runInstrsWith ctx o m fuel code (pc + 1) last
-          | .enterScope => do
-              EvalM.modify (fun st => updateTop st (fun f =>
-                { f with scopes := (f.locals, f.cursor) :: f.scopes }))
-              runInstrsWith ctx o m fuel code (pc + 1) last
-          | .exitScope => do
-              EvalM.modify (fun st => updateTop st (fun f =>
-                match f.scopes with
-                | [] => f
-                | (ls, cur) :: rest => { f with scopes := rest, locals := ls, cursor := cur }))
-              runInstrsWith ctx o m fuel code (pc + 1) last
-          | .setScope d => do
-              EvalM.modify (fun st => updateTop st (fun f => setScopeTo f d))
-              runInstrsWith ctx o m fuel code (pc + 1) last
-          | .jumpTo pc' => runInstrsWith ctx o m fuel code pc' last
-          | .goto d pc' => do
-              EvalM.modify (fun st => updateTop st (fun f => setScopeTo f d))
-              runInstrsWith ctx o m fuel code pc' last
-          | .jumpIfFalse e pc' => do
-              let v ← evalExpr ctx (machineHooks m) fuel e
-              let b ← truthyM v
-              runInstrsWith ctx o m fuel code (if b then pc + 1 else pc') last
-          | .jumpIfTrue e pc' => do
-              let v ← evalExpr ctx (machineHooks m) fuel e
-              let b ← truthyM v
-              runInstrsWith ctx o m fuel code (if b then pc' else pc + 1) last
-          | .jumpSwitch e cases dflt endPc endDepth => do
-              let v ← evalExpr ctx (machineHooks m) fuel e
-              let x := match v with
-                | .int x => x
-                | _ => 0
-              let cv := e.ty.interpret x
-              match cases.find? (fun c => c.1 = cv) with
-              | some c => do
-                  EvalM.modify (fun st => updateTop st (fun f => setScopeTo f c.2.2))
-                  runInstrsWith ctx o m fuel code c.2.1 last
-              | none =>
-                  match dflt with
-                  | some d => do
-                      EvalM.modify (fun st => updateTop st (fun f => setScopeTo f d.2))
-                      runInstrsWith ctx o m fuel code d.1 last
-                  | none => do
-                      EvalM.modify (fun st => updateTop st (fun f => setScopeTo f endDepth))
-                      runInstrsWith ctx o m fuel code endPc last
-          | .ret e =>
-              match e with
-              | none => EvalM.ret none
-              | some e => do
-                  let v ← evalExpr ctx (machineHooks m) fuel e
-                  EvalM.ret (some v)
+    Nat → List Instr → Nat → Option Val → EvalM (Option Val) :=
+  fun fuel =>
+    Nat.rec (motive := fun _ => List Instr → Nat → Option Val → EvalM (Option Val))
+      (fun _ _ _ => EvalM.fail .undefinedValue)
+      (fun fuel ih code pc last =>
+        match code[pc]? with
 
+        | none => EvalM.pure last
+        | some ins =>
+            match ins with
+            | .nop => ih code (pc + 1) last
+            | .eval e => do
+                let v ← evalExpr ctx (machineHooks m) fuel e
+                ih code (pc + 1) (some v)
+            | .decl name ty init => do
+                let st ← EvalM.get
+                match st.frames.head? with
+                | none => EvalM.fail .undefinedValue
+                | some f =>
+                    let off := alignTo f.cursor ty.alignOf
+                    let extent := ctx.initExtent st.currentUnit ty init
+                    match st.obj.mem.block? f.block with
+                    | none => EvalM.fail .invalidPointer
+                    | some blk =>
+                        if off + extent > blk.size then EvalM.fail .outOfBounds
+                        else do
+                          EvalM.set (st.setTop
+                            { f with cursor := off + extent,
+                                     locals := (name, { off := off, ty := ty }) :: f.locals })
+                          match init with
+                          | none => EvalM.pure ()
+                          | some i =>
+                              initInto ctx (machineHooks m) fuel
+                                { block := f.block, off := off } ty i
+                ih code (pc + 1) last
+            | .enterScope => do
+                EvalM.modify (fun st => updateTop st (fun f =>
+                  { f with scopes := (f.locals, f.cursor) :: f.scopes }))
+                ih code (pc + 1) last
+            | .exitScope => do
+                EvalM.modify (fun st => updateTop st (fun f =>
+                  match f.scopes with
+                  | [] => f
+                  | (ls, cur) :: rest => { f with scopes := rest, locals := ls, cursor := cur }))
+                ih code (pc + 1) last
+            | .setScope d => do
+                EvalM.modify (fun st => updateTop st (fun f => setScopeTo f d))
+                ih code (pc + 1) last
+            | .jumpTo pc' => ih code pc' last
+            | .goto d pc' => do
+                EvalM.modify (fun st => updateTop st (fun f => setScopeTo f d))
+                ih code pc' last
+            | .jumpIfFalse e pc' => do
+                let v ← evalExpr ctx (machineHooks m) fuel e
+                let b ← truthyM v
+                ih code (if b then pc + 1 else pc') last
+            | .jumpIfTrue e pc' => do
+                let v ← evalExpr ctx (machineHooks m) fuel e
+                let b ← truthyM v
+                ih code (if b then pc' else pc + 1) last
+            | .jumpSwitch e cases dflt endPc endDepth => do
+                let v ← evalExpr ctx (machineHooks m) fuel e
+                let x := match v with
+                  | .int x => x
+                  | _ => 0
+                let cv := e.ty.interpret x
+                match cases.find? (fun c => c.1 = cv) with
+                | some c => do
+                    EvalM.modify (fun st => updateTop st (fun f => setScopeTo f c.2.2))
+                    ih code c.2.1 last
+                | none =>
+                    match dflt with
+                    | some d => do
+                        EvalM.modify (fun st => updateTop st (fun f => setScopeTo f d.2))
+                        ih code d.1 last
+                    | none => do
+                        EvalM.modify (fun st => updateTop st (fun f => setScopeTo f endDepth))
+                        ih code endPc last
+            | .ret e =>
+                match e with
+                | none => EvalM.ret none
+                | some e => do
+                    let v ← evalExpr ctx (machineHooks m) fuel e
+                    EvalM.ret (some v)
+      )
+      fuel
 /-- Call a function: open its frame, run its body on the next level down, read
 its return value, and pop the frame. -/
 def runFunctionWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
@@ -650,17 +671,19 @@ def blockWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
 
 /-- The machine tower: level `n + 1` runs one step and hands its sub-steps to
 level `n`. Level zero has no fuel left and faults. -/
-def machineAt (ctx : ExecCtx) (o : ExternOracle) : Nat → Machine
-  | 0 =>
+def machineAt (ctx : ExecCtx) (o : ExternOracle) : Nat → Machine :=
+  fun fuel =>
+    Nat.rec (motive := fun _ => Machine)
       { call := fun _ _ _ _ => EvalM.fail .undefinedValue
         block := fun _ _ => EvalM.fail .undefinedValue
         func := fun _ _ _ => EvalM.fail .undefinedValue
         run := fun _ _ _ _ => EvalM.fail .undefinedValue }
-  | n + 1 =>
-      { call := callWith ctx o (machineAt ctx o n)
-        block := blockWith ctx o (machineAt ctx o n)
-        func := runFunctionWith ctx o (machineAt ctx o n)
-        run := runInstrsWith ctx o (machineAt ctx o n) }
+      (fun n ih =>
+        { call := callWith ctx o ih
+          block := blockWith ctx o ih
+          func := runFunctionWith ctx o ih
+          run := runInstrsWith ctx o ih })
+      fuel
 
 /-! ## Entry points -/
 

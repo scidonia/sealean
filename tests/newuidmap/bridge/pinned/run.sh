@@ -2,7 +2,7 @@
 # Checks the pinned typed-unit artifact and its kernel facts.
 #
 # usage: run.sh MODE... [INPUT...]
-# modes: --axioms --nosorry --pin --regenerate --docs --negative --help
+# modes: --axioms --nosorry --pin --regenerate --docs --negative --witness-axioms --witness --witness-negative --help
 # inputs: --dumps DIR --nss DIR --source-checkout DIR --source-root PATH
 #         --build-root PATH
 # --pin uses the recorded worker input paths by default. --regenerate requires
@@ -39,12 +39,13 @@ source_root=$expected_source_root
 build_root=$expected_build_root
 explicit_dumps=0 explicit_nss=0 explicit_checkout=0 explicit_source_root=0 explicit_build_root=0
 want_axioms=0 want_nosorry=0 want_pin=0 want_regenerate=0 want_docs=0 want_negative=0
+want_witness_axioms=0 want_witness=0 want_witness_negative=0
 selected=0
 
 usage() {
   cat <<'USAGE'
 usage: run.sh MODE... [INPUT...]
-  modes: --axioms --nosorry --pin --regenerate --docs --negative --help
+  modes: --axioms --nosorry --pin --regenerate --docs --negative --witness-axioms --witness --witness-negative --help
   inputs: --dumps DIR --nss DIR --source-checkout DIR --source-root PATH --build-root PATH
   --pin defaults to /tmp/dumps, /tmp/nss and /tmp/shadow-src.
   --regenerate requires all five input arguments and runs a manifest-checked byte comparison.
@@ -59,6 +60,9 @@ while [ $# -gt 0 ]; do
     --regenerate) want_regenerate=1; selected=1; shift ;;
     --docs) want_docs=1; selected=1; shift ;;
     --negative) want_negative=1; selected=1; shift ;;
+    --witness-axioms) want_witness_axioms=1; selected=1; shift ;;
+    --witness) want_witness=1; selected=1; shift ;;
+    --witness-negative) want_witness_negative=1; selected=1; shift ;;
     --dumps)
       [ $# -ge 2 ] || { echo "run.sh: --dumps needs a directory" >&2; exit 2; }
       dumps=$2; explicit_dumps=1; shift 2 ;;
@@ -82,7 +86,7 @@ done
 if { [ "$explicit_dumps" -eq 1 ] || [ "$explicit_nss" -eq 1 ] ||
      [ "$explicit_checkout" -eq 1 ] || [ "$explicit_source_root" -eq 1 ] ||
      [ "$explicit_build_root" -eq 1 ]; } &&
-   [ "$want_pin$want_regenerate$want_negative" = "000" ]; then
+   [ "$want_pin$want_regenerate$want_negative$want_witness_axioms$want_witness$want_witness_negative" = "000000" ]; then
   echo "run.sh: input arguments are unused without --pin, --regenerate or --negative" >&2
   exit 2
 fi
@@ -276,7 +280,9 @@ run_check() {
 
 check_no_sorry() {
   local bad=0 file
-  for file in "$module" "$check" "$regenerate"; do
+  for file in "$module" "$check" "$regenerate" \
+      Sealean/Newuidmap/Bridge/Pinned.lean \
+      "$dir/WitnessCheck.lean" "$dir/WitnessRun.lean"; do
     if grep -nE '(^|[^[:alnum:]_])(sorry|sorryAx|native_decide)([^[:alnum:]_]|$)' "$file" >"$scratch/nosorry.log"; then
       fail "nosorry: forbidden proof token in $file"
       cat "$scratch/nosorry.log" >&2
@@ -355,8 +361,143 @@ check_negative() {
   pass "negative-codec (invalid byte/text mutations rejected; positive controls passed)"
 }
 
+
+witness_module=Sealean/Newuidmap/Bridge/Pinned.lean
+witness_check=$dir/WitnessCheck.lean
+witness_run=$dir/WitnessRun.lean
+witness_trace=$dir/trace.tsv
+witness_names=(
+  witness_imported_bodies
+  witnessState_ready
+  witness_verify_ranges_dispatch
+  witnessOracle_realizes
+  witness_stages
+  witness_continuous
+  have_range_grant_reachable
+  selfmap_branch_reachable
+  verify_range_refusal_reachable
+  witness_row_encoding
+  pinned_witness_delivery
+)
+
+witness_axioms_file() {
+  local check_file=$1 out name count flat axline ax rest bad=0
+  local -a parts
+  if ! "$LAKE" build Sealean.Newuidmap.Bridge.Pinned >"$scratch/witness-build.log" 2>&1; then
+    fail "witness-axioms-build: Sealean.Newuidmap.Bridge.Pinned did not build"
+    tail -30 "$scratch/witness-build.log" >&2
+    return 1
+  fi
+  if ! out=$("$LAKE" env lean "$check_file" 2>&1); then
+    fail "witness-axioms-check: $(basename "$check_file") did not elaborate"
+    printf '%s\n' "$out" | tail -30 >&2
+    return 1
+  fi
+  for name in "${witness_names[@]}"; do
+    count=$(grep -F -c "'Sealean.Newuidmap.Bridge.${name}'" <<<"$out" || true)
+    if [ "$count" -ne 1 ]; then
+      fail "witness-axioms-${name}: expected exactly one report, found $count"
+      bad=1
+    fi
+  done
+  flat=$(printf '%s' "$out" | tr '\n' ' ')
+  while IFS= read -r axline; do
+    rest=${axline#*\[}
+    rest=${rest%\]*}
+    IFS=',' read -ra parts <<< "$rest"
+    for ax in "${parts[@]}"; do
+      ax=$(printf '%s' "$ax" | tr -d '[:space:]')
+      case "$ax" in
+        ''|propext|Classical.choice|Quot.sound) ;;
+        *) fail "witness-axioms: unexpected axiom '$ax' in $axline"; bad=1 ;;
+      esac
+    done
+  done < <(printf '%s' "$flat" | grep -oE 'depends on axioms: \[[^]]*\]' || true)
+  if grep -q 'sorryAx' <<<"$out"; then fail "witness-axioms: sorryAx present"; bad=1; fi
+  [ "$bad" -eq 0 ] || return 1
+}
+
+run_witness_axioms() {
+  local guard_count
+  guard_count=$(grep -cE '^[[:space:]]*#guard([[:space:]]|$)' "$witness_check" || true)
+  [ "$guard_count" -eq 8 ] || { fail "witness-axioms: expected eight witness guards, found $guard_count"; return 1; }
+  witness_axioms_file "$witness_check" || return 1
+  pass "witness-axioms (11 theorem reports; eight witness guards)"
+}
+
+run_witness_trace() {
+  local trace_file=$1 out count key
+  local -a keys=(C1 V1 V2 V3 F1 W1 R1)
+  if ! out=$("$LAKE" env lean --run "$witness_run" --trace "$trace_file" 2>&1); then
+    fail "witness: WitnessRun did not complete"
+    printf '%s\n' "$out" | tail -30 >&2
+    return 1
+  fi
+  for key in "${keys[@]}"; do
+    count=$(grep -c "^PASS row ${key}$" <<<"$out" || true)
+    if [ "$count" -ne 1 ]; then
+      fail "witness: expected one PASS row $key, found $count"
+      return 1
+    fi
+  done
+  count=$(grep -c '^PASS row ' <<<"$out" || true)
+  [ "$count" -eq 7 ] || { fail "witness: expected seven trace rows, found $count"; return 1; }
+  pass "witness (7 trace rows)"
+}
+
+check_witness() {
+  run_witness_trace "$witness_trace"
+}
+
+check_witness_negative() {
+  local mut
+  # positive controls
+  run_witness_axioms >"$scratch/witness-axioms-pos.log" 2>&1 || {
+    fail "witness-negative: witness-axioms positive control failed"
+    cat "$scratch/witness-axioms-pos.log" >&2
+    return 1
+  }
+  run_witness_trace "$witness_trace" >"$scratch/witness-pos.log" 2>&1 || {
+    fail "witness-negative: witness trace positive control failed"
+    cat "$scratch/witness-pos.log" >&2
+    return 1
+  }
+  pass "witness-negative-control"
+  # (a) duplicate axiom report hides a census name
+  mut=$scratch/WitnessCheck-duplicate.lean
+  cp -- "$witness_check" "$mut"
+  sed -i 's/#print axioms witness_continuous/#print axioms witness_stages/' "$mut"
+  if ( witness_axioms_file "$mut" ) >"$scratch/witness-neg-axioms.log" 2>&1; then
+    fail "witness-negative-axioms: duplicated report was accepted"
+    return 1
+  fi
+  echo "REJECT witness-negative-axioms"
+  pass witness-negative-axioms
+  # (b) falsified guard is rejected by elaboration
+  mut=$scratch/WitnessCheck-guard.lean
+  cp -- "$witness_check" "$mut"
+  sed -i '0,/witnessRowUpper == 1000/s//witnessRowUpper == 1001/' "$mut"
+  if "$LAKE" env lean "$mut" >"$scratch/witness-neg-guard.log" 2>&1; then
+    fail "witness-negative-guard: falsified guard elaborated"
+    return 1
+  fi
+  echo "REJECT witness-negative-guard"
+  pass witness-negative-guard
+  # (c) mutated pinned trace row is rejected
+  mut=$scratch/trace-mutated.tsv
+  cp -- "$witness_trace" "$mut"
+  awk -F '\t' -v OFS='\t' '$1 == "row" && $2 == "F1" { $3 = "format=1000 100001 1\\n,write_len=14" } { print }' "$witness_trace" > "$mut"
+  if ( run_witness_trace "$mut" ) >"$scratch/witness-neg-trace.log" 2>&1; then
+    fail "witness-negative-trace: mutated trace was accepted"
+    return 1
+  fi
+  echo "REJECT witness-negative-trace"
+  pass witness-negative-trace
+  pass "witness-negative (positive controls and three mutation rejections)"
+}
+
 status=0
-for mode in axioms nosorry pin regenerate docs negative; do
+for mode in axioms nosorry pin regenerate docs negative witness-axioms witness witness-negative; do
   case "$mode" in
     axioms) on=$want_axioms; fn=run_check ;;
     nosorry) on=$want_nosorry; fn=check_no_sorry ;;
@@ -364,7 +505,11 @@ for mode in axioms nosorry pin regenerate docs negative; do
     regenerate) on=$want_regenerate; fn=check_regenerate ;;
     docs) on=$want_docs; fn=check_docs ;;
     negative) on=$want_negative; fn=check_negative ;;
+    witness-axioms) on=$want_witness_axioms; fn=run_witness_axioms ;;
+    witness) on=$want_witness; fn=check_witness ;;
+    witness-negative) on=$want_witness_negative; fn=check_witness_negative ;;
   esac
+
   [ "$on" -eq 1 ] || continue
   before=$failed
   "$fn" || true

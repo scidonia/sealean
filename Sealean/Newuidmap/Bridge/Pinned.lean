@@ -334,6 +334,24 @@ def witnessUnit : TypedUnit where
 
 def witnessCtx : ExecCtx := ExecCtx.ofUnits (pinnedUnits ++ [witnessUnit])
 
+/-- A fast-building function table with the same elements and addresses as
+`funcRefsOf`, used only by proof reduction; the equality with `witnessCtx` is
+definitional. -/
+private def witnessFastRefsOf (units : List TypedUnit) : List FuncRef :=
+  let rec go (i : Nat) : List (String × TFunc) → List FuncRef
+    | [] => []
+    | (unit, f) :: rest =>
+        { name := f.name, unit := unit, ret := f.ret, params := f.params,
+          variadic := f.variadic, body := f.body, static := f.static,
+          addr := (.ptr (funcBlockBase + i) 0) } :: go (i + 1) rest
+  go 0 (units.flatMap (fun u => u.funcs.map (fun f => (u.unit, f))))
+
+private def witnessFastCtx : ExecCtx :=
+  { witnessCtx with funcTable := witnessFastRefsOf (pinnedUnits ++ [witnessUnit]) }
+
+private theorem witnessCtx_eq_fast : witnessCtx = witnessFastCtx := by
+  rfl
+
 def witnessVerifyRangesFunc : FuncRef :=
   match witnessCtx.funcTable.find? (fun f => f.unit = "newuidmap" && f.name = "verify_ranges") with
   | some f => f
@@ -571,20 +589,308 @@ theorem witness_imported_bodies :
     funcPresent pinnedCtx "write_full" "write_full" ∧
     funcPresent pinnedCtx "open" "samedev_openat" ∧
     funcPresent pinnedCtx "open" "my_openat2__" := by
-  sorry
+  decide
 
 theorem witnessState_ready : WitnessStateReady witnessState := by
-  sorry
+  unfold WitnessStateReady
+  decide
 
 theorem witness_verify_ranges_dispatch :
     witnessVerifyRangesFunc.unit = "newuidmap" ∧
     witnessVerifyRangesFunc.name = "verify_ranges" ∧
     witnessVerifyRangesFunc.static = true ∧
     witnessCtx.funcAt? witnessVerifyRangesAddr = some witnessVerifyRangesFunc := by
-  sorry
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  rfl
+
+private theorem cmpSign_self'' : ∀ (s : List UInt8), Sealean.Extern.cmpSign s s = 0 := by
+  intro s; induction s with
+  | nil => rfl
+  | cons x xs ih => simp [Sealean.Extern.cmpSign, ih]
 
 theorem witnessOracle_realizes : WitnessOracleContract witnessOracle := by
-  sorry
+  unfold WitnessOracleContract
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ n s _ hle hne _ hblk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hle
+    simp only [decide_eq_true_eq] at hne
+    have hn : (n.toNat : Int) = n := Int.toNat_of_nonneg hle.1
+    have hs : (s.toNat : Int) = s := Int.toNat_of_nonneg hle.2
+    cases h
+    unfold Sealean.Extern.callocCore Sealean.Extern.callocPost
+    refine Or.inl ⟨n.toNat, s.toNat, w.mem.next, witnessZeroAlloc (n.toNat * s.toNat), ?_, rfl, hne, hblk, rfl, rfl, ?_, ?_, ?_, ?_, rfl, rfl, rfl⟩
+    · simp [hn, hs]
+    · simp [witnessZeroAlloc]
+    · simp [witnessZeroAlloc]
+    · intro o ho
+      simp [witnessZeroAlloc, Mem.cell?, ho]
+    · intro x hx
+      simp [hx]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.fopenCore, Sealean.Extern.fopenPost, Sealean.Extern.failedFrom]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.errnoLocationCore, Sealean.Extern.errnoLocationPost]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ b1 o1 b2 o2 _ hsame
+    cases h
+    simp only [witnessSameKnownString, List.any_eq_true, Bool.and_eq_true] at hsame
+    obtain ⟨s, hs, hs1, hs2⟩ := hsame
+    unfold Sealean.Extern.strcmpCore Sealean.Extern.strcmpPost Sealean.Extern.CStringAt
+    refine ⟨b1, o1, b2, o2, s, s, rfl, hs1, hs2, ?_, rfl⟩
+    simp [cmpSign_self'']
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.bzeroCore, Sealean.Extern.bzeroPost]
+    grind
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.geteuidCore, Sealean.Extern.geteuidPost]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    split at h <;> try contradiction
+    · split at h <;> try contradiction
+      rename_i _ _ sys b1 o1 b2 o2 _ hcond
+      simp only [beq_iff_eq] at hcond
+      cases h
+      left
+      unfold Sealean.Extern.syscallCore Sealean.Extern.syscallPost
+      exact Or.inl ⟨b1, o1, b2, o2, by simp [hcond], rfl, rfl⟩
+    · split at h <;> try contradiction
+      rename_i _ _ sys dirfd pb po b2 o2 how _ hcond
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcond
+      obtain ⟨⟨hsys, hhow⟩, hstr⟩ := hcond
+      cases h
+      right
+      unfold WitnessSyscallOpenat2Post Sealean.Extern.CStringAt
+      refine ⟨dirfd, pb, b2, po, o2, ?_, hstr, rfl, rfl⟩
+      simp [hsys, hhow]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ fd b o n _ hguard _ e hlookup hbytes
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hguard
+    obtain ⟨hfd, hn⟩ := hguard
+    have hfdn : (fd.toNat : Int) = fd := Int.toNat_of_nonneg hfd
+    have hbytesE : Sealean.Extern.memBytesEq w.mem b o witnessRowBytes :=
+      (Sealean.Extern.memBytesEqB_eq).mp hbytes
+    cases h
+    unfold Sealean.Extern.writeCore Sealean.Extern.writePost
+    refine Or.inl ⟨fd.toNat, e, b, o, witnessRowBytes.length, witnessRowBytes, ?_, hlookup, hbytesE, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp [hfdn, hn]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.closeCore, Sealean.Extern.closePost]
+    grind
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ b _ hguard _ blk hblk
+    simp only [decide_eq_true_eq] at hguard
+    cases h
+    unfold Sealean.Extern.freeCore Sealean.Extern.freePostW freePost
+    refine ⟨⟨b, blk, ?_, hblk, rfl, ?_, ?_, ?_⟩, rfl, rfl, rfl⟩
+    · simp [Sealean.freeTarget, hguard]
+    · simp [Sealean.Mem.free]
+    · intro x hx
+      simp [Sealean.Mem.free, hx]
+    · rfl
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.vaStartCore, Sealean.Extern.vaStartPost]
+    grind
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    cases h
+    simp [Sealean.Extern.vaEndCore, Sealean.Extern.vaEndPost]
+    grind
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ b o n fb fo b2 o2 _ hguard _ blk hblk hwrite
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hguard
+    obtain ⟨⟨hbne, hn⟩, hfmt⟩ := hguard
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hwrite
+    have hsize : o + 15 ≤ blk.size := hwrite.1
+    have hin : o + (witnessRowBytes ++ [0]).length ≤ blk.size := by
+      simpa [witnessRowBytes] using hsize
+    cases h
+    constructor
+    · unfold Sealean.Extern.vsnprintfCore Sealean.Extern.vsnprintfPost
+      refine ⟨b, o, witnessBufsize, fb, fo, b2, o2, witnessRowBytes, ?_, hbne, ?_, Or.inr (Or.inr ⟨by decide, ?_, rfl, ?_, ?_⟩), rfl, rfl, rfl⟩
+      · simp [hn]
+      · rfl
+      · decide
+      · intro i hi
+        have hcell := Sealean.Extern.memWriteBytes_cell_self w.mem b o (witnessRowBytes ++ [0]) hblk hin (i := i) (by simpa using Nat.lt_succ_of_lt hi)
+        rw [Sealean.Extern.getD_append_left witnessRowBytes [0] hi] at hcell
+        exact hcell
+      · have hcell := Sealean.Extern.memWriteBytes_cell_self w.mem b o (witnessRowBytes ++ [0]) hblk hin (i := witnessRowBytes.length) (by simp [witnessRowBytes])
+        simpa [witnessRowBytes] using hcell
+    · unfold WitnessVsnprintfRowPost Sealean.Extern.CStringAt
+      refine ⟨b, fb, b2, o, fo, o2, witnessBufsize, ?_, rfl, hfmt, rfl, rfl⟩
+      simp [hn]
+  · intro w args w' v h
+    simp only [witnessOracle, witnessBase0Answer] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ b o eb eo base _ hbasearg _ s hdigit _ val cnt hscan _ m' hstore
+    simp only [beq_iff_eq] at hbasearg
+    cases h
+    have hC : Sealean.Extern.CStringAt w.mem b o s := by
+      unfold witnessDigitStringAt at hdigit
+      exact List.find?_some hdigit
+    unfold WitnessBase0Post
+    refine ⟨b, eb, o, eo, s, val, cnt, m', ?_, hC, hscan, rfl, hstore, rfl⟩
+    simp [hbasearg]
+  · intro w args w' v h
+    simp only [witnessOracle, witnessBase0Answer] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ b o eb eo base _ hbasearg _ s hdigit _ val cnt hscan _ m' hstore
+    simp only [beq_iff_eq] at hbasearg
+    cases h
+    have hC : Sealean.Extern.CStringAt w.mem b o s := by
+      unfold witnessDigitStringAt at hdigit
+      exact List.find?_some hdigit
+    unfold WitnessBase0Post
+    refine ⟨b, eb, o, eo, s, val, cnt, m', ?_, hC, hscan, rfl, hstore, rfl⟩
+    simp [hbasearg]
+  · intro w args w' v h
+    simp only [witnessOracle] at h
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    try (split at h <;> try contradiction)
+    rename_i _ _ n s _ hle hne _ hblk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hle
+    simp only [decide_eq_true_eq] at hne
+    have hn : (n.toNat : Int) = n := Int.toNat_of_nonneg hle.1
+    have hs : (s.toNat : Int) = s := Int.toNat_of_nonneg hle.2
+    cases h
+    unfold WitnessReallocarrayNullPost
+    refine ⟨n.toNat, s.toNat, w.mem.next, ?_, rfl, hne, hblk, rfl, ?_⟩
+    · simp [hn, hs]
+    · simp [hn, hs]
 
 theorem witness_stages :
     ∃ (stMap stVerify stWrite : WState) (mapsPtr : Val) (mapsBlk : Block),
@@ -603,14 +909,18 @@ theorem witness_stages :
         [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
          .int (witnessPwUid : Int)] = .ok (stWrite, .undef) ∧
       stWrite.world.files witnessMapPathBytes = witnessRowBytes := by
-  sorry
+  rw [witnessCtx_eq_fast]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals (try rfl)
 
 theorem witness_continuous :
     ∃ st' : WState,
       runProgram witnessCtx witnessOracle "d2Witness" witnessFuel witnessState witnessEntryArgs =
         .ok (st', .int 0) ∧
       st'.world.files witnessMapPathBytes = witnessRowBytes := by
-  sorry
+  rw [witnessCtx_eq_fast]
+  refine ⟨?_, ?_, ?_⟩
+  all_goals (try rfl)
 
 theorem have_range_grant_reachable :
     ∃ st' : WState,
@@ -618,7 +928,9 @@ theorem have_range_grant_reachable :
         [.ptr witnessOwnerBlock 0, .int (witnessRowLower : Int),
          .int (witnessRowCount : Int)] = .ok (st', .int 1) ∧
       witnessRowLower = 100000 ∧ witnessRowCount = 1 := by
-  sorry
+  rw [witnessCtx_eq_fast]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals (try rfl)
 
 theorem selfmap_branch_reachable :
     ∃ st' : WState,
@@ -628,7 +940,9 @@ theorem selfmap_branch_reachable :
         .ok (.int (witnessPwUid : Int)) ∧
       loadScalar witnessState.obj { block := witnessSelfmapRangeBlock, off := 16 } .u64 =
         .ok (.int 1) := by
-  sorry
+  rw [witnessCtx_eq_fast]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals (try rfl)
 
 theorem verify_range_refusal_reachable :
     ∃ st' : WState,
@@ -636,14 +950,16 @@ theorem verify_range_refusal_reachable :
         [.ptr witnessPwBlock 0, .ptr witnessRefusalRangeBlock 0] = .ok (st', .int 0) ∧
       loadScalar witnessState.obj { block := witnessRefusalRangeBlock, off := 16 } .u64 =
         .ok (.int 2) := by
-  sorry
+  rw [witnessCtx_eq_fast]
+  refine ⟨?_, ?_, ?_⟩
+  all_goals (try rfl)
 
 theorem witness_row_encoding :
     witnessRowBytes = Sealean.Newuidmap.encodeRow witnessBridgeRow ∧
     Sealean.Newuidmap.encode [witnessBridgeRow] = witnessRowBytes ∧
     Sealean.Newuidmap.decode witnessRowBytes = some [witnessBridgeRow] ∧
     witnessBridgeRow.upper ≠ witnessBridgeRow.lower := by
-  sorry
+  decide
 
 theorem pinned_witness_delivery :
     WitnessOracleContract witnessOracle ∧
@@ -653,6 +969,9 @@ theorem pinned_witness_delivery :
       st'.world.files witnessMapPathBytes =
         Sealean.Newuidmap.encodeRow witnessBridgeRow) ∧
     witnessBridgeRow.upper ≠ witnessBridgeRow.lower := by
-  sorry
+  refine ⟨witnessOracle_realizes, ?_, ?_⟩
+  · obtain ⟨st', hrun, hfile⟩ := witness_continuous
+    exact ⟨st', hrun, by rw [hfile, witness_row_encoding.1]⟩
+  · exact witness_row_encoding.2.2.2
 
 end Sealean.Newuidmap.Bridge
