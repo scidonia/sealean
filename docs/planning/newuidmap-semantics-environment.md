@@ -12,7 +12,9 @@ The reference semantics and the bridge interface are
 the executor refinement and the closure are
 [newuidmap-semantics-coverage.md](newuidmap-semantics-coverage.md); the
 environment transcription and its statements are
-[newuidmap-refinement-env.md](newuidmap-refinement-env.md).
+[newuidmap-refinement-env.md](newuidmap-refinement-env.md); the allocation,
+file-lookup and verifier backend agreements over the stable snapshot are
+[newuidmap-semantics-backend.md](newuidmap-semantics-backend.md).
 
 ## 1. Scope and status
 
@@ -215,7 +217,10 @@ single stored row, and the concrete gapped two-row `alice` store `gappedRows`
 (rows at `100, count 1` and `500, count 1`) yields the checked `false` answer
 `(FileBackend.scan (snapOf aliceDb 1000) gappedRows).hasRange "alice" 100 2 = false`
 through `haveRange_pos`, `scan_advance` and `scan_none`; the non-numeric regime
-remains the boundary of the C correspondence, as §5 records.
+remains the boundary of the C correspondence, as §5 records. The
+verifier-facing backend agreement derived from these contracts, and the
+allocation contracts over valid initial heaps, are recorded on
+[newuidmap-semantics-backend.md](newuidmap-semantics-backend.md).
 
 ## 6.2 D2a/D2c cross-reference
 
