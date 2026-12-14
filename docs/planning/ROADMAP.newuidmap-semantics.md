@@ -178,7 +178,7 @@ are enumerated; and the corpus remains regression fixtures.
     {
       "id": "S5",
       "title": "Environment bridge",
-      "outcome": "The C semantics' execution of the `/etc/subuid` parse, load and owner resolution has the same observable as the transcription and the environment layer for all admitted inputs; the numeric-login-name disposition is restated consistently with the proved two-sided counterexample; kernel receipt.",
+      "outcome": "The C semantics' execution of the `/etc/subuid` parse, load and owner resolution has the same observable as the transcription and the environment layer for all admitted inputs, under S1's `ExecutorRefines`, the environment-observable interface (`EnvObs`: the loaded rows, the owner resolution and the covering decision) and the named heap agreement; the numeric-login-name disposition is restated consistently with the proved two-sided counterexample; kernel receipt.",
       "dependsOn": [
         "S1"
       ],
@@ -191,7 +191,7 @@ are enumerated; and the corpus remains regression fixtures.
       "workflow": "lean-proof",
       "evidence": [
         "kernel receipt",
-        "the all-input environment bridge",
+        "the all-input environment bridge, conditioned on the environment-observable interface and the named heap agreement",
         "the numeric-name disposition"
       ],
       "commit": "semantics: bridge the environment to the C semantics"

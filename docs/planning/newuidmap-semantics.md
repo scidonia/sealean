@@ -120,7 +120,7 @@ The per-unit observables are the refinement's own boundaries:
 | authorization (S2) | the `Covers`/`Verify` decision and the accepted rows | the policy decision |
 | serialization (S3) | the request bytes | `encode` |
 | write request (S4) | the `write_full` result and the written bytes | `writeRequest` |
-| environment (S5) | the loaded rows and owner resolution | `rowsOf`/`resolveName` |
+| environment (S5) | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `rowsOf`/`resolveName`/the covering predicate |
 | flow (S6) | the flow decision, including rejection and allocation failure | `pilot_compose` |
 
 The conversion observable has three components because the pinned chain has
