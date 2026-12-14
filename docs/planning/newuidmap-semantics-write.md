@@ -325,8 +325,11 @@ printed `source gate OK` with 16 axiom reports.
   conditional theorem over the reached `write(2)` call boundary under one
   exact trusted premise; the output initialized-prefix invariant; refusal,
   parse-refusal, buffer-allocation and row-allocation no-request corollaries;
-  termination/fault freedom and the pinned witness fuel bound; the three
-  nonvacuity witnesses; and the `tests/newuidmap/bridge/writereq` harness.
+  the marker-probe definitions and caller binding (`writeProbeMarker`,
+  `writeProbeOracle`, `PinnedWriteMappingReach`, `CallerPasswdBound`,
+  `CallerBound`, `PinnedAllocationExitNoWrite`) and the two refusal-exclusion
+  theorems; termination/fault freedom and the pinned witness fuel bound; the
+  three nonvacuity witnesses; and the `tests/newuidmap/bridge/writereq` harness.
 - **Trust boundary.** D4 states its request conclusion at the reached call
   boundary under `PinnedWriteRequestRealizes`; it does not claim a committed
   all-input IR-to-transcription equivalence between the pinned typed bodies
@@ -336,9 +339,9 @@ printed `source gate OK` with 16 axiom reports.
   `Sealean/Newuidmap/Bridge/WriteRequest.lean` (new),
   `tests/newuidmap/bridge/write`, `tests/newuidmap/bridge/writereq` (new),
   and this page.
-- **Counts.** The pinned write-request census has 35 declarations and the
-  fixture file has 13 guard rows; the page records `writereq census rows: 35`
-  and `writereq guard rows: 13`. The S4 section keeps its own `census rows:
+- **Counts.** The pinned write-request census has 43 declarations and the
+  fixture file has 14 guard rows; the page records `writereq census rows: 43`
+  and `writereq guard rows: 14`. The S4 section keeps its own `census rows:
   18`, `guard rows: 9` and G1–G3 rows.
 
 ## 11. Shared parsed mapping-array relation and pinned layout
@@ -409,6 +412,53 @@ def EntryShape (is : List RowInputs) (ranges argc : Int)
     (argvBlk : Block) : Prop :=
   0 ≤ ranges ∧ is.length = ranges.toNat ∧ ranges * 3 = argc ∧ argvBlk ≠ 0
 ```
+
+The drift-fix adds the marker, probe oracle, operational serializer reach,
+runtime-caller binding and named allocation-exit absence predicate:
+
+```lean
+def writeProbeMarker : List UInt8 := [87, 82, 73, 84, 69]
+
+def writeProbeOracle (o : ExternOracle) (fd : Nat) (buf : Block)
+    (off : Offset) (len : Nat) : ExternOracle :=
+  fun w name args =>
+    if decide (name = "write" ∧
+        args = [.int (fd : Int), .ptr buf off, .int (len : Int)]) then
+      some ({ w with log := writeProbeMarker :: w.log }, .int (len : Int))
+    else
+      match o w name args with
+      | some (w', v) => some ({ w' with log := w.log }, v)
+      | none => none
+
+def PinnedWriteMappingReach (req : PinnedWriteRequest) : Prop :=
+  ∃ (stEnd : WState) (vEnd : Val),
+    runUnit req.ctx
+      (writeProbeOracle req.o req.inputFd req.buf req.off req.len)
+      "idmapping" "write_mapping" req.fuel req.stVerify
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .ok (stEnd, vEnd) ∧
+    stEnd.world.log = writeProbeMarker :: req.stVerify.world.log
+
+def CallerPasswdBound (req : PinnedWriteRequest) (uid : Nat) : Prop :=
+  ∃ (b : Block) (o : Offset),
+    req.pw = .ptr b o ∧
+    loadScalar req.stMap.obj { block := b, off := o + 16 } .u32 =
+      .ok (.int (uid : Int))
+
+def CallerBound (req : PinnedWriteRequest) (v : Verifier) : Prop :=
+  req.uid = v.snap.uid ∧ CallerPasswdBound req v.snap.uid
+
+def PinnedAllocationExitNoWrite (req : PinnedWriteRequest) : Prop :=
+  ¬ PinnedWriteMappingReach req
+```
+
+`writeProbeOracle` intercepts only the exact target call `[.int fd, .ptr buf
+off, .int len]` on name `"write"`, appends `writeProbeMarker` to the incoming
+log and returns `len`; every other call delegates to `o` while preserving the
+incoming log and discarding `o`'s log changes, so only the target call can
+introduce a marker. The success override is probe-only: it establishes
+operational reachability of the target call, not the real `write` result, and
+the real boundary still admits both `writePost` branches.
 
 The concrete fixture inputs are `witnessGrantInputs` (`1000,100000,1`),
 `witnessBridgeParsedRow` (`⟨witnessRowUpper, witnessRowLower, witnessRowCount⟩`)
@@ -496,6 +546,11 @@ theorem cVerifyRangesWith_true_iff (ans : BackendAnswers) (uid : Nat)
       ∀ r ∈ rs, cVerifyRangeWith ans uid r = true
 ```
 
+The drift-fix enriches `PinnedWriteRequestRealizes` with the `CallerBound req v`
+and `PinnedWriteMappingReach req` conjuncts (the full definition is in §13) and
+adds the two refusal-exclusion theorems below; the boundary statement itself is
+unchanged.
+
 The main pinned request theorem observes the reached `write(2)` call boundary
 before the write result, carries the target-handle relation and request bytes,
 allows both `writePost` outcomes, and derives the initialized prefix:
@@ -581,6 +636,11 @@ theorem pinned_refusal_excludes_realization
     (hrej : cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = false) :
     False
 
+theorem pinned_refusal_no_realized_request
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hrej : cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = false) :
+    ¬ PinnedWriteRequestRealizes req v ans
+
 theorem pinned_parse_refusal_no_request
     {v : Verifier} {is : List RowInputs} {ranges argc : Int}
     {m : Mem} {steps : List WriteStep}
@@ -595,6 +655,11 @@ theorem pinned_parse_refusal_no_boundary
     {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
     (hreal : PinnedWriteRequestRealizes req v ans)
     (hparse : parseRows req.is = none) : False
+
+theorem pinned_parse_refusal_no_realized_request
+    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
+    (hparse : parseRows req.is = none) :
+    ¬ PinnedWriteRequestRealizes req v ans
 
 theorem pinned_allocation_failure_no_request
     {v : Verifier} {ans : BackendAnswers} {is : List RowInputs}
@@ -684,6 +749,13 @@ theorem pinned_refusal_witness :
       cPilotFlow pilotTwoRow 1 3 refusalInputs true m steps = .noRequest)
 ```
 
+The genuine-grant witness's call state mounts the request bytes in block 58 at
+offset 0 with length 14; its stage loads run `write_mapping` from `stVerify`
+under `writeProbeOracle witnessOracle 0 witnessCallBuf 0 14`, return `.ok`,
+and yield `stEnd.world.log = writeProbeMarker :: stVerify.world.log`. That is
+the concrete witness for `PinnedWriteMappingReach`, while `CallerBound` pins
+the passwd `pw_uid` field at offset 16 to the snapshot uid.
+
 ## 13. Trust boundary and consumed contracts
 
 The one exact trusted premise is `PinnedWriteRequestRealizes`:
@@ -693,6 +765,8 @@ def PinnedWriteRequestRealizes (req : PinnedWriteRequest)
     (v : Verifier) (ans : BackendAnswers) : Prop :=
   BackendAgrees v ans ∧
     cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = true ∧
+    CallerBound req v ∧
+    PinnedWriteMappingReach req ∧
     req.inputFd < 2 ^ 64 ∧
     req.len < 2 ^ 64 ∧
     req.len = (requestBytes req.parsed).length ∧
@@ -702,14 +776,29 @@ def PinnedWriteRequestRealizes (req : PinnedWriteRequest)
 ```
 
 It carries the pinned verifier's acceptance of the shared parsed rows under
-`BackendAgrees`, the descriptor and length bounds needed for the `write` row's
-`size` argument adaptation, the request-byte length and memory relation, and
-the target-handle relation between the input descriptor and the map-file path.
-It does not state `decode`, policy authorization or prefix initialization; those
+`BackendAgrees`; the runtime-caller binding `CallerBound`, which ties
+`req.uid` and the passwd record's `pw_uid` field loaded as `u32` at offset 16
+to `v.snap.uid`; the operational serializer-reach premise
+`PinnedWriteMappingReach`, which runs the pinned `write_mapping` unit from
+`req.stVerify` under `writeProbeOracle`; the descriptor and length bounds
+needed for the `write` row's `size` argument adaptation; the request-byte
+length and memory relation; and the target-handle relation between the input
+descriptor and the map-file path. `writeProbeOracle` overrides only the exact
+target `write` call with a success returning `len` and appends
+`writeProbeMarker` to the log, so `PinnedWriteMappingReach` establishes
+operational reach of that call; the real `writePost` branches at the boundary
+still both remain covered, and `write_mapping` completion is not required. It
+does not state `decode`, policy authorization or prefix initialization; those
 are derived from `decode_encode`, `cVerifyRangeWith_accept_authorized`, the
 policy definitions and `memBytesEq` / `initializedRange_of_cells`. It also omits
 `write_mapping` completion and final-file equality, so a write error returned
 after the boundary remains covered by `writePost`'s failure branch.
+
+`PinnedAllocationExitNoWrite` names the pinned trace-absence condition
+`¬ PinnedWriteMappingReach req`: no probe target write call is logged from the
+serializer stage. C17's model/transcription allocation corollary does not
+derive this absence from the model heap's `Mem.nextFresh = false`; the predicate
+is stated explicitly rather than obtained from that model heap flag.
 
 **Consumed contracts.** The pinned stage and witness facts are EXEC2's pinned
 execution boundary (`witness_stages`, `witness_continuous`, `witnessFuel = 1024`,
@@ -751,7 +840,11 @@ the written count, or `-1` with `EIO`. The premise deliberately omits
 `write_mapping` completion and final-file equality, so a later `-1` or exit
 after the boundary is outside the request conclusion while `writePost`'s
 failure branch still holds at the boundary. The initialized prefix and decode
-do not depend on the write result.
+do not depend on the write result. `PinnedWriteMappingReach` witnesses
+operational reach of the exact target call under `writeProbeOracle`'s
+probe-only success override, while the boundary theorem still covers both real
+`writePost` branches; `PinnedAllocationExitNoWrite` names the corresponding
+trace absence for the allocation exit.
 
 Termination and fault freedom are stated separately from the trusted premise:
 `runUnit` and `runProgram` are total structural recursions on fuel, so no
@@ -760,15 +853,22 @@ request. `pinned_request_fault_free` records the `.ok` equations for the
 conversion and verifier prefix stages and the reached call boundary; the
 request record does not require `write_mapping` completion. `witness_fuel_bound`
 fixes the concrete pinned witness fuel (`1024`) and the final file bytes of the
-pinned run.
+pinned run. The witness call state mounts the 14 request bytes at block 58,
+offset 0; the probe run from `stVerify` returns `.ok` with
+`stEnd.world.log = writeProbeMarker :: stVerify.world.log`, while the real call
+boundary uses the unprobed `witnessOracle`.
 
 The three nonvacuity witnesses are `pinned_write_request_witness` (genuine
-grant row `1000,100000,1` with the constructed call state, fd 0 on `uid_map`,
-map-file path block, `WriteOracleContract`, `WitnessOracleContract`,
-`FormatterOracleContract`, decode and `Authorized`), `pinned_selfmap_witness`
-(pinned singleton self-map branch plus the model request, prefix, decode and
-authorization) and `pinned_refusal_witness` (pinned `verify_range` refusal plus
-model rejection and transcription `.noRequest`).
+grant row `1000,100000,1` with the constructed call state at block 58 offset 0
+with length 14, fd 0 on `uid_map`, map-file path block, `WriteOracleContract`,
+`WitnessOracleContract`, `FormatterOracleContract`, `CallerBound`,
+`PinnedWriteMappingReach` from the probe run, decode and `Authorized`),
+`pinned_selfmap_witness` (pinned singleton self-map branch plus the model
+request, prefix, decode and authorization) and `pinned_refusal_witness` (pinned
+`verify_range` refusal plus model rejection and transcription `.noRequest`).
+The two drift-fix exclusion theorems `pinned_refusal_no_realized_request` and
+`pinned_parse_refusal_no_realized_request` state that verifier or parse refusal
+is incompatible with a realized pinned request.
 
 ## 15. Harnesses and negative controls
 
@@ -786,21 +886,24 @@ The new harness is `tests/newuidmap/bridge/writereq/run.sh`, with modes
   for `sorry`, `sorryAx`, `native_decide` and new `axiom`, and checks the
   declaration census;
 - elaborates `Check.lean` and requires exactly one `#print axioms` report for
-  each of the 35 census names within `{propext, Classical.choice, Quot.sound}`
+  each of the 43 census names within `{propext, Classical.choice, Quot.sound}`
   with no `sorryAx`, and compares the page table with the reports;
-- elaborates `Fixtures.lean` and enforces its 13 `#guard` rows;
+- elaborates `Fixtures.lean` and enforces its 14 `#guard` rows, including the
+  marker/probe-oracle guard checking `writeProbeMarker` bytes, exact-target
+  marker append, non-target delegation and log preservation;
 - checks `source-digest.tsv` over `Write.lean`, `WriteRequest.lean`,
   `Check.lean`, `Fixtures.lean` and `run.sh`;
 - checks the page's required tokens and its `writereq` census and guard counts;
 - runs positive-control-guarded negative controls: a duplicated census report,
-  a falsified guard, a stale page token and stale census/guard counts, a
-  mutated source digest, injected forbidden tokens (`sorry`, `sorryAx`,
-  `native_decide`, `axiom`) and a failing `lake env lean` stub.
+  a falsified guard (both the witness-fuel and probe-guard mutations), a stale
+  page token and stale census/guard counts, a mutated source digest, injected
+  forbidden tokens (`sorry`, `sorryAx`, `native_decide`, `axiom`) and a
+  failing `lake env lean` stub.
 
 The observed remote gate output on the copied worker bytes is recorded in the
 D4 receipt section below.
 
-## 16. Axiom census for the 35 pinned write-request declarations
+## 16. Axiom census for the 43 pinned write-request declarations
 
 The following table is the kernel assumption report produced by
 `lake env lean tests/newuidmap/bridge/writereq/Check.lean` on the worker. The
@@ -823,6 +926,12 @@ its set fails the gate; no row contains `sorryAx`.
 | `EntryShape` | none |
 | `PinnedWriteRequest` | `propext`, `Classical.choice`, `Quot.sound` |
 | `PinnedWriteRequestRealizes` | `propext`, `Classical.choice`, `Quot.sound` |
+| `writeProbeMarker` | none |
+| `writeProbeOracle` | none |
+| `PinnedWriteMappingReach` | `propext`, `Classical.choice`, `Quot.sound` |
+| `CallerPasswdBound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `CallerBound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `PinnedAllocationExitNoWrite` | `propext`, `Classical.choice`, `Quot.sound` |
 | `witnessGrantInputs` | `propext`, `Classical.choice`, `Quot.sound` |
 | `witnessBridgeParsedRow` | none |
 | `refusalInputs` | none |
@@ -835,8 +944,10 @@ its set fails the gate; no row contains `sorryAx`.
 | `pinned_write_request_initialized_prefix` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_verify_refusal_no_request` | `propext`, `Quot.sound` |
 | `pinned_refusal_excludes_realization` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_refusal_no_realized_request` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_parse_refusal_no_request` | `propext`, `Quot.sound` |
 | `pinned_parse_refusal_no_boundary` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_parse_refusal_no_realized_request` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_allocation_failure_no_request` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_row_allocation_refusal_no_request` | `propext` |
 | `pinned_request_fault_free` | `propext`, `Classical.choice`, `Quot.sound` |
@@ -849,42 +960,37 @@ its set fails the gate; no row contains `sorryAx`.
 
 The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
 changes that module additively, so the D4 module digest below is the new byte
-identity. The receipt, trace and build-log rows for the D4 modules come from a
-fresh whole-module build of each module; the source hashes are the module
-bytes. The `Write.lean` receipt carries 22 assumption rows and the
-`WriteRequest.lean` receipt carries 31 assumption rows.
+identity. The `Write.lean` receipt carries 22 assumption rows and remains valid
+for the unchanged `9929d64d...` bytes. The drift-fix changes
+`WriteRequest.lean` to `d555ffbf...`; its earlier receipt covered the superseded
+bytes, so the new receipt, trace and build-log hashes are pending a fresh
+whole-module build of the drift-fixed module.
 
 | module | source sha256 | receipt | trace sha256 | build log sha256 |
 | --- | --- | --- | --- | --- |
 | `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | `evidence-d4/d4-evidence-write/proof-receipt.json` (`cd3fab881d9480b77f138675a1e4de1633985a8aec4d1d26ae90cfb50ed31803`) | `948d89680c6b1b116be3ca4509c765cd08e69f2cbcb8df45d3868a0ca3f2a096` | `b351d69ca699b1c4487fa97c32eef51a75ac6767a6d0ae047dacc9c55f65b141` |
-| `WriteRequest.lean` | `13b8be8c984091cdc9183814b9bfdeb74edf6602170e3ea9d7ef81a61cad98ee` | `evidence-d4/d4-evidence-writereq/proof-receipt.json` (`bf6928c01307c3e83084a4009fddf314b81dd87e54c6033266b98cc19e68e7e0`) | `63b43ea28272c81498ff0f088f815a413de82154ed4acbb3a3218017434788da` | `b351d69ca699b1c4487fa97c32eef51a75ac6767a6d0ae047dacc9c55f65b141` |
+| `WriteRequest.lean` | `d555ffbf93df45ba2f19f7efdc5d4409f3f8c80df8e1e91e6efc9abaae2bee28` | pending new receipt | pending | pending |
 
 Target `Sealean`; toolchain `leanprover/lean4:v4.35.0`; allowance
-`[propext, Classical.choice, Quot.sound]`. Both receipts record a fresh
-whole-module build `Build completed successfully (95 jobs).`, and `omp-proof
-axioms` exited 0 with zero excess on every row and no `sorryAx`.
+`[propext, Classical.choice, Quot.sound]`. The `Write.lean` receipt records a
+fresh whole-module build `Build completed successfully (95 jobs).`, and
+`omp-proof axioms` exited 0 with zero excess on every row and no `sorryAx`. The
+`WriteRequest.lean` receipt is pending re-issue for the drift-fixed bytes; the
+current harness census carries 43 reports.
 
 Observed remote harness runs on the worker bytes under Lean 4.35.0:
 
 - `bash tests/newuidmap/bridge/write/run.sh --all`: exit 0, `36 passed, 0 failed`
   (the 18-name census, 9 guard rows, 3 gap rows and all controls remain green).
 - `bash tests/newuidmap/bridge/writereq/run.sh --all`: exit 0,
-  `59 passed, 0 failed` (35 reports, 13 guard rows, digest, page checks and all
-  negative controls with their positive controls).
+  `66 passed, 0 failed` (43 reports, 14 guard rows, digest, page checks and all
+  negative controls with their positive controls, including the probe-guard
+  mutation).
 - `lake env lean tests/newuidmap/bridge/writereq/Check.lean`: exit 0, one
-  `#print axioms` report for each of the 35 declarations in the §16 table, no
+  `#print axioms` report for each of the 43 declarations in the §16 table, no
   `sorryAx`.
 
-Observed full remote gates on the delivered bytes:
-
-- `lake build`: `Build completed successfully (126 jobs)`.
-- `tests/checks/axioms.sh`: exit 0.
-- write harness: `36 passed, 0 failed`.
-- writereq harness: `59 passed, 0 failed` (35 reports, 13 guard rows).
-- conversion and serialization gates: exit 0.
-- authorization gate: 47 reports, 13 body rows, negative and docs exit 0.
-- environment and backend gates: exit 0.
-- pilot `--all`: exit 0.
-- pinned gate: `37 passed, 0 failed`; pinned witness gate: `10 passed, 0 failed`.
-- coverage ladder, docs, axioms and negative gates: exit 0.
-- source gate: OK on C revision `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37`.
+The earlier full remote gate summary (whole-project `lake build`, axioms,
+conversion/serialization, authorization, environment/backend, pilot, pinned,
+coverage, docs and source gates) belonged to the pre-drift-fix `WriteRequest.lean`
+bytes; a full whole-project gate rerun on the drift-fixed bytes is pending.

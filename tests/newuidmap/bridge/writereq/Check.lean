@@ -28,6 +28,12 @@ open Sealean.Newuidmap.Bridge
 #print axioms EntryShape
 #print axioms PinnedWriteRequest
 #print axioms PinnedWriteRequestRealizes
+#print axioms writeProbeMarker
+#print axioms writeProbeOracle
+#print axioms PinnedWriteMappingReach
+#print axioms CallerPasswdBound
+#print axioms CallerBound
+#print axioms PinnedAllocationExitNoWrite
 #print axioms witnessGrantInputs
 #print axioms witnessBridgeParsedRow
 #print axioms refusalInputs
@@ -40,8 +46,10 @@ open Sealean.Newuidmap.Bridge
 #print axioms pinned_write_request_initialized_prefix
 #print axioms pinned_verify_refusal_no_request
 #print axioms pinned_refusal_excludes_realization
+#print axioms pinned_refusal_no_realized_request
 #print axioms pinned_parse_refusal_no_request
 #print axioms pinned_parse_refusal_no_boundary
+#print axioms pinned_parse_refusal_no_realized_request
 #print axioms pinned_allocation_failure_no_request
 #print axioms pinned_row_allocation_refusal_no_request
 #print axioms pinned_request_fault_free

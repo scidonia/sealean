@@ -67,4 +67,26 @@ private def fixtureCallState : WState :=
   | some e => e.path == witnessMapPathBytes
   | none => false
 
+private def fixtureLogOracle (w : Sealean.Extern.World) (_name : String)
+    (_args : List Val) : Option (Sealean.Extern.World × Val) :=
+  some ({ w with log := [[9, 9]] }, .int 42)
+
+#guard decide (writeProbeMarker = [87, 82, 73, 84, 69]) &&
+  (let w : Sealean.Extern.World :=
+      { fixtureCallState.world with log := [[1, 2, 3]] }
+   let len := witnessRowBytes.length
+   match writeProbeOracle witnessOracle 0 fixtureCallBuf 0 len w "write"
+       [.int 0, .ptr fixtureCallBuf 0, .int (len : Int)],
+     writeProbeOracle witnessOracle 0 fixtureCallBuf 0 len w "geteuid" [],
+     writeProbeOracle fixtureLogOracle 0 fixtureCallBuf 0 len w "write"
+       [.int 1, .ptr fixtureCallBuf 0, .int (len : Int)] with
+   | some (wTarget, vTarget), some (wDeleg, vDeleg), some (wNoisy, vNoisy) =>
+       decide (wTarget.log = writeProbeMarker :: w.log ∧
+         vTarget = .int (len : Int) ∧
+         wDeleg.log = w.log ∧
+         vDeleg = .int (witnessState.world.creds.euid : Int) ∧
+         wNoisy.log = w.log ∧
+         vNoisy = .int 42)
+   | _, _, _ => false)
+
 end Sealean.Newuidmap.Bridge

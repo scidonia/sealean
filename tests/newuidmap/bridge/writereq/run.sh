@@ -35,7 +35,7 @@ digest=$dir/source-digest.tsv
 docs_required=$dir/required-docs.txt
 page=${WRITEREQ_PAGE:-docs/planning/newuidmap-semantics-write.md}
 
-expected_guards=13
+expected_guards=14
 
 if [ -z "${LAKE:-}" ] && [ -x "${HOME}/.elan/bin/lake" ]; then
   LAKE="${HOME}/.elan/bin/lake"
@@ -60,6 +60,12 @@ census=(
   EntryShape
   PinnedWriteRequest
   PinnedWriteRequestRealizes
+  writeProbeMarker
+  writeProbeOracle
+  PinnedWriteMappingReach
+  CallerPasswdBound
+  CallerBound
+  PinnedAllocationExitNoWrite
   witnessGrantInputs
   witnessBridgeParsedRow
   refusalInputs
@@ -72,8 +78,10 @@ census=(
   pinned_write_request_initialized_prefix
   pinned_verify_refusal_no_request
   pinned_refusal_excludes_realization
+  pinned_refusal_no_realized_request
   pinned_parse_refusal_no_request
   pinned_parse_refusal_no_boundary
+  pinned_parse_refusal_no_realized_request
   pinned_allocation_failure_no_request
   pinned_row_allocation_refusal_no_request
   pinned_request_fault_free
@@ -436,6 +444,19 @@ check_negative() {
   else
     fail "negative-fixtures: the unmutated copy did not elaborate"
     ok=1
+  fi
+
+  # (2b) a falsified probe guard must fail elaboration; the unmutated copy
+  # above is the positive control for the same out-of-tree elaboration path.
+  mut=$scratch/neg-fixtures-probe
+  mkdir -p "$mut"
+  cp "$fixtures" "$mut/Fixtures.lean"
+  sed -i 's/\[87, 82, 73, 84, 69\]/[87, 82, 73, 84, 70]/' "$mut/Fixtures.lean"
+  if "$LAKE" env lean "$mut/Fixtures.lean" > "$scratch/neg-fixtures-probe.log" 2>&1; then
+    fail "negative-fixtures-probe: the falsified probe guard was accepted"
+    ok=1
+  else
+    pass negative-fixtures-probe
   fi
 
   # (3) a page missing a required token or carrying a stale count must fail;
