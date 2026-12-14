@@ -57,6 +57,12 @@ kernel receipt.
 
 ## Delivery
 
+- **Remaining split.** After D1, the execution path is D2 (tentative globals and
+  one pinned continuous witness), then D3a (conversion and formatter contracts)
+  and D3b (allocation, file lookup and verifier backend contracts) in parallel,
+  then D4 (the write-request theorem) and D5 (publication or relational
+  reconciliation). D2 owns the admission executor and the pinned witness surface;
+  D3a and D3b own disjoint bridge modules; D4 and D5 consume the settled surfaces.
 - **D1 delivered.** `openFrame` sizes frames by the cursor-aligned layout
   (`State.lean`: `frameSizeWith`/`stmtLayoutWith`, with initializer extents from
   `initExtent`); the regression theorem `haveSubUids_frame_fits` pins
@@ -87,8 +93,45 @@ boundary; no `sorryAx` and no unrecorded axiom.
   "merge": "merge",
   "delivery": "branch",
   "ci": "advisory",
-  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tests/newuidmap/bridge/authorization/run.sh --axioms --nosorry && bash tests/frontend/semantics-coverage/run.sh --ladder",
-  "interfaces": [],
+  "gate": "lake build && bash tests/checks/axioms.sh && bash tests/newuidmap/bridge/authorization/run.sh --axioms --nosorry && bash tests/frontend/semantics-coverage/run.sh --ladder",
+  "interfaces": [
+    {
+      "id": "EXEC2",
+      "name": "pinned typed execution boundary",
+      "owner": "D2",
+      "surface": [
+        "Sealean/C/Source/Admission",
+        "Sealean/Newuidmap/Bridge/Pilot.lean",
+        "Sealean/Newuidmap/Bridge/Pinned.lean"
+      ]
+    },
+    {
+      "id": "CONV3",
+      "name": "conversion and formatter contracts",
+      "owner": "D3a",
+      "surface": [
+        "Sealean/Newuidmap/Bridge/Conversion.lean",
+        "Sealean/Newuidmap/Bridge/Serialization.lean"
+      ]
+    },
+    {
+      "id": "AUTH3",
+      "name": "allocation, file lookup and backend contracts",
+      "owner": "D3b",
+      "surface": [
+        "Sealean/Newuidmap/Bridge/Authorization.lean",
+        "Sealean/Newuidmap/Bridge/Environment.lean"
+      ]
+    },
+    {
+      "id": "WRITE4",
+      "name": "write-request theorem boundary",
+      "owner": "D4",
+      "surface": [
+        "Sealean/Newuidmap/Bridge/Write.lean"
+      ]
+    }
+  ],
   "items": [
     {
       "id": "D1",
@@ -113,20 +156,27 @@ boundary; no `sorryAx` and no unrecorded axiom.
     },
     {
       "id": "D2",
-      "title": "Pinned typed executor and continuous witness",
-      "outcome": "One checked typed program is committed or deterministically regenerated and bound to the pinned source/configuration; the Clang/import and target-profile trust is stated; one continuous execution of the actual imported bodies runs from conversion through verification and formatting to an instrumented write request, with a genuine grant carrying distinct inside/outside fields and named contracts for external services.",
+      "title": "Executor reachability and pinned continuous witness",
+      "outcome": "File-scope tentative definitions are allocated and zero-initialised in the admission executor, so have_sub_uids reaches have_range and the singleton self-map branch; one checked typed program is committed or deterministically regenerated and bound to the pinned source/configuration; the Clang/import and target-profile trust is stated; one continuous execution of the actual imported bodies runs from conversion through verification and formatting to an instrumented write request, with a genuine grant carrying distinct inside/outside fields and named contracts for external services.",
       "dependsOn": [
         "D1"
       ],
       "ownedPaths": [
-        "Sealean/Newuidmap/Bridge",
         "Sealean/C/Source/Admission",
-        "tests/newuidmap/bridge",
-        "docs/planning/newuidmap-semantics-pilot.md"
+        "Sealean/Newuidmap/Bridge/Pilot.lean",
+        "Sealean/Newuidmap/Bridge/Interface.lean",
+        "Sealean/Newuidmap/Bridge/Pinned.lean",
+        "tests/newuidmap/bridge/authorization",
+        "tests/newuidmap/bridge/pilot",
+        "tests/newuidmap/bridge/pinned",
+        "docs/planning/newuidmap-semantics-pilot.md",
+        "docs/planning/newuidmap-semantics-authorization.md"
       ],
+      "order": 1,
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
+        "the tentative-global allocation and self-map reachability rows",
         "the pinned typed program and its upstream binding",
         "the continuous witness trace",
         "the stated trust boundary",
@@ -135,43 +185,85 @@ boundary; no `sorryAx` and no unrecorded axiom.
       "commit": "semantics: pin the typed executor witness"
     },
     {
-      "id": "D3",
-      "title": "Extern and file-lookup contracts",
-      "outcome": "Conversion has an accepted grammar, bounds and return effects; exact decimal render bytes are specified for the selected formatter; allocation success and failure are modeled over valid initial heaps; file lookup has contracts over an admitted stable snapshot and the selected have_range loop is proved; any backend agreement consumed by the verifier is derived.",
+      "id": "D3a",
+      "title": "Conversion and formatter contracts",
+      "outcome": "Conversion has an accepted grammar, bounds and return effects; exact decimal render bytes are specified for the selected formatter; both contracts are consumable by the pinned typed execution.",
       "dependsOn": [
         "D2"
       ],
-      "ownedPaths": [
-        "Sealean/Newuidmap/Bridge",
-        "Sealean/C/Source/Admission",
-        "tests/newuidmap/bridge",
-        "docs/planning/newuidmap-semantics-conversion.md",
-        "docs/planning/newuidmap-semantics-serialization.md",
-        "docs/planning/newuidmap-semantics-authorization.md"
+      "consumes": [
+        "EXEC2"
       ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge/Conversion.lean",
+        "Sealean/Newuidmap/Bridge/Serialization.lean",
+        "tests/newuidmap/bridge/conversion",
+        "tests/newuidmap/bridge/serialization",
+        "docs/planning/newuidmap-semantics-conversion.md",
+        "docs/planning/newuidmap-semantics-serialization.md"
+      ],
+      "order": 2,
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "the conversion and formatter contracts",
-        "the allocation and file-lookup theories",
+        "the conversion grammar, bounds and return-effect contract",
+        "the exact formatter byte contract",
+        "the consumer-side checks over the pinned executor",
+        "kernel receipt"
+      ],
+      "commit": "semantics: specify conversion and formatter contracts"
+    },
+    {
+      "id": "D3b",
+      "title": "Allocation, file lookup and verifier backend contracts",
+      "outcome": "Allocation success and failure are modeled over valid initial heaps; file lookup has contracts over an admitted stable snapshot; the selected have_range loop is proved; the backend agreement consumed by the verifier is derived.",
+      "dependsOn": [
+        "D2"
+      ],
+      "consumes": [
+        "EXEC2"
+      ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge/Authorization.lean",
+        "Sealean/Newuidmap/Bridge/Environment.lean",
+        "tests/newuidmap/bridge/backend",
+        "tests/newuidmap/bridge/environment",
+        "docs/planning/newuidmap-semantics-environment.md",
+        "docs/planning/newuidmap-semantics-backend.md"
+      ],
+      "order": 3,
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the allocation success/failure theory",
+        "the stable-snapshot file-lookup contracts",
         "the have_range loop proof",
         "the derived backend agreement",
         "kernel receipt"
       ],
-      "commit": "semantics: specify the extern and file contracts"
+      "commit": "semantics: specify allocation and file contracts"
     },
     {
       "id": "D4",
       "title": "Write-request theorem over the pinned execution",
       "outcome": "For every admitted execution, a reached write request observes fd identity, length and bytes at the call boundary, carries one relation from the parsed mapping array to verifier and serializer input, and its bytes decode exactly to the verified list with every row authorized for the bound caller; the output has an initialized-prefix invariant; refusal and allocation exit issue no map-write request; termination/fault freedom is stated separately or bounded by fuel; nonvacuity witnesses cover a write request, a singleton self-map and a rejection.",
       "dependsOn": [
-        "D3"
+        "D3a",
+        "D3b"
+      ],
+      "consumes": [
+        "EXEC2",
+        "CONV3",
+        "AUTH3"
       ],
       "ownedPaths": [
-        "Sealean/Newuidmap/Bridge",
-        "tests/newuidmap/bridge",
+        "Sealean/Newuidmap/Bridge/Write.lean",
+        "Sealean/Newuidmap/Bridge/WriteRequest.lean",
+        "tests/newuidmap/bridge/write",
+        "tests/newuidmap/bridge/writereq",
         "docs/planning/newuidmap-semantics-write.md"
       ],
+      "order": 4,
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
@@ -189,20 +281,28 @@ boundary; no `sorryAx` and no unrecorded axiom.
       "dependsOn": [
         "D4"
       ],
-      "ownedPaths": [
-        "Sealean/Newuidmap/Bridge",
-        "Sealean/C/Source/Admission/Refinement.lean",
-        "docs/newuidmap.md",
-        "docs/planning/ROADMAP.md"
+      "consumes": [
+        "WRITE4"
       ],
+      "ownedPaths": [
+        "Sealean/C/Source/Admission/Refinement.lean",
+        "Sealean/Newuidmap/Refinement.lean",
+        "Sealean/Newuidmap/RefinementPilot.lean",
+        "Sealean/Newuidmap/Bridge/Publication.lean",
+        "docs/newuidmap.md",
+        "docs/planning/ROADMAP.newuidmap-semantics.md",
+        "docs/planning/newuidmap-semantics-final.md"
+      ],
+      "order": 5,
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
         "the strengthened transfer or the published direct-theorem boundary",
         "the written-prefix and event observations",
-        "the record's revised exclusions and receipts"
+        "the record's revised exclusions and receipts",
+        "kernel receipt"
       ],
-      "commit": "semantics: reconcile the execution theorem with the relation"
+      "commit": "semantics: publish the execution theorem boundary"
     }
   ]
 }
