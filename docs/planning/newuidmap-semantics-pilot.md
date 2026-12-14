@@ -368,6 +368,20 @@ positive controls plus three mutation rejections. The witness identity is the
 row of 11 theorem names and the witness trace/digests recorded in the run
 report; no theorem is advertised beyond that kernel-checked row.
 
+**Semantics deviations and guards.** Three internal deviations were measured by
+the witness path and are recorded with their guards in
+`tests/newuidmap/bridge/pinned/SemanticsCheck.lean` (nine `#guard` rows,
+elaborated by `--witness`): scalar compound literals in `Eval.lean` evaluate to
+the stored scalar value while aggregate compound literals keep the fresh
+object's address; direct declared library calls with no program body in
+`Exec.lean` dispatch the frozen extern row when `libSig` names one and otherwise
+keep the `invalidPointer` fault; and the evaluator/compiler recursions in
+`Eval.lean` and `Exec.lean` use explicit `Nat.rec` dispatchers for kernel
+reduction, with `compileStmt`/`compileList` bounding statement and list levels
+by `2 * stmtWeight` and `2 * blockWeight + 1` so empty and nested blocks compile
+as before. Public names, signatures, witness definitions and theorem statements
+are unchanged.
+
 **Trust boundary and exclusions.** Trusted machinery: the committed typed
 artifact and its manifest/regeneration pin, Clang AST/layout dumps and the
 recorded atomic shim, the pinned admission elaboration, and the 85 frozen
@@ -410,13 +424,13 @@ The root OLean sha256 is
 setup sha256 is
 `9411bc37790526f4eba0db54ad979c53b3e8e9443d6cb101bd11bd3b596eb970`, the
 trace `module.olean.trace` sha256 is
-`05270f7b862224e99ebea35916c39623cb6594cc064461f30829bae1ae2fc9a1`, the
+`ef4b55d759b4b4666cd105a28c0a161e3041a11e01dbdd4d7d902c9c2a3e7bbc`, the
 build log sha256 is
-`b24ea51d92d96833cdb460b4199838451d042742246e9ed04e3085b776c8f046`, the
+`fa132569be5395a31f1d163b45158e6449331dd0c85396a380238d86248d3ef8`, the
 assumption report `axioms.txt` sha256 is
 `b64724a126f9f0c18b664f845ddf70a288bbc564b8f33b847e9393eae217d70e`, the
 `proof-receipt.json` sha256 is
-`52e31a33ee76793e8964ec758fb9479dbe1b5e0a69191163f54c1af7403a4a72`, and
+`67d71ff6f965c054c69f7ba33936585f8e39e6db0db54f29de6558a37e8f8cd9`, and
 the `omp-proof axioms` report sha256 is
 `e767ba25d622a5fcaeb6a5e6292a3e3c61ff88509ffd984ce59ae8fcb5dd623f`. The
 axiom replay exits 0 with every `excess` list empty.
