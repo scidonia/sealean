@@ -236,6 +236,25 @@ of this record:
 | `bash tests/checks/axioms.sh` | exit 0; every report names only `propext`, `Classical.choice`, `Quot.sound`, and none names `sorryAx` |
 | `bash tools/check_parser_source.sh --gate` | `source gate OK (C revision ca08baf…)`, 16 axiom reports, exit 0 |
 
+The gate was run once more on this revision's tree, after the bridge programme
+landed. This revision changes four documentation files only, so the Lean tree is
+the collector's and the observed rows bound the same modules the bridge
+statements name:
+
+| command | observed result |
+| --- | --- |
+| `~/.elan/bin/lake build` | `Build completed successfully (122 jobs).`, exit 0 |
+| `bash tests/checks/axioms.sh` | exit 0; every report names only `propext`, `Classical.choice`, `Quot.sound`, and none names `sorryAx` |
+| `bash tools/check_parser_source.sh --gate` | `source gate OK (C revision ca08baf…)`, 16 axiom reports, exit 0 |
+
+The focused checks were run with the same revision: the S0 bridge census
+exits 0 with its five `PASS census-b` rows, the semantics-coverage gate exits 0
+with `PASS census residuals=1`, its six ladder rows and its two mutation
+controls, and the paragraph checks of the coverage, authorization, write,
+environment and pilot pages exit 0 with their declared row counts. The item
+harnesses beyond those modes are not re-run by this revision; their observed
+rows are their pages'.
+
 `lake build` covers every globbed library module, including every module under
 `Sealean/Newuidmap/`. `tests/checks/axioms.sh` re-elaborates
 `Sealean/Checks.lean`, which the newuidmap modules do not extend; the item
