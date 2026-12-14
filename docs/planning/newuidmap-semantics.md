@@ -319,7 +319,8 @@ The bridge census is `bash tests/newuidmap/bridge/conversion/run.sh`. It builds
 elaborates `tests/newuidmap/bridge/conversion/Check.lean` and `Fixtures.lean`,
 requires exactly one `#print axioms` report per listed declaration within
 `{propext, Classical.choice, Quot.sound}` with no `sorryAx`, and checks five
-census rows: the bridge directory's two modules; the single emitted source
+census rows: the bridge directory contains `Conversion.lean` and
+`Interface.lean` (sibling bridge modules are additive); the single emitted source
 translation unit; the construct census on both sides with controls; the
 errno/projection census; and this page's counts. The evaluator fixtures are
 `Fixtures.lean`; the emitted program's inventory is carried by the kernel
