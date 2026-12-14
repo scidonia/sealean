@@ -231,7 +231,10 @@ The D2a tentative-global and typed-zeroing rows are recorded on
 E2 = `ok int 1` (self-map branch), E3 = `ok int 0` (refusal after
 `have_range`), E4 = `ok int 0` (null NSS handle falls through), N1 =
 `ok ptr 0 0` (null backend pointer) and H1 = `ok int 0` (`have_range` reached
-directly with the `alice` owner block).
+directly with the `alice` owner block). The D2a pinned rows in
+`Sealean/C/Source/Admission/Pinned.lean` are `pinned_nss_tentative_globals`
+(observed axioms `propext`, `Quot.sound`) and `pinned_nss_globals_zero`
+(observed axioms `propext`, `Classical.choice`, `Quot.sound`).
 
 The D2c pinned typed-execution witness is recorded on
 [newuidmap-semantics-pilot.md](newuidmap-semantics-pilot.md) §10: its genuine

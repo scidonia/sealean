@@ -5,10 +5,14 @@ agreement bridge.
 `tests/newuidmap/bridge/backend/run.sh` requires exactly one `#print axioms`
 report per declaration below, each naming only `propext`, `Classical.choice`
 and `Quot.sound`, and no `sorryAx` anywhere. The `example`s instantiate the
-allocation success and resource-failure statements, the stable snapshot's file
-lookup and the derived authorization and kernel-post statements at concrete
-inputs. This file defines no bridge function; it is elaborated with
-`lake env lean`.
+kernel allocation success statements, both ExternFd outcome disjuncts (success
+and resource failure) for `calloc` and `malloc`, stable-snapshot coherence and
+the positive `haveRange` answer, backend agreement, and derived authorization
+at the non-self-map row `⟨1000, 100, 2⟩`. The kernel-post witnesses are
+instantiated in `Fixtures.lean`; lookup soundness and completeness,
+scan/haveRange soundness and completeness, the C transcription and the gap
+negatives are instantiated in `tests/newuidmap/bridge/environment/Check.lean`.
+This file defines no bridge function; it is elaborated with `lake env lean`.
 -/
 import Sealean.Newuidmap.Bridge.Authorization
 

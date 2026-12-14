@@ -59,3 +59,6 @@ selfmap_branch_reachable
 verify_range_refusal_reachable
 witness_row_encoding
 pinned_witness_delivery
+
+pinned_nss_tentative_globals
+pinned_nss_globals_zero
