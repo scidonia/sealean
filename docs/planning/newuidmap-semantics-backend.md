@@ -272,8 +272,14 @@ digest, the page tokens/counts/table, and the six mutation controls rejected
 with their positive controls; every positive row passes and the run exits 0.
 The environment `--docs --negative` run reports its 16 axiom reports, 11
 guards, five census rows, page rows and seven rejected controls. The existing
-authorization gate is unchanged. The full `lake build`, repository axiom check
-and kernel receipts are run by the item gate on the final committed bytes.
+authorization gate is unchanged. Observed on the committed bytes (the
+full gate log is retained outside the repository): full `lake build` completed
+125 jobs; `bash tests/checks/axioms.sh` exited 0; the authorization gate passed
+47 reports, 11 guards and 13 body rows plus its negative and docs rows; the
+pinned gate passed 37/37 and the pinned witness passed 10/10; the environment
+gate passed 16 reports, 11 guards, 5 census rows and 7 negative controls; the
+backend gate passed 17 reports, 8 guards and 6 mutation controls; the pilot
+`--all` run passed; and the coverage ladder and docs gates passed.
 
 The axiom census reports, for the seventeen declarations:
 
@@ -310,22 +316,36 @@ The observed source digests on the delivered bytes are:
 | `tests/newuidmap/bridge/backend/Fixtures.lean` | `5d0d54d8643e93c7d7acb2ac93c88de597f3fc8ba6adc3f25a5aefdbd2550f86` |
 | `tests/newuidmap/bridge/backend/run.sh` | `12a344a97fc1a3846706d1a801a942e313a4574499aee1403062539bfb04198e` |
 
-The kernel receipt evidence for the two bridge modules is produced on the
-final committed bytes with `omp-proof receipt`:
+The kernel receipts for the two bridge modules were produced on the committed
+bytes with `omp-proof receipt`:
 
 ```sh
 omp-proof receipt Sealean/Newuidmap/Bridge/Authorization.lean <evidence-dir-auth>
 omp-proof receipt Sealean/Newuidmap/Bridge/Environment.lean <evidence-dir-env>
 ```
 
-Each receipt binds the module's source sha256 above to a fresh whole-module
-build (`provenance.kind = "fresh"`, `status = "completed"`), target `Sealean`,
+Each receipt records a fresh whole-module build
+(`provenance.kind = "fresh"`, `status = "completed"`), target `Sealean`,
 toolchain `leanprover/lean4:v4.35.0`, and the `module.olean.trace` copied from
 the module's `.lake/build/lib/lean/Sealean/Newuidmap/Bridge/<Module>.trace`
 (no `.olean.` infix). The `omp-proof axioms` replay reports the assumption rows
 in the table above with allowance `[propext, Classical.choice, Quot.sound]`,
-zero excess on every row, and no `sorryAx`. The receipt paths and component
-hashes are recorded beside the item gate logs on the committed bytes.
+zero excess on every row, and no `sorryAx`.
+
+| receipt field | Authorization.lean | Environment.lean |
+| --- | --- | --- |
+| source sha256 | `d5e02b2f02be7bccd149d43bf861e1698b5c788d058d4779a2c6dc3ee252b055` | `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470` |
+| build | fresh, 79 jobs | fresh, 79 jobs |
+| target | `Sealean` | `Sealean` |
+| toolchain | `leanprover/lean4:v4.35.0` | `leanprover/lean4:v4.35.0` |
+| import rows | 2451 | 2450 |
+| assumption rows | 17 | 16 |
+| trace sha256 | `b274c4e2e6cb3aa1159ca4a3031511bfc4cf0424a2bb57b27ec21f43f7b656ed` | `28ab32113aab18cbf692d4d889a53d0d2af6da7feb2184d57c17971904316235` |
+| build.log sha256 | `b983e34907c8617af88286d9ad9d251f9d492aaed9f6cb1f2d2678c8092b3eb8` | `b983e34907c8617af88286d9ad9d251f9d492aaed9f6cb1f2d2678c8092b3eb8` |
+| assumptions.txt sha256 | `ba040b7d90335df62985c2071732c176f4dea1425de50ad1fe6dbeb88a5deeb6` | `c52db6e516eaf9f8c794aea3001b79374ad679c48a520447a9b56c8da1170e5d` |
+| proof-receipt.json sha256 | `5c7632a659240e10291b67c21d633760d704c78b2fc141ff469c3343b8aad490` | `3843fc060f00e385dc445bb571e5a1a6a20e33ce81e2de8d63a615f182665eee` |
+| axioms-report.json sha256 | `415821e0300af0a197cba181c13c9447440b121cba3c44301992fbefe8c2bdd7` | `d4371dd6aa2c61362f57a7fca539a652300ff07bb21509f59630e89c49703b44` |
+| axiom replay | allowance `[propext, Classical.choice, Quot.sound]`, zero excess, no `sorryAx` | allowance `[propext, Classical.choice, Quot.sound]`, zero excess, no `sorryAx` |
 
 ## 8. Trusted, excluded and limitations
 

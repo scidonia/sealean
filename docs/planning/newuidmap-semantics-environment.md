@@ -292,16 +292,40 @@ The axiom census reports, for the sixteen public statements:
 
 No `sorryAx` appears. The module's source digest is
 `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470`, recorded in
-`source-digest.tsv` and checked by `sha256sum -c`. The kernel receipt for this
-module is produced on the final committed bytes with
-`omp-proof receipt Sealean/Newuidmap/Bridge/Environment.lean <evidence-dir>`;
-it binds that source sha256 to a fresh whole-module build
+`source-digest.tsv` and checked by `sha256sum -c`. Observed on the committed
+bytes (the full gate log is retained outside the repository): full
+`lake build` completed 125 jobs; `bash tests/checks/axioms.sh` exited 0; the
+authorization gate passed 47 reports, 11 guards and 13 body rows plus its
+negative and docs rows; the pinned gate passed 37/37 and the pinned witness
+passed 10/10; the environment gate passed 16 reports, 11 guards, 5 census rows
+and 7 negative controls; the backend gate passed 17 reports, 8 guards and 6
+mutation controls; the pilot `--all` run passed; and the coverage ladder and
+docs gates passed.
+
+The kernel receipt for the module was produced on the committed bytes
+with `omp-proof receipt Sealean/Newuidmap/Bridge/Environment.lean
+<evidence-dir>`. It records a fresh whole-module build
 (`provenance.kind = "fresh"`, `status = "completed"`), target `Sealean`,
 toolchain `leanprover/lean4:v4.35.0`, and the `module.olean.trace` copied from
 `.lake/build/lib/lean/Sealean/Newuidmap/Bridge/Environment.trace`. The
-`omp-proof axioms` replay reads the sixteen assumption rows above with no
-excess axiom and no `sorryAx`; the receipt and gate logs are retained with the
-item evidence on the committed bytes.
+`omp-proof axioms` replay reads the sixteen assumption rows above with
+allowance `[propext, Classical.choice, Quot.sound]`, zero excess on every row,
+and no `sorryAx`.
+
+| receipt field | Environment.lean |
+| --- | --- |
+| source sha256 | `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470` |
+| build | fresh, 79 jobs |
+| target | `Sealean` |
+| toolchain | `leanprover/lean4:v4.35.0` |
+| import rows | 2450 |
+| assumption rows | 16 |
+| trace sha256 | `28ab32113aab18cbf692d4d889a53d0d2af6da7feb2184d57c17971904316235` |
+| build.log sha256 | `b983e34907c8617af88286d9ad9d251f9d492aaed9f6cb1f2d2678c8092b3eb8` |
+| assumptions.txt sha256 | `c52db6e516eaf9f8c794aea3001b79374ad679c48a520447a9b56c8da1170e5d` |
+| proof-receipt.json sha256 | `3843fc060f00e385dc445bb571e5a1a6a20e33ce81e2de8d63a615f182665eee` |
+| axioms-report.json sha256 | `d4371dd6aa2c61362f57a7fca539a652300ff07bb21509f59630e89c49703b44` |
+| axiom replay | allowance `[propext, Classical.choice, Quot.sound]`, zero excess, no `sorryAx` |
 
 ## 8. Trusted and excluded
 
