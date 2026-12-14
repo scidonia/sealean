@@ -43,6 +43,8 @@ open Sealean.Newuidmap
 #print axioms Sealean.Newuidmap.Bridge.externExec_haveSubUids
 #print axioms Sealean.Newuidmap.Bridge.externStep_unregistered_faults
 #print axioms Sealean.Newuidmap.Bridge.externStep_haveSubUids_faults
+#print axioms Sealean.Newuidmap.Bridge.haveSubUidsDeclPrefix
+#print axioms Sealean.Newuidmap.Bridge.haveSubUids_frame_fits
 #print axioms Sealean.Newuidmap.Bridge.funcAt?_libFuncBlock
 #print axioms Sealean.Newuidmap.Bridge.callWith_indirect_faults
 #print axioms Sealean.Newuidmap.Bridge.callWith_indirect_libFunc_faults

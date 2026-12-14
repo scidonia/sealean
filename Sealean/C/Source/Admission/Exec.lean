@@ -345,8 +345,8 @@ def bindParams (blk : Block) :
 def openFrame (ctx : ExecCtx) (f : FuncRef) (args : List Val) (st : WState) :
     Except Fault (WState × Frame) :=
   let (pslots, endOff) := slotLayout (retReserve f.ret) f.params
-  let need := stmtNeedWith (fun ty init => ctx.initExtent (some f.unit) ty init) f.body
-  let size := max 1 (endOff + need)
+  let size := frameSizeWith (fun ty init => ctx.initExtent (some f.unit) ty init)
+    endOff f.body
   let r := Mem.alloc st.obj.mem size
   let st1 := st.setObj { st.obj with mem := r.1 }
   let frame : Frame :=

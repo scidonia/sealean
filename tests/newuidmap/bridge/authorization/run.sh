@@ -72,6 +72,8 @@ theorems=(
   Sealean.Newuidmap.Bridge.externExec_haveSubUids
   Sealean.Newuidmap.Bridge.externStep_unregistered_faults
   Sealean.Newuidmap.Bridge.externStep_haveSubUids_faults
+  Sealean.Newuidmap.Bridge.haveSubUidsDeclPrefix
+  Sealean.Newuidmap.Bridge.haveSubUids_frame_fits
   Sealean.Newuidmap.Bridge.funcAt?_libFuncBlock
   Sealean.Newuidmap.Bridge.callWith_indirect_faults
   Sealean.Newuidmap.Bridge.callWith_indirect_libFunc_faults

@@ -20,7 +20,7 @@ open Sealean.Newuidmap.Bridge
 #print axioms flow_write_failure
 #print axioms shippedProgram_no_flow
 #print axioms flow_externs_unrouted
-#print axioms haveSubUids_frame_shortfall
+#print axioms haveSubUids_frame_layout
 #print axioms flow_delivered_emptyRequest
 #print axioms flow_auth_reject_gapped
 #print axioms flow_buffer_alloc_failure_occupiedHeap

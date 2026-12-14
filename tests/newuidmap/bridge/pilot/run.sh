@@ -52,7 +52,7 @@ census=(
   flow_write_failure
   shippedProgram_no_flow
   flow_externs_unrouted
-  haveSubUids_frame_shortfall
+  haveSubUids_frame_layout
   flow_delivered_emptyRequest
   flow_auth_reject_gapped
   flow_buffer_alloc_failure_occupiedHeap

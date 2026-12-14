@@ -12,16 +12,16 @@ that premise the C branch order and the model's `verifyRange` agree for every
 `CMapRange`, so acceptance implies `Authorized`, and a positive answer covers
 the interval by the verifier's snapshot-owned rows.
 
-The executor facts are stated rather than assumed away, in two layers. The
-measured proximate fault is the frame-sizing gap in `have_sub_uids`'s frame:
-`openFrame` sizes the frame from declarations packed from zero, while the
-`.decl` instruction places each slot cursor-aligned, so the third local
-declaration lands past the end of the allocated frame and the executor faults
-`outOfBounds` before the backend call. Behind that gap are the interface
-obstruction facts: the name has a registered signature and no frozen extern row,
-the uninterpreted transition faults on it, and an indirect call through a
-designator outside the function table faults `invalidPointer`. Both layers are
-recorded; neither is attributed to the other.
+The executor facts are stated rather than assumed away. The frame-layout
+repair sizes a frame by the cursor-alignment rule the `.decl` instruction uses:
+`have_sub_uids`'s frame reserves 48 bytes for its return/parameter area and the
+aligned placements `h` at 32, `found` at 40 and `status` at `alignTo 41 4 = 44`
+through 48. The regression theorem `haveSubUids_frame_fits` pins that extent,
+Behind the frame are the interface obstruction facts: the name has a
+registered signature and no frozen extern row, the uninterpreted transition
+faults on it, and an indirect call through a designator outside the function
+table faults `invalidPointer`. Both layers are recorded; neither is attributed
+to the other.
 -/
 import Sealean.Newuidmap.Refinement
 import Sealean.C.Source.Admission.Exec
@@ -277,6 +277,24 @@ theorem callWith_indirect_faults (ctx : ExecCtx) (o : ExternOracle) (m : Machine
     callWith ctx o m (fuel + 1) (.indirect v) vs ty st = .error .invalidPointer := by
   simp only [callWith, h]
   rfl
+
+/-! ## Frame sizing -/
+
+/-- The declaration prefix of the imported `have_sub_uids` body: `h` a pointer,
+`found` a byte and `status` the four-byte enum, as three separate `.decl`
+statements in one block. -/
+def haveSubUidsDeclPrefix : TStmt :=
+  .block [
+    (.decl [("h", .ptr .void, none)]),
+    (.decl [("found", .u8, none)]),
+    (.decl [("status", .enum "subid_status" .i32, none)])]
+
+/-- The cursor-aligned frame sizing covers the failing authorization case: the
+three declarations end at 48, exactly the frame size, not the 45 bytes of the
+packed sum. -/
+theorem haveSubUids_frame_fits :
+    frameSizeWith (fun ty _ => ty.sizeOf) 32 haveSubUidsDeclPrefix = 48 := by
+  decide
 
 /-- The plugin's indirect call faults `invalidPointer` in every state. -/
 theorem callWith_indirect_libFunc_faults (ctx : ExecCtx) (o : ExternOracle)

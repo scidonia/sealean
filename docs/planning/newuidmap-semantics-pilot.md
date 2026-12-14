@@ -122,7 +122,7 @@ the flow-level facts; the deeper per-unit measurements are cited, not restated.
 | --- | --- | --- |
 | O1 | `shippedProgram_no_flow` | the emitted program has no `main`, `get_map_ranges`, `verify_ranges`, `write_mapping`, `write_full`, `have_sub_uids` or `seprintf` entry, so no source run of the flow or of a composed unit exists |
 | O2 | `flow_externs_unrouted` | `have_sub_uids` and `seprintf` have no frozen row, and the uninterpreted source transition faults all three of the flow's calls (`strtoumax`, `have_sub_uids`, `seprintf`) |
-| O3 | `haveSubUids_frame_shortfall` | `32 + (8 + 1 + 4) < alignTo 41 4 + 4`: the measured `openFrame` size (45 bytes) is below the `.decl` placement's end (48), the arithmetic behind S2's `outOfBounds` |
+| O3 | `haveSubUids_frame_layout` | `32 + (8 + 1 + 4) < alignTo 41 4 + 4 ∧ alignTo 41 4 + 4 = 48`: the old packed `openFrame` size (45 bytes) was below the `.decl` placement's end (48), the arithmetic behind S2's `outOfBounds`; the cursor-aligned layout reserves 48 and covers it |
 
 The same absence is established piecewise for the conversion and write units
 by `shippedProgram_no_conversion` (`Bridge/Conversion.lean:30`) and
@@ -137,13 +137,13 @@ functions at `:1241`. O2's transition half is `extern_layer_strtoumax`
 and `seprintf_not_a_row` (`:528`).
 
 The frame fault itself is **S2's measured row**, not a theorem of this item:
-`have_sub_uids`'s `openFrame` allocates 45 bytes while the `.decl` handler
-places `status` at `alignTo 41 4 = 44` with extent four, and the executor's
-bounds check faults `outOfBounds` before the backend call
+the old `openFrame` packed sizing allocated 45 bytes while the `.decl` handler
+places `status` at `alignTo 41 4 = 44` with extent four, ending at 48. The
+frame-layout repair sizes frames by the same cursor-alignment rule, so the
+frame is 48 bytes and the body reaches the backend call
 ([newuidmap-semantics-authorization.md](newuidmap-semantics-authorization.md)
-§5). O3 is the arithmetic of that measurement; the fault needs the imported
-body's reduction, and the body is a recorded dump, not a committed term.
-Retyping it would prove a fabricated term, so the measured row stays measured.
+§5). O3 records the arithmetic of that repair; the imported-body bound is
+`haveSubUids_frame_fits` in `Bridge/Authorization.lean`.
 
 The serializer's gap is S3's: `seprintf` has no row and no transition
 (`sStep_seprintf_faults`, `Bridge/Serialization.lean:511`), and the frozen
@@ -282,7 +282,7 @@ receipt file's is
 | `flow_write_failure` | propext, Classical.choice, Quot.sound |
 | `shippedProgram_no_flow` | propext, Classical.choice, Quot.sound |
 | `flow_externs_unrouted` | propext, Classical.choice, Quot.sound |
-| `haveSubUids_frame_shortfall` | none |
+| `haveSubUids_frame_layout` | none |
 | `flow_delivered_emptyRequest` | propext, Classical.choice, Quot.sound |
 | `flow_auth_reject_gapped` | propext, Quot.sound |
 | `flow_buffer_alloc_failure_occupiedHeap` | propext, Classical.choice, Quot.sound |

@@ -55,6 +55,19 @@ kernel receipt.
   over the `write_full` written-prefix events and return status separately.
   Otherwise publish the direct typed-semantics theorem with that trust boundary.
 
+## Delivery
+
+- **D1 delivered.** `openFrame` sizes frames by the cursor-aligned layout
+  (`State.lean`: `frameSizeWith`/`stmtLayoutWith`, with initializer extents from
+  `initExtent`); the regression theorem `haveSubUids_frame_fits` pins
+  `have_sub_uids`'s 48-byte frame; the authorization body gate pins the selected
+  sizes `verify_range=24, verify_ranges=44, have_sub_uids=48, have_range=72`;
+  E2/E3/E4 now reach the `get_subid_nss_handle` backend call and stop at the
+  tentative-static-global gap inside `nss_init`; E5b's fixture initializes all
+  map-range fields and reaches the `eprintf`/`fprintf` external boundary. The
+  authorization gate passes 28 axiom reports, 8 guards, no `sorry`, 11/11 body
+  and row rows, and all four negative controls.
+
 ## Acceptance for this DAG
 
 The first public theorem holds over one pinned executable artifact: for every

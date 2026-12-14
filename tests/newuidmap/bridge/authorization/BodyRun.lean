@@ -10,22 +10,21 @@ initialises the program, and then:
 * runs the executor rows through `runUnit` on the unit's own `FuncRef` — these
   functions are `static`, so `runProgram`'s non-static lookup cannot reach
   them: an empty request returns `0` without consulting a backend, a non-empty
-  request faults at the third local declaration of `have_sub_uids`, where the
-  frame's computed extent under-counts the alignment padding between separate
-  declaration statements, `verify_ranges` with no rows returns `void`, and a
-  rejected traversal takes the body's failure branch and faults its first
-  uninitialised read;
+  request enters `have_sub_uids`'s `get_subid_nss_handle` backend call, where
+  `nss_init` reads the file-scope tentative `nss_init_started` that the typed
+  unit carries as a declaration rather than an allocated global and faults
+  `invalidPointer`, `verify_ranges` with no rows returns `void`, and a rejected
+  traversal takes the body's failure branch and reaches its `eprintf`
+  (`fprintf`) external call;
 * asserts the `have_range` structural facts from its rendering (the store's
   open call, `find_range`, and the `subordinate_uid_db` global).
 
-The observed fault on a non-empty request is the frame-sizing gap, not the
-backend call: `openFrame` sizes a frame from `stmtNeedWith`/`blockNeedWith`,
-which sums separate declaration statements packed (`h`:8 + `found`:1 +
-`status`:4 = 13 after `endOff` 32, so 45 bytes), while the `.decl` instruction
-places each slot cursor-aligned (`alignTo 41 4 = 44`, ending at 48), and its own
-bounds check faults. The backend call still precedes both remaining branches —
-the body table shows the call node before the self-map test — so no non-empty
-request reaches a decision, and the two facts are recorded separately.
+The frame-layout repair sizes each frame by the same cursor-alignment rule the
+`.decl` instruction uses: `have_sub_uids`'s frame is 48 bytes (endOff 32 plus
+the aligned placements `h` at 32, `found` at 40, `status` at 44), so its body
+reaches the backend call instead of faulting `outOfBounds` at its third
+declaration. The next observed fault is the tentative-global gap above, owned by
+the later execution items; it is not attributed to the backend itself.
 
 Field offsets, record extents and the argument spellings are read from the
 imported typed bodies, never retyped. Every observed outcome is printed as an
@@ -348,17 +347,24 @@ def passwdSetup (ctx : ExecCtx) (st : WState) (uid : Int) :
   let st5 ← withField st4 pb nameM (.ptr nb 0)
   pure (st5, pb)
 
-/-- A `map_range` block whose `count` is the given value. -/
+/-- A `map_range` block with every field the failure branch reads initialised:
+`upper` and `lower` are zero and `count` is the given value. -/
 def mapRangeBlock (ctx : ExecCtx) (st : WState) (count : Int) :
     Except String (WState × Block) := do
-  let body ← bodyOf ctx "newuidmap" "verify_range"
-  let m ← match memberOf? body "map_range" "count" with
+  let body ← bodyOf ctx "newuidmap" "verify_ranges"
+  let fields ← ["upper", "lower", "count"].mapM (fun f =>
+    match memberOf? body "map_range" f with
     | some m => pure m
-    | none => throw "verify_range does not name map_range.count"
-  let n ← extentOf [m]
+    | none => throw s!"verify_ranges does not name map_range.{f}")
+  let n ← extentOf fields
   let (st1, b) := allocBlock st n
-  let st2 ← withField st1 b m (.int count)
-  pure (st2, b)
+  match fields with
+  | [mu, ml, mc] =>
+      let st2 ← withField st1 b mu (.int 0)
+      let st3 ← withField st2 b ml (.int 0)
+      let st4 ← withField st3 b mc (.int count)
+      pure (st4, b)
+  | _ => throw "verify_ranges does not name the three map_range fields"
 
 /-- E1: the empty request returns `0` with no backend consulted. -/
 def rowE1 (ctx : ExecCtx) (st0 : WState) : Except String String := do
@@ -366,8 +372,9 @@ def rowE1 (ctx : ExecCtx) (st0 : WState) : Except String String := do
   pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_range" fuel st
     [.ptr 0 0, .ptr b 0]))
 
-/-- E2: a one-uid request whose lower endpoint is the caller's uid faults before
-the self-map branch, because the backend call precedes it. -/
+/-- E2: a one-uid request whose lower endpoint is the caller's uid enters the
+`have_sub_uids` backend call before the self-map branch and faults at the
+tentative-static-global gap inside `get_subid_nss_handle`. -/
 def rowE2 (ctx : ExecCtx) (st0 : WState) : Except String String := do
   let (st1, pb) ← passwdSetup ctx st0 100
   let (st2, rb) ← verifyRangeSetup ctx st1 (some 1) (some 100)
@@ -381,9 +388,9 @@ def rowE3 (ctx : ExecCtx) (st0 : WState) : Except String String := do
   pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_range" fuel st2
     [.ptr pb 0, .ptr rb 0]))
 
-/-- E4: `have_sub_uids` itself faults at its third local declaration on the
-frame-sizing gap (`outOfBounds`); the no-answer oracle is never consulted, so
-the loader is an unreached fact here. -/
+/-- E4: `have_sub_uids`'s frame fits, so its body reaches the
+`get_subid_nss_handle` backend call and faults at the tentative-static-global
+gap inside `nss_init`; the no-answer oracle is never consulted. -/
 def rowE4 (ctx : ExecCtx) (st0 : WState) : Except String String := do
   let (st1, nb) := allocBlock st0 6
   let st2 ← storeBytesGo st1 nb 0 [97, 108, 105, 99, 101]
@@ -395,12 +402,29 @@ def rowE5a (ctx : ExecCtx) (st0 : WState) : Except String String :=
   pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_ranges" fuel st0
     [.ptr 0 0, .int 0, .ptr 0 0]))
 
-/-- E5b: a rejected traversal row does not return a decision; the body takes its
-failure branch. -/
+/-- E5b: a rejected traversal row reaches its failure branch; every field of
+the range is initialised, so the branch's `eprintf` (`fprintf`) call is reached
+and faults at the no-answer extern boundary rather than uninitialisedRead. -/
 def rowE5b (ctx : ExecCtx) (st0 : WState) : Except String String := do
   let (st1, mb) ← mapRangeBlock ctx st0 0
   pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_ranges" fuel st1
     [.ptr 0 0, .int 1, .ptr mb 0]))
+
+/-- F1: the cursor-aligned frame sizes of the four selected bodies, read from the
+imported typed functions: `endOff` plus aligned declarations only. -/
+def rowF1 (ctx : ExecCtx) : Except String String := do
+  let subjects : List (String × String) :=
+    [("newuidmap", "verify_range"), ("newuidmap", "verify_ranges"),
+     ("subordinateio", "have_sub_uids"), ("subordinateio", "have_range")]
+  let parts ← subjects.mapM (fun p => do
+    match funcRefOf? ctx p.1 p.2 with
+    | some f =>
+        let (_, endOff) := slotLayout (retReserve f.ret) f.params
+        let size := frameSizeWith
+          (fun ty init => ctx.initExtent (some f.unit) ty init) endOff f.body
+        pure s!"{p.2}={size}"
+    | none => throw s!"no function {p.1}/{p.2} in the link table")
+  pure (String.intercalate "," parts)
 
 /-- E6: `have_range`'s decisive structure, read from its rendering. -/
 def rowE6 (ctx : ExecCtx) : Except String String := do
@@ -528,8 +552,8 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.println s!"FAIL body {name}: {e}"; failed := failed + 1
   let rows : List (String × Except String String) :=
     [("E1", rowE1 ctx st0), ("E2", rowE2 ctx st0), ("E3", rowE3 ctx st0),
-     ("E4", rowE4 ctx st0), ("E5a", rowE5a ctx st0), ("E5b", rowE5b ctx st0),
-     ("E6", rowE6 ctx)]
+     ("E4", rowE4 ctx st0),      ("E5a", rowE5a ctx st0), ("E5b", rowE5b ctx st0),
+     ("E6", rowE6 ctx), ("F1", rowF1 ctx)]
   for (key, r) in rows do
     match r with
     | .ok observed =>

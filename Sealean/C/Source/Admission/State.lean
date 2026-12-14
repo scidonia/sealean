@@ -224,6 +224,10 @@ def initExtent (c : ExecCtx) (unit : Option String) (ty : CTy)
       match ty, c.stringBytes? unit idx with
       | .array .i8 0, some bytes => bytes.length + 1
       | _, _ => ty.sizeOf
+  | some (.list items) =>
+      match ty with
+      | .array elem 0 => max 1 (items.length * elem.sizeOf)
+      | _ => ty.sizeOf
   | _ => ty.sizeOf
 
 end ExecCtx
@@ -386,104 +390,278 @@ structure Hooks where
 /-- Align a value up to a power-of-two-ish alignment; zero leaves it alone. -/
 def alignTo (n a : Nat) : Nat := alignUp n (max 1 a)
 
-/-- The bytes a declaration list's slots need, aligned in declaration order. -/
-def declBytesWith (extent : CTy → Option TInit → Nat)
-    (ds : List (String × CTy × Option TInit)) : Nat :=
-  ds.foldl (fun (acc : Nat) (d : String × CTy × Option TInit) =>
-      alignTo acc d.2.1.alignOf + extent d.2.1 d.2.2) 0
-
 mutual
 
-/-- The additional frame bytes a statement's declarations need, given the
-initialised extent of a declaration. -/
-def stmtNeedWith (extent : CTy → Option TInit → Nat) : TStmt → Nat
-  | .block ss => blockNeedWith extent ss
-  | .decl ds => declBytesWith extent ds
-  | .expr e => exprNeedWith extent e
-  | .null => 0
+/-- The syntax weight of a statement: one plus the weight of its subterms. -/
+def stmtWeight : TStmt → Nat
+  | .block ss => 1 + blockWeight ss
+  | .decl ds => 1 + declWeight ds
+  | .expr e => 1 + exprWeight e
+  | .null => 1
   | .ifThen c t e =>
-      max (exprNeedWith extent c)
-        (max (stmtNeedWith extent t)
-          (match e with
-           | some s => stmtNeedWith extent s
-           | none => 0))
-  | .switch c b => max (exprNeedWith extent c) (stmtNeedWith extent b)
-  | .while c b => max (exprNeedWith extent c) (stmtNeedWith extent b)
-  | .doWhile b c => max (stmtNeedWith extent b) (exprNeedWith extent c)
-  | .forLoop init cond post b =>
-      let i := match init with
-        | some s => stmtNeedWith extent s
-        | none => 0
-      i + max (match cond with
-               | some e => exprNeedWith extent e
-               | none => 0)
-            (max (stmtNeedWith extent b)
-              (match post with
-               | some e => exprNeedWith extent e
-               | none => 0))
-  | .label _ b => stmtNeedWith extent b
-  | .case _ b => stmtNeedWith extent b
-  | .default b => stmtNeedWith extent b
-  | .goto _ => 0
-  | .continue => 0
-  | .break => 0
-  | .return e =>
-      match e with
-      | some e => exprNeedWith extent e
-      | none => 0
+      1 + exprWeight c + stmtWeight t + (match e with | none => 0 | some s => stmtWeight s)
+  | .switch c b => 1 + exprWeight c + stmtWeight b
+  | .while c b => 1 + exprWeight c + stmtWeight b
+  | .doWhile b c => 1 + stmtWeight b + exprWeight c
+  | .forLoop i c p b =>
+      1 + (match i with | none => 0 | some s => stmtWeight s) +
+        (match c with | none => 0 | some e => exprWeight e) +
+        (match p with | none => 0 | some e => exprWeight e) + stmtWeight b
+  | .label _ b => 1 + stmtWeight b
+  | .case _ b => 1 + stmtWeight b
+  | .default b => 1 + stmtWeight b
+  | .goto _ => 1
+  | .continue => 1
+  | .break => 1
+  | .return e => 1 + (match e with | none => 0 | some e => exprWeight e)
 
-/-- The additional frame bytes a statement list needs: a declaration's bytes
-stay live for the rest of its block, and a nested statement's need starts at
-the cursor it finds. -/
-def blockNeedWith (extent : CTy → Option TInit → Nat) : List TStmt → Nat
+/-- The syntax weight of a statement list. -/
+def blockWeight : List TStmt → Nat
   | [] => 0
-  | .decl ds :: rest =>
-      let d := declBytesWith extent ds
-      max d (d + blockNeedWith extent rest)
-  | s :: rest =>
-      max (stmtNeedWith extent s) (blockNeedWith extent rest)
+  | s :: rest => stmtWeight s + blockWeight rest
 
-/-- The additional frame bytes an expression's statement expressions need. -/
-def exprNeedWith (extent : CTy → Option TInit → Nat) : TExpr → Nat
-  | .ident _ _ _ => 0
-  | .intConst _ _ => 0
-  | .strLit _ _ => 0
-  | .generic e _ => exprNeedWith extent e
-  | .subscript b i _ => max (exprNeedWith extent b) (exprNeedWith extent i)
-  | .call callee args _ _ =>
-      max (exprNeedWith extent callee) (argsNeedWith extent args)
-  | .member b _ _ _ _ _ _ => exprNeedWith extent b
-  | .memberPtr b _ _ _ _ _ _ => exprNeedWith extent b
-  | .postIncr e _ => exprNeedWith extent e
-  | .postDecr e _ => exprNeedWith extent e
-  | .compound _ inits => initsNeedWith extent inits
-  | .unary _ e _ => exprNeedWith extent e
-  | .sizeofType _ => 0
-  | .sizeofExpr _ _ => 0
-  | .cast _ e => exprNeedWith extent e
-  | .binary _ a b _ => max (exprNeedWith extent a) (exprNeedWith extent b)
-  | .cond c a b _ =>
-      max (exprNeedWith extent c) (max (exprNeedWith extent a) (exprNeedWith extent b))
-  | .condGNU c b _ => max (exprNeedWith extent c) (exprNeedWith extent b)
-  | .assign _ l r _ => max (exprNeedWith extent l) (exprNeedWith extent r)
-  | .comma a b _ => max (exprNeedWith extent a) (exprNeedWith extent b)
-  | .stmtExpr body _ _ => blockNeedWith extent body
-
-/-- The largest of a call's argument expressions. -/
-def argsNeedWith (extent : CTy → Option TInit → Nat) : List TExpr → Nat
+/-- The syntax weight of an expression list. -/
+def exprListWeight : List TExpr → Nat
   | [] => 0
-  | a :: rest => max (exprNeedWith extent a) (argsNeedWith extent rest)
+  | e :: rest => exprWeight e + exprListWeight rest
 
-/-- The largest of an initializer list's expression needs. -/
-def initsNeedWith (extent : CTy → Option TInit → Nat) : List TInit → Nat
+/-- The syntax weight of an expression. -/
+def exprWeight : TExpr → Nat
+  | .ident _ _ _ => 1
+  | .intConst _ _ => 1
+  | .strLit _ _ => 1
+  | .generic e _ => 1 + exprWeight e
+  | .subscript b i _ => 1 + exprWeight b + exprWeight i
+  | .call c as _ _ => 1 + exprWeight c + exprListWeight as
+  | .member b _ _ _ _ _ _ => 1 + exprWeight b
+  | .memberPtr b _ _ _ _ _ _ => 1 + exprWeight b
+  | .postIncr e _ => 1 + exprWeight e
+  | .postDecr e _ => 1 + exprWeight e
+  | .compound _ is => 1 + initListWeight is
+  | .unary _ e _ => 1 + exprWeight e
+  | .sizeofType _ => 1
+  | .sizeofExpr e _ => 1 + exprWeight e
+  | .cast _ e => 1 + exprWeight e
+  | .binary _ a b _ => 1 + exprWeight a + exprWeight b
+  | .cond c a b _ => 1 + exprWeight c + exprWeight a + exprWeight b
+  | .condGNU c b _ => 1 + exprWeight c + exprWeight b
+  | .assign _ l r _ => 1 + exprWeight l + exprWeight r
+  | .comma a b _ => 1 + exprWeight a + exprWeight b
+  | .stmtExpr body v _ =>
+      1 + blockWeight body + (match v with | none => 0 | some e => exprWeight e)
+
+/-- The syntax weight of an initializer list. -/
+def initListWeight : List TInit → Nat
   | [] => 0
-  | .expr e :: rest => max (exprNeedWith extent e) (initsNeedWith extent rest)
-  | .list items :: rest => max (initsNeedWith extent items) (initsNeedWith extent rest)
+  | i :: rest => initWeight i + initListWeight rest
+
+/-- The syntax weight of an initializer. -/
+def initWeight : TInit → Nat
+  | .expr e => 1 + exprWeight e
+  | .list items => 1 + initListWeight items
+
+/-- The syntax weight of a declaration list and its initializers. -/
+def declWeight : List (String × CTy × Option TInit) → Nat
+  | [] => 0
+  | (_, _, init) :: rest =>
+      1 + (match init with | none => 0 | some i => initWeight i) + declWeight rest
 
 end
 
-/-- The extra frame bytes a statement needs, with an object's extent its packed
-size. -/
-def stmtNeed (s : TStmt) : Nat := stmtNeedWith (fun ty _ => ty.sizeOf) s
+/-- A layout result: the highest frame offset any placement reaches from a
+starting cursor, and the cursor when the construct completes. -/
+structure FrameLayout where
+  maxEnd : Nat
+  cursor : Nat
+deriving Repr
+
+/-- A layout that places nothing, starting and ending at `c`. -/
+def FrameLayout.at (c : Nat) : FrameLayout := { maxEnd := c, cursor := c }
+
+mutual
+
+/-- Lay out a declaration list from a cursor, aligning each object exactly as
+the `.decl` instruction does and then laying out its initializer expressions at
+the outgoing cursor. The fuel is the syntax size of the enclosing construct, so
+every recursive step has fuel left. -/
+def declLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (ds : List (String × CTy × Option TInit)) : FrameLayout :=
+  match fuel with
+  | 0 => .at c
+  | fuel + 1 =>
+    match ds with
+    | [] => .at c
+    | (_, ty, init) :: rest =>
+        let off := alignTo c ty.alignOf
+        let endOff := off + extent ty init
+        let initMax := match init with
+          | none => c
+          | some i => initLayoutWith extent fuel endOff i
+        let r := declLayoutWith extent fuel endOff rest
+        { maxEnd := max (max endOff initMax) r.maxEnd, cursor := r.cursor }
+
+/-- Lay out a statement list sequentially from a cursor. -/
+def blockLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (ss : List TStmt) : FrameLayout :=
+  match fuel with
+  | 0 => .at c
+  | fuel + 1 =>
+    match ss with
+    | [] => .at c
+    | s :: rest =>
+        let h := stmtLayoutWith extent fuel c s
+        let t := blockLayoutWith extent fuel h.cursor rest
+        { maxEnd := max h.maxEnd t.maxEnd, cursor := t.cursor }
+
+/-- Lay out one statement from a cursor, following the cursor through scope
+entry and exit and over the alignment padding of each placement. -/
+def stmtLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (s : TStmt) : FrameLayout :=
+  match fuel with
+  | 0 => .at c
+  | fuel + 1 =>
+    match s with
+    | .block ss =>
+        let b := blockLayoutWith extent fuel c ss
+        { maxEnd := max c b.maxEnd, cursor := c }
+    | .decl ds => declLayoutWith extent fuel c ds
+    | .expr e =>
+        { maxEnd := max c (exprLayoutWith extent fuel c e), cursor := c }
+    | .null => .at c
+    | .ifThen cond t el =>
+        let m0 := exprLayoutWith extent fuel c cond
+        let ht := stmtLayoutWith extent fuel c t
+        let he := match el with
+          | none => FrameLayout.at c
+          | some e => stmtLayoutWith extent fuel c e
+        { maxEnd := max c (max m0 (max ht.maxEnd he.maxEnd)),
+          cursor := max ht.cursor he.cursor }
+    | .switch cond body =>
+        let m0 := exprLayoutWith extent fuel c cond
+        let hb := stmtLayoutWith extent fuel c body
+        { maxEnd := max c (max m0 hb.maxEnd), cursor := hb.cursor }
+    | .while cond body =>
+        let m0 := exprLayoutWith extent fuel c cond
+        let hb := stmtLayoutWith extent fuel c body
+        { maxEnd := max c (max m0 hb.maxEnd), cursor := hb.cursor }
+    | .doWhile body cond =>
+        let hb := stmtLayoutWith extent fuel c body
+        let m0 := exprLayoutWith extent fuel hb.cursor cond
+        { maxEnd := max hb.maxEnd (max hb.cursor m0), cursor := hb.cursor }
+    | .forLoop init cond post body =>
+        let hi := match init with
+          | none => FrameLayout.at c
+          | some s => stmtLayoutWith extent fuel c s
+        let c1 := hi.cursor
+        let m0 := match cond with
+          | none => c1
+          | some e => exprLayoutWith extent fuel c1 e
+        let hb := stmtLayoutWith extent fuel c1 body
+        let m1 := match post with
+          | none => hb.cursor
+          | some e => exprLayoutWith extent fuel hb.cursor e
+        { maxEnd := max hi.maxEnd (max m0 (max hb.maxEnd m1)), cursor := c }
+    | .label _ b => stmtLayoutWith extent fuel c b
+    | .case _ b => stmtLayoutWith extent fuel c b
+    | .default b => stmtLayoutWith extent fuel c b
+    | .goto _ => .at c
+    | .continue => .at c
+    | .break => .at c
+    | .return e =>
+        match e with
+        | none => .at c
+        | some e =>
+            { maxEnd := max c (exprLayoutWith extent fuel c e), cursor := c }
+
+/-- Lay out an expression's statement expressions from a cursor. Expressions do
+not move the frame cursor. -/
+def exprLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (e : TExpr) : Nat :=
+  match fuel with
+  | 0 => c
+  | fuel + 1 =>
+    match e with
+    | .ident _ _ _ => c
+    | .intConst _ _ => c
+    | .strLit _ _ => c
+    | .generic e _ => exprLayoutWith extent fuel c e
+    | .subscript b i _ =>
+        max (exprLayoutWith extent fuel c b) (exprLayoutWith extent fuel c i)
+    | .call callee args _ _ =>
+        max (exprLayoutWith extent fuel c callee)
+          (argsLayoutWith extent fuel c args)
+    | .member b _ _ _ _ _ _ => exprLayoutWith extent fuel c b
+    | .memberPtr b _ _ _ _ _ _ => exprLayoutWith extent fuel c b
+    | .postIncr e _ => exprLayoutWith extent fuel c e
+    | .postDecr e _ => exprLayoutWith extent fuel c e
+    | .compound _ inits => initsLayoutWith extent fuel c inits
+    | .unary _ e _ => exprLayoutWith extent fuel c e
+    | .sizeofType _ => c
+    | .sizeofExpr _ _ => c
+    | .cast _ e => exprLayoutWith extent fuel c e
+    | .binary _ a b _ =>
+        max (exprLayoutWith extent fuel c a) (exprLayoutWith extent fuel c b)
+    | .cond cond a b _ =>
+        max (exprLayoutWith extent fuel c cond)
+          (max (exprLayoutWith extent fuel c a) (exprLayoutWith extent fuel c b))
+    | .condGNU cond b _ =>
+        max (exprLayoutWith extent fuel c cond) (exprLayoutWith extent fuel c b)
+    | .assign _ l r _ =>
+        max (exprLayoutWith extent fuel c l) (exprLayoutWith extent fuel c r)
+    | .comma a b _ =>
+        max (exprLayoutWith extent fuel c a) (exprLayoutWith extent fuel c b)
+    | .stmtExpr body _ _ => (blockLayoutWith extent fuel c body).maxEnd
+
+/-- The largest of a call's argument layouts from a cursor. -/
+def argsLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (args : List TExpr) : Nat :=
+  match fuel with
+  | 0 => c
+  | fuel + 1 =>
+    match args with
+    | [] => c
+    | a :: rest =>
+        max (exprLayoutWith extent fuel c a)
+          (argsLayoutWith extent fuel c rest)
+
+/-- The largest layout of an initializer's expressions from a cursor. -/
+def initLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (i : TInit) : Nat :=
+  match fuel with
+  | 0 => c
+  | fuel + 1 =>
+    match i with
+    | .expr e => exprLayoutWith extent fuel c e
+    | .list items => initsLayoutWith extent fuel c items
+
+/-- The largest of an initializer list's item layouts from a cursor. -/
+def initsLayoutWith (extent : CTy → Option TInit → Nat) (fuel c : Nat)
+    (items : List TInit) : Nat :=
+  match fuel with
+  | 0 => c
+  | fuel + 1 =>
+    match items with
+    | [] => c
+    | i :: rest =>
+        max (initLayoutWith extent fuel c i)
+          (initsLayoutWith extent fuel c rest)
+
+end
+
+/-- The fuel a body needs: its syntax weight bounds the nesting of every layout
+recursion step. -/
+def layoutFuel (body : TStmt) : Nat := stmtWeight body + 1
+
+/-- The highest frame offset a function body's declarations reach from the
+cursor after its parameters. -/
+def frameMaxWith (extent : CTy → Option TInit → Nat) (start : Nat)
+    (body : TStmt) : Nat :=
+  max start (stmtLayoutWith extent (layoutFuel body) start body).maxEnd
+
+/-- The frame size a function body needs: its return and parameter area and
+every declaration placement on the body's cursor path. -/
+def frameSizeWith (extent : CTy → Option TInit → Nat) (start : Nat)
+    (body : TStmt) : Nat :=
+  max 1 (frameMaxWith extent start body)
 
 end Sealean.C.Source.Admission

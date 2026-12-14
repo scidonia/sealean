@@ -154,37 +154,50 @@ because this page is the first place a reader meets them):
 | row | input | observed |
 | --- | --- | --- |
 | E1 | `verify_range`, `count = 0` | `ok int 0` (no backend consulted) |
-| E2 | `verify_range`, `count = 1`, `lower = pw_uid` | `fault Sealean.Fault.outOfBounds` |
-| E3 | `verify_range`, `count = 2` | `fault Sealean.Fault.outOfBounds` |
-| E4 | `have_sub_uids` directly | `fault Sealean.Fault.outOfBounds` |
+| E2 | `verify_range`, `count = 1`, `lower = pw_uid` | `fault Sealean.Fault.invalidPointer` |
+| E3 | `verify_range`, `count = 2` | `fault Sealean.Fault.invalidPointer` |
+| E4 | `have_sub_uids` directly | `fault Sealean.Fault.invalidPointer` |
 | E5a | `verify_ranges`, `ranges = 0` | `ok undef` (void return) |
-| E5b | `verify_ranges`, one row with `count = 0` | `fault Sealean.Fault.uninitializedRead` |
+| E5b | `verify_ranges`, one row with `count = 0` | `fault Sealean.Fault.undefinedValue` |
 | E6 | `have_range` body structure | `tokens:sub_uid_open,find_range,subordinate_uid_db` |
+| F1 | selected frame sizes | `verify_range=24,verify_ranges=44,have_sub_uids=48,have_range=72` |
 
-**Two distinct facts, kept apart.** (i) *Measured:* the `outOfBounds` is the
-executor's **frame-sizing gap**, not the backend call. `openFrame` sizes a frame
-as `endOff + stmtNeedWith body`: for `have_sub_uids` `endOff = 32` (return
-reserve 8, `owner@8`, `start@16`, `count@24`) plus `need = 13`
-(`h`: 8 + `found`: 1 + `status`: 4, packed by `blockNeedWith`, which sums each
-separate `.decl` statement with no inter-declaration padding), so the frame is
-45 bytes. The `.decl` instruction places each slot cursor-aligned, so `status`
-lands at `alignTo 41 4 = 44` with extent 4, ending at 48 > 45, and the handler's
-own bounds check
-(`Sealean/C/Source/Admission/Exec.lean:504-509`) faults `outOfBounds`. This is
-an executor defect owned outside this item (section 9). (ii) *Structural:* the
-backend call precedes the self-map branch in the body table, so a non-empty
-request cannot reach a decision; and any indirect call through a library
-designator faults `invalidPointer` by the kernel facts of section 6. Because
-(ii) is behind (i), no run decides a non-empty request; the proximate cause of
-the observed non-decision is (i), never (ii).
+**Frame layout repaired.** The earlier **frame-sizing gap** is closed. The old
+packed sizing reserved 45 bytes for `have_sub_uids` (`endOff = 32` plus the
+packed `h`:8 + `found`:1 + `status`:4) while the `.decl` placement put `status`
+at `alignTo 41 4 = 44` with extent 4, ending at 48, so its bounds check faulted
+`outOfBounds`. `openFrame` now uses the cursor-aligned layout
+(`State.lean`'s `frameSizeWith`/`stmtLayoutWith`): parameters end at 32, `h` is
+placed at 32, `found` at 40 and `status` at 44, the frame is 48 bytes, and
+`haveSubUids_frame_fits` pins that extent. F1 pins the four selected imported
+bodies' cursor-aligned sizes; nested scope entry/exit contributes
+`have_range`'s loop-local `last` at 64 through 72, and an initializer extent
+uses `initExtent` (including the inferred string and zero-length aggregate
+extents). The regression rows E2, E3 and E4 now enter `have_sub_uids` and reach
+its `get_subid_nss_handle` backend call instead of faulting at the third local
+declaration.
 
-**E7 withdrawn.** A primed plugin-state row was planned and is not delivered:
-the frame-sizing gap blocks every entry into `have_sub_uids`, so no primed run
-can reach the indirect `h->has_range` call. No run observed `invalidPointer`;
-`invalidPointer` appears only in the kernel obstruction facts and in the
-executor's own designator model (`Sealean/C/Source/Admission/State.lean:13`).
-The rejected traversal does not reach `exit` either: it faults
-`uninitializedRead` in the failure branch (E5b).
+**Next measured obstruction.** Entering `get_subid_nss_handle` executes
+`nss_init`, whose first access is the file-scope tentative `nss_init_started`.
+The typed unit carries that uninitialised file-scope object as a declaration
+(`TDecl.global`) rather than an allocated global, so the executor faults
+`invalidPointer`; E2/E3/E4 stop there, before `have_range` or the indirect
+`h->has_range` call. This is the next execution gap, not the frame or the
+backend call itself. Separately, the rejection path's `uninitializedRead` was a
+fixture defect: `mapRangeBlock` wrote only `count`, leaving `upper` and `lower`
+undefined while the failure branch read them. With all three fields
+initialised, E5b reaches its failure branch's `eprintf` (`fprintf`) call and
+faults `undefinedValue` at the no-answer extern boundary, so the refusal path
+is reached rather than an uninitialised read.
+
+**E7 withdrawn.** A primed plugin-state row is still not delivered: the
+tentative-global gap in `nss_init` stops every entry through
+`get_subid_nss_handle` before it can return a handle, so no primed run reaches
+the indirect `h->has_range` call. `invalidPointer` is now observed on E2–E4 for
+the tentative-global reason, and remains the kernel fact for a library
+designator outside the function table (`Sealean/C/Source/Admission/State.lean:13`).
+The rejected traversal does not reach `exit` either: it faults at the
+`fprintf` extern boundary (E5b).
 
 ## 6. Obstruction facts (kernel)
 
@@ -196,6 +209,8 @@ The rejected traversal does not reach `exit` either: it faults
 | `externExec_haveSubUids` | `externExec "have_sub_uids" m vs = .error .undefinedValue` | uninterpreted transition, `Sealean/C/Source/Exec.lean:141` |
 | `externStep_unregistered_faults` | signature resolved, no row, fallback fault ⇒ the step faults `.undefinedValue` | dispatch shape, `Admission/Exec.lean:404` |
 | `externStep_haveSubUids_faults` | the instance at `"have_sub_uids"` | the exact name the body calls |
+| `haveSubUidsDeclPrefix` | the three-local declaration prefix of `have_sub_uids` as a typed block | the regression body shape, `Authorization.lean` |
+| `haveSubUids_frame_fits` | `frameSizeWith (fun ty _ => ty.sizeOf) 32 haveSubUidsDeclPrefix = 48` (none) | cursor-aligned placement of `h`, `found`, `status`, `Authorization.lean` |
 | `funcAt?_libFuncBlock` | `c.funcAt? (.ptr libFuncBlockBase 0) = none` when `c.funcTable.length ≤ 2 ^ 21` | designator not in the table, `State.lean:162,45` |
 | `callWith_indirect_faults` | `callWith ctx o m (fuel + 1) (.indirect v) vs ty st = .error .invalidPointer` when `ctx.funcAt? v = none` | indirect dispatch, `Admission/Exec.lean:615` |
 | `callWith_indirect_libFunc_faults` | the instance at `.ptr libFuncBlockBase 0`, at every state | the designator model, `State.lean:13` |
@@ -241,27 +256,28 @@ The `--bodies` roots are the recorded dump, source and build trees
 fetches nothing, and it builds the `nss` shim itself when `--nss` is omitted.
 
 `--axioms` builds the module, elaborates `Check.lean`, requires exactly one
-`#print axioms` report for each of the 26 census names, only `propext`,
+`#print axioms` report for each of the 28 census names, only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and exactly 8 `#guard` rows.
 `--nosorry` scans the module and the directory's Lean files. `--negative` mutates
 a copy's expected check value and expected census name in turn and requires each
 to be rejected. `--bodies` imports the closure, pins the three body renderings
-and compares the seven executor rows E1–E6 (ten rows total) against
-`bodies.tsv`; combined with `--negative`, its two-sided control mutates one body
-token and E1's expected value and requires each to be rejected while the
-unmutated table passes. `--docs` requires the ten tokens of `required-docs.txt`
-here.
+and compares the eight executor and frame rows E1–E6 and F1 (eleven rows total)
+against `bodies.tsv`; combined with `--negative`, its two-sided control mutates
+one body token and E1's expected value and requires each to be rejected while
+the unmutated table passes. `--docs` requires the ten tokens of
+`required-docs.txt` here.
 
-Observed for this item, in one run of the modes above: 26 axiom reports, all
-within the allowed set (`BackendAnswers`, `cVerifyRangeWith` and
-`cVerifyRangesWith` depend on none; `BackendAgrees` and most theorems on
-`propext`; `cVerifyRangeWith_accept_authorized` and
-`cVerifyRangeWith_reject_singleton_other` add `Quot.sound`; `haveSubUids_no_row`,
-`externExec_haveSubUids`, `externStep_unregistered_faults`,
-`externStep_haveSubUids_faults`, `callWith_indirect_faults` and
-`callWith_indirect_libFunc_faults` add `Classical.choice`), 8 `#guard` rows, no
-`sorry`, 10/10 body and row rows passed, and all four negative controls
-rejected. The repository-wide gate is
+Observed for the frame-layout repair, in one run of the modes above: 28 axiom
+reports, all within the allowed set (`BackendAnswers`, `cVerifyRangeWith`,
+`cVerifyRangesWith`, `haveSubUidsDeclPrefix` and `haveSubUids_frame_fits` depend
+on none; `BackendAgrees` and most theorems on `propext`;
+`cVerifyRangeWith_accept_authorized`,
+`cVerifyRangeWith_reject_singleton_other` and `cVerifyRangesWith_reject_failstop`
+add `Quot.sound`; `haveSubUids_no_row`, `externExec_haveSubUids`,
+`externStep_unregistered_faults`, `externStep_haveSubUids_faults`,
+`callWith_indirect_faults` and `callWith_indirect_libFunc_faults` add
+`Classical.choice`), 8 `#guard` rows, no `sorry`, 11/11 body and row rows passed,
+and all four negative controls rejected. The repository-wide gate is
 `~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tools/check_parser_source.sh --gate`,
 run at sign-off.
 
@@ -271,30 +287,33 @@ The kernel receipt is produced with:
 omp-proof receipt Sealean/Newuidmap/Bridge/Authorization.lean <evidence-dir>
 ```
 
-from a fresh whole-module build whose trace is `module.olean.trace`. It binds
-the module at source sha256
-`e40498f1c617e59efa66837af954a120311286404eea8f14fc081303487ccbdc` (the
-committed `Authorization.lean` bytes), target `Sealean`, toolchain
-`leanprover/lean4:v4.35.0`, a fresh completed build of 42 jobs, the 739-module
-import closure and the 26 assumption rows. The trace sha256 is
-`5d266cdad60feb318a3c99bb60a6fedd144cd80b85c76b9ce4ad0a97258b9266`, the bound
-build log sha256 `97ad32a735d99dc9a5b51ec86f15fcf4500761c6db377a40da938f36a0efb1d0`,
-and the receipt file sha256
-`8e3579244bddaeb8e5072b0619a9eddf13c7abe70eeeeda1de496b20c2ae5c86`. It is
-`evidence-s2/auth/proof-receipt.json` under the run's evidence root; the
-`omp-proof axioms` replay exits 0 with every `excess` list empty.
+from a fresh whole-module build whose trace is `module.olean.trace`. The S2
+record for the module at `2f2fd9f` binds source sha256
+`e40498f1c617e59efa66837af954a120311286404eea8f14fc081303487ccbdc`, target
+`Sealean`, toolchain `leanprover/lean4:v4.35.0`, 42 jobs, the 739-module import
+closure and 26 assumption rows, with trace sha256
+`5d266cdad60feb318a3c99bb60a6fedd144cd80b85c76b9ce4ad0a97258b9266`, build log
+sha256 `97ad32a735d99dc9a5b51ec86f15fcf4500761c6db377a40da938f36a0efb1d0` and
+receipt sha256
+`8e3579244bddaeb8e5072b0619a9eddf13c7abe70eeeeda1de496b20c2ae5c86` at
+`evidence-s2/auth/proof-receipt.json`. The frame-layout repair changes the
+module bytes and census count to 28, so that receipt is historical evidence for
+`2f2fd9f`; a fresh receipt at the repaired revision has not been recorded here.
 
 ## 9. Residuals
 
 - The executor-level all-input decision theorem is missing (owner: the next
   executor work or a semantics change).
-- The frame-sizing **gap** is an executor defect: separate `.decl` statements
-  are sized packed while slots are placed cursor-aligned (owner: the next
-  executor/semantics change). Until it is fixed, no non-empty request runs to a
-  decision.
+- The frame-sizing **gap** is repaired: `openFrame` uses the cursor-aligned
+  layout and `haveSubUids_frame_fits` pins the 48-byte frame over the failing
+  authorization body.
 - No NSS plugin semantics and no `commonio` store equality (excluded).
-- The singleton self-map branch is unreachable in the executor (E2/E3 fault at
-  the declaration gap before it).
+- The next executor gap is the tentative-static-global gap: file-scope
+  uninitialised definitions such as `nss_init_started` are emitted as
+  `TDecl.global` and not allocated, so `nss_init` faults `invalidPointer`
+  before `have_sub_uids` reaches `have_range` or the self-map branch.
+- The singleton self-map branch is still unreachable in the executor (E2/E3
+  stop at that tentative-global gap after reaching the backend call).
 - `verify_ranges`' rejection is the body's `fprintf`/`exit` failure branch, not
   a return; the model's `.rejected` is the transcription's abstraction (owner:
   the flow bridge).

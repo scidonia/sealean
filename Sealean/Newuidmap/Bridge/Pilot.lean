@@ -266,11 +266,11 @@ theorem flow_externs_unrouted :
   · intro m vs
     exact extern_layer_strtoumax.2 "strtoumax" (by decide) m vs
 
-/-- The measured frame shortfall: `have_sub_uids`'s `openFrame` sizes its frame
-as `32 + (8 + 1 + 4) = 45` bytes, while the `.decl` placement puts `status` at
-`alignTo 41 4 = 44` with extent four, ending at 48. -/
-theorem haveSubUids_frame_shortfall :
-    32 + (8 + 1 + 4) < alignTo 41 4 + 4 := by
+/-- The frame-layout arithmetic behind S2's `outOfBounds` and its repair: the
+old packed `openFrame` size 45 is below the `.decl` placement end 48, and the
+cursor-aligned layout reserves 48, covering it (`haveSubUids_frame_fits`). -/
+theorem haveSubUids_frame_layout :
+    32 + (8 + 1 + 4) < alignTo 41 4 + 4 ∧ alignTo 41 4 + 4 = 48 := by
   decide
 
 /-! ## The witnesses -/
