@@ -80,7 +80,12 @@ def execBytesAt (st : WState) (b : Block) (off : Nat) (len : Nat) : List UInt8 :
 The projection is total: a missing cell and a non-byte cell both read `0`. That
 makes it a faithful observation of *written* bytes only up to initialization;
 where initialization matters the stronger `memBytesEq` (`Sealean/Semantics/ExternWorld.lean:400`)
-is used instead (`bytesAt_of_BytesAt`, `bytesAt_memWriteBytes`).
+is used instead (`bytesAt_of_BytesAt`, `bytesAt_memWriteBytes`). The
+write-at-offset and frame laws (`memBytesEq_memWriteBytes`,
+`bytesAt_memWriteBytes`, `bytesAt_memWriteBytes_disjoint`) are one-line
+corollaries of the inherited `memWriteBytes_cell_self` and
+`memWriteBytes_cell_out`; the frame law serves the page's reading, not the
+composition, whose executor writes are `Mem.store` on its own heap.
 
 The two observables are:
 
@@ -254,9 +259,17 @@ page therefore claims non-vacuity of the predicates and the composition, not a
 proved run of the pinned `write_mapping` at a non-empty input.
 
 `executorBytes_of_externStep` is not instantiated at a full `externStep` run
-here. Its non-vacuity is the distinctness witness plus the two post-satisfying
-worlds of `vsnprintfPost_underdetermined`; the step-level instance belongs to
-the item that commits a loop term.
+here; the step-level instance belongs to the item that commits a loop term. Its
+side condition is discharged at the initialised heap by
+`mallocMem_fresh_ne_errnoCell`. Its per-call rendering premise is *not*
+witnessed by `vsnprintfPost_underdetermined`: that theorem shows the `vsnprintf`
+row has two post-satisfiers with different buffers, so the frozen row is
+precisely not a premise-determining row. The premise is satisfiable at a row
+whose post fixes both the value and the bytes — for example the `getpid` row,
+whose post is `args = [] ∧ v = .int w.pid ∧ w' = w` — where every
+post-satisfier gives `v' = .int out.length` and `memBytesEq w'.mem b off out` for
+`out` of that length. That instance is an inspection argument, not a kernel
+term; the page does not claim it as evidence.
 
 ## 7. Checks and kernel receipt
 
@@ -367,9 +380,10 @@ repository gate is the standard one; on the delivered tree it exits 0:
 - Anything about the loop at a non-empty admitted input from the witness: the
   witness is at `rows = []`.
 
-The one thing the bridge does claim unconditionally is the projection laws of
-§2; the length arithmetic of §4 holds for every row under `ULongBounded` and
-every list under `RowsBounded`, not for arbitrary `CMapRange` lists.
+The one positive unconditional claim is the projection laws of §2; the length
+arithmetic of §4 holds for every row under `ULongBounded` and every list under
+`RowsBounded`, not for arbitrary `CMapRange` lists. The bridge's gap theorems
+are unconditional too, but they are negative facts.
 
 ## 10. Reuse and provenance
 
