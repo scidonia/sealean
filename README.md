@@ -144,10 +144,11 @@ the theory for every admitted input, while the agreement between each transcript
 and its admitted typed IR body is a named premise (T3), not a theorem, so the
 source-level reading holds only through that premise. A C-semantics bridge
 programme continues the refinement and narrows that premise at named boundaries:
-per unit, under an enumerated interface or heap premise, a kernel-checked theorem
-relates an execution over the toolkit's C semantics to the transcription or the
-theory at one stated observable, while the whole-body execution of a closure
-function and a single raw run of `main` remain measured and open. Neither part
+per boundary, under an enumerated interface or heap premise, a kernel-checked
+theorem relates the transcription to the theory, and, where an executor run
+exists, a successful executor run to the source relation, at one stated
+observable, while the whole-body execution of a closure function and a single
+raw run of `main` remain measured and open. Neither part
 claims compiler, binary, ABI, linker, machine-code or kernel-application
 correspondence.
 

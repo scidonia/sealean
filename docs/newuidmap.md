@@ -510,10 +510,14 @@ The C-semantics bridge programme — the S0–S6 DAG of
 [ROADMAP.newuidmap-semantics.md](planning/ROADMAP.newuidmap-semantics.md), whose
 scope decision is the "newuidmap C-semantics bridge" section of
 [ROADMAP.md](planning/ROADMAP.md) — narrows that premise at named boundaries; it
-does not remove it. Per unit, a kernel-checked theorem relates an execution over
-the toolkit's C semantics to the transcription or the theory at one stated
-observable, under an enumerated interface premise (§16 T9–T14). The bridge is
-conditional exactly where its premise is named, and §14.5 gives the per-unit
+does not remove it. Per boundary, a kernel-checked theorem relates a
+transcription to the theory, and, where an executor run exists, a successful
+executor run to the source relation, at one stated observable under an
+enumerated interface or heap premise (§16 T9–T14). The two kinds are not
+interchangeable: S2's decision theorem is transcription-side and its
+executor-level all-input decision is explicitly not claimed, while S3's transfer
+and S5's composition are executor-side and consume `ExecutorRefines`. The bridge
+is conditional exactly where its premise is named, and §14.5 gives the per-unit
 theorems.
 
 Three results are not available, and the record states them as absent: no
@@ -773,10 +777,16 @@ bound module: its bytes are the committed bytes S0 records, and it is in
 
 ### 14.5 The C-semantics bridge theorems
 
-Each bridge relates an execution over the C source relation to the transcription
-or the theory at one observable, under the interface premise named in its row;
-the premise lists are §16's T9–T14, and the module digests are §14.4's rows,
-each the revision its observations belong to.
+The rows are of two kinds, and the difference is a claim boundary. A
+**transcription-side** bridge relates the transcription to the theory for every
+admitted input, under the interface premise named in its row. An
+**executor-side** bridge relates a successful admission-executor run to the
+source relation at one observable, consuming `ExecutorRefines` (T12) and the row's
+additional premise. No row is an all-input theorem about a raw execution, and
+S2's executor-level decision is not claimed: its theorem is the decision
+transcription under T9, and its obstruction facts record why no non-empty
+request decides in the raw executor. The premise lists are §16's T9–T14, and the
+module digests are §14.4's rows, each the revision its observations belong to.
 
 | bridge | observable | headline statements | interface premise | census |
 | --- | --- | --- | --- | ---: |
