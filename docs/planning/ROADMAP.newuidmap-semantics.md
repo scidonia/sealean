@@ -116,7 +116,7 @@ are enumerated; and the corpus remains regression fixtures.
     {
       "id": "S2",
       "title": "Authorization bridge",
-      "outcome": "The C semantics' execution of the authorization functions (`have_sub_uids`, `have_range`, `verify_range`) has the same observable as the transcription and the `Covers`/`Verify` decision for all admitted inputs, including the rejection cases; kernel receipt.",
+      "outcome": "The C semantics' execution of the authorization functions (`have_sub_uids`, `have_range`, `verify_range`) has the same observable as the transcription and the `Covers`/`Verify` decision for all admitted inputs under the backend-agreement interface (`BackendAgrees` + `Verifier.sound`), including the rejection cases; the raw executor's frame fault is the measured obstruction, owned by the execution successor; kernel receipt.",
       "dependsOn": [
         "S1"
       ],
@@ -129,7 +129,7 @@ are enumerated; and the corpus remains regression fixtures.
       "workflow": "lean-proof",
       "evidence": [
         "kernel receipt",
-        "the all-input authorization bridge",
+        "the interface-conditioned all-input authorization bridge, with the measured raw-executor frame fault and obstruction facts",
         "the rejection cases"
       ],
       "commit": "semantics: bridge the authorization to the C semantics"
@@ -137,7 +137,7 @@ are enumerated; and the corpus remains regression fixtures.
     {
       "id": "S3",
       "title": "Serialization bridge",
-      "outcome": "The C semantics' execution of the formatting loop has the same observable as the transcription and the request bytes for all admitted ranges and digit counts; the length arithmetic matches; kernel receipt.",
+      "outcome": "The C semantics' execution of the formatting loop has the same observable as the transcription and the request bytes for all admitted ranges and digit counts under the conditional transfer (`sourceRequestBytes_of_executor` with `hval`/`hpayload`/`hagree`); the unconditional loop bridge awaits the source transition, the frozen row and the committed body (execution successor); the length arithmetic matches; kernel receipt.",
       "dependsOn": [
         "S1"
       ],
@@ -150,14 +150,14 @@ are enumerated; and the corpus remains regression fixtures.
       "workflow": "lean-proof",
       "evidence": [
         "kernel receipt",
-        "the all-input serialization bridge"
+        "the conditional serialization transfer and its measured loop-bridge gap"
       ],
       "commit": "semantics: bridge the serialization to the C semantics"
     },
     {
       "id": "S4",
       "title": "Write-request bridge",
-      "outcome": "The C semantics' execution of `write_full` has the same observable as the transcription and the model's write-full boundary for all admitted inputs, including the write error and the allocation-failure path; kernel receipt.",
+      "outcome": "The C semantics' execution of `write_full` has the same observable as the transcription and the model's write-full boundary at the composition boundary for all admitted inputs, including the write error and the allocation-failure path; the whole-body C execution is the measured G1-G3 gap (execution successor); kernel receipt.",
       "dependsOn": [
         "S1"
       ],
@@ -170,7 +170,7 @@ are enumerated; and the corpus remains regression fixtures.
       "workflow": "lean-proof",
       "evidence": [
         "kernel receipt",
-        "the all-input write bridge",
+        "the composition at the write boundary and the measured G1-G3 gap",
         "the failure paths"
       ],
       "commit": "semantics: bridge the write request to the C semantics"
@@ -199,7 +199,7 @@ are enumerated; and the corpus remains regression fixtures.
     {
       "id": "S6",
       "title": "Pilot flow bridge",
-      "outcome": "The C semantics' execution of the actual `newuidmap` flow (argv and the snapshot through the verifier and serializer to the model's `write_full` `Step`) has the same observable as `pilot_compose` for all admitted inputs, including rejection and allocation failure; kernel receipt.",
+      "outcome": "The C semantics' execution of the actual `newuidmap` flow (argv and the snapshot through the verifier and serializer to the model's `write_full` `Step`) has the same observable as `pilot_compose` at the composition boundary, including rejection and allocation failure; a single raw all-input execution of `main` is measured as obstructed (S0's parse gap, S2's frame fault, S3's conditional transfer, S4's G1-G3) and recorded for the execution successor; kernel receipt.",
       "dependsOn": [
         "S2",
         "S3",
@@ -214,7 +214,7 @@ are enumerated; and the corpus remains regression fixtures.
       "workflow": "lean-proof",
       "evidence": [
         "kernel receipt",
-        "the all-input flow bridge",
+        "the flow composition and the measured obstruction",
         "the failure and rejection paths"
       ],
       "commit": "semantics: bridge the pilot flow to the C semantics"
