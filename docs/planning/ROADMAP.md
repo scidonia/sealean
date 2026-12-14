@@ -633,3 +633,35 @@ equality; and the numeric-login-name grant/refusal correspondence, which stays
 bounded by the proved two-sided counterexample. This paragraph is the scope
 decision this file requires for the stronger correspondence claim; the programme
 is [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md).
+
+### Delivery status
+
+The programme's S0–S6 items are delivered, and sections 13–19 of
+[../newuidmap.md](../newuidmap.md) record them; the item pages
+[newuidmap-semantics.md](newuidmap-semantics.md) and its six siblings are
+normative for their own statements. The delivered result is the reference
+decision (execution over the source relation `SStep`), S1's executor-refinement
+branch — the admitted typed IR retained as the executable, with the
+executor-refinement predicate `ExecutorRefines` (returned value only) stated and
+inhabited at its witness `executorRefines_witness`, not unified with the
+relation — the whole-closure replay
+gate and the 27-kind coverage ladder with 11 `executed`, 15 `frontend-gap` and
+one `residual` (`atomic-expr`), the conditional per-unit bridges S2–S5 under
+T9–T13, S6's per-unit-boundary flow composition with its obstructions O1–O3, and
+this record.
+
+The transcription premise is not replaced. It stands at T3 and is narrowed at
+those boundaries under the enumerated interface and heap premises — S2's backend
+interface, S3's transfer premises, S5's projection and S1's value-only
+observable — and the six gaps of the record's section 18.1, from frame sizing to
+the narrowed typed census, remain the execution successor's: no whole-body
+execution of a closure function and no raw execution of `main` is proved. The
+exclusions above are unchanged.
+
+The gates are `tests/newuidmap/bridge/*/run.sh` (six harnesses),
+`tests/frontend/semantics-coverage/run.sh` (its `--ladder`, `--replay`,
+`--docs` and `--axioms` modes), and the refinement gates
+`tests/newuidmap/refinement/admission/run.sh` with
+`tests/newuidmap/refinement/{units,pilot,env}/run.sh`; none is part of
+`lake build`. This status adds no correspondence class and does not change the
+scope decision above.
