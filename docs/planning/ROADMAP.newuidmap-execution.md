@@ -1,0 +1,196 @@
+# newuidmap execution successor
+
+The C-semantics bridge programme S0–S7
+([ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md), record
+[../newuidmap.md](../newuidmap.md) §13–§19) narrowed the transcription premise at
+named interfaces and measured the gaps blocking the first public theorem: no
+single execution of the pinned C mapping flow derives the authorized rows,
+preserves the mapping array, produces the expected bytes and reaches the
+write-request boundary. The assessment is
+[sealean-newuidmap-semantics-assessment-2f2fd9f.md](sealean-newuidmap-semantics-assessment-2f2fd9f.md);
+the measured gap register is [../newuidmap.md](../newuidmap.md) §18.1 (X1–X6).
+This programme closes the execution path in that order.
+
+## Exit condition
+
+One continuous execution of the pinned admitted bodies runs from conversion
+through verification and formatting to the write request: a request carries
+bytes that decode exactly to the verified list, every row is authorized for the
+bound caller over the local-file profile and a coherent delegation snapshot, and
+verification or allocation refusal leaves no map-write request on that trace.
+The theorem ends at the call boundary, before the write result; kernel
+installation, compiler correspondence and live store reconstruction remain
+outside it. Each item's page records its measured rows, trusted premises and
+kernel receipt.
+
+## Items
+
+- **D1 — Frame layout.** Size frames by the same cursor-alignment rule used to
+  place objects, including parameter offsets, nested scope entry/exit, and
+  supported aggregate initialization extents; prove a sizing bound over the
+  selected function bodies; diagnose the rejection-path `uninitializedRead`
+  separately. Regression: the imported `have_sub_uids` reaches its backend
+  boundary and the unauthorized traversal reaches its defined refusal path, not
+  a frame bounds fault.
+- **D2 — Pin one executable boundary.** Publish the typed admission executor as
+  the first execution boundary: commit or deterministically regenerate the
+  checked typed program bound to the pinned source/configuration, state the
+  Clang/import and target-profile trust, and run one continuous witness from
+  conversion through verification and formatting to an instrumented write
+  request with a genuine grant of distinct inside/outside fields.
+- **D3 — Extern contracts.** Give conversion its accepted grammar, bounds and
+  return effects; specify exact decimal render bytes for the selected formatter;
+  model allocation success and failure over valid initial heaps; supply
+  file-lookup contracts over an admitted stable snapshot and prove the selected
+  `have_range` loop; derive any backend agreement the verifier uses.
+- **D4 — Write-request theorem.** Prove directly over the pinned execution that a
+  reached write request observes fd identity, length and bytes matching
+  the verified list, that one relation carries the parsed mapping array into
+  verifier and serializer input, that the output carries an initialized-prefix
+  invariant, and that refusal or allocation exit issues no request; state
+  termination/fault freedom separately or derive a fuel bound.
+- **D5 — Relational reconciliation.** Where a consumer needs the older
+  relational statement, extend the transfer with a relation on reachable blocks,
+  permissions, pointer values and bytes plus a shared event observation; reason
+  over the `write_full` written-prefix events and return status separately.
+  Otherwise publish the direct typed-semantics theorem with that trust boundary.
+
+## Acceptance for this DAG
+
+The first public theorem holds over one pinned executable artifact: for every
+admitted execution that reaches a write request, its bytes decode to exactly
+the list that passed verification and every decoded row is `Authorized` for the
+bound caller and delegation snapshot; rejection and allocation failure imply
+absence of a map-write request on that trace. Nonvacuity witnesses cover a
+write request, a singleton self-map and a rejection. Every premise is derived
+from the pinned bodies and their named contracts or is recorded as a trusted
+boundary; no `sorryAx` and no unrecorded axiom.
+
+```json
+{
+  "version": 2,
+  "collector": "dag/newuidmap-execution",
+  "base": "2f2fd9f",
+  "merge": "merge",
+  "delivery": "branch",
+  "ci": "advisory",
+  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tests/newuidmap/bridge/authorization/run.sh --axioms --nosorry && bash tests/frontend/semantics-coverage/run.sh --ladder",
+  "interfaces": [],
+  "items": [
+    {
+      "id": "D1",
+      "title": "Frame layout and rejection-path diagnosis",
+      "outcome": "openFrame sizes frames by the cursor-alignment placement rule, covering parameter offsets, nested scope entry/exit and supported aggregate initialization extents; a kernel sizing bound holds over the selected function bodies; the imported have_sub_uids reaches its backend boundary and the unauthorized traversal reaches its defined refusal path; the rejection-path uninitializedRead is diagnosed separately and its fixture corrected.",
+      "dependsOn": [],
+      "ownedPaths": [
+        "Sealean/C/Source/Admission",
+        "Sealean/Newuidmap/Bridge/Authorization.lean",
+        "tests/newuidmap/bridge/authorization",
+        "docs/planning/newuidmap-semantics-authorization.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the cursor-aligned frame-layout function and its agreement with .decl placement",
+        "the sizing bound over the selected bodies",
+        "the corrected authorization rows and rejection-path diagnosis",
+        "kernel receipt"
+      ],
+      "commit": "semantics: size frames by cursor-aligned layout"
+    },
+    {
+      "id": "D2",
+      "title": "Pinned typed executor and continuous witness",
+      "outcome": "One checked typed program is committed or deterministically regenerated and bound to the pinned source/configuration; the Clang/import and target-profile trust is stated; one continuous execution of the actual imported bodies runs from conversion through verification and formatting to an instrumented write request, with a genuine grant carrying distinct inside/outside fields and named contracts for external services.",
+      "dependsOn": [
+        "D1"
+      ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge",
+        "Sealean/C/Source/Admission",
+        "tests/newuidmap/bridge",
+        "docs/planning/newuidmap-semantics-pilot.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the pinned typed program and its upstream binding",
+        "the continuous witness trace",
+        "the stated trust boundary",
+        "kernel receipt"
+      ],
+      "commit": "semantics: pin the typed executor witness"
+    },
+    {
+      "id": "D3",
+      "title": "Extern and file-lookup contracts",
+      "outcome": "Conversion has an accepted grammar, bounds and return effects; exact decimal render bytes are specified for the selected formatter; allocation success and failure are modeled over valid initial heaps; file lookup has contracts over an admitted stable snapshot and the selected have_range loop is proved; any backend agreement consumed by the verifier is derived.",
+      "dependsOn": [
+        "D2"
+      ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge",
+        "Sealean/C/Source/Admission",
+        "tests/newuidmap/bridge",
+        "docs/planning/newuidmap-semantics-conversion.md",
+        "docs/planning/newuidmap-semantics-serialization.md",
+        "docs/planning/newuidmap-semantics-authorization.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the conversion and formatter contracts",
+        "the allocation and file-lookup theories",
+        "the have_range loop proof",
+        "the derived backend agreement",
+        "kernel receipt"
+      ],
+      "commit": "semantics: specify the extern and file contracts"
+    },
+    {
+      "id": "D4",
+      "title": "Write-request theorem over the pinned execution",
+      "outcome": "For every admitted execution, a reached write request observes fd identity, length and bytes at the call boundary, carries one relation from the parsed mapping array to verifier and serializer input, and its bytes decode exactly to the verified list with every row authorized for the bound caller; the output has an initialized-prefix invariant; refusal and allocation exit issue no map-write request; termination/fault freedom is stated separately or bounded by fuel; nonvacuity witnesses cover a write request, a singleton self-map and a rejection.",
+      "dependsOn": [
+        "D3"
+      ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge",
+        "tests/newuidmap/bridge",
+        "docs/planning/newuidmap-semantics-write.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the write-request theorem and its refusal/failure corollaries",
+        "the initialized-prefix invariant",
+        "the nonvacuity witnesses",
+        "kernel receipt"
+      ],
+      "commit": "semantics: prove the write request over the pinned execution"
+    },
+    {
+      "id": "D5",
+      "title": "Relational reconciliation or direct-theorem boundary",
+      "outcome": "Where a consumer needs the older relational statement, the transfer carries a relation on reachable blocks, permissions, pointer values and bytes plus a shared event observation, with executor-local frames, interned strings and reserved cells on the executor side and written-prefix events for write_full; otherwise the branch publishes the direct typed-semantics theorem with its trust boundary stated.",
+      "dependsOn": [
+        "D4"
+      ],
+      "ownedPaths": [
+        "Sealean/Newuidmap/Bridge",
+        "Sealean/C/Source/Admission/Refinement.lean",
+        "docs/newuidmap.md",
+        "docs/planning/ROADMAP.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "the strengthened transfer or the published direct-theorem boundary",
+        "the written-prefix and event observations",
+        "the record's revised exclusions and receipts"
+      ],
+      "commit": "semantics: reconcile the execution theorem with the relation"
+    }
+  ]
+}
+```
