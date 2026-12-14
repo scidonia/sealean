@@ -246,7 +246,7 @@ statements name:
 
 | command | observed result |
 | --- | --- |
-| `~/.elan/bin/lake build` | `Build completed successfully (122 jobs).`, exit 0 |
+| `lake build` with the pinned Lean 4.35.0 | `Build completed successfully (122 jobs).`, exit 0 |
 | `bash tests/checks/axioms.sh` | exit 0; every report names only `propext`, `Classical.choice`, `Quot.sound`, and none names `sorryAx` |
 | `bash tools/check_parser_source.sh --gate` | `source gate OK (C revision ca08baf…)`, 16 axiom reports, exit 0 |
 
