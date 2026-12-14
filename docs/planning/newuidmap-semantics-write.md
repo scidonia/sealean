@@ -849,17 +849,20 @@ its set fails the gate; no row contains `sorryAx`.
 
 The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
 changes that module additively, so the D4 module digest below is the new byte
-identity. The receipt, trace and build-log rows for the D4 modules are filled
-from the final remote receipt run; the source hashes are the module bytes.
+identity. The receipt, trace and build-log rows for the D4 modules come from a
+fresh whole-module build of each module; the source hashes are the module
+bytes. The `Write.lean` receipt carries 22 assumption rows and the
+`WriteRequest.lean` receipt carries 31 assumption rows.
 
 | module | source sha256 | receipt | trace sha256 | build log sha256 |
 | --- | --- | --- | --- | --- |
-| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | pending final D4 receipt | pending final D4 receipt | pending final D4 receipt |
-| `WriteRequest.lean` | `13b8be8c984091cdc9183814b9bfdeb74edf6602170e3ea9d7ef81a61cad98ee` | pending final D4 receipt | pending final D4 receipt | pending final D4 receipt |
+| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | `evidence-d4/d4-evidence-write/proof-receipt.json` (`cd3fab881d9480b77f138675a1e4de1633985a8aec4d1d26ae90cfb50ed31803`) | `948d89680c6b1b116be3ca4509c765cd08e69f2cbcb8df45d3868a0ca3f2a096` | `b351d69ca699b1c4487fa97c32eef51a75ac6767a6d0ae047dacc9c55f65b141` |
+| `WriteRequest.lean` | `13b8be8c984091cdc9183814b9bfdeb74edf6602170e3ea9d7ef81a61cad98ee` | `evidence-d4/d4-evidence-writereq/proof-receipt.json` (`bf6928c01307c3e83084a4009fddf314b81dd87e54c6033266b98cc19e68e7e0`) | `63b43ea28272c81498ff0f088f815a413de82154ed4acbb3a3218017434788da` | `b351d69ca699b1c4487fa97c32eef51a75ac6767a6d0ae047dacc9c55f65b141` |
 
 Target `Sealean`; toolchain `leanprover/lean4:v4.35.0`; allowance
-`[propext, Classical.choice, Quot.sound]`; `omp-proof axioms` must report zero
-excess and no `sorryAx` when the receipts are issued.
+`[propext, Classical.choice, Quot.sound]`. Both receipts record a fresh
+whole-module build `Build completed successfully (95 jobs).`, and `omp-proof
+axioms` exited 0 with zero excess on every row and no `sorryAx`.
 
 Observed remote harness runs on the worker bytes under Lean 4.35.0:
 
@@ -871,3 +874,17 @@ Observed remote harness runs on the worker bytes under Lean 4.35.0:
 - `lake env lean tests/newuidmap/bridge/writereq/Check.lean`: exit 0, one
   `#print axioms` report for each of the 35 declarations in the §16 table, no
   `sorryAx`.
+
+Observed full remote gates on the delivered bytes:
+
+- `lake build`: `Build completed successfully (126 jobs)`.
+- `tests/checks/axioms.sh`: exit 0.
+- write harness: `36 passed, 0 failed`.
+- writereq harness: `59 passed, 0 failed` (35 reports, 13 guard rows).
+- conversion and serialization gates: exit 0.
+- authorization gate: 47 reports, 13 body rows, negative and docs exit 0.
+- environment and backend gates: exit 0.
+- pilot `--all`: exit 0.
+- pinned gate: `37 passed, 0 failed`; pinned witness gate: `10 passed, 0 failed`.
+- coverage ladder, docs, axioms and negative gates: exit 0.
+- source gate: OK on C revision `ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37`.
