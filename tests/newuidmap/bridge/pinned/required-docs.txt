@@ -1,0 +1,29 @@
+tests/newuidmap/bridge/pinned/closure.typed.txt
+pin.tsv
+SHA-256
+36 regular AST/layout dumps
+two separately named shim
+source checkout
+AST-embedded source/build root filters
+source commit 038dee1daf6f100f1c5f290d70c0f2aff79c6b37
+config.h fingerprint c777337edf57a995bc636b034c7d33ae3204749c4aa2fb8cc43bd8dc9103600c
+profile.tsv
+Clang 21.1.8
+ClangImport
+LP64 x86_64
+printed AST node shape
+system-typedef expansion
+_Generic
+bitfield widths
+single-threaded atomic
+pinned_units_closure
+pinned_nss_tentative_globals
+pinned_nss_globals_zero
+pinned_witness_layout
+errnoState
+encodeUnits
+decodeUnits
+valid UTF-8
+canonical encoding
+profile's recorded config.h fingerprint is bound; raw config.h bytes are not re-hashed
+compiler, binary, ABI, linker, machine-code, kernel-installation, or live-store correspondence
