@@ -1,0 +1,4 @@
+e959e366016f36a9b0b03a8c7a554a29cb9f3f0108d4d0f7c2d673811ba6e9f6  Sealean/Newuidmap/Bridge/Pilot.lean
+bed728f2125013352db7dadf7ff48962dd758398d320822ad1491b0493bc2b5b  tests/newuidmap/bridge/pilot/Check.lean
+7b15c57a57fccf3b14153707d10de66f9ba7c34902d3d850efad39ab743c9e9a  tests/newuidmap/bridge/pilot/Fixtures.lean
+0afd6bc7a525ff7528ec31db9e6a966add76d559ad2232099a280d73dc859aaa  tests/newuidmap/bridge/pilot/run.sh

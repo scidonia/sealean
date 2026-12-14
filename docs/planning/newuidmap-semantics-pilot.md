@@ -1,0 +1,310 @@
+# newuidmap C-semantics bridge: the pilot flow
+
+This page records S6 of [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md):
+the C semantics' per-unit executions of `newuidmap`'s mapping flow composed into
+the model's flow outcome and the `write_full` boundary, with the flow-level
+obstructions that keep a single raw execution of the flow from existing. S0's
+reference decision is [newuidmap-semantics.md](newuidmap-semantics.md); S1's
+execution of the admitted closure is
+[newuidmap-semantics-coverage.md](newuidmap-semantics-coverage.md); the per-unit
+bridges are [newuidmap-semantics-authorization.md](newuidmap-semantics-authorization.md),
+[newuidmap-semantics-serialization.md](newuidmap-semantics-serialization.md) and
+[newuidmap-semantics-write.md](newuidmap-semantics-write.md); the delivered
+refinement is [newuidmap.md](../newuidmap.md) §13–§19 and the flow transcription
+is [newuidmap-refinement-pilot.md](newuidmap-refinement-pilot.md).
+
+The module is `Sealean/Newuidmap/Bridge/Pilot.lean`. Its theorem set is
+kernel-checked; the axiom census is §8. The item's outcome names an equality
+between the C semantics' execution of the flow and `pilot_compose`; §3 states
+the composition that closes at the per-unit boundary, and §4 states why a raw
+flow run does not exist on this tree. The delivered result is partial at that
+boundary, the same posture S2–S4 take.
+
+## 1. Scope and status
+
+- **Delivered.** The flow vocabulary and the six flow outcomes (§3): delivery,
+  authorization refusal, parse refusal, row-array allocation refusal, buffer
+  allocation failure, and write failure; the three flow-level obstruction facts
+  (§4); the three non-vacuity witnesses (§5); the conditioned composition of
+  S2's authorization decision, S3's serializer transfer, S4's write request and
+  `write_full` boundary, S0's parse result and S1's executor refinement (§3);
+  the harness and kernel receipt (§8).
+- **Not claimed.** No committed source `Program` for the flow or for any of its
+  units, so no single source run of `main`; no executor run of the closure's
+  bodies; no heap or block correspondence between `WState.obj.mem` and the
+  source `Mem`; no kernel-checked `outOfBounds` for `have_sub_uids` (that fault
+  is S2's measured row, §4); no compiler, binary, ABI, linker or machine-code
+  correspondence; no kernel application; no claim about the target file.
+- **Owned paths.** `Sealean/Newuidmap/Bridge/Pilot.lean`,
+  `tests/newuidmap/bridge/pilot/`, and this page.
+
+The roadmap item's sentence is quoted so the narrowing is not silent:
+
+> "The C semantics' execution of the actual `newuidmap` flow (argv and the
+> snapshot through the verifier and serializer to the model's `write_full`
+> `Step`) has the same observable as `pilot_compose` for all admitted inputs,
+> including rejection and allocation failure; kernel receipt."
+
+What is proved is that a flow whose per-unit C observables are the bridges'
+observables has `cPilotFlow`'s outcome and `pilot_compose`'s boundary facts, for
+the entry shape and the admitted row bounds. What is not proved is that one C
+execution of the flow attains those observables; §4 is the measured reason.
+
+## 2. The flow and its observable
+
+`cPilotFlow` (`Sealean/Newuidmap/RefinementPilot.lean:210`) transcribes `main`'s
+mapping flow on the shifted argument pair (`argc` is the C call's `argc - 2`,
+`argv` is `argv + 2`): `get_map_ranges`, `verify_ranges`, the row-array and
+`bufSize` buffer allocations, the `%lu %lu %lu\n` serializer loop and the
+instrumented `write_full`. Its observable is `FlowOutcome` (`:200`):
+
+| outcome | when |
+| --- | --- |
+| `.noRequest` | the entry shape or the parser refuses, the authorization decision is negative, or the row-array `calloc` fails |
+| `.allocFailure` | the verified rows reach the buffer allocation and the heap cannot allocate |
+| `.writeFailure rows bytes res` | the request reaches the `write_full` loop and the loop returns `-1` |
+| `.delivered rows bytes` | the loop returns `0` |
+
+`pilot_compose` (`Sealean/Newuidmap/Pilot.lean:224`) is the model's delivery
+boundary: `verifyInputs` returns the parsed rows, `newuidmapWrite` issues the
+request, the request bytes decode to the C `struct map_range` list, every row is
+`Authorized` at the store's own rows, the `writeFullKernel` pre and post hold,
+and the model's `Step` is the `write_full` call. The flow's observable is the
+same value at the four branches; the content of the composition is that the C
+authorization decision, the C request bytes and the C write result are those
+values.
+
+## 3. The conditioned composition
+
+The module composes the per-unit bridges; it does not re-prove them. The
+premises are these, one per unit:
+
+| unit | C-side observable | premise | source |
+| --- | --- | --- | --- |
+| parse | `cGetMapRanges ranges argc is true = some (RowsToC rs)` | `parseRows is = some rs` and the entry shape | `getMapRanges_refines` (`Sealean/Newuidmap/Refinement.lean:366`); S0's measured gap (§4) |
+| authorization | `cVerifyRangesWith ans v.snap.uid (RowsToC rs)` | `BackendAgrees v ans` (S2's interface) and the decision | `cVerifyRangesWith_eq` (`Bridge/Authorization.lean:182`) |
+| serializer | the source/executor run at the request bytes | `ExecutorRefines`, the run, the returned value, the rendered payload, heap agreement at the buffer | `sourceRequestBytes_of_executor` (`Bridge/Serialization.lean:132`) |
+| write | `cWriteFull (requestBytes rs).length steps` | the loop's result and the model's `writeFullKernel` boundary | `writeRequest_post`/`writeRequest_step` (`Sealean/Newuidmap/Write.lean:391`, `:412`), `writeRequest_observable` (`Bridge/Write.lean:148`) |
+
+The six outcomes, each all-input at its premises:
+
+| theorem | conclusion |
+| --- | --- |
+| flow_delivered | `.delivered (RowsToC rs) (requestBytes rs)`, the S3 `SourceRequestBytes`, `verifyInputs = some rs`, and the `newuidmapWrite` request with the `write_full` pre/post and `Step` |
+| flow_auth_reject | `.noRequest`, `verifyInputs = none`, `newuidmapWrite = .rejected`, not a request |
+| flow_parse_reject | `.noRequest`, `verifyInputs = none`, `.rejected`, not a request |
+| flow_row_alloc_reject | `cGetMapRanges … false = none` and `.noRequest` — the C-only exit with no model counterpart |
+| flow_buffer_alloc_failure | `.allocFailure`, `newuidmapWrite = .allocFailure`, `XmallocExit [bufSize n]`, not a request |
+| flow_write_failure | `.writeFailure … (-1)`, `verifyInputs = some rs`, the request, and the `-1` boundary pre/post and `Step` |
+
+Two helper lemmas carry the reading: `flow_getMapRanges` is the entry-shape
+parse equation and `flow_verify_of_decision` turns S2's positive decision into
+`cVerifyRanges = true` and `verifyRows = some rs`. The delivery theorem's
+`buf'`/`m'` are the model's `newuidmapWrite` buffer and heap; the executor's
+`buf`/`st'` are the serializer's. They are deliberately separate existentials:
+no block correspondence between the two heaps exists (G3, §4), and the theorem
+must not read as one heap.
+
+The parse, both allocation outcomes, the refusal pair and the write failure are
+proved at the same boundary without new per-unit lemmas. The delivery branch is
+the only one whose C side is a source/executor run, and it is the one S3's
+composition conditions. The parse refusal carries the parser's answer
+(`parseRows is = none`) and the entry shape; the row-array refusal carries no
+input premise beyond its universals; the authorization, buffer allocation and
+write branches carry `BackendAgrees` and their named decision, loop result or heap premise.
+
+## 4. The obstruction facts
+
+A single raw execution of the flow does not exist on this tree. The module pins
+the flow-level facts; the deeper per-unit measurements are cited, not restated.
+
+| id | fact | statement |
+| --- | --- | --- |
+| O1 | `shippedProgram_no_flow` | the emitted program has no `main`, `get_map_ranges`, `verify_ranges`, `write_mapping`, `write_full`, `have_sub_uids` or `seprintf` entry, so no source run of the flow or of a composed unit exists |
+| O2 | `flow_externs_unrouted` | `have_sub_uids` and `seprintf` have no frozen row, and the uninterpreted source transition faults all three of the flow's calls (`strtoumax`, `have_sub_uids`, `seprintf`) |
+| O3 | `haveSubUids_frame_shortfall` | `32 + (8 + 1 + 4) < alignTo 41 4 + 4`: the measured `openFrame` size (45 bytes) is below the `.decl` placement's end (48), the arithmetic behind S2's `outOfBounds` |
+
+The same absence is established piecewise for the conversion and write units
+by `shippedProgram_no_conversion` (`Bridge/Conversion.lean:30`) and
+`shippedProgram_no_write_full` (`Bridge/Write.lean:195`); the authorization and
+serializer entries are absent from the emitted inventory itself, whose nine
+functions are the JSON reader's. The emitted program is
+`c/json_parser.c` only (`Sealean/C/Source/Program.lean:1051`), with its nine
+functions at `:1241`. O2's transition half is `extern_layer_strtoumax`
+(`Bridge/Conversion.lean:48`), `externExec_haveSubUids`
+(`Bridge/Authorization.lean:227`) and `externExec_seprintf`
+(`Bridge/Serialization.lean:482`); its row half is `haveSubUids_no_row` (`:218`)
+and `seprintf_not_a_row` (`:528`).
+
+The frame fault itself is **S2's measured row**, not a theorem of this item:
+`have_sub_uids`'s `openFrame` allocates 45 bytes while the `.decl` handler
+places `status` at `alignTo 41 4 = 44` with extent four, and the executor's
+bounds check faults `outOfBounds` before the backend call
+([newuidmap-semantics-authorization.md](newuidmap-semantics-authorization.md)
+§5). O3 is the arithmetic of that measurement; the fault needs the imported
+body's reduction, and the body is a recorded dump, not a committed term.
+Retyping it would prove a fabricated term, so the measured row stays measured.
+
+The serializer's gap is S3's: `seprintf` has no row and no transition
+(`sStep_seprintf_faults`, `Bridge/Serialization.lean:511`), and the frozen
+`vsnprintf` post does not determine the rendered bytes
+(`vsnprintfPost_underdetermined`, `:470`). The write body's gap is S4's G1–G3:
+no committed `write_full` term (`shippedProgram_no_write_full`), the
+value-only `ExecutorRefines` transfer (`executorRefines_transfer`,
+`Bridge/Write.lean:428`) against `cWriteFull_not_value_determined` (`:500`), and
+the heap gap pinned by `seven_frame_block_outside_source_heap` (`:511`). The
+parse gap is S0's: no emitted conversion program and no `strtoumax` transition
+(`shippedProgram_no_conversion`, `extern_layer_strtoumax`), and no address for a
+local (`evalAddr_local_faults`, `Bridge/Conversion.lean:116`).
+
+## 5. Non-vacuity
+
+Three witness theorems inhabit the flow statements at concrete inputs:
+
+| witness | instance | what it shows |
+| --- | --- | --- |
+| flow_delivered_emptyRequest | the S3 `emptyRequest` executor at the zero-row request, `ranges = 0`, `argc = 0`, `Mem.empty` | `flow_delivered`'s five premises (`ExecutorRefines`, the run, the value, the payload, the heap agreement) are simultaneously satisfiable, and the flow delivers; the zero-row request is the case where the source run returns the request length and needs no payload bytes, so the heap agreement closes by `rfl` |
+| flow_auth_reject_gapped | `pilotGapped` over `gappedRows` with `[gapInputs]`: the store has 300 and 302 but not 300..302 | S2's `BackendAgrees` is satisfiable and the decision is negative, so the refusal branch is not vacuous |
+| flow_buffer_alloc_failure_occupiedHeap | `twoRowVerifier` with `[row100, row102]` on `occupiedHeap` (`Sealean/Newuidmap/Alloc.lean:1416`, `nextFresh = false`) | the allocation-failure branch is reached with the request-formation premises satisfied and `XmallocExit [bufSize 2]` holding |
+
+The delivery witness is degenerate in rows but not in structure: it runs a real
+committed executor, its source refinement, and the `write_full` boundary at
+length zero. The other two are at the model's own fixtures. The write-failure
+branch has no separate witness theorem; its instance is `steps = [.failed]` at
+the two-row request, and `Fixtures.lean:26` decides
+`cWriteFull 6 [.failed] = (-1, 0)`.
+
+## 6. The ladder
+
+| level | state |
+| --- | --- |
+| parse | transcription equality all-input (`getMapRanges_refines`); the C conversion is S0's measured obstruction; `flow_getMapRanges` states the C parse equation from the `parseRows = some rs` premise |
+| authorization | S2's decision equality and rejections all-input at `BackendAgrees`; the executor cannot reach a non-empty decision (measured frame fault) |
+| serializer | S3's transfer to `SourceRequestBytes` conditional on `ExecutorRefines` and the run, the value, the payload and heap agreement; `seprintf` has no transition or row |
+| write | S4's transcription side all-input three-way, the two concrete `write` steps, and the value-only executor transfer; G1–G3 open |
+| flow | the six outcomes composed at the per-unit boundary; O1–O3 pin the absent raw run |
+
+The flow is therefore **all admitted inputs at the per-unit premises**, with the
+delivery branch carrying S3's five named premises (`ExecutorRefines`, the run,
+the value, the payload and the heap agreement), the authorization, buffer
+allocation and write branches carrying S2's `BackendAgrees`, the parse refusal
+branch carrying the parser's answer and the entry shape, and the row-array
+refusal branch carrying only its universals. It is not an all-input theorem
+about a raw execution of `main`.
+
+## 7. Trusted and excluded
+
+- **Trusted, unchanged.** The 85 frozen extern contracts
+  (`Sealean/Semantics/ExternInventory.lean:216`, `rows_length :316`), the
+  semantics' own value/memory model, Clang as the parser that produced the
+  recorded Cabs dumps, and the recorded dumps' correspondence to the pinned
+  source (S1 §2). S2's interface premise is trusted as stated: the backend
+  answers agree with `haveSubUids` and a positive answer covers the interval.
+- **Measured, not trusted.** The `have_sub_uids` frame fault (S2's harness row),
+  the admitted body shapes (S1/S3's gate rows), and the absence of a block
+  correspondence (an inspection claim with anchors, S1 §5, S4 §6).
+- **Excluded, unchanged.** Compiler, binary, ABI, linker and machine-code
+  correspondence; kernel application of a mapping; the NSS plugin; live and
+  `commonio` store equality; the numeric-login-name grant/refusal
+  correspondence (bounded by the proved two-sided counterexample); the target
+  file's bytes and any partial prefix outside `Mem`.
+
+## 8. Checks and kernel receipt
+
+The item harness is `bash tests/newuidmap/bridge/pilot/run.sh`:
+
+- `--axioms` builds `Sealean.Newuidmap.Bridge.Pilot`, scans it for `sorry`,
+  requires one `#print axioms` report per census declaration inside
+  `{propext, Classical.choice, Quot.sound}` with no `sorryAx`, and compares this
+  page's table cell-for-cell with the reports.
+- `--fixtures` elaborates `tests/newuidmap/bridge/pilot/Fixtures.lean` and
+  requires its thirteen `#guard` rows.
+- `--digest` checks `source-digest.tsv` over the module, `Check.lean`,
+  `Fixtures.lean` and `run.sh`.
+- `--docs` checks this page's required tokens and its declared counts.
+- `--negative` runs four mutation controls, each with a positive control: a
+  duplicated census name in a copied `Check.lean`, a page missing a required
+  token, a falsified fixture guard, and a stub `lake` whose `env lean` fails.
+
+No check runs unless its mode is selected; `--all` selects every mode. The
+module depends on the sibling bridge modules' proved statements and adds no
+axiom, no `sorry`, and no `native_decide`.
+
+The page's checked counts:
+
+```text
+census rows: 14
+guard rows: 13
+obstruction rows: 3
+```
+
+The repository gate is the standard one:
+
+```sh
+~/.elan/bin/lake build && bash tests/checks/axioms.sh && \
+  bash tools/check_parser_source.sh --gate
+```
+
+On the delivered bytes it exits 0: the whole build succeeds, the axiom check
+passes, and the source gate prints
+`source gate OK (C revision ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`
+with sixteen reports inside `{propext, Classical.choice, Quot.sound}`. The gate
+log is retained as `evidence-s6/evidence-s6/gate.log` (sha256
+`d171ffac61f9565c6bb451fa61ef900b3bd3b2b91880fbeeebcc3ce8e0a55b0c`). The item
+harness's `--all` run prints one `PASS` row per check plus its five `PASS mode`
+rows, with the four `REJECT` mutation controls and their positive controls.
+
+The kernel receipt is `evidence-s6/evidence-s6/proof-receipt.json` under the
+run's evidence root. It binds `Sealean.Newuidmap.Bridge.Pilot` at source sha256
+`e959e366016f36a9b0b03a8c7a554a29cb9f3f0108d4d0f7c2d673811ba6e9f6` (the module's
+bytes), target `Sealean`, toolchain `leanprover/lean4:v4.35.0`, and a fresh
+whole-module build (`provenance.kind = "fresh"`, `status = "completed"`,
+`Build completed successfully (85 jobs).`), with the 14 assumption rows. The
+trace is `module.olean.trace` (copied from
+`.lake/build/lib/lean/Sealean/Newuidmap/Bridge/Pilot.trace`) with sha256
+`54f3acfe177aa3e16814dcbd6c2dfe844bc30fff52a486c64c0ca5e744dcaf3a`; the build
+log's sha256 is `887c07f07d6c0e31d11047cb9222205bfd9887ffcbfa1547ce86ba33a5cbfd9e`,
+the assumption report's is
+`156ab7194417109e2093bef324b68ccf399b5e052e5fe5aefea6aa845bf4a420`, and the
+receipt file's is
+`2c7c923a9b3926d46ef6625651602b75032f5b4e05cc176fb2b3f95e38cb9189`. The
+`omp-proof axioms` replay exits 0 with every `excess` list empty.
+
+| declaration | axioms |
+| --- | --- |
+| `flow_getMapRanges` | propext, Quot.sound |
+| `flow_verify_of_decision` | propext |
+| `flow_delivered` | propext, Classical.choice, Quot.sound |
+| `flow_auth_reject` | propext, Quot.sound |
+| `flow_parse_reject` | propext, Quot.sound |
+| `flow_row_alloc_reject` | propext |
+| `flow_buffer_alloc_failure` | propext, Classical.choice, Quot.sound |
+| `flow_write_failure` | propext, Classical.choice, Quot.sound |
+| `shippedProgram_no_flow` | propext, Classical.choice, Quot.sound |
+| `flow_externs_unrouted` | propext, Classical.choice, Quot.sound |
+| `haveSubUids_frame_shortfall` | none |
+| `flow_delivered_emptyRequest` | propext, Classical.choice, Quot.sound |
+| `flow_auth_reject_gapped` | propext, Quot.sound |
+| `flow_buffer_alloc_failure_occupiedHeap` | propext, Classical.choice, Quot.sound |
+
+The census is the kernel assumption report of these fourteen declarations; the
+harness compares every row with the report it parses, so a row that overstates
+its set fails the gate. No module in the change carries `sorryAx`, `sorry`, an
+`axiom` declaration or `native_decide`.
+
+## 9. What is not claimed
+
+- That the C semantics executes the flow, or any of its units' bodies, on this
+  tree. O1–O3 are the reasons; no committed term exists to reduce.
+- That `hagree` is discharged by a heap correspondence: it holds at the
+  zero-payload witness by `rfl`, but no block correspondence between the
+  executor's `WState.obj.mem` and the source `Mem` is proved, and the identity
+  reading is false (`seven_frame_block_outside_source_heap`).
+- That `have_sub_uids` faults `outOfBounds` by a kernel theorem of this item:
+  S2 measured it, and O3 records its arithmetic, not the body reduction.
+- That the request buffer is the executor's buffer or one heap; §3 keeps the
+  model's `buf'`/`m'` and the executor's `buf`/`st'` separate.
+- That the source layer observes `errno` the `write_full` body reads; the
+  executor's cell is the channel (S1 §8), and S4's `EINTR` retry stays outside
+  the frozen row.
+- Anything about the target file's bytes or a partial prefix outside `Mem`.
