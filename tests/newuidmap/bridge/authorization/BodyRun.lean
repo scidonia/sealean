@@ -1,0 +1,542 @@
+/-
+The admitted-body and executor measurements for the authorization bridge.
+
+The module imports the pinned closure's eighteen units, types and links them,
+initialises the program, and then:
+
+* renders the admitted `verify_range`, `have_sub_uids` and `have_range` bodies
+  and requires byte equality with `bodies.tsv` (the decisive shapes: the direct
+  backend call, the indirect plugin call, and the store open/scan);
+* runs the executor rows through `runUnit` on the unit's own `FuncRef` — these
+  functions are `static`, so `runProgram`'s non-static lookup cannot reach
+  them: an empty request returns `0` without consulting a backend, a non-empty
+  request faults at the third local declaration of `have_sub_uids`, where the
+  frame's computed extent under-counts the alignment padding between separate
+  declaration statements, `verify_ranges` with no rows returns `void`, and a
+  rejected traversal takes the body's failure branch and faults its first
+  uninitialised read;
+* asserts the `have_range` structural facts from its rendering (the store's
+  open call, `find_range`, and the `subordinate_uid_db` global).
+
+The observed fault on a non-empty request is the frame-sizing gap, not the
+backend call: `openFrame` sizes a frame from `stmtNeedWith`/`blockNeedWith`,
+which sums separate declaration statements packed (`h`:8 + `found`:1 +
+`status`:4 = 13 after `endOff` 32, so 45 bytes), while the `.decl` instruction
+places each slot cursor-aligned (`alignTo 41 4 = 44`, ending at 48), and its own
+bounds check faults. The backend call still precedes both remaining branches —
+the body table shows the call node before the self-map test — so no non-empty
+request reaches a decision, and the two facts are recorded separately.
+
+Field offsets, record extents and the argument spellings are read from the
+imported typed bodies, never retyped. Every observed outcome is printed as an
+`OBS` row and compared with the pinned row in `bodies.tsv`; an unpinned
+observation is a failure, so nothing is accepted before it is recorded.
+
+Run from the repository root:
+
+  lake env lean --run tests/newuidmap/bridge/authorization/BodyRun.lean \
+    --dumps DIR --source DIR --build DIR
+
+Exit 0 when every row passed, 1 when one failed, 2 on usage or setup error.
+-/
+import Sealean.C.Source.Admission.Check
+import Sealean.C.Source.Admission.Init
+import Sealean.C.Frontend.ClangImport
+
+namespace AuthorizationBodies
+
+open Sealean Sealean.C.Obj Sealean.C.Source Sealean.C.Source.Admission
+
+/-! ## Options and files -/
+
+structure Options where
+  dumps : Option String := none
+  source : Option String := none
+  build : Option String := none
+  nss : Option String := none
+  table : Option String := none
+deriving Repr
+
+def parseOptions : List String → Except String Options
+  | [] => .ok {}
+  | "--dumps" :: v :: rest => do
+      let o ← parseOptions rest
+      return { o with dumps := some v }
+  | "--source" :: v :: rest => do
+      let o ← parseOptions rest
+      return { o with source := some v }
+  | "--build" :: v :: rest => do
+      let o ← parseOptions rest
+      return { o with build := some v }
+  | "--nss" :: v :: rest => do
+      let o ← parseOptions rest
+      return { o with nss := some v }
+  | "--table" :: v :: rest => do
+      let o ← parseOptions rest
+      return { o with table := some v }
+  | a :: _ => throw s!"unexpected argument: {a}"
+
+def usage : String :=
+  "usage: BodyRun --dumps DIR --source DIR --build DIR [--nss DIR] [--table FILE]"
+
+def readFileOr (p : String) : IO (Except String String) := do
+  try
+    let t ← IO.FS.readFile p
+    pure (.ok t)
+  catch e =>
+    pure (.error s!"{p}: {e}")
+
+/-- The `kind = tu` subjects of the pinned closure table. -/
+def parseClosureUnits (text : String) : List String :=
+  (text.splitOn "\n").filterMap (fun line =>
+    match line.splitOn "\t" with
+    | "tu" :: subject :: _ => if subject = "" then none else some subject
+    | _ => none)
+
+/-- A unit's AST and layout dump paths. `nss` is the single-threaded shim's
+output, because its preprocessed form is the one the importer admits. -/
+def dumpPaths (dumps : String) (nss : Option String) (u : String) :
+    Except String (String × String) :=
+  match u with
+  | "nss" =>
+      match nss with
+      | some d => .ok (s!"{d}/nss.ast.txt", s!"{d}/nss.layout.txt")
+      | none => .error "unit nss needs --nss DIR (the shim's dump directory)"
+  | _ => .ok (s!"{dumps}/ast/{u}.ast.txt", s!"{dumps}/layout/{u}.layout.txt")
+
+/-! ## Rendering -/
+
+def renderTy : CTy → String
+  | .void => "void" | .i8 => "i8" | .u8 => "u8" | .i16 => "i16" | .u16 => "u16"
+  | .i32 => "i32" | .u32 => "u32" | .i64 => "i64" | .u64 => "u64"
+  | .ptr t => "ptr(" ++ renderTy t ++ ")"
+  | .array t n => s!"array[{n}]({renderTy t})"
+  | .record n _ _ => s!"record {n}"
+  | .opaque n => s!"opaque {n}"
+  | .enum n _ => s!"enum {n}"
+  | .func _ _ _ => "fn"
+
+partial def renderE (e : TExpr) : String :=
+  match e with
+  | .ident n k _ => s!"{n}:{repr k}"
+  | .intConst v t => s!"{v}:{renderTy t}"
+  | .strLit i _ => s!"str{i}"
+  | .generic e _ => s!"generic({renderE e})"
+  | .subscript b i _ => s!"{renderE b}[{renderE i}]"
+  | .call c as k _ =>
+      s!"call[{repr k}]({renderE c}; {String.intercalate ", " (as.map renderE)})"
+  | .member b r f _ _ _ _ => s!"{renderE b}.{f}({r})"
+  | .memberPtr b r f o _ _ _ => s!"{renderE b}->{f}({r}@{o})"
+  | .postIncr e _ => s!"{renderE e}++"
+  | .postDecr e _ => s!"{renderE e}--"
+  | .compound t _ => s!"compound({renderTy t})"
+  | .unary op e _ => s!"({repr op} {renderE e})"
+  | .sizeofType t => s!"sizeof({renderTy t})"
+  | .sizeofExpr e _ => s!"sizeof({renderE e})"
+  | .cast t e => s!"cast({renderTy t}, {renderE e})"
+  | .binary op l r _ => s!"({renderE l} {repr op} {renderE r})"
+  | .cond c a b _ => s!"({renderE c} ? {renderE a} : {renderE b})"
+  | .condGNU c b _ => s!"({renderE c} ?: {renderE b})"
+  | .assign op l r _ => s!"({renderE l} {repr op}= {renderE r})"
+  | .comma l r _ => s!"({renderE l}, {renderE r})"
+  | .stmtExpr _ _ t => s!"stmtExpr:{renderTy t}"
+
+partial def renderS (s : TStmt) : String :=
+  match s with
+  | .block ss => "{" ++ String.intercalate " " (ss.map renderS) ++ "}"
+  | .decl ds =>
+      "decl " ++ String.intercalate ", " (ds.map (fun p => p.1 ++ ":" ++ renderTy p.2.1))
+  | .expr e => renderE e ++ ";"
+  | .null => ";"
+  | .ifThen c t el =>
+      s!"if ({renderE c}) {renderS t}" ++
+        (match el with | none => "" | some e => " else " ++ renderS e)
+  | .switch c b => s!"switch ({renderE c}) {renderS b}"
+  | .while c b => s!"while ({renderE c}) {renderS b}"
+  | .doWhile b c => s!"do {renderS b} while ({renderE c})"
+  | .forLoop i c p b =>
+      "for (" ++ (match i with | some i => renderS i | none => "") ++ "; " ++
+        (match c with | some c => renderE c | none => "") ++ "; " ++
+        (match p with | some p => renderE p | none => "") ++ ") " ++ renderS b
+  | .label n b => s!"{n}: {renderS b}"
+  | .case v b => s!"case {v}: {renderS b}"
+  | .default b => s!"default: {renderS b}"
+  | .goto l => s!"goto {l};"
+  | .continue => "continue;"
+  | .break => "break;"
+  | .return (some e) => "return " ++ renderE e ++ ";"
+  | .return none => "return;"
+
+/-- The rendering joined into one line, so a pinned expectation is one field. -/
+def oneLine (s : String) : String :=
+  String.intercalate " " ((s.splitOn "\n").filter (fun x => x ≠ ""))
+
+/-! ## Member geometry from the imported bodies -/
+
+/-- One member access found in a body: the record tag, the member, its byte
+offset and its type. -/
+structure Member where
+  record : String
+  field : String
+  offset : Nat
+  ty : CTy
+
+mutual
+partial def membersE : TExpr → List Member
+  | .ident _ _ _ => []
+  | .intConst _ _ => []
+  | .strLit _ _ => []
+  | .generic e _ => membersE e
+  | .subscript b i _ => membersE b ++ membersE i
+  | .call c as _ _ => membersE c ++ as.flatMap membersE
+  | .member b r f o _ _ t => { record := r, field := f, offset := o, ty := t } :: membersE b
+  | .memberPtr b r f o _ _ t => { record := r, field := f, offset := o, ty := t } :: membersE b
+  | .postIncr e _ => membersE e
+  | .postDecr e _ => membersE e
+  | .compound _ is => is.flatMap membersI
+  | .unary _ e _ => membersE e
+  | .sizeofType _ => []
+  | .sizeofExpr e _ => membersE e
+  | .cast _ e => membersE e
+  | .binary _ l r _ => membersE l ++ membersE r
+  | .cond c a b _ => membersE c ++ membersE a ++ membersE b
+  | .condGNU c b _ => membersE c ++ membersE b
+  | .assign _ l r _ => membersE l ++ membersE r
+  | .comma l r _ => membersE l ++ membersE r
+  | .stmtExpr b v _ => b.flatMap membersS ++ (match v with | some v => membersE v | none => [])
+partial def membersI : TInit → List Member
+  | .expr e => membersE e
+  | .list is => is.flatMap membersI
+partial def membersS : TStmt → List Member
+  | .block ss => ss.flatMap membersS
+  | .decl ds => ds.flatMap (fun d => match d.2.2 with | some i => membersI i | none => [])
+  | .expr e => membersE e
+  | .null => []
+  | .ifThen c t el => membersE c ++ membersS t ++ (match el with | some e => membersS e | none => [])
+  | .switch c b => membersE c ++ membersS b
+  | .while c b => membersE c ++ membersS b
+  | .doWhile b c => membersS b ++ membersE c
+  | .forLoop i c p b =>
+      (match i with | some i => membersS i | none => []) ++
+        (match c with | some c => membersE c | none => []) ++
+        (match p with | some p => membersE p | none => []) ++ membersS b
+  | .label _ b => membersS b
+  | .case _ b => membersS b
+  | .default b => membersS b
+  | .goto _ => []
+  | .continue => []
+  | .break => []
+  | .return e => match e with | some e => membersE e | none => []
+end
+
+/-- A member's geometry as the imported body records it. -/
+def memberOf? (body : TStmt) (record field : String) : Option Member :=
+  (membersS body).find? (fun m => m.record = record && m.field = field)
+
+/-! ## Execution helpers -/
+
+/-- An oracle with no answer. -/
+def noOracle (_w : Sealean.Extern.World) (_name : String) (_vs : List Val) :
+    Option (Sealean.Extern.World × Val) :=
+  none
+
+def fuel : Nat := 512
+
+def funcRefOf? (ctx : ExecCtx) (unit name : String) : Option FuncRef :=
+  ctx.funcTable.find? (fun f => f.name = name && f.unit = unit)
+
+def bodyOf (ctx : ExecCtx) (unit name : String) : Except String TStmt :=
+  match funcRefOf? ctx unit name with
+  | some f => .ok f.body
+  | none => .error s!"no function {unit}/{name} in the link table"
+
+def freshState (ctx : ExecCtx) : Except String WState :=
+  match initializeProgram ctx with
+  | .ok res => .ok res.state
+  | .error f => .error s!"initializeProgram: {repr f}"
+
+/-- Allocate one fresh block over the state. -/
+def allocBlock (st : WState) (n : Nat) : WState × Block :=
+  let r := Mem.alloc st.obj.mem (max 1 n)
+  ({ st with obj := { st.obj with mem := r.1 } }, r.2)
+
+def storeAt (st : WState) (b : Block) (o : Nat) (c : Chunk) (v : Val) :
+    Except String WState :=
+  match Mem.store st.obj.mem c b o v with
+  | .ok mem => .ok { st with obj := { st.obj with mem := mem } }
+  | .error f => .error s!"store ({b},{o}): {repr f}"
+
+def chunkOfTy (t : CTy) : Except String Chunk :=
+  match CTy.chunkOf? t with
+  | some c => .ok c
+  | none => .error s!"no scalar chunk for {renderTy t}"
+
+def withField (st : WState) (b : Block) (m : Member) (v : Val) : Except String WState := do
+  let c ← chunkOfTy m.ty
+  storeAt st b m.offset c v
+
+/-- The number of bytes a block for the given members must carry. -/
+def extentOf : List Member → Except String Nat
+  | [] => .ok 1
+  | m :: ms => do
+      let c ← chunkOfTy m.ty
+      let n ← extentOf ms
+      pure (max n (m.offset + c.size))
+
+def storeBytesGo (st : WState) (b : Block) (o : Nat) :
+    List Nat → Except String WState
+  | [] =>
+      storeAt st b o .u8 (.int 0)
+  | x :: xs => do
+      let st' ← storeAt st b o .u8 (.int (x : Int))
+      storeBytesGo st' b (o + 1) xs
+
+/-! ## Row outcomes -/
+
+def valStr : Val → String
+  | .int n => s!"int {n}"
+  | .ptr b o => s!"ptr {b} {o}"
+  | .undef => "undef"
+
+def outcomeStr : Except Fault (WState × Val) → String
+  | .ok (_, v) => "ok " ++ valStr v
+  | .error f => s!"fault {repr f}"
+
+/-- The `verify_range` block and pointer for a row: the map-range members the
+body names, a block sized for them, and the requested field values. -/
+def verifyRangeSetup (ctx : ExecCtx) (st : WState) (count lower : Option Int) :
+    Except String (WState × Block) := do
+  let body ← bodyOf ctx "newuidmap" "verify_range"
+  let countM? ← match count with
+    | none => pure none
+    | some _ =>
+        match memberOf? body "map_range" "count" with
+        | some m => pure (some m)
+        | none => throw "verify_range does not name map_range.count"
+  let lowerM? ← match lower with
+    | none => pure none
+    | some _ =>
+        match memberOf? body "map_range" "lower" with
+        | some m => pure (some m)
+        | none => throw "verify_range does not name map_range.lower"
+  let n ← extentOf (countM?.toList ++ lowerM?.toList)
+  let (st1, b) := allocBlock st n
+  let st2 ← match countM?, count with
+    | some m, some v => withField st1 b m (.int v)
+    | _, _ => pure st1
+  let st3 ← match lowerM?, lower with
+    | some m, some v => withField st2 b m (.int v)
+    | _, _ => pure st2
+  pure (st3, b)
+
+/-- The caller's `passwd` block: the `pw_uid` and `pw_name` members the body
+names, with `pw_name` pointing at the name block. -/
+def passwdSetup (ctx : ExecCtx) (st : WState) (uid : Int) :
+    Except String (WState × Block) := do
+  let body ← bodyOf ctx "newuidmap" "verify_range"
+  let uidM ← match memberOf? body "passwd" "pw_uid" with
+    | some m => pure m
+    | none => throw "verify_range does not name passwd.pw_uid"
+  let nameM ← match memberOf? body "passwd" "pw_name" with
+    | some m => pure m
+    | none => throw "verify_range does not name passwd.pw_name"
+  let n ← extentOf [uidM, nameM]
+  let (st1, pb) := allocBlock st n
+  let (st2, nb) := allocBlock st1 6
+  let st3 ← storeBytesGo st2 nb 0 [97, 108, 105, 99, 101]
+  let st4 ← withField st3 pb uidM (.int uid)
+  let st5 ← withField st4 pb nameM (.ptr nb 0)
+  pure (st5, pb)
+
+/-- A `map_range` block whose `count` is the given value. -/
+def mapRangeBlock (ctx : ExecCtx) (st : WState) (count : Int) :
+    Except String (WState × Block) := do
+  let body ← bodyOf ctx "newuidmap" "verify_range"
+  let m ← match memberOf? body "map_range" "count" with
+    | some m => pure m
+    | none => throw "verify_range does not name map_range.count"
+  let n ← extentOf [m]
+  let (st1, b) := allocBlock st n
+  let st2 ← withField st1 b m (.int count)
+  pure (st2, b)
+
+/-- E1: the empty request returns `0` with no backend consulted. -/
+def rowE1 (ctx : ExecCtx) (st0 : WState) : Except String String := do
+  let (st, b) ← verifyRangeSetup ctx st0 (some 0) none
+  pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_range" fuel st
+    [.ptr 0 0, .ptr b 0]))
+
+/-- E2: a one-uid request whose lower endpoint is the caller's uid faults before
+the self-map branch, because the backend call precedes it. -/
+def rowE2 (ctx : ExecCtx) (st0 : WState) : Except String String := do
+  let (st1, pb) ← passwdSetup ctx st0 100
+  let (st2, rb) ← verifyRangeSetup ctx st1 (some 1) (some 100)
+  pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_range" fuel st2
+    [.ptr pb 0, .ptr rb 0]))
+
+/-- E3: a two-uid request faults for the same reason. -/
+def rowE3 (ctx : ExecCtx) (st0 : WState) : Except String String := do
+  let (st1, pb) ← passwdSetup ctx st0 100
+  let (st2, rb) ← verifyRangeSetup ctx st1 (some 2) (some 100)
+  pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_range" fuel st2
+    [.ptr pb 0, .ptr rb 0]))
+
+/-- E4: `have_sub_uids` itself faults at its third local declaration on the
+frame-sizing gap (`outOfBounds`); the no-answer oracle is never consulted, so
+the loader is an unreached fact here. -/
+def rowE4 (ctx : ExecCtx) (st0 : WState) : Except String String := do
+  let (st1, nb) := allocBlock st0 6
+  let st2 ← storeBytesGo st1 nb 0 [97, 108, 105, 99, 101]
+  pure (outcomeStr (runUnit ctx noOracle "subordinateio" "have_sub_uids" fuel st2
+    [.ptr nb 0, .int 100, .int 2]))
+
+/-- E5a: `verify_ranges` with no rows checks nothing and returns `void`. -/
+def rowE5a (ctx : ExecCtx) (st0 : WState) : Except String String :=
+  pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_ranges" fuel st0
+    [.ptr 0 0, .int 0, .ptr 0 0]))
+
+/-- E5b: a rejected traversal row does not return a decision; the body takes its
+failure branch. -/
+def rowE5b (ctx : ExecCtx) (st0 : WState) : Except String String := do
+  let (st1, mb) ← mapRangeBlock ctx st0 0
+  pure (outcomeStr (runUnit ctx noOracle "newuidmap" "verify_ranges" fuel st1
+    [.ptr 0 0, .int 1, .ptr mb 0]))
+
+/-- E6: `have_range`'s decisive structure, read from its rendering. -/
+def rowE6 (ctx : ExecCtx) : Except String String := do
+  let body ← bodyOf ctx "subordinateio" "have_range"
+  let text := oneLine (renderS body)
+  let has (sub : String) : Bool := decide ((text.splitOn sub).length > 1)
+  let tokens : List (String × Bool) :=
+    [("sub_uid_open", has "sub_uid_open"),
+     ("find_range", has "find_range"),
+     ("subordinate_uid_db", has "subordinate_uid_db")]
+  let missing := tokens.filterMap (fun p => if p.2 then none else some p.1)
+  if missing.isEmpty then
+    pure "tokens:sub_uid_open,find_range,subordinate_uid_db"
+  else
+    throw s!"missing structure: {String.intercalate ", " missing}"
+
+/-! ## The pinned table -/
+
+def readTable (p : String) : IO (Except String (List (String × String × String))) := do
+  match ← readFileOr p with
+  | .error e => pure (.error e)
+  | .ok text =>
+      let rows := text.splitOn "\n" |>.filterMap (fun line =>
+        if line = "" || line.startsWith "#" then none
+        else
+          match line.splitOn "\t" with
+          | [k, key, v] => some (k, key, v)
+          | _ => none)
+      pure (.ok rows)
+
+def pinned? (rows : List (String × String × String)) (kind key : String) :
+    Option String :=
+  (rows.find? (fun r => r.1 = kind && r.2.1 = key)).map (fun r => r.2.2)
+
+end AuthorizationBodies
+
+open AuthorizationBodies Sealean Sealean.C.Obj Sealean.C.Source Sealean.C.Source.Admission in
+def main (args : List String) : IO UInt32 := do
+  let opts ←
+    match parseOptions args with
+    | .ok o => pure o
+    | .error e => IO.eprintln s!"{e}\n{usage}"; IO.Process.exit 2
+  let dumps ← match opts.dumps with
+    | some v => pure v
+    | none => IO.eprintln s!"missing --dumps\n{usage}"; IO.Process.exit 2
+  let source ← match opts.source with
+    | some v => pure v
+    | none => IO.eprintln s!"missing --source\n{usage}"; IO.Process.exit 2
+  let build ← match opts.build with
+    | some v => pure v
+    | none => IO.eprintln s!"missing --build\n{usage}"; IO.Process.exit 2
+  let closureText ← match ← readFileOr "c/newuidmap/admission/closure.tsv" with
+    | .ok t => pure t
+    | .error e => IO.eprintln s!"setup: {e}"; IO.Process.exit 2
+  let units := parseClosureUnits closureText
+  if units.length ≠ 18 then
+    IO.eprintln s!"setup: expected 18 closure units, found {units.length}"
+    IO.Process.exit 2
+  let roots : Sealean.C.Frontend.ClangImport.Roots := { source, build }
+  let mut imported : List (String × translation_unit) := []
+  for u in units do
+    let paths ← match dumpPaths dumps opts.nss u with
+      | .ok p => pure p
+      | .error e => IO.eprintln s!"FAIL import {u}: {e}"; IO.Process.exit 1
+    match (← readFileOr paths.1), (← readFileOr paths.2) with
+    | .ok astText, .ok layoutText =>
+        match Sealean.C.Frontend.ClangImport.importUnit roots astText layoutText with
+        | .ok tu => imported := imported ++ [(u, tu)]
+        | .error e =>
+            IO.eprintln s!"FAIL import {u}: {e.construct} at {e.position.file}:{e.position.line}: {e.message}"
+            IO.Process.exit 1
+    | .error e, _ => IO.eprintln s!"FAIL import {u}: {e}"; IO.Process.exit 1
+    | _, .error e => IO.eprintln s!"FAIL import {u}: {e}"; IO.Process.exit 1
+  let prog ← match buildProgramCtx imported with
+    | .ok p => pure p
+    | .error e =>
+        IO.eprintln s!"FAIL link: {e.construct} at {e.reason}"
+        IO.Process.exit 1
+  let mut typed : List TypedUnit := []
+  for (u, tu) in imported do
+    match checkTranslationUnit prog u tu with
+    | .ok t => typed := typed ++ [t]
+    | .error e =>
+        IO.eprintln s!"FAIL check {u}: {e.construct} at {e.reason}"
+        IO.Process.exit 1
+  let ctx := ExecCtx.ofUnits typed
+  let st0 ← match freshState ctx with
+    | .ok s => pure s
+    | .error e => IO.eprintln s!"FAIL init: {e}"; IO.Process.exit 1
+  for f in ctx.funcTable do
+    if (f.unit = "newuidmap" && (f.name = "verify_range" || f.name = "verify_ranges")) ||
+       (f.unit = "subordinateio" && (f.name = "have_sub_uids" || f.name = "have_range")) then
+      IO.println s!"INFO func {f.unit}/{f.name} static={f.static} params={f.params.map (fun p => p.1 ++ ":" ++ renderTy p.2)}"
+  let tablePath := opts.table.getD "tests/newuidmap/bridge/authorization/bodies.tsv"
+  let bodies ←
+    match ← readTable tablePath with
+    | .ok t => pure t
+    | .error e => IO.eprintln s!"FAIL setup: {e}"; IO.Process.exit 2
+  let mut passed := 0
+  let mut failed := 0
+  let report (kind key observed : String) : IO Bool := do
+    IO.println s!"OBS {kind} {key} {observed}"
+    match pinned? bodies kind key with
+    | some want =>
+        if want = observed then
+          IO.println s!"PASS {kind} {key}"
+          pure true
+        else
+          IO.println s!"FAIL {kind} {key}: pinned '{want}', observed '{observed}'"
+          pure false
+    | none =>
+        IO.println s!"FAIL {kind} {key}: no pinned row (observed '{observed}')"
+        pure false
+  let bodyRows : List (String × String × Except String TStmt) :=
+    [("newuidmap", "verify_range", bodyOf ctx "newuidmap" "verify_range"),
+     ("subordinateio", "have_sub_uids", bodyOf ctx "subordinateio" "have_sub_uids"),
+     ("subordinateio", "have_range", bodyOf ctx "subordinateio" "have_range")]
+  for (_unit, name, rb) in bodyRows do
+    match rb with
+    | .ok body =>
+        if ← report "body" name (oneLine (renderS body)) then
+          passed := passed + 1
+        else
+          failed := failed + 1
+    | .error e => IO.println s!"FAIL body {name}: {e}"; failed := failed + 1
+  let rows : List (String × Except String String) :=
+    [("E1", rowE1 ctx st0), ("E2", rowE2 ctx st0), ("E3", rowE3 ctx st0),
+     ("E4", rowE4 ctx st0), ("E5a", rowE5a ctx st0), ("E5b", rowE5b ctx st0),
+     ("E6", rowE6 ctx)]
+  for (key, r) in rows do
+    match r with
+    | .ok observed =>
+        if ← report "row" key observed then
+          passed := passed + 1
+        else
+          failed := failed + 1
+    | .error e => IO.println s!"FAIL row {key}: {e}"; failed := failed + 1
+  IO.println s!"{passed} passed, {failed} failed"
+  return if failed = 0 then 0 else 1
