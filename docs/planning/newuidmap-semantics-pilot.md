@@ -365,22 +365,20 @@ selects `--witness-axioms`, `--witness` and `--witness-negative`; the
 `--witness-axioms` row requires 11 theorem reports and eight witness guards,
 `--witness` requires the seven trace rows, and `--witness-negative` carries
 positive controls plus three mutation rejections. The witness identity is the
-row of 11 theorem names and the witness trace/digests recorded in the run
-report; no theorem is advertised beyond that kernel-checked row.
+row of 11 theorem names and the seven trace rows above; no theorem is advertised
+beyond that kernel-checked row.
 
-**Semantics deviations and guards.** Three internal deviations were measured by
-the witness path and are recorded with their guards in
-`tests/newuidmap/bridge/pinned/SemanticsCheck.lean` (nine `#guard` rows,
-elaborated by `--witness`): scalar compound literals in `Eval.lean` evaluate to
-the stored scalar value while aggregate compound literals keep the fresh
-object's address; direct declared library calls with no program body in
-`Exec.lean` dispatch the frozen extern row when `libSig` names one and otherwise
-keep the `invalidPointer` fault; and the evaluator/compiler recursions in
-`Eval.lean` and `Exec.lean` use explicit `Nat.rec` dispatchers for kernel
-reduction, with `compileStmt`/`compileList` bounding statement and list levels
-by `2 * stmtWeight` and `2 * blockWeight + 1` so empty and nested blocks compile
-as before. Public names, signatures, witness definitions and theorem statements
-are unchanged.
+**Compiler and evaluator guards.** `tests/newuidmap/bridge/pinned/SemanticsCheck.lean`
+elaborates nine `#guard` rows under `--witness`: scalar compound literals in
+`Eval.lean` evaluate to the stored scalar value while aggregate compound
+literals keep the fresh object's address; direct declared library calls with no
+program body in `Exec.lean` dispatch the frozen extern row when `libSig` names
+one and otherwise keep the `invalidPointer` fault; and the evaluator and
+compiler recursions in `Eval.lean` and `Exec.lean` use explicit `Nat.rec`
+dispatchers, with `compileStmt`/`compileList` bounding statement and list
+levels by `2 * stmtWeight` and `2 * blockWeight + 1`; empty, nested and function
+body blocks are covered by the compiler guards. The witness definitions and
+theorem statements are those listed above.
 
 **Trust boundary and exclusions.** Trusted machinery: the committed typed
 artifact and its manifest/regeneration pin, Clang AST/layout dumps and the
@@ -390,8 +388,8 @@ compiler/ABI/binary/linker/machine/kernel-installation correspondence, no live
 NSS/plugin/store equality, no general conversion/formatter/allocation/file
 contracts (D3a/D3b), no all-input write-request theorem (D4), and no relational
 reconciliation (D5). `verify_ranges` is reached only via the pinned address and
-indirect dispatch. The pinned page's §6 wording remains D2b's unowned scope
-record; the witness is recorded here.
+indirect dispatch. The pinned page (§6) records the pinned artifact's scope;
+this section records the typed-execution witness.
 
 The witness axiom census on the delivered bytes reports no axioms for
 `witness_imported_bodies` and `witness_row_encoding`, `propext` for
@@ -413,8 +411,7 @@ The witness axiom census on the delivered bytes reports no axioms for
 | `pinned_witness_delivery` | propext, Classical.choice, Quot.sound |
 
 The kernel receipt for `Sealean/Newuidmap/Bridge/Pinned.lean` is retained
-outside the repository at `evidence-d2c/proof-receipt.json`. It binds the
-committed module bytes (source sha256
+outside the repository. It binds the committed module bytes (source sha256
 `3973545da221a0008dbce8143efde89a9f76173b62b342665747c2d7bf280573`), target
 `Sealean`, toolchain `leanprover/lean4:v4.35.0`, and a fresh whole-module build
 (`provenance.kind = "fresh"`, `status = "completed"`, `Build completed

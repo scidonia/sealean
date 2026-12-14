@@ -86,7 +86,7 @@ done
 if { [ "$explicit_dumps" -eq 1 ] || [ "$explicit_nss" -eq 1 ] ||
      [ "$explicit_checkout" -eq 1 ] || [ "$explicit_source_root" -eq 1 ] ||
      [ "$explicit_build_root" -eq 1 ]; } &&
-   [ "$want_pin$want_regenerate$want_negative$want_witness_axioms$want_witness$want_witness_negative" = "000000" ]; then
+   [ "$want_pin$want_regenerate$want_negative" = "000" ]; then
   echo "run.sh: input arguments are unused without --pin, --regenerate or --negative" >&2
   exit 2
 fi
