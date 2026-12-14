@@ -1453,6 +1453,18 @@ def checkExternalDecl (fuel : Nat) (prog : ProgramCtx) (unit : String)
     | .Declaration_attribute _ =>
         (fail unit "Declaration_attribute" CerbLocation.Loc.unknown
           "declaration attributes are outside the admitted surface")
+/-- Classify one file-scope object declarator: an initialised object carries its
+initialiser; an uninitialised `extern` declaration stays a declaration; any
+other uninitialised file-scope object is a tentative definition, which the
+executor allocates and zero-initialises. -/
+def fileScopeObjectDecl (name : String) (ty : CTy) (static : Bool)
+    (isExtern : Bool) (init : Option TInit) :
+    List TFunc × List TGlobal × List TDecl :=
+  match init with
+  | some ti => ([], [{ name := name, ty := ty, init := some ti, static := static }], [])
+  | none => if isExtern then ([], [], [TDecl.global name ty])
+            else ([], [{ name := name, ty := ty, init := none, static := static }], [])
+
 /-- Check the init-declarators of a file-scope declaration. -/
 def checkExternalInitDecls (fuel : Nat) (ctx : Ctx) (specs : specifiers)
     (decls : List init_declarator) : M (List TFunc × List TGlobal × List TDecl) :=
@@ -1466,13 +1478,15 @@ def checkExternalInitDecls (fuel : Nat) (ctx : Ctx) (specs : specifiers)
         let name ← match declaratorName? d with
           | some n => pure n
           | none => fail ctx.unit "Declaration_base" loc "declaration has no name"
+        let static := specs.storage_classes.contains .SC_static
+        let ext := specs.storage_classes.contains .SC_extern
         let (fs, gs, ds) ←
           if ty.isFunc then pure ([], [], [TDecl.func name ty])
-          else match init with
-            | some i => do
-                let ti ← checkInit f ctx ty i
-                pure ([], [.mk name ty (some ti) (specs.storage_classes.contains .SC_static)], [])
-            | none => pure ([], [], [TDecl.global name ty])
+          else do
+            let ti ← match init with
+              | some i => some <$> checkInit f ctx ty i
+              | none => pure none
+            pure (fileScopeObjectDecl name ty static ext ti)
         let (fs2, gs2, ds2) ← checkExternalInitDecls f ctx specs rest
         pure (fs ++ fs2, gs ++ gs2, ds ++ ds2)
 

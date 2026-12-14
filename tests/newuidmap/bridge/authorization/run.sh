@@ -6,13 +6,15 @@
 # usage: run.sh [MODE...] [--only name[,name...]] [--help]
 #
 # Modes (the default is --axioms):
-#   --axioms     build the module, elaborate Check.lean, require exactly one
-#                `#print axioms` report per census name, allowed axioms only,
-#                no sorryAx, and exactly 8 `#guard` rows
-#   --nosorry    scan the module and the directory's Lean files for a proof hole
+#   --axioms     build the authorization and tentative-global modules,
+#                elaborate Check.lean, require exactly one `#print axioms`
+#                report per census name, allowed axioms only, no sorryAx, and
+#                exactly 11 `#guard` rows
+#   --nosorry    scan the authorization module, the tentative-global module and
+#                the directory's Lean files for a proof hole
 #   --negative   mutate a copy's expected value and expected token and require
 #                each to be rejected
-#   --docs       require every token in required-docs.txt in the item page
+#   --docs       require every token (17) in required-docs.txt in the item page
 #   --bodies     import the closure's units, pin the rendered bodies and run the
 #                executor rows (needs --dumps, --source and --build); combine
 #                with --negative for the pinned table's two-sided control
@@ -44,6 +46,7 @@ fi
 
 dir=tests/newuidmap/bridge/authorization
 module=Sealean/Newuidmap/Bridge/Authorization.lean
+tentative=Sealean/C/Source/Admission/Tentative.lean
 check=$dir/Check.lean
 page=docs/planning/newuidmap-semantics-authorization.md
 docs_required=$dir/required-docs.txt
@@ -77,6 +80,25 @@ theorems=(
   Sealean.Newuidmap.Bridge.funcAt?_libFuncBlock
   Sealean.Newuidmap.Bridge.callWith_indirect_faults
   Sealean.Newuidmap.Bridge.callWith_indirect_libFunc_faults
+  Sealean.C.Source.Admission.fileScopeObjectDecl
+  Sealean.C.Source.Admission.ZeroObjectAt
+  Sealean.C.Source.Admission.zeroBytesAt
+  Sealean.C.Source.Admission.zeroObjectWith
+  Sealean.C.Source.Admission.allocateGlobals
+  Sealean.C.Source.Admission.Zeroable
+  Sealean.C.Source.Admission.FieldsZeroable
+  Sealean.C.Source.Admission.fileScopeObjectDecl_classification
+  Sealean.C.Source.Admission.zeroObjectWith_spec
+  Sealean.C.Source.Admission.allocateGlobals_zero_typed
+  Sealean.C.Source.Admission.fileScopeObjectDecl_tentative_examples
+  Sealean.C.Source.Admission.zeroObjectWith_ptr_null
+  Sealean.C.Source.Admission.zeroObjectWith_integer_zero
+  Sealean.C.Source.Admission.zeroObjectWith_array_components
+  Sealean.C.Source.Admission.zeroObjectWith_record_components
+  Sealean.C.Source.Admission.allocateGlobals_tentative_nss
+  Sealean.C.Source.Admission.load_ptr_null_of_zeroObjectAt
+  Sealean.C.Source.Admission.load_u8_zero_of_zeroObjectAt
+  Sealean.C.Source.Admission.zeroable_nss_types
 )
 
 usage() {
@@ -149,13 +171,18 @@ if [ -n "$only" ]; then
   IFS=',' read -ra requested <<<"$only"
   selected=()
   for name in "${requested[@]}"; do
-    name=${name#Sealean.Newuidmap.Bridge.}
     name=${name//[[:space:]]/}
     if [ -z "$name" ]; then
       echo "run.sh: empty name in --only list" >&2
       exit 2
     fi
-    selected+=("Sealean.Newuidmap.Bridge.${name}")
+    case "$name" in
+      Sealean.C.Source.Admission.*)
+        selected+=("$name") ;;
+      *)
+        name=${name#Sealean.Newuidmap.Bridge.}
+        selected+=("Sealean.Newuidmap.Bridge.${name}") ;;
+    esac
   done
   if [ "${#selected[@]}" -eq 0 ]; then
     echo "run.sh: --only list is empty" >&2
@@ -211,12 +238,13 @@ census_check() {
 
 axioms_mode() {
   local out guards
-  if ! "$LAKE" build Sealean.Newuidmap.Bridge.Authorization > "$scratch/build.log" 2>&1; then
-    fail "build Sealean.Newuidmap.Bridge.Authorization"
+  if ! "$LAKE" build Sealean.Newuidmap.Bridge.Authorization \
+      Sealean.C.Source.Admission.Tentative > "$scratch/build.log" 2>&1; then
+    fail "build Sealean.Newuidmap.Bridge.Authorization Sealean.C.Source.Admission.Tentative"
     tail -40 "$scratch/build.log" >&2
     return 1
   fi
-  pass "build Sealean.Newuidmap.Bridge.Authorization"
+  pass "build Sealean.Newuidmap.Bridge.Authorization Sealean.C.Source.Admission.Tentative"
   if ! out=$("$LAKE" env lean "$check" 2>&1); then
     fail "axioms: Check.lean failed to elaborate"
     printf '%s\n' "$out" | tail -40 >&2
@@ -225,17 +253,17 @@ axioms_mode() {
   printf '%s\n' "$out"
   census_check "$out" || true
   guards=$(grep -cE '^[[:space:]]*#guard' "$check" || true)
-  if [ "$guards" -eq 8 ]; then
+  if [ "$guards" -eq 11 ]; then
     pass "guards (${guards} rows)"
   else
-    fail "guards: expected 8 #guard rows, found ${guards}"
+    fail "guards: expected 11 #guard rows, found ${guards}"
   fi
 }
 
 # --- the no-`sorry` scan ----------------------------------------------------
 nosorry_mode() {
   local hits
-  if hits=$(grep -rnE '\bsorry\b' "$module" "$dir" --include='*.lean' 2>/dev/null); then
+  if hits=$(grep -rnE '\bsorry\b' "$module" "$tentative" "$dir" --include='*.lean' 2>/dev/null); then
     fail "no-sorry: $(tr '\n' ';' <<<"$hits")"
     return 1
   fi
@@ -324,8 +352,9 @@ bodies_mode() {
   [ "$ok" -eq 1 ]
 }
 
-# The pinned table's two-sided control: a changed body token and a changed
-# expected value must each be rejected, while the unmutated table passes.
+# The pinned table's two-sided control: a changed body token, E1's changed
+# expected value and E2's changed expected value must each be rejected, while
+# the unmutated table passes.
 bodies_negative() {
   local ok=1
   bodies_shim || return 1
@@ -356,6 +385,17 @@ bodies_negative() {
   else
     echo "REJECT negative-bodies-value"
     pass "negative-bodies-value"
+  fi
+  sed 's/^row\tE2\tok int 1$/row\tE2\tok int 0/' "$dir/bodies.tsv" > "$scratch/bodies-e2-value.tsv"
+  if cmp -s "$dir/bodies.tsv" "$scratch/bodies-e2-value.tsv"; then
+    fail "negative-bodies-e2-value: the mutation did not apply"
+    ok=0
+  elif bodies_run "$scratch/bodies-e2-value.tsv" e2-value > /dev/null; then
+    fail "negative-bodies-e2-value: the mutated expected value was accepted"
+    ok=0
+  else
+    echo "REJECT negative-bodies-e2-value"
+    pass "negative-bodies-e2-value"
   fi
   [ "$ok" -eq 1 ]
 }

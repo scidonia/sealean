@@ -1,16 +1,19 @@
 /-
 The axiom census and executable witnesses for the authorization bridge.
 
-`run.sh` builds the bridge module, elaborates this file, and requires exactly one
-`#print axioms` report per listed declaration, naming only the repository's
-allowed axioms with no `sorryAx`. The `#guard` rows are diagnostics over the
-decision's truth table and the frozen tables, not kernel evidence; the kernel
-statements live in `Sealean/Newuidmap/Bridge/Authorization.lean`. The trailing
-`example`s are the witnesses the ledger names: both inhabitants of the backend
-agreement premise, the two-sided decisions, the singleton self-map at the empty
-backend, and the `funcAt?`/`callWith` instantiations on a concrete state.
+`run.sh` builds the bridge module and the tentative-global regression module,
+elaborates this file, and requires exactly one `#print axioms` report per listed
+declaration, naming only the repository's allowed axioms with no `sorryAx`. The
+`#guard` rows are diagnostics over the decision's truth table, the frozen tables
+and the tentative/extern classification, not kernel evidence; the kernel
+statements live in `Sealean/Newuidmap/Bridge/Authorization.lean` and
+`Sealean/C/Source/Admission/Tentative.lean`. The trailing `example`s are the
+witnesses the kernel facts name: both inhabitants of the backend agreement
+premise, the two-sided decisions, the singleton self-map at the empty backend,
+and the `funcAt?`/`callWith` instantiations on a concrete state.
 -/
 import Sealean.Newuidmap.Bridge.Authorization
+import Sealean.C.Source.Admission.Tentative
 
 open Sealean
 open Sealean.C.Source
@@ -48,6 +51,25 @@ open Sealean.Newuidmap
 #print axioms Sealean.Newuidmap.Bridge.funcAt?_libFuncBlock
 #print axioms Sealean.Newuidmap.Bridge.callWith_indirect_faults
 #print axioms Sealean.Newuidmap.Bridge.callWith_indirect_libFunc_faults
+#print axioms Sealean.C.Source.Admission.fileScopeObjectDecl
+#print axioms Sealean.C.Source.Admission.ZeroObjectAt
+#print axioms Sealean.C.Source.Admission.zeroBytesAt
+#print axioms Sealean.C.Source.Admission.zeroObjectWith
+#print axioms Sealean.C.Source.Admission.allocateGlobals
+#print axioms Sealean.C.Source.Admission.Zeroable
+#print axioms Sealean.C.Source.Admission.FieldsZeroable
+#print axioms Sealean.C.Source.Admission.fileScopeObjectDecl_classification
+#print axioms Sealean.C.Source.Admission.zeroObjectWith_spec
+#print axioms Sealean.C.Source.Admission.allocateGlobals_zero_typed
+#print axioms Sealean.C.Source.Admission.fileScopeObjectDecl_tentative_examples
+#print axioms Sealean.C.Source.Admission.zeroObjectWith_ptr_null
+#print axioms Sealean.C.Source.Admission.zeroObjectWith_integer_zero
+#print axioms Sealean.C.Source.Admission.zeroObjectWith_array_components
+#print axioms Sealean.C.Source.Admission.zeroObjectWith_record_components
+#print axioms Sealean.C.Source.Admission.allocateGlobals_tentative_nss
+#print axioms Sealean.C.Source.Admission.load_ptr_null_of_zeroObjectAt
+#print axioms Sealean.C.Source.Admission.load_u8_zero_of_zeroObjectAt
+#print axioms Sealean.C.Source.Admission.zeroable_nss_types
 
 /-! ## Executable fixtures -/
 
@@ -69,6 +91,24 @@ open Sealean.Newuidmap
 -- The all-zero traversal is rejected at the decision level.
 #guard decide (cVerifyRangesWith (fun _ _ => true) 1000
   [⟨1000, 1000, 0⟩, ⟨1001, 1002, 0⟩] = false)
+-- Tentative `nss` file-scope definitions are globals with no initialiser.
+#guard
+  (match fileScopeObjectDecl "nss_init_started" .u8 true false none with
+   | ([], [g], []) => g.name == "nss_init_started" && g.ty == .u8 &&
+       g.init.isNone && g.static
+   | _ => false)
+#guard
+  (match fileScopeObjectDecl "subid_nss"
+      (.ptr (.record "subid_nss_ops" 40 8)) true false none with
+   | ([], [g], []) => g.name == "subid_nss" &&
+       g.ty == .ptr (.record "subid_nss_ops" 40 8) &&
+       g.init.isNone && g.static
+   | _ => false)
+-- An uninitialised `extern` declaration stays a declaration.
+#guard
+  (match fileScopeObjectDecl "ext_obj" .i32 false true none with
+   | ([], [], [TDecl.global n t]) => n == "ext_obj" && t == .i32
+   | _ => false)
 
 /-! ## Witnesses -/
 
