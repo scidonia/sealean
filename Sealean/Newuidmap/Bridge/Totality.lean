@@ -9487,6 +9487,131 @@ private theorem gmr_applyBin_add_i32_const (obj : ObjMem) (a b : Int)
     arithOpOf, hconvA, hconvB, CTy.toTy]
   exact harith
 
+/-- The map-block shape and the freshly written `u64` field survive one a2i
+condition evaluation: the block keeps the allocation shape of `mapAlloc` and
+the addressed field loads back the normalized parsed value. -/
+private def A2iPostMap (mapAlloc : Alloc) (obj : ObjMem) (mapBlk : Block)
+    (mapOff : Offset) (fieldOff : Nat) : Prop :=
+  (∃ blkM : Alloc, obj.mem.blocks mapBlk = some blkM ∧
+     blkM.size = mapAlloc.size ∧ blkM.writable = mapAlloc.writable) ∧
+  ∃ z : Int,
+    loadScalar obj { block := mapBlk, off := mapOff + fieldOff } .u64 =
+      .ok (.int (Val.normalize 64 z)) ∧
+    0 ≤ Val.normalize 64 z ∧ Val.normalize 64 z < (2 : Int) ^ 64
+
+private theorem loadScalar_congr_block_data {obj obj' : ObjMem} {r : Ref} {t : OTy}
+    {c : Chunk} (hc : chunkOf? t = some c) {blk blk' : Alloc}
+    (hb : obj.mem.blocks r.block = some blk)
+    (hb' : obj'.mem.blocks r.block = some blk')
+    (hsize : blk'.size = blk.size)
+    (hdata : ∀ j : Nat, j < c.size →
+      blk'.data (r.off + j) = blk.data (r.off + j)) :
+    loadScalar obj' r t = loadScalar obj r t := by
+  unfold loadScalar
+  rw [hc]
+  simp only [Mem.load, hb, hb', hsize]
+  have hcells : (List.range c.size).map (fun i => blk'.data (r.off + i)) =
+      (List.range c.size).map (fun i => blk.data (r.off + i)) := by
+    apply List.map_congr_left
+    intro i hi
+    exact hdata i (List.mem_range.mp hi)
+  rw [hcells]
+
+private theorem gmr_load_other4 {o0 o1 o2 o3 o4 : ObjMem} {b : Block}
+    {s1 s2 s3 s4 : Nat} {t1 t2 t3 t4 : OTy} {v1 v2 v3 v4 : Val}
+    {c1 c2 c3 c4 : Chunk}
+    (hc1 : chunkOf? t1 = some c1) (hc2 : chunkOf? t2 = some c2)
+    (hc3 : chunkOf? t3 = some c3) (hc4 : chunkOf? t4 = some c4)
+    (h1 : storeScalar o0 { block := b, off := s1 } t1 v1 = .ok o1)
+    (h2 : storeScalar o1 { block := b, off := s2 } t2 v2 = .ok o2)
+    (h3 : storeScalar o2 { block := b, off := s3 } t3 v3 = .ok o3)
+    (h4 : storeScalar o3 { block := b, off := s4 } t4 v4 = .ok o4)
+    {r : Ref} {t : OTy} {c : Chunk} (hc : chunkOf? t = some c)
+    (hd1 : r.block ≠ b ∨ r.off + c.size ≤ s1 ∨ s1 + c1.size ≤ r.off)
+    (hd2 : r.block ≠ b ∨ r.off + c.size ≤ s2 ∨ s2 + c2.size ≤ r.off)
+    (hd3 : r.block ≠ b ∨ r.off + c.size ≤ s3 ∨ s3 + c3.size ≤ r.off)
+    (hd4 : r.block ≠ b ∨ r.off + c.size ≤ s4 ∨ s4 + c4.size ≤ r.off) :
+    loadScalar o4 r t = loadScalar o0 r t := by
+  rw [s0_storeScalar_load_other h4 hc hc4 hd4,
+      s0_storeScalar_load_other h3 hc hc3 hd3,
+      s0_storeScalar_load_other h2 hc hc2 hd2,
+      s0_storeScalar_load_other h1 hc hc1 hd1]
+
+private theorem gmr_load_status_outside {obj obj' : ObjMem} {fb : Block}
+    {blk blk' : Alloc}
+    (hb : obj.mem.blocks fb = some blk) (hb' : obj'.mem.blocks fb = some blk')
+    (hchange : StatusCellOnlyChange blk blk' 80)
+    {r : Ref} {t : OTy} {c : Chunk} (hc : chunkOf? t = some c)
+    (hrb : r.block = fb)
+    (hlo : r.off + c.size ≤ 80 ∨ 84 ≤ r.off) :
+    loadScalar obj' r t = loadScalar obj r t := by
+  rcases r with ⟨rb, ro⟩
+  dsimp only at hrb hlo ⊢
+  change ro + c.size ≤ 80 ∨ 84 ≤ ro at hlo
+  subst hrb
+  refine loadScalar_congr_block_data hc hb hb' hchange.1 ?_
+  intro j hj
+  refine hchange.2.2 (ro + j) ?_
+  rcases hlo with hlo | hlo
+  · exact Or.inl (Nat.lt_of_lt_of_le (Nat.add_lt_add_left hj ro) hlo)
+  · exact Or.inr (Nat.le_trans hlo (Nat.le_add_right ro j))
+
+/-- One `a2i` condition evaluation leaves the frame locals, the map-block
+shape and every old non-map block intact, and writes only the addressed map
+field. -/
+private structure A2iPreserve (st st' : WState) (fb mapBlk : Block)
+    (mapOff : Offset) (fieldOff : Nat) : Prop where
+  unit : st'.unit = st.unit
+  globals : st'.globals = st.globals
+  strings : st'.strings = st.strings
+  frameShape : ∃ blkF : Alloc, st'.obj.mem.blocks fb = some blkF ∧
+    blkF.size = 84 ∧ blkF.writable = fun _ => true
+  nextLe : st.obj.mem.next ≤ st'.obj.mem.next
+  load8 : loadScalar st'.obj { block := fb, off := 8 } .i32 =
+    loadScalar st.obj { block := fb, off := 8 } .i32
+  load16 : loadScalar st'.obj { block := fb, off := 16 } (.ptr (.ptr .i8)) =
+    loadScalar st.obj { block := fb, off := 16 } (.ptr (.ptr .i8))
+  load24 : loadScalar st'.obj { block := fb, off := 24 }
+      (.ptr (.record "map_range" 24 8)) =
+    loadScalar st.obj { block := fb, off := 24 } (.ptr (.record "map_range" 24 8))
+  load32 : loadScalar st'.obj { block := fb, off := 32 }
+      (.ptr (.record "map_range" 24 8)) =
+    loadScalar st.obj { block := fb, off := 32 } (.ptr (.record "map_range" 24 8))
+  load40 : loadScalar st'.obj { block := fb, off := 40 } .i32 =
+    loadScalar st.obj { block := fb, off := 40 } .i32
+  otherBlocks : ∀ b : Block, b < st.obj.mem.next → b ≠ fb → b ≠ mapBlk →
+    b ≠ Sealean.Extern.errnoBlock →
+    st'.obj.mem.blocks b = st.obj.mem.blocks b
+  mapDisjoint : ∀ (r : Ref) (t : OTy) (c : Chunk), chunkOf? t = some c →
+    r.block = mapBlk →
+    (r.off + c.size ≤ mapOff + fieldOff ∨ mapOff + fieldOff + 8 ≤ r.off) →
+    loadScalar st'.obj r t = loadScalar st.obj r t
+
+private theorem A2iPreserve.trans {st1 st2 st3 : WState} {fb mapBlk : Block}
+    {mapOff : Offset} {fieldOff : Nat}
+    (h12 : A2iPreserve st1 st2 fb mapBlk mapOff fieldOff)
+    (h23 : A2iPreserve st2 st3 fb mapBlk mapOff fieldOff) :
+    A2iPreserve st1 st3 fb mapBlk mapOff fieldOff where
+  unit := h23.unit.trans h12.unit
+  globals := h23.globals.trans h12.globals
+  strings := h23.strings.trans h12.strings
+  frameShape := h23.frameShape
+  nextLe := Nat.le_trans h12.nextLe h23.nextLe
+  load8 := h23.load8.trans h12.load8
+  load16 := h23.load16.trans h12.load16
+  load24 := h23.load24.trans h12.load24
+  load32 := h23.load32.trans h12.load32
+  load40 := h23.load40.trans h12.load40
+  otherBlocks := by
+    intro b hb hbf hbm hbe
+    have hb2 : b < st2.obj.mem.next := Nat.lt_of_lt_of_le hb h12.nextLe
+    rw [h23.otherBlocks b hb2 hbf hbm hbe]
+    exact h12.otherBlocks b hb hbf hbm hbe
+  mapDisjoint := by
+    intro r t c hc hrb hdisj
+    rw [h23.mapDisjoint r t c hc hrb hdisj]
+    exact h12.mapDisjoint r t c hc hrb hdisj
+
 private theorem gmr_a2i_assign5
     (ctx : ExecCtx) (o : ExternOracle) (d ranges f i k fieldOff : Nat)
     (minVal maxVal : Int)
@@ -9552,7 +9677,9 @@ private theorem gmr_a2i_assign5
       st6.frames = st5.frames ∧
       PinnedRuntimeInvariant ctx st6 ∧
       loadScalar st6.obj { block := f5.block, off := 80 } .i32 =
-        .ok (.int zs) := by
+        .ok (.int zs) ∧
+      A2iPostMap mapAlloc st6.obj mapBlk mapOff fieldOff ∧
+      A2iPreserve st5 st6 f5.block mapBlk mapOff fieldOff := by
   let hk : Hooks := machineHooks (machineAt ctx o (d + 1))
   have hnEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 31)
       (.ident "n_" .local (.ptr .u64)) st5 =
@@ -9855,7 +9982,126 @@ private theorem gmr_a2i_assign5
       (r := { block := f5.block, off := 80 }) (t := .i32)
       (hotherN f5.block (Ne.symm hmapNeF))]
     exact hloadStatusH'
-  exact ⟨stH.setObj objN, zs, vconv, hassign, hframes6, hrt6, hstatus6⟩
+  have hfieldLoad6 :
+      loadScalar (stH.setObj objN).obj { block := mapBlk, off := mapOff + fieldOff } .u64 =
+        .ok (.int (Val.normalize 64 z)) := by
+    change loadScalar objN { block := mapBlk, off := mapOff + fieldOff } .u64 =
+      .ok (.int (Val.normalize 64 z))
+    exact storeScalar_load_canonical hstoreN (totality_canonical_u64_normalize z)
+  have hfieldBounds := normalize_64_bounds z
+  have hshape6 : ∃ blkM : Alloc, (stH.setObj objN).obj.mem.blocks mapBlk = some blkM ∧
+      blkM.size = mapAlloc.size ∧ blkM.writable = mapAlloc.writable :=
+    ⟨blkN, hblkN, hsizeN, hwrN⟩
+  have hfbLt : f5.block < st5.obj.mem.next :=
+    gmr_block_lt_next hrt5mem (by rw [hblk5]; simp)
+  have hframeCase :
+      ∃ blkH : Alloc, stH.obj.mem.blocks f5.block = some blkH ∧
+        blkH.size = 84 ∧ blkH.writable = (fun _ => true) ∧
+        (∀ (r : Ref) (t : OTy) (c : Chunk), chunkOf? t = some c →
+          r.block = f5.block →
+          (r.off + c.size ≤ 80 ∨ 84 ≤ r.off) →
+          loadScalar stH.obj r t = loadScalar st5.obj r t) := by
+    rcases hpresH.2.2.2.2.2.2 f5.block hfbLt with hstat | herr | heq
+    · rcases hstat with ⟨_, _, sbP, soP, sP, baseP, loP, hiP, blkP, blkP',
+        hbEq, hargsP, hblkP, hblkP', hchg⟩
+      have hlastP : (Val.ptr sbP soP) = Val.ptr f5.block 80 := by
+        have h := hargsP
+        simp only [List.cons.injEq, and_true] at h
+        exact h.2.2.2.2.2.symm
+      have hsbP : sbP = f5.block := gmr_val_ptr_left hlastP
+      have hsoP : soP = 80 := gmr_val_ptr_right hlastP
+      have hbEq' : f5.block = sbP := hbEq
+      rw [hsbP] at hblkP hblkP'
+      have hblkP5 : blkP = blk5 := Option.some.inj (hblkP.symm.trans hblk5)
+      rw [hblkP5, hsoP] at hchg
+      refine ⟨blkP', hblkP', ?_, ?_, ?_⟩
+      · rw [hchg.1, hsize5]
+      · rw [hchg.2.1, hwr5]
+      · intro r t c hc hrb hlo
+        exact gmr_load_status_outside hblk5 hblkP' hchg hc hrb hlo
+    · exact absurd herr hf5_ne_errno
+    · refine ⟨blk5, by rw [heq, hblk5], hsize5, hwr5, ?_⟩
+      intro r t c hc hrb hlo
+      exact totality_loadScalar_congr_blocks (obj := stH.obj) (obj' := st5.obj)
+        (r := r) (t := t) (by rw [hrb]; exact heq)
+  rcases hframeCase with ⟨blkH, hblkH, hsizeH, hwrH, hloadH⟩
+  have hblockOther : ∀ b : Block, b < st5.obj.mem.next → b ≠ f5.block →
+      b ≠ mapBlk → b ≠ Sealean.Extern.errnoBlock →
+      objN.mem.blocks b = st5.obj.mem.blocks b := by
+    intro b hb hbf hbm hbe
+    rcases hpresH.2.2.2.2.2.2 b hb with hstat | herr | heq
+    · rcases hstat with ⟨_, _, sbP, soP, _, _, _, _, _, _, hbEq, hargsP, _, _, _⟩
+      have hlastP : (Val.ptr sbP soP) = Val.ptr f5.block 80 := by
+        have h := hargsP
+        simp only [List.cons.injEq, and_true] at h
+        exact h.2.2.2.2.2.symm
+      have hbfEq : b = f5.block := hbEq.trans (gmr_val_ptr_left hlastP)
+      exact absurd hbfEq hbf
+    · exact absurd herr hbe
+    · rw [hotherN b hbm, heq]
+  have hframeLoadObj : ∀ (r : Ref) (t : OTy) (c : Chunk), chunkOf? t = some c →
+      r.block = f5.block → (r.off + c.size ≤ 80 ∨ 84 ≤ r.off) →
+      loadScalar objN r t = loadScalar st5.obj r t := by
+    intro r t c hc hrb hlo
+    have hEq : loadScalar objN r t = loadScalar stH.obj r t :=
+      totality_loadScalar_congr_blocks (obj := objN) (obj' := stH.obj)
+        (r := r) (t := t)
+        (by rw [hrb, hotherN f5.block (Ne.symm hmapNeF)])
+    rw [hEq]
+    exact hloadH r t c hc hrb hlo
+  have hmapLoadDisj : ∀ (r : Ref) (t : OTy) (c : Chunk), chunkOf? t = some c →
+      r.block = mapBlk →
+      (r.off + c.size ≤ mapOff + fieldOff ∨ mapOff + fieldOff + 8 ≤ r.off) →
+      loadScalar objN r t = loadScalar st5.obj r t := by
+    intro r t ct hc hrb hdisj
+    have hdisj' :
+        r.block ≠ mapBlk ∨
+          r.off + ct.size ≤ mapOff + fieldOff ∨
+            (mapOff + fieldOff) + Chunk.size .u64 ≤ r.off := by
+      rcases hdisj with h | h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (by simpa [Chunk.size] using h))
+    have h1 : loadScalar objN r t = loadScalar stH.obj r t :=
+      s0_storeScalar_load_other (h := hstoreN) hc rfl hdisj'
+    have h2 : loadScalar stH.obj r t = loadScalar st5.obj r t :=
+      totality_loadScalar_congr_blocks (obj := stH.obj) (obj' := st5.obj)
+        (r := r) (t := t) (by rw [hrb, hblocksMapH, hmapBlk])
+    exact h1.trans h2
+  have hpreserve6 : A2iPreserve st5 (stH.setObj objN) f5.block mapBlk mapOff fieldOff :=
+    { unit := by simpa [WState.setObj] using hpresH.2.1
+      globals := by simpa [WState.setObj] using hglobH
+      strings := by simpa [WState.setObj] using hstrH
+      frameShape := ⟨blkH, by
+          change objN.mem.blocks f5.block = some blkH
+          rw [hotherN f5.block (Ne.symm hmapNeF)]
+          exact hblkH, hsizeH, hwrH⟩
+      nextLe := by
+        change st5.obj.mem.next ≤ objN.mem.next
+        rw [hnextN]
+        exact hpresH.2.2.2.2.2.1
+      load8 := hframeLoadObj { block := f5.block, off := 8 } .i32 .i32 rfl rfl
+        (Or.inl (by simp [Chunk.size]))
+      load16 := hframeLoadObj { block := f5.block, off := 16 } (.ptr (.ptr .i8))
+        .ptr rfl rfl (Or.inl (by simp [Chunk.size]))
+      load24 := hframeLoadObj { block := f5.block, off := 24 }
+        (.ptr (.record "map_range" 24 8)) .ptr rfl rfl
+        (Or.inl (by simp [Chunk.size]))
+      load32 := hframeLoadObj { block := f5.block, off := 32 }
+        (.ptr (.record "map_range" 24 8)) .ptr rfl rfl
+        (Or.inl (by simp [Chunk.size]))
+      load40 := hframeLoadObj { block := f5.block, off := 40 } .i32 .i32 rfl rfl
+        (Or.inl (by simp [Chunk.size]))
+      otherBlocks := by
+        intro b hb hbf hbm hbe
+        have h := hblockOther b hb hbf hbm hbe
+        simpa [WState.setObj] using h
+      mapDisjoint := by
+        intro r t c hc hrb hdisj
+        simpa [WState.setObj] using hmapLoadDisj r t c hc hrb hdisj }
+  have hpostMap6 : A2iPostMap mapAlloc (stH.setObj objN).obj mapBlk mapOff fieldOff :=
+    ⟨hshape6, z, hfieldLoad6, hfieldBounds.1, hfieldBounds.2⟩
+  exact ⟨stH.setObj objN, zs, vconv, hassign, hframes6, hrt6, hstatus6,
+    hpostMap6, hpreserve6⟩
 
 private theorem gmr_errno_store_i32 {obj : ObjMem} (hm : PinnedMemProfile obj.mem)
     (z : Int) :
@@ -10162,7 +10408,9 @@ private theorem gmr_eval_a2i_cond
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 =
         .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff fieldOff ∧
+      A2iPreserve st st' fr.block mapBlk mapOff fieldOff := by
   rcases st with ⟨obj, world, globals, frames, strings, unit⟩
   simp only at hframes
   subst frames
@@ -10722,7 +10970,8 @@ private theorem gmr_eval_a2i_cond
       (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0) := hloadArgv4
   have hloadI6 : loadScalar st6.obj { block := fr.block, off := 40 } .i32 =
       .ok (.int (i : Int)) := hloadI4
-  obtain ⟨stA, zs, vA, hassignEval, hframesA, hrtA, hstatusA⟩ :=
+  obtain ⟨stA, zs, vA, hassignEval, hframesA, hrtA, hstatusA, hpostMapA,
+    hpreserveA⟩ :=
     gmr_a2i_assign5 ctx o d ranges f i k fieldOff minVal maxVal
       hd hsel hext hprof hfuel
       st6 f6 blkN4 mapBlk mapOff mapAlloc argvBlk argvAlloc strBlk strOff sbytes
@@ -11085,7 +11334,217 @@ private theorem gmr_eval_a2i_cond
       simp [stExit, updateTop, hfrF, hrestoref]
     rw [heq]
     exact hraw
-  exact ⟨stExit, zs, hcondOut, hframesExit, hstatusExit, hrtExit⟩
+  have hobjExit : stExit.obj = objErr := by
+    rw [show stExit.obj = stF.obj from gmr_updateTop_obj stF restoreFrame]
+    rfl
+  rcases hpostMapA with ⟨⟨blkM, hblkM, hszM, hwrM⟩, zW, hloadA, hb0, hb1⟩
+  have hblkE : stE.obj.mem.blocks mapBlk = some blkM := by
+    rw [hblocksE mapBlk hmapNeErrno]; exact hblkM
+  have hblkErr : objErr.mem.blocks mapBlk = some blkM := by
+    rw [hotherErr mapBlk hmapNeErrno]; exact hblkE
+  have hloadExit :
+      loadScalar stExit.obj { block := mapBlk, off := mapOff + fieldOff } .u64 =
+        .ok (.int (Val.normalize 64 zW)) := by
+    rw [hobjExit,
+      totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+        (r := { block := mapBlk, off := mapOff + fieldOff }) (t := .u64)
+        (hotherErr mapBlk hmapNeErrno),
+      totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+        (r := { block := mapBlk, off := mapOff + fieldOff }) (t := .u64)
+        (hblocksE mapBlk hmapNeErrno)]
+    exact hloadA
+  have hpostMapExit : A2iPostMap mapAlloc stExit.obj mapBlk mapOff fieldOff :=
+    ⟨⟨blkM, by rw [hobjExit]; exact hblkErr, hszM, hwrM⟩, zW, hloadExit, hb0, hb1⟩
+  have hobj6 : st6.obj = objN4 := rfl
+  have hframeLow : ∀ (r : Ref) (t : OTy) (c : Chunk), chunkOf? t = some c →
+      r.block = fr.block → r.off + c.size ≤ 48 →
+      loadScalar objN4 r t = loadScalar st.obj r t := by
+    intro r t c hc hrb hlt
+    exact gmr_load_other4 (o0 := st.obj) (o1 := objN1) (o2 := objN2)
+      (o3 := objN3) (o4 := objN4) (b := fr.block)
+      (s1 := 48) (s2 := 56) (s3 := 64) (s4 := 72)
+      (t1 := .ptr .u64) (t2 := .ptr (.ptr .i8)) (t3 := .u64) (t4 := .u64)
+      (v1 := .ptr mapBlk (mapOff + fieldOff)) (v2 := .ptr 0 0)
+      (v3 := .int minVal) (v4 := .int maxVal)
+      (c1 := .ptr) (c2 := .ptr) (c3 := .u64) (c4 := .u64)
+      rfl rfl rfl rfl hs1 hs2 hs3 hs4 hc
+      (Or.inr (Or.inl hlt))
+      (Or.inr (Or.inl (Nat.le_trans hlt (by decide : (48 : Nat) ≤ 56))))
+      (Or.inr (Or.inl (Nat.le_trans hlt (by decide : (48 : Nat) ≤ 64))))
+      (Or.inr (Or.inl (Nat.le_trans hlt (by decide : (48 : Nat) ≤ 72))))
+  have hP0 : A2iPreserve st st6 f6.block mapBlk mapOff fieldOff :=
+    { unit := rfl
+      globals := rfl
+      strings := rfl
+      frameShape := ⟨blkN4, hblk6, hsizeN4, hwrN4⟩
+      nextLe := by
+        show st.obj.mem.next ≤ objN4.mem.next
+        rw [hnextFinal]
+        change st.obj.mem.next ≤ st1.obj.mem.next
+        exact Nat.le_refl _
+      load8 := by
+        have h := hframeLow { block := fr.block, off := 8 } .i32 .i32 rfl rfl
+          (by simp [Chunk.size])
+        simpa [hobj6, hf6block] using h
+      load16 := by
+        have h := hframeLow { block := fr.block, off := 16 } (.ptr (.ptr .i8))
+          .ptr rfl rfl (by simp [Chunk.size])
+        simpa [hobj6, hf6block] using h
+      load24 := by
+        have h := hframeLow { block := fr.block, off := 24 }
+          (.ptr (.record "map_range" 24 8)) .ptr rfl rfl (by simp [Chunk.size])
+        simpa [hobj6, hf6block] using h
+      load32 := by
+        have h := hframeLow { block := fr.block, off := 32 }
+          (.ptr (.record "map_range" 24 8)) .ptr rfl rfl (by simp [Chunk.size])
+        simpa [hobj6, hf6block] using h
+      load40 := by
+        have h := hframeLow { block := fr.block, off := 40 } .i32 .i32 rfl rfl
+          (by simp [Chunk.size])
+        simpa [hobj6, hf6block] using h
+      otherBlocks := by
+        intro b hb hbf hbm hbe
+        have hbf' : b ≠ fr.block := by simpa [hf6block] using hbf
+        have h := hotherFinal b hbf'
+        have h' : objN4.mem.blocks b = st.obj.mem.blocks b := by
+          simpa [st1] using h
+        simpa [hobj6] using h'
+      mapDisjoint := by
+        intro r t c hc hrb hdisj
+        have h := totality_loadScalar_congr_blocks (obj := objN4) (obj' := st.obj)
+          (r := r) (t := t)
+          (by rw [hrb, hotherFinal mapBlk (by simpa [hf6block] using hmapNeF)])
+        simpa [hobj6] using h }
+  have hPE : A2iPreserve stA stE f6.block mapBlk mapOff fieldOff :=
+    { unit := hunitE
+      globals := hglobalsE
+      strings := hstringsE
+      frameShape := by
+        rcases hpreserveA.frameShape with ⟨blkF, hblkF, hszF, hwrF⟩
+        refine ⟨blkF, ?_, hszF, hwrF⟩
+        rw [hblocksE f6.block hf6NeErrno]
+        exact hblkF
+      nextLe := Nat.le_of_eq hnextE.symm
+      load8 := by
+        rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+          (r := { block := f6.block, off := 8 }) (t := .i32)
+          (hblocksE f6.block hf6NeErrno)]
+      load16 := by
+        rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+          (r := { block := f6.block, off := 16 }) (t := (.ptr (.ptr .i8)))
+          (hblocksE f6.block hf6NeErrno)]
+      load24 := by
+        rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+          (r := { block := f6.block, off := 24 })
+          (t := (.ptr (.record "map_range" 24 8)))
+          (hblocksE f6.block hf6NeErrno)]
+      load32 := by
+        rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+          (r := { block := f6.block, off := 32 })
+          (t := (.ptr (.record "map_range" 24 8)))
+          (hblocksE f6.block hf6NeErrno)]
+      load40 := by
+        rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+          (r := { block := f6.block, off := 40 }) (t := .i32)
+          (hblocksE f6.block hf6NeErrno)]
+      otherBlocks := by
+        intro b hb hbf hbm hbe
+        exact hblocksE b hbe
+      mapDisjoint := by
+        intro r t c hc hrb hdisj
+        rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+          (r := r) (t := t)
+          (by rw [hrb, hblocksE mapBlk hmapNeErrno])] }
+  have hPE2 : A2iPreserve stE stExit f6.block mapBlk mapOff fieldOff :=
+    { unit := by
+        change (updateTop stF restoreFrame).unit = stE.unit
+        unfold updateTop
+        cases stF.frames <;> rfl
+      globals := by
+        change (updateTop stF restoreFrame).globals = stE.globals
+        unfold updateTop
+        cases stF.frames <;> rfl
+      strings := by
+        change (updateTop stF restoreFrame).strings = stE.strings
+        unfold updateTop
+        cases stF.frames <;> rfl
+      frameShape := by
+        rcases hPE.frameShape with ⟨blkF, hblkF, hszF, hwrF⟩
+        refine ⟨blkF, ?_, hszF, hwrF⟩
+        rw [hobjExit, hotherErr f6.block hf6NeErrno]
+        exact hblkF
+      nextLe := by
+        change stE.obj.mem.next ≤ stExit.obj.mem.next
+        rw [hobjExit]
+        change stE.obj.mem.next ≤ objErr.mem.next
+        rw [hnextErr]
+        exact Nat.le_refl _
+      load8 := by
+        have hExit : loadScalar stExit.obj { block := f6.block, off := 8 } .i32 =
+            loadScalar stE.obj { block := f6.block, off := 8 } .i32 := by
+          rw [hobjExit]
+          exact totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+            (r := { block := f6.block, off := 8 }) (t := .i32)
+            (hotherErr f6.block hf6NeErrno)
+        exact hExit
+      load16 := by
+        have hExit : loadScalar stExit.obj { block := f6.block, off := 16 }
+            (.ptr (.ptr .i8)) =
+            loadScalar stE.obj { block := f6.block, off := 16 }
+              (.ptr (.ptr .i8)) := by
+          rw [hobjExit]
+          exact totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+            (r := { block := f6.block, off := 16 }) (t := .ptr (.ptr .i8))
+            (hotherErr f6.block hf6NeErrno)
+        exact hExit
+      load24 := by
+        have hExit : loadScalar stExit.obj { block := f6.block, off := 24 }
+            (.ptr (.record "map_range" 24 8)) =
+            loadScalar stE.obj { block := f6.block, off := 24 }
+              (.ptr (.record "map_range" 24 8)) := by
+          rw [hobjExit]
+          exact totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+            (r := { block := f6.block, off := 24 })
+            (t := .ptr (.record "map_range" 24 8))
+            (hotherErr f6.block hf6NeErrno)
+        exact hExit
+      load32 := by
+        have hExit : loadScalar stExit.obj { block := f6.block, off := 32 }
+            (.ptr (.record "map_range" 24 8)) =
+            loadScalar stE.obj { block := f6.block, off := 32 }
+              (.ptr (.record "map_range" 24 8)) := by
+          rw [hobjExit]
+          exact totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+            (r := { block := f6.block, off := 32 })
+            (t := .ptr (.record "map_range" 24 8))
+            (hotherErr f6.block hf6NeErrno)
+        exact hExit
+      load40 := by
+        have hExit : loadScalar stExit.obj { block := f6.block, off := 40 } .i32 =
+            loadScalar stE.obj { block := f6.block, off := 40 } .i32 := by
+          rw [hobjExit]
+          exact totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+            (r := { block := f6.block, off := 40 }) (t := .i32)
+            (hotherErr f6.block hf6NeErrno)
+        exact hExit
+      otherBlocks := by
+        intro b hb hbf hbm hbe
+        rw [hobjExit]
+        exact hotherErr b hbe
+      mapDisjoint := by
+        intro r t c hc hrb hdisj
+        have hExit : loadScalar stExit.obj r t = loadScalar stE.obj r t := by
+          rw [hobjExit]
+          exact totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+            (r := r) (t := t)
+            (by rw [hrb]; exact hotherErr mapBlk hmapNeErrno)
+        exact hExit }
+  have hchain : A2iPreserve st stExit f6.block mapBlk mapOff fieldOff :=
+    hP0.trans (hpreserveA.trans (hPE.trans hPE2))
+  have hpresExit : A2iPreserve st stExit fr.block mapBlk mapOff fieldOff := by
+    simpa [hf6block] using hchain
+  exact ⟨stExit, zs, hcondOut, hframesExit, hstatusExit, hrtExit, hpostMapExit,
+    hpresExit⟩
 
 private theorem gmr_a2i37_eval_5 :
     a2iEvalAt 37 5 =
@@ -11311,7 +11770,9 @@ private theorem gmr_eval_a2i28_cond
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 =
         .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff 0 ∧
+      A2iPreserve st st' fr.block mapBlk mapOff 0 := by
   have hik : (i : Int) + (0 : Int) < (2 : Int) ^ 31 := by simpa using hi1
   have hk1 : ((0 : Nat) : Int) < (2 : Int) ^ 31 := by decide
   have hmaxStep : ∀ (s : WState) (fmax : Frame) (blkM : Alloc),
@@ -11405,7 +11866,9 @@ private theorem gmr_eval_a2i37_cond
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 =
         .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff 8 ∧
+      A2iPreserve st st' fr.block mapBlk mapOff 8 := by
   have hk1 : ((1 : Nat) : Int) < (2 : Int) ^ 31 := by decide
   have hmaxStep : ∀ (s : WState) (fmax : Frame) (blkM : Alloc),
       s.frames.head? = some fmax →
@@ -11502,7 +11965,9 @@ private theorem gmr_eval_a2i46_cond
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 =
         .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff 16 ∧
+      A2iPreserve st st' fr.block mapBlk mapOff 16 := by
   have hk1 : ((2 : Nat) : Int) < (2 : Int) ^ 31 := by decide
   have hmin32 : Val.normalize 32 (1 : Int) = 1 := by decide
   have hmin64 : Val.normalize 64 (1 : Int) = 1 := by decide
@@ -11614,15 +12079,17 @@ private theorem gmr_run_a2i28_jf_step
           (if decide (zs ≠ 0) then 28 + 1 else next) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
-  obtain ⟨st', zs, hev, hframes', hstatus, hrt'⟩ :=
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff 0 ∧
+      A2iPreserve st st' fr.block mapBlk mapOff 0 := by
+  obtain ⟨st', zs, hev, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_eval_a2i28_cond ctx o d ranges f i hd hsel hext hprof hfuel
       st fr rest blk0 mapBlk mapOff mapAlloc argvBlk argvAlloc strBlk strOff sbytes
       hframes hunit hcursor hblk0 hsize0 hwr0 hrt hfrNeErrno hfrNeGlob hfrNeStr
       hlocM hlocArgv hlocI hloadM hloadArgv hloadI hi1 hargvBlk hargvBound hargvLoad
       hCString hargvNeF hstrNeF hmapBlk hmapBound hmapAlign hmapCan
       hmapNeErrno hmapNeF hmapNeGlob hmapNeStr
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
   exact gmr_run_a2i_jf_step ctx o (machineAt ctx o (d + 3)) (f + 43) 28 next
     last st st' zs hcode hev
 
@@ -11681,15 +12148,17 @@ private theorem gmr_run_a2i37_jf_step
           (if decide (zs ≠ 0) then 37 + 1 else next) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
-  obtain ⟨st', zs, hev, hframes', hstatus, hrt'⟩ :=
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff 8 ∧
+      A2iPreserve st st' fr.block mapBlk mapOff 8 := by
+  obtain ⟨st', zs, hev, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_eval_a2i37_cond ctx o d ranges f i hd hsel hext hprof hfuel
       st fr rest blk0 mapBlk mapOff mapAlloc argvBlk argvAlloc strBlk strOff sbytes
       hframes hunit hcursor hblk0 hsize0 hwr0 hrt hfrNeErrno hfrNeGlob hfrNeStr
       hlocM hlocArgv hlocI hloadM hloadArgv hloadI hi1 hik hargvBlk hargvBound hargvLoad
       hCString hargvNeF hstrNeF hmapBlk hmapBound hmapAlign hmapCan
       hmapNeErrno hmapNeF hmapNeGlob hmapNeStr
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
   exact gmr_run_a2i_jf_step ctx o (machineAt ctx o (d + 3)) (f + 43) 37 next
     last st st' zs hcode hev
 
@@ -11754,15 +12223,17 @@ private theorem gmr_run_a2i46_jf_step
           (if decide (zs ≠ 0) then 46 + 1 else next) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
-  obtain ⟨st', zs, hev, hframes', hstatus, hrt'⟩ :=
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk mapOff 16 ∧
+      A2iPreserve st st' fr.block mapBlk mapOff 16 := by
+  obtain ⟨st', zs, hev, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_eval_a2i46_cond ctx o d ranges f i hd hsel hext hprof hfuel
       st fr rest blk0 mapBlk mapOff mapAlloc argvBlk argvAlloc strBlk strOff sbytes l u
       hframes hunit hcursor hblk0 hsize0 hwr0 hrt hfrNeErrno hfrNeGlob hfrNeStr
       hlocM hlocArgv hlocI hloadM hloadArgv hloadI hi1 hik hargvBlk hargvBound hargvLoad
       hCString hargvNeF hstrNeF hmapBlk hmapBound hmapAlign hmapCan hloadL hloadU
       hl0 hl1 hu0 hu1 hmapNeErrno hmapNeF hmapNeGlob hmapNeStr
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
   exact gmr_run_a2i_jf_step ctx o (machineAt ctx o (d + 3)) (f + 43) 46 next
     last st st' zs hcode hev
 
@@ -12265,7 +12736,9 @@ private theorem gmr_loop_a2i28_step
           (if decide (zs ≠ 0) then 29 else 36) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk (mapOff + 24 * k) 0 ∧
+      A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) 0 := by
   have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
   have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
     simpa using (Int.natCast_mul 3 k)
@@ -12286,7 +12759,7 @@ private theorem gmr_loop_a2i28_step
   have hmapCan : mapAlloc.canWrite (mapOff + 24 * k) 8 = true :=
     gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
       mapAlloc argvAlloc k st hinv (mapOff + 24 * k)
-  obtain ⟨st', zs, hrun, hframes', hstatus, hrt'⟩ :=
+  obtain ⟨st', zs, hrun, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_run_a2i28_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
       st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
       argvBlk argvAlloc strBlk strOff sbytes
@@ -12297,7 +12770,7 @@ private theorem gmr_loop_a2i28_step
       hinv.mapBlkMem hinv.curBound8 hinv.curAlign0 hmapCan
       hinv.mapNeErrno hinv.mapNeFrame hinv.mapNeGlob hinv.mapNeStr
       36 gmr_at_28_exact last
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
   exact hrun
 
 private theorem gmr_loop_a2i37_step
@@ -12323,7 +12796,9 @@ private theorem gmr_loop_a2i37_step
           (if decide (zs ≠ 0) then 38 else 45) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk (mapOff + 24 * k) 8 ∧
+      A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) 8 := by
   have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
   have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
     simpa using (Int.natCast_mul 3 k)
@@ -12351,7 +12826,7 @@ private theorem gmr_loop_a2i37_step
   have hmapCan : mapAlloc.canWrite (mapOff + 24 * k + 8) 8 = true :=
     gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
       mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 8)
-  obtain ⟨st', zs, hrun, hframes', hstatus, hrt'⟩ :=
+  obtain ⟨st', zs, hrun, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_run_a2i37_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
       st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
       argvBlk argvAlloc strBlk strOff sbytes
@@ -12362,7 +12837,7 @@ private theorem gmr_loop_a2i37_step
       hinv.argvNeFrame hstrNeF hinv.mapBlkMem hinv.curBound16 hinv.curAlign8
       hmapCan hinv.mapNeErrno hinv.mapNeFrame hinv.mapNeGlob hinv.mapNeStr
       45 gmr_at_37_exact last
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
   exact hrun
 
 private theorem gmr_loop_a2i46_step
@@ -12395,7 +12870,9 @@ private theorem gmr_loop_a2i46_step
           (if decide (zs ≠ 0) then 47 else 54) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
-      PinnedRuntimeInvariant ctx st' := by
+      PinnedRuntimeInvariant ctx st' ∧
+      A2iPostMap mapAlloc st'.obj mapBlk (mapOff + 24 * k) 16 ∧
+      A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) 16 := by
   have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
   have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
     simpa using (Int.natCast_mul 3 k)
@@ -12423,7 +12900,7 @@ private theorem gmr_loop_a2i46_step
   have hmapCan : mapAlloc.canWrite (mapOff + 24 * k + 16) 8 = true :=
     gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
       mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 16)
-  obtain ⟨st', zs, hrun, hframes', hstatus, hrt'⟩ :=
+  obtain ⟨st', zs, hrun, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_run_a2i46_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
       st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
       argvBlk argvAlloc strBlk strOff sbytes l u
@@ -12434,7 +12911,39 @@ private theorem gmr_loop_a2i46_step
       hinv.argvNeFrame hstrNeF hinv.mapBlkMem hinv.curBound24 hinv.curAlign16
       hmapCan hloadL hloadU hl0 hl1 hu0 hu1 hinv.mapNeErrno hinv.mapNeFrame
       hinv.mapNeGlob hinv.mapNeStr 54 gmr_at_46_exact last
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
   exact hrun
+
+/-- After the `upper` (offset 0) and `lower` (offset 8) writes of one loop
+iteration, the upper field written first survives the lower write, and both
+fields load their normalized `u64` writes with the map-block shape intact. -/
+private theorem gmr_map_fields_after_upper_lower
+    (st st1 st2 : WState) (fb mapBlk : Block) (base : Offset)
+    (mapAlloc1 mapAlloc2 : Alloc)
+    (h1pres : A2iPreserve st st1 fb mapBlk base 0)
+    (h1post : A2iPostMap mapAlloc1 st1.obj mapBlk base 0)
+    (h2pres : A2iPreserve st1 st2 fb mapBlk base 8)
+    (h2post : A2iPostMap mapAlloc2 st2.obj mapBlk base 8) :
+    ∃ u l : Int,
+      loadScalar st2.obj { block := mapBlk, off := base } .u64 = .ok (.int u) ∧
+      0 ≤ u ∧ u < (2 : Int) ^ 64 ∧
+      loadScalar st2.obj { block := mapBlk, off := base + 8 } .u64 = .ok (.int l) ∧
+      0 ≤ l ∧ l < (2 : Int) ^ 64 ∧
+      ∃ blkM : Alloc, st2.obj.mem.blocks mapBlk = some blkM ∧
+        blkM.size = mapAlloc2.size ∧ blkM.writable = mapAlloc2.writable := by
+  rcases h1post with ⟨_, z1, hload1, hz10, hz11⟩
+  rcases h2post with ⟨hshape2, z2, hload2, hz20, hz21⟩
+  refine ⟨Val.normalize 64 z1, Val.normalize 64 z2, ?_, hz10, hz11,
+    hload2, hz20, hz21, hshape2⟩
+  have hdisj :
+      ({ block := mapBlk, off := base } : Ref).off + Chunk.size .u64 ≤
+          base + 8 ∨
+        base + 8 + 8 ≤ ({ block := mapBlk, off := base } : Ref).off := by
+    left
+    simp [Chunk.size]
+  have hpres := h2pres.mapDisjoint { block := mapBlk, off := base } .u64 .u64
+    rfl rfl hdisj
+  rw [hpres]
+  exact hload1
 
 end Sealean.Newuidmap.Bridge
