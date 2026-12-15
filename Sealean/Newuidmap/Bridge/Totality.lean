@@ -6436,12 +6436,12 @@ private theorem gmr_eval_intConst_i32_apply
   rw [gmr_eval_intConst_i32]
   exact totality_evalM_pure_apply (Val.int (Val.normalize 32 v)) st
 
-private theorem gmr_eval_cast_null_ptr_ptr_i8
+private theorem gmr_eval_cast_null_ptr_void
     (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) :
     Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2)
-      (.cast (.ptr (.ptr .i8)) (.intConst 0 .i32)) st =
+      (.cast (.ptr .void) (.intConst 0 .i32)) st =
       .ok (st, .normal, some (.ptr 0 0)) := by
-  rw [evalExpr_cast_rfl ctx h (fuel + 1) (.ptr (.ptr .i8)) (.intConst 0 .i32)]
+  rw [evalExpr_cast_rfl ctx h (fuel + 1) (.ptr .void) (.intConst 0 .i32)]
   rw [totality_evalM_bind_apply]
   rw [gmr_eval_intConst_i32 ctx h fuel 0]
   rw [ev_pure_bind_apply']
@@ -6499,6 +6499,62 @@ private theorem gmr_eval_addr_memberPtr_m
   rw [hlv]
   dsimp only
   rw [totality_evalM_pure_apply]
+
+private def a2iDeclExpr (pc idx : Nat) : TExpr :=
+  match a2iDeclInit pc idx with
+  | some (.expr e) => e
+  | _ => .intConst 0 .i32
+
+private def gmrA2iAddrField (field : String) (fieldOff : Nat) : TExpr :=
+  .unary .address
+    (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+      "map_range" field fieldOff none none .u64) (.ptr .u64)
+
+private def gmrA2iNullPtrExpr : TExpr :=
+  .cast (.ptr .void) (.intConst 0 .i32)
+
+private def gmrA2iMaxConstExpr : TExpr :=
+  .binary .sub
+    (.binary .add
+      (.binary .mul (.intConst 2147483647 .i32) (.intConst 2 .u32) .u32)
+      (.intConst 1 .u32) .u32)
+    (.intConst 1 .i32) .u32
+
+private theorem gmr_a2i_init_28_0 :
+    a2iDeclExpr 28 0 = gmrA2iAddrField "upper" 0 := by rfl
+private theorem gmr_a2i_init_37_0 :
+    a2iDeclExpr 37 0 = gmrA2iAddrField "lower" 8 := by rfl
+private theorem gmr_a2i_init_46_0 :
+    a2iDeclExpr 46 0 = gmrA2iAddrField "count" 16 := by rfl
+
+private theorem gmr_a2i_init_28_1 : a2iDeclExpr 28 1 = gmrA2iNullPtrExpr := by rfl
+private theorem gmr_a2i_init_37_1 : a2iDeclExpr 37 1 = gmrA2iNullPtrExpr := by rfl
+private theorem gmr_a2i_init_46_1 : a2iDeclExpr 46 1 = gmrA2iNullPtrExpr := by rfl
+
+private theorem gmr_a2i_init_28_2 :
+    a2iDeclExpr 28 2 = .intConst 0 .i32 := by rfl
+private theorem gmr_a2i_init_37_2 :
+    a2iDeclExpr 37 2 = .intConst 0 .i32 := by rfl
+private theorem gmr_a2i_init_46_2 :
+    a2iDeclExpr 46 2 = .intConst 1 .i32 := by rfl
+
+private theorem gmr_a2i_init_28_3 :
+    a2iDeclExpr 28 3 = gmrA2iMaxConstExpr := by rfl
+private theorem gmr_a2i_init_37_3 :
+    a2iDeclExpr 37 3 = gmrA2iMaxConstExpr := by rfl
+
+private theorem gmr_a2i_status_none_28 : a2iDeclInit 28 4 = none := by rfl
+private theorem gmr_a2i_status_none_37 : a2iDeclInit 37 4 = none := by rfl
+private theorem gmr_a2i_status_none_46 : a2iDeclInit 46 4 = none := by rfl
+
+private theorem gmr_eval_max_const
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      gmrA2iMaxConstExpr st =
+      .ok (st, .normal,
+        some (.int (Val.normalize 32 ((2147483647 * 2 + 1) - 1)))) := by
+  unfold gmrA2iMaxConstExpr
+  rfl
 
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
