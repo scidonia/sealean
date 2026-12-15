@@ -1480,9 +1480,10 @@ external recorded inputs rather than paths created in this checkout:
   recorded copy is an external input.
 - `SOURCE_CHECKOUT` is the pinned shadow-utils checkout at commit
   `038dee1daf6f100f1c5f290d70c0f2aff79c6b37` (HEAD), produced by the clone
-  steps in §11 and
-  [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
-  §11 at `SOURCE_CHECKOUT`.
+  steps in §11 and supplied to the admission study as caller-provided pinned
+  source
+  ([newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
+  §2).
 - `SOURCE_ROOT` and `BUILD_ROOT` are literal AST-embedded path-prefix filter
   strings recorded in `tests/newuidmap/bridge/pinned/pin.tsv` rows
   `root/source` and `root/build` (see
