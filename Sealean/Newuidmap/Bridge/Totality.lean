@@ -602,7 +602,7 @@ def PinnedHelperPre (unit entry : String) (st : WState) (args : List Val) : Prop
   | "idmapping", "seprintf" =>
       ∃ (dst dstEnd fmt : Val) (rest : List Val),
         args = dst :: dstEnd :: fmt :: rest ∧
-        (dst = .ptr 0 0 ∨ ∃ b o, dst = .ptr b o)
+        (dst = .ptr 0 0 ∨ ∃ b o, b ≠ exitBoundaryBlock ∧ dst = .ptr b o)
   | "newuidmap", "verify_range" => ∃ (pw range : Val), args = [pw, range]
   | "open", "samedev_openat" =>
       ∃ (dirfd flags : Int) (path : Val),
@@ -619,8 +619,8 @@ and invariant continuation. -/
 def PinnedHelperPost (unit entry : String) (_ranges : Nat) (st : WState)
     (args : List Val) (st' : WState) (v : Val) : Prop :=
   match unit, entry with
-  | "shadowlog", "log_get_logfd" => ∃ b o, v = .ptr b o
-  | "shadowlog", "log_get_progname" => ∃ b o, v = .ptr b o
+  | "shadowlog", "log_get_logfd" => ∃ b o, b ≠ exitBoundaryBlock ∧ v = .ptr b o
+  | "shadowlog", "log_get_progname" => ∃ b o, b ≠ exitBoundaryBlock ∧ v = .ptr b o
   | "idmapping", "strtou_noneg" =>
       ∃ (z zs : Int) (sb : Block) (so : Offset) (s : Val) (base lo hi : Int),
         args = [s, .ptr 0 0, .int base, .int lo, .int hi, .ptr sb so] ∧
@@ -632,7 +632,7 @@ def PinnedHelperPost (unit entry : String) (_ranges : Nat) (st : WState)
       ∃ n s : Nat, args = [.int (n : Int), .int (s : Int)] ∧
         n < 2 ^ 64 ∧ s < 2 ^ 64 ∧
         (v = .ptr 0 0 ∨ ∃ (b : Block) (blk : Alloc),
-          b ≠ Sealean.Extern.errnoBlock ∧
+          b ≠ Sealean.Extern.errnoBlock ∧ b ≠ exitBoundaryBlock ∧
           v = .ptr b 0 ∧ st'.obj.mem.blocks b = some blk ∧
           n * s ≤ blk.size ∧ blk.canWrite 0 (n * s) = true)
   | "idmapping", "exit_if_null_" =>
@@ -641,7 +641,8 @@ def PinnedHelperPost (unit entry : String) (_ranges : Nat) (st : WState)
          (p ≠ .ptr 0 0 ∧ v = .undef))
   | "idmapping", "seprintf" =>
       ∃ (dst dstEnd fmt : Val) (rest : List Val),
-        args = dst :: dstEnd :: fmt :: rest ∧ (v = .ptr 0 0 ∨ v = dst)
+        args = dst :: dstEnd :: fmt :: rest ∧
+        (v = .ptr 0 0 ∨ (v = dst ∧ ¬ ExitBoundaryResult v))
   | "newuidmap", "verify_range" => v = .int 0 ∨ v = .int 1
   | "open", "samedev_openat" => ∃ z : Int, v = .int z
   | "write_full", "write_full" => v = .int 0 ∨ v = .int (-1)
@@ -700,17 +701,18 @@ def PinnedHelperContract (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
             callWith ctx o (machineAt ctx o depth) (fuel + 1)
               (.direct entry false) args ret st =
               .ok (st', .normal, some v) ∧
+            ¬ ExitBoundaryResult v ∧
             PinnedRuntimeInvariant ctx st' ∧
             PinnedHelperPreserves unit entry args st st' ∧
             PinnedHelperPost unit entry ranges st args st' v) ∨
-         (∃ code : Nat,
+         (unit = "idmapping" ∧ entry = "exit_if_null_" ∧
             callWith ctx o (machineAt ctx o depth) (fuel + 1)
               (.direct entry false) args ret st =
-              .ok (st', .ret (some (exitBoundaryVal code)), none) ∧
+              .ok (st', .ret (some (exitBoundaryVal 13)), none) ∧
             PinnedRuntimeInvariant ctx st' ∧
             PinnedHelperPreserves unit entry args st st' ∧
             PinnedHelperPost unit entry ranges st args st'
-              (exitBoundaryVal code)))
+              (exitBoundaryVal 13)))
 
 def PinnedProfileContract (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat) : Prop :=
   PinnedHelperContract ctx o ranges "shadowlog" "log_get_logfd" ∧
@@ -3473,6 +3475,14 @@ theorem totality_resolve_verify_range (caller : String) :
   · rfl
   · decide
 
+private theorem totality_not_exitBoundaryResult_of_isExit_none {v : Val}
+    (h : isExitBoundaryVal v = none) : ¬ ExitBoundaryResult v := by
+  rintro ⟨code, rfl⟩
+  have hsome : isExitBoundaryVal (exitBoundaryVal code) = some code :=
+    isExitBoundaryVal_eq_some_iff.mpr rfl
+  rw [hsome] at h
+  cases h
+
 theorem totality_zeroStub_contract
     (o : ExternOracle) (ranges : Nat)
     (unit entry : String) (s : FuncRef) (v : Val) (t : OTy) (c : Chunk)
@@ -3508,7 +3518,8 @@ theorem totality_zeroStub_contract
     totality_zeroStub_callWith totalityModelCtx o d k cur entry s args ret st v t c
       hcur hres' hparams hbody hsize hscalar hnotvoid hcty hc hcs hconv hconvV
       hcanon hnotExit
-  refine ⟨st', Or.inl ⟨v, hcall, ?_, ?_, ?_⟩⟩
+  refine ⟨st', Or.inl ⟨v, hcall, ?_, ?_, ?_, ?_⟩⟩
+  · exact totality_not_exitBoundaryResult_of_isExit_none hnotExit
   · exact hshape.runtimeInvariant hr
   · exact hshape.preserves unit entry args
   · exact hpost st st' args hpre
@@ -3522,7 +3533,7 @@ theorem totality_helper_log_get_logfd (o : ExternOracle) (ranges : Nat) :
     (by rfl) (by rfl) (totality_canonical_ptr .void 0 0) (by decide) ?_
   intro st st' args _hpre
   unfold PinnedHelperPost
-  exact ⟨0, 0, rfl⟩
+  exact ⟨0, 0, by decide, rfl⟩
 
 theorem totality_helper_log_get_progname (o : ExternOracle) (ranges : Nat) :
     PinnedHelperContract totalityModelCtx o ranges "shadowlog" "log_get_progname" := by
@@ -3533,7 +3544,7 @@ theorem totality_helper_log_get_progname (o : ExternOracle) (ranges : Nat) :
     (by rfl) (by rfl) (totality_canonical_ptr .i8 0 0) (by decide) ?_
   intro st st' args _hpre
   unfold PinnedHelperPost
-  exact ⟨0, 0, rfl⟩
+  exact ⟨0, 0, by decide, rfl⟩
 
 theorem totality_helper_maps_lower_root (o : ExternOracle) (ranges : Nat) :
     PinnedHelperContract totalityModelCtx o ranges "idmapping" "maps_lower_root" := by
@@ -3656,7 +3667,9 @@ theorem totality_helper_strtou_noneg (o : ExternOracle) (ranges : Nat) :
     simp only [callWith, totality_evalM_get_bind, hcur, hres', Bool.false_eq_true,
       ite_false, machineAt]
     exact hrun
-  refine ⟨st', Or.inl ⟨.int 0, hcall, ?_, ?_, ?_⟩⟩
+  have hnotExit0 : ¬ ExitBoundaryResult (.int 0) :=
+    totality_not_exitBoundaryResult_of_isExit_none rfl
+  refine ⟨st', Or.inl ⟨.int 0, hcall, hnotExit0, ?_, ?_, ?_⟩⟩
   · exact hshape.runtimeInvariant hr hsafe
   · exact hshape.preserves_strtou ⟨s, base, lo, hi, b0, p0, hargs⟩
   · exact hpost
@@ -3691,7 +3704,7 @@ theorem totality_helper_exit_if_null_ (o : ExternOracle) (ranges : Nat) :
       simp only [callWith, totality_evalM_get_bind, hcur, hres', Bool.false_eq_true,
         ite_false, machineAt]
       exact hrun
-    refine ⟨st', Or.inr ⟨13, hcall, ?_, ?_, ?_⟩⟩
+    refine ⟨st', Or.inr ⟨rfl, rfl, hcall, ?_, ?_, ?_⟩⟩
     · exact hshape.runtimeInvariant hr
     · exact hshape.preserves "idmapping" "exit_if_null_" args
     · exact hpost
@@ -3710,7 +3723,9 @@ theorem totality_helper_exit_if_null_ (o : ExternOracle) (ranges : Nat) :
       simp only [callWith, totality_evalM_get_bind, hcur, hres', Bool.false_eq_true,
         ite_false, machineAt]
       exact hrun
-    refine ⟨st', Or.inl ⟨.undef, hcall, ?_, ?_, ?_⟩⟩
+    have hnotExitU : ¬ ExitBoundaryResult (.undef : Val) :=
+      totality_not_exitBoundaryResult_of_isExit_none rfl
+    refine ⟨st', Or.inl ⟨.undef, hcall, hnotExitU, ?_, ?_, ?_⟩⟩
     · exact hshape.runtimeInvariant hr
     · exact hshape.preserves "idmapping" "exit_if_null_" args
     · exact hpost
