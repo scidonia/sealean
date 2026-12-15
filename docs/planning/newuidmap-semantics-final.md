@@ -573,14 +573,20 @@ recorded here.
 
 ## 8. Observed final gate results
 
-The full final gate ran on committed HEAD
+The full final gate first ran on committed HEAD
 `de720e9df0760814d72ee31a4918ecb84903ebfe`, tree
-`b3a187fdb507ec53bc4cc55c84219a2fce334f13`, with clean status 0. All 20 gate
-commands exited 0. The observed log is
+`b3a187fdb507ec53bc4cc55c84219a2fce334f13`, with clean status 0, and then on
+the final recorded gate commit
+`c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
+`6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, with clean status 0. All 20 gate
+commands exited 0 on both runs (`RC=0`). The first log is
 `evidence-d5/final-gates-de720e9.log` with sha256
-`8eb03a4147aacfc0f327bde4fe5daddc1ed64733f7d21361731d8eda088cbb7f`. The gate
-ran on `de720e9`, and the final committed-tree rerun is kept beside the gate
-script `evidence-d5/final-gates.sh`; no different head is claimed.
+`8eb03a4147aacfc0f327bde4fe5daddc1ed64733f7d21361731d8eda088cbb7f`; the log
+for the run on `c87141d` is `evidence-d5/final-gates-c87141d.log` with sha256
+`8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`. A
+subsequent documentation-only amendment is re-run on the final committed tree,
+with its log kept beside the gate script `evidence-d5/final-gates.sh` as
+`evidence-d5/final-gates-final.log`.
 
 The admission `--import` and `--witness` modes were not run in this gate:
 `shim-nss.sh` requires a configured build directory holding `config.h`, and

@@ -318,6 +318,16 @@ color and fails closed on a dump it cannot read, and the driver fails a unit
 that imports no definition, so an empty unit is a failed row rather than a
 pass. The delivered `nss` row checks 13 functions.
 
+**Provenance.** The `--witness` and `--import` blocks shown in A7 are historical
+recordings from the admission gate run with the configured build. The D5 final
+gate did not run those modes: `shim-nss.sh` requires the configured build's
+`config.h`, which is unavailable, so the final gate ran
+`--closure --registry --negative --source DIR`, `--docs`, and direct
+`TypeRun.lean` over the recorded dumps and the NSS root. That direct run
+produced the current
+`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row
+pinned below.
+
 **Actor.** A developer running the whole-program checker driver from the
 repository root on the host that holds the pinned shadow-utils tree and its
 configured build.
@@ -469,6 +479,13 @@ no definition` and exits 1, while the plain shim dump gives the `functions=13`
 row pinned above.
 
 ### A4 — expression evaluation witnesses
+
+**Provenance.** The `--witness` invocation of the admission gate (EvalRun and
+ExecRun over the shim output) is a historical recording from the admission gate
+run with the configured build; the D5 final gate did not run `--witness` or
+`--import`, supplying the typed rows through direct `TypeRun.lean` over the
+recorded dumps and the NSS root. The EvalRun contract and its 53 witness rows
+below are retained as recorded.
 
 **Actor.** A developer running the expression-evaluation driver from the
 repository root.

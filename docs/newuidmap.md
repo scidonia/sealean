@@ -917,19 +917,31 @@ remaining measured gaps X2–X6 between this executor and a whole-body execution
 
 ## 15. The admission gate
 
-The gate is `tests/newuidmap/refinement/admission/run.sh`. Four invocations were
-observed from the repository root. The blocks and their prose counts below are
-the page's recording in
+The gate is `tests/newuidmap/refinement/admission/run.sh`. Recorded provenance:
+the four invocations and their blocks below are historical recordings from the
+admission gate run with the configured build on the recording host. The D5
+final gate did not run the `--witness` or `--import` invocations: `shim-nss.sh`
+requires a configured build directory holding `config.h`, and the configured
+build tree and raw `config.h` are unavailable. The final gate ran
+`--closure --registry --negative --source DIR`, `--docs`, and direct
+`TypeRun.lean` over the recorded dumps and the NSS root; that direct run
+produced the current
+`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row.
+The historical blocks and pass totals are retained below as recorded and are
+not presented as current D5 observations.
+
+Four invocations were recorded from the repository root. The blocks and their
+prose counts below are the historical recording in
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
 §14.10: the `--witness` invocation printed 53 witness rows, 36 statement rows,
-18 `init <unit>` rows and `55 passed`. A fresh run of the same invocations, made
-for this record on the recording host, printed 5 passed for the scope driver and
+18 `init <unit>` rows and `55 passed`. A historical rerun of the same
+invocations on the recording host printed 5 passed for the scope driver and
 9 for the link driver in the closure group, 5 for the registry group, 5 for the
 negative group, 55 for the witness group, 25 for the import group with
-`PASS import-deterministic`, and 2 for the docs group. The same run gave the
-units gate `21 passed`, the pilot gate `22 passed`, and the environment gate
-`24 passed` with `PASS docs-guards (26)`; the admission, units, pilot and
-environment gate scripts all exited 0.
+`PASS import-deterministic`, and 2 for the docs group. The same historical run
+gave the units gate `21 passed`, the pilot gate `22 passed`, and the
+environment gate `24 passed` with `PASS docs-guards (26)`; the admission,
+units, pilot and environment gate scripts all exited 0.
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -976,14 +988,16 @@ PASS negative-drop-scope
 PASS mode negative
 ```
 
-The `--witness` invocation (with `--dumps "$HOME/r0-build2/admission"`,
-`--source "$HOME/shadow-src"` and `--build "$HOME/r0-build2"`) prints
+**Historical recording.** The `--witness` invocation (with
+`--dumps "$HOME/r0-build2/admission"`, `--source "$HOME/shadow-src"` and
+`--build "$HOME/r0-build2"`) prints
 `PASS axioms`, then 53 `PASS witness <row>` rows and the expression driver's own
 `53 passed, 0 failed`; then the 36 statement rows, `PASS init program`, the 18
 `PASS init <unit>: globals=<n> strings=<m>` rows, ending with
 `55 passed, 0 failed`; then `PASS mode witness`.
 
-The third invocation types and initialises the imported units twice:
+**Historical recording.** The third invocation types and initialises the
+imported units twice:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -1026,7 +1040,8 @@ D2a's typed-zero tentative-global allocation moved the `nss` file-scope
 tentative globals into `typed.globals`, so the historical `globals=0` row must
 not be used as current.
 
-The fourth invocation checks the admission page's §14.10:
+The fourth invocation checks the admission page's §14.10 and was part of the D5
+final gate:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh --docs
@@ -1497,15 +1512,21 @@ The command set above is the final D5 gate on committed bytes; the observed
 per-gate results, the log digest and the `Publication.lean` receipt are
 recorded in
 [newuidmap-semantics-final.md](planning/newuidmap-semantics-final.md) §5 and
-§8. The admission `--import` and `--witness` modes are not part of the final
-gate: `shim-nss.sh` requires a configured build directory holding `config.h`,
-and the configured build tree and raw `config.h` are unavailable (final page §7
-and pinned page §1 and §6). The admission closure/registry/negative modes, the
-admission docs tokens and direct `TypeRun.lean` over the recorded dumps supply
-the observed typed rows. The gate ran on committed `de720e9`, and the final
-committed-tree rerun log is kept with the gate evidence; no different head is
-claimed. Each command is the programme's own check, and the item pages record
-their own observed rows. The C-semantics runs the item pages record used
+§8. The admission `--import` and `--witness` commands in the earlier §15
+recording are historical: `shim-nss.sh` requires a configured build directory
+holding `config.h`, and the configured build tree and raw `config.h` are
+unavailable (final page §7 and pinned page §1 and §6). The final gate ran the
+admission closure/registry/negative modes, the admission docs tokens and direct
+`TypeRun.lean` over the recorded dumps and the NSS root, which supplies the
+observed typed rows. The gate ran on committed `de720e9` and then on the final
+recorded gate commit `c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
+`6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, whose log
+`evidence-d5/final-gates-c87141d.log` has sha256
+`8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`. A
+subsequent documentation-only amendment is re-run on the final committed tree,
+with its log kept beside the gate script as
+`evidence-d5/final-gates-final.log`. Each command is the programme's own check,
+and the item pages record their own observed rows. The C-semantics runs the item pages record used
 `$HOME/r0-build3` (authorization and coverage, the two pages that name roots).
 The refinement block above writes `$HOME/r0-build2` because that is the root the
 R0–R8 gates were recorded with; the two citations are not interchangeable, and

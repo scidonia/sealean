@@ -748,8 +748,16 @@ prints the bare `PASS init program`; each unit row prints its own
 ### 14.10 The gate and its observed output
 
 The gate is `tests/newuidmap/refinement/admission/run.sh`. Four invocations
-were observed from the repository root on the recording host; each exits 0
-when every selected mode passed.
+were recorded from the repository root on the recording host; each exits 0
+when every selected mode passed. These four blocks and their pass totals are
+historical recordings from the admission gate run with the configured build,
+not current D5 observations. The D5 final gate did not run the `--witness` or
+`--import` invocations: `shim-nss.sh` requires a configured build directory
+holding `config.h`, and the configured build tree and raw `config.h` are
+unavailable. The final gate ran `--closure --registry --negative --source DIR`,
+`--docs`, and direct `TypeRun.lean` over the recorded dumps and the NSS root;
+that direct run produced the current
+`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row.
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -796,7 +804,8 @@ PASS negative-drop-scope
 PASS mode negative
 ```
 
-The second invocation covers the expression and statement witnesses:
+**Historical recording.** The second invocation covers the expression and
+statement witnesses:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -809,7 +818,8 @@ expression driver's own `53 passed, 0 failed`; then the 36 statement rows,
 `PASS init program`, the 18 `PASS init <unit>: globals=<n> strings=<m>` rows,
 ending with `55 passed, 0 failed`; then `PASS mode witness`.
 
-The third invocation types and initialises the imported units twice:
+**Historical recording.** The third invocation types and initialises the
+imported units twice:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
