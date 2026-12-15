@@ -6901,7 +6901,10 @@ private theorem gmr_a2i_init_n_field
       (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
     (hblk : st.obj.mem.blocks f.block = some blk)
     (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
-    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 4)
+    ∃ obj',
+      storeScalar st.obj { block := f.block, off := 48 } (.ptr .u64)
+        (.ptr mapBlk (mapOff + fieldOff)) = .ok obj' ∧
+      Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 4)
       { block := f.block, off := 48 } (.ptr .u64)
       (.expr (gmrA2iAddrField field fieldOff)) st =
       .ok (st.setObj obj', .normal, some ()) ∧
@@ -6921,14 +6924,17 @@ private theorem gmr_a2i_init_n_field
     { block := f.block, off := 48 } (gmrA2iAddrField field fieldOff) st st
     (.ptr mapBlk (mapOff + fieldOff)) (.ptr mapBlk (mapOff + fieldOff)) obj'
     hev rfl hstore
-  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+  exact ⟨obj', hstore, hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
 
 private theorem gmr_a2i_init_endp
     (ctx : ExecCtx) (m : Machine) (fuel : Nat)
     (st : WState) (f : Frame) (blk : Alloc)
     (hblk : st.obj.mem.blocks f.block = some blk)
     (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
-    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 3)
+    ∃ obj',
+      storeScalar st.obj { block := f.block, off := 56 } (.ptr (.ptr .i8))
+        (.ptr 0 0) = .ok obj' ∧
+      Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 3)
       { block := f.block, off := 56 } (.ptr (.ptr .i8))
       (.expr gmrA2iNullPtrExpr) st =
       .ok (st.setObj obj', .normal, some ()) ∧
@@ -6945,7 +6951,7 @@ private theorem gmr_a2i_init_endp
   have hinit := gmr_initInto_ptr_ptr_i8 ctx (machineHooks m) (fuel + 2)
     { block := f.block, off := 56 } gmrA2iNullPtrExpr st st
     (.ptr 0 0) (.ptr 0 0) obj' hev rfl hstore
-  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+  exact ⟨obj', hstore, hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
 
 private theorem gmr_a2i_init_min
     (ctx : ExecCtx) (m : Machine) (fuel : Nat)
@@ -6954,7 +6960,9 @@ private theorem gmr_a2i_init_min
     (hkeep64 : Val.normalize 64 c = c)
     (hblk : st.obj.mem.blocks f.block = some blk)
     (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
-    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 2)
+    ∃ obj',
+      storeScalar st.obj { block := f.block, off := 64 } .u64 (.int c) = .ok obj' ∧
+      Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 2)
       { block := f.block, off := 64 } .u64
       (.expr (.intConst c .i32)) st =
       .ok (st.setObj obj', .normal, some ()) ∧
@@ -6976,14 +6984,17 @@ private theorem gmr_a2i_init_min
   have hinit := gmr_initInto_u64 ctx (machineHooks m) (fuel + 1)
     { block := f.block, off := 64 } (.intConst c .i32) st st
     (.int c) (.int c) obj' hev hconv hstore
-  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+  exact ⟨obj', hstore, hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
 
 private theorem gmr_a2i_init_max_const
     (ctx : ExecCtx) (m : Machine) (fuel : Nat)
     (st : WState) (f : Frame) (blk : Alloc)
     (hblk : st.obj.mem.blocks f.block = some blk)
     (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
-    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 5)
+    ∃ obj',
+      storeScalar st.obj { block := f.block, off := 72 } .u64
+        (.int 4294967294) = .ok obj' ∧
+      Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 5)
       { block := f.block, off := 72 } .u64
       (.expr gmrA2iMaxConstExpr) st =
       .ok (st.setObj obj', .normal, some ()) ∧
@@ -7009,7 +7020,7 @@ private theorem gmr_a2i_init_max_const
   have hinit := gmr_initInto_u64 ctx (machineHooks m) (fuel + 4)
     { block := f.block, off := 72 } gmrA2iMaxConstExpr st st
     (.int 4294967294) (.int 4294967294) obj' hev hconv hstore
-  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+  exact ⟨obj', hstore, hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
 
 private theorem gmr_a2i_init_max_count
     (ctx : ExecCtx) (m : Machine) (fuel : Nat)
@@ -7027,7 +7038,11 @@ private theorem gmr_a2i_init_max_count
     (hu0 : 0 ≤ u) (hu1 : u < (2 : Int) ^ 64)
     (hblk : st.obj.mem.blocks f.block = some blk)
     (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
-    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 8)
+    ∃ obj',
+      storeScalar st.obj { block := f.block, off := 72 } .u64
+        (.int (Val.normalize 64 (4294967295 - (if l > u then l else u)))) =
+        .ok obj' ∧
+      Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 8)
       { block := f.block, off := 72 } .u64
       (.expr gmrA2iMaxCountExpr) st =
       .ok (st.setObj obj', .normal, some ()) ∧
@@ -7058,7 +7073,632 @@ private theorem gmr_a2i_init_max_count
     (.int (Val.normalize 64 (4294967295 - (if l > u then l else u))))
     (.int (Val.normalize 64 (4294967295 - (if l > u then l else u))))
     obj' hev hconv hstore
-  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+  exact ⟨obj', hstore, hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+
+/-! ### PC28 a2i statement-expression condition infrastructure -/
+
+private def gmrA2iCodeW (pc : Nat) : List Instr :=
+  .enterScope :: (gmrA2iCode pc ++ [.exitScope])
+
+private theorem gmr_a2i28_decl_name_0 : a2iDeclName 28 0 = "n_" := by rfl
+private theorem gmr_a2i28_decl_name_1 : a2iDeclName 28 1 = "endp_" := by rfl
+private theorem gmr_a2i28_decl_name_2 : a2iDeclName 28 2 = "min_" := by rfl
+private theorem gmr_a2i28_decl_name_3 : a2iDeclName 28 3 = "max_" := by rfl
+private theorem gmr_a2i28_decl_name_4 : a2iDeclName 28 4 = "status" := by rfl
+
+private theorem gmr_a2i28_decl_ty_0 : a2iDeclTy 28 0 = .ptr .u64 := by rfl
+private theorem gmr_a2i28_decl_ty_1 : a2iDeclTy 28 1 = .ptr (.ptr .i8) := by rfl
+private theorem gmr_a2i28_decl_ty_2 : a2iDeclTy 28 2 = .u64 := by rfl
+private theorem gmr_a2i28_decl_ty_3 : a2iDeclTy 28 3 = .u64 := by rfl
+private theorem gmr_a2i28_decl_ty_4 : a2iDeclTy 28 4 = .i32 := by rfl
+
+private theorem gmr_a2i28_decl_init_0 :
+    a2iDeclInit 28 0 = some (.expr (gmrA2iAddrField "upper" 0)) := by rfl
+private theorem gmr_a2i28_decl_init_1 :
+    a2iDeclInit 28 1 = some (.expr gmrA2iNullPtrExpr) := by rfl
+private theorem gmr_a2i28_decl_init_2 :
+    a2iDeclInit 28 2 = some (.expr (.intConst 0 .i32)) := by rfl
+private theorem gmr_a2i28_decl_init_3 :
+    a2iDeclInit 28 3 = some (.expr gmrA2iMaxConstExpr) := by rfl
+private theorem gmr_a2i28_decl_init_4 : a2iDeclInit 28 4 = none := by rfl
+
+private def gmrA2i28CallExpr : TExpr :=
+  .call (.ident "strtou_noneg" .func
+      (.func .u64 [(.ptr .i8), (.ptr (.ptr .i8)), .i32, .u64, .u64, (.ptr .i32)] false))
+    [(.subscript (.ident "argv" .local (.ptr (.ptr .i8)))
+        (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32) (.ptr .i8)),
+     (.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))),
+     (.intConst 0 .i32),
+     (.ident "min_" .local .u64),
+     (.ident "max_" .local .u64),
+     (.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+    .direct .u64
+
+private theorem gmr_a2i28_eval_5 :
+    a2iEvalAt 28 5 =
+      .assign .assign
+        (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64)
+        gmrA2i28CallExpr .u64 := by rfl
+
+private theorem gmr_a2i28_jf_6 :
+    a2iJfCondAt 28 6 =
+      .binary .ne (.ident "status" .local .i32) (.intConst 0 .i32) .i32 := by rfl
+private theorem gmr_a2i28_jf_pc_6 : a2iJfPcAt 28 6 = 8 := by rfl
+
+private theorem gmr_a2i28_eval_7 :
+    a2iEvalAt 28 7 =
+      .assign .assign
+        (.unary .indirection
+          (.call (.ident "__errno_location" .libFunc
+            (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32)
+        (.ident "status" .local .i32) .i32 := by rfl
+
+private theorem gmr_a2i28_eval_9 :
+    a2iEvalAt 28 9 =
+      .unary .minus
+        (.unary .not (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32 := by rfl
+
+private theorem gmr_a2i28_jfCond :
+    gmrJfCond 28 =
+      .binary .eq
+        (.stmtExpr (gmrA2iBody 28) (gmrA2iVal 28) (gmrA2iTy 28))
+        (.unary .minus (.intConst 1 .i32) .i32) .i32 := by rfl
+
+private theorem gmr_a2i28_w_0 :
+    (gmrA2iCodeW 28)[0]? = some .enterScope := by rfl
+private theorem gmr_a2i28_w_1 :
+    (gmrA2iCodeW 28)[1]? = some (.decl (a2iDeclName 28 0)
+      (a2iDeclTy 28 0) (a2iDeclInit 28 0)) := by rfl
+private theorem gmr_a2i28_w_2 :
+    (gmrA2iCodeW 28)[2]? = some (.decl (a2iDeclName 28 1)
+      (a2iDeclTy 28 1) (a2iDeclInit 28 1)) := by rfl
+private theorem gmr_a2i28_w_3 :
+    (gmrA2iCodeW 28)[3]? = some (.decl (a2iDeclName 28 2)
+      (a2iDeclTy 28 2) (a2iDeclInit 28 2)) := by rfl
+private theorem gmr_a2i28_w_4 :
+    (gmrA2iCodeW 28)[4]? = some (.decl (a2iDeclName 28 3)
+      (a2iDeclTy 28 3) (a2iDeclInit 28 3)) := by rfl
+private theorem gmr_a2i28_w_5 :
+    (gmrA2iCodeW 28)[5]? = some (.decl (a2iDeclName 28 4)
+      (a2iDeclTy 28 4) (a2iDeclInit 28 4)) := by rfl
+private theorem gmr_a2i28_w_6 :
+    (gmrA2iCodeW 28)[6]? = some (.eval (a2iEvalAt 28 5)) := by rfl
+private theorem gmr_a2i28_w_7 :
+    (gmrA2iCodeW 28)[7]? = some (.jumpIfFalse (a2iJfCondAt 28 6) (a2iJfPcAt 28 6)) := by rfl
+private theorem gmr_a2i28_w_8 :
+    (gmrA2iCodeW 28)[8]? = some (.eval (a2iEvalAt 28 7)) := by rfl
+private theorem gmr_a2i28_w_9 :
+    (gmrA2iCodeW 28)[9]? = some .nop := by rfl
+private theorem gmr_a2i28_w_10 :
+    (gmrA2iCodeW 28)[10]? = some (.eval (a2iEvalAt 28 9)) := by rfl
+private theorem gmr_a2i28_w_11 :
+    (gmrA2iCodeW 28)[11]? = some .exitScope := by rfl
+
+private theorem gmr_normalize64_idem (x : Int) :
+    Val.normalize 64 (Val.normalize 64 x) = Val.normalize 64 x := by
+  unfold Val.normalize
+  have hpow : (2 : Int) ^ 64 = 18446744073709551616 := by decide
+  rw [hpow]
+  exact Int.emod_eq_of_lt (Int.emod_nonneg x (by decide)) (Int.emod_lt_of_pos x (by decide))
+
+private theorem gmr_signedValue_32_bounds (x : Int) :
+    -((2 : Int) ^ 31) ≤ Val.signedValue 32 x ∧ Val.signedValue 32 x < (2 : Int) ^ 31 := by
+  unfold Val.signedValue Val.normalize
+  dsimp only
+  have hp32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hp31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  rw [hp32, hp31]
+  have h0 : 0 ≤ x % 4294967296 :=
+    Int.emod_nonneg x (by decide : (4294967296 : Int) ≠ 0)
+  have h1 : x % 4294967296 < 4294967296 :=
+    Int.emod_lt_of_pos x (by decide : (0 : Int) < 4294967296)
+  by_cases h : x % 4294967296 < 2147483648
+  · rw [if_pos h]
+    exact ⟨by omega, h⟩
+  · rw [if_neg h]
+    exact ⟨by omega, by omega⟩
+
+private theorem gmr_decode_i32_int_bounds (cells : List MemVal) {z : Int}
+    (h : Chunk.decode .i32 cells = .int z) :
+    -((2 : Int) ^ 31) ≤ z ∧ z < (2 : Int) ^ 31 := by
+  unfold Chunk.decode at h
+  cases hd : Chunk.decodeBytes cells with
+  | none => simp [hd] at h
+  | some x =>
+      simp only [hd] at h
+      injection h with hz
+      subst hz
+      unfold Chunk.interpret
+      simp only [Chunk.signed, Chunk.size, if_true]
+      exact gmr_signedValue_32_bounds x
+
+private theorem gmr_loadScalar_i32_bounds {obj : ObjMem} {r : Ref} {z : Int}
+    (h : loadScalar obj r .i32 = .ok (.int z)) :
+    -((2 : Int) ^ 31) ≤ z ∧ z < (2 : Int) ^ 31 := by
+  unfold loadScalar at h
+  simp only [chunkOf?] at h
+  unfold Mem.load at h
+  simp only [Chunk.size, Chunk.align] at h
+  cases hb : obj.mem.blocks r.block with
+  | none => simp [hb] at h
+  | some blk =>
+      simp only [hb] at h
+      by_cases hgt : r.off + 4 > blk.size
+      · have hfalse : False := by simpa [hgt] using h
+        exact hfalse.elim
+      · simp [hgt] at h
+        by_cases hmod : r.off % 4 ≠ 0
+        · have hfalse : False := by simpa [hmod] using h
+          exact hfalse.elim
+        · have hmod0 : r.off % 4 = 0 := by
+            by_cases hz : r.off % 4 = 0
+            · exact hz
+            · exact absurd hz hmod
+          simp [hmod0] at h
+          by_cases hany : ∃ x, x < 4 ∧ (blk.data (r.off + x) == MemVal.undef) = true
+          · simp [hany] at h
+          · simp [hany] at h
+            exact gmr_decode_i32_int_bounds _ h
+
+private theorem gmr_convertFrom_i32_i32_canon {a : Int}
+    (h0 : 0 ≤ a) (h1 : a < (2 : Int) ^ 32) :
+    CTy.convertFrom .i32 .i32 (.int a) = .ok (.int a) := by
+  have hp32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hp31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have hnorma : Val.normalize 32 a = a := by
+    unfold Val.normalize
+    rw [hp32]
+    exact Int.emod_eq_of_lt h0 (by omega)
+  unfold CTy.convertFrom CTy.interpret CTy.intWidth?
+  show Except.ok (Val.int (Val.normalize 32 (Val.signedValue 32 a))) =
+    Except.ok (Val.int a)
+  unfold Val.signedValue
+  dsimp only
+  rw [hnorma, hp31, hp32]
+  by_cases ha : a < 2147483648
+  · rw [if_pos ha]
+    exact congrArg (fun z => Except.ok (Val.int z)) hnorma
+  · rw [if_neg ha]
+    have h := Int.add_emod (a - 4294967296) 4294967296 4294967296
+    have hNd : (4294967296 : Int) % 4294967296 = 0 := Int.emod_self
+    have hleft : a - 4294967296 + 4294967296 = a := by omega
+    rw [hleft, hNd, Int.add_zero] at h
+    have hmodN : ((a - 4294967296) % 4294967296) % 4294967296 =
+        (a - 4294967296) % 4294967296 :=
+      Int.emod_eq_of_lt (Int.emod_nonneg _ (by decide)) (Int.emod_lt_of_pos _ (by decide))
+    rw [hmodN] at h
+    rw [Int.emod_eq_of_lt h0 (by omega)] at h
+    have hgoal : Val.normalize 32 (a - 4294967296) = a := by
+      unfold Val.normalize
+      rw [hp32]
+      exact h.symm
+    exact congrArg (fun z => Except.ok (Val.int z)) hgoal
+
+private theorem gmr_applyBin_eq_i32 (obj : ObjMem) (a b : Int)
+    (ha0 : 0 ≤ a) (ha1 : a < (2 : Int) ^ 32)
+    (hb0 : 0 ≤ b) (hb1 : b < (2 : Int) ^ 32) :
+    applyBin obj .eq .i32 .i32 .i32 (.int a) (.int b) =
+      .ok (.int (if a = b then 1 else 0)) := by
+  have hca : CTy.commonArith .i32 .i32 = .i32 := by
+    simp [CTy.commonArith, CTy.promote, CTy.rank, CTy.isInteger, CTy.isUnsigned, CTy.intLike]
+  have hcfA := gmr_convertFrom_i32_i32_canon ha0 ha1
+  have hcfB := gmr_convertFrom_i32_i32_canon hb0 hb1
+  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_or, or_self, ite_false,
+    cmpOpOf, CTy.decay, hca, hcfA, hcfB]
+  simp only [Val.compare, CTy.toTy]
+  have hif : (if decide (a = b) = true then (1 : Int) else 0) =
+      (if a = b then (1 : Int) else 0) := by
+    by_cases hab : a = b <;> simp [hab]
+  simp only [hif]
+
+private theorem gmr_applyBin_ne_i32_signed (obj : ObjMem) (a b : Int)
+    (ha0 : -((2 : Int) ^ 31) ≤ a) (ha1 : a < (2 : Int) ^ 31)
+    (hb0 : -((2 : Int) ^ 31) ≤ b) (hb1 : b < (2 : Int) ^ 31) :
+    applyBin obj .ne .i32 .i32 .i32 (.int a) (.int b) =
+      .ok (.int (if a ≠ b then 1 else 0)) := by
+  have hca : CTy.commonArith .i32 .i32 = .i32 := by
+    simp [CTy.commonArith, CTy.promote, CTy.rank, CTy.isInteger, CTy.isUnsigned, CTy.intLike]
+  have hcfa := gmr_convertFrom_i32_i32 ha0 ha1
+  have hcfb := gmr_convertFrom_i32_i32 hb0 hb1
+  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_or, or_self, ite_false,
+    cmpOpOf, CTy.decay, hca, hcfa, hcfb]
+  simp only [Val.compare, CTy.toTy]
+  have hnorm : ∀ x y : Int, -((2 : Int) ^ 31) ≤ x → x < (2 : Int) ^ 31 →
+      -((2 : Int) ^ 31) ≤ y → y < (2 : Int) ^ 31 →
+      Val.normalize 32 x = Val.normalize 32 y → x = y := by
+    intro x y hx0 hx1 hy0 hy1 heq
+    have hx := probe_signedValue_32 hx0 hx1
+    have hy := probe_signedValue_32 hy0 hy1
+    rw [← hx, ← hy, heq]
+  have hif : (if decide (Val.normalize 32 a ≠ Val.normalize 32 b) = true then
+      (1 : Int) else 0) = (if a ≠ b then (1 : Int) else 0) := by
+    by_cases hab : a = b
+    · subst hab; simp
+    · have hne : Val.normalize 32 a ≠ Val.normalize 32 b := by
+        intro heq; exact hab (hnorm a b ha0 ha1 hb0 hb1 heq)
+      simp [hab, hne]
+  simp only [hif]
+
+private theorem gmr_applyBin_add_i32_zero (obj : ObjMem) (a : Int)
+    (ha0 : 0 ≤ a) (ha1 : a < (2 : Int) ^ 31) :
+    applyBin obj .add .i32 .i32 .i32 (.int a) (.int 0) = .ok (.int a) := by
+  have hca32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hca31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have ha32 : a < (2 : Int) ^ 32 := by omega
+  have hnorma : Val.normalize 32 a = a := by
+    unfold Val.normalize
+    rw [hca32]
+    exact Int.emod_eq_of_lt ha0 (by omega)
+  have hconvA : CTy.convert .i32 (.int a) = .ok (.int a) := by
+    unfold CTy.convert CTy.intWidth?
+    show Except.ok (Val.int (Val.normalize 32 a)) = Except.ok (Val.int a)
+    rw [hnorma]
+  have hconvB : CTy.convert .i32 (.int 0) = .ok (.int 0) := by
+    unfold CTy.convert CTy.intWidth?
+    show Except.ok (Val.int (Val.normalize 32 0)) = Except.ok (Val.int 0)
+    decide
+  have hfits : Val.fitsSigned 32 a = true := by
+    unfold Val.fitsSigned Val.signedMin Val.signedMax
+    have hle : -((2 : Int) ^ 31) ≤ a := by omega
+    have hle2 : a ≤ (2 : Int) ^ 31 - 1 := by omega
+    simp only [decide_eq_true_eq]
+    exact ⟨hle, hle2⟩
+  have hsigned : Val.signedValue 32 a = a := by
+    unfold Val.signedValue
+    rw [hnorma]
+    simp only [ha1, if_true]
+  have hsigned0 : Val.signedValue 32 0 = 0 := by decide
+  have hia : Ty.i32.interpret a = a := by
+    unfold Ty.interpret
+    simp only [Ty.isSigned]
+    have hbw : Ty.bitWidth .i32 = 32 := rfl
+    rw [hbw]
+    simp only [if_true]
+    exact hsigned
+  have hi0 : Ty.i32.interpret 0 = 0 := by
+    unfold Ty.interpret
+    simp only [Ty.isSigned]
+    have hbw : Ty.bitWidth .i32 = 32 := rfl
+    rw [hbw]
+    simp only [if_true]
+    exact hsigned0
+  have harith : Val.arith .i32 .add (.int a) (.int 0) = .ok (.int a) := by
+    unfold Val.arith
+    have hbw : Ty.bitWidth .i32 = 32 := rfl
+    simp only [hbw, hia, hi0, Val.ofSigned]
+    have hs : Ty.i32.isSigned = true := rfl
+    simp only [hs, if_true, hfits, if_true, show a + 0 = a by omega]
+    exact congrArg (fun z => Except.ok (Val.int z)) hnorma
+  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_or, or_self, ite_false,
+    arithOpOf, hconvA, hconvB, CTy.toTy]
+  exact harith
+
+private theorem gmr_canonical_u64_maxconst : Canonical .u64 (.int 4294967294) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?, Chunk.encode, Chunk.encodeInt, Chunk.decode]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell h
+      simp only [List.mem_map, List.mem_range] at h
+      rcases h with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · decide
+
+private theorem gmr_local?_cons_ne (f : Frame) (name : String) (lv : LocalVal)
+    (key : String) (hne : key ≠ name) :
+    ({ f with locals := (name, lv) :: f.locals } : Frame).local? key = f.local? key := by
+  unfold Frame.local?
+  have hnk : name ≠ key := fun h => hne h.symm
+  simp only [List.find?_cons, hnk, decide_false, Bool.false_eq_true, if_false]
+
+private theorem gmr_local?_cons_eq (f : Frame) (name : String) (lv : LocalVal) :
+    ({ f with locals := (name, lv) :: f.locals } : Frame).local? name = some lv := by
+  unfold Frame.local?
+  simp [List.find?_cons]
+
+private theorem gmr_enterScope_runtimeInvariant {ctx : ExecCtx} {st : WState}
+    (hrt : PinnedRuntimeInvariant ctx st) :
+    PinnedRuntimeInvariant ctx
+      (updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes })) := by
+  cases hf : st.frames with
+  | nil =>
+      have hupd : updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes }) = st := by
+        simp [updateTop, hf]
+      rw [hupd]; exact hrt
+  | cons f rest =>
+      rcases hrt with ⟨hmem, hwmem, hwf, hptr, hstr, hframeInv, hstrlt, hgloblt⟩
+      have hupd : updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes }) =
+          { st with frames := { f with scopes := (f.locals, f.cursor) :: f.scopes } :: rest } := by
+        simp [updateTop, hf]
+      rw [hupd]
+      refine ⟨hmem, hwmem, hwf, hptr, hstr, ?_, hstrlt, hgloblt⟩
+      intro h hh
+      simp only [List.mem_cons] at hh
+      rcases hh with rfl | hrest
+      · obtain ⟨blk, hblk, hcan, hcur, hret, hloc, hsc⟩ :=
+          hframeInv f (by rw [hf]; exact List.mem_cons_self)
+        refine ⟨blk, hblk, hcan, hcur, hret, hloc, ?_⟩
+        intro sc hscmem p hp
+        simp only [List.mem_cons] at hscmem
+        rcases hscmem with rfl | hscold
+        · exact hloc p hp
+        · exact hsc sc hscold p hp
+      · obtain ⟨blk, hblk, hcan, hcur, hret, hloc, hsc⟩ :=
+          hframeInv h (by rw [hf]; exact List.mem_cons_of_mem f hrest)
+        exact ⟨blk, hblk, hcan, hcur, hret, hloc, hsc⟩
+
+private theorem gmr_frameUpdate_runtimeInvariant
+    {ctx : ExecCtx} {st : WState} {f f' : Frame} {rest : List Frame} {obj' : ObjMem}
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hframes : st.frames = f :: rest)
+    (hblockNeErr : f.block ≠ Sealean.Extern.errnoBlock)
+    (hblockNeGlob : ∀ g ∈ st.globals, g.block ≠ f.block)
+    (hblockNeStr : ∀ p ∈ st.strings, p.2 ≠ f.block)
+    (hnext : obj'.mem.next = st.obj.mem.next)
+    (hother : ∀ b, b ≠ f.block → obj'.mem.blocks b = st.obj.mem.blocks b)
+    (hblkShape : ∃ blk blk', st.obj.mem.blocks f.block = some blk ∧
+        obj'.mem.blocks f.block = some blk' ∧ blk'.size = blk.size ∧
+        blk'.writable = blk.writable)
+    (hf' : ∃ blk', obj'.mem.blocks f'.block = some blk' ∧
+        blk'.canWrite 0 blk'.size = true ∧ f'.cursor ≤ blk'.size ∧
+        f'.retSlot + 8 ≤ blk'.size ∧
+        (∀ p ∈ f'.locals, p.2.off + p.2.ty.sizeOf ≤ blk'.size) ∧
+        (∀ sc ∈ f'.scopes, ∀ p ∈ sc.1, p.2.off + p.2.ty.sizeOf ≤ blk'.size)) :
+    PinnedRuntimeInvariant ctx
+      { st with obj := obj', world := ({ st.world with mem := obj'.mem } : Sealean.Extern.World), frames := f' :: rest } := by
+  let stNew : WState :=
+    { st with obj := obj', world := ({ st.world with mem := obj'.mem } : Sealean.Extern.World), frames := f' :: rest }
+  change PinnedRuntimeInvariant ctx stNew
+  rcases hrt with ⟨hmem, hwmem, hwf, hptr, hstr, hframeInv, hstrlt, hgloblt⟩
+  rcases hmem with ⟨h0, hpos, hneq, hexitlt, hexitnone, hhigh, blkE, herrBlk,
+    herrSize, herrWrite, herrCells⟩
+  rcases hblkShape with ⟨blkF, blkF', hblkF0, hblkF', hsizeF, hwrF⟩
+  have hf0 : f.block ≠ 0 := by
+    intro hEq
+    rw [hEq, h0] at hblkF0
+    simp at hblkF0
+  have hfexit : f.block ≠ exitBoundaryBlock := by
+    intro hEq
+    rw [hEq, hexitnone] at hblkF0
+    simp at hblkF0
+  have hflt : f.block < st.obj.mem.next := by
+    by_cases hlt : f.block < st.obj.mem.next
+    · exact hlt
+    · exact absurd (hhigh f.block (Nat.le_of_not_gt hlt)) (by rw [hblkF0]; simp)
+  have herrBlocks : obj'.mem.blocks Sealean.Extern.errnoBlock =
+      st.obj.mem.blocks Sealean.Extern.errnoBlock :=
+    hother Sealean.Extern.errnoBlock (Ne.symm hblockNeErr)
+  have hnewmem : PinnedMemProfile obj'.mem := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, blkE, ?_, ?_, ?_, ?_⟩
+    · rw [hother 0 (Ne.symm hf0)]; exact h0
+    · rw [hnext]; exact hpos
+    · rw [hnext]; exact hneq
+    · rw [hnext]; exact hexitlt
+    · rw [hother exitBoundaryBlock (Ne.symm hfexit)]; exact hexitnone
+    · intro b hb
+      rw [hnext] at hb
+      have hbne : b ≠ f.block := by
+        intro hEq
+        rw [hEq] at hb
+        exact Nat.not_le_of_gt hflt hb
+      rw [hother b hbne]
+      exact hhigh b hb
+    · rw [herrBlocks]; exact herrBlk
+    · exact herrSize
+    · exact herrWrite
+    · intro i hi
+      obtain ⟨u, hu⟩ := herrCells i hi
+      refine ⟨u, ?_⟩
+      unfold Mem.cell? at hu ⊢
+      rw [herrBlocks]
+      exact hu
+  have hwf' : ({ st.world with mem := obj'.mem } : Sealean.Extern.World).wellFormedB = true := by
+    apply totality_wellFormedB_update_mem hwf
+    · rw [hnext]; exact hpos
+    · rw [hnext]
+      have hne : st.obj.mem.next ≠ f.block := Nat.ne_of_gt hflt
+      rw [hother st.obj.mem.next hne]
+      exact hhigh st.obj.mem.next (Nat.le_refl _)
+  have hptr' : PinnedOptionalPointerGlobals stNew := by
+    unfold PinnedOptionalPointerGlobals
+    rcases hptr with ⟨hA, hB, hC, hD⟩
+    have liftGlobal : ∀ (unit name : String),
+        PinnedPointerGlobal st unit name → PinnedPointerGlobal stNew unit name := by
+      intro unit name hG g hg
+      unfold PinnedPointerGlobal at hG
+      have hg0 : st.globalOf? unit name = some g := by
+        simpa [stNew, WState.globalOf?] using hg
+      obtain ⟨hne, b, o, hload⟩ := hG g hg0
+      refine ⟨hne, b, o, ?_⟩
+      show loadScalar obj' { block := g.block, off := g.off } (.ptr .void) = .ok (.ptr b o)
+      have hgmem : g ∈ st.globals := totality_globalOf?_mem hg0
+      have hgb : g.block ≠ f.block := hblockNeGlob g hgmem
+      have heq : st.obj.mem.blocks g.block = obj'.mem.blocks g.block :=
+        (hother g.block hgb).symm
+      rw [← totality_loadScalar_congr_blocks (r := { block := g.block, off := g.off })
+        (t := (.ptr .void)) heq]
+      exact hload
+    exact ⟨liftGlobal _ _ hA, liftGlobal _ _ hB, liftGlobal _ _ hC, liftGlobal _ _ hD⟩
+  have hstr' : PinnedStringsProfile ctx stNew := by
+    unfold PinnedStringsProfile
+    rcases hstr with ⟨h1, h2⟩
+    have liftString : ∀ bytes : List Nat,
+        PinnedLiteralReady st bytes → PinnedLiteralReady stNew bytes := by
+      intro bytes hready
+      obtain ⟨b, hsome, hne, hcs⟩ := hready
+      refine ⟨b, ?_, hne, ?_⟩
+      · show st.stringBlock? bytes = some b; exact hsome
+      · show CStringAt obj'.mem b 0 (bytes.map (fun n => UInt8.ofNat n))
+        obtain ⟨p, hp, hpb⟩ := totality_stringBlock?_mem hsome
+        have hbne : b ≠ f.block := by
+          intro hb
+          exact hblockNeStr p hp (hpb.trans hb)
+        have heq : st.obj.mem.blocks b = obj'.mem.blocks b := (hother b hbne).symm
+        rw [← totality_cstringAt_congr_blocks (m := st.obj.mem) (m' := obj'.mem)
+          (b := b) heq]
+        exact hcs
+    exact ⟨fun u hu bytes hb => liftString bytes (h1 u hu bytes hb),
+      fun u hu hc bytes hb => liftString bytes (h2 u hu hc bytes hb)⟩
+  have hframe' : PinnedFrameInvariant stNew := by
+    intro h hh
+    change h ∈ f' :: rest at hh
+    simp only [List.mem_cons] at hh
+    rcases hh with rfl | hmemRest
+    · rcases hf' with ⟨blk', hblk', hcan, hcur, hret, hloc, hsc⟩
+      exact ⟨blk', hblk', hcan, hcur, hret, hloc, hsc⟩
+    · have hmemOld : h ∈ st.frames := by
+        rw [hframes]; exact List.mem_cons_of_mem f hmemRest
+      obtain ⟨blk, hblk, hcan, hcur, hret, hloc, hscOld⟩ := hframeInv h hmemOld
+      by_cases hb : h.block = f.block
+      · have hblkeq : blk = blkF := by
+          rw [hb] at hblk
+          exact Option.some.inj (hblk.symm.trans hblkF0)
+        have hcan' : blkF'.canWrite 0 blkF'.size = true := by
+          have hcw : blkF'.canWrite 0 blkF'.size = blkF.canWrite 0 blkF.size := by
+            unfold Alloc.canWrite
+            rw [hsizeF, hwrF]
+          rw [hcw]
+          rw [← hblkeq]
+          exact hcan
+        refine ⟨blkF', ?_, hcan', ?_, ?_, ?_, ?_⟩
+        · rw [hb]; exact hblkF'
+        · rw [hsizeF, ← hblkeq]; exact hcur
+        · rw [hsizeF, ← hblkeq]; exact hret
+        · intro p hp; rw [hsizeF, ← hblkeq]; exact hloc p hp
+        · intro sc hsc; rw [hsizeF, ← hblkeq]; exact hscOld sc hsc
+      · have heq : obj'.mem.blocks h.block = st.obj.mem.blocks h.block :=
+          hother h.block hb
+        refine ⟨blk, ?_, hcan, hcur, hret, hloc, hscOld⟩
+        rw [heq]; exact hblk
+  refine ⟨hnewmem, ?_, hwf', hptr', hstr', hframe', ?_, ?_⟩
+  · change stNew.world.mem = stNew.obj.mem
+    rfl
+  · intro p hp
+    change p.2 < obj'.mem.next
+    rw [hnext]
+    exact hstrlt p hp
+  · intro g hg
+    change g.block < obj'.mem.next
+    rw [hnext]
+    exact hgloblt g hg
+
+private theorem gmr_frame_add_facts
+    {obj : ObjMem} {f : Frame} {blk : Alloc} {name : String} {lv : LocalVal} {cur : Nat}
+    (hblk : obj.mem.blocks f.block = some blk)
+    (hcan : blk.canWrite 0 blk.size = true)
+    (hcur : cur ≤ blk.size)
+    (hret : f.retSlot + 8 ≤ blk.size)
+    (hloc : ∀ p ∈ f.locals, p.2.off + p.2.ty.sizeOf ≤ blk.size)
+    (hsc : ∀ sc ∈ f.scopes, ∀ p ∈ sc.1, p.2.off + p.2.ty.sizeOf ≤ blk.size)
+    (hlv : lv.off + lv.ty.sizeOf ≤ blk.size) :
+    ∃ blk', obj.mem.blocks
+        ({ f with cursor := cur, locals := (name, lv) :: f.locals } : Frame).block = some blk' ∧
+      blk'.canWrite 0 blk'.size = true ∧
+      ({ f with cursor := cur, locals := (name, lv) :: f.locals } : Frame).cursor ≤ blk'.size ∧
+      ({ f with cursor := cur, locals := (name, lv) :: f.locals } : Frame).retSlot + 8 ≤ blk'.size ∧
+      (∀ p ∈ ({ f with cursor := cur, locals := (name, lv) :: f.locals } : Frame).locals,
+        p.2.off + p.2.ty.sizeOf ≤ blk'.size) ∧
+      (∀ sc ∈ ({ f with cursor := cur, locals := (name, lv) :: f.locals } : Frame).scopes,
+        ∀ p ∈ sc.1, p.2.off + p.2.ty.sizeOf ≤ blk'.size) := by
+  refine ⟨blk, hblk, hcan, hcur, hret, ?_, ?_⟩
+  · intro p hp
+    simp only [List.mem_cons] at hp
+    rcases hp with rfl | hold
+    · exact hlv
+    · exact hloc p hold
+  · intro sc hs p hp
+    exact hsc sc hs p hp
+
+private theorem gmr_eval_cast_ok
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (to : CTy) (e : TExpr)
+    (st st' : WState) (v v' : Val)
+    (hev : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st', .normal, some v))
+    (hconv : CTy.convert to v = .ok v') :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.cast to e) st =
+      .ok (st', .normal, some v') := by
+  rw [evalExpr_cast_rfl ctx h fuel to e]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hev]
+  dsimp only
+  have hconvM : convertM to v = EvalM.pure v' := by
+    unfold convertM
+    rw [hconv]
+  rw [hconvM]
+  exact totality_evalM_pure_apply v' st'
+
+private theorem gmr_eval_addr_local
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (name : String) (ty : CTy) (st : WState) (f : Frame) (lv : LocalVal)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? name = some lv) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2)
+      (.unary .address (.ident name .local ty) (.ptr ty)) st =
+      .ok (st, .normal, some (.ptr f.block lv.off)) := by
+  rw [evalExpr_unary_address_rfl ctx h (fuel + 1)]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [gmr_evalLValue_local ctx h fuel name ty st f lv hframe hloc]
+  dsimp only
+  rw [totality_evalM_pure_apply]
+
+private theorem gmr_evalArgs_cons_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (a : TExpr) (rest : List TExpr) :
+    Sealean.C.Source.Admission.evalArgs ctx h (fuel + 1) (a :: rest) =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel a
+        let vs ← Sealean.C.Source.Admission.evalArgs ctx h fuel rest
+        EvalM.pure (v :: vs) : EvalM (List Val)) := rfl
+
+private theorem gmr_evalArgs_nil_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat) :
+    Sealean.C.Source.Admission.evalArgs ctx h (fuel + 1) [] =
+      (EvalM.pure ([] : List Val)) := rfl
+
+private theorem gmr_evalArgs_cons_apply
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (a : TExpr) (rest : List TExpr)
+    (st st1 st2 : WState) (v : Val) (vs : List Val)
+    (ha : Sealean.C.Source.Admission.evalExpr ctx h fuel a st =
+      .ok (st1, .normal, some v))
+    (hrest : Sealean.C.Source.Admission.evalArgs ctx h fuel rest st1 =
+      .ok (st2, .normal, some vs)) :
+    Sealean.C.Source.Admission.evalArgs ctx h (fuel + 1) (a :: rest) st =
+      .ok (st2, .normal, some (v :: vs)) := by
+  rw [gmr_evalArgs_cons_rfl ctx h fuel a rest]
+  rw [totality_evalM_bind_apply]
+  rw [ev_bind_normal' ha]
+  rw [totality_evalM_bind_apply]
+  rw [ev_bind_normal' hrest]
+  exact totality_evalM_pure_apply (v :: vs) st2
+
+private theorem gmr_evalArgs_nil_apply
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) :
+    Sealean.C.Source.Admission.evalArgs ctx h (fuel + 1) [] st =
+      .ok (st, .normal, some []) := by
+  rw [gmr_evalArgs_nil_rfl ctx h fuel]
+  exact totality_evalM_pure_apply [] st
+
+private theorem gmr_ptrAdd_argv (st : WState) (argvBlk : Block) (blk : Alloc) (i : Nat)
+    (hblk : st.obj.mem.blocks argvBlk = some blk)
+    (hbound : 8 * i ≤ blk.size) :
+    Mem.ptrAdd st.obj.mem (.ptr argvBlk 0)
+        ((i : Int) * (CTy.sizeOf (.ptr .i8) : Int)) =
+      .ok (.ptr argvBlk (8 * i)) := by
+  unfold Mem.ptrAdd
+  dsimp only
+  have hsize : CTy.sizeOf (.ptr .i8) = 8 := rfl
+  have hk : ((i : Int) * (CTy.sizeOf (.ptr .i8) : Int)) = ((8 * i : Nat) : Int) := by
+    rw [hsize]; omega
+  rw [hk]
+  have hzero : ((0 : Offset) : Int) + ((8 * i : Nat) : Int) =
+      ((8 * i : Nat) : Int) :=
+    Int.zero_add _
+  rw [hzero]
+  have hneg : ¬ (((8 * i : Nat) : Int) < 0) :=
+    Int.not_lt.mpr (Int.natCast_nonneg (8 * i))
+  simp only [hneg, if_false, hblk, Int.toNat_natCast, hbound, if_true]
 
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
