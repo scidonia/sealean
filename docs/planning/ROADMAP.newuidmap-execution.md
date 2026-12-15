@@ -57,6 +57,13 @@ kernel receipt.
 
 ## Delivery
 
+- **D3 and D4 delivered.** D3a proved the conversion base-0 grammar/bounds/effects
+  and indexed formatter byte contract; D3b proved the allocation, stable-snapshot
+  file-lookup, `have_range` and backend-agreement contracts; D4 proved the
+  pinned write-request theorem at the captured reached-call boundary with the
+  initialized-prefix invariant, refusal/allocation no-write corollaries,
+  nonvacuity witnesses and fresh receipts. Their gates and axiom censuses are
+  clean on the merged tree.
 - **D2 delivered.** D2a allocated and typed-zeroed file-scope tentative globals
   (`Sealean/C/Source/Admission/Tentative.lean`) and updated the authorization
   rows; D2b committed the canonical 18-unit typed artifact, pin manifest and
@@ -373,7 +380,10 @@ boundary; no `sorryAx` and no unrecorded axiom.
         "docs/newuidmap.md",
         "docs/planning/ROADMAP.md",
         "docs/planning/ROADMAP.newuidmap-semantics.md",
-        "docs/planning/newuidmap-semantics-final.md"
+        "docs/planning/newuidmap-semantics-final.md",
+        "docs/planning/newuidmap-semantics-pilot.md",
+        "docs/planning/newuidmap-refinement-admission.md",
+        "tests/newuidmap/refinement/admission/admission.contract.md"
       ],
       "order": 5,
       "profile": "Assurance",
