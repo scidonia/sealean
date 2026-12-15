@@ -4955,11 +4955,13 @@ private theorem gmr_externStep_post
       readErrno st'.obj.mem = .ok w'.errno ∧
       (∀ b : Block, b ≠ Sealean.Extern.errnoBlock →
         st'.obj.mem.blocks b = w'.mem.blocks b) ∧
-      st'.obj.mem.next = w'.mem.next := by
+      st'.obj.mem.next = w'.mem.next ∧
+      st'.frames = st.frames ∧ st'.unit = st.unit ∧
+      st'.globals = st.globals ∧ st'.strings = st.strings := by
   have hwrite := gmr_writeErrno_ok (obj := { st.obj with mem := w'.mem }) hm' w'.errno
   obtain ⟨obj', hw, hmobj, hnextobj, hblocksobj, -⟩ := hwrite
   refine ⟨{ (st.setObj obj') with world := { w' with mem := obj'.mem } }, ?_, hmobj, rfl,
-    readErrno_writeErrno hw, ?_, hnextobj⟩
+    readErrno_writeErrno hw, ?_, hnextobj, ?_⟩
   · unfold externStep
     rw [hsig]
     dsimp only
@@ -4974,6 +4976,7 @@ private theorem gmr_externStep_post
     rw [hw]
   · intro b hb
     simpa [WState.setObj] using hblocksobj b hb
+  · simp [WState.setObj]
 
 private theorem gmr_externCall_post
     {o : ExternOracle} {st st' : WState} {name : String} {vs : List Val}
@@ -5200,11 +5203,13 @@ private theorem gmr_externCall_from_facts
       readErrno st'.obj.mem = .ok w'.errno ∧
       (∀ b : Block, b ≠ Sealean.Extern.errnoBlock →
         st'.obj.mem.blocks b = w'.mem.blocks b) ∧
-      st'.obj.mem.next = w'.mem.next := by
-  obtain ⟨st', hstep, hmst, hworld, hread, hblocks, hnext⟩ :=
+      st'.obj.mem.next = w'.mem.next ∧
+      st'.frames = st.frames ∧ st'.unit = st.unit ∧
+      st'.globals = st.globals ∧ st'.strings = st.strings := by
+  obtain ⟨st', hstep, hmst, hworld, hread, hblocks, hnext, hsk⟩ :=
     gmr_externStep_post hm' hrow hsig hadapt he0 hsome
   exact ⟨st', hstep, gmr_externCall_post hstep hnotExit hconv, hmst, hworld, hread,
-    hblocks, hnext⟩
+    hblocks, hnext, hsk⟩
 
 private theorem gmr_memProfile_fresh_region {m m' : Mem}
     (hm : PinnedMemProfile m) {size : Nat} {v : Val}
@@ -5321,7 +5326,12 @@ private theorem gmr_externCall_errno_location
       externCall o st "__errno_location" vs (.ptr .i32) st =
         .ok (st', .normal, some (.ptr Sealean.Extern.errnoBlock 0)) ∧
       PinnedMemProfile st'.obj.mem ∧
-      st'.world.mem = st'.obj.mem := by
+      st'.world.mem = st'.obj.mem ∧
+      (∀ b : Block, b ≠ Sealean.Extern.errnoBlock →
+        st'.obj.mem.blocks b = st.obj.mem.blocks b) ∧
+      st'.obj.mem.next = st.obj.mem.next ∧
+      st'.frames = st.frames ∧ st'.unit = st.unit ∧
+      st'.globals = st.globals ∧ st'.strings = st.strings := by
   subst vs
   have hm : PinnedMemProfile st.obj.mem := hrt.1
   have hwm : st.world.mem = st.obj.mem := hrt.2.1
@@ -5352,10 +5362,17 @@ private theorem gmr_externCall_errno_location
     gmr_isExit_ptr_ne (by decide : Sealean.Extern.errnoBlock ≠ exitBoundaryBlock)
   have hconv : CTy.convert (.ptr .i32) Sealean.Extern.errnoPointer =
       .ok (.ptr Sealean.Extern.errnoBlock 0) := rfl
-  obtain ⟨st', -, hcall, hmst, hworld, -, -, -⟩ :=
+  obtain ⟨st', -, hcall, hmst, hworld, -, hblocks, hnext, hframes, hunit, hglobs, hstrs⟩ :=
     gmr_externCall_from_facts hm' hrow hsig rfl he0
       (vs := ([] : List Val)) (vs' := []) hsome' hnotExit hconv
-  refine ⟨st', ?_, hmst, ?_⟩
+  have hmemEq : w'.mem = st.obj.mem := by rw [hw'eq]
+  have hblocksSt : ∀ b : Block, b ≠ Sealean.Extern.errnoBlock →
+      st'.obj.mem.blocks b = st.obj.mem.blocks b := by
+    intro b hb
+    rw [hblocks b hb, hmemEq]
+  have hnextSt : st'.obj.mem.next = st.obj.mem.next := by
+    rw [hnext, hmemEq]
+  refine ⟨st', ?_, hmst, ?_, hblocksSt, hnextSt, hframes, hunit, hglobs, hstrs⟩
   · simpa [Sealean.Extern.errnoPointer] using hcall
   · rw [hworld]
 
@@ -5416,7 +5433,7 @@ private theorem gmr_externCall_fprintf
   have hnotExit : isExitBoundaryVal (.int z) = none := rfl
   have hconv : CTy.convert .i32 (.int z) =
       .ok (.int (Val.normalize 32 z)) := rfl
-  obtain ⟨st', -, hcall, hmst, hworld, -, -, -⟩ :=
+  obtain ⟨st', -, hcall, hmst, hworld, -, -, -, -, -, -, -⟩ :=
     gmr_externCall_from_facts hm' hrow hsig hadapt he0 hsome' hnotExit hconv
   refine ⟨st', z, hcall, hmst, ?_⟩
   rw [hworld]
@@ -5496,7 +5513,7 @@ private theorem gmr_externCall_free
     simpa [w0e, Sealean.C.Source.adaptArgs] using hsome
   have hnotExit : isExitBoundaryVal (.undef : Val) = none := rfl
   have hconv : CTy.convert .void (.undef : Val) = .ok .undef := rfl
-  obtain ⟨st', -, hcall, hmst, hworld, -, -, -⟩ :=
+  obtain ⟨st', -, hcall, hmst, hworld, -, -, -, -, -, -, -⟩ :=
     gmr_externCall_from_facts hm' hrow hsig hadapt he0 hsome' hnotExit hconv
   exact ⟨st', hcall, hmst, by rw [hworld]⟩
 
@@ -5581,7 +5598,7 @@ private theorem gmr_externCall_calloc
   have hsome' : o w0e "calloc"
       (Sealean.C.Source.adaptArgs "calloc" vs') = some (w', v) := by
     simpa [w0e, Sealean.C.Source.adaptArgs] using hsome
-  obtain ⟨st', -, hcall, hmst, hworld, -, hblocks, -⟩ :=
+  obtain ⟨st', -, hcall, hmst, hworld, -, hblocks, -, -, -, -, -⟩ :=
     gmr_externCall_from_facts hm' hrow hsig hadapt he0 hsome' hnotExit hconv
   refine ⟨st', n, s, v, hargs, hn, hs, hcall, hmst, ?_, ?_⟩
   · rw [hworld]
@@ -8931,5 +8948,1594 @@ private theorem s0_local_cons_ne (f : Frame) (name : String) (lv : LocalVal)
 private theorem s0_local_cons_eq (f : Frame) (name : String) (lv : LocalVal) :
     ({ f with locals := (name, lv) :: f.locals } : Frame).local? name = some lv :=
   gmr_local?_cons_eq f name lv
+
+/-! ### PC28 a2i condition proof -/
+
+private theorem gmr_normalize32_idem (x : Int) :
+    Val.normalize 32 (Val.normalize 32 x) = Val.normalize 32 x := by
+  unfold Val.normalize
+  have hpow : (2 : Int) ^ 32 = 4294967296 := by decide
+  rw [hpow]
+  exact Int.emod_eq_of_lt (Int.emod_nonneg x (by decide)) (Int.emod_lt_of_pos x (by decide))
+
+private theorem gmr_head_mem {st : WState} {f : Frame}
+    (h : st.frames.head? = some f) : f ∈ st.frames := by
+  cases hfr : st.frames with
+  | nil => simp [hfr] at h
+  | cons g rest =>
+      simp only [hfr, List.head?_cons, Option.some.injEq] at h
+      subst h
+      exact List.mem_cons_self
+
+private theorem gmr_updateTop_cons (st : WState) (g : Frame → Frame)
+    (f : Frame) (rest : List Frame) (h : st.frames = f :: rest) :
+    (updateTop st g).frames = g f :: rest := by
+  simp [updateTop, h]
+
+private theorem gmr_updateTop_head (st : WState) (g : Frame → Frame)
+    (f : Frame) (rest : List Frame) (h : st.frames = f :: rest) :
+    (updateTop st g).frames.head? = some (g f) := by
+  rw [gmr_updateTop_cons st g f rest h]
+  rfl
+
+private theorem gmr_block_lt_next {m : Mem} (hm : PinnedMemProfile m) {b : Block}
+    (hb : m.blocks b ≠ none) : b < m.next := by
+  rcases hm with ⟨_, _, _, _, _, hhigh, _⟩
+  exact totality_blocks_ne_none_lt_of_high hhigh hb
+
+private theorem gmr_setTop_obj (st : WState) (f : Frame) :
+    (st.setTop f).obj = st.obj := by
+  cases h : st.frames <;> simp [WState.setTop, h]
+
+private theorem gmr_setTop_globals (st : WState) (f : Frame) :
+    (st.setTop f).globals = st.globals := by
+  cases h : st.frames <;> simp [WState.setTop, h]
+
+private theorem gmr_setTop_strings (st : WState) (f : Frame) :
+    (st.setTop f).strings = st.strings := by
+  cases h : st.frames <;> simp [WState.setTop, h]
+
+private theorem gmr_setTop_unit (st : WState) (f : Frame) :
+    (st.setTop f).unit = st.unit := by
+  cases h : st.frames <;> simp [WState.setTop, h]
+
+private theorem gmr_updateTop_obj (st : WState) (g : Frame → Frame) :
+    (updateTop st g).obj = st.obj := by
+  cases h : st.frames <;> simp [updateTop, h]
+
+private theorem gmr_storeScalar_other_blocks {m m' : ObjMem} {r : Ref} {t : OTy}
+    {v : Val} (h : storeScalar m r t v = .ok m') {b : Block} (hb : b ≠ r.block) :
+    m'.mem.blocks b = m.mem.blocks b := by
+  obtain ⟨c, hc, blk, hblk, hbound, halign, hw, hmem⟩ := totality_storeScalar_shape h
+  rw [hmem]
+  simp [hb]
+
+private theorem gmr_storeScalar_u64_ok {obj : ObjMem} {r : Ref} {v : Val}
+    {blk : Alloc} (hblk : obj.mem.blocks r.block = some blk)
+    (hbound : r.off + 8 ≤ blk.size) (halign : r.off % 8 = 0)
+    (hwr : blk.canWrite r.off 8 = true) :
+    ∃ obj', storeScalar obj r .u64 v = .ok obj' ∧
+      obj'.mem.next = obj.mem.next ∧
+      (∀ b, b ≠ r.block → obj'.mem.blocks b = obj.mem.blocks b) ∧
+      ∃ blk', obj'.mem.blocks r.block = some blk' ∧ blk'.size = blk.size ∧
+        blk'.writable = blk.writable := by
+  obtain ⟨obj', hstore, hother, hnext⟩ :=
+    totality_storeScalar_ok_of (m := obj) (r := r) (t := .u64) (v := v)
+      (c := .u64) rfl hblk hbound halign hwr
+  obtain ⟨blk0, c0, hblk0, blk', hblk', hsize', hwr'⟩ :=
+    totality_storeScalar_block_shape hstore
+  have hblk0eq : blk0 = blk := Option.some.inj (hblk0.symm.trans hblk)
+  subst hblk0eq
+  exact ⟨obj', hstore, hnext, hother, blk', hblk', hsize', hwr'⟩
+
+private theorem gmr_runtimeInvariant_store_away
+    {ctx : ExecCtx} {st : WState} {r : Ref} {t : OTy} {v : Val} {obj' : ObjMem}
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hstore : storeScalar st.obj r t v = .ok obj')
+    (hr_ne_errno : r.block ≠ Sealean.Extern.errnoBlock)
+    (hr_ne_glob : ∀ g ∈ st.globals, g.block ≠ r.block)
+    (hr_ne_str : ∀ p ∈ st.strings, p.2 ≠ r.block) :
+    PinnedRuntimeInvariant ctx (st.setObj obj') := by
+  obtain ⟨c, hc, blk, hblk, hbound, halign, hw, hmem⟩ :=
+    totality_storeScalar_shape hstore
+  have hmemBlocks : ∀ b, obj'.mem.blocks b =
+      if b = r.block then some (blk.writeRange r.off (c.encode v))
+      else st.obj.mem.blocks b := by
+    intro b
+    rw [hmem]
+  have hnext : obj'.mem.next = st.obj.mem.next := by rw [hmem]
+  have hother : ∀ b, b ≠ r.block → obj'.mem.blocks b = st.obj.mem.blocks b := by
+    intro b hb
+    rw [hmemBlocks]
+    simp [hb]
+  have hblkShape : ∃ a b', st.obj.mem.blocks r.block = some a ∧
+      obj'.mem.blocks r.block = some b' ∧ b'.size = a.size ∧ b'.writable = a.writable := by
+    refine ⟨blk, blk.writeRange r.off (c.encode v), hblk, ?_,
+      Alloc.writeRange_size _ _ _, rfl⟩
+    rw [hmemBlocks]
+    simp
+  rcases hrt with ⟨hmemP, hwmem, hwf, hptr, hstr, hframe, hstrlt, hgloblt⟩
+  rcases hmemP with ⟨h0, hpos, hneq, hexitlt, hexitnone, hhigh, blkE, herrBlk,
+    herrSize, herrWrite, herrCells⟩
+  have hr_blk_ne_none : st.obj.mem.blocks r.block ≠ none := by
+    rw [hblk]
+    simp
+  have hr_lt_next : r.block < st.obj.mem.next :=
+    gmr_block_lt_next ⟨h0, hpos, hneq, hexitlt, hexitnone, hhigh, blkE, herrBlk,
+      herrSize, herrWrite, herrCells⟩ hr_blk_ne_none
+  have hnewmem : PinnedMemProfile obj'.mem := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, blkE, ?_, ?_, ?_, ?_⟩
+    · have h0ne : (0 : Block) ≠ r.block := by
+        intro hEq
+        rw [hEq] at h0
+        rw [hblk] at h0
+        simp at h0
+      rw [hother 0 h0ne]
+      exact h0
+    · rw [hnext]; exact hpos
+    · rw [hnext]; exact hneq
+    · rw [hnext]; exact hexitlt
+    · have hexitne : exitBoundaryBlock ≠ r.block := by
+        intro hEq
+        rw [hEq] at hexitnone
+        rw [hblk] at hexitnone
+        simp at hexitnone
+      rw [hother exitBoundaryBlock hexitne]
+      exact hexitnone
+    · intro b hb
+      rw [hnext] at hb
+      have hbne : b ≠ r.block := by
+        intro hEq
+        rw [hEq] at hb
+        exact Nat.not_le_of_gt hr_lt_next hb
+      rw [hother b hbne]
+      exact hhigh b hb
+    · rw [hother Sealean.Extern.errnoBlock (Ne.symm hr_ne_errno)]
+      exact herrBlk
+    · exact herrSize
+    · exact herrWrite
+    · intro i hi
+      obtain ⟨u, hu⟩ := herrCells i hi
+      refine ⟨u, ?_⟩
+      unfold Mem.cell? at hu ⊢
+      rw [hother Sealean.Extern.errnoBlock (Ne.symm hr_ne_errno)]
+      exact hu
+  have hworldmem : (st.setObj obj').world.mem = (st.setObj obj').obj.mem := rfl
+  have hwf' : (st.setObj obj').world.wellFormedB = true := by
+    change ({ st.world with mem := obj'.mem } : Sealean.Extern.World).wellFormedB = true
+    apply totality_wellFormedB_update_mem hwf (by rw [hnext]; exact hpos)
+    rw [hnext, hother st.obj.mem.next (Nat.ne_of_gt hr_lt_next)]
+    exact hhigh st.obj.mem.next (Nat.le_refl _)
+  have hptr' : PinnedOptionalPointerGlobals (st.setObj obj') := by
+    unfold PinnedOptionalPointerGlobals at hptr ⊢
+    rcases hptr with ⟨hA, hB, hC, hD⟩
+    have lift : ∀ (unit name : String), PinnedPointerGlobal st unit name →
+        PinnedPointerGlobal (st.setObj obj') unit name := by
+      intro unit name hG g hg
+      unfold PinnedPointerGlobal at hG
+      have hg0 : st.globalOf? unit name = some g := by
+        simpa [WState.setObj, WState.globalOf?] using hg
+      obtain ⟨hne, b, o, hload⟩ := hG g hg0
+      refine ⟨hne, b, o, ?_⟩
+      have hgmem : g ∈ st.globals := totality_globalOf?_mem hg0
+      have hgb : g.block ≠ r.block := hr_ne_glob g hgmem
+      have heq : obj'.mem.blocks g.block = st.obj.mem.blocks g.block :=
+        hother g.block hgb
+      show loadScalar obj' { block := g.block, off := g.off } (.ptr .void) = .ok (.ptr b o)
+      rw [totality_loadScalar_congr_blocks (obj := obj') (obj' := st.obj)
+        (r := { block := g.block, off := g.off }) (t := .ptr .void) heq]
+      exact hload
+    exact ⟨lift _ _ hA, lift _ _ hB, lift _ _ hC, lift _ _ hD⟩
+  have hstr' : PinnedStringsProfile ctx (st.setObj obj') := by
+    unfold PinnedStringsProfile at hstr ⊢
+    rcases hstr with ⟨h1, h2⟩
+    have lift : ∀ bytes : List Nat, PinnedLiteralReady st bytes →
+        PinnedLiteralReady (st.setObj obj') bytes := by
+      intro bytes hready
+      obtain ⟨b, hsome, hne, hcs⟩ := hready
+      refine ⟨b, ?_, hne, ?_⟩
+      · show st.stringBlock? bytes = some b
+        exact hsome
+      · obtain ⟨p, hp, hpb⟩ := totality_stringBlock?_mem hsome
+        have hbne : b ≠ r.block := by
+          intro hb
+          exact hr_ne_str p hp (hpb.trans hb)
+        have heq : obj'.mem.blocks b = st.obj.mem.blocks b := hother b hbne
+        show CStringAt obj'.mem b 0 (bytes.map (fun n => UInt8.ofNat n))
+        rw [totality_cstringAt_congr_blocks (m := obj'.mem) (m' := st.obj.mem)
+          (b := b) heq]
+        exact hcs
+    exact ⟨fun u hu bytes hb => lift bytes (h1 u hu bytes hb),
+      fun u hu hc bytes hb => lift bytes (h2 u hu hc bytes hb)⟩
+  have hframe' : PinnedFrameInvariant (st.setObj obj') := by
+    intro f hf
+    have hfmem : f ∈ st.frames := by simpa [WState.setObj] using hf
+    obtain ⟨b0, hb0, hcan, hcur, hret, hloc, hsc⟩ := hframe f hfmem
+    by_cases hfb : f.block = r.block
+    · rcases hblkShape with ⟨a, b', ha, hb', hsz, hwr⟩
+      have haf : a = b0 := by
+        have h1 : some a = some b0 := by
+          rw [← ha, ← hfb]
+          exact hb0
+        exact Option.some.inj h1
+      have hb'f : obj'.mem.blocks f.block = some b' := by
+        rw [hfb]
+        exact hb'
+      have hsz' : b0.size = b'.size := by rw [← haf, hsz]
+      have hcan' : b'.canWrite 0 b'.size = true := by
+        have hcw : b'.canWrite 0 b'.size = a.canWrite 0 a.size := by
+          unfold Alloc.canWrite
+          rw [hsz, hwr]
+        rw [hcw, haf]
+        exact hcan
+      refine ⟨b', hb'f, hcan', ?_, ?_, ?_, ?_⟩
+      · show f.cursor ≤ b'.size
+        rw [← hsz']; exact hcur
+      · show f.retSlot + 8 ≤ b'.size
+        rw [← hsz']; exact hret
+      · intro p hp
+        show p.2.off + p.2.ty.sizeOf ≤ b'.size
+        rw [← hsz']; exact hloc p hp
+      · intro sc hs p hp
+        show p.2.off + p.2.ty.sizeOf ≤ b'.size
+        rw [← hsz']; exact hsc sc hs p hp
+    · have heq : obj'.mem.blocks f.block = st.obj.mem.blocks f.block :=
+        hother f.block hfb
+      refine ⟨b0, ?_, hcan, hcur, hret, hloc, hsc⟩
+      change obj'.mem.blocks f.block = some b0
+      rw [heq]
+      exact hb0
+  refine ⟨hnewmem, hworldmem, hwf', hptr', hstr', hframe', ?_, ?_⟩
+  · intro p hp
+    change p.2 < obj'.mem.next
+    rw [hnext]
+    exact hstrlt p hp
+  · intro g hg
+    change g.block < obj'.mem.next
+    rw [hnext]
+    exact hgloblt g hg
+
+private theorem s0_callWith_lib_apply
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (name : String) (vs : List Val) (ty : CTy) (st : WState) :
+    callWith ctx o m (fuel + 1) (.direct name true) vs ty st =
+      externCall o st name vs ty st := by
+  unfold callWith
+  simp only [EvalM.bind, EvalM.get]
+  rfl
+
+private theorem gmr_eval_intConst_zero_i32 (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (st : WState) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.intConst 0 .i32) st =
+      .ok (st, .normal, some (.int 0)) := by
+  have hnorm : Val.normalize 32 (0 : Int) = 0 := by decide
+  simpa [hnorm] using gmr_eval_intConst_i32_apply ctx h fuel 0 st
+
+private theorem gmr_list6_last {a1 a2 a3 a4 a5 a6 : Val}
+    {b1 b2 b3 b4 b5 b6 : Val}
+    (h : [a1, a2, a3, a4, a5, a6] = [b1, b2, b3, b4, b5, b6]) : a6 = b6 := by
+  simp only [List.cons.injEq, and_true] at h
+  exact h.2.2.2.2.2
+
+private theorem gmr_val_ptr_left {b1 b2 : Block} {o1 o2 : Offset}
+    (h : (Val.ptr b1 o1) = (Val.ptr b2 o2)) : b1 = b2 := by
+  cases h; rfl
+
+private theorem gmr_val_ptr_right {b1 b2 : Block} {o1 o2 : Offset}
+    (h : (Val.ptr b1 o1) = (Val.ptr b2 o2)) : o1 = o2 := by
+  cases h; rfl
+
+private theorem gmr_a2i28_call_eq :
+    gmrA2i28CallExpr =
+      .call (.ident "strtou_noneg" .func
+        (.func .u64 [(.ptr .i8), (.ptr (.ptr .i8)), .i32, .u64, .u64,
+          (.ptr .i32)] false))
+        [(.subscript (.ident "argv" .local (.ptr (.ptr .i8)))
+            (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32)
+            (.ptr .i8)),
+         (.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))),
+         (.intConst 0 .i32),
+         (.ident "min_" .local .u64),
+         (.ident "max_" .local .u64),
+         (.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+        .direct .u64 := by rfl
+
+private theorem gmr_a2i28_x0 :
+    (gmrA2iCodeW 28)[0]? = some .enterScope := by rfl
+private theorem gmr_a2i28_x1 :
+    (gmrA2iCodeW 28)[1]? = some (.decl "n_" (.ptr .u64)
+      (some (.expr (gmrA2iAddrField "upper" 0)))) := by
+  rw [gmr_a2i28_w_1, gmr_a2i28_decl_name_0, gmr_a2i28_decl_ty_0, gmr_a2i28_decl_init_0]
+private theorem gmr_a2i28_x2 :
+    (gmrA2iCodeW 28)[2]? = some (.decl "endp_" (.ptr (.ptr .i8))
+      (some (.expr gmrA2iNullPtrExpr))) := by
+  rw [gmr_a2i28_w_2, gmr_a2i28_decl_name_1, gmr_a2i28_decl_ty_1, gmr_a2i28_decl_init_1]
+private theorem gmr_a2i28_x3 :
+    (gmrA2iCodeW 28)[3]? = some (.decl "min_" .u64
+      (some (.expr (.intConst 0 .i32)))) := by
+  rw [gmr_a2i28_w_3, gmr_a2i28_decl_name_2, gmr_a2i28_decl_ty_2, gmr_a2i28_decl_init_2]
+private theorem gmr_a2i28_x4 :
+    (gmrA2iCodeW 28)[4]? = some (.decl "max_" .u64
+      (some (.expr gmrA2iMaxConstExpr))) := by
+  rw [gmr_a2i28_w_4, gmr_a2i28_decl_name_3, gmr_a2i28_decl_ty_3, gmr_a2i28_decl_init_3]
+private theorem gmr_a2i28_x5 :
+    (gmrA2iCodeW 28)[5]? = some (.decl "status" .i32 none) := by
+  rw [gmr_a2i28_w_5, gmr_a2i28_decl_name_4, gmr_a2i28_decl_ty_4, gmr_a2i28_decl_init_4]
+private theorem gmr_a2i28_x6 :
+    (gmrA2iCodeW 28)[6]? =
+      some (.eval (.assign .assign
+        (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64)
+        gmrA2i28CallExpr .u64)) := by
+  rw [gmr_a2i28_w_6, gmr_a2i28_eval_5]
+private theorem gmr_a2i28_x7 :
+    (gmrA2iCodeW 28)[7]? = some (.jumpIfFalse
+      (.binary .ne (.ident "status" .local .i32) (.intConst 0 .i32) .i32) 8) := by
+  rw [gmr_a2i28_w_7, gmr_a2i28_jf_6, gmr_a2i28_jf_pc_6]
+private theorem gmr_a2i28_x8 :
+    (gmrA2iCodeW 28)[8]? =
+      some (.eval (.assign .assign
+        (.unary .indirection
+          (.call (.ident "__errno_location" .libFunc
+            (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32)
+        (.ident "status" .local .i32) .i32)) := by
+  rw [gmr_a2i28_w_8, gmr_a2i28_eval_7]
+private theorem gmr_a2i28_x9 :
+    (gmrA2iCodeW 28)[9]? = some .nop := by
+  rw [gmr_a2i28_w_9]
+private theorem gmr_a2i28_x10 :
+    (gmrA2iCodeW 28)[10]? =
+      some (.eval (.unary .minus
+        (.unary .not (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32)) := by
+  rw [gmr_a2i28_w_10, gmr_a2i28_eval_9]
+private theorem gmr_a2i28_x11 :
+    (gmrA2iCodeW 28)[11]? = some .exitScope := by
+  rw [gmr_a2i28_w_11]
+private theorem gmr_a2i28_x12 :
+    (gmrA2iCodeW 28)[12]? = none := by rfl
+
+private theorem gmr_a2i28_assign5
+    (ctx : ExecCtx) (o : ExternOracle) (d ranges f i : Nat)
+    (hd : 2 ≤ d) (hsel : SelectedBodiesPinned ctx)
+    (hext : PinnedExternContract o)
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hfuel : pinnedProfileFuel ranges ≤ f + 30)
+    (st5 : WState) (f5 : Frame) (blk5 : Alloc)
+    (mapBlk : Block) (mapOff : Offset) (mapAlloc : Alloc)
+    (argvBlk : Block) (argvAlloc : Alloc)
+    (strBlk : Block) (strOff : Offset) (sbytes : List UInt8)
+    (hframe5 : st5.frames.head? = some f5)
+    (hcur5 : st5.currentUnit = some "idmapping")
+    (hrt5 : PinnedRuntimeInvariant ctx st5)
+    (hblk5 : st5.obj.mem.blocks f5.block = some blk5)
+    (hsize5 : blk5.size = 84)
+    (hwr5 : blk5.writable = fun _ => true)
+    (hf5_ne_errno : f5.block ≠ Sealean.Extern.errnoBlock)
+    (hf5_ne_glob : ∀ g ∈ st5.globals, g.block ≠ f5.block)
+    (hf5_ne_str : ∀ p ∈ st5.strings, p.2 ≠ f5.block)
+    (hlocN : f5.local? "n_" = some { off := 48, ty := .ptr .u64 })
+    (hlocEndp : f5.local? "endp_" = some { off := 56, ty := .ptr (.ptr .i8) })
+    (hlocMin : f5.local? "min_" = some { off := 64, ty := .u64 })
+    (hlocMax : f5.local? "max_" = some { off := 72, ty := .u64 })
+    (hlocStatus : f5.local? "status" = some { off := 80, ty := .i32 })
+    (hlocArgv : f5.local? "argv" = some { off := 16, ty := .ptr (.ptr .i8) })
+    (hlocI : f5.local? "i" = some { off := 40, ty := .i32 })
+    (hloadN : loadScalar st5.obj { block := f5.block, off := 48 } (.ptr .u64) =
+      .ok (.ptr mapBlk mapOff))
+    (hloadEndp : loadScalar st5.obj { block := f5.block, off := 56 }
+      (.ptr (.ptr .i8)) = .ok (.ptr 0 0))
+    (hloadMin : loadScalar st5.obj { block := f5.block, off := 64 } .u64 =
+      .ok (.int 0))
+    (hloadMax : loadScalar st5.obj { block := f5.block, off := 72 } .u64 =
+      .ok (.int 4294967294))
+    (hloadArgv : loadScalar st5.obj { block := f5.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0))
+    (hloadI : loadScalar st5.obj { block := f5.block, off := 40 } .i32 =
+      .ok (.int (i : Int)))
+    (hi1 : (i : Int) < (2 : Int) ^ 31)
+    (hargvBlk : st5.obj.mem.blocks argvBlk = some argvAlloc)
+    (hargvBound : 8 * i ≤ argvAlloc.size)
+    (hargvLoad : loadScalar st5.obj { block := argvBlk, off := 8 * i }
+      (.ptr .i8) = .ok (.ptr strBlk strOff))
+    (hCString : CStringAt st5.obj.mem strBlk strOff sbytes)
+    (hmapBlk : st5.obj.mem.blocks mapBlk = some mapAlloc)
+    (hmapBound : mapOff + 8 ≤ mapAlloc.size)
+    (hmapAlign : mapOff % 8 = 0)
+    (hmapCan : mapAlloc.canWrite mapOff 8 = true)
+    (hmapNeErrno : mapBlk ≠ Sealean.Extern.errnoBlock)
+    (hmapNeF : mapBlk ≠ f5.block)
+    (hmapNeGlob : ∀ g ∈ st5.globals, g.block ≠ mapBlk)
+    (hmapNeStr : ∀ p ∈ st5.strings, p.2 ≠ mapBlk) :
+    ∃ (st6 : WState) (zs : Int) (v : Val),
+      Sealean.C.Source.Admission.evalExpr ctx
+        (machineHooks (machineAt ctx o (d + 1))) (f + 33)
+        (.assign .assign
+          (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64)
+          gmrA2i28CallExpr .u64) st5 =
+        .ok (st6, .normal, some v) ∧
+      st6.frames = st5.frames ∧
+      PinnedRuntimeInvariant ctx st6 ∧
+      loadScalar st6.obj { block := f5.block, off := 80 } .i32 =
+        .ok (.int zs) := by
+  let hk : Hooks := machineHooks (machineAt ctx o (d + 1))
+  have hnEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 31)
+      (.ident "n_" .local (.ptr .u64)) st5 =
+      .ok (st5, .normal, some (.ptr mapBlk mapOff)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_scalar ctx hk (f + 30) "n_" (.ptr .u64) st5 f5
+        { off := 48, ty := .ptr .u64 } (.ptr mapBlk mapOff) (.ptr .u64)
+        hframe5 hlocN rfl rfl hloadN
+  have hlvN : evalLValue ctx hk (f + 32)
+      (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64) st5 =
+      .ok (st5, .normal,
+        some ({ ref := { block := mapBlk, off := mapOff }, ty := .u64, bit := none } :
+          Sealean.C.Source.Admission.LValue)) := by
+    simpa [Nat.add_assoc] using
+      s0_evalLValue_indirection_apply ctx hk (f + 31)
+        (.ident "n_" .local (.ptr .u64)) .u64 st5 st5 mapBlk mapOff hnEval
+  have harg1Base : Sealean.C.Source.Admission.evalExpr ctx hk (f + 28)
+      (.ident "argv" .local (.ptr (.ptr .i8))) st5 =
+      .ok (st5, .normal, some (.ptr argvBlk 0)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_scalar ctx hk (f + 27) "argv" (.ptr (.ptr .i8)) st5 f5
+        { off := 16, ty := .ptr (.ptr .i8) } (.ptr argvBlk 0) (.ptr (.ptr .i8))
+        hframe5 hlocArgv rfl rfl hloadArgv
+  have hiEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 27)
+      (.ident "i" .local .i32) st5 =
+      .ok (st5, .normal, some (.int (i : Int))) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_i32 ctx hk (f + 26) "i" st5 f5
+        { off := 40, ty := .i32 } (i : Int) hframe5 hlocI hloadI
+  have hzero27 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 27)
+      (.intConst 0 .i32) st5 = .ok (st5, .normal, some (.int 0)) := by
+    simpa [Nat.add_assoc] using gmr_eval_intConst_zero_i32 ctx hk (f + 26) st5
+  have hbinAdd : applyBin st5.obj .add .i32 .i32 .i32 (.int (i : Int)) (.int 0) =
+      .ok (.int (i : Int)) :=
+    s0_applyBin_add_i32_zero st5.obj (i : Int) (by omega) hi1
+  have hidxEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 28)
+      (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32) st5 =
+      .ok (st5, .normal, some (.int (i : Int))) := by
+    simpa [Nat.add_assoc] using
+      s0_evalExpr_binary_apply ctx hk (f + 27) .add
+        (.ident "i" .local .i32) (.intConst 0 .i32) .i32 st5 st5 st5
+        (.int (i : Int)) (.int 0) (.int (i : Int)) (by decide)
+        hiEval hzero27 hbinAdd
+  have hptrAdd := gmr_ptrAdd_argv st5 argvBlk argvAlloc i hargvBlk hargvBound
+  have harg1 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 30)
+      (.subscript (.ident "argv" .local (.ptr (.ptr .i8)))
+        (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32)
+        (.ptr .i8)) st5 =
+      .ok (st5, .normal, some (.ptr strBlk strOff)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_subscript_apply ctx hk (f + 28)
+        (.ident "argv" .local (.ptr (.ptr .i8)))
+        (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32)
+        (.ptr .i8) st5 st5 st5 argvBlk argvBlk 0 (8 * i) (i : Int)
+        (.ptr .i8) (.ptr strBlk strOff) harg1Base hidxEval hptrAdd rfl rfl hargvLoad
+  have hendpEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 28)
+      (.ident "endp_" .local (.ptr (.ptr .i8))) st5 =
+      .ok (st5, .normal, some (.ptr 0 0)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_scalar ctx hk (f + 27) "endp_" (.ptr (.ptr .i8)) st5 f5
+        { off := 56, ty := .ptr (.ptr .i8) } (.ptr 0 0) (.ptr (.ptr .i8))
+        hframe5 hlocEndp rfl rfl hloadEndp
+  have harg2 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 29)
+      (.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))) st5 =
+      .ok (st5, .normal, some (.ptr 0 0)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_cast ctx hk (f + 28) (.ptr (.ptr .i8))
+        (.ident "endp_" .local (.ptr (.ptr .i8))) st5 st5
+        (.ptr 0 0) (.ptr 0 0) hendpEval rfl
+  have harg3 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 28)
+      (.intConst 0 .i32) st5 = .ok (st5, .normal, some (.int 0)) := by
+    simpa [Nat.add_assoc] using gmr_eval_intConst_zero_i32 ctx hk (f + 27) st5
+  have harg4 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 27)
+      (.ident "min_" .local .u64) st5 =
+      .ok (st5, .normal, some (.int 0)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_scalar ctx hk (f + 26) "min_" .u64 st5 f5
+        { off := 64, ty := .u64 } (.int 0) .u64 hframe5 hlocMin rfl rfl hloadMin
+  have harg5 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 26)
+      (.ident "max_" .local .u64) st5 =
+      .ok (st5, .normal, some (.int 4294967294)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_scalar ctx hk (f + 25) "max_" .u64 st5 f5
+        { off := 72, ty := .u64 } (.int 4294967294) .u64
+        hframe5 hlocMax rfl rfl hloadMax
+  have harg6 : Sealean.C.Source.Admission.evalExpr ctx hk (f + 25)
+      (.unary .address (.ident "status" .local .i32) (.ptr .i32)) st5 =
+      .ok (st5, .normal, some (.ptr f5.block 80)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_addr_local ctx hk (f + 23) "status" .i32 st5 f5
+        { off := 80, ty := .i32 } hframe5 hlocStatus
+  have hargsNil : Sealean.C.Source.Admission.evalArgs ctx hk (f + 25) [] st5 =
+      .ok (st5, .normal, some []) := by
+    simpa [Nat.add_assoc] using s0_evalArgs_nil_apply ctx hk (f + 24) st5
+  have hargs6 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 26)
+      [(.unary .address (.ident "status" .local .i32) (.ptr .i32))] st5 =
+      .ok (st5, .normal, some [.ptr f5.block 80]) := by
+    simpa [Nat.add_assoc] using
+      s0_evalArgs_cons_apply ctx hk (f + 25)
+        (.unary .address (.ident "status" .local .i32) (.ptr .i32)) []
+        st5 st5 st5 (.ptr f5.block 80) [] harg6 hargsNil
+  have hargs5 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 27)
+      [(.ident "max_" .local .u64),
+       (.unary .address (.ident "status" .local .i32) (.ptr .i32))] st5 =
+      .ok (st5, .normal, some [.int 4294967294, .ptr f5.block 80]) := by
+    simpa [Nat.add_assoc] using
+      s0_evalArgs_cons_apply ctx hk (f + 26)
+        (.ident "max_" .local .u64)
+        [(.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+        st5 st5 st5 (.int 4294967294) [.ptr f5.block 80] harg5 hargs6
+  have hargs4 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 28)
+      [(.ident "min_" .local .u64), (.ident "max_" .local .u64),
+       (.unary .address (.ident "status" .local .i32) (.ptr .i32))] st5 =
+      .ok (st5, .normal,
+        some [.int 0, .int 4294967294, .ptr f5.block 80]) := by
+    simpa [Nat.add_assoc] using
+      s0_evalArgs_cons_apply ctx hk (f + 27)
+        (.ident "min_" .local .u64)
+        [(.ident "max_" .local .u64),
+         (.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+        st5 st5 st5 (.int 0) [.int 4294967294, .ptr f5.block 80] harg4 hargs5
+  have hargs3 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 29)
+      [(.intConst 0 .i32), (.ident "min_" .local .u64),
+       (.ident "max_" .local .u64),
+       (.unary .address (.ident "status" .local .i32) (.ptr .i32))] st5 =
+      .ok (st5, .normal,
+        some [.int 0, .int 0, .int 4294967294, .ptr f5.block 80]) := by
+    simpa [Nat.add_assoc] using
+      s0_evalArgs_cons_apply ctx hk (f + 28) (.intConst 0 .i32)
+        [(.ident "min_" .local .u64), (.ident "max_" .local .u64),
+         (.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+        st5 st5 st5 (.int 0) [.int 0, .int 4294967294, .ptr f5.block 80]
+        harg3 hargs4
+  have hargs2 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 30)
+      [(.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))),
+       (.intConst 0 .i32), (.ident "min_" .local .u64),
+       (.ident "max_" .local .u64),
+       (.unary .address (.ident "status" .local .i32) (.ptr .i32))] st5 =
+      .ok (st5, .normal,
+        some [.ptr 0 0, .int 0, .int 0, .int 4294967294, .ptr f5.block 80]) := by
+    simpa [Nat.add_assoc] using
+      s0_evalArgs_cons_apply ctx hk (f + 29)
+        (.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8))))
+        [(.intConst 0 .i32), (.ident "min_" .local .u64),
+         (.ident "max_" .local .u64),
+         (.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+        st5 st5 st5 (.ptr 0 0) [.int 0, .int 0, .int 4294967294, .ptr f5.block 80]
+        harg2 hargs3
+  have hargs1 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 31)
+      [(.subscript (.ident "argv" .local (.ptr (.ptr .i8)))
+          (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32)
+          (.ptr .i8)),
+       (.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))),
+       (.intConst 0 .i32), (.ident "min_" .local .u64),
+       (.ident "max_" .local .u64),
+       (.unary .address (.ident "status" .local .i32) (.ptr .i32))] st5 =
+      .ok (st5, .normal,
+        some [.ptr strBlk strOff, .ptr 0 0, .int 0, .int 0,
+          .int 4294967294, .ptr f5.block 80]) := by
+    simpa [Nat.add_assoc] using
+      s0_evalArgs_cons_apply ctx hk (f + 30)
+        (.subscript (.ident "argv" .local (.ptr (.ptr .i8)))
+          (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32)
+          (.ptr .i8))
+        [(.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))),
+         (.intConst 0 .i32), (.ident "min_" .local .u64),
+         (.ident "max_" .local .u64),
+         (.unary .address (.ident "status" .local .i32) (.ptr .i32))]
+        st5 st5 st5 (.ptr strBlk strOff)
+        [.ptr 0 0, .int 0, .int 0, .int 4294967294, .ptr f5.block 80]
+        harg1 hargs2
+  have hres : ResolvesTo ctx "idmapping" "strtou_noneg" "idmapping" :=
+    s0_resolve_strtou_noneg hsel
+  have hpre : PinnedHelperPre "idmapping" "strtou_noneg" st5
+      [.ptr strBlk strOff, .ptr 0 0, .int 0, .int 0,
+        .int 4294967294, .ptr f5.block 80] := by
+    unfold PinnedHelperPre
+    refine ⟨.ptr strBlk strOff, 0, 0, 4294967294, f5.block, 80, blk5,
+      strBlk, strOff, sbytes, rfl, rfl, hCString, hblk5, ?_, ?_, ?_, ?_⟩
+    · rw [hsize5]; decide
+    · decide
+    · simp [Alloc.canWrite, hwr5]
+    · exact ⟨hf5_ne_errno, ⟨f5, gmr_head_mem hframe5, rfl⟩,
+        hf5_ne_glob, hf5_ne_str⟩
+  obtain ⟨stH, vH, hcallH, hnotExitH, hrtH, hpresH, hpostH⟩ :=
+    gmr_helper_strtou_noneg (ctx := ctx) (o := o) (ranges := ranges)
+      (currentUnit := "idmapping") (ret := .u64) (depth := d) (fuel := f + 30)
+      (st := st5)
+      (args := [.ptr strBlk strOff, .ptr 0 0, .int 0, .int 0,
+        .int 4294967294, .ptr f5.block 80])
+      hprof hcur5 hres hrt5 hd hfuel hpre
+  rcases hpostH with ⟨z, zs, sb, so, s', base', lo', hi', hargsPost, hvH, hloadStatusH⟩
+  have hlastPost : (Val.ptr sb so) = Val.ptr f5.block 80 := by
+    have h := hargsPost
+    simp only [List.cons.injEq, and_true] at h
+    exact h.2.2.2.2.2.symm
+  have hsbso : sb = f5.block ∧ so = 80 :=
+    ⟨gmr_val_ptr_left hlastPost, gmr_val_ptr_right hlastPost⟩
+  rcases hsbso with ⟨hsb, hso⟩
+  have hloadStatusH' : loadScalar stH.obj { block := f5.block, off := 80 } .i32 =
+      .ok (.int zs) := by
+    simpa [hsb, hso] using hloadStatusH
+  have hcallHook : hk.call (f + 31) (.direct "strtou_noneg" false)
+      [.ptr strBlk strOff, .ptr 0 0, .int 0, .int 0,
+        .int 4294967294, .ptr f5.block 80] .u64 st5 =
+      .ok (stH, .normal, some vH) := by
+    simpa [hk, machineHooks, machineAt, Nat.add_assoc] using hcallH
+  have hcallEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 32)
+      gmrA2i28CallExpr st5 = .ok (stH, .normal, some vH) := by
+    rw [gmr_a2i28_call_eq]
+    simpa [Nat.add_assoc] using
+      s0_eval_call_direct_apply ctx hk (f + 31) "strtou_noneg" .func
+        (.func .u64 [(.ptr .i8), (.ptr (.ptr .i8)), .i32, .u64, .u64,
+          (.ptr .i32)] false)
+        [(.subscript (.ident "argv" .local (.ptr (.ptr .i8)))
+            (.binary .add (.ident "i" .local .i32) (.intConst 0 .i32) .i32)
+            (.ptr .i8)),
+         (.cast (.ptr (.ptr .i8)) (.ident "endp_" .local (.ptr (.ptr .i8)))),
+         (.intConst 0 .i32), (.ident "min_" .local .u64),
+         (.ident "max_" .local .u64),
+         (.unary .address (.ident "status" .local .i32) (.ptr .i32))] .u64
+        st5 st5 stH
+        [.ptr strBlk strOff, .ptr 0 0, .int 0, .int 0,
+          .int 4294967294, .ptr f5.block 80] .normal vH hargs1 hcallHook
+  have hrt5mem : PinnedMemProfile st5.obj.mem := hrt5.1
+  have hmapLt : mapBlk < st5.obj.mem.next :=
+    gmr_block_lt_next hrt5mem (by rw [hmapBlk]; simp)
+  have hglobH : stH.globals = st5.globals := hpresH.2.2.1
+  have hstrH : stH.strings = st5.strings := hpresH.2.2.2.1
+  have hblocksMapH : stH.obj.mem.blocks mapBlk = some mapAlloc := by
+    rcases hpresH.2.2.2.2.2.2 mapBlk hmapLt with hstat | herr | heq
+    · rcases hstat with ⟨_, _, sbP, soP, sP, baseP, loP, hiP, blkP, blkP',
+        hmapEq, hargsP, _⟩
+      have hlastP : (Val.ptr sbP soP) = Val.ptr f5.block 80 := by
+        have h := hargsP
+        simp only [List.cons.injEq, and_true] at h
+        exact h.2.2.2.2.2.symm
+      have hsbP : sbP = f5.block := gmr_val_ptr_left hlastP
+      exact absurd (hmapEq.trans hsbP) hmapNeF
+    · exact absurd herr hmapNeErrno
+    · simpa [hmapBlk] using heq
+  let vconv : Val := .int (Val.normalize 64 z)
+  have hconv1 : CTy.convert .u64 vH = .ok vconv := by
+    rw [hvH]; rfl
+  obtain ⟨objN, hstoreN, hnextN, hotherN, blkN, hblkN, hsizeN, hwrN⟩ :=
+    gmr_storeScalar_u64_ok (obj := stH.obj) (r := { block := mapBlk, off := mapOff })
+      (v := vconv) (blk := mapAlloc) hblocksMapH hmapBound hmapAlign hmapCan
+  have hwrite : writeLValue
+      ({ ref := { block := mapBlk, off := mapOff }, ty := .u64, bit := none } :
+        Sealean.C.Source.Admission.LValue) vconv stH =
+      .ok (stH.setObj objN, .normal, some ()) :=
+    s0_writeLValue_scalar stH { block := mapBlk, off := mapOff } .u64 .u64 vconv objN
+      rfl rfl hstoreN
+  have hconv2 : CTy.convert .u64 vconv = .ok vconv := by
+    change CTy.convert .u64 (.int (Val.normalize 64 z)) =
+      .ok (.int (Val.normalize 64 z))
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    rw [gmr_normalize64_idem z]
+  have hassign : Sealean.C.Source.Admission.evalExpr ctx hk (f + 33)
+      (.assign .assign
+        (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64)
+        gmrA2i28CallExpr .u64) st5 =
+      .ok (stH.setObj objN, .normal, some vconv) :=
+    s0_eval_assign_apply ctx hk (f + 32)
+      (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64)
+      gmrA2i28CallExpr .u64 st5 st5 stH (stH.setObj objN)
+      { ref := { block := mapBlk, off := mapOff }, ty := .u64, bit := none }
+      vH vconv vconv hlvN hcallEval hconv1 hwrite hconv2
+  have hmapNeGlobH : ∀ g ∈ stH.globals, g.block ≠ mapBlk := by
+    intro g hg
+    rw [hglobH] at hg
+    exact hmapNeGlob g hg
+  have hmapNeStrH : ∀ p ∈ stH.strings, p.2 ≠ mapBlk := by
+    intro p hp
+    rw [hstrH] at hp
+    exact hmapNeStr p hp
+  have hrt6 : PinnedRuntimeInvariant ctx (stH.setObj objN) :=
+    gmr_runtimeInvariant_store_away hrtH hstoreN hmapNeErrno hmapNeGlobH hmapNeStrH
+  have hframes6 : (stH.setObj objN).frames = st5.frames := hpresH.1
+  have hstatus6 : loadScalar (stH.setObj objN).obj { block := f5.block, off := 80 } .i32 =
+      .ok (.int zs) := by
+    change loadScalar objN { block := f5.block, off := 80 } .i32 = .ok (.int zs)
+    rw [totality_loadScalar_congr_blocks (obj := objN) (obj' := stH.obj)
+      (r := { block := f5.block, off := 80 }) (t := .i32)
+      (hotherN f5.block (Ne.symm hmapNeF))]
+    exact hloadStatusH'
+  exact ⟨stH.setObj objN, zs, vconv, hassign, hframes6, hrt6, hstatus6⟩
+
+private theorem gmr_errno_store_i32 {obj : ObjMem} (hm : PinnedMemProfile obj.mem)
+    (z : Int) :
+    ∃ obj', storeScalar obj { block := Sealean.Extern.errnoBlock, off := 0 }
+        .i32 (.int z) = .ok obj' ∧
+      obj'.mem.next = obj.mem.next ∧
+      (∀ b, b ≠ Sealean.Extern.errnoBlock → obj'.mem.blocks b = obj.mem.blocks b) := by
+  rcases hm with ⟨_, _, _, _, _, _, blk, hblk, hsize, hwr, _⟩
+  obtain ⟨obj', hstore, hother, hnext⟩ :=
+    totality_storeScalar_ok_of (m := obj)
+      (r := { block := Sealean.Extern.errnoBlock, off := 0 })
+      (t := .i32) (v := .int z) (c := .i32) rfl hblk
+      (by simpa [Chunk.size] using hsize) (by decide)
+      (by simpa [Chunk.size] using hwr)
+  exact ⟨obj', hstore, hnext, hother⟩
+
+private theorem gmr_eval_a2i28_cond
+    (ctx : ExecCtx) (o : ExternOracle) (d ranges f i : Nat)
+    (hd : 2 ≤ d) (hsel : SelectedBodiesPinned ctx)
+    (hext : PinnedExternContract o)
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hfuel : pinnedProfileFuel ranges ≤ f + 30)
+    (st : WState) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk : Block) (mapOff : Offset) (mapAlloc : Alloc)
+    (argvBlk : Block) (argvAlloc : Alloc)
+    (strBlk : Block) (strOff : Offset) (sbytes : List UInt8)
+    (hframes : st.frames = fr :: rest)
+    (hunit : fr.unit = "idmapping")
+    (hcursor : fr.cursor = 44)
+    (hblk0 : st.obj.mem.blocks fr.block = some blk0)
+    (hsize0 : blk0.size = 84)
+    (hwr0 : blk0.writable = fun _ => true)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hfrNeErrno : fr.block ≠ Sealean.Extern.errnoBlock)
+    (hfrNeGlob : ∀ g ∈ st.globals, g.block ≠ fr.block)
+    (hfrNeStr : ∀ p ∈ st.strings, p.2 ≠ fr.block)
+    (hlocM : fr.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hlocArgv : fr.local? "argv" = some { off := 16, ty := .ptr (.ptr .i8) })
+    (hlocI : fr.local? "i" = some { off := 40, ty := .i32 })
+    (hloadM : loadScalar st.obj { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
+    (hloadArgv : loadScalar st.obj { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0))
+    (hloadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int (i : Int)))
+    (hi1 : (i : Int) < (2 : Int) ^ 31)
+    (hargvBlk : st.obj.mem.blocks argvBlk = some argvAlloc)
+    (hargvBound : 8 * i ≤ argvAlloc.size)
+    (hargvLoad : loadScalar st.obj { block := argvBlk, off := 8 * i }
+      (.ptr .i8) = .ok (.ptr strBlk strOff))
+    (hCString : CStringAt st.obj.mem strBlk strOff sbytes)
+    (hargvNeF : argvBlk ≠ fr.block)
+    (hstrNeF : strBlk ≠ fr.block)
+    (hmapBlk : st.obj.mem.blocks mapBlk = some mapAlloc)
+    (hmapBound : mapOff + 8 ≤ mapAlloc.size)
+    (hmapAlign : mapOff % 8 = 0)
+    (hmapCan : mapAlloc.canWrite mapOff 8 = true)
+    (hmapNeErrno : mapBlk ≠ Sealean.Extern.errnoBlock)
+    (hmapNeF : mapBlk ≠ fr.block)
+    (hmapNeGlob : ∀ g ∈ st.globals, g.block ≠ mapBlk)
+    (hmapNeStr : ∀ p ∈ st.strings, p.2 ≠ mapBlk) :
+    ∃ (st' : WState) (zs : Int),
+      Sealean.C.Source.Admission.evalExpr ctx
+        (machineHooks (machineAt ctx o (d + 3))) (f + 43) (gmrJfCond 28) st =
+        .ok (st', .normal, some (.int (if zs = 0 then 0 else 1))) ∧
+      st'.frames = st.frames ∧
+      loadScalar st'.obj { block := fr.block, off := 80 } .i32 =
+        .ok (.int zs) := by
+  rcases st with ⟨obj, world, globals, frames, strings, unit⟩
+  simp only at hframes
+  subst frames
+  let st : WState := { obj := obj, world := world, globals := globals, frames := fr :: rest, strings := strings, unit := unit }
+  have hframes : st.frames = fr :: rest := rfl
+  let f1 : Frame := { fr with scopes := (fr.locals, fr.cursor) :: fr.scopes }
+  let f2 : Frame := { f1 with cursor := 56, locals := ("n_", { off := 48, ty := .ptr .u64 }) :: f1.locals }
+  let f3 : Frame := { f2 with cursor := 64, locals := ("endp_", { off := 56, ty := .ptr (.ptr .i8) }) :: f2.locals }
+  let f4 : Frame := { f3 with cursor := 72, locals := ("min_", { off := 64, ty := .u64 }) :: f3.locals }
+  let f5 : Frame := { f4 with cursor := 80, locals := ("max_", { off := 72, ty := .u64 }) :: f4.locals }
+  let f6 : Frame := { f5 with cursor := 84, locals := ("status", { off := 80, ty := .i32 }) :: f5.locals }
+  let st1 : WState := { st with frames := f1 :: rest }
+  have hfr1 : st1.frames = f1 :: rest := rfl
+  have hframe1 : st1.frames.head? = some f1 := by rw [hfr1]; rfl
+  have hrt1 : PinnedRuntimeInvariant ctx st1 :=
+    gmr_enterScope_runtimeInvariant hrt
+  have hstep0 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 40) (gmrA2iCodeW 28)
+        0 none st =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 39) (gmrA2iCodeW 28)
+        1 none st1 := by
+    have h := gmr_run_enterScope ctx o (machineAt ctx o (d + 1)) (f + 39)
+      (gmrA2iCodeW 28) 0 none st gmr_a2i28_x0
+    simpa [st, st1, updateTop, Nat.add_assoc] using h
+  -- declaration 0: n_
+  have hoff1 : alignTo f1.cursor 8 = 48 := by
+    have hc : f1.cursor = 44 := hcursor
+    rw [hc]; decide
+  have hext1 : ctx.initExtent st1.currentUnit (.ptr .u64)
+      (some (.expr (gmrA2iAddrField "upper" 0))) = 8 := rfl
+  have hset1 : st1.setTop { f1 with cursor := alignTo f1.cursor 8 + ctx.initExtent st1.currentUnit (.ptr .u64) (some (.expr (gmrA2iAddrField "upper" 0))), locals := ("n_", LocalVal.mk (alignTo f1.cursor 8) (CTy.ptr CTy.u64)) :: f1.locals } = st1.setTop f2 := by
+    rw [hoff1, hext1]
+  have hframeSet1 : (st1.setTop f2).frames.head? = some f2 :=
+    s0_setTop_head st1 f2 f1 rest hfr1
+  have hlocM2 : f2.local? "m" =
+      some { off := 32, ty := .ptr (.record "map_range" 24 8) } := by
+    simpa [f2, f1, Frame.local?] using hlocM
+  have hloadM2 : loadScalar (st1.setTop f2).obj { block := f2.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff) := by
+    simpa [st, st1, f2, f1, updateTop, WState.setTop] using hloadM
+  have hblkSet1 : (st1.setTop f2).obj.mem.blocks f2.block = some blk0 := by
+    rw [gmr_setTop_obj st1 f2]
+    simpa [st, st1, f2, f1, updateTop, Mem.block?] using hblk0
+  have hbound1 : alignTo f1.cursor 8 +
+      ctx.initExtent st1.currentUnit (.ptr .u64)
+        (some (.expr (gmrA2iAddrField "upper" 0))) ≤ blk0.size := by
+    rw [hoff1, hext1, hsize0]; decide
+  obtain ⟨objN1, hstore1, hinit1, hnext1, hother1, blkN1, hblkN1, hsizeN1, hwrN1⟩ :=
+    gmr_a2i_init_n_field ctx (machineAt ctx o (d + 1)) (f + 34)
+      (st1.setTop f2) f2 "upper" 0 mapBlk mapOff blk0
+      hframeSet1 hlocM2 hloadM2 hblkSet1 hsize0 hwr0
+  let st2 : WState := (st1.setTop f2).setObj objN1
+  have hfr2 : st2.frames = f2 :: rest :=
+    s0_setTop_frames st1 f2 f1 rest hfr1
+  have hframe2 : st2.frames.head? = some f2 := by rw [hfr2]; rfl
+  have hrun1 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 39) (gmrA2iCodeW 28)
+        1 none st1 =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 38) (gmrA2iCodeW 28)
+        2 none st2 := by
+    have h := gmr_run_decl_expr ctx o (machineAt ctx o (d + 1)) (f + 38)
+      (gmrA2iCodeW 28) 1 none st1 "n_" (.ptr .u64)
+      (.expr (gmrA2iAddrField "upper" 0)) f1 blk0
+      (st1.setTop f2) st2 gmr_a2i28_x1 hframe1 (by simpa [st, st1, f2, f1, Mem.block?] using hblk0) hbound1 hset1 ?_
+    · simpa [Nat.add_assoc] using h
+    · simpa [hoff1, CTy.alignOf, f2, f1, st2] using hinit1
+  have hblkCur1 : objN1.mem.blocks fr.block = some blkN1 := by
+    simpa [f2] using hblkN1
+  -- declaration 1: endp_
+  have hoff2 : alignTo f2.cursor 8 = 56 := by
+    show alignTo 56 8 = 56
+    decide
+  have hext2 : ctx.initExtent st2.currentUnit (.ptr (.ptr .i8))
+      (some (.expr gmrA2iNullPtrExpr)) = 8 := rfl
+  have hset2 : st2.setTop { f2 with cursor := alignTo f2.cursor 8 + ctx.initExtent st2.currentUnit (.ptr (.ptr .i8)) (some (.expr gmrA2iNullPtrExpr)), locals := ("endp_", LocalVal.mk (alignTo f2.cursor 8) (CTy.ptr (CTy.ptr CTy.i8))) :: f2.locals } = st2.setTop f3 := by
+    rw [hoff2, hext2]
+  have hframeSet2 : (st2.setTop f3).frames.head? = some f3 :=
+    s0_setTop_head st2 f3 f2 rest hfr2
+  have hblkSet2 : (st2.setTop f3).obj.mem.blocks f3.block = some blkN1 := by
+    rw [gmr_setTop_obj st2 f3]
+    simpa [st2, f3, f2, f1, WState.setObj] using hblkCur1
+  have hbound2 : alignTo f2.cursor 8 +
+      ctx.initExtent st2.currentUnit (.ptr (.ptr .i8))
+        (some (.expr gmrA2iNullPtrExpr)) ≤ blkN1.size := by
+    rw [hoff2, hext2, hsizeN1]; decide
+  obtain ⟨objN2, hstore2, hinit2, hnext2, hother2, blkN2, hblkN2, hsizeN2, hwrN2⟩ :=
+    gmr_a2i_init_endp ctx (machineAt ctx o (d + 1)) (f + 34)
+      (st2.setTop f3) f3 blkN1 hblkSet2 hsizeN1 hwrN1
+  let st3 : WState := (st2.setTop f3).setObj objN2
+  have hfr3 : st3.frames = f3 :: rest :=
+    s0_setTop_frames st2 f3 f2 rest hfr2
+  have hframe3 : st3.frames.head? = some f3 := by rw [hfr3]; rfl
+  have hrun2 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 38) (gmrA2iCodeW 28)
+        2 none st2 =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 37) (gmrA2iCodeW 28)
+        3 none st3 := by
+    have h := gmr_run_decl_expr ctx o (machineAt ctx o (d + 1)) (f + 37)
+      (gmrA2iCodeW 28) 2 none st2 "endp_" (.ptr (.ptr .i8))
+      (.expr gmrA2iNullPtrExpr) f2 blkN1
+      (st2.setTop f3) st3 gmr_a2i28_x2 hframe2 (by simpa [st2, f2, f1, WState.setObj, Mem.block?] using hblkCur1) hbound2 hset2 ?_
+    · simpa [Nat.add_assoc] using h
+    · simpa [hoff2, CTy.alignOf, f3, f2, st3] using hinit2
+  have hblkCur2 : objN2.mem.blocks fr.block = some blkN2 := by
+    simpa [f3] using hblkN2
+  -- declaration 2: min_
+  have hoff3 : alignTo f3.cursor 8 = 64 := by
+    show alignTo 64 8 = 64
+    decide
+  have hext3 : ctx.initExtent st3.currentUnit .u64
+      (some (.expr (.intConst 0 .i32))) = 8 := rfl
+  have hset3 : st3.setTop { f3 with cursor := alignTo f3.cursor 8 + ctx.initExtent st3.currentUnit .u64 (some (.expr (.intConst 0 .i32))), locals := ("min_", LocalVal.mk (alignTo f3.cursor 8) CTy.u64) :: f3.locals } = st3.setTop f4 := by
+    rw [hoff3, hext3]
+  have hframeSet3 : (st3.setTop f4).frames.head? = some f4 :=
+    s0_setTop_head st3 f4 f3 rest hfr3
+  have hblkSet3 : (st3.setTop f4).obj.mem.blocks f4.block = some blkN2 := by
+    rw [gmr_setTop_obj st3 f4]
+    simpa [st3, f4, f3, f2, WState.setObj] using hblkCur2
+  have hbound3 : alignTo f3.cursor 8 +
+      ctx.initExtent st3.currentUnit .u64 (some (.expr (.intConst 0 .i32))) ≤
+      blkN2.size := by
+    rw [hoff3, hext3, hsizeN2]; decide
+  obtain ⟨objN3, hstore3, hinit3, hnext3, hother3, blkN3, hblkN3, hsizeN3, hwrN3⟩ :=
+    gmr_a2i_init_min ctx (machineAt ctx o (d + 1)) (f + 34)
+      (st3.setTop f4) f4 0 blkN2 (by decide) (by decide)
+      hblkSet3 hsizeN2 hwrN2
+  let st4 : WState := (st3.setTop f4).setObj objN3
+  have hfr4 : st4.frames = f4 :: rest :=
+    s0_setTop_frames st3 f4 f3 rest hfr3
+  have hframe4 : st4.frames.head? = some f4 := by rw [hfr4]; rfl
+  have hrun3 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 37) (gmrA2iCodeW 28)
+        3 none st3 =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 36) (gmrA2iCodeW 28)
+        4 none st4 := by
+    have h := gmr_run_decl_expr ctx o (machineAt ctx o (d + 1)) (f + 36)
+      (gmrA2iCodeW 28) 3 none st3 "min_" .u64
+      (.expr (.intConst 0 .i32)) f3 blkN2
+      (st3.setTop f4) st4 gmr_a2i28_x3 hframe3 (by simpa [st3, f3, f2, f1, WState.setObj, Mem.block?] using hblkCur2) hbound3 hset3 ?_
+    · simpa [Nat.add_assoc] using h
+    · simpa [hoff3, CTy.alignOf, f4, f3, st4] using hinit3
+  have hblkCur3 : objN3.mem.blocks fr.block = some blkN3 := by
+    simpa [f4] using hblkN3
+  -- declaration 3: max_
+  have hoff4 : alignTo f4.cursor 8 = 72 := by
+    show alignTo 72 8 = 72
+    decide
+  have hext4 : ctx.initExtent st4.currentUnit .u64
+      (some (.expr gmrA2iMaxConstExpr)) = 8 := rfl
+  have hset4 : st4.setTop { f4 with cursor := alignTo f4.cursor 8 + ctx.initExtent st4.currentUnit .u64 (some (.expr gmrA2iMaxConstExpr)), locals := ("max_", LocalVal.mk (alignTo f4.cursor 8) CTy.u64) :: f4.locals } = st4.setTop f5 := by
+    rw [hoff4, hext4]
+  have hframeSet4 : (st4.setTop f5).frames.head? = some f5 :=
+    s0_setTop_head st4 f5 f4 rest hfr4
+  have hblkSet4 : (st4.setTop f5).obj.mem.blocks f5.block = some blkN3 := by
+    rw [gmr_setTop_obj st4 f5]
+    simpa [st4, f5, f4, f3, WState.setObj] using hblkCur3
+  have hbound4 : alignTo f4.cursor 8 +
+      ctx.initExtent st4.currentUnit .u64 (some (.expr gmrA2iMaxConstExpr)) ≤
+      blkN3.size := by
+    rw [hoff4, hext4, hsizeN3]; decide
+  obtain ⟨objN4, hstore4, hinit4, hnext4, hother4, blkN4, hblkN4, hsizeN4, hwrN4⟩ :=
+    gmr_a2i_init_max_const ctx (machineAt ctx o (d + 1)) (f + 30)
+      (st4.setTop f5) f5 blkN3 hblkSet4 hsizeN3 hwrN3
+  let st5 : WState := (st4.setTop f5).setObj objN4
+  have hfr5 : st5.frames = f5 :: rest :=
+    s0_setTop_frames st4 f5 f4 rest hfr4
+  have hframe5 : st5.frames.head? = some f5 := by rw [hfr5]; rfl
+  have hrun4 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 36) (gmrA2iCodeW 28)
+        4 none st4 =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 35) (gmrA2iCodeW 28)
+        5 none st5 := by
+    have h := gmr_run_decl_expr ctx o (machineAt ctx o (d + 1)) (f + 35)
+      (gmrA2iCodeW 28) 4 none st4 "max_" .u64
+      (.expr gmrA2iMaxConstExpr) f4 blkN3
+      (st4.setTop f5) st5 gmr_a2i28_x4 hframe4 (by simpa [st4, f4, f3, f2, f1, WState.setObj, Mem.block?] using hblkCur3) hbound4 hset4 ?_
+    · simpa [Nat.add_assoc] using h
+    · simpa [hoff4, CTy.alignOf, f5, f4, st5] using hinit4
+  have hblkCur4 : objN4.mem.blocks fr.block = some blkN4 := by
+    simpa [f5] using hblkN4
+  -- declaration 4: status (no initialiser)
+  have hoff5 : alignTo f5.cursor 4 = 80 := by
+    show alignTo 80 4 = 80
+    decide
+  have hext5 : ctx.initExtent st5.currentUnit .i32 none = 4 := rfl
+  have hset5 : st5.setTop { f5 with cursor := alignTo f5.cursor 4 + ctx.initExtent st5.currentUnit .i32 none, locals := ("status", LocalVal.mk (alignTo f5.cursor 4) CTy.i32) :: f5.locals } = st5.setTop f6 := by
+    rw [hoff5, hext5]
+  have hblkSet5 : (st5.setTop f6).obj.mem.blocks f6.block = some blkN4 := by
+    rw [gmr_setTop_obj st5 f6]
+    simpa [st5, f6, f5, f4, WState.setObj] using hblkCur4
+  have hbound5 : alignTo f5.cursor 4 +
+      ctx.initExtent st5.currentUnit .i32 none ≤ blkN4.size := by
+    rw [hoff5, hext5, hsizeN4]; decide
+  let st6 : WState := st5.setTop f6
+  have hframeSet5 : (st5.setTop f6).frames.head? = some f6 :=
+    s0_setTop_head st5 f6 f5 rest hfr5
+  have hblkPre5 : st5.obj.mem.block? f5.block = some blkN4 := by
+    simpa [st5, f5, f4, f3, WState.setObj, Mem.block?] using hblkCur4
+  have hrun5 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 35) (gmrA2iCodeW 28)
+        5 none st5 =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 34) (gmrA2iCodeW 28)
+        6 none st6 := by
+    have h := gmr_run_decl_none ctx o (machineAt ctx o (d + 1)) (f + 34)
+      (gmrA2iCodeW 28) 5 none st5 "status" .i32 f5 blkN4
+      gmr_a2i28_x5 hframe5 hblkPre5 hbound5
+    simpa [hset5, CTy.alignOf, st6, Nat.add_assoc] using h
+  have hfr6 : st6.frames = f6 :: rest :=
+    s0_setTop_frames st5 f6 f5 rest hfr5
+  have hframe6 : st6.frames.head? = some f6 := by rw [hfr6]; rfl
+  have hf6block : f6.block = fr.block := rfl
+  have hf6unit : f6.unit = "idmapping" := by
+    simpa [f6, f5, f4, f3, f2, f1] using hunit
+  have hcur6 : st6.currentUnit = some "idmapping" := by
+    rw [show st6.currentUnit = some f6.unit from by simp [WState.currentUnit, hfr6]]
+    rw [hf6unit]
+  have hglob6 : st6.globals = st.globals := rfl
+  have hstr6 : st6.strings = st.strings := rfl
+  -- normalised stores from the four initialised declarations
+  have hs1 : storeScalar st.obj { block := fr.block, off := 48 } (.ptr .u64)
+      (.ptr mapBlk mapOff) = .ok objN1 := by
+    have h := hstore1
+    rw [gmr_setTop_obj st1 f2] at h
+    simpa [st1, f2, f1] using h
+  have hs2 : storeScalar objN1 { block := fr.block, off := 56 } (.ptr (.ptr .i8))
+      (.ptr 0 0) = .ok objN2 := by
+    have h := hstore2
+    rw [gmr_setTop_obj st2 f3] at h
+    simpa [st2, f3, f2, f1, WState.setObj] using h
+  have hs3 : storeScalar objN2 { block := fr.block, off := 64 } .u64 (.int 0) =
+      .ok objN3 := by
+    have h := hstore3
+    rw [gmr_setTop_obj st3 f4] at h
+    simpa [st3, f4, f3, f2, f1, WState.setObj] using h
+  have hs4 : storeScalar objN3 { block := fr.block, off := 72 } .u64
+      (.int 4294967294) = .ok objN4 := by
+    have h := hstore4
+    rw [gmr_setTop_obj st4 f5] at h
+    simpa [st4, f5, f4, f3, f2, f1, WState.setObj] using h
+  -- final frame loads at the PC6 state
+  have hloadN1 : loadScalar objN1 { block := fr.block, off := 48 } (.ptr .u64) =
+      .ok (.ptr mapBlk mapOff) :=
+    storeScalar_load_canonical hs1 (totality_canonical_ptr .u64 mapBlk mapOff)
+  have hloadN2 : loadScalar objN2 { block := fr.block, off := 48 } (.ptr .u64) =
+      .ok (.ptr mapBlk mapOff) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .ptr)
+      (r' := { block := fr.block, off := 48 }) (t' := .ptr .u64)
+      (r := { block := fr.block, off := 56 }) (t := .ptr (.ptr .i8))
+      hs2 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadN1
+  have hloadN3 : loadScalar objN3 { block := fr.block, off := 48 } (.ptr .u64) =
+      .ok (.ptr mapBlk mapOff) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .u64)
+      (r' := { block := fr.block, off := 48 }) (t' := .ptr .u64)
+      (r := { block := fr.block, off := 64 }) (t := .u64)
+      hs3 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadN2
+  have hloadN4 : loadScalar objN4 { block := fr.block, off := 48 } (.ptr .u64) =
+      .ok (.ptr mapBlk mapOff) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .u64)
+      (r' := { block := fr.block, off := 48 }) (t' := .ptr .u64)
+      (r := { block := fr.block, off := 72 }) (t := .u64)
+      hs4 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadN3
+  have hloadEndp1 : loadScalar objN2 { block := fr.block, off := 56 }
+      (.ptr (.ptr .i8)) = .ok (.ptr 0 0) :=
+    storeScalar_load_canonical hs2 (totality_canonical_ptr (.ptr .i8) 0 0)
+  have hloadEndp2 : loadScalar objN3 { block := fr.block, off := 56 }
+      (.ptr (.ptr .i8)) = .ok (.ptr 0 0) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .u64)
+      (r' := { block := fr.block, off := 56 }) (t' := .ptr (.ptr .i8))
+      (r := { block := fr.block, off := 64 }) (t := .u64)
+      hs3 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadEndp1
+  have hloadEndp3 : loadScalar objN4 { block := fr.block, off := 56 }
+      (.ptr (.ptr .i8)) = .ok (.ptr 0 0) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .u64)
+      (r' := { block := fr.block, off := 56 }) (t' := .ptr (.ptr .i8))
+      (r := { block := fr.block, off := 72 }) (t := .u64)
+      hs4 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadEndp2
+  have hloadMin1 : loadScalar objN3 { block := fr.block, off := 64 } .u64 =
+      .ok (.int 0) :=
+    storeScalar_load_canonical hs3 totality_canonical_u64_zero
+  have hloadMin2 : loadScalar objN4 { block := fr.block, off := 64 } .u64 =
+      .ok (.int 0) := by
+    rw [s0_storeScalar_load_other (c' := .u64) (c := .u64)
+      (r' := { block := fr.block, off := 64 }) (t' := .u64)
+      (r := { block := fr.block, off := 72 }) (t := .u64)
+      hs4 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadMin1
+  have hloadMax1 : loadScalar objN4 { block := fr.block, off := 72 } .u64 =
+      .ok (.int 4294967294) :=
+    storeScalar_load_canonical hs4 gmr_canonical_u64_maxconst
+  have hloadArgv1 : loadScalar objN1 { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .ptr)
+      (r' := { block := fr.block, off := 16 }) (t' := .ptr (.ptr .i8))
+      (r := { block := fr.block, off := 48 }) (t := .ptr .u64)
+      hs1 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadArgv
+  have hloadArgv2 : loadScalar objN2 { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .ptr)
+      (r' := { block := fr.block, off := 16 }) (t' := .ptr (.ptr .i8))
+      (r := { block := fr.block, off := 56 }) (t := .ptr (.ptr .i8))
+      hs2 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadArgv1
+  have hloadArgv3 : loadScalar objN3 { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .u64)
+      (r' := { block := fr.block, off := 16 }) (t' := .ptr (.ptr .i8))
+      (r := { block := fr.block, off := 64 }) (t := .u64)
+      hs3 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadArgv2
+  have hloadArgv4 : loadScalar objN4 { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0) := by
+    rw [s0_storeScalar_load_other (c' := .ptr) (c := .u64)
+      (r' := { block := fr.block, off := 16 }) (t' := .ptr (.ptr .i8))
+      (r := { block := fr.block, off := 72 }) (t := .u64)
+      hs4 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadArgv3
+  have hloadI1 : loadScalar objN1 { block := fr.block, off := 40 } .i32 =
+      .ok (.int (i : Int)) := by
+    rw [s0_storeScalar_load_other (c' := .i32) (c := .ptr)
+      (r' := { block := fr.block, off := 40 }) (t' := .i32)
+      (r := { block := fr.block, off := 48 }) (t := .ptr .u64)
+      hs1 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadI
+  have hloadI2 : loadScalar objN2 { block := fr.block, off := 40 } .i32 =
+      .ok (.int (i : Int)) := by
+    rw [s0_storeScalar_load_other (c' := .i32) (c := .ptr)
+      (r' := { block := fr.block, off := 40 }) (t' := .i32)
+      (r := { block := fr.block, off := 56 }) (t := .ptr (.ptr .i8))
+      hs2 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadI1
+  have hloadI3 : loadScalar objN3 { block := fr.block, off := 40 } .i32 =
+      .ok (.int (i : Int)) := by
+    rw [s0_storeScalar_load_other (c' := .i32) (c := .u64)
+      (r' := { block := fr.block, off := 40 }) (t' := .i32)
+      (r := { block := fr.block, off := 64 }) (t := .u64)
+      hs3 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadI2
+  have hloadI4 : loadScalar objN4 { block := fr.block, off := 40 } .i32 =
+      .ok (.int (i : Int)) := by
+    rw [s0_storeScalar_load_other (c' := .i32) (c := .u64)
+      (r' := { block := fr.block, off := 40 }) (t' := .i32)
+      (r := { block := fr.block, off := 72 }) (t := .u64)
+      hs4 rfl rfl (Or.inr (Or.inl (by simp [Chunk.size])))]
+    exact hloadI3
+  -- blocks other than the frame block throughout the declaration stores
+  have hoth1 : ∀ b, b ≠ fr.block → objN1.mem.blocks b = st.obj.mem.blocks b :=
+    fun b hb => by simpa [st1, updateTop, WState.setTop] using gmr_storeScalar_other_blocks hs1 hb
+  have hoth2 : ∀ b, b ≠ fr.block → objN2.mem.blocks b = objN1.mem.blocks b :=
+    fun b hb => gmr_storeScalar_other_blocks hs2 hb
+  have hoth3 : ∀ b, b ≠ fr.block → objN3.mem.blocks b = objN2.mem.blocks b :=
+    fun b hb => gmr_storeScalar_other_blocks hs3 hb
+  have hoth4 : ∀ b, b ≠ fr.block → objN4.mem.blocks b = objN3.mem.blocks b :=
+    fun b hb => gmr_storeScalar_other_blocks hs4 hb
+  have hn1 : objN1.mem.next = st.obj.mem.next := by
+    simpa [st1, updateTop, WState.setTop] using hnext1
+  have hn2 : objN2.mem.next = objN1.mem.next := by
+    have h := hnext2
+    rw [gmr_setTop_obj st2 f3] at h
+    simpa [st2, WState.setObj] using h
+  have hn3 : objN3.mem.next = objN2.mem.next := by
+    have h := hnext3
+    rw [gmr_setTop_obj st3 f4] at h
+    simpa [st3, WState.setObj] using h
+  have hn4 : objN4.mem.next = objN3.mem.next := by
+    have h := hnext4
+    rw [gmr_setTop_obj st4 f5] at h
+    simpa [st4, WState.setObj] using h
+  have hnextFinal : objN4.mem.next = st1.obj.mem.next := by
+    rw [hn4, hn3, hn2, hn1]
+  have hotherFinal : ∀ b, b ≠ fr.block →
+      objN4.mem.blocks b = st1.obj.mem.blocks b := by
+    intro b hb
+    rw [hoth4 b hb, hoth3 b hb, hoth2 b hb, hoth1 b hb]
+  -- invariant at the PC6 state
+  obtain ⟨blkF, hblkF, hcanF, hcurF, hretF, hlocF, hscF⟩ :=
+    hrt.2.2.2.2.2.1 fr (by rw [hframes]; exact List.mem_cons_self)
+  have hblkFeq : blkF = blk0 := Option.some.inj (hblkF.symm.trans hblk0)
+  have hlocF84 : ∀ p ∈ fr.locals, p.2.off + p.2.ty.sizeOf ≤ 84 := by
+    intro p hp
+    have h := hlocF p hp
+    rw [hblkFeq, hsize0] at h
+    exact h
+  have hscF84 : ∀ sc ∈ fr.scopes, ∀ p ∈ sc.1,
+      p.2.off + p.2.ty.sizeOf ≤ 84 := by
+    intro sc hsc p hp
+    have h := hscF sc hsc p hp
+    rw [hblkFeq, hsize0] at h
+    exact h
+  have hretF84 : fr.retSlot + 8 ≤ 84 := by
+    have h := hretF
+    rw [hblkFeq, hsize0] at h
+    exact h
+  have hf6frame : ∃ blk : Alloc, objN4.mem.blocks f6.block = some blk ∧
+      blk.canWrite 0 blk.size = true ∧ f6.cursor ≤ blk.size ∧
+      f6.retSlot + 8 ≤ blk.size ∧
+      (∀ p ∈ f6.locals, p.2.off + p.2.ty.sizeOf ≤ blk.size) ∧
+      (∀ sc ∈ f6.scopes, ∀ p ∈ sc.1, p.2.off + p.2.ty.sizeOf ≤ blk.size) := by
+    refine ⟨blkN4, by simpa [hf6block] using hblkCur4, ?_, ?_, ?_, ?_, ?_⟩
+    · simp [Alloc.canWrite, hwrN4]
+    · simp [f6, f5, f4, f3, f2, f1, hsizeN4]
+    · rw [hsizeN4]; exact hretF84
+    · intro p hp
+      rw [hsizeN4]
+      simp only [f6, f5, f4, f3, f2, List.mem_cons] at hp
+      rcases hp with rfl | rfl | rfl | rfl | rfl | hpOld
+      · decide
+      · decide
+      · decide
+      · decide
+      · decide
+      · exact hlocF84 p hpOld
+    · intro sc hsc p hp
+      rw [hsizeN4]
+      simp only [f6, f5, f4, f3, f2, f1, List.mem_cons] at hsc
+      rcases hsc with rfl | hscOld
+      · exact hlocF84 p hp
+      · exact hscF84 sc hscOld p hp
+  have hrt6 : PinnedRuntimeInvariant ctx st6 := by
+    have h := gmr_frameUpdate_runtimeInvariant
+      (ctx := ctx) (st := st1) (f := f1) (f' := f6) (rest := rest) (obj' := objN4)
+      hrt1 hfr1 (by simpa [f1] using hfrNeErrno)
+      (by intro g hg; simpa [st1, f1, updateTop] using hfrNeGlob g hg)
+      (by intro p hp; simpa [st1, f1, updateTop] using hfrNeStr p hp)
+      (by simpa [st1] using hnextFinal)
+      (by intro b hb; simpa [st1, f1] using hotherFinal b hb)
+      ⟨blk0, blkN4, hblk0, by simpa [hf6block] using hblkCur4,
+        by rw [hsizeN4, hsize0], by rw [hwrN4, hwr0]⟩
+      hf6frame
+    simpa [st6, st5, st4, st3, st2, st1, WState.setObj, WState.setTop, updateTop] using h
+  -- facts for the PC6 assignment
+  have hlocN6 : f6.local? "n_" = some { off := 48, ty := .ptr .u64 } := by
+    simp [f6, f5, f4, f3, f2, Frame.local?]
+  have hlocEndp6 : f6.local? "endp_" = some { off := 56, ty := .ptr (.ptr .i8) } := by
+    simp [f6, f5, f4, f3, f2, Frame.local?]
+  have hlocMin6 : f6.local? "min_" = some { off := 64, ty := .u64 } := by
+    simp [f6, f5, f4, f3, f2, Frame.local?]
+  have hlocMax6 : f6.local? "max_" = some { off := 72, ty := .u64 } := by
+    simp [f6, f5, f4, f3, f2, Frame.local?]
+  have hlocStatus6 : f6.local? "status" = some { off := 80, ty := .i32 } := by
+    simp [f6, Frame.local?]
+  have hlocArgv6 : f6.local? "argv" = some { off := 16, ty := .ptr (.ptr .i8) } := by
+    simpa [f6, f5, f4, f3, f2, f1, Frame.local?] using hlocArgv
+  have hlocI6 : f6.local? "i" = some { off := 40, ty := .i32 } := by
+    simpa [f6, f5, f4, f3, f2, f1, Frame.local?] using hlocI
+  have hargvBlocks4 : objN4.mem.blocks argvBlk = st.obj.mem.blocks argvBlk := by
+    rw [hoth4 argvBlk hargvNeF, hoth3 argvBlk hargvNeF,
+      hoth2 argvBlk hargvNeF, hoth1 argvBlk hargvNeF]
+  have hargvBlk6 : objN4.mem.blocks argvBlk = some argvAlloc := by
+    rw [hargvBlocks4]; exact hargvBlk
+  have hargvLoad6 : loadScalar objN4 { block := argvBlk, off := 8 * i }
+      (.ptr .i8) = .ok (.ptr strBlk strOff) := by
+    rw [totality_loadScalar_congr_blocks (obj := objN4) (obj' := st.obj)
+      (r := { block := argvBlk, off := 8 * i }) (t := .ptr .i8) hargvBlocks4]
+    exact hargvLoad
+  have hstrBlocks4 : objN4.mem.blocks strBlk = st.obj.mem.blocks strBlk := by
+    rw [hoth4 strBlk hstrNeF, hoth3 strBlk hstrNeF,
+      hoth2 strBlk hstrNeF, hoth1 strBlk hstrNeF]
+  have hCString6 : CStringAt objN4.mem strBlk strOff sbytes := by
+    rw [totality_cstringAt_congr_blocks (m := objN4.mem) (m' := st.obj.mem)
+      (b := strBlk) hstrBlocks4]
+    exact hCString
+  have hmapBlocks4 : objN4.mem.blocks mapBlk = st.obj.mem.blocks mapBlk := by
+    rw [hoth4 mapBlk hmapNeF, hoth3 mapBlk hmapNeF,
+      hoth2 mapBlk hmapNeF, hoth1 mapBlk hmapNeF]
+  have hmapBlk6 : objN4.mem.blocks mapBlk = some mapAlloc := by
+    rw [hmapBlocks4]; exact hmapBlk
+  have hblk6 : st6.obj.mem.blocks f6.block = some blkN4 := by
+    have hobj : st6.obj = objN4 := by
+      rw [show st6.obj = (st5.setTop f6).obj from rfl, gmr_setTop_obj]
+      rfl
+    rw [hobj]
+    simpa [f6, f5, f4, f3, f2, f1] using hblkCur4
+  have hf6NeErrno : f6.block ≠ Sealean.Extern.errnoBlock := by
+    simpa [hf6block] using hfrNeErrno
+  have hf6NeGlob : ∀ g ∈ st6.globals, g.block ≠ f6.block := by
+    intro g hg
+    rw [hf6block]
+    have hg' : g ∈ st.globals := by simpa [hglob6] using hg
+    exact hfrNeGlob g hg'
+  have hf6NeStr : ∀ p ∈ st6.strings, p.2 ≠ f6.block := by
+    intro p hp
+    rw [hf6block]
+    have hp' : p ∈ st.strings := by simpa [hstr6] using hp
+    exact hfrNeStr p hp'
+  have hmapNeF6 : mapBlk ≠ f6.block := by
+    rw [hf6block]; exact hmapNeF
+  have hmapNeGlob6 : ∀ g ∈ st6.globals, g.block ≠ mapBlk := by
+    intro g hg
+    have hg' : g ∈ st.globals := by simpa [hglob6] using hg
+    exact hmapNeGlob g hg'
+  have hmapNeStr6 : ∀ p ∈ st6.strings, p.2 ≠ mapBlk := by
+    intro p hp
+    have hp' : p ∈ st.strings := by simpa [hstr6] using hp
+    exact hmapNeStr p hp'
+  have hloadN6 : loadScalar st6.obj { block := fr.block, off := 48 } (.ptr .u64) =
+      .ok (.ptr mapBlk mapOff) := hloadN4
+  have hloadEndp6 : loadScalar st6.obj { block := fr.block, off := 56 }
+      (.ptr (.ptr .i8)) = .ok (.ptr 0 0) := hloadEndp3
+  have hloadMin6 : loadScalar st6.obj { block := fr.block, off := 64 } .u64 =
+      .ok (.int 0) := hloadMin2
+  have hloadMax6 : loadScalar st6.obj { block := fr.block, off := 72 } .u64 =
+      .ok (.int 4294967294) := hloadMax1
+  have hloadArgv6 : loadScalar st6.obj { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0) := hloadArgv4
+  have hloadI6 : loadScalar st6.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int (i : Int)) := hloadI4
+  obtain ⟨stA, zs, vA, hassignEval, hframesA, hrtA, hstatusA⟩ :=
+    gmr_a2i28_assign5 ctx o d ranges f i hd hsel hext hprof hfuel
+      st6 f6 blkN4 mapBlk mapOff mapAlloc argvBlk argvAlloc strBlk strOff sbytes
+      hframe6 hcur6 hrt6 hblk6 hsizeN4 hwrN4 hf6NeErrno hf6NeGlob hf6NeStr
+      hlocN6 hlocEndp6 hlocMin6 hlocMax6 hlocStatus6 hlocArgv6 hlocI6
+      hloadN6 hloadEndp6 hloadMin6 hloadMax6 hloadArgv6 hloadI6 hi1
+      hargvBlk6 hargvBound hargvLoad6 hCString6 hmapBlk6 hmapBound hmapAlign hmapCan
+      hmapNeErrno hmapNeF6 hmapNeGlob6 hmapNeStr6
+  -- PC7: status != 0
+  have hframeA : stA.frames.head? = some f6 := by
+    rw [hframesA, hfr6]; rfl
+  have hstatusLocal : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o (d + 1))) (f + 31)
+      (.ident "status" .local .i32) stA = .ok (stA, .normal, some (.int zs)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_i32 ctx (machineHooks (machineAt ctx o (d + 1))) (f + 30)
+        "status" stA f6 { off := 80, ty := .i32 } zs hframeA hlocStatus6 hstatusA
+  have hzero31 : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o (d + 1))) (f + 31)
+      (.intConst 0 .i32) stA = .ok (stA, .normal, some (.int 0)) := by
+    simpa [Nat.add_assoc] using
+      gmr_eval_intConst_zero_i32 ctx (machineHooks (machineAt ctx o (d + 1))) (f + 30) stA
+  have hzsBounds := gmr_loadScalar_i32_bounds hstatusA
+  have hbinNe : applyBin stA.obj .ne .i32 .i32 .i32 (.int zs) (.int 0) =
+      .ok (.int (if zs ≠ 0 then 1 else 0)) :=
+    s0_applyBin_ne_i32_signed stA.obj zs 0 hzsBounds.1 hzsBounds.2
+      (by decide) (by decide)
+  have hcondEval : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o (d + 1))) (f + 32)
+      (.binary .ne (.ident "status" .local .i32) (.intConst 0 .i32) .i32) stA =
+      .ok (stA, .normal, some (.int (if zs ≠ 0 then 1 else 0))) := by
+    simpa [Nat.add_assoc] using
+      s0_evalExpr_binary_apply ctx (machineHooks (machineAt ctx o (d + 1))) (f + 31) .ne
+        (.ident "status" .local .i32) (.intConst 0 .i32) .i32 stA stA stA
+        (.int zs) (.int 0) (.int (if zs ≠ 0 then 1 else 0)) (by decide)
+        hstatusLocal hzero31 hbinNe
+  have htruthy : truthyM (.int (if zs ≠ 0 then (1 : Int) else 0)) stA =
+      .ok (stA, .normal, some (decide (zs ≠ 0))) := by
+    rw [gmr_truthy_int]
+    have hd : decide ((if zs ≠ 0 then (1 : Int) else 0) ≠ 0) = decide (zs ≠ 0) := by
+      by_cases hz : zs = 0 <;> simp [hz]
+    rw [hd]
+    exact totality_evalM_pure_apply (decide (zs ≠ 0)) stA
+  have hrun6 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 34) (gmrA2iCodeW 28)
+        6 none st6 =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 33) (gmrA2iCodeW 28)
+        7 (some vA) stA := by
+    have h := gmr_run_eval ctx o (machineAt ctx o (d + 1)) (f + 33)
+      (gmrA2iCodeW 28) 6 none st6 stA
+      (.assign .assign
+        (.unary .indirection (.ident "n_" .local (.ptr .u64)) .u64)
+        gmrA2i28CallExpr .u64) vA gmr_a2i28_x6 hassignEval
+    simpa [Nat.add_assoc] using h
+  have hrun7 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 33) (gmrA2iCodeW 28)
+        7 (some vA) stA =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 32) (gmrA2iCodeW 28)
+        8 (some vA) stA := by
+    have h := gmr_run_jumpIfFalse ctx o (machineAt ctx o (d + 1)) (f + 32)
+      (gmrA2iCodeW 28) 7 (some vA) stA stA
+      (.binary .ne (.ident "status" .local .i32) (.intConst 0 .i32) .i32) 8
+      (.int (if zs ≠ 0 then 1 else 0)) (decide (zs ≠ 0))
+      gmr_a2i28_x7 hcondEval htruthy
+    simpa [Nat.add_assoc] using h
+  -- PC8: errno = status
+  let hk : Hooks := machineHooks (machineAt ctx o (d + 1))
+  have hcallErrno : hk.call (f + 28) (.direct "__errno_location" true) []
+      (.ptr .i32) stA =
+      externCall o stA "__errno_location" [] (.ptr .i32) stA := by
+    simpa [hk, machineHooks, machineAt, Nat.add_assoc] using
+      s0_callWith_lib_apply ctx o (machineAt ctx o d) (f + 27)
+        "__errno_location" [] (.ptr .i32) stA
+  obtain ⟨stE, hExtCall, hmE, hwmE, hblocksE, hnextE, hframesE, hunitE, hglobalsE,
+    hstringsE⟩ :=
+    gmr_externCall_errno_location (ctx := ctx) (o := o) (st := stA)
+      (vs := []) hext hrtA rfl
+  have hargsNil28 : Sealean.C.Source.Admission.evalArgs ctx hk (f + 28) [] stA =
+      .ok (stA, .normal, some []) := by
+    simpa [Nat.add_assoc] using s0_evalArgs_nil_apply ctx hk (f + 27) stA
+  have hcallEvalErrno : Sealean.C.Source.Admission.evalExpr ctx hk (f + 29)
+      (.call (.ident "__errno_location" .libFunc
+        (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) stA =
+      .ok (stE, .normal, some (.ptr Sealean.Extern.errnoBlock 0)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_call_direct_apply ctx hk (f + 28) "__errno_location" .libFunc
+        (.func (.ptr .i32) [] false) [] (.ptr .i32) stA stA stE
+        [] .normal (.ptr Sealean.Extern.errnoBlock 0) hargsNil28
+        (by
+          have hbeq : (IdentKind.libFunc == IdentKind.libFunc) = true := by decide
+          rw [hbeq, hcallErrno]
+          exact hExtCall)
+  have hlvErrno : evalLValue ctx hk (f + 30)
+      (.unary .indirection
+        (.call (.ident "__errno_location" .libFunc
+          (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32) stA =
+      .ok (stE, .normal,
+        some ({ ref := { block := Sealean.Extern.errnoBlock, off := 0 }, ty := CTy.i32, bit := none } : Sealean.C.Source.Admission.LValue)) := by
+    simpa [Nat.add_assoc] using
+      s0_evalLValue_indirection_apply ctx hk (f + 29)
+        (.call (.ident "__errno_location" .libFunc
+          (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32
+        stA stE Sealean.Extern.errnoBlock 0 hcallEvalErrno
+  have hframeE : stE.frames.head? = some f6 := by
+    rw [hframesE, hframesA, hfr6]; rfl
+  have hstatusE : loadScalar stE.obj { block := f6.block, off := 80 } .i32 =
+      .ok (.int zs) := by
+    rw [totality_loadScalar_congr_blocks (obj := stE.obj) (obj' := stA.obj)
+      (r := { block := f6.block, off := 80 }) (t := .i32)
+      (hblocksE f6.block hf6NeErrno)]
+    exact hstatusA
+  have hstatusEeval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 30)
+      (.ident "status" .local .i32) stE =
+      .ok (stE, .normal, some (.int zs)) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_local_i32 ctx hk (f + 29) "status" stE f6
+        { off := 80, ty := .i32 } zs hframeE hlocStatus6 hstatusE
+  have hconvErr1 : CTy.convert .i32 (.int zs) =
+      .ok (.int (Val.normalize 32 zs)) := rfl
+  obtain ⟨objErr, hstoreErr, hnextErr, hotherErr⟩ :=
+    gmr_errno_store_i32 hmE (Val.normalize 32 zs)
+  have hwriteErr : writeLValue
+      ({ ref := { block := Sealean.Extern.errnoBlock, off := 0 }, ty := CTy.i32, bit := none } : Sealean.C.Source.Admission.LValue)
+      (.int (Val.normalize 32 zs)) stE =
+      .ok (stE.setObj objErr, .normal, some ()) :=
+    s0_writeLValue_scalar stE { block := Sealean.Extern.errnoBlock, off := 0 }
+      .i32 .i32 (.int (Val.normalize 32 zs)) objErr rfl rfl hstoreErr
+  have hconvErr2 : CTy.convert .i32 (.int (Val.normalize 32 zs)) =
+      .ok (.int (Val.normalize 32 zs)) := by
+    have hc : CTy.convert .i32 (.int (Val.normalize 32 zs)) =
+        .ok (.int (Val.normalize 32 (Val.normalize 32 zs))) := rfl
+    rw [hc, gmr_normalize32_idem zs]
+  have herrAssign : Sealean.C.Source.Admission.evalExpr ctx hk (f + 31)
+      (.assign .assign
+        (.unary .indirection
+          (.call (.ident "__errno_location" .libFunc
+            (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32)
+        (.ident "status" .local .i32) .i32) stA =
+      .ok (stE.setObj objErr, .normal, some (.int (Val.normalize 32 zs))) := by
+    simpa [Nat.add_assoc] using
+      s0_eval_assign_apply ctx hk (f + 30)
+        (.unary .indirection
+          (.call (.ident "__errno_location" .libFunc
+            (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32)
+        (.ident "status" .local .i32) .i32 stA stE stE (stE.setObj objErr)
+        ({ ref := { block := Sealean.Extern.errnoBlock, off := 0 }, ty := CTy.i32, bit := none } : Sealean.C.Source.Admission.LValue)
+        (.int zs) (.int (Val.normalize 32 zs)) (.int (Val.normalize 32 zs))
+        hlvErrno hstatusEeval hconvErr1 hwriteErr hconvErr2
+  let stF : WState := stE.setObj objErr
+  have hrun8 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 32) (gmrA2iCodeW 28)
+        8 (some vA) stA =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 31) (gmrA2iCodeW 28)
+        9 (some (.int (Val.normalize 32 zs))) stF := by
+    have h := gmr_run_eval ctx o (machineAt ctx o (d + 1)) (f + 31)
+      (gmrA2iCodeW 28) 8 (some vA) stA stF
+      (.assign .assign
+        (.unary .indirection
+          (.call (.ident "__errno_location" .libFunc
+            (.func (.ptr .i32) [] false)) [] .direct (.ptr .i32)) .i32)
+        (.ident "status" .local .i32) .i32)
+      (.int (Val.normalize 32 zs)) gmr_a2i28_x8 herrAssign
+    simpa [stF, Nat.add_assoc] using h
+  have hstepNop :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 31) (gmrA2iCodeW 28)
+        9 (some (.int (Val.normalize 32 zs))) stF =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 30) (gmrA2iCodeW 28)
+        10 (some (.int (Val.normalize 32 zs))) stF := by
+    have h := gmr_run_nop ctx o (machineAt ctx o (d + 1)) (f + 30)
+      (gmrA2iCodeW 28) 9 (some (.int (Val.normalize 32 zs))) stF gmr_a2i28_x9
+    simpa [Nat.add_assoc] using h
+  have hframesF : stF.frames = stA.frames := by
+    simp [stF, WState.setObj, hframesE]
+  have hframeF : stF.frames.head? = some f6 := by
+    rw [hframesF, hframesA, hfr6]; rfl
+  have hstatusF : loadScalar stF.obj { block := f6.block, off := 80 } .i32 =
+      .ok (.int zs) := by
+    change loadScalar objErr { block := f6.block, off := 80 } .i32 = .ok (.int zs)
+    rw [totality_loadScalar_congr_blocks (obj := objErr) (obj' := stE.obj)
+      (r := { block := f6.block, off := 80 }) (t := .i32)
+      (hotherErr f6.block hf6NeErrno)]
+    exact hstatusE
+  have hretEval : Sealean.C.Source.Admission.evalExpr ctx hk (f + 29)
+      (.unary .minus
+        (.unary .not (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32) stF =
+      .ok (stF, .normal,
+        some (.int (if zs = 0 then 0 else Val.normalize 32 (-1)))) := by
+    simpa [Nat.add_assoc] using
+      gmr_eval_a2i_return ctx hk (f + 25) stF f6 80 zs hframeF hlocStatus6 hstatusF
+  let resVal : Val := .int (if zs = 0 then 0 else Val.normalize 32 (-1))
+  have hrun10 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 30) (gmrA2iCodeW 28)
+        10 (some (.int (Val.normalize 32 zs))) stF =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 29) (gmrA2iCodeW 28)
+        11 (some resVal) stF := by
+    have h := gmr_run_eval ctx o (machineAt ctx o (d + 1)) (f + 29)
+      (gmrA2iCodeW 28) 10 (some (.int (Val.normalize 32 zs))) stF stF
+      (.unary .minus
+        (.unary .not (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32)
+      resVal gmr_a2i28_x10 hretEval
+    simpa [resVal, Nat.add_assoc] using h
+  let restoreFrame : Frame → Frame := fun f =>
+    match f.scopes with
+    | [] => f
+    | (ls, cur) :: rest => { f with scopes := rest, locals := ls, cursor := cur }
+  let stExit : WState := updateTop stF restoreFrame
+  have hrestoref : restoreFrame f6 = fr := by
+    simp [restoreFrame, f6, f5, f4, f3, f2, f1]
+  have hrun11 :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 29) (gmrA2iCodeW 28)
+        11 (some resVal) stF =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 28) (gmrA2iCodeW 28)
+        12 (some resVal) stExit := by
+    have h := gmr_run_exitScope ctx o (machineAt ctx o (d + 1)) (f + 28)
+      (gmrA2iCodeW 28) 11 (some resVal) stF gmr_a2i28_x11
+    simpa [stExit, restoreFrame, Nat.add_assoc] using h
+  have hrunFinal :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 40) (gmrA2iCodeW 28)
+        0 none st =
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 28) (gmrA2iCodeW 28)
+        12 (some resVal) stExit := by
+    rw [hstep0, hrun1, hrun2, hrun3, hrun4, hrun5, hrun6, hrun7,
+      hrun8, hstepNop, hrun10, hrun11]
+  have hrunDone :
+      runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 28) (gmrA2iCodeW 28)
+        12 (some resVal) stExit =
+      .ok (stExit, .normal, some (some resVal)) := by
+    have h := s0_run_none ctx o (machineAt ctx o (d + 1)) (f + 27)
+      (gmrA2iCodeW 28) 12 (some resVal) gmr_a2i28_x12
+    have h' : runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 28)
+        (gmrA2iCodeW 28) 12 (some resVal) stExit =
+        (EvalM.pure (some resVal)) stExit := by
+      simpa [Nat.add_assoc] using congrFun h stExit
+    simpa [EvalM.pure] using h'
+  have hrunFull : runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 40)
+      (gmrA2iCodeW 28) 0 none st =
+      .ok (stExit, .normal, some (some resVal)) := by
+    rw [hrunFinal, hrunDone]
+  have hrunBlock : (machineAt ctx o (d + 2)).run (f + 40)
+      (.enterScope :: (gmrA2iCode 28 ++ [.exitScope])) 0 none st =
+      .ok (stExit, .normal, some (some resVal)) := by
+    change runInstrsWith ctx o (machineAt ctx o (d + 1)) (f + 40)
+      (.enterScope :: (gmrA2iCode 28 ++ [.exitScope])) 0 none st =
+      .ok (stExit, .normal, some (some resVal))
+    simpa [gmrA2iCodeW] using hrunFull
+  have hblockWith : blockWith ctx o (machineAt ctx o (d + 2)) (f + 41)
+      (gmrA2iBody 28) st = .ok (stExit, .normal, some (some resVal)) :=
+    gmr_blockWith_some ctx o (machineAt ctx o (d + 2)) (f + 40)
+      (gmrA2iBody 28) (gmrA2iCode 28) st stExit (some resVal)
+      gmr_a2i_compile_28 hrunBlock
+  have hblockOuter : (machineHooks (machineAt ctx o (d + 3))).block (f + 41)
+      (gmrA2iBody 28) st = .ok (stExit, .normal, some (some resVal)) := by
+    change blockWith ctx o (machineAt ctx o (d + 2)) (f + 41) (gmrA2iBody 28) st =
+      .ok (stExit, .normal, some (some resVal))
+    exact hblockWith
+  let x : Int := if zs = 0 then 0 else Val.normalize 32 (-1)
+  have hresVal : resVal = .int x := rfl
+  have hconvLast : convertM .i32 resVal stExit =
+      .ok (stExit, .normal, some (.int x)) := by
+    have hconv : CTy.convert .i32 (.int x) = .ok (.int x) := by
+      by_cases hz : zs = 0
+      · have hx : x = 0 := by simp [x, hz]
+        rw [hx]
+        have h0 : Val.normalize 32 (0 : Int) = 0 := by decide
+        change Except.ok (Val.int (Val.normalize 32 0)) = Except.ok (Val.int 0)
+        rw [h0]
+      · have hx : x = Val.normalize 32 (-1) := by simp [x, hz]
+        rw [hx]
+        change Except.ok (Val.int (Val.normalize 32 (Val.normalize 32 (-1)))) =
+          Except.ok (Val.int (Val.normalize 32 (-1)))
+        rw [gmr_normalize32_idem]
+    rw [hresVal]
+    unfold convertM
+    rw [hconv]
+    rfl
+  have hxbounds : 0 ≤ x ∧ x < (2 : Int) ^ 32 := by
+    by_cases hz : zs = 0
+    · have hx : x = 0 := by simp [x, hz]
+      rw [hx]
+      constructor <;> decide
+    · have hx : x = Val.normalize 32 (-1) := by simp [x, hz]
+      rw [hx]
+      unfold Val.normalize
+      have hp : (2 : Int) ^ 32 = 4294967296 := by decide
+      rw [hp]
+      constructor
+      · exact Int.emod_nonneg (-1) (by decide)
+      · exact Int.emod_lt_of_pos (-1) (by decide)
+  have hcondFinal :=
+    s0_eval_a2i28_jfCond ctx (machineHooks (machineAt ctx o (d + 3))) (f + 40)
+      st stExit stExit resVal x hblockOuter hconvLast hxbounds.1 hxbounds.2
+  have hcondOut :
+      Sealean.C.Source.Admission.evalExpr ctx
+        (machineHooks (machineAt ctx o (d + 3))) (f + 43) (gmrJfCond 28) st =
+        .ok (stExit, .normal, some (.int (if zs = 0 then 0 else 1))) := by
+    by_cases hz : zs = 0
+    · have hx0 : x = 0 := by simp [x, hz]
+      have hne : (0 : Int) ≠ Val.normalize 32 (-1) := by decide
+      simpa [hx0, hz, hne] using hcondFinal
+    · have hx1 : x = Val.normalize 32 (-1) := by simp [x, hz]
+      have hz0 : (if zs = 0 then (0 : Int) else 1) = 1 := by simp [hz]
+      simpa [hx1, hz, hz0] using hcondFinal
+  have hframesExit : stExit.frames = st.frames := by
+    have hfrF : stF.frames = f6 :: rest := by
+      rw [hframesF, hframesA, hfr6]
+    have h := gmr_updateTop_cons stF restoreFrame f6 rest hfrF
+    rw [show stExit.frames = restoreFrame f6 :: rest from h, hrestoref]
+  have hstatusExit : loadScalar stExit.obj { block := fr.block, off := 80 } .i32 =
+      .ok (.int zs) := by
+    rw [show stExit.obj = stF.obj from gmr_updateTop_obj stF restoreFrame]
+    have hfb : f6.block = fr.block := hf6block
+    simpa [hfb] using hstatusF
+  exact ⟨stExit, zs, hcondOut, hframesExit, hstatusExit⟩
 
 end Sealean.Newuidmap.Bridge
