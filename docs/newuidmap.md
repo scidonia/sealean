@@ -838,7 +838,7 @@ module digests are §14.4's rows, each the revision its observations belong to.
 | S5 — `Bridge/Environment.lean` | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `EnvObs` (:43), `envRows_eq` (:135), `envObs_eq` (:140), `executor_env_bridge` (:146), `envObs_numeric_two_sided` (:154), `envObs_no_uniform_correspondence` (:159), `shippedProgram_no_env` (:165), `extern_layer_env` (:168), `closure_env_units` (:175) | T11 | 16 |
 | S6 — `Bridge/Pilot.lean` | the flow decision, including rejection and allocation failure | `flow_delivered` (:75), `flow_auth_reject` (:122), `flow_parse_reject` (:149), `flow_row_alloc_reject` (:164), `flow_buffer_alloc_failure` (:174), `flow_write_failure` (:195), `flow_getMapRanges` (:44), `flow_verify_of_decision` (:53); obstructions `shippedProgram_no_flow` (:237), `flow_externs_unrouted` (:258), `haveSubUids_frame_layout` (:272); witnesses `flow_delivered_emptyRequest` (:281), `flow_auth_reject_gapped` (:348), `flow_buffer_alloc_failure_occupiedHeap` (:391) | T14 at the per-unit premises; T9–T13 as the unit premises | 14 |
 
-**Current execution and publication rows (D1–D5).**
+**Current execution and publication rows (D1–D5, T1).**
 
 | item | module(s) | delivered rows | observed census / guards | item page |
 | --- | --- | --- | --- | --- |
@@ -850,6 +850,11 @@ module digests are §14.4's rows, each the revision its observations belong to.
 | D3b allocation/stable-snapshot/backend contracts | `Bridge/Authorization.lean`, `Bridge/Environment.lean` | allocation, stable-snapshot lookup and derived backend-agreement contracts | backend: 17 reports, 8 guards; environment: 16 reports, 5 census rows, 11 guards | [backend](planning/newuidmap-semantics-backend.md) §2–§7, [environment](planning/newuidmap-semantics-environment.md) §6–§7 |
 | D4 write-request theorem | `Bridge/Write.lean`, `Bridge/WriteRequest.lean` | direct pinned write-request theorem at the captured call boundary, with refusal/allocation and initialized-prefix rows | write: 18 census names, 9 guards, 3 gaps; writereq: 81 census names (4 in `Write.lean` and 77 public declarations in `WriteRequest.lean`), 21 guards | [write](planning/newuidmap-semantics-write.md) §10–§17 |
 | D5 direct boundary publication | `Bridge/Publication.lean` | published direct typed-semantics write-request boundary at the call boundary with explicit exclusions; no relational reconciliation (consumer census found none) | 10 public declarations; final statement and receipt in `docs/planning/newuidmap-semantics-final.md` | `docs/planning/newuidmap-semantics-final.md` |
+| T1 defined failure paths | `Sealean/C/Source/Admission/Eval.lean`, `Sealean/C/Source/Admission/Exec.lean`, `Bridge/WriteRequest.lean` | signed target conversion and `write_full` `-1`/`EIO` failure reachability; named error-report and exit-boundary contracts; pinned success, refusal, allocation-failure and malformed-input witnesses with `pinned_exercised_paths_defined` | writereq: 115 census names, 33 guards, 60 passed; write: 18 census names, 9 guards, 3 gaps, 38 passed | [failure paths](planning/newuidmap-semantics-failure-paths.md) |
+
+T2, the all-input totality and fault-freedom successor over the full pinned
+`get_map_ranges`, `verify_ranges` and `write_mapping` bodies, is queued behind
+T1 in `docs/planning/ROADMAP.newuidmap-execution.md`.
 
 The S0 pilot does not close, and its four obstructions stand as kernel-checked
 facts: `shippedProgram_no_conversion` (no emitted conversion program; the source
