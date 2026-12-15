@@ -376,10 +376,13 @@ printed `source gate OK` with 16 axiom reports.
   finishes `.ok` returning null. The finite captured record still does not
   reconstruct the full call-time `World`, and `writeCall_captured_post` is
   still only the conditional frozen-row consequence.
-- **Owned paths.** `Sealean/Newuidmap/Bridge/Write.lean`,
-  `Sealean/Newuidmap/Bridge/WriteRequest.lean` (new),
-  `tests/newuidmap/bridge/write`, `tests/newuidmap/bridge/writereq` (new),
-  and this page.
+- **Owned paths (D4, historical).** `Sealean/Newuidmap/Bridge/Write.lean`,
+  `Sealean/Newuidmap/Bridge/WriteRequest.lean` (new in D4),
+  `tests/newuidmap/bridge/write`, `tests/newuidmap/bridge/writereq` (new in
+  D4), and this page. The active failure-path addition also owns
+  `Sealean/C/Source/Admission/Eval.lean`,
+  `Sealean/C/Source/Admission/Exec.lean`, and
+  [newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md).
 - **Counts.** The D4 census retained in §16 has 81 declarations (4 in
   `Write.lean` plus 77 public declarations in `WriteRequest.lean`) and 21 D4
   guard rows; the active expanded failure-path gate census has 115

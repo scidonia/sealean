@@ -32,8 +32,9 @@ the reference semantics are
   `Sealean/C/Source/Admission/Exec.lean`,
   `Sealean/Newuidmap/Bridge/WriteRequest.lean`,
   `Sealean/Newuidmap/Bridge/Write.lean` (unchanged),
-  `tests/newuidmap/bridge/writereq`, `tests/newuidmap/bridge/write`, and this
-  page. `Sealean/Newuidmap/Bridge/Pinned.lean` and
+  `tests/newuidmap/bridge/writereq`, `tests/newuidmap/bridge/write`,
+  `docs/planning/newuidmap-semantics-write.md`, and this page.
+  `Sealean/Newuidmap/Bridge/Pinned.lean` and
   `Sealean/C/Source/Admission/Pinned.lean` are unchanged.
 
 ## 2. Measured defects and diagnosis
@@ -316,6 +317,12 @@ The page's checked counts are:
 writereq census rows: 115
 
 writereq guard rows: 33
+
+The active gate run on the synced worker tree observed `60 passed, 0 failed`
+for `tests/newuidmap/bridge/writereq/run.sh --all` (115 axiom reports, 33
+guard rows, digest, page tokens and counts, and all negative controls) and
+`38 passed, 0 failed` for `tests/newuidmap/bridge/write/run.sh --all` (18
+axiom reports, 9 guard rows, 3 gap rows, and all negative controls).
 
 
 ## 9. Kernel evidence and receipts
