@@ -5590,6 +5590,324 @@ private theorem gmr_externCall_calloc
     · exact Or.inr ⟨b, blk, rfl, hbExit, hbErrno,
         by rw [hblocks b hbErrno]; exact hblk, hsize, hcan⟩
 
+private def gmrEvalAt (pc : Nat) : TExpr :=
+  match gmrCode[pc]? with
+  | some (.eval e) => e
+  | _ => .intConst 0 .i32
+
+private def gmrJfCond (pc : Nat) : TExpr :=
+  match gmrCode[pc]? with
+  | some (.jumpIfFalse e _) => e
+  | _ => .intConst 0 .i32
+
+private def gmrJfNext (pc : Nat) : Nat :=
+  match gmrCode[pc]? with
+  | some (.jumpIfFalse _ p) => p
+  | _ => 0
+
+private theorem gmr_at_0 : gmrCode[0]? = some .enterScope := by rfl
+private theorem gmr_at_1 :
+    gmrCode[1]? = some (.decl "mappings" (.ptr (.record "map_range" 24 8)) none) := by rfl
+private theorem gmr_at_2 :
+    gmrCode[2]? = some (.decl "m" (.ptr (.record "map_range" 24 8)) none) := by rfl
+private theorem gmr_at_3 :
+    gmrCode[3]? = some (.jumpIfFalse (gmrJfCond 3) (gmrJfNext 3)) := by rfl
+private theorem gmr_at_4 : gmrCode[4]? = some .enterScope := by rfl
+private theorem gmr_at_5 :
+    gmrCode[5]? = some (.eval (gmrEvalAt 5)) := by rfl
+private theorem gmr_at_6 :
+    gmrCode[6]? = some (.ret (some (.cast (.ptr .void) (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_7 : gmrCode[7]? = some .exitScope := by rfl
+private theorem gmr_at_8 : gmrCode[8]? = some .nop := by rfl
+private theorem gmr_at_9 :
+    gmrCode[9]? = some (.jumpIfFalse (gmrJfCond 9) (gmrJfNext 9)) := by rfl
+private theorem gmr_at_10 : gmrCode[10]? = some .enterScope := by rfl
+private theorem gmr_at_11 :
+    gmrCode[11]? = some (.eval (gmrEvalAt 11)) := by rfl
+private theorem gmr_at_12 :
+    gmrCode[12]? = some (.ret (some (.cast (.ptr .void) (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_13 : gmrCode[13]? = some .exitScope := by rfl
+private theorem gmr_at_14 : gmrCode[14]? = some .nop := by rfl
+private theorem gmr_at_15 :
+    gmrCode[15]? = some (.eval (gmrEvalAt 15)) := by rfl
+private theorem gmr_at_16 :
+    gmrCode[16]? = some (.jumpIfFalse (gmrJfCond 16) (gmrJfNext 16)) := by rfl
+private theorem gmr_at_17 : gmrCode[17]? = some .enterScope := by rfl
+private theorem gmr_at_18 :
+    gmrCode[18]? = some (.eval (gmrEvalAt 18)) := by rfl
+private theorem gmr_at_19 :
+    gmrCode[19]? = some (.ret (some (.cast (.ptr .void) (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_20 : gmrCode[20]? = some .exitScope := by rfl
+private theorem gmr_at_21 : gmrCode[21]? = some .nop := by rfl
+private theorem gmr_at_22 :
+    gmrCode[22]? = some (.eval (gmrEvalAt 22)) := by rfl
+private theorem gmr_at_23 : gmrCode[23]? = some .enterScope := by rfl
+private theorem gmr_at_24 :
+    gmrCode[24]? = some (.decl "i" .i32 (some (.expr (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_25 : gmrCode[25]? = some .nop := by rfl
+private theorem gmr_at_26 :
+    gmrCode[26]? = some (.jumpIfFalse (gmrJfCond 26) (gmrJfNext 26)) := by rfl
+private theorem gmr_at_27 : gmrCode[27]? = some .enterScope := by rfl
+private theorem gmr_at_28 :
+    gmrCode[28]? = some (.jumpIfFalse (gmrJfCond 28) (gmrJfNext 28)) := by rfl
+private theorem gmr_at_29 : gmrCode[29]? = some .enterScope := by rfl
+private theorem gmr_at_30 :
+    gmrCode[30]? = some (.jumpIfFalse (gmrJfCond 30) (gmrJfNext 30)) := by rfl
+private theorem gmr_at_31 :
+    gmrCode[31]? = some (.eval (gmrEvalAt 31)) := by rfl
+private theorem gmr_at_32 : gmrCode[32]? = some .nop := by rfl
+private theorem gmr_at_33 :
+    gmrCode[33]? = some (.eval (gmrEvalAt 33)) := by rfl
+private theorem gmr_at_34 :
+    gmrCode[34]? = some (.ret (some (.cast (.ptr .void) (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_35 : gmrCode[35]? = some .exitScope := by rfl
+private theorem gmr_at_36 : gmrCode[36]? = some .nop := by rfl
+private theorem gmr_at_37 :
+    gmrCode[37]? = some (.jumpIfFalse (gmrJfCond 37) (gmrJfNext 37)) := by rfl
+private theorem gmr_at_38 : gmrCode[38]? = some .enterScope := by rfl
+private theorem gmr_at_39 :
+    gmrCode[39]? = some (.jumpIfFalse (gmrJfCond 39) (gmrJfNext 39)) := by rfl
+private theorem gmr_at_40 :
+    gmrCode[40]? = some (.eval (gmrEvalAt 40)) := by rfl
+private theorem gmr_at_41 : gmrCode[41]? = some .nop := by rfl
+private theorem gmr_at_42 :
+    gmrCode[42]? = some (.eval (gmrEvalAt 42)) := by rfl
+private theorem gmr_at_43 :
+    gmrCode[43]? = some (.ret (some (.cast (.ptr .void) (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_44 : gmrCode[44]? = some .exitScope := by rfl
+private theorem gmr_at_45 : gmrCode[45]? = some .nop := by rfl
+private theorem gmr_at_46 :
+    gmrCode[46]? = some (.jumpIfFalse (gmrJfCond 46) (gmrJfNext 46)) := by rfl
+private theorem gmr_at_47 : gmrCode[47]? = some .enterScope := by rfl
+private theorem gmr_at_48 :
+    gmrCode[48]? = some (.jumpIfFalse (gmrJfCond 48) (gmrJfNext 48)) := by rfl
+private theorem gmr_at_49 :
+    gmrCode[49]? = some (.eval (gmrEvalAt 49)) := by rfl
+private theorem gmr_at_50 : gmrCode[50]? = some .nop := by rfl
+private theorem gmr_at_51 :
+    gmrCode[51]? = some (.eval (gmrEvalAt 51)) := by rfl
+private theorem gmr_at_52 :
+    gmrCode[52]? = some (.ret (some (.cast (.ptr .void) (.intConst 0 .i32)))) := by rfl
+private theorem gmr_at_53 : gmrCode[53]? = some .exitScope := by rfl
+private theorem gmr_at_54 : gmrCode[54]? = some .nop := by rfl
+private theorem gmr_at_55 : gmrCode[55]? = some .exitScope := by rfl
+private theorem gmr_at_56 : gmrCode[56]? = some .nop := by rfl
+private theorem gmr_at_57 :
+    gmrCode[57]? = some (.eval (gmrEvalAt 57)) := by rfl
+private theorem gmr_at_58 : gmrCode[58]? = some (.goto 2 25) := by rfl
+private theorem gmr_at_59 : gmrCode[59]? = some .nop := by rfl
+private theorem gmr_at_60 : gmrCode[60]? = some .exitScope := by rfl
+private theorem gmr_at_61 :
+    gmrCode[61]? = some (.ret (some (.ident "mappings" .local
+      (.ptr (.record "map_range" 24 8))))) := by rfl
+private theorem gmr_at_62 : gmrCode[62]? = some .exitScope := by rfl
+
+/-! ### Expression shape extraction (definitional projections of concrete expressions) -/
+
+private def tExprBinOp (e : TExpr) : TBOp :=
+  match e with | .binary op _ _ _ => op | _ => .eq
+private def tExprBinLhs (e : TExpr) : TExpr :=
+  match e with | .binary _ l _ _ => l | _ => .intConst 0 .i32
+private def tExprBinRhs (e : TExpr) : TExpr :=
+  match e with | .binary _ _ r _ => r | _ => .intConst 0 .i32
+private def tExprBinTy (e : TExpr) : CTy :=
+  match e with | .binary _ _ _ ty => ty | _ => .i32
+
+private def tExprUnOp (e : TExpr) : TUnOp :=
+  match e with | .unary op _ _ => op | _ => .not
+private def tExprUnArg (e : TExpr) : TExpr :=
+  match e with | .unary _ a _ => a | _ => .intConst 0 .i32
+private def tExprUnTy (e : TExpr) : CTy :=
+  match e with | .unary _ _ ty => ty | _ => .i32
+
+private def tExprCallCallee (e : TExpr) : TExpr :=
+  match e with | .call c _ _ _ => c | _ => .intConst 0 .i32
+private def tExprCallArgs (e : TExpr) : List TExpr :=
+  match e with | .call _ args _ _ => args | _ => []
+private def tExprCallKind (e : TExpr) : CallKind :=
+  match e with | .call _ _ k _ => k | _ => .direct
+private def tExprCallTy (e : TExpr) : CTy :=
+  match e with | .call _ _ _ ty => ty | _ => .i32
+
+private def tExprIdentName (e : TExpr) : String :=
+  match e with | .ident n _ _ => n | _ => ""
+private def tExprIdentKind (e : TExpr) : IdentKind :=
+  match e with | .ident _ k _ => k | _ => .local
+private def tExprIdentTy (e : TExpr) : CTy :=
+  match e with | .ident _ _ ty => ty | _ => .i32
+
+private def tExprIntValue (e : TExpr) : Int :=
+  match e with | .intConst v _ => v | _ => 0
+private def tExprIntTy (e : TExpr) : CTy :=
+  match e with | .intConst _ ty => ty | _ => .i32
+
+private def tExprStrIdx (e : TExpr) : Nat :=
+  match e with | .strLit i _ => i | _ => 0
+private def tExprStrTy (e : TExpr) : CTy :=
+  match e with | .strLit _ ty => ty | _ => .i32
+
+private def tExprAssignOp (e : TExpr) : TAssignOp :=
+  match e with | .assign op _ _ _ => op | _ => .assign
+private def tExprAssignLhs (e : TExpr) : TExpr :=
+  match e with | .assign _ l _ _ => l | _ => .intConst 0 .i32
+private def tExprAssignRhs (e : TExpr) : TExpr :=
+  match e with | .assign _ _ r _ => r | _ => .intConst 0 .i32
+private def tExprAssignTy (e : TExpr) : CTy :=
+  match e with | .assign _ _ _ ty => ty | _ => .i32
+
+private def tExprCommaLhs (e : TExpr) : TExpr :=
+  match e with | .comma l _ _ => l | _ => .intConst 0 .i32
+private def tExprCommaRhs (e : TExpr) : TExpr :=
+  match e with | .comma _ r _ => r | _ => .intConst 0 .i32
+private def tExprCommaTy (e : TExpr) : CTy :=
+  match e with | .comma _ _ ty => ty | _ => .i32
+
+private def tExprCastTo (e : TExpr) : CTy :=
+  match e with | .cast to _ => to | _ => .i32
+private def tExprCastArg (e : TExpr) : TExpr :=
+  match e with | .cast _ a => a | _ => .intConst 0 .i32
+
+private def tExprSubBase (e : TExpr) : TExpr :=
+  match e with | .subscript b _ _ => b | _ => .intConst 0 .i32
+private def tExprSubIdx (e : TExpr) : TExpr :=
+  match e with | .subscript _ i _ => i | _ => .intConst 0 .i32
+private def tExprSubTy (e : TExpr) : CTy :=
+  match e with | .subscript _ _ ty => ty | _ => .i32
+
+private def tExprPostArg (e : TExpr) : TExpr :=
+  match e with | .postIncr a _ => a | _ => .intConst 0 .i32
+private def tExprPostTy (e : TExpr) : CTy :=
+  match e with | .postIncr _ ty => ty | _ => .i32
+
+private def tExprMemberPtrBase (e : TExpr) : TExpr :=
+  match e with | .memberPtr b _ _ _ _ _ _ => b | _ => .intConst 0 .i32
+private def tExprMemberPtrRec (e : TExpr) : String :=
+  match e with | .memberPtr _ r _ _ _ _ _ => r | _ => ""
+private def tExprMemberPtrField (e : TExpr) : String :=
+  match e with | .memberPtr _ _ f _ _ _ _ => f | _ => ""
+private def tExprMemberPtrOff (e : TExpr) : Nat :=
+  match e with | .memberPtr _ _ _ o _ _ _ => o | _ => 0
+private def tExprMemberPtrBitOff (e : TExpr) : Option Nat :=
+  match e with | .memberPtr _ _ _ _ bo _ _ => bo | _ => none
+private def tExprMemberPtrBitWidth (e : TExpr) : Option Nat :=
+  match e with | .memberPtr _ _ _ _ _ bw _ => bw | _ => none
+private def tExprMemberPtrTy (e : TExpr) : CTy :=
+  match e with | .memberPtr _ _ _ _ _ _ ty => ty | _ => .i32
+
+private def tExprStmtBody (e : TExpr) : List TStmt :=
+  match e with | .stmtExpr b _ _ => b | _ => []
+private def tExprStmtVal (e : TExpr) : Option TExpr :=
+  match e with | .stmtExpr _ v _ => v | _ => none
+private def tExprStmtTy (e : TExpr) : CTy :=
+  match e with | .stmtExpr _ _ ty => ty | _ => .i32
+
+private def tExprSizeofTy (e : TExpr) : CTy :=
+  match e with | .sizeofType t => t | _ => .i32
+private def tExprSizeofExprArg (e : TExpr) : TExpr :=
+  match e with | .sizeofExpr a _ => a | _ => .intConst 0 .i32
+private def tExprSizeofExprTy (e : TExpr) : CTy :=
+  match e with | .sizeofExpr _ t => t | _ => .i32
+
+private def tExprCompoundTy (e : TExpr) : CTy :=
+  match e with | .compound t _ => t | _ => .i32
+private def tExprCompoundInits (e : TExpr) : List TInit :=
+  match e with | .compound _ is => is | _ => []
+
+private def tExprCondC (e : TExpr) : TExpr :=
+  match e with | .cond c _ _ _ => c | _ => .intConst 0 .i32
+private def tExprCondA (e : TExpr) : TExpr :=
+  match e with | .cond _ a _ _ => a | _ => .intConst 0 .i32
+private def tExprCondB (e : TExpr) : TExpr :=
+  match e with | .cond _ _ b _ => b | _ => .intConst 0 .i32
+private def tExprCondTy (e : TExpr) : CTy :=
+  match e with | .cond _ _ _ ty => ty | _ => .i32
+
+private theorem tExpr_binary_decomp (e : TExpr)
+    (h : ∃ (op : TBOp) (l r : TExpr) (ty : CTy), e = .binary op l r ty) :
+    e = .binary (tExprBinOp e) (tExprBinLhs e) (tExprBinRhs e) (tExprBinTy e) := by
+  rcases h with ⟨op, l, r, ty, rfl⟩; rfl
+
+private theorem tExpr_unary_decomp (e : TExpr)
+    (h : ∃ (op : TUnOp) (a : TExpr) (ty : CTy), e = .unary op a ty) :
+    e = .unary (tExprUnOp e) (tExprUnArg e) (tExprUnTy e) := by
+  rcases h with ⟨op, a, ty, rfl⟩; rfl
+
+private theorem tExpr_call_decomp (e : TExpr)
+    (h : ∃ (c : TExpr) (args : List TExpr) (k : CallKind) (ty : CTy),
+      e = .call c args k ty) :
+    e = .call (tExprCallCallee e) (tExprCallArgs e) (tExprCallKind e) (tExprCallTy e) := by
+  rcases h with ⟨c, args, k, ty, rfl⟩; rfl
+
+private theorem tExpr_ident_decomp (e : TExpr)
+    (h : ∃ (n : String) (k : IdentKind) (ty : CTy), e = .ident n k ty) :
+    e = .ident (tExprIdentName e) (tExprIdentKind e) (tExprIdentTy e) := by
+  rcases h with ⟨n, k, ty, rfl⟩; rfl
+
+private theorem tExpr_intConst_decomp (e : TExpr)
+    (h : ∃ (v : Int) (ty : CTy), e = .intConst v ty) :
+    e = .intConst (tExprIntValue e) (tExprIntTy e) := by
+  rcases h with ⟨v, ty, rfl⟩; rfl
+
+private theorem tExpr_strLit_decomp (e : TExpr)
+    (h : ∃ (i : Nat) (ty : CTy), e = .strLit i ty) :
+    e = .strLit (tExprStrIdx e) (tExprStrTy e) := by
+  rcases h with ⟨i, ty, rfl⟩; rfl
+
+private theorem tExpr_assign_decomp (e : TExpr)
+    (h : ∃ (op : TAssignOp) (l r : TExpr) (ty : CTy), e = .assign op l r ty) :
+    e = .assign (tExprAssignOp e) (tExprAssignLhs e) (tExprAssignRhs e)
+      (tExprAssignTy e) := by
+  rcases h with ⟨op, l, r, ty, rfl⟩; rfl
+
+private theorem tExpr_comma_decomp (e : TExpr)
+    (h : ∃ (l r : TExpr) (ty : CTy), e = .comma l r ty) :
+    e = .comma (tExprCommaLhs e) (tExprCommaRhs e) (tExprCommaTy e) := by
+  rcases h with ⟨l, r, ty, rfl⟩; rfl
+
+private theorem tExpr_cast_decomp (e : TExpr)
+    (h : ∃ (to : CTy) (a : TExpr), e = .cast to a) :
+    e = .cast (tExprCastTo e) (tExprCastArg e) := by
+  rcases h with ⟨to, a, rfl⟩; rfl
+
+private theorem tExpr_subscript_decomp (e : TExpr)
+    (h : ∃ (b i : TExpr) (ty : CTy), e = .subscript b i ty) :
+    e = .subscript (tExprSubBase e) (tExprSubIdx e) (tExprSubTy e) := by
+  rcases h with ⟨b, i, ty, rfl⟩; rfl
+
+private theorem tExpr_postIncr_decomp (e : TExpr)
+    (h : ∃ (a : TExpr) (ty : CTy), e = .postIncr a ty) :
+    e = .postIncr (tExprPostArg e) (tExprPostTy e) := by
+  rcases h with ⟨a, ty, rfl⟩; rfl
+
+private theorem tExpr_memberPtr_decomp (e : TExpr)
+    (h : ∃ (b : TExpr) (r f : String) (o : Nat) (bo bw : Option Nat) (ty : CTy),
+      e = .memberPtr b r f o bo bw ty) :
+    e = .memberPtr (tExprMemberPtrBase e) (tExprMemberPtrRec e)
+      (tExprMemberPtrField e) (tExprMemberPtrOff e)
+      (tExprMemberPtrBitOff e) (tExprMemberPtrBitWidth e) (tExprMemberPtrTy e) := by
+  rcases h with ⟨b, r, f, o, bo, bw, ty, rfl⟩; rfl
+
+private theorem tExpr_stmtExpr_decomp (e : TExpr)
+    (h : ∃ (body : List TStmt) (v : Option TExpr) (ty : CTy),
+      e = .stmtExpr body v ty) :
+    e = .stmtExpr (tExprStmtBody e) (tExprStmtVal e) (tExprStmtTy e) := by
+  rcases h with ⟨body, v, ty, rfl⟩; rfl
+
+private theorem tExpr_sizeofType_decomp (e : TExpr)
+    (h : ∃ (t : CTy), e = .sizeofType t) :
+    e = .sizeofType (tExprSizeofTy e) := by
+  rcases h with ⟨t, rfl⟩; rfl
+
+private theorem tExpr_compound_decomp (e : TExpr)
+    (h : ∃ (t : CTy) (is : List TInit), e = .compound t is) :
+    e = .compound (tExprCompoundTy e) (tExprCompoundInits e) := by
+  rcases h with ⟨t, is, rfl⟩; rfl
+
+private theorem tExpr_cond_decomp (e : TExpr)
+    (h : ∃ (c a b : TExpr) (ty : CTy), e = .cond c a b ty) :
+    e = .cond (tExprCondC e) (tExprCondA e) (tExprCondB e) (tExprCondTy e) := by
+  rcases h with ⟨c, a, b, ty, rfl⟩; rfl
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
