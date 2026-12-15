@@ -63,6 +63,7 @@ census=(
   writeProbeMarker
   writeProbeOracle
   PinnedWriteMappingReach
+  PinnedWriteMappingNoCall
   CallerPasswdBound
   CallerBound
   PinnedAllocationExitNoWrite
@@ -79,6 +80,9 @@ census=(
   pinned_verify_refusal_no_request
   pinned_refusal_excludes_realization
   pinned_refusal_no_realized_request
+  pinned_no_call_no_reach
+  pinned_allocation_exit_no_write
+  pinned_refusal_forecloses_write
   pinned_parse_refusal_no_request
   pinned_parse_refusal_no_boundary
   pinned_parse_refusal_no_realized_request

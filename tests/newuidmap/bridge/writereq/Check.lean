@@ -31,6 +31,7 @@ open Sealean.Newuidmap.Bridge
 #print axioms writeProbeMarker
 #print axioms writeProbeOracle
 #print axioms PinnedWriteMappingReach
+#print axioms PinnedWriteMappingNoCall
 #print axioms CallerPasswdBound
 #print axioms CallerBound
 #print axioms PinnedAllocationExitNoWrite
@@ -47,6 +48,9 @@ open Sealean.Newuidmap.Bridge
 #print axioms pinned_verify_refusal_no_request
 #print axioms pinned_refusal_excludes_realization
 #print axioms pinned_refusal_no_realized_request
+#print axioms pinned_no_call_no_reach
+#print axioms pinned_allocation_exit_no_write
+#print axioms pinned_refusal_forecloses_write
 #print axioms pinned_parse_refusal_no_request
 #print axioms pinned_parse_refusal_no_boundary
 #print axioms pinned_parse_refusal_no_realized_request
