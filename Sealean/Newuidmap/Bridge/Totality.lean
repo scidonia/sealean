@@ -6604,6 +6604,99 @@ private theorem gmr_eval_memberPtr_read_u64_m
   dsimp only
   exact readLValue_scalar st { ref := { block := mapBlk, off := mapOff + fieldOff }, ty := .u64, bit := none } .u64 (.int l) rfl rfl rfl hloadField
 
+private def gmrA2iMaxBaseExpr : TExpr :=
+  .binary .add
+    (.binary .mul (.intConst 2147483647 .i32) (.intConst 2 .u32) .u32)
+    (.intConst 1 .u32) .u32
+
+private def gmrA2iMaxCountExpr : TExpr :=
+  .binary .sub gmrA2iMaxBaseExpr
+    (.cond
+      (.binary .gt
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          "map_range" "lower" 8 none none .u64)
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          "map_range" "upper" 0 none none .u64)
+        .i32)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" "lower" 8 none none .u64)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" "upper" 0 none none .u64)
+      .u64)
+    .u64
+
+private theorem gmr_a2i_init_46_3 :
+    a2iDeclExpr 46 3 = gmrA2iMaxCountExpr := by rfl
+
+private theorem gmr_eval_max_base
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 6)
+      gmrA2iMaxBaseExpr st =
+      .ok (st, .normal,
+        some (.int (Val.normalize 32 (2147483647 * 2 + 1)))) := by
+  unfold gmrA2iMaxBaseExpr
+  rfl
+
+private theorem probe_normalize_64_of_lt {a : Int}
+    (h0 : 0 ≤ a) (h1 : a < (2 : Int) ^ 64) :
+    Val.normalize 64 a = a := by
+  unfold Val.normalize
+  have hp : (2 : Int) ^ 64 = 18446744073709551616 := by decide
+  rw [hp]
+  exact Int.emod_eq_of_lt h0 (by omega)
+
+private theorem gmr_convertFrom_u64_u64 {a : Int}
+    (h0 : 0 ≤ a) (h1 : a < (2 : Int) ^ 64) :
+    CTy.convertFrom .u64 .u64 (.int a) = .ok (.int a) := by
+  unfold CTy.convertFrom CTy.interpret CTy.intWidth?
+  simp only [Option.some.injEq]
+  simp [CTy.isUnsigned, probe_normalize_64_of_lt h0 h1]
+
+private theorem gmr_applyBin_gt_u64 (obj : ObjMem) (a b : Int)
+    (ha0 : 0 ≤ a) (ha1 : a < (2 : Int) ^ 64)
+    (hb0 : 0 ≤ b) (hb1 : b < (2 : Int) ^ 64) :
+    applyBin obj .gt .i32 .u64 .u64 (.int a) (.int b) =
+      .ok (.int (if a > b then 1 else 0)) := by
+  have hcfA := gmr_convertFrom_u64_u64 ha0 ha1
+  have hcfB := gmr_convertFrom_u64_u64 hb0 hb1
+  have hca : CTy.commonArith .u64 .u64 = .u64 := by
+    simp [CTy.commonArith, CTy.promote, CTy.rank, CTy.isInteger, CTy.isUnsigned, CTy.intLike]
+  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_or, or_self, ite_false,
+    cmpOpOf, CTy.decay, hca, hcfA, hcfB]
+  have hiA : Ty.interpret Ty.u64 a = a := by
+    change Val.normalize 64 a = a
+    exact probe_normalize_64_of_lt ha0 ha1
+  have hiB : Ty.interpret Ty.u64 b = b := by
+    change Val.normalize 64 b = b
+    exact probe_normalize_64_of_lt hb0 hb1
+  simp only [Val.compare, CTy.toTy, hiA, hiB]
+  have hif : (if decide (a > b) = true then (1 : Int) else 0) =
+      (if a > b then (1 : Int) else 0) := by
+    by_cases hab : a > b <;> simp [hab]
+  simp only [hif]
+
+private theorem gmr_applyBin_sub_u64_u32 (obj : ObjMem) (b : Int)
+    (hb0 : 0 ≤ b) (hb1 : b < (2 : Int) ^ 64) :
+    applyBin obj .sub .u64 .u32 .u64 (.int 4294967295) (.int b) =
+      .ok (.int (Val.normalize 64 (4294967295 - b))) := by
+  have hconvL : CTy.convert .u64 (.int 4294967295) = .ok (.int 4294967295) := by
+    rfl
+  have hconvR : CTy.convert .u64 (.int b) = .ok (.int b) := by
+    unfold CTy.convert CTy.intWidth?
+    show Except.ok (Val.int (Val.normalize 64 b)) = Except.ok (Val.int b)
+    rw [probe_normalize_64_of_lt hb0 hb1]
+  have hca : CTy.isPointer .u32 = false := rfl
+  have hci : CTy.isInteger .u32 = true := rfl
+  have hcb : CTy.isPointer .u64 = false := rfl
+  have harith : arithOpOf .sub = some Val.ArithOp.sub := rfl
+  simp only [applyBin, hca, hci, hcb, Bool.and_false, Bool.false_and, ite_false,
+    harith, hconvL, hconvR, Ty.u64, Ty.bitWidth]
+  simp [Val.arith, CTy.toTy, Ty.isSigned, Ty.interpret, Ty.u64, Val.ofSigned,
+    Val.normalize]
+  rw [show Ty.u64.bitWidth = 64 by rfl]
+  have hp : (2 : Int) ^ 64 = 18446744073709551616 := by decide
+  rw [hp]
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
