@@ -10538,4 +10538,25 @@ private theorem gmr_eval_a2i28_cond
     simpa [hfb] using hstatusF
   exact ⟨stExit, zs, hcondOut, hframesExit, hstatusExit⟩
 
+private theorem gmr_run_a2i_jf_step
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel pc next : Nat)
+    (last : Option Val) (st st' : WState) (zs : Int)
+    (hcode : gmrCode[pc]? = some (.jumpIfFalse (gmrJfCond pc) next))
+    (hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) fuel
+        (gmrJfCond pc) st =
+        .ok (st', .normal, some (.int (if zs = 0 then 0 else 1)))) :
+    runInstrsWith ctx o m (fuel + 1) gmrCode pc last st =
+      runInstrsWith ctx o m fuel gmrCode
+        (if decide (zs ≠ 0) then pc + 1 else next) last st' := by
+  have htruthy : truthyM (.int (if zs = 0 then (0 : Int) else 1)) st' =
+      .ok (st', .normal, some (decide (zs ≠ 0))) := by
+    rw [gmr_truthy_int]
+    have hd : decide ((if zs = 0 then (0 : Int) else 1) ≠ 0) = decide (zs ≠ 0) := by
+      by_cases hz : zs = 0 <;> simp [hz]
+    rw [hd]
+    exact totality_evalM_pure_apply (decide (zs ≠ 0)) st'
+  exact gmr_run_jumpIfFalse ctx o m fuel gmrCode pc last st st'
+    (gmrJfCond pc) next (.int (if zs = 0 then 0 else 1)) (decide (zs ≠ 0))
+    hcode hev htruthy
+
 end Sealean.Newuidmap.Bridge
