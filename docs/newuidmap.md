@@ -1474,23 +1474,38 @@ bash tests/newuidmap/bridge/pinned/run.sh \
   --axioms --nosorry --pin --docs --negative
 bash tests/newuidmap/bridge/pinned/run.sh \
   --witness-axioms --witness --witness-negative
+bash tests/newuidmap/bridge/pinned/run.sh \
+  --regenerate --dumps "$HOME/r0-build3/admission" --nss "$HOME/nss" \
+  --source-checkout "$HOME/shadow-src" --source-root "$HOME/shadow-bootstrap" \
+  --build-root "$HOME/r0-build3"
 
-# coverage, admission docs/import and source gate
+# coverage, admission and source gate
 bash tests/frontend/semantics-coverage/run.sh \
   --ladder --negative --docs --axioms
+bash tests/newuidmap/refinement/admission/run.sh \
+  --closure --registry --negative --source "$HOME/shadow-src"
 bash tests/newuidmap/refinement/admission/run.sh --docs
-bash tests/newuidmap/refinement/admission/run.sh --import \
-  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
-  --build "$HOME/r0-build3"
+lake env lean --run tests/newuidmap/refinement/admission/TypeRun.lean \
+  --units all --dumps "$HOME/r0-build3/admission" \
+  --source "$HOME/shadow-src" --build "$HOME/r0-build3" \
+  --system-layouts tests/newuidmap/refinement/admission/system-layouts.tsv \
+  --nss "$HOME/nss"
 bash tools/check_parser_source.sh --gate
 ```
 
 The command set above is the final D5 gate on committed bytes; the observed
-outputs, the admission `--import` rows and the `Publication.lean` receipt are
+per-gate results, the log digest and the `Publication.lean` receipt are
 recorded in
-[newuidmap-semantics-final.md](planning/newuidmap-semantics-final.md). Each
-command is the programme's own check, and the item pages record their own
-observed rows. The C-semantics runs the item pages record used
+[newuidmap-semantics-final.md](planning/newuidmap-semantics-final.md) §5 and
+§8. The admission `--import` and `--witness` modes are not part of the final
+gate: `shim-nss.sh` requires a configured build directory holding `config.h`,
+and the configured build tree and raw `config.h` are unavailable (final page §7
+and pinned page §1 and §6). The admission closure/registry/negative modes, the
+admission docs tokens and direct `TypeRun.lean` over the recorded dumps supply
+the observed typed rows. The gate ran on committed `de720e9`, and the final
+committed-tree rerun log is kept with the gate evidence; no different head is
+claimed. Each command is the programme's own check, and the item pages record
+their own observed rows. The C-semantics runs the item pages record used
 `$HOME/r0-build3` (authorization and coverage, the two pages that name roots).
 The refinement block above writes `$HOME/r0-build2` because that is the root the
 R0–R8 gates were recorded with; the two citations are not interchangeable, and

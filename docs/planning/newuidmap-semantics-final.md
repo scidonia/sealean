@@ -465,6 +465,14 @@ missing or has the wrong identity, stop and record the failed preflight command
 and output as an evidence question; never fabricate a passing row and never
 delete or relocate caches. A command that names no root needs only Lean.
 
+The admission `--import` and `--witness` modes are not in the command set
+below. `tests/newuidmap/refinement/admission/shim-nss.sh` requires a configured
+build directory holding `config.h`, and the configured build tree and raw
+`config.h` are unavailable in the recorded inputs, as the pinned page §1 and §6
+state. The admission typed rows were therefore observed by invoking
+`TypeRun.lean` directly over the recorded dumps and NSS root, which supplies
+the typed rows recorded in §8.
+
 ```bash
 # full repository gate
 lake build
@@ -490,14 +498,22 @@ bash tests/newuidmap/bridge/pinned/run.sh \
   --axioms --nosorry --pin --docs --negative
 bash tests/newuidmap/bridge/pinned/run.sh \
   --witness-axioms --witness --witness-negative
+bash tests/newuidmap/bridge/pinned/run.sh \
+  --regenerate --dumps "$HOME/r0-build3/admission" --nss "$HOME/nss" \
+  --source-checkout "$HOME/shadow-src" --source-root "$HOME/shadow-bootstrap" \
+  --build-root "$HOME/r0-build3"
 
-# coverage, admission docs/import and source gate
+# coverage, admission and source gate
 bash tests/frontend/semantics-coverage/run.sh \
   --ladder --negative --docs --axioms
+bash tests/newuidmap/refinement/admission/run.sh \
+  --closure --registry --negative --source "$HOME/shadow-src"
 bash tests/newuidmap/refinement/admission/run.sh --docs
-bash tests/newuidmap/refinement/admission/run.sh --import \
-  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
-  --build "$HOME/r0-build3"
+lake env lean --run tests/newuidmap/refinement/admission/TypeRun.lean \
+  --units all --dumps "$HOME/r0-build3/admission" \
+  --source "$HOME/shadow-src" --build "$HOME/r0-build3" \
+  --system-layouts tests/newuidmap/refinement/admission/system-layouts.tsv \
+  --nss "$HOME/nss"
 bash tools/check_parser_source.sh --gate
 ```
 
@@ -551,6 +567,47 @@ The per-gate observed rows and success markers belong to the item pages
 `newuidmap-semantics-write.md` §10–§17,
 `newuidmap-semantics-pinned.md` §3,§5,
 `newuidmap-semantics-pilot.md` §10, and
-`newuidmap-semantics-coverage.md` §8). The final gate log for the final
-committed tree is recorded in `docs/newuidmap.md` §19 and on this page once
-that run completes; no output for an unrun gate is recorded here.
+`newuidmap-semantics-coverage.md` §8). The final gate results are recorded in
+§8 and referenced from `docs/newuidmap.md` §19; no output for an unrun gate is
+recorded here.
+
+## 8. Observed final gate results
+
+The full final gate ran on committed HEAD
+`de720e9df0760814d72ee31a4918ecb84903ebfe`, tree
+`b3a187fdb507ec53bc4cc55c84219a2fce334f13`, with clean status 0. All 20 gate
+commands exited 0. The observed log is
+`evidence-d5/final-gates-de720e9.log` with sha256
+`8eb03a4147aacfc0f327bde4fe5daddc1ed64733f7d21361731d8eda088cbb7f`. The gate
+ran on `de720e9`, and the final committed-tree rerun is kept beside the gate
+script `evidence-d5/final-gates.sh`; no different head is claimed.
+
+The admission `--import` and `--witness` modes were not run in this gate:
+`shim-nss.sh` requires a configured build directory holding `config.h`, and
+the configured build tree and raw `config.h` are unavailable (pinned page §1
+and §6). The admission closure/registry/negative modes, the admission page
+tokens, and direct `TypeRun.lean` over the recorded dumps and NSS root were run
+instead and supply the observed typed rows below.
+
+| gate | observed result |
+| --- | --- |
+| full-build | `Build completed successfully (127 jobs).`, exit 0 |
+| checks-axioms | exit 0 |
+| conversion | `PASS census-b1`–`census-b7`, module scan and negatives pass; `Build completed successfully (79 jobs).` |
+| serialization-default | `PASS census-b1`–`census-b5`, guard rows 18, axioms 36, page tokens and negatives pass; explicit `SKIP h2-write-mapping: no --dumps` (expected in default mode) |
+| serialization-negative | pass, exit 0 |
+| serialization-dumps | `PASS h2-write-mapping args=upper,lower,count`; census rows 5, guard rows 18, axioms 36 |
+| write `--all` | `36 passed, 0 failed` (18 reports, 9 guard rows, 3 gaps) |
+| writereq `--all` | `96 passed, 0 failed` (81 declarations/reports, 21 guard rows) |
+| authorization | 47 reports, 11 guards, 13 unmutated body/row rows, docs tokens; exit 0 |
+| environment | 16 reports, 11 guards, 5 census rows; exit 0 |
+| backend | 17 reports, 8 guards, 17 declarations; exit 0 |
+| pilot | 14 declarations/reports, 13 guard rows, 3 obstruction rows; exit 0 |
+| pinned | 4 theorem reports, seven approved guards; `37 passed, 0 failed`; exit 0 |
+| pinned-witness | 11 theorem reports, eight witness guards, nine semantics guards, 7 trace rows; `10 passed, 0 failed`; exit 0 |
+| pinned-regenerate | `2 passed, 0 failed`; exit 0 |
+| coverage | ladder, docs and axioms pass (14-job and 66-job build logs); exit 0 |
+| admission-closure-registry-negative | `5 passed, 0 failed` closure, `9 passed, 0 failed` registry, `5 passed, 0 failed` negative, `5 passed, 0 failed`; exit 0 |
+| admission-docs | `2 passed, 0 failed`; exit 0 |
+| admission-type-run | `25 passed, 0 failed`, including `PASS type nss: functions=13 globals=3 expressions=372 statements=194`; exit 0 |
+| source-gate | `source gate OK (C revision ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`; exit 0 |
