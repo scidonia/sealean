@@ -2530,6 +2530,637 @@ theorem totality_openFrame_strtou
     exact hblk6
   · exact hloadStatus
 
+theorem totality_finishReturn_void (frame : Frame) (st : WState) (v : Val)
+    (hret : frame.retTy = .void) :
+    finishReturn frame st (.ret (some v)) = .ok (st, .undef) := by
+  simp [finishReturn, hret, CTy.isVoid]
+
+def totalityExitFrame (b : Block) : Frame :=
+  { func := "exit_if_null_", unit := "idmapping", block := b,
+    retSlot := 0, retTy := .void,
+    locals := [("p", { off := 8, ty := .ptr .void })],
+    variadic := [], scopes := [], cursor := 16 }
+
+theorem totality_slotLayout_exitIfNull :
+    slotLayout 8 totalityExitIfNull.params =
+      ([("p", { off := 8, ty := .ptr .void })], 16) := by rfl
+
+theorem totality_exit_frameSize (ctx : ExecCtx) :
+    frameSizeWith (fun ty init => ctx.initExtent (some "idmapping") ty init) 16
+      totalityExitIfNull.body = 16 := by
+  unfold frameSizeWith frameMaxWith layoutFuel totalityExitIfNull
+  simp only [stmtWeight, exprWeight, exprListWeight, stmtLayoutWith, exprLayoutWith]
+  simp
+
+theorem totality_openFrame_exitIfNull
+    (ctx : ExecCtx) (st : WState) (args : List Val) (p : Val)
+    (b0 : Block) (o0 : Offset)
+    (hargs : args = [p]) (hp : p = .ptr b0 o0) :
+    ∃ st',
+      openFrame ctx totalityExitIfNull args st =
+        .ok (st', totalityExitFrame st.obj.mem.next) ∧
+      TotalityShape st st' ∧
+      (∃ blk, st'.obj.mem.blocks st.obj.mem.next = some blk ∧
+        blk.size = 16 ∧ blk.writable = fun _ => true) ∧
+      loadScalar st'.obj { block := st.obj.mem.next, off := 8 } (.ptr .void) =
+        .ok p := by
+  subst hargs
+  subst hp
+  let b : Block := st.obj.mem.next
+  let st0 : WState := st.setObj { st.obj with mem := (Mem.alloc st.obj.mem 16).1 }
+  have hblk0 : st0.obj.mem.blocks b = some (Alloc.fresh 16) := by
+    simp [st0, b, WState.setObj, Mem.alloc]
+  obtain ⟨obj1, hstore, blk1, hblk1, hsize1, hwr1, hother1, hnext1⟩ :=
+    totality_storeAtObj_scalar_succeeds (obj := st0.obj)
+      (r := { block := b, off := 8 }) (ty := .ptr .void) (v := .ptr b0 o0)
+      (t := .ptr .void) (c := .ptr) (blk := Alloc.fresh 16)
+      rfl rfl rfl hblk0 rfl
+      (by change (8 : Nat) + 8 ≤ 16; decide)
+      (by change (8 : Nat) % 8 = 0; decide)
+  have hsize1' : blk1.size = 16 := by simpa [Alloc.fresh] using hsize1
+  have hwr1' : blk1.writable = fun _ => true := by simpa [Alloc.fresh] using hwr1
+  let st1 : WState := st0.setObj obj1
+  have hconv : CTy.convert (.ptr .void) (.ptr b0 o0) = .ok (.ptr b0 o0) := rfl
+  have hbind0 : Sealean.C.Source.Admission.bindParams b
+      [("p", { off := 8, ty := .ptr .void })] [.ptr b0 o0] st0 = .ok st1 :=
+    totality_bindParams_step b st0 "p" { off := 8, ty := .ptr .void } []
+      (.ptr b0 o0) [] (.ptr b0 o0) obj1 st1 hconv hstore rfl
+  have hbindArgs'' : Sealean.C.Source.Admission.bindParams
+      (st.obj.mem.alloc 16).snd
+      [("p", { off := 8, ty := .ptr .void })] [.ptr b0 o0]
+      (st.setObj { st.obj with mem := (st.obj.mem.alloc 16).fst }) = .ok st1 := by
+    simpa [b, st0, Mem.alloc, WState.setObj] using hbind0
+  have hopen : openFrame ctx totalityExitIfNull [.ptr b0 o0] st =
+      .ok (st1, totalityExitFrame st.obj.mem.next) := by
+    unfold openFrame
+    rw [show retReserve totalityExitIfNull.ret = 8 by rfl]
+    rw [totality_slotLayout_exitIfNull]
+    dsimp only
+    rw [show totalityExitIfNull.unit = "idmapping" from rfl]
+    rw [totality_exit_frameSize ctx]
+    rw [hbindArgs'']
+    simp only [totalityExitIfNull, totalityExitFrame]
+    rfl
+  have hnextAll : st1.obj.mem.next = st.obj.mem.next + 1 := by
+    simp only [st1, st0, WState.setObj, hnext1]
+    simp [Mem.alloc]
+  have hotherAll : ∀ x, x ≠ b → st1.obj.mem.blocks x = st0.obj.mem.blocks x := by
+    intro x hx
+    exact hother1 x hx
+  refine ⟨st1, hopen, ?_, ?_, ?_⟩
+  · refine ⟨?_, ?_, ?_, ?_, ?_, hnextAll, ?_, ?_⟩
+    · simp only [st1, st0, WState.setObj]
+    · simp only [st1, st0, WState.setObj]
+    · simp only [st1, st0, WState.setObj]
+    · simp only [st1, st0, WState.setObj]
+    · simp only [st1, st0, WState.setObj]
+    · intro x hx
+      have hxb : x ≠ b := by
+        intro hEq
+        rw [hEq] at hx
+        exact Nat.lt_irrefl _ hx
+      rw [hotherAll x hxb]
+      simp [st0, WState.setObj, b, Mem.alloc, hxb]
+    · intro x hx
+      have hxb : x ≠ b := by
+        intro hEq
+        have hle : st.obj.mem.next + 1 ≤ st.obj.mem.next := by
+          rw [hEq] at hx
+          simpa [hnextAll, b] using hx
+        exact absurd hle (totality_not_add_one_le _)
+      rw [hotherAll x hxb]
+      simp [st0, WState.setObj, b, Mem.alloc, hxb]
+  · refine ⟨blk1, ?_, hsize1', hwr1'⟩
+    simpa [st1, st0, WState.setObj, b] using hblk1
+  · have hload' : loadScalar obj1 { block := b, off := 8 } (.ptr .void) =
+        .ok (.ptr b0 o0) :=
+      totality_storeAtObj_scalar_load_canonical (obj := st0.obj) (obj' := obj1)
+        (r := { block := b, off := 8 }) (ty := .ptr .void) (t := .ptr .void)
+        (v := .ptr b0 o0) rfl rfl (totality_canonical_ptr .void b0 o0) hstore
+    simpa [st1, b, WState.setObj] using hload'
+
+private theorem totality_exitIfNull_openFrame_state
+    (ctx : ExecCtx) (st : WState) (args : List Val) (p : Val)
+    (hargs : args = [p]) (hp : p = .ptr 0 0 ∨ ∃ b o, p = .ptr b o) :
+    ∃ (st1 : WState) (frame : Frame),
+      openFrame ctx totalityExitIfNull args st = .ok (st1, frame) ∧
+      frame = totalityExitFrame st.obj.mem.next ∧
+      TotalityShape st st1 ∧
+      (∃ blk, st1.obj.mem.blocks st.obj.mem.next = some blk ∧
+        blk.size = 16 ∧ blk.writable = fun _ => true) ∧
+      loadScalar st1.obj { block := st.obj.mem.next, off := 8 } (.ptr .void) =
+        .ok p := by
+  rcases hp with rfl | ⟨b0, o0, rfl⟩
+  · obtain ⟨st1, hopen, hshape, hblk, hload⟩ :=
+      totality_openFrame_exitIfNull ctx st args (.ptr 0 0) 0 0 hargs rfl
+    exact ⟨st1, _, hopen, rfl, hshape, hblk, hload⟩
+  · obtain ⟨st1, hopen, hshape, hblk, hload⟩ :=
+      totality_openFrame_exitIfNull ctx st args (.ptr b0 o0) b0 o0 hargs rfl
+    exact ⟨st1, _, hopen, rfl, hshape, hblk, hload⟩
+
+theorem totality_eval_exit_cond_null
+    (ctx : ExecCtx) (h : Hooks) (k : Nat) (st : WState)
+    (p : Val) (frame : Frame)
+    (hhead : st.frames.head? = some frame)
+    (hslot : frame.local? "p" = some { off := 8, ty := .ptr .void })
+    (hload : loadScalar st.obj { block := frame.block, off := 8 } (.ptr .void) = .ok p)
+    (hp : p = .ptr 0 0)
+    (hfunit : frame.unit = "idmapping")
+    (f : FuncRef) (hfunc : ctx.funcOf? "idmapping" "exit_if_null_" = some f)
+    (haddr : f.addr = exitBoundaryVal 13) :
+    Sealean.C.Source.Admission.evalExpr ctx h (k + 8)
+      (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)) st =
+      .ok (st, .normal, some (exitBoundaryVal 13)) := by
+  have hident : Sealean.C.Source.Admission.evalExpr ctx h (k + 6)
+      (.ident "p" .local (.ptr .void)) st =
+      .ok (st, .normal, some p) := by
+    rw [show k + 6 = (k + 5) + 1 by omega, totality_evalExpr_ident_local]
+    simp [totality_evalM_bind_apply, EvalM.bind, hhead, hslot, readRef, readLValue,
+      totality_evalM_get_apply, CTy.isScalar, CTy.isInteger, CTy.isPointer, ctyToOTy?,
+      hload, totality_evalM_pure_apply]
+  have hrhs : Sealean.C.Source.Admission.evalExpr ctx h (k + 6)
+      (.intConst 0 .i32) st = .ok (st, .normal, some (.int 0)) := by
+    rw [show k + 6 = (k + 5) + 1 by omega, totality_evalExpr_intConst]
+    simp [convertM, CTy.convert, CTy.intWidth?, CTy.isUnsigned, Val.normalize,
+      totality_evalM_pure_apply]
+  have hbinval : applyBin st.obj .eq .i32 (.ptr .void) .i32 p (.int 0) =
+      .ok (.int 1) := by
+    simp [hp, applyBin, ptrCompare, CTy.isPointer]
+  have hbinval' : applyBin st.obj .eq .i32
+      (TExpr.ident "p" .local (.ptr .void)).ty
+      (TExpr.intConst 0 .i32).ty p (.int 0) = .ok (.int 1) := hbinval
+  have hbin : Sealean.C.Source.Admission.evalExpr ctx h (k + 7)
+      (.binary .eq (.ident "p" .local (.ptr .void)) (.intConst 0 .i32) (.i32)) st =
+      .ok (st, .normal, some (.int 1)) := by
+    rw [show k + 7 = (k + 6) + 1 by omega, totality_evalExpr_binary]
+    simp only [totality_evalM_bind_apply, EvalM.bind, hident, hrhs,
+      totality_evalM_get_apply]
+    simp only [hbinval', totality_evalM_pure_apply]
+  have hcur : st.currentUnit = some "idmapping" := by
+    unfold WState.currentUnit
+    cases hfr : st.frames with
+    | nil => simp [hfr] at hhead
+    | cons fr rest =>
+        have hfrEq : fr = frame := by
+          have hh := hhead
+          simp only [hfr, List.head?_cons] at hh
+          exact Option.some.inj hh
+        subst hfrEq
+        simp [hfunit]
+  have htrue : Sealean.C.Source.Admission.evalExpr ctx h (k + 7)
+      (.ident "exit_if_null_" .func (.ptr .void)) st =
+      .ok (st, .normal, some (exitBoundaryVal 13)) := by
+    rw [show k + 7 = (k + 6) + 1 by omega, totality_evalExpr_ident_func]
+    simp [totality_evalM_bind_apply, EvalM.bind, hcur,
+      totality_evalM_get_apply, hfunc, haddr, totality_evalM_pure_apply]
+  have htruthy : truthyM (.int 1) st = .ok (st, .normal, some true) := rfl
+  have hconv : convertM (.ptr .void) (exitBoundaryVal 13) st =
+      .ok (st, .normal, some (exitBoundaryVal 13)) := rfl
+  rw [show k + 8 = (k + 7) + 1 by omega, totality_evalExpr_cond]
+  simp [totality_evalM_bind_apply, EvalM.bind, hbin, htruthy, htrue, hconv,
+    totality_evalM_pure_apply]
+
+theorem totality_eval_exit_cond_nonnull
+    (ctx : ExecCtx) (h : Hooks) (k : Nat) (st : WState)
+    (p : Val) (frame : Frame)
+    (hhead : st.frames.head? = some frame)
+    (hslot : frame.local? "p" = some { off := 8, ty := .ptr .void })
+    (hload : loadScalar st.obj { block := frame.block, off := 8 } (.ptr .void) = .ok p)
+    (hp : ∃ b o, p = .ptr b o)
+    (hpne : p ≠ .ptr 0 0) :
+    Sealean.C.Source.Admission.evalExpr ctx h (k + 8)
+      (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)) st =
+      .ok (st, .normal, some (.ptr 0 0)) := by
+  rcases hp with ⟨b0, o0, rfl⟩
+  have hident : Sealean.C.Source.Admission.evalExpr ctx h (k + 6)
+      (.ident "p" .local (.ptr .void)) st =
+      .ok (st, .normal, some (.ptr b0 o0)) := by
+    rw [show k + 6 = (k + 5) + 1 by omega, totality_evalExpr_ident_local]
+    simp [totality_evalM_bind_apply, EvalM.bind, hhead, hslot, readRef, readLValue,
+      totality_evalM_get_apply, CTy.isScalar, CTy.isInteger, CTy.isPointer, ctyToOTy?,
+      hload, totality_evalM_pure_apply]
+  have hrhs : Sealean.C.Source.Admission.evalExpr ctx h (k + 6)
+      (.intConst 0 .i32) st = .ok (st, .normal, some (.int 0)) := by
+    rw [show k + 6 = (k + 5) + 1 by omega, totality_evalExpr_intConst]
+    simp [convertM, CTy.convert, CTy.intWidth?, CTy.isUnsigned, Val.normalize,
+      totality_evalM_pure_apply]
+  have hzero : ¬ (b0 = 0 ∧ o0 = 0) := by
+    intro hc
+    apply hpne
+    rcases hc with ⟨rfl, rfl⟩
+    rfl
+  have hfalse : (b0 = 0 && o0 = 0) = false := by
+    by_cases hbit : (b0 = 0 && o0 = 0) = true
+    · exfalso
+      apply hzero
+      simpa only [Bool.and_eq_true, decide_eq_true_eq] using hbit
+    · exact Bool.eq_false_iff.mpr hbit
+  have hbinval : applyBin st.obj .eq .i32 (.ptr .void) .i32 (.ptr b0 o0) (.int 0) =
+      .ok (.int 0) := by
+    simp [applyBin, ptrCompare, CTy.isPointer, hfalse]
+  have hbinval' : applyBin st.obj .eq .i32
+      (TExpr.ident "p" .local (.ptr .void)).ty
+      (TExpr.intConst 0 .i32).ty (.ptr b0 o0) (.int 0) = .ok (.int 0) := hbinval
+  have hbin : Sealean.C.Source.Admission.evalExpr ctx h (k + 7)
+      (.binary .eq (.ident "p" .local (.ptr .void)) (.intConst 0 .i32) (.i32)) st =
+      .ok (st, .normal, some (.int 0)) := by
+    rw [show k + 7 = (k + 6) + 1 by omega, totality_evalExpr_binary]
+    simp only [totality_evalM_bind_apply, EvalM.bind, hident, hrhs,
+      totality_evalM_get_apply]
+    simp only [hbinval', totality_evalM_pure_apply]
+  have hfalseBranch : Sealean.C.Source.Admission.evalExpr ctx h (k + 7)
+      (.intConst 0 (.ptr .void)) st = .ok (st, .normal, some (.ptr 0 0)) := by
+    rw [show k + 7 = (k + 6) + 1 by omega, totality_evalExpr_intConst]
+    have hconv : CTy.convert (.ptr .void) (.int 0) = .ok (.ptr 0 0) := rfl
+    simp [convertM, hconv, totality_evalM_pure_apply]
+  have htruthy : truthyM (.int 0) st = .ok (st, .normal, some false) := rfl
+  have hconv : convertM (.ptr .void) (.ptr 0 0) st =
+      .ok (st, .normal, some (.ptr 0 0)) := rfl
+  rw [show k + 8 = (k + 7) + 1 by omega, totality_evalExpr_cond]
+  simp [totality_evalM_bind_apply, EvalM.bind, hbin, htruthy, hfalseBranch,
+    hconv, totality_evalM_pure_apply]
+
+theorem totality_runFunction_strtou
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat) (st : WState)
+    (args : List Val) (s : Val) (base lo hi : Int)
+    (sb : Block) (so : Offset) (blk : Alloc) (b0 : Block) (p0 : Offset)
+    (sbytes : List UInt8)
+    (hr : PinnedRuntimeInvariant ctx st)
+    (hargs : args = [s, .ptr 0 0, .int base, .int lo, .int hi, .ptr sb so])
+    (hs : s = .ptr b0 p0)
+    (hblk : st.obj.mem.blocks sb = some blk)
+    (hbound : so + 4 ≤ blk.size)
+    (halign : so % 4 = 0)
+    (hwrite : blk.canWrite so 4 = true) :
+    ∃ st',
+      runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10)
+        totalityStrtouNoneg args st = .ok (st', .normal, some (.int 0)) ∧
+      TotalityStatusShape st st' sb so ∧
+      PinnedHelperPost "idmapping" "strtou_noneg" 1 st args st' (.int 0) := by
+  obtain ⟨st6, hopen, hshapeOpen, ⟨blk6, hblk6, hsize6, hwr6⟩, hloadStatus⟩ :=
+    totality_openFrame_strtou ctx st args s base lo hi sb so ⟨b0, p0, hs⟩ hargs
+  rcases hshapeOpen with ⟨hO_frames, hO_unit, hO_globals, hO_strings, hO_world,
+    hO_next, hO_hold, hO_high⟩
+  let frame : Frame := totalityStrtouFrame st.obj.mem.next args
+  let st1' : WState := { st6 with frames := frame :: st6.frames }
+  have hopen' : openFrame ctx totalityStrtouNoneg args st = .ok (st6, frame) := hopen
+  have hhead : st1'.frames.head? = some frame := rfl
+  have hslot : frame.local? "status" = some { off := 48, ty := .ptr .i32 } :=
+    totality_strtou_local_status st.obj.mem.next args
+  have hload : loadScalar st1'.obj { block := frame.block, off := 48 } (.ptr .i32) =
+      .ok (.ptr sb so) := by
+    simpa [st1', frame, totalityStrtouFrame] using hloadStatus
+  have hhigh := hr.1.2.2.2.2.2.1
+  have hsbLt : sb < st.obj.mem.next := by
+    by_cases h : sb < st.obj.mem.next
+    · exact h
+    · exfalso
+      have hle : st.obj.mem.next ≤ sb := Nat.le_of_not_gt h
+      have hnone := hhigh sb hle
+      rw [hblk] at hnone
+      simp at hnone
+  have hblkSt1 : st1'.obj.mem.blocks sb = some blk := by
+    have h1 : st1'.obj.mem.blocks sb = st6.obj.mem.blocks sb := rfl
+    rw [h1, hO_hold sb hsbLt, hblk]
+  obtain ⟨obj', hstoreStatus, heval, hloadStatusObj⟩ :=
+    totality_eval_strtou_assign ctx (machineHooks (machineAt ctx o d)) k frame st1'
+      sb so blk hhead hslot hload hblkSt1 hbound halign hwrite
+  have hrun : runInstrsWith ctx o (machineAt ctx o d) (k + 9)
+      [Instr.ret (some (.assign .assign
+        (.unary .indirection (.ident "status" .local (.ptr .i32)) (.i32))
+        (.intConst 0 .i32) (.i32)))] 0 none st1' =
+      .ok (st1'.setObj obj', .ret (some (.int 0)), none) := by
+    rw [show k + 9 = (k + 8) + 1 by omega,
+      totality_runInstrsWith_ret_some ctx o (machineAt ctx o d) (k + 8)
+        [Instr.ret (some (.assign .assign
+          (.unary .indirection (.ident "status" .local (.ptr .i32)) (.i32))
+          (.intConst 0 .i32) (.i32)))] 0 none
+        (.assign .assign
+          (.unary .indirection (.ident "status" .local (.ptr .i32)) (.i32))
+          (.intConst 0 .i32) (.i32)) rfl]
+    simp [totality_evalM_bind_apply, EvalM.bind, EvalM.ret, heval]
+  have hcomp : compileBody [totalityStrtouNoneg.body] =
+      .ok [Instr.ret (some (.assign .assign
+        (.unary .indirection (.ident "status" .local (.ptr .i32)) (.i32))
+        (.intConst 0 .i32) (.i32)))] := by rfl
+  have hsbFrame : sb ≠ frame.block := by
+    intro h
+    have hblock : frame.block = st.obj.mem.next := rfl
+    rw [hblock] at h
+    exact (Nat.ne_of_lt hsbLt) h
+  let st3 : WState := st6.setObj obj'
+  have hst3 : (match (st1'.setObj obj').frames with
+      | _ :: rest => { st1'.setObj obj' with frames := rest }
+      | [] => st1'.setObj obj') = st3 := by
+    simp [st1', st3, frame, WState.setObj]
+  have hblk6' : st3.obj.mem.blocks st.obj.mem.next = some blk6 := by
+    have hother := totality_storeScalar_blocks_other hstoreStatus
+      (b := st.obj.mem.next) (Nat.ne_of_lt hsbLt).symm
+    have h1 : obj'.mem.blocks st.obj.mem.next = st1'.obj.mem.blocks st.obj.mem.next :=
+      hother
+    rw [show st3.obj.mem.blocks st.obj.mem.next = obj'.mem.blocks st.obj.mem.next from rfl,
+      h1, show st1'.obj.mem.blocks st.obj.mem.next = st6.obj.mem.blocks st.obj.mem.next from rfl,
+      hblk6]
+  obtain ⟨obj'2, hfin, hnext2, hblocks2⟩ :=
+    totality_finishReturn_u64_fresh frame st3 blk6 rfl rfl hblk6' hsize6 hwr6
+  let st' : WState := st3.setObj obj'2
+  have hnotExit : isExitBoundaryVal (.int 0) = none := rfl
+  have hrunFun : runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10)
+      totalityStrtouNoneg args st =
+      .ok (st', .normal, some (.int 0)) := by
+    rw [show k + 10 = (k + 9) + 1 by omega]
+    simp only [st3, WState.setObj] at hfin
+    simp [runFunctionWith, hopen', hcomp, machineAt, hrun, st1', st3, st',
+      WState.setObj, hnotExit, hfin]
+  refine ⟨st', hrunFun, ?_, ?_⟩
+  · have hnextObj' : obj'.mem.next = st6.obj.mem.next := by
+      have h := totality_storeScalar_next hstoreStatus
+      simpa [st1'] using h
+    have hnextSt' : st'.obj.mem.next = st.obj.mem.next + 1 := by
+      simp only [st', st3, WState.setObj]
+      rw [hnext2]
+      simp only [st3, WState.setObj]
+      rw [hnextObj', hO_next]
+    have hframesSt' : st'.frames = st.frames := by
+      simp only [st', st3, WState.setObj]
+      rw [hO_frames]
+    have hunitSt' : st'.unit = st.unit := by
+      simp only [st', st3, WState.setObj]
+      rw [hO_unit]
+    have hglobalsSt' : st'.globals = st.globals := by
+      simp only [st', st3, WState.setObj]
+      rw [hO_globals]
+    have hstringsSt' : st'.strings = st.strings := by
+      simp only [st', st3, WState.setObj]
+      rw [hO_strings]
+    have hworldSt' : st'.world = { st.world with mem := st'.obj.mem } := by
+      simp only [st', st3, WState.setObj, hO_world]
+    have hholdSt' : ∀ b, b < st.obj.mem.next → b ≠ sb →
+        st'.obj.mem.blocks b = st.obj.mem.blocks b := by
+      intro b hb hbne
+      have hbFrame : b ≠ frame.block := by
+        intro h
+        have hblock : frame.block = st.obj.mem.next := rfl
+        rw [hblock] at h
+        exact (Nat.ne_of_lt hb) h
+      have h1 : st'.obj.mem.blocks b = obj'2.mem.blocks b := rfl
+      rw [h1, hblocks2 b hbFrame]
+      have h2 : st3.obj.mem.blocks b = obj'.mem.blocks b := rfl
+      rw [h2]
+      have h3 : obj'.mem.blocks b = st1'.obj.mem.blocks b :=
+        totality_storeScalar_blocks_other hstoreStatus (b := b) hbne
+      rw [h3]
+      have h4 : st1'.obj.mem.blocks b = st6.obj.mem.blocks b := rfl
+      rw [h4, hO_hold b hb]
+    have hhighSt' : ∀ b, st'.obj.mem.next ≤ b →
+        st'.obj.mem.blocks b = st.obj.mem.blocks b := by
+      intro b hb
+      have hbStep : st.obj.mem.next + 1 ≤ b := by
+        rw [← hnextSt']
+        exact hb
+      have hbOldNext : st.obj.mem.next ≤ b :=
+        Nat.le_trans (Nat.le_succ _) hbStep
+      have hbFrame : b ≠ frame.block := by
+        intro h
+        have hblock : frame.block = st.obj.mem.next := rfl
+        rw [hblock] at h
+        have hle : st.obj.mem.next + 1 ≤ st.obj.mem.next := by
+          rw [h] at hbStep
+          exact hbStep
+        exact absurd hle (totality_not_add_one_le _)
+      have hbne : b ≠ sb := by
+        intro h
+        rw [h] at hbOldNext
+        exact absurd hbOldNext (Nat.not_le.mpr hsbLt)
+      have h1 : st'.obj.mem.blocks b = obj'2.mem.blocks b := rfl
+      rw [h1, hblocks2 b hbFrame]
+      have h2 : st3.obj.mem.blocks b = obj'.mem.blocks b := rfl
+      rw [h2]
+      have h3 : obj'.mem.blocks b = st1'.obj.mem.blocks b :=
+        totality_storeScalar_blocks_other hstoreStatus (b := b) hbne
+      rw [h3]
+      have h4 : st1'.obj.mem.blocks b = st6.obj.mem.blocks b := rfl
+      have hbSt6 : st6.obj.mem.next ≤ b := by
+        rw [hO_next]
+        exact hbStep
+      rw [h4, hO_high b hbSt6]
+    obtain ⟨c, hc, blk0, hblk0, hbound0, halign0, hwrite0, hmem0⟩ :=
+      totality_storeScalar_shape hstoreStatus
+    have hblk0Eq : blk0 = blk := by
+      have h1 : st1'.obj.mem.blocks sb = st6.obj.mem.blocks sb := rfl
+      rw [h1, hO_hold sb hsbLt, hblk] at hblk0
+      exact (Option.some.inj hblk0).symm
+    have hcEq : c = .i32 := by
+      have h0 : chunkOf? .i32 = some .i32 := rfl
+      rw [h0] at hc
+      exact (Option.some.inj hc).symm
+    have hblkSbObj : obj'.mem.blocks sb =
+        some (blk.writeRange so (Chunk.i32.encode (.int 0))) := by
+      rw [hmem0, hblk0Eq, hcEq]
+      simp
+    have hblkSbSt' : st'.obj.mem.blocks sb =
+        some (blk.writeRange so (Chunk.i32.encode (.int 0))) := by
+      have h1 : st'.obj.mem.blocks sb = obj'2.mem.blocks sb := rfl
+      rw [h1, hblocks2 sb hsbFrame]
+      have h2 : st3.obj.mem.blocks sb = obj'.mem.blocks sb := rfl
+      rw [h2, hblkSbObj]
+    have hlen : (Chunk.i32.encode (.int 0)).length = 4 := by
+      simp [Chunk.encode, Chunk.encodeInt, Chunk.size]
+    have hchange : StatusCellOnlyChange blk
+        (blk.writeRange so (Chunk.i32.encode (.int 0))) so :=
+      totality_statusCellOnlyChange_writeRange blk (Chunk.i32.encode (.int 0)) so hlen
+    refine ⟨hframesSt', hunitSt', hglobalsSt', hstringsSt', hworldSt', hnextSt',
+      hholdSt', hhighSt', blk, blk.writeRange so (Chunk.i32.encode (.int 0)),
+      hblk, hblkSbSt', hchange⟩
+  · unfold PinnedHelperPost
+    refine ⟨0, 0, sb, so, s, base, lo, hi, hargs, rfl, ?_⟩
+    have hblocksSb : st'.obj.mem.blocks sb = obj'.mem.blocks sb := by
+      have h1 : st'.obj.mem.blocks sb = obj'2.mem.blocks sb := rfl
+      rw [h1, hblocks2 sb hsbFrame]
+      rfl
+    have hloadEq := totality_loadScalar_congr_blocks (obj := st'.obj) (obj' := obj')
+      (r := { block := sb, off := so }) (t := .i32) hblocksSb
+    rw [hloadEq]
+    exact hloadStatusObj
+
+theorem totality_runFunction_exitIfNull_null
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat) (st : WState)
+    (args : List Val)
+    (hargs : args = [.ptr 0 0])
+    (f : FuncRef) (hfunc : ctx.funcOf? "idmapping" "exit_if_null_" = some f)
+    (haddr : f.addr = exitBoundaryVal 13) :
+    ∃ st',
+      runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10)
+        totalityExitIfNull args st =
+        .ok (st', .ret (some (exitBoundaryVal 13)), none) ∧
+      TotalityShape st st' ∧
+      PinnedHelperPost "idmapping" "exit_if_null_" 1 st args st'
+        (exitBoundaryVal 13) := by
+  obtain ⟨st1, frame, hopen, hframeEq, hshape, ⟨blk, hblk, hsize, hwr⟩, hload⟩ :=
+    totality_exitIfNull_openFrame_state ctx st args (.ptr 0 0) hargs (Or.inl rfl)
+  have hunit : frame.unit = "idmapping" := by rw [hframeEq]; rfl
+  have hslot : frame.local? "p" = some { off := 8, ty := .ptr .void } := by
+    rw [hframeEq]; rfl
+  have hload' : loadScalar st1.obj { block := frame.block, off := 8 } (.ptr .void) =
+      .ok (.ptr 0 0) := by
+    rw [hframeEq]; exact hload
+  have hopen' : openFrame ctx totalityExitIfNull args st = .ok (st1, frame) := hopen
+  let st1' : WState := { st1 with frames := frame :: st1.frames }
+  have heval : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o d)) (k + 8)
+      (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)) st1' =
+      .ok (st1', .normal, some (exitBoundaryVal 13)) :=
+    totality_eval_exit_cond_null ctx (machineHooks (machineAt ctx o d)) k st1'
+      (.ptr 0 0) frame rfl hslot hload' rfl hunit f hfunc haddr
+  have hcomp : compileBody [totalityExitIfNull.body] =
+      .ok [Instr.ret (some (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)))] := by rfl
+  have hrun : runInstrsWith ctx o (machineAt ctx o d) (k + 9)
+      [Instr.ret (some (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)))] 0 none st1' =
+      .ok (st1', .ret (some (exitBoundaryVal 13)), none) := by
+    rw [show k + 9 = (k + 8) + 1 by omega,
+      totality_runInstrsWith_ret_some ctx o (machineAt ctx o d) (k + 8)
+        [Instr.ret (some (.cond (.binary .eq
+            (.ident "p" .local (.ptr .void))
+            (.intConst 0 .i32) (.i32))
+          (.ident "exit_if_null_" .func (.ptr .void))
+          (.intConst 0 (.ptr .void))
+          (.ptr .void)))] 0 none
+        (.cond (.binary .eq
+            (.ident "p" .local (.ptr .void))
+            (.intConst 0 .i32) (.i32))
+          (.ident "exit_if_null_" .func (.ptr .void))
+          (.intConst 0 (.ptr .void))
+          (.ptr .void)) rfl]
+    simp [totality_evalM_bind_apply, EvalM.bind, EvalM.ret, heval]
+  have hst3 : (match st1'.frames with
+      | _ :: rest => { st1' with frames := rest }
+      | [] => st1') = st1 := by
+    simp [st1']
+  have hexit : isExitBoundaryVal (exitBoundaryVal 13) = some 13 := by decide
+  have hrunFun : runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10)
+      totalityExitIfNull args st =
+      .ok (st1, .ret (some (exitBoundaryVal 13)), none) := by
+    rw [show k + 10 = (k + 9) + 1 by omega]
+    simp only [runFunctionWith, hopen', hcomp, machineAt]
+    dsimp only [st1'] at hrun hst3 ⊢
+    simp only [hrun]
+    simp only [hst3]
+    simp only [hexit]
+    rfl
+  refine ⟨st1, hrunFun, hshape, ?_⟩
+  unfold PinnedHelperPost
+  exact ⟨.ptr 0 0, hargs, Or.inl ⟨rfl, rfl⟩⟩
+
+theorem totality_runFunction_exitIfNull_nonnull
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat) (st : WState)
+    (args : List Val) (p : Val)
+    (hargs : args = [p])
+    (hp : ∃ b o, p = .ptr b o)
+    (hpne : p ≠ .ptr 0 0) :
+    ∃ st',
+      runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10)
+        totalityExitIfNull args st =
+        .ok (st', .normal, some .undef) ∧
+      TotalityShape st st' ∧
+      PinnedHelperPost "idmapping" "exit_if_null_" 1 st args st' .undef := by
+  obtain ⟨st1, frame, hopen, hframeEq, hshape, ⟨blk, hblk, hsize, hwr⟩, hload⟩ :=
+    totality_exitIfNull_openFrame_state ctx st args p hargs (Or.inr hp)
+  have hunit : frame.unit = "idmapping" := by rw [hframeEq]; rfl
+  have hslot : frame.local? "p" = some { off := 8, ty := .ptr .void } := by
+    rw [hframeEq]; rfl
+  have hload' : loadScalar st1.obj { block := frame.block, off := 8 } (.ptr .void) =
+      .ok p := by
+    rw [hframeEq]; exact hload
+  have hopen' : openFrame ctx totalityExitIfNull args st = .ok (st1, frame) := hopen
+  let st1' : WState := { st1 with frames := frame :: st1.frames }
+  have heval : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o d)) (k + 8)
+      (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)) st1' =
+      .ok (st1', .normal, some (.ptr 0 0)) :=
+    totality_eval_exit_cond_nonnull ctx (machineHooks (machineAt ctx o d)) k st1'
+      p frame rfl hslot hload' hp hpne
+  have hcomp : compileBody [totalityExitIfNull.body] =
+      .ok [Instr.ret (some (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)))] := by rfl
+  have hrun : runInstrsWith ctx o (machineAt ctx o d) (k + 9)
+      [Instr.ret (some (.cond (.binary .eq
+          (.ident "p" .local (.ptr .void))
+          (.intConst 0 .i32) (.i32))
+        (.ident "exit_if_null_" .func (.ptr .void))
+        (.intConst 0 (.ptr .void))
+        (.ptr .void)))] 0 none st1' =
+      .ok (st1', .ret (some (.ptr 0 0)), none) := by
+    rw [show k + 9 = (k + 8) + 1 by omega,
+      totality_runInstrsWith_ret_some ctx o (machineAt ctx o d) (k + 8)
+        [Instr.ret (some (.cond (.binary .eq
+            (.ident "p" .local (.ptr .void))
+            (.intConst 0 .i32) (.i32))
+          (.ident "exit_if_null_" .func (.ptr .void))
+          (.intConst 0 (.ptr .void))
+          (.ptr .void)))] 0 none
+        (.cond (.binary .eq
+            (.ident "p" .local (.ptr .void))
+            (.intConst 0 .i32) (.i32))
+          (.ident "exit_if_null_" .func (.ptr .void))
+          (.intConst 0 (.ptr .void))
+          (.ptr .void)) rfl]
+    simp [totality_evalM_bind_apply, EvalM.bind, EvalM.ret, heval]
+  have hst3 : (match st1'.frames with
+      | _ :: rest => { st1' with frames := rest }
+      | [] => st1') = st1 := by
+    simp [st1']
+  have hexitNone : isExitBoundaryVal (.ptr 0 0) = none := by decide
+  have hfin : finishReturn frame st1 (.ret (some (.ptr 0 0))) = .ok (st1, .undef) := by
+    apply totality_finishReturn_void frame st1 (.ptr 0 0)
+    rw [hframeEq]
+    rfl
+  have hrunFun : runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10)
+      totalityExitIfNull args st =
+      .ok (st1, .normal, some .undef) := by
+    rw [show k + 10 = (k + 9) + 1 by omega]
+    simp only [runFunctionWith, hopen', hcomp, machineAt]
+    dsimp only [st1'] at hrun hst3 ⊢
+    simp only [hrun]
+    simp only [hst3]
+    simp only [hexitNone, hfin]
+  refine ⟨st1, hrunFun, hshape, ?_⟩
+  unfold PinnedHelperPost
+  exact ⟨p, hargs, Or.inr ⟨hpne, rfl⟩⟩
+
 def totalityModelRefs : List FuncRef :=
   [totalityLogGetLogfd, totalityLogGetProgname, totalityStrtouNoneg,
    totalityMapsLowerRoot, totalityMyCapset, totalityMallocarray,
@@ -2978,11 +3609,210 @@ theorem totality_helper_verify_range (o : ExternOracle) (ranges : Nat) :
   unfold PinnedHelperPost
   exact Or.inl rfl
 
+theorem totality_helper_strtou_noneg (o : ExternOracle) (ranges : Nat) :
+    PinnedHelperContract totalityModelCtx o ranges "idmapping" "strtou_noneg" := by
+  intro cur ret depth fuel st args hcur hres hr hdepth hfuel hpre
+  have hpf : 512 ≤ pinnedProfileFuel ranges := by
+    unfold pinnedProfileFuel
+    have h1 : 1 ≤ ranges + 1 := Nat.succ_le_succ (Nat.zero_le ranges)
+    have h2 := Nat.mul_le_mul_left 512 h1
+    simpa using h2
+  have hfuel10 : 10 ≤ fuel := by omega
+  obtain ⟨d, hd⟩ : ∃ d, depth = d + 2 := ⟨depth - 2, by omega⟩
+  obtain ⟨k, hk⟩ : ∃ k, fuel = k + 10 := ⟨fuel - 10, by omega⟩
+  subst depth
+  subst fuel
+  rcases hpre with ⟨s, base, lo, hi, sb, so, blk, b0, p0, sbytes,
+    hargs, hs, hcs, hblk, hbound, halign, hwrite, hsafe⟩
+  obtain ⟨st', hrun, hshape, hpost⟩ :=
+    totality_runFunction_strtou totalityModelCtx o d k st args s base lo hi
+      sb so blk b0 p0 sbytes hr hargs hs hblk hbound halign hwrite
+  have hres' : totalityModelCtx.funcOf? cur "strtou_noneg" =
+      some totalityStrtouNoneg :=
+    totality_resolve_strtou_noneg cur
+  have hcall : callWith totalityModelCtx o
+      (machineAt totalityModelCtx o (d + 2)) (k + 11)
+      (.direct "strtou_noneg" false) args ret st =
+      .ok (st', .normal, some (.int 0)) := by
+    rw [show k + 11 = (k + 10) + 1 by omega]
+    simp only [callWith, totality_evalM_get_bind, hcur, hres', Bool.false_eq_true,
+      ite_false, machineAt]
+    exact hrun
+  refine ⟨st', Or.inl ⟨.int 0, hcall, ?_, ?_, ?_⟩⟩
+  · exact hshape.runtimeInvariant hr hsafe
+  · exact hshape.preserves_strtou ⟨s, base, lo, hi, b0, p0, hargs⟩
+  · exact hpost
+
+theorem totality_helper_exit_if_null_ (o : ExternOracle) (ranges : Nat) :
+    PinnedHelperContract totalityModelCtx o ranges "idmapping" "exit_if_null_" := by
+  intro cur ret depth fuel st args hcur hres hr hdepth hfuel hpre
+  have hpf : 512 ≤ pinnedProfileFuel ranges := by
+    unfold pinnedProfileFuel
+    have h1 : 1 ≤ ranges + 1 := Nat.succ_le_succ (Nat.zero_le ranges)
+    have h2 := Nat.mul_le_mul_left 512 h1
+    simpa using h2
+  have hfuel10 : 10 ≤ fuel := by omega
+  obtain ⟨d, hd⟩ : ∃ d, depth = d + 2 := ⟨depth - 2, by omega⟩
+  obtain ⟨k, hk⟩ : ∃ k, fuel = k + 10 := ⟨fuel - 10, by omega⟩
+  subst depth
+  subst fuel
+  rcases hpre with ⟨p, hargs, hp⟩
+  have hres' : totalityModelCtx.funcOf? cur "exit_if_null_" =
+      some totalityExitIfNull :=
+    totality_resolve_exit_if_null cur
+  by_cases hpnull : p = .ptr 0 0
+  · have hargs0 : args = [.ptr 0 0] := by simpa [hpnull] using hargs
+    obtain ⟨st', hrun, hshape, hpost⟩ :=
+      totality_runFunction_exitIfNull_null totalityModelCtx o d k st args hargs0
+        totalityExitIfNull (totality_resolve_exit_if_null "idmapping") rfl
+    have hcall : callWith totalityModelCtx o
+        (machineAt totalityModelCtx o (d + 2)) (k + 11)
+        (.direct "exit_if_null_" false) args ret st =
+        .ok (st', .ret (some (exitBoundaryVal 13)), none) := by
+      rw [show k + 11 = (k + 10) + 1 by omega]
+      simp only [callWith, totality_evalM_get_bind, hcur, hres', Bool.false_eq_true,
+        ite_false, machineAt]
+      exact hrun
+    refine ⟨st', Or.inr ⟨13, hcall, ?_, ?_, ?_⟩⟩
+    · exact hshape.runtimeInvariant hr
+    · exact hshape.preserves "idmapping" "exit_if_null_" args
+    · exact hpost
+  · have hpPtr : ∃ b o, p = .ptr b o := by
+      rcases hp with h0 | hPtr
+      · exact absurd h0 hpnull
+      · exact hPtr
+    obtain ⟨st', hrun, hshape, hpost⟩ :=
+      totality_runFunction_exitIfNull_nonnull totalityModelCtx o d k st args p
+        hargs hpPtr hpnull
+    have hcall : callWith totalityModelCtx o
+        (machineAt totalityModelCtx o (d + 2)) (k + 11)
+        (.direct "exit_if_null_" false) args ret st =
+        .ok (st', .normal, some .undef) := by
+      rw [show k + 11 = (k + 10) + 1 by omega]
+      simp only [callWith, totality_evalM_get_bind, hcur, hres', Bool.false_eq_true,
+        ite_false, machineAt]
+      exact hrun
+    refine ⟨st', Or.inl ⟨.undef, hcall, ?_, ?_, ?_⟩⟩
+    · exact hshape.runtimeInvariant hr
+    · exact hshape.preserves "idmapping" "exit_if_null_" args
+    · exact hpost
+
+private theorem totality_refs_helper (s : FuncRef) (hs : s ∈ totalityModelRefs) :
+    totalityIsHelperName s.name = true := by
+  simp only [totalityModelRefs, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  <;> decide
+
+private theorem totality_find?_modelCtx_of_name
+    (q : FuncRef → Bool) (e : String)
+    (hq : ∀ a, q a = true → a.name = e)
+    (hnot : totalityIsHelperName e = false) :
+    totalityModelCtx.funcTable.find? q = pinnedCtx.funcTable.find? q := by
+  have hp : ∀ a, q a = true → (!totalityIsHelperName a.name) = true := by
+    intro a ha
+    rw [hq a ha]
+    simp [hnot]
+  have hfilter := totality_find?_filter_eq
+    (p := fun f : FuncRef => !totalityIsHelperName f.name) q pinnedCtx.funcTable hp
+  have hnone : totalityModelRefs.find? q = none := by
+    apply totality_find?_none_of_false
+    intro a ha
+    by_cases hqa : q a = true
+    · have hn := hq a hqa
+      have hh := totality_refs_helper a ha
+      rw [hn] at hh
+      simp [hnot] at hh
+    · exact Bool.eq_false_iff.mpr hqa
+  have htab : totalityModelCtx.funcTable =
+      pinnedCtx.funcTable.filter (fun f : FuncRef => !totalityIsHelperName f.name) ++
+        totalityModelRefs := rfl
+  rw [htab, List.find?_append, hfilter]
+  cases hpin : pinnedCtx.funcTable.find? q with
+  | some a => simp [hpin]
+  | none => simpa [hpin] using hnone
+
+private theorem totality_funcOf?_modelCtx_selected (u e : String)
+    (hnot : totalityIsHelperName e = false) :
+    totalityModelCtx.funcOf? u e = pinnedCtx.funcOf? u e := by
+  unfold ExecCtx.funcOf?
+  let q1 : FuncRef → Bool := fun f => f.name = e && f.unit = u
+  let q2 : FuncRef → Bool := fun f => f.name = e && !f.static
+  have hq1 : ∀ a, q1 a = true → a.name = e := by
+    intro a ha
+    simp only [q1, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.1
+  have hq2 : ∀ a, q2 a = true → a.name = e := by
+    intro a ha
+    simp only [q2, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.1
+  have hfind1 : totalityModelCtx.funcTable.find? q1 =
+      pinnedCtx.funcTable.find? q1 :=
+    totality_find?_modelCtx_of_name q1 e hq1 hnot
+  have hfind2 : totalityModelCtx.funcTable.find? q2 =
+      pinnedCtx.funcTable.find? q2 :=
+    totality_find?_modelCtx_of_name q2 e hq2 hnot
+  change (match totalityModelCtx.funcTable.find? q1 with
+      | some f => some f
+      | none => totalityModelCtx.funcTable.find? q2) =
+    (match pinnedCtx.funcTable.find? q1 with
+      | some f => some f
+      | none => pinnedCtx.funcTable.find? q2)
+  rw [hfind1, hfind2]
+
+private theorem totality_PinnedEntry_modelCtx_selected (u e : String)
+    (hnot : totalityIsHelperName e = false) :
+    PinnedEntry totalityModelCtx u e = PinnedEntry pinnedCtx u e := by
+  unfold PinnedEntry
+  exact totality_find?_modelCtx_of_name
+    (fun f : FuncRef => f.name = e && f.unit = u) e
+    (by
+      intro a ha
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at ha
+      exact ha.1) hnot
+
 theorem pinned_model_context_witness :
     ∃ (ctx : ExecCtx) (o : ExternOracle),
       SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
       PinnedProfileContract ctx o 1 := by
-  sorry
+  refine ⟨totalityModelCtx, totalityModelOracle, ?_, ?_, ?_⟩
+  · unfold SelectedBodiesPinned
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact totality_funcOf?_modelCtx_selected "idmapping" "get_map_ranges" (by decide)
+    · exact totality_funcOf?_modelCtx_selected "newuidmap" "verify_ranges" (by decide)
+    · exact totality_funcOf?_modelCtx_selected "idmapping" "write_mapping" (by decide)
+    · exact totality_PinnedEntry_modelCtx_selected "idmapping" "get_map_ranges" (by decide)
+    · exact totality_PinnedEntry_modelCtx_selected "newuidmap" "verify_ranges" (by decide)
+    · exact totality_PinnedEntry_modelCtx_selected "idmapping" "write_mapping" (by decide)
+    · unfold SelectedStringsPinned
+      constructor <;> (intro idx; rfl)
+    · unfold SelectedHelperResolutionPinned
+      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · exact ⟨totalityLogGetLogfd, totality_resolve_log_get_logfd "idmapping", rfl, rfl⟩
+      · exact ⟨totalityLogGetProgname, totality_resolve_log_get_progname "idmapping", rfl, rfl⟩
+      · exact ⟨totalityStrtouNoneg, totality_resolve_strtou_noneg "idmapping", rfl, rfl⟩
+      · exact ⟨totalityMapsLowerRoot, totality_resolve_maps_lower_root "idmapping", rfl, rfl⟩
+      · exact ⟨totalityMyCapset, totality_resolve_my_capset "idmapping", rfl, rfl⟩
+      · exact ⟨totalityMallocarray, totality_resolve_mallocarray "idmapping", rfl, rfl⟩
+      · exact ⟨totalityExitIfNull, totality_resolve_exit_if_null "idmapping", rfl, rfl⟩
+      · exact ⟨totalitySprintf, totality_resolve_seprintf "idmapping", rfl, rfl⟩
+      · exact ⟨totalitySamedevOpenat, totality_resolve_samedev_openat "idmapping", rfl, rfl⟩
+      · exact ⟨totalityWriteFull, totality_resolve_write_full "idmapping", rfl, rfl⟩
+      · exact ⟨totalityFprintec, totality_resolve_fprintec "idmapping", rfl, rfl⟩
+      · exact ⟨totalityVerifyRange, totality_resolve_verify_range "newuidmap", rfl, rfl⟩
+  · exact pinned_trivial_total_oracle_contract
+  · unfold PinnedProfileContract
+    exact ⟨totality_helper_log_get_logfd totalityModelOracle 1,
+      totality_helper_log_get_progname totalityModelOracle 1,
+      totality_helper_strtou_noneg totalityModelOracle 1,
+      totality_helper_maps_lower_root totalityModelOracle 1,
+      totality_helper_my_capset totalityModelOracle 1,
+      totality_helper_mallocarray totalityModelOracle 1,
+      totality_helper_exit_if_null_ totalityModelOracle 1,
+      totality_helper_seprintf totalityModelOracle 1,
+      totality_helper_verify_range totalityModelOracle 1,
+      totality_helper_samedev_openat totalityModelOracle 1,
+      totality_helper_write_full totalityModelOracle 1,
+      totality_helper_fprintec totalityModelOracle 1⟩
 
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
