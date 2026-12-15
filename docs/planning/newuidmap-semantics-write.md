@@ -1076,7 +1076,7 @@ completion. `witness_fuel_bound` fixes the concrete pinned witness fuel
 (`1024`) and the final file bytes of the pinned run.
 
 The three nonvacuity witnesses are `pinned_write_request_witness` (genuine
-grant row `1000,100000,1` with the capture-oracle endpoint run and expected
+grant row `1000,100000,1` with the capture-oracle run and expected
 success capture at block 58 offset 0 with length 14, fd 0 on `uid_map`,
 map-file path block, `WriteOracleContract`, `WitnessOracleContract`,
 `FormatterOracleContract`, `CallerBound`, `PinnedWriteMappingReach` with the
@@ -1221,11 +1221,12 @@ its set fails the gate; no row contains `sorryAx`.
 The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
 changes that module additively, so the D4 module digests below are the new byte
 identities. Both D4 receipts come from one fresh whole-module build of the
-delivered bytes on the worker in `/tmp/d4b` (module/IR artifacts removed and
-rebuilt after a clean path-local build); the `Write.lean` receipt carries 22
-assumption rows and the `WriteRequest.lean` receipt carries 77 assumption rows,
-covering the §16 81-declaration harness census together with the four
-`Write.lean` corollaries.
+delivered bytes (module and IR artifacts removed and rebuilt from a clean
+path-local build); the `Write.lean` receipt carries 22 assumption rows (the 18
+S4 census rows plus the four new bridge corollaries) and the
+`WriteRequest.lean` receipt carries 77 assumption rows. The §16 81-declaration
+harness census selects the four new `Write.lean` rows and all 77
+`WriteRequest` rows.
 
 | module | source sha256 | receipt | trace sha256 | build log sha256 |
 | --- | --- | --- | --- | --- |
@@ -1264,5 +1265,8 @@ and passed negative and docs modes; environment and backend gates exited 0;
 pilot `--all` exited 0; pinned gate `37 passed, 0 failed`; pinned witness gate
 `10 passed, 0 failed`; coverage ladder, docs, axioms and negative gates exited
 0; and `tools/check_parser_source.sh --gate` printed `source gate OK`. The
-gate log is `evidence-d4/final-gates-6724640.log` (sha256
-`9e0c09291af3bdad90f26b7db0a3492d8f082bcd6aad8bb13d2d201e37db7ec5`).
+gate log on the module and harness bytes is
+`evidence-d4/final-gates-6724640.log` (sha256
+`9e0c09291af3bdad90f26b7db0a3492d8f082bcd6aad8bb13d2d201e37db7ec5`);
+the same gate script is rerun on the final documentation HEAD and kept beside
+it.
