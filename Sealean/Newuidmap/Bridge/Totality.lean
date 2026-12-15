@@ -6429,6 +6429,77 @@ private theorem gmr_run_decl_expr
   simp only [totality_evalM_bind_apply, EvalM.bind, EvalM.set, EvalM.pure, hinit,
     totality_evalM_set_apply, totality_evalM_pure_apply]
 
+private theorem gmr_eval_intConst_i32_apply
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (v : Int) (st : WState) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.intConst v .i32) st =
+      .ok (st, .normal, some (.int (Val.normalize 32 v))) := by
+  rw [gmr_eval_intConst_i32]
+  exact totality_evalM_pure_apply (Val.int (Val.normalize 32 v)) st
+
+private theorem gmr_eval_cast_null_ptr_ptr_i8
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2)
+      (.cast (.ptr (.ptr .i8)) (.intConst 0 .i32)) st =
+      .ok (st, .normal, some (.ptr 0 0)) := by
+  rw [evalExpr_cast_rfl ctx h (fuel + 1) (.ptr (.ptr .i8)) (.intConst 0 .i32)]
+  rw [totality_evalM_bind_apply]
+  rw [gmr_eval_intConst_i32 ctx h fuel 0]
+  rw [ev_pure_bind_apply']
+  rfl
+
+private theorem gmr_evalLValue_memberPtr_none_direct
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (base : TExpr) (record field : String) (offset : Nat) (ty : CTy) :
+    Sealean.C.Source.Admission.evalLValue ctx h (fuel + 1)
+      (.memberPtr base record field offset none none ty) =
+      (do
+        let p ← Sealean.C.Source.Admission.evalExpr ctx h fuel base
+        match p, (none : Option Nat), (none : Option Nat) with
+        | .ptr b o, some bit, some w =>
+            EvalM.pure ({ ref := { block := b, off := o + offset + bit / 8 }, ty := ty, bit := some (bit % 8, w) } : Sealean.C.Source.Admission.LValue)
+        | .ptr b o, _, _ =>
+            EvalM.pure ({ ref := { block := b, off := o + offset }, ty := ty, bit := none } : Sealean.C.Source.Admission.LValue)
+        | _, _, _ => EvalM.fail .undefinedValue :
+          EvalM Sealean.C.Source.Admission.LValue) := rfl
+
+private theorem gmr_eval_addr_memberPtr_m
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (record field : String) (fieldOff : Nat) (ty : CTy)
+    (st : WState) (f : Frame) (mapBlk : Block) (mapOff : Offset)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hload : loadScalar st.obj { block := f.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff)) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 3)
+      (.unary .address
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          record field fieldOff none none ty) (.ptr ty)) st =
+      .ok (st, .normal, some (.ptr mapBlk (mapOff + fieldOff))) := by
+  have hbase : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.ident "m" .local (.ptr (.record "map_range" 24 8))) st =
+      .ok (st, .normal, some (.ptr mapBlk mapOff)) :=
+    gmr_eval_local_scalar ctx h fuel "m" (.ptr (.record "map_range" 24 8))
+      st f { off := 32, ty := .ptr (.record "map_range" 24 8) }
+      (.ptr mapBlk mapOff) (.ptr (.record "map_range" 24 8))
+      hframe hloc (by rfl) (by rfl) hload
+  have hlv : Sealean.C.Source.Admission.evalLValue ctx h (fuel + 2)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        record field fieldOff none none ty) st =
+      .ok (st, .normal, some ({ ref := { block := mapBlk, off := mapOff + fieldOff }, ty := ty, bit := none } : Sealean.C.Source.Admission.LValue)) := by
+    rw [gmr_evalLValue_memberPtr_none_direct ctx h (fuel + 1) _ record field fieldOff ty]
+    rw [totality_evalM_bind_apply]
+    unfold EvalM.bind
+    rw [hbase]
+    dsimp only
+    rw [totality_evalM_pure_apply]
+  rw [evalExpr_unary_address_rfl ctx h (fuel + 2) _ (.ptr ty)]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hlv]
+  dsimp only
+  rw [totality_evalM_pure_apply]
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
