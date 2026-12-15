@@ -757,8 +757,11 @@ root; that direct run produced the current
 D5 final gate did not rerun `--witness` or `--import`: `shim-nss.sh` requires a
 configured build directory holding `config.h`, and the configured build tree
 and raw `config.h` are unavailable. The first block and the `--docs` block
-below are the final-gate observations; the `--witness` invocation is
-historical. In the `--import` block below, the `nss` row is the current direct
+below are the final-gate observations; the displayed closure/negative block is
+the recorded invocation form, and in the D5 final gate `--source` was the
+recorded `SOURCE_CHECKOUT` input defined in `docs/newuidmap.md` §19; the
+`--witness` invocation is historical. In the `--import` block below, the `nss`
+row is the current direct
 `TypeRun.lean` observation over the recorded dumps and NSS root; every other
 row in that block is the historical configured-build recording.
 

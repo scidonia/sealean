@@ -458,18 +458,42 @@ assume.
 ## 7. Reproduction checks
 
 The final D5 gate command set, one line per check. The commands use the
-recorded worker inputs below: `DUMPS` is the recorded AST/layout dump root,
-`NSS` the shim NSS dump root, `SOURCE_CHECKOUT` the pinned shadow-utils
-checkout, and `SOURCE_ROOT`/`BUILD_ROOT` the AST-embedded path-prefix filters
-(their directories need not exist for the importer; the configured build
-directory holding `config.h` is unavailable). The pinned shadow-utils
-checkout's expected HEAD is
+recorded worker inputs below, which are external recorded inputs rather than
+paths created in this checkout:
+
+- `DUMPS` is the recorded AST/layout dump root: an external recorded copy of
+  the configured-build admission outputs `DIR/admission/ast` and
+  `DIR/admission/layout` created by
+  [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) §12
+  (`--build DIR --out DIR/admission`). The recorded worker copy was supplied
+  because the configured build is not carried; it is not reconstructed on a
+  host without that build.
+- `NSS` is the shim NSS dump root: an external recorded copy of
+  `tests/newuidmap/refinement/admission/shim-nss.sh --source SOURCE_CHECKOUT --build CONFIGURED_BUILD --out NSS`
+  output (`nss.ast.txt`, `nss.layout.txt`), where `CONFIGURED_BUILD` holds
+  `config.h`. The configured build is unavailable on the worker, so the
+  recorded copy is an external input.
+- `SOURCE_CHECKOUT` is the pinned shadow-utils checkout at commit
+  `038dee1daf6f100f1c5f290d70c0f2aff79c6b37`, produced by the clone steps in
+  `docs/newuidmap.md` §11 and
+  [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) §11
+  at `SOURCE_CHECKOUT`.
+- `SOURCE_ROOT` and `BUILD_ROOT` are literal AST-embedded path-prefix filter
+  strings recorded in `tests/newuidmap/bridge/pinned/pin.tsv` rows
+  `root/source` and `root/build` (see
+  [newuidmap-semantics-pinned.md](newuidmap-semantics-pinned.md) §1); their
+  directories need not exist for the importer.
+
+The pinned shadow-utils checkout's expected HEAD is
 `038dee1daf6f100f1c5f290d70c0f2aff79c6b37`. If any expected root or file is
 missing or has the wrong identity, stop and record the failed preflight command
 and output as an evidence question; never fabricate a passing row and never
 delete or relocate caches. A command that names no root needs only Lean. The
-earlier item-page runs used their recorded `$HOME/r0-build3` roots, distinct
-from these final gate worker inputs.
+earlier C-semantics item-page runs that name roots (authorization and coverage)
+used `$HOME/r0-build3`; the refinement pages used `$HOME/r0-build2`; and the
+pinned page records the two worker prefix strings equal to `SOURCE_ROOT` and
+`BUILD_ROOT` (pinned page §1). Those are distinct from the final gate worker
+inputs below.
 
 ```text
 DUMPS=/tmp/dumps
@@ -593,14 +617,18 @@ The full final gate first ran on committed HEAD
 `c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
 `6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, with clean status 0, and on
 `7fc7f8f366e6b99968c5cc3d7d65b133fe992c22`, tree
-`3410ea551471a9ae1bd8d356bbbb9dc7bfb08832`, with clean status 0. All 20 gate
+`3410ea551471a9ae1bd8d356bbbb9dc7bfb08832`, with clean status 0, and on
+`ef3a72ee94eeeadf4471f1f367e184f20a95bad8`, tree
+`aa83ec20c91624291c6810a4027ff34c0e26af2c`, with clean status 0. All 20 gate
 commands exited 0 on each run (`RC=0`). The first log is
 `evidence-d5/final-gates-de720e9.log` with sha256
 `8eb03a4147aacfc0f327bde4fe5daddc1ed64733f7d21361731d8eda088cbb7f`; the log
 for the run on `c87141d` is `evidence-d5/final-gates-c87141d.log` with sha256
 `8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`; the log
 for the run on `7fc7f8f` is `evidence-d5/final-gates-7fc7f8f.log` with sha256
-`25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`. A
+`25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`; the log
+for the run on `ef3a72e` is `evidence-d5/final-gates-ef3a72e.log` with sha256
+`57334bbf212c53f126aeb043b066f0a27fc49e9a799ff4bcdda447b4a7fe9cef`. A
 subsequent documentation-only amendment is re-run on the final committed tree,
 with its log kept beside the gate script `evidence-d5/final-gates.sh` as
 `evidence-d5/final-gates-final.log`.

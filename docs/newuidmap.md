@@ -924,7 +924,10 @@ are labelled by provenance. The D5 final gate ran
 `--witness` or `--import` invocations: `shim-nss.sh` requires a configured
 build directory holding `config.h`, and the configured build tree and raw
 `config.h` are unavailable. The `--closure`/`--registry`/`--negative` block and
-the `--docs` block below are the D5 final gate observations; the `--witness`
+the `--docs` block below are the D5 final gate observations; the displayed
+closure/negative block is the recorded invocation form, and in the D5 final
+gate `--source` was the recorded `SOURCE_CHECKOUT` input defined in §19; the
+`--witness`
 invocation is historical. The direct `TypeRun.lean` run produced the current
 `PASS type nss: functions=13 globals=3 expressions=372 statements=194` row. In
 the `--import` block below, that `nss` row is the current direct `TypeRun.lean`
@@ -1460,15 +1463,38 @@ When the wrapper is absent, the gate capture is the receipt, as it is for R5;
 ### The C-semantics bridge and execution checks
 
 The final D5 gate command set, one line per check. A command that names no root
-needs only Lean. The commands use the recorded worker inputs below: `DUMPS` is
-the recorded AST/layout dump root, `NSS` the shim NSS dump root,
-`SOURCE_CHECKOUT` the pinned shadow-utils checkout (HEAD
-`038dee1daf6f100f1c5f290d70c0f2aff79c6b37`), and `SOURCE_ROOT`/`BUILD_ROOT`
-the AST-embedded path-prefix filters (their directories need not exist for the
-importer; the configured build directory holding `config.h` is unavailable).
-The item pages' earlier runs used their recorded `$HOME/r0-build3` roots,
-distinct from these final gate worker inputs. The dumps and configured build
-for those earlier runs were created by
+needs only Lean. The commands use the recorded worker inputs below, which are
+external recorded inputs rather than paths created in this checkout:
+
+- `DUMPS` is the recorded AST/layout dump root: an external recorded copy of
+  the configured-build admission outputs `DIR/admission/ast` and
+  `DIR/admission/layout` created by
+  [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
+  §12 (`--build DIR --out DIR/admission`). The recorded worker copy was
+  supplied because the configured build is not carried; it is not reconstructed
+  on a host without that build.
+- `NSS` is the shim NSS dump root: an external recorded copy of
+  `tests/newuidmap/refinement/admission/shim-nss.sh --source SOURCE_CHECKOUT --build CONFIGURED_BUILD --out NSS`
+  output (`nss.ast.txt`, `nss.layout.txt`), where `CONFIGURED_BUILD` holds
+  `config.h`. The configured build is unavailable on the worker, so the
+  recorded copy is an external input.
+- `SOURCE_CHECKOUT` is the pinned shadow-utils checkout at commit
+  `038dee1daf6f100f1c5f290d70c0f2aff79c6b37` (HEAD), produced by the clone
+  steps in §11 and
+  [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
+  §11 at `SOURCE_CHECKOUT`.
+- `SOURCE_ROOT` and `BUILD_ROOT` are literal AST-embedded path-prefix filter
+  strings recorded in `tests/newuidmap/bridge/pinned/pin.tsv` rows
+  `root/source` and `root/build` (see
+  [newuidmap-semantics-pinned.md](planning/newuidmap-semantics-pinned.md) §1);
+  their directories need not exist for the importer.
+
+The earlier C-semantics item-page runs that name roots (authorization and
+coverage) used `$HOME/r0-build3`; the refinement pages used `$HOME/r0-build2`;
+and the pinned page records the two worker prefix strings equal to
+`SOURCE_ROOT` and `BUILD_ROOT` (pinned page §1). Those are distinct from the
+final gate worker inputs below. The dumps and configured build for those
+earlier runs were created by
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
 §12 with `--build WORK --out OUT`, with the pinned tree cloned as §11 does.
 
@@ -1543,7 +1569,12 @@ recorded gate commit `c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
 `3410ea551471a9ae1bd8d356bbbb9dc7bfb08832`, clean status 0, with all 20 gate
 commands exiting 0 (`RC=0`), whose log `evidence-d5/final-gates-7fc7f8f.log`
 has sha256
-`25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`. A
+`25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`; and on
+`ef3a72ee94eeeadf4471f1f367e184f20a95bad8`, tree
+`aa83ec20c91624291c6810a4027ff34c0e26af2c`, clean status 0, with all 20 gate
+commands exiting 0 (`RC=0`), whose log `evidence-d5/final-gates-ef3a72e.log`
+has sha256
+`57334bbf212c53f126aeb043b066f0a27fc49e9a799ff4bcdda447b4a7fe9cef`. A
 subsequent documentation-only amendment is re-run on the final committed tree,
 with its log kept beside the gate script as
 `evidence-d5/final-gates-final.log`. Each command is the programme's own check,
