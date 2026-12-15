@@ -1112,7 +1112,396 @@ theorem runInstrsWith_decl (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
   rw [h]
   try rfl
 
+theorem evalLValue_unary_indirection (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (e : TExpr) (ty : CTy) :
+    aEvalLValue ctx h (fuel + 1) (.unary .indirection e ty) =
+      (do
+        let p ← aEvalExpr ctx h fuel e
+        match p with
+        | .ptr b o =>
+            EvalM.pure
+              ({ ref := { block := b, off := o }, ty := ty, bit := none } :
+                Sealean.C.Source.Admission.LValue)
+        | _ => EvalM.fail .undefinedValue :
+          EvalM Sealean.C.Source.Admission.LValue) := rfl
+
+theorem evalExpr_ident_func (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (name : String) (ty : CTy) :
+    aEvalExpr ctx h (fuel + 1) (.ident name .func ty) =
+      (do
+        let st ← EvalM.get
+        match st.currentUnit with
+        | none => EvalM.fail .undefinedValue
+        | some u =>
+            match ctx.funcOf? u name with
+            | some f => EvalM.pure f.addr
+            | none => EvalM.fail .invalidPointer : EvalM Val) := rfl
+
+theorem evalExpr_cond (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (c a b : TExpr) (ty : CTy) :
+    aEvalExpr ctx h (fuel + 1) (.cond c a b ty) =
+      (do
+        let cv ← aEvalExpr ctx h fuel c
+        let t ← truthyM cv
+        let v ← if t then aEvalExpr ctx h fuel a else aEvalExpr ctx h fuel b
+        convertM ty v : EvalM Val) := rfl
+
 end VerifyLemmas
+
+/-! ## C8 — reusable stub-call, allocation and state-shape lemmas -/
+
+theorem totality_evalExpr_intConst (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (v : Int) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.intConst v ty) =
+      (convertM ty (.int v) : EvalM Val) := rfl
+
+theorem totality_runInstrsWith_ret_some (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (fuel : Nat) (code : List Instr) (pc : Nat) (last : Option Val)
+    (e : TExpr) (h : code[pc]? = some (.ret (some e))) :
+    runInstrsWith ctx o m (Nat.succ fuel) code pc last =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) fuel e
+        (EvalM.ret (some v) : EvalM (Option Val))) := by
+  unfold runInstrsWith
+  dsimp only
+  rw [h]
+
+theorem totality_evalM_get_bind {α : Type} (f : WState → EvalM α) (st : WState) :
+    (EvalM.get >>= f) st = f st st := by
+  change (EvalM.bind EvalM.get f) st = f st st
+  unfold EvalM.bind EvalM.get
+  rfl
+
+theorem totality_canonical_i32_zero : Canonical .i32 (.int 0) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?, Chunk.encode, Chunk.encodeInt, Chunk.decode]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell h
+      simp only [List.mem_map, List.mem_range] at h
+      rcases h with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · decide
+
+theorem totality_canonical_u8_zero : Canonical .u8 (.int 0) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?, Chunk.encode, Chunk.encodeInt, Chunk.decode]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell h
+      simp only [List.mem_map, List.mem_range] at h
+      rcases h with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · decide
+
+theorem totality_canonical_u64_zero : Canonical .u64 (.int 0) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?, Chunk.encode, Chunk.encodeInt, Chunk.decode]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell h
+      simp only [List.mem_map, List.mem_range] at h
+      rcases h with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · decide
+
+theorem totality_canonical_ptr (u : OTy) (b : Block) (o : Offset) :
+    Canonical (.ptr u) (.ptr b o) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?, Chunk.encode, Chunk.decode]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell h
+      simp only [List.mem_map, List.mem_range] at h
+      rcases h with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · have hr : List.range 8 = [0,1,2,3,4,5,6,7] := rfl
+    simp [hr]
+
+theorem totality_mem_store_shape {m m' : Mem} {c : Chunk} {b : Block} {o : Offset} {v : Val}
+    (h : m.store c b o v = .ok m') :
+    ∃ blk, m.blocks b = some blk ∧ o + c.size ≤ blk.size ∧ o % c.align = 0 ∧
+      blk.canWrite o c.size = true ∧
+      m' = { m with blocks := fun x =>
+        if x = b then some (blk.writeRange o (c.encode v)) else m.blocks x } := by
+  unfold Mem.store at h
+  cases hblk : m.blocks b with
+  | none => simp [hblk] at h
+  | some blk =>
+      simp only [hblk] at h
+      by_cases hgt : o + c.size > blk.size
+      · simp [hgt] at h
+      · have hle : o + c.size ≤ blk.size := Nat.le_of_not_gt hgt
+        by_cases hmod : o % c.align ≠ 0
+        · simp [hgt, hmod] at h
+        · have hmod0 : o % c.align = 0 := by
+            by_cases hz : o % c.align = 0
+            · exact hz
+            · exact absurd hz hmod
+          cases hcw : blk.canWrite o c.size with
+          | false =>
+              simp [hgt, hmod, hcw] at h
+          | true =>
+              simp only [hgt, hmod, hcw] at h
+              simp only [Bool.not_true, Bool.false_eq_true, ite_false,
+                Except.ok.injEq] at h
+              exact ⟨blk, rfl, hle, hmod0, hcw, h.symm⟩
+
+theorem totality_storeScalar_shape {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {m' : ObjMem}
+    (h : storeScalar m r t v = .ok m') :
+    ∃ c, chunkOf? t = some c ∧
+      ∃ blk, m.mem.blocks r.block = some blk ∧ r.off + c.size ≤ blk.size ∧
+        r.off % c.align = 0 ∧ blk.canWrite r.off c.size = true ∧
+        m'.mem = { m.mem with
+          blocks := (fun x =>
+            if x = r.block then some (blk.writeRange r.off (c.encode v))
+            else m.mem.blocks x) } := by
+  unfold storeScalar at h
+  cases hc : chunkOf? t with
+  | none => simp [hc] at h
+  | some c =>
+      simp only [hc] at h
+      cases hst : m.mem.store c r.block r.off v with
+      | error f => simp [hst] at h
+      | ok mem' =>
+          simp only [hst, Except.ok.injEq] at h
+          obtain ⟨blk, hblk, hbound, halign, hw, hmem⟩ :=
+            totality_mem_store_shape hst
+          refine ⟨c, rfl, blk, hblk, hbound, halign, hw, ?_⟩
+          subst h
+          simp [hmem]
+
+theorem totality_storeScalar_ok_of {m : ObjMem} {r : Ref} {t : OTy} {v : Val} {c : Chunk}
+    (hc : chunkOf? t = some c) {blk : Alloc}
+    (hblk : m.mem.blocks r.block = some blk)
+    (hbound : r.off + c.size ≤ blk.size)
+    (halign : r.off % c.align = 0)
+    (hw : blk.canWrite r.off c.size = true) :
+    ∃ m', storeScalar m r t v = .ok m' ∧
+      (∀ b, b ≠ r.block → m'.mem.blocks b = m.mem.blocks b) ∧
+      m'.mem.next = m.mem.next := by
+  unfold storeScalar
+  rw [hc]
+  unfold Mem.store
+  simp only [hblk]
+  have hnot : ¬ r.off + c.size > blk.size := Nat.not_lt.mpr hbound
+  simp only [hnot, ite_false]
+  rw [ite_eq_right (by simp [halign])]
+  simp only [hw, Bool.not_true, ite_false]
+  refine ⟨_, rfl, ?_, rfl⟩
+  intro b hb
+  simp [hb]
+
+theorem totality_fresh_canWrite (size off len : Nat) :
+    (Alloc.fresh size).canWrite off len = true := by
+  simp [Alloc.canWrite, Alloc.fresh]
+
+theorem totality_finishReturn_scalar_ret
+    (frame : Frame) (st : WState) (retTy : CTy) (v : Val) (t : OTy) (blk : Alloc) (c : Chunk)
+    (hret : frame.retTy = retTy) (hslot : frame.retSlot = 0)
+    (hscalar : retTy.isScalar = true) (hnotvoid : retTy.isVoid = false)
+    (hcty : ctyToOTy? retTy = some t) (hc : chunkOf? t = some c) (hcs : c.size ≤ 8)
+    (hconv : CTy.convert retTy v = .ok v) (hcanon : Canonical t v)
+    (hblk : st.obj.mem.blocks frame.block = some blk)
+    (hblkSize : blk.size = 8)
+    (hblkW : blk.writable = fun _ => true) :
+    ∃ obj' : ObjMem,
+      finishReturn frame st (.ret (some v)) = .ok (st.setObj obj', v) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ b, b ≠ frame.block → obj'.mem.blocks b = st.obj.mem.blocks b) := by
+  have hbound : frame.retSlot + c.size ≤ blk.size := by
+    rw [hslot, hblkSize]
+    simpa using hcs
+  have halign : frame.retSlot % c.align = 0 := by rw [hslot]; simp
+  have hw : blk.canWrite frame.retSlot c.size = true := by
+    rw [hslot]
+    simp [Alloc.canWrite, hblkW]
+  obtain ⟨obj', hstoreOk, hblocksOther, hnextObj⟩ :=
+    totality_storeScalar_ok_of (m := st.obj)
+      (r := { block := frame.block, off := frame.retSlot })
+      (t := t) (v := v) hc hblk hbound halign hw
+  have hload : loadScalar obj' { block := frame.block, off := frame.retSlot } t = .ok v := by
+    exact storeScalar_load_canonical hstoreOk hcanon
+  simp only [finishReturn, hret, hnotvoid, Bool.false_eq_true, ite_false,
+    hconv, hscalar, ite_true, hcty]
+  simp only [hstoreOk, hload]
+  exact ⟨obj', rfl, hnextObj, by intro b hb; exact hblocksOther b hb⟩
+
+def TotalityShape (st st' : WState) : Prop :=
+  st'.frames = st.frames ∧ st'.unit = st.unit ∧ st'.globals = st.globals ∧
+  st'.strings = st.strings ∧
+  st'.world = { st.world with mem := st'.obj.mem } ∧
+  st'.obj.mem.next = st.obj.mem.next + 1 ∧
+  (∀ b, b < st.obj.mem.next → st'.obj.mem.blocks b = st.obj.mem.blocks b) ∧
+  (∀ b, st'.obj.mem.next ≤ b → st'.obj.mem.blocks b = st.obj.mem.blocks b)
+
+private theorem totality_not_add_one_le (a : Nat) : ¬ (a + 1 ≤ a) := by omega
+
+theorem totality_openFrame_zeroStub
+    (ctx : ExecCtx) (f : FuncRef) (args : List Val) (st : WState)
+    (hparams : f.params = [])
+    (hbody : f.body = .return (some (.intConst 0 f.ret)))
+    (hsize : f.ret.sizeOf ≤ 8) :
+    openFrame ctx f args st =
+      .ok (st.setObj { st.obj with mem := (Mem.alloc st.obj.mem 8).1 },
+           { func := f.name, unit := f.unit, block := st.obj.mem.next,
+             retSlot := 0, retTy := f.ret, locals := [], variadic := args,
+             scopes := [], cursor := 8 }) := by
+  unfold openFrame
+  simp only [hparams, slotLayout, retReserve]
+  have hmax : max 8 f.ret.sizeOf = 8 := by omega
+  simp only [hmax]
+  have hfs : frameSizeWith (fun ty init => ctx.initExtent (some f.unit) ty init) 8 f.body = 8 := by
+    rw [hbody]
+    unfold frameSizeWith frameMaxWith layoutFuel
+    simp only [stmtWeight, exprWeight, stmtLayoutWith, exprLayoutWith]
+    simp
+  simp only [hfs, Mem.alloc, Sealean.C.Source.Admission.bindParams, List.length_nil,
+    List.drop_zero]
+
+theorem totality_runFunction_zeroStub
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat) (f : FuncRef)
+    (args : List Val) (st : WState) (v : Val) (t : OTy) (c : Chunk)
+    (hparams : f.params = [])
+    (hbody : f.body = .return (some (.intConst 0 f.ret)))
+    (hsize : f.ret.sizeOf ≤ 8)
+    (hscalar : f.ret.isScalar = true)
+    (hnotvoid : f.ret.isVoid = false)
+    (hcty : ctyToOTy? f.ret = some t)
+    (hc : chunkOf? t = some c) (hcs : c.size ≤ 8)
+    (hconv : CTy.convert f.ret (.int 0) = .ok v)
+    (hconvV : CTy.convert f.ret v = .ok v)
+    (hcanon : Canonical t v)
+    (hnotExit : isExitBoundaryVal v = none) :
+    ∃ st', runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10) f args st =
+        .ok (st', .normal, some v) ∧ TotalityShape st st' := by
+  let st1 : WState := st.setObj { st.obj with mem := (Mem.alloc st.obj.mem 8).1 }
+  let frame : Frame :=
+    { func := f.name, unit := f.unit, block := st.obj.mem.next,
+      retSlot := 0, retTy := f.ret, locals := [], variadic := args,
+      scopes := [], cursor := 8 }
+  have hof : openFrame ctx f args st = .ok (st1, frame) :=
+    totality_openFrame_zeroStub ctx f args st hparams hbody hsize
+  have hcomp : compileBody [f.body] = .ok [Instr.ret (some (.intConst 0 f.ret))] := by
+    rw [hbody]; rfl
+  have hframeState : { st1 with frames := frame :: st.frames } =
+      { obj := st1.obj, world := st1.world, globals := st1.globals,
+        frames := frame :: st.frames, strings := st1.strings, unit := st1.unit } := by
+    simp [st1, WState.setObj]
+  have hevalFun : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o d)) (k + 8)
+      (.intConst 0 f.ret) = EvalM.pure v := by
+    rw [show k + 8 = (k + 7) + 1 by omega, totality_evalExpr_intConst]
+    simp [convertM, hconv]
+  have hrunGen : ∀ (s : WState),
+      runInstrsWith ctx o (machineAt ctx o d) (k + 9)
+        [Instr.ret (some (.intConst 0 f.ret))] 0 none s =
+        .ok (s, .ret (some v), none) := by
+    intro s
+    rw [show k + 9 = (k + 8) + 1 by omega,
+      totality_runInstrsWith_ret_some ctx o (machineAt ctx o d) (k + 8)
+        [Instr.ret (some (.intConst 0 f.ret))] 0 none (.intConst 0 f.ret) rfl]
+    simp only [hevalFun]
+    change (EvalM.bind (EvalM.pure v) (fun v => EvalM.ret (some v))) s =
+      .ok (s, .ret (some v), none)
+    rfl
+  have hmemAlloc : (Mem.alloc st.obj.mem 8).1.next = st.obj.mem.next + 1 := rfl
+  have hblkAt : (Mem.alloc st.obj.mem 8).1.blocks st.obj.mem.next =
+      some (Alloc.fresh 8) := by simp [Mem.alloc]
+  have hblkOld : ∀ b, b < st.obj.mem.next →
+      (Mem.alloc st.obj.mem 8).1.blocks b = st.obj.mem.blocks b := by
+    intro b hb
+    have hbne : b ≠ st.obj.mem.next := Nat.ne_of_lt hb
+    simp [Mem.alloc, hbne]
+  have hst3 : (match ({ st1 with frames := frame :: st.frames } : WState).frames with
+      | _ :: rest => { ({ st1 with frames := frame :: st.frames } : WState) with frames := rest }
+      | [] => { st1 with frames := frame :: st.frames }) = st1 := by
+    simp [st1, WState.setObj]
+  have hst1Blk : st1.obj.mem.blocks frame.block = some (Alloc.fresh 8) := by
+    simp [st1, frame, WState.setObj, hblkAt]
+  have hst1Next : st1.obj.mem.next = st.obj.mem.next + 1 := by
+    simp [st1, WState.setObj, Mem.alloc]
+  obtain ⟨obj', hfin, hnextObj, hblocksOther⟩ :=
+    totality_finishReturn_scalar_ret frame st1 f.ret v t (Alloc.fresh 8) c
+      rfl rfl hscalar hnotvoid hcty hc hcs hconvV hcanon hst1Blk rfl rfl
+  refine ⟨st1.setObj obj', ?_, ?_⟩
+  · rw [show k + 10 = (k + 9) + 1 by omega]
+    simp only [runFunctionWith, hof, hcomp, machineAt, hrunGen]
+    simp only [hst3, hnotExit]
+    rw [hfin]
+  · have hnext' : (st1.setObj obj').obj.mem.next = st.obj.mem.next + 1 := by
+      simp [WState.setObj, hnextObj, hst1Next]
+    have hold : ∀ b, b < st.obj.mem.next →
+        (st1.setObj obj').obj.mem.blocks b = st.obj.mem.blocks b := by
+      intro b hb
+      have hbne : b ≠ frame.block := by
+        intro hbeq
+        have hblt : b < frame.block := hb
+        rw [hbeq] at hblt
+        exact Nat.lt_irrefl _ hblt
+      simp only [WState.setObj]
+      rw [hblocksOther b hbne]
+      simp only [st1, WState.setObj]
+      exact hblkOld b hb
+    have hhigh : ∀ b, (st1.setObj obj').obj.mem.next ≤ b →
+        (st1.setObj obj').obj.mem.blocks b = st.obj.mem.blocks b := by
+      intro b hb
+      have hbne : b ≠ frame.block := by
+        intro hbeq
+        have : b = st.obj.mem.next := by simpa [frame] using hbeq
+        have hble : st.obj.mem.next + 1 ≤ st.obj.mem.next := by
+          rw [this] at hb
+          simpa [hnext', hst1Next] using hb
+        exact absurd hble (totality_not_add_one_le _)
+      simp only [WState.setObj]
+      rw [hblocksOther b hbne]
+      simp only [st1, WState.setObj]
+      have hbneOld : b ≠ st.obj.mem.next := by
+        intro hEq
+        have hble : st.obj.mem.next + 1 ≤ st.obj.mem.next := by
+          rw [hEq] at hb
+          simpa [hnext', hst1Next] using hb
+        exact absurd hble (totality_not_add_one_le _)
+      simp [Mem.alloc, hbneOld]
+    refine ⟨?_, ?_, ?_, ?_, ?_, hnext', hold, hhigh⟩
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+
+theorem totality_zeroStub_callWith
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat)
+    (curUnit entry : String) (f : FuncRef) (args : List Val) (ret : CTy)
+    (st : WState) (v : Val) (t : OTy) (c : Chunk)
+    (hcurrent : st.currentUnit = some curUnit)
+    (hres : ctx.funcOf? curUnit entry = some f)
+    (hparams : f.params = [])
+    (hbody : f.body = .return (some (.intConst 0 f.ret)))
+    (hsize : f.ret.sizeOf ≤ 8)
+    (hscalar : f.ret.isScalar = true)
+    (hnotvoid : f.ret.isVoid = false)
+    (hcty : ctyToOTy? f.ret = some t)
+    (hc : chunkOf? t = some c) (hcs : c.size ≤ 8)
+    (hconv : CTy.convert f.ret (.int 0) = .ok v)
+    (hconvV : CTy.convert f.ret v = .ok v)
+    (hcanon : Canonical t v)
+    (hnotExit : isExitBoundaryVal v = none) :
+    ∃ st', callWith ctx o (machineAt ctx o (d + 2)) (k + 11)
+        (.direct entry false) args ret st = .ok (st', .normal, some v) ∧
+      TotalityShape st st' := by
+  obtain ⟨st', hrun, hshape⟩ :=
+    totality_runFunction_zeroStub ctx o d k f args st v t c hparams hbody hsize
+      hscalar hnotvoid hcty hc hcs hconv hconvV hcanon hnotExit
+  refine ⟨st', ?_, hshape⟩
+  rw [show k + 11 = (k + 10) + 1 by omega]
+  simp only [callWith, totality_evalM_get_bind, hcurrent, hres,
+    Bool.false_eq_true, ite_false, machineAt]
+  exact hrun
 
 /-! ## S7 — model context, profile nonvacuity, and main all-input theorems -/
 
