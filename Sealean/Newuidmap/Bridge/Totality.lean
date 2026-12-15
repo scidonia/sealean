@@ -11766,4 +11766,675 @@ private theorem gmr_run_a2i46_jf_step
   exact gmr_run_a2i_jf_step ctx o (machineAt ctx o (d + 3)) (f + 43) 46 next
     last st st' zs hcode hev
 
+/-! ## C9 loop invariant, condition branch, exit path and induction -/
+
+private def gmrLoopCondExpr : TExpr :=
+  TExpr.binary TBOp.lt
+    (TExpr.ident "i" IdentKind.local CTy.i32)
+    (TExpr.binary TBOp.mul (TExpr.ident "ranges" IdentKind.local CTy.i32)
+      (TExpr.intConst 3 CTy.i32) CTy.i32)
+    CTy.i32
+
+private theorem gmr_at_26_exact :
+    gmrCode[26]? = some (.jumpIfFalse gmrLoopCondExpr 59) := by rfl
+
+private theorem gmr_at_28_exact :
+    gmrCode[28]? = some (.jumpIfFalse (gmrJfCond 28) 36) := by rfl
+
+private theorem gmr_at_37_exact :
+    gmrCode[37]? = some (.jumpIfFalse (gmrJfCond 37) 45) := by rfl
+
+private theorem gmr_at_46_exact :
+    gmrCode[46]? = some (.jumpIfFalse (gmrJfCond 46) 54) := by rfl
+
+private theorem gmr_applyBin_mul_i32 (obj : ObjMem) (a b : Int)
+    (hloa : -((2 : Int) ^ 31) ≤ a) (hhia : a < (2 : Int) ^ 31)
+    (hlob : -((2 : Int) ^ 31) ≤ b) (hhib : b < (2 : Int) ^ 31)
+    (hp0 : -((2 : Int) ^ 31) ≤ a * b) (hp1 : a * b < (2 : Int) ^ 31) :
+    applyBin obj .mul .i32 .i32 .i32 (.int a) (.int b) =
+      .ok (.int (Val.normalize 32 (a * b))) := by
+  have hconvA : CTy.convert .i32 (.int a) =
+      .ok (.int (Val.normalize 32 a)) := rfl
+  have hconvB : CTy.convert .i32 (.int b) =
+      .ok (.int (Val.normalize 32 b)) := rfl
+  have hsa : Val.signedValue 32 (Val.normalize 32 a) = a :=
+    probe_signedValue_32 hloa hhia
+  have hsb : Val.signedValue 32 (Val.normalize 32 b) = b :=
+    probe_signedValue_32 hlob hhib
+  have hia : Ty.i32.interpret (Val.normalize 32 a) = a := by
+    rw [probe_ty_interpret_i32]
+    exact hsa
+  have hib : Ty.i32.interpret (Val.normalize 32 b) = b := by
+    rw [probe_ty_interpret_i32]
+    exact hsb
+  have hfits : Val.fitsSigned 32 (a * b) = true := by
+    unfold Val.fitsSigned Val.signedMin Val.signedMax
+    have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+    have hle2 : a * b ≤ (2 : Int) ^ 31 - 1 := by omega
+    simp only [decide_eq_true_eq]
+    exact ⟨hp0, hle2⟩
+  have harith :
+      Val.arith .i32 .mul (.int (Val.normalize 32 a)) (.int (Val.normalize 32 b)) =
+        .ok (.int (Val.normalize 32 (a * b))) := by
+    unfold Val.arith
+    have hbw : Ty.bitWidth .i32 = 32 := rfl
+    simp only [hbw, hia, hib, Val.ofSigned]
+    have hs : Ty.i32.isSigned = true := rfl
+    simp only [hs, if_true, hfits, if_true]
+  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_or, or_self,
+    ite_false, arithOpOf, hconvA, hconvB, CTy.toTy]
+  exact harith
+
+private theorem gmr_eval_loop_cond
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState)
+    (fr : Frame) (ranges k : Nat)
+    (hframe : st.frames.head? = some fr)
+    (hlocI : fr.local? "i" = some { off := 40, ty := .i32 })
+    (hlocR : fr.local? "ranges" = some { off := 8, ty := .i32 })
+    (hloadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int (3 * (k : Int))))
+    (hloadR : loadScalar st.obj { block := fr.block, off := 8 } .i32 =
+      .ok (.int (ranges : Int)))
+    (hk : k ≤ ranges)
+    (hbound : 3 * (ranges : Int) < (2 : Int) ^ 31) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 7) gmrLoopCondExpr st =
+      .ok (st, .normal,
+        some (.int (if 3 * (k : Int) < 3 * (ranges : Int) then 1 else 0))) := by
+  have hiVal : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 6)
+      (TExpr.ident "i" IdentKind.local CTy.i32) st =
+      .ok (st, .normal, some (.int (3 * (k : Int)))) :=
+    gmr_eval_local_i32 ctx h (fuel + 5) "i" st fr
+      { off := 40, ty := .i32 } (3 * (k : Int)) hframe hlocI hloadI
+  have hRVal : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5)
+      (TExpr.ident "ranges" IdentKind.local CTy.i32) st =
+      .ok (st, .normal, some (.int (ranges : Int))) :=
+    gmr_eval_local_i32 ctx h (fuel + 4) "ranges" st fr
+      { off := 8, ty := .i32 } (ranges : Int) hframe hlocR hloadR
+  have hCVal : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5)
+      (TExpr.intConst 3 CTy.i32) st =
+      .ok (st, .normal, some (.int 3)) := by
+    have h3 := gmr_eval_intConst_i32_apply ctx h (fuel + 4) 3 st
+    have hn : Val.normalize 32 (3 : Int) = 3 := by decide
+    rwa [hn] at h3
+  have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have hpow32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hr0 : 0 ≤ (ranges : Int) := Int.natCast_nonneg ranges
+  have hr1 : (ranges : Int) < (2 : Int) ^ 31 := by omega
+  have h30 : 0 ≤ (3 : Int) := by decide
+  have h31 : (3 : Int) < (2 : Int) ^ 31 := by decide
+  have hrprod0 : 0 ≤ (ranges : Int) * 3 := by
+    rw [Int.mul_comm]
+    omega
+  have hrprod1 : (ranges : Int) * 3 < (2 : Int) ^ 31 := by
+    rw [Int.mul_comm]
+    exact hbound
+  have hmulBin : applyBin st.obj .mul .i32 .i32 .i32 (.int (ranges : Int)) (.int 3) =
+      .ok (.int (3 * (ranges : Int))) := by
+    have hm := gmr_applyBin_mul_i32 st.obj (ranges : Int) 3
+      (by omega) hr1 (by omega) h31 (by omega) hrprod1
+    have hn : Val.normalize 32 ((ranges : Int) * 3) = 3 * (ranges : Int) := by
+      rw [show (ranges : Int) * 3 = 3 * (ranges : Int) from Int.mul_comm _ _]
+      have h0 : 0 ≤ 3 * (ranges : Int) := by omega
+      have h1 : 3 * (ranges : Int) < (2 : Int) ^ 32 := by
+        have h32 : (2 : Int) ^ 32 = 4294967296 := by decide
+        omega
+      exact probe_val_normalize_i32_of_nonneg h0 h1
+    simpa [hn] using hm
+  have hinMul : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 6)
+      (TExpr.binary TBOp.mul (TExpr.ident "ranges" IdentKind.local CTy.i32)
+        (TExpr.intConst 3 CTy.i32) CTy.i32) st =
+      .ok (st, .normal, some (.int (3 * (ranges : Int)))) :=
+    s0_evalExpr_binary_apply ctx h (fuel + 5) .mul
+      (TExpr.ident "ranges" IdentKind.local CTy.i32)
+      (TExpr.intConst 3 CTy.i32) CTy.i32
+      st st st (.int (ranges : Int)) (.int 3) (.int (3 * (ranges : Int)))
+      (by decide) hRVal hCVal hmulBin
+  have hik0 : -((2 : Int) ^ 31) ≤ 3 * (k : Int) := by
+    have h0 : 0 ≤ 3 * (k : Int) := by
+      have hk0 : (0 : Int) ≤ (k : Int) := Int.natCast_nonneg k
+      omega
+    omega
+  have hik1 : 3 * (k : Int) < (2 : Int) ^ 31 := by
+    have hk' : (k : Int) ≤ (ranges : Int) := by exact_mod_cast hk
+    omega
+  have hir0 : -((2 : Int) ^ 31) ≤ 3 * (ranges : Int) := by
+    have h0 : 0 ≤ 3 * (ranges : Int) := by omega
+    omega
+  have hir1 : 3 * (ranges : Int) < (2 : Int) ^ 31 := hbound
+  have hltBin : applyBin st.obj .lt .i32 .i32 .i32
+      (.int (3 * (k : Int))) (.int (3 * (ranges : Int))) =
+      .ok (.int (if 3 * (k : Int) < 3 * (ranges : Int) then 1 else 0)) :=
+    gmr_applyBin_lt_i32 st.obj _ _ hik0 hik1 hir0 hir1
+  exact s0_evalExpr_binary_apply ctx h (fuel + 6) .lt
+    (TExpr.ident "i" IdentKind.local CTy.i32)
+    (TExpr.binary TBOp.mul (TExpr.ident "ranges" IdentKind.local CTy.i32)
+      (TExpr.intConst 3 CTy.i32) CTy.i32) CTy.i32
+    st st st (.int (3 * (k : Int))) (.int (3 * (ranges : Int)))
+    (.int (if 3 * (k : Int) < 3 * (ranges : Int) then 1 else 0))
+    (by decide) hiVal hinMul hltBin
+
+private structure GmrLoopInv
+    (ctx : ExecCtx) (ranges : Nat)
+    (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState) : Prop where
+  frames : st.frames = fr :: rest
+  unit : fr.unit = "idmapping"
+  cursor : fr.cursor = 44
+  frameBlk : st.obj.mem.blocks fr.block = some blk0
+  frameSize : blk0.size = 84
+  frameWritable : blk0.writable = fun _ => true
+  runtime : PinnedRuntimeInvariant ctx st
+  frameNeErrno : fr.block ≠ Sealean.Extern.errnoBlock
+  frameNeGlob : ∀ g ∈ st.globals, g.block ≠ fr.block
+  frameNeStr : ∀ p ∈ st.strings, p.2 ≠ fr.block
+  locM : fr.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) }
+  locArgv : fr.local? "argv" = some { off := 16, ty := .ptr (.ptr .i8) }
+  locI : fr.local? "i" = some { off := 40, ty := .i32 }
+  locMappings : fr.local? "mappings" =
+    some { off := 24, ty := .ptr (.record "map_range" 24 8) }
+  locRanges : fr.local? "ranges" = some { off := 8, ty := .i32 }
+  loadM : loadScalar st.obj { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk (mapOff + 24 * k))
+  loadArgv : loadScalar st.obj { block := fr.block, off := 16 }
+      (.ptr (.ptr .i8)) = .ok (.ptr argvBlk 0)
+  loadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+    .ok (.int (3 * (k : Int)))
+  loadMappings : loadScalar st.obj { block := fr.block, off := 24 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff)
+  loadRanges : loadScalar st.obj { block := fr.block, off := 8 } .i32 =
+    .ok (.int (ranges : Int))
+  kLe : k ≤ ranges
+  mapOffZero : mapOff = 0
+  overflowBound : 3 * (ranges : Int) < (2 : Int) ^ 31
+  mapBlkMem : st.obj.mem.blocks mapBlk = some mapAlloc
+  mapSize : mapAlloc.size = 24 * ranges
+  mapWritable : mapAlloc.writable = fun _ => true
+  curBound8 : mapOff + 24 * k + 8 ≤ mapAlloc.size
+  curBound16 : mapOff + 24 * k + 16 ≤ mapAlloc.size
+  curBound24 : mapOff + 24 * k + 24 ≤ mapAlloc.size
+  curAlign0 : (mapOff + 24 * k) % 8 = 0
+  curAlign8 : (mapOff + 24 * k + 8) % 8 = 0
+  curAlign16 : (mapOff + 24 * k + 16) % 8 = 0
+  mapNeErrno : mapBlk ≠ Sealean.Extern.errnoBlock
+  mapNeFrame : mapBlk ≠ fr.block
+  mapNeGlob : ∀ g ∈ st.globals, g.block ≠ mapBlk
+  mapNeStr : ∀ p ∈ st.strings, p.2 ≠ mapBlk
+  argvBlkMem : st.obj.mem.blocks argvBlk = some argvAlloc
+  argvNeFrame : argvBlk ≠ fr.block
+  argvBound : 8 * (3 * ranges) ≤ argvAlloc.size
+  exitMappings : ∃ (ls : List (String × LocalVal)) (cur : Offset)
+      (scRest : List (List (String × LocalVal) × Offset)),
+      fr.scopes = (ls, cur) :: scRest ∧
+      ({ fr with scopes := scRest, locals := ls, cursor := cur } : Frame).local? "mappings" =
+        some { off := 24, ty := .ptr (.record "map_range" 24 8) }
+
+private def gmrRestoreScope (f : Frame) : Frame :=
+  match f.scopes with
+  | [] => f
+  | (ls, cur) :: rest => { f with scopes := rest, locals := ls, cursor := cur }
+
+private theorem gmr_loop_cond_step
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (fuel : Nat) (last : Option Val) :
+    runInstrsWith ctx o m (fuel + 9) gmrCode 25 last st =
+      runInstrsWith ctx o m (fuel + 7) gmrCode
+        (if decide (3 * (k : Int) < 3 * (ranges : Int)) then 27 else 59)
+        last st := by
+  have hframe : st.frames.head? = some fr := by
+    rw [hinv.frames]; rfl
+  have hev := gmr_eval_loop_cond ctx (machineHooks m) fuel st fr ranges k
+    hframe hinv.locI hinv.locRanges hinv.loadI hinv.loadRanges hinv.kLe
+    hinv.overflowBound
+  have hb : truthyM (.int (if 3 * (k : Int) < 3 * (ranges : Int)
+      then 1 else 0)) st =
+      .ok (st, .normal, some (decide (3 * (k : Int) < 3 * (ranges : Int)))) := by
+    rw [gmr_truthy_int]
+    have hdec :
+        decide ((if 3 * (k : Int) < 3 * (ranges : Int)
+          then (1 : Int) else 0) ≠ 0) =
+        decide (3 * (k : Int) < 3 * (ranges : Int)) := by
+      by_cases hh : 3 * (k : Int) < 3 * (ranges : Int)
+      · simp [hh]
+      · simp [hh]
+    rw [hdec]
+    exact totality_evalM_pure_apply _ st
+  have hstep26 : runInstrsWith ctx o m (fuel + 8) gmrCode 26 last st =
+      runInstrsWith ctx o m (fuel + 7) gmrCode
+        (if decide (3 * (k : Int) < 3 * (ranges : Int)) then 27 else 59)
+        last st := by
+    have h := gmr_run_jumpIfFalse ctx o m (fuel + 7) gmrCode 26 last st st
+      gmrLoopCondExpr 59
+      (.int (if 3 * (k : Int) < 3 * (ranges : Int) then 1 else 0))
+      (decide (3 * (k : Int) < 3 * (ranges : Int)))
+      gmr_at_26_exact hev hb
+    simpa using h
+  have hstep25 : runInstrsWith ctx o m (fuel + 9) gmrCode 25 last st =
+      runInstrsWith ctx o m (fuel + 8) gmrCode 26 last st := by
+    have h := gmr_run_nop ctx o m (fuel + 8) gmrCode 25 last st gmr_at_25
+    simpa using h
+  rw [hstep25, hstep26]
+
+private theorem gmr_loop_exit_run
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (hk : k = ranges)
+    (fuel : Nat) (last : Option Val) :
+    ∃ st60 : WState,
+      runInstrsWith ctx o m (fuel + 9) gmrCode 25 last st =
+        .ok (st60, .ret (some (.ptr mapBlk mapOff)), none) ∧
+      st60 = updateTop st gmrRestoreScope ∧
+      st60.obj = st.obj ∧
+      ∃ fr60 : Frame, st60.frames = fr60 :: rest ∧ fr60.block = fr.block ∧
+        fr60.local? "mappings" =
+          some { off := 24, ty := .ptr (.record "map_range" 24 8) } := by
+  have hframe : st.frames.head? = some fr := by
+    rw [hinv.frames]; rfl
+  have hev := gmr_eval_loop_cond ctx (machineHooks m) fuel st fr ranges k
+    hframe hinv.locI hinv.locRanges hinv.loadI hinv.loadRanges hinv.kLe
+    hinv.overflowBound
+  have hcondFalse :
+      ¬ 3 * (k : Int) < 3 * (ranges : Int) := by
+    rw [hk]
+    exact Int.lt_irrefl _
+  have hev0 : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 7)
+      gmrLoopCondExpr st = .ok (st, .normal, some (.int 0)) := by
+    have h := hev
+    have hv : (if 3 * (k : Int) < 3 * (ranges : Int)
+        then (1 : Int) else 0) = 0 := by
+      by_cases hc : 3 * (k : Int) < 3 * (ranges : Int)
+      · exact absurd hc hcondFalse
+      · rw [if_neg hc]
+    rw [hv] at h
+    exact h
+  have hb0 : truthyM (.int 0) st = .ok (st, .normal, some false) := by
+    rw [gmr_truthy_int]
+    have : decide ((0 : Int) ≠ 0) = false := by decide
+    rw [this]
+    exact totality_evalM_pure_apply false st
+  have hstep25 : runInstrsWith ctx o m (fuel + 9) gmrCode 25 last st =
+      runInstrsWith ctx o m (fuel + 8) gmrCode 26 last st := by
+    have h := gmr_run_nop ctx o m (fuel + 8) gmrCode 25 last st gmr_at_25
+    simpa using h
+  have hstep26 : runInstrsWith ctx o m (fuel + 8) gmrCode 26 last st =
+      runInstrsWith ctx o m (fuel + 7) gmrCode 59 last st := by
+    have h := gmr_run_jumpIfFalse ctx o m (fuel + 7) gmrCode 26 last st st
+      gmrLoopCondExpr 59 (.int 0) false gmr_at_26_exact hev0 hb0
+    simpa using h
+  have hstep59 : runInstrsWith ctx o m (fuel + 7) gmrCode 59 last st =
+      runInstrsWith ctx o m (fuel + 6) gmrCode 60 last st := by
+    have h := gmr_run_nop ctx o m (fuel + 6) gmrCode 59 last st gmr_at_59
+    simpa using h
+  have hstep60 : runInstrsWith ctx o m (fuel + 6) gmrCode 60 last st =
+      runInstrsWith ctx o m (fuel + 5) gmrCode 61 last
+        (updateTop st gmrRestoreScope) := by
+    have h := gmr_run_exitScope ctx o m (fuel + 5) gmrCode 60 last st gmr_at_60
+    change runInstrsWith ctx o m (fuel + 5 + 1) gmrCode 60 last st =
+      runInstrsWith ctx o m (fuel + 5) gmrCode 61 last
+        (updateTop st (fun f : Frame => match f.scopes with
+          | [] => f
+          | (ls, cur) :: rest => { f with scopes := rest, locals := ls, cursor := cur }))
+    exact h
+  let st60 : WState := updateTop st gmrRestoreScope
+  obtain ⟨ls, cur, scRest, hscopes, hloc60⟩ := hinv.exitMappings
+  let fr60 : Frame := { fr with scopes := scRest, locals := ls, cursor := cur }
+  have hrestore : gmrRestoreScope fr = fr60 := by
+    simp [gmrRestoreScope, hscopes, fr60]
+  have hst60 : st60 = { st with frames := fr60 :: rest } := by
+    dsimp [st60]
+    rw [updateTop, hinv.frames]
+    dsimp only
+    rw [hrestore]
+  have hframe60 : st60.frames.head? = some fr60 := by
+    rw [hst60]; rfl
+  have hobj60 : st60.obj = st.obj := by
+    simp [st60, updateTop, hinv.frames]
+  have hload60 : loadScalar st60.obj { block := fr60.block, off := 24 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff) := by
+    rw [hobj60]
+    have hb : fr60.block = fr.block := rfl
+    rw [hb]
+    exact hinv.loadMappings
+  let eRet : TExpr := .ident "mappings" .local (.ptr (.record "map_range" 24 8))
+  have hevalRet : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 4)
+      eRet st60 = .ok (st60, .normal, some (.ptr mapBlk mapOff)) := by
+    have hloc60' : fr60.local? "mappings" =
+        some { off := 24, ty := .ptr (.record "map_range" 24 8) } := by
+      simpa [fr60] using hloc60
+    have hscalar :
+        (CTy.ptr (.record "map_range" 24 8)).isScalar = true := by decide
+    have hcty :
+        ctyToOTy? (CTy.ptr (.record "map_range" 24 8)) =
+          some (.ptr (.record "map_range" 24 8)) := by rfl
+    exact gmr_eval_local_scalar ctx (machineHooks m) (fuel + 3) "mappings"
+      (.ptr (.record "map_range" 24 8)) st60 fr60
+      { off := 24, ty := .ptr (.record "map_range" 24 8) }
+      (.ptr mapBlk mapOff) (.ptr (.record "map_range" 24 8))
+      hframe60 hloc60' hscalar hcty hload60
+  have hstep61 : runInstrsWith ctx o m (fuel + 5) gmrCode 61 last st60 =
+      .ok (st60, .ret (some (.ptr mapBlk mapOff)), none) := by
+    have hcode : gmrCode[61]? = some (.ret (some eRet)) := by rfl
+    have h := totality_runInstrsWith_ret_some ctx o m (fuel + 4) gmrCode 61
+      last eRet hcode
+    rw [h]
+    rw [totality_evalM_bind_apply]
+    unfold EvalM.bind
+    rw [hevalRet]
+    dsimp only
+    exact totality_evalM_ret_apply (some (.ptr mapBlk mapOff)) st60
+  have hchain :
+      runInstrsWith ctx o m (fuel + 9) gmrCode 25 last st =
+        .ok (st60, .ret (some (.ptr mapBlk mapOff)), none) := by
+    rw [hstep25, hstep26, hstep59, hstep60, hstep61]
+  refine ⟨st60, hchain, ?_, hobj60, fr60, ?_, rfl, ?_⟩
+  · rfl
+  · rw [hst60]
+  · simpa [fr60] using hloc60
+
+private def GmrLoopBodyStep
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) : Prop :=
+  ∀ (st : WState) (k fuel : Nat) (last : Option Val),
+    GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st →
+    k < ranges → 9 ≤ fuel →
+    ∃ (st' : WState) (last' : Option Val),
+      runInstrsWith ctx o m fuel gmrCode 25 last st =
+        runInstrsWith ctx o m (fuel - 13) gmrCode 25 last' st' ∧
+      GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+        mapAlloc argvAlloc (k + 1) st'
+
+private theorem gmr_loop_induction
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc)
+    (hbody : GmrLoopBodyStep ctx o m ranges fr rest blk0 mapBlk argvBlk
+      mapOff mapAlloc argvAlloc)
+    (st : WState) (last : Option Val) (k : Nat)
+    (hk : k ≤ ranges)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st) :
+    ∃ (st' : WState) (fl : Flow) (last' : Option Val),
+      runInstrsWith ctx o m (13 * (ranges - k) + 9) gmrCode 25 last st =
+        .ok (st', fl, last') := by
+  let P : WState → Nat → Prop := fun st n =>
+    n ≤ ranges ∧ GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc (ranges - n) st
+  have hstep : ∀ (st : WState) (n fuel : Nat) (last : Option Val),
+      P st (n + 1) → 9 ≤ fuel →
+      ∃ (st' : WState) (last' : Option Val),
+        runInstrsWith ctx o m fuel gmrCode 25 last st =
+          runInstrsWith ctx o m (fuel - 13) gmrCode 25 last' st' ∧
+        P st' n := by
+    intro st n fuel last hP hfuel
+    obtain ⟨hnle, hinv⟩ := hP
+    have hklt : ranges - (n + 1) < ranges := by omega
+    obtain ⟨st', last', hrun, hinv'⟩ :=
+      hbody st (ranges - (n + 1)) fuel last hinv hklt hfuel
+    refine ⟨st', last', hrun, by omega, ?_⟩
+    have hsub : ranges - n = ranges - (n + 1) + 1 := by omega
+    rw [hsub]
+    exact hinv'
+  have hbase : ∀ (st : WState) (last : Option Val), P st 0 →
+      ∃ (st' : WState) (fl : Flow) (last' : Option Val),
+        runInstrsWith ctx o m 9 gmrCode 25 last st = .ok (st', fl, last') := by
+    intro st last hP
+    obtain ⟨_, hinv0⟩ := hP
+    have hinvR : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+        mapAlloc argvAlloc ranges st := by
+      have : ranges - 0 = ranges := by omega
+      simpa [this] using hinv0
+    obtain ⟨st60, hrun, _⟩ :=
+      gmr_loop_exit_run ctx o m ranges fr rest blk0 mapBlk argvBlk mapOff
+        mapAlloc argvAlloc ranges st hinvR rfl 0 last
+    exact ⟨st60, .ret (some (.ptr mapBlk mapOff)), none, hrun⟩
+  have hP0 : P st (ranges - k) := by
+    refine ⟨by omega, ?_⟩
+    have hsub : ranges - (ranges - k) = k := by omega
+    rw [hsub]
+    exact hinv
+  exact s0_loop_steps_result ctx o m gmrCode 25 13 9 P hstep hbase
+    (ranges - k) st last hP0
+
+private theorem gmr_loop_from_zero
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc)
+    (hbody : GmrLoopBodyStep ctx o m ranges fr rest blk0 mapBlk argvBlk
+      mapOff mapAlloc argvAlloc)
+    (st : WState) (last : Option Val)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc 0 st) :
+    ∃ (st' : WState) (fl : Flow) (last' : Option Val),
+      runInstrsWith ctx o m (13 * ranges + 9) gmrCode 25 last st =
+        .ok (st', fl, last') := by
+  have hk : (0 : Nat) ≤ ranges := Nat.zero_le _
+  have h := gmr_loop_induction ctx o m ranges fr rest blk0 mapBlk argvBlk
+    mapOff mapAlloc argvAlloc hbody st last 0 hk hinv
+  have hsub : ranges - 0 = ranges := by omega
+  simpa [hsub] using h
+
+private theorem gmr_loop_fuel_le (ranges : Nat) :
+    13 * ranges + 9 ≤ getMapRangesFuel ranges := by
+  unfold getMapRangesFuel
+  omega
+
+private theorem gmrLoopInv_cur_canWrite
+    (ctx : ExecCtx) (ranges : Nat)
+    (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st) (off : Nat) :
+    mapAlloc.canWrite off 8 = true := by
+  simp [Alloc.canWrite, hinv.mapWritable]
+
+private theorem gmr_loop_a2i28_step
+    (ctx : ExecCtx) (o : ExternOracle) (d ranges f : Nat)
+    (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (hk : k < ranges) (hd : 2 ≤ d) (hsel : SelectedBodiesPinned ctx)
+    (hext : PinnedExternContract o)
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hfuel : pinnedProfileFuel ranges ≤ f + 30)
+    (strBlk : Block) (strOff : Offset) (sbytes : List UInt8)
+    (hargvLoad : loadScalar st.obj { block := argvBlk, off := 8 * (3 * k) }
+      (.ptr .i8) = .ok (.ptr strBlk strOff))
+    (hCString : CStringAt st.obj.mem strBlk strOff sbytes)
+    (hstrNeF : strBlk ≠ fr.block)
+    (last : Option Val) :
+    ∃ (st' : WState) (zs : Int),
+      runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 44) gmrCode 28 last st =
+        runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 43) gmrCode
+          (if decide (zs ≠ 0) then 29 else 36) last st' ∧
+      st'.frames = st.frames ∧
+      loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
+      PinnedRuntimeInvariant ctx st' := by
+  have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
+    simpa using (Int.natCast_mul 3 k)
+  have hloadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int ((3 * k : Nat) : Int)) := by
+    rw [hcast]; exact hinv.loadI
+  have hi1 : (((3 * k : Nat) : Int) < (2 : Int) ^ 31) := by
+    rw [hpow31, hcast]
+    have hb : 3 * (ranges : Int) < 2147483648 := by
+      rw [← hpow31]; exact hinv.overflowBound
+    have hk' : (k : Int) < (ranges : Int) := Int.ofNat_lt.mpr hk
+    omega
+  have hargvBound : 8 * (3 * k) ≤ argvAlloc.size := by
+    have hle : 3 * k ≤ 3 * ranges :=
+      Nat.mul_le_mul_left 3 (Nat.le_of_lt hk)
+    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hinv.argvBound
+  have hframe : st.frames = fr :: rest := hinv.frames
+  have hmapCan : mapAlloc.canWrite (mapOff + 24 * k) 8 = true :=
+    gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st hinv (mapOff + 24 * k)
+  obtain ⟨st', zs, hrun, hframes', hstatus, hrt'⟩ :=
+    gmr_run_a2i28_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
+      st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
+      argvBlk argvAlloc strBlk strOff sbytes
+      hframe hinv.unit hinv.cursor hinv.frameBlk hinv.frameSize hinv.frameWritable
+      hinv.runtime hinv.frameNeErrno hinv.frameNeGlob hinv.frameNeStr
+      hinv.locM hinv.locArgv hinv.locI hinv.loadM hinv.loadArgv hloadI hi1
+      hinv.argvBlkMem hargvBound hargvLoad hCString hinv.argvNeFrame hstrNeF
+      hinv.mapBlkMem hinv.curBound8 hinv.curAlign0 hmapCan
+      hinv.mapNeErrno hinv.mapNeFrame hinv.mapNeGlob hinv.mapNeStr
+      36 gmr_at_28_exact last
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  exact hrun
+
+private theorem gmr_loop_a2i37_step
+    (ctx : ExecCtx) (o : ExternOracle) (d ranges f : Nat)
+    (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (hk : k < ranges) (hd : 2 ≤ d) (hsel : SelectedBodiesPinned ctx)
+    (hext : PinnedExternContract o)
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hfuel : pinnedProfileFuel ranges ≤ f + 30)
+    (strBlk : Block) (strOff : Offset) (sbytes : List UInt8)
+    (hargvLoad : loadScalar st.obj { block := argvBlk, off := 8 * (3 * k + 1) }
+      (.ptr .i8) = .ok (.ptr strBlk strOff))
+    (hCString : CStringAt st.obj.mem strBlk strOff sbytes)
+    (hstrNeF : strBlk ≠ fr.block)
+    (last : Option Val) :
+    ∃ (st' : WState) (zs : Int),
+      runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 44) gmrCode 37 last st =
+        runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 43) gmrCode
+          (if decide (zs ≠ 0) then 38 else 45) last st' ∧
+      st'.frames = st.frames ∧
+      loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
+      PinnedRuntimeInvariant ctx st' := by
+  have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
+    simpa using (Int.natCast_mul 3 k)
+  have hloadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int ((3 * k : Nat) : Int)) := by
+    rw [hcast]; exact hinv.loadI
+  have hi1 : (((3 * k : Nat) : Int) < (2 : Int) ^ 31) := by
+    rw [hpow31, hcast]
+    have hb : 3 * (ranges : Int) < 2147483648 := by
+      rw [← hpow31]; exact hinv.overflowBound
+    have hk' : (k : Int) < (ranges : Int) := Int.ofNat_lt.mpr hk
+    omega
+  have hik : (((3 * k : Nat) : Int) + 1 < (2 : Int) ^ 31) := by
+    rw [hpow31, hcast]
+    have hb : 3 * (ranges : Int) < 2147483648 := by
+      rw [← hpow31]; exact hinv.overflowBound
+    have hk' : (k : Int) + 1 ≤ (ranges : Int) := by
+      exact_mod_cast Nat.succ_le_of_lt hk
+    omega
+  have hargvBound : 8 * (3 * k + 1) ≤ argvAlloc.size := by
+    have hle : 3 * k + 1 ≤ 3 * ranges := by
+      have hk1 : k + 1 ≤ ranges := Nat.succ_le_of_lt hk
+      omega
+    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hinv.argvBound
+  have hmapCan : mapAlloc.canWrite (mapOff + 24 * k + 8) 8 = true :=
+    gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 8)
+  obtain ⟨st', zs, hrun, hframes', hstatus, hrt'⟩ :=
+    gmr_run_a2i37_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
+      st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
+      argvBlk argvAlloc strBlk strOff sbytes
+      hinv.frames hinv.unit hinv.cursor hinv.frameBlk hinv.frameSize
+      hinv.frameWritable hinv.runtime hinv.frameNeErrno hinv.frameNeGlob
+      hinv.frameNeStr hinv.locM hinv.locArgv hinv.locI hinv.loadM hinv.loadArgv
+      hloadI hi1 hik hinv.argvBlkMem hargvBound hargvLoad hCString
+      hinv.argvNeFrame hstrNeF hinv.mapBlkMem hinv.curBound16 hinv.curAlign8
+      hmapCan hinv.mapNeErrno hinv.mapNeFrame hinv.mapNeGlob hinv.mapNeStr
+      45 gmr_at_37_exact last
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  exact hrun
+
+private theorem gmr_loop_a2i46_step
+    (ctx : ExecCtx) (o : ExternOracle) (d ranges f : Nat)
+    (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (hk : k < ranges) (hd : 2 ≤ d) (hsel : SelectedBodiesPinned ctx)
+    (hext : PinnedExternContract o)
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hfuel : pinnedProfileFuel ranges ≤ f + 30)
+    (strBlk : Block) (strOff : Offset) (sbytes : List UInt8)
+    (hargvLoad : loadScalar st.obj { block := argvBlk, off := 8 * (3 * k + 2) }
+      (.ptr .i8) = .ok (.ptr strBlk strOff))
+    (hCString : CStringAt st.obj.mem strBlk strOff sbytes)
+    (hstrNeF : strBlk ≠ fr.block)
+    (l u : Int)
+    (hloadL : loadScalar st.obj { block := mapBlk, off := mapOff + 24 * k + 8 } .u64 =
+      .ok (.int l))
+    (hloadU : loadScalar st.obj { block := mapBlk, off := mapOff + 24 * k } .u64 =
+      .ok (.int u))
+    (hl0 : 0 ≤ l) (hl1 : l < (2 : Int) ^ 64)
+    (hu0 : 0 ≤ u) (hu1 : u < (2 : Int) ^ 64)
+    (last : Option Val) :
+    ∃ (st' : WState) (zs : Int),
+      runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 44) gmrCode 46 last st =
+        runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 43) gmrCode
+          (if decide (zs ≠ 0) then 47 else 54) last st' ∧
+      st'.frames = st.frames ∧
+      loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
+      PinnedRuntimeInvariant ctx st' := by
+  have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
+    simpa using (Int.natCast_mul 3 k)
+  have hloadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int ((3 * k : Nat) : Int)) := by
+    rw [hcast]; exact hinv.loadI
+  have hi1 : (((3 * k : Nat) : Int) < (2 : Int) ^ 31) := by
+    rw [hpow31, hcast]
+    have hb : 3 * (ranges : Int) < 2147483648 := by
+      rw [← hpow31]; exact hinv.overflowBound
+    have hk' : (k : Int) < (ranges : Int) := Int.ofNat_lt.mpr hk
+    omega
+  have hik : (((3 * k : Nat) : Int) + 2 < (2 : Int) ^ 31) := by
+    rw [hpow31, hcast]
+    have hb : 3 * (ranges : Int) < 2147483648 := by
+      rw [← hpow31]; exact hinv.overflowBound
+    have hk2 : (k : Int) + 1 ≤ (ranges : Int) := by
+      exact_mod_cast Nat.succ_le_of_lt hk
+    omega
+  have hargvBound : 8 * (3 * k + 2) ≤ argvAlloc.size := by
+    have hle : 3 * k + 2 ≤ 3 * ranges := by
+      have hk1 : k + 1 ≤ ranges := Nat.succ_le_of_lt hk
+      omega
+    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hinv.argvBound
+  have hmapCan : mapAlloc.canWrite (mapOff + 24 * k + 16) 8 = true :=
+    gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 16)
+  obtain ⟨st', zs, hrun, hframes', hstatus, hrt'⟩ :=
+    gmr_run_a2i46_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
+      st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
+      argvBlk argvAlloc strBlk strOff sbytes l u
+      hinv.frames hinv.unit hinv.cursor hinv.frameBlk hinv.frameSize
+      hinv.frameWritable hinv.runtime hinv.frameNeErrno hinv.frameNeGlob
+      hinv.frameNeStr hinv.locM hinv.locArgv hinv.locI hinv.loadM hinv.loadArgv
+      hloadI hi1 hik hinv.argvBlkMem hargvBound hargvLoad hCString
+      hinv.argvNeFrame hstrNeF hinv.mapBlkMem hinv.curBound24 hinv.curAlign16
+      hmapCan hloadL hloadU hl0 hl1 hu0 hu1 hinv.mapNeErrno hinv.mapNeFrame
+      hinv.mapNeGlob hinv.mapNeStr 54 gmr_at_46_exact last
+  refine ⟨st', zs, ?_, hframes', hstatus, hrt'⟩
+  exact hrun
+
 end Sealean.Newuidmap.Bridge
