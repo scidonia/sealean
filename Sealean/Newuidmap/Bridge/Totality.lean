@@ -6032,6 +6032,11 @@ private theorem ev_pure_bind_apply {α β : Type} (a : α) (g : α → EvalM β)
   unfold EvalM.bind EvalM.pure
   rfl
 
+private theorem ev_pure_bind_apply' {α β : Type} (a : α) (g : α → EvalM β) (st : WState) :
+    EvalM.bind (EvalM.pure a) g st = g a st := by
+  unfold EvalM.bind EvalM.pure
+  rfl
+
 private theorem gmr_blockWith_some
     (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
     (body : List TStmt) (code : List Instr) (st st' : WState) (last : Option Val)
@@ -6072,6 +6077,207 @@ private theorem gmr_eval_stmtExpr_some
   rw [hblock]
   dsimp only
   rw [hconv]
+
+private theorem gmr_run_nop
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st : WState)
+    (h : code[pc]? = some .nop) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code (pc + 1) last st := by
+  rw [VerifyLemmas.runInstrsWith_nop ctx o m fuel code pc last h]
+
+private theorem gmr_run_enterScope
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st : WState)
+    (h : code[pc]? = some .enterScope) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code (pc + 1) last
+        (updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes })) := by
+  rw [VerifyLemmas.runInstrsWith_enterScope ctx o m fuel code pc last h]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind EvalM.modify
+  rfl
+
+private theorem gmr_run_exitScope
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st : WState)
+    (h : code[pc]? = some .exitScope) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code (pc + 1) last
+        (updateTop st (fun f =>
+          match f.scopes with
+          | [] => f
+          | (ls, cur) :: rest => { f with scopes := rest, locals := ls, cursor := cur })) := by
+  rw [VerifyLemmas.runInstrsWith_exitScope ctx o m fuel code pc last h]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind EvalM.modify
+  rfl
+
+private theorem gmr_run_goto
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st : WState)
+    (d pc' : Nat) (h : code[pc]? = some (.goto d pc')) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code pc' last
+        (updateTop st (fun f => setScopeTo f d)) := by
+  rw [VerifyLemmas.runInstrsWith_goto ctx o m fuel code pc last d pc' h]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind EvalM.modify
+  rfl
+
+private theorem gmr_run_eval
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st st' : WState)
+    (e : TExpr) (v : Val)
+    (h : code[pc]? = some (.eval e))
+    (hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) fuel e st =
+      .ok (st', .normal, some v)) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code (pc + 1) (some v) st' := by
+  rw [VerifyLemmas.runInstrsWith_eval ctx o m fuel code pc last e h]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hev]
+
+private theorem gmr_run_jumpIfFalse
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st st' : WState)
+    (e : TExpr) (pc' : Nat) (v : Val) (b : Bool)
+    (h : code[pc]? = some (.jumpIfFalse e pc'))
+    (hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) fuel e st =
+      .ok (st', .normal, some v))
+    (hb : truthyM v st' = .ok (st', .normal, some b)) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code
+        (if b then pc + 1 else pc') last st' := by
+  rw [VerifyLemmas.runInstrsWith_jumpIfFalse ctx o m fuel code pc last e pc' h]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hev]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hb]
+
+private theorem gmr_evalExpr_unary_not_rfl
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (e : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.unary .not e ty) =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel e
+        let b ← truthyM v
+        convertM ty (.int (if b then 0 else 1)) : EvalM Val) := rfl
+
+private theorem gmr_evalExpr_unary_minus_rfl
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (e : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.unary .minus e ty) =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel e
+        let v' ← convertM ty v
+        match Val.unary ty.toTy .neg v' with
+        | .error f => EvalM.fail f
+        | .ok r => EvalM.pure r : EvalM Val) := rfl
+
+private theorem gmr_eval_unary_not_i32
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (e : TExpr) (st : WState) (x : Int)
+    (he : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st, .normal, some (.int x))) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.unary .not e .i32) st =
+      .ok (st, .normal, some (.int (if x = 0 then 1 else 0))) := by
+  rw [gmr_evalExpr_unary_not_rfl]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [he]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  rw [gmr_truthy_int]
+  rw [ev_pure_bind_apply']
+  have hconv : ∀ b : Bool,
+      convertM .i32 (.int (if b then (0 : Int) else 1)) =
+        EvalM.pure (.int (if b then 0 else 1)) := by
+    intro b; cases b <;> rfl
+  rw [hconv]
+  rw [totality_evalM_pure_apply]
+  by_cases hx : x = 0 <;> simp [hx]
+
+private theorem gmr_eval_unary_minus_01
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (e : TExpr) (st : WState)
+    (b : Bool)
+    (he : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st, .normal, some (.int (if b then 0 else 1)))) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.unary .minus e .i32) st =
+      .ok (st, .normal, some (.int (if b then 0 else Val.normalize 32 (-1)))) := by
+  rw [gmr_evalExpr_unary_minus_rfl]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [he]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  have hconv : convertM .i32 (.int (if b then 0 else 1)) =
+      EvalM.pure (.int (if b then 0 else 1)) := by
+    cases b <;> rfl
+  rw [hconv]
+  rw [ev_pure_bind_apply']
+  cases b <;> rfl
+
+private theorem gmr_eval_a2i_return
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState)
+    (f : Frame) (statusOff : Nat) (x : Int)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "status" = some { off := statusOff, ty := .i32 })
+    (hload : loadScalar st.obj { block := f.block, off := statusOff } .i32 =
+      .ok (.int x)) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      (.unary .minus
+        (.unary .not
+          (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32) st =
+      .ok (st, .normal,
+        some (.int (if x = 0 then 0 else Val.normalize 32 (-1)))) := by
+  have h1 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.ident "status" .local .i32) st =
+      .ok (st, .normal, some (.int x)) :=
+    gmr_eval_local_i32 ctx h fuel "status" st f
+      { off := statusOff, ty := .i32 } x hframe hloc hload
+  have h2 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2)
+      (.unary .not (.ident "status" .local .i32) .i32) st =
+      .ok (st, .normal, some (.int (if x = 0 then 1 else 0))) :=
+    gmr_eval_unary_not_i32 ctx h (fuel + 1) _ st x h1
+  by_cases hx : x = 0
+  · have h2' : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2)
+        (.unary .not (.ident "status" .local .i32) .i32) st =
+        .ok (st, .normal, some (.int 1)) := by simpa [hx] using h2
+    have h3 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 3)
+        (.unary .not
+          (.unary .not (.ident "status" .local .i32) .i32) .i32) st =
+        .ok (st, .normal, some (.int 0)) := by
+      have := gmr_eval_unary_not_i32 ctx h (fuel + 2) _ st 1 h2'
+      simpa using this
+    have h4 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+        (.unary .minus
+          (.unary .not
+            (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32) st =
+        .ok (st, .normal, some (.int 0)) := by
+      have := gmr_eval_unary_minus_01 ctx h (fuel + 3) _ st true h3
+      simpa using this
+    simpa [hx] using h4
+  · have h2' : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2)
+        (.unary .not (.ident "status" .local .i32) .i32) st =
+        .ok (st, .normal, some (.int 0)) := by simpa [hx] using h2
+    have h3 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 3)
+        (.unary .not
+          (.unary .not (.ident "status" .local .i32) .i32) .i32) st =
+        .ok (st, .normal, some (.int 1)) := by
+      have := gmr_eval_unary_not_i32 ctx h (fuel + 2) _ st 0 h2'
+      simpa using this
+    have h4 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+        (.unary .minus
+          (.unary .not
+            (.unary .not (.ident "status" .local .i32) .i32) .i32) .i32) st =
+        .ok (st, .normal, some (.int (Val.normalize 32 (-1)))) := by
+      have := gmr_eval_unary_minus_01 ctx h (fuel + 3) _ st false h3
+      simpa using this
+    simpa [hx] using h4
 
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
