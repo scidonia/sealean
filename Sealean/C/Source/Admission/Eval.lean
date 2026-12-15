@@ -129,6 +129,22 @@ def convert (to : CTy) (v : Val) : Except Fault Val :=
       | _, .undef => .ok .undef
       | _, _ => .error .invalidCast
 
+/-- Convert from a source type to a target type: interpret the source value
+under its own type (signed sources sign-extend), then normalize to the target. -/
+def convertFrom («from» to : CTy) (v : Val) : Except Fault Val :=
+  match to.intWidth? with
+  | some w =>
+      match v with
+      | .int x => .ok (.int (Val.normalize w («from».interpret x)))
+      | .undef => .ok .undef
+      | .ptr _ _ => .error .invalidCast
+  | none => convert to v
+
+theorem convertFrom_i32_i64_neg_one :
+    CTy.convertFrom .i32 .i64 (.int (Val.normalize 32 (-1))) =
+      .ok (.int (Val.normalize 64 (-1))) := by
+  rfl
+
 end CTy
 
 /-! ## Operator correspondence -/
@@ -369,7 +385,7 @@ def applyBin (obj : ObjMem) (op : TBOp) (ty ta tb : CTy) (a b : Val) :
         match cmpOpOf op with
         | none => .error .undefinedValue
         | some o =>
-            match CTy.convert cmpTy a, CTy.convert cmpTy b with
+            match CTy.convertFrom ta.decay cmpTy a, CTy.convertFrom tb.decay cmpTy b with
             | .ok a', .ok b' => Val.compare cmpTy.toTy o a' b'
             | .error f, _ => .error f
             | _, .error f => .error f
@@ -381,6 +397,12 @@ def applyBin (obj : ObjMem) (op : TBOp) (ty ta tb : CTy) (a b : Val) :
           | .ok a', .ok b' => Val.arith ty.toTy o a' b'
           | .error f, _ => .error f
           | _, .error f => .error f
+
+theorem applyBin_eq_i64_i32_neg_one (obj : ObjMem) :
+    applyBin obj .eq .i32 .i64 .i32
+      (.int (Val.normalize 64 (-1))) (.int (Val.normalize 32 (-1))) =
+      .ok (.int 1) := by
+  rfl
 
 /-- Increment or decrement an object of type `ty` by one element or unit: a
 pointer by its target's size, an integer by one at its own type. -/

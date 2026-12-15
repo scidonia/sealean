@@ -6,11 +6,11 @@
 # usage: run.sh [MODE...]
 #
 #   --axioms    build Sealean.Newuidmap.Bridge.WriteRequest, scan
-#               WriteRequest.lean and Write.lean, and require exactly one
+#               WriteRequest.lean, Write.lean, Eval.lean and Exec.lean, and require exactly one
 #               axiom report per census declaration, in the repository's
 #               allowed set, with the page's table matching the reports
 #   --fixtures  elaborate the `#guard` fixture rows and enforce their count
-#   --digest    check source-digest.tsv over the two modules and the harness
+#   --digest    check source-digest.tsv over the four modules and the harness
 #   --docs      check the item page against required-docs.txt and its counts
 #   --negative  the mutation controls, each with a positive control
 #   --all       every mode above; the same as naming no mode
@@ -29,13 +29,15 @@ cd "$root"
 dir=tests/newuidmap/bridge/writereq
 module=Sealean/Newuidmap/Bridge/WriteRequest.lean
 write_module=Sealean/Newuidmap/Bridge/Write.lean
+eval_module=Sealean/C/Source/Admission/Eval.lean
+exec_module=Sealean/C/Source/Admission/Exec.lean
 check=$dir/Check.lean
 fixtures=$dir/Fixtures.lean
 digest=$dir/source-digest.tsv
 docs_required=$dir/required-docs.txt
-page=${WRITEREQ_PAGE:-docs/planning/newuidmap-semantics-write.md}
+page=${WRITEREQ_PAGE:-docs/planning/newuidmap-semantics-failure-paths.md}
 
-expected_guards=21
+expected_guards=33
 
 if [ -z "${LAKE:-}" ] && [ -x "${HOME}/.elan/bin/lake" ]; then
   LAKE="${HOME}/.elan/bin/lake"
@@ -127,6 +129,40 @@ census=(
   pinned_write_request_witness
   pinned_selfmap_witness
   pinned_refusal_witness
+  convertFrom
+  convertFrom_i32_i64_neg_one
+  applyBin_eq_i64_i32_neg_one
+  exitBoundaryBlock
+  exitBoundaryVal
+  isExitBoundaryVal
+  ExitBoundaryResult
+  isExitBoundaryVal_eq_some_iff
+  formatBlockLive
+  ErrorReportPost
+  ErrorReportOracleContract
+  ExitBoundaryPost
+  ExitBoundaryOracleContract
+  failurePathOracle
+  failurePathOracle_contracts
+  witnessFailureBuf
+  writeEioFailureOracle
+  writeFullFailureOracle
+  WriteFailureFirstAnswer
+  refusalOracle
+  allocFailureOracle
+  malformedUpperBytes
+  malformedInputs
+  malformedBaseOracle
+  malformedOracle
+  failureWitnessState
+  malformedWitnessState
+  malformedArgvBlock
+  pinned_write_full_failure_witness
+  pinned_refusal_exit_boundary_witness
+  pinned_row_allocation_failure_witness
+  pinned_malformed_input_refusal_witness
+  pinned_buffer_allocation_exit_boundary_witness
+  pinned_exercised_paths_defined
 )
 
 usage() {
@@ -183,11 +219,21 @@ forbidden_scan_status() {
 }
 
 # --- the census declarations ------------------------------------------------
+qualify_name() {
+  case "$1" in
+    convertFrom|convertFrom_i32_i64_neg_one)
+      printf 'Sealean.C.Source.Admission.CTy.%s' "$1" ;;
+    applyBin_eq_i64_i32_neg_one|exitBoundaryBlock|exitBoundaryVal|isExitBoundaryVal|ExitBoundaryResult|isExitBoundaryVal_eq_some_iff)
+      printf 'Sealean.C.Source.Admission.%s' "$1" ;;
+    *) printf 'Sealean.Newuidmap.Bridge.%s' "$1" ;;
+  esac
+}
+
 census_status() {
   local name count total=0 bad=0
   for name in "${census[@]}"; do
     count=$(grep -hEc "^(theorem|def|structure) ${name}([[:space:]]|$)" \
-      "$module" "$write_module" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+      "$module" "$write_module" "$eval_module" "$exec_module" 2>/dev/null | awk '{s+=$1} END {print s+0}')
     if [ "$count" -ne 1 ]; then
       fail "census-${name}: expected one declaration, found ${count}"
       bad=1
@@ -206,14 +252,16 @@ axioms_report_status() {
   local -a parts
   out=$(cat "$out_file")
   flat=$(printf '%s' "$out" | tr '\n' ' ')
+  local q
   for name in "${census[@]}"; do
-    count=$(grep -c "^'Sealean.Newuidmap.Bridge.${name}'" <<<"$out" || true)
+    q=$(qualify_name "$name")
+    count=$(grep -c "^'${q}'" <<<"$out" || true)
     if [ "$count" -ne 1 ]; then
       fail "axioms-${name}: expected exactly one report, found ${count}"
       bad=1
     fi
   done
-  total=$(grep -c "^'Sealean.Newuidmap.Bridge\." <<<"$out" || true)
+  total=$(grep -c "^'Sealean\." <<<"$out" || true)
   if [ "$total" -ne "${#census[@]}" ]; then
     fail "axioms: expected ${#census[@]} reports, found ${total}"
     bad=1
@@ -235,9 +283,12 @@ axioms_report_status() {
     fail "axioms: sorryAx present"
     bad=1
   fi
+  local q qre
   for name in "${census[@]}"; do
+    q=$(qualify_name "$name")
+    qre=$(printf '%s' "$q" | sed 's/\./\\./g')
     rcount=$(printf '%s\n' "$flat" | grep -oE \
-      "'Sealean\\.Newuidmap\\.Bridge\\.${name}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
+      "'${qre}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
       | wc -l | tr -d ' ')
     if [ "$rcount" -ne 1 ]; then
       fail "axioms-${name}: malformed report (${rcount})"
@@ -271,9 +322,12 @@ docs_axioms_status() {
   local page_file=$1 out_file=$2 name report cell page_set rline flat docs_ok=1
   [ -s "$page_file" ] || { fail "docs-axioms: $page_file is missing or empty"; return 1; }
   flat=$(printf '%s' "$(cat "$out_file")" | tr '\n' ' ')
+  local q qre
   for name in "${census[@]}"; do
+    q=$(qualify_name "$name")
+    qre=$(printf '%s' "$q" | sed 's/\./\\./g')
     rline=$(printf '%s\n' "$flat" | grep -oE \
-      "'Sealean\\.Newuidmap\\.Bridge\\.${name}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
+      "'${qre}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
       | head -1 || true)
     if [ -z "$rline" ]; then
       fail "docs-axioms: ${name} has no single report"
@@ -318,8 +372,8 @@ check_axioms() {
     return 1
   fi
   pass "axioms-build $(basename "$module")"
-  if forbidden_scan_status "$module" "$write_module" > "$scratch/forbidden.log" 2>&1; then
-    pass "no-forbidden (WriteRequest.lean Write.lean)"
+  if forbidden_scan_status "$module" "$write_module" "$eval_module" "$exec_module" > "$scratch/forbidden.log" 2>&1; then
+    pass "no-forbidden (WriteRequest.lean Write.lean Eval.lean Exec.lean)"
   else
     fail "no-forbidden: $(tr '\n' ';' < "$scratch/forbidden.log")"
     bad=1
@@ -497,6 +551,29 @@ check_negative() {
     pass negative-fixtures-probe
   fi
 
+  # (2c) a falsified new failure-path guard must fail elaboration; the
+  # unmutated copy is the positive control for the same out-of-tree path.
+  mut=$scratch/neg-fixtures-exit
+  mkdir -p "$mut"
+  cp "$fixtures" "$mut/Fixtures.lean"
+  if "$LAKE" env lean "$mut/Fixtures.lean" > "$scratch/neg-fixtures-exit-clean.log" 2>&1; then
+    if grep -Fq 'isExitBoundaryVal (exitBoundaryVal 1) == some 1' "$mut/Fixtures.lean"; then
+      sed -i 's/isExitBoundaryVal (exitBoundaryVal 1) == some 1/isExitBoundaryVal (exitBoundaryVal 1) == some 2/' "$mut/Fixtures.lean"
+      if "$LAKE" env lean "$mut/Fixtures.lean" > "$scratch/neg-fixtures-exit.log" 2>&1; then
+        fail "negative-fixtures-exit: the falsified exit-boundary guard was accepted"
+        ok=1
+      else
+        pass negative-fixtures-exit
+      fi
+    else
+      fail "negative-fixtures-exit: the target guard row was not found"
+      ok=1
+    fi
+  else
+    fail "negative-fixtures-exit: the unmutated copy did not elaborate"
+    ok=1
+  fi
+
   # (3) a page missing a required token or carrying a stale count must fail;
   # the unmutated page is the positive control for the same page check.
   if docs_status "$page"; then
@@ -531,6 +608,42 @@ check_negative() {
       ok=1
     else
       pass negative-docs-guards
+    fi
+
+    # (3b) a stale token specific to the new failure-paths page must fail; the
+    # unmutated page above is the positive control.
+    mut=$scratch/neg-page-newtoken
+    mkdir -p "$mut"
+    cp "$page" "$mut/page.md"
+    sed -i 's/CTy\.convertFrom/CTy.WRONG/g' "$mut/page.md"
+    if docs_status "$mut/page.md"; then
+      fail "negative-docs-newtoken: a page missing the new conversion token was accepted"
+      ok=1
+    else
+      pass negative-docs-newtoken
+    fi
+
+    # (3c) a stale page axiom cell must fail the report/table comparison; the
+    # unmutated page and the elaborated Check.lean report are the positive
+    # control for the same comparison.
+    if elaborate_status "$check" "$scratch/neg-docs-axioms-check.out"; then
+      if ( docs_axioms_status "$page" "$scratch/neg-docs-axioms-check.out" ) > "$scratch/neg-docs-axioms-clean.log" 2>&1; then
+        mut=$scratch/neg-page-axioms
+        mkdir -p "$mut"
+        awk -F'|' 'BEGIN{OFS="|"} $2 ~ "`convertFrom`" {$3=" `wrongAxiom` "} {print}' "$page" > "$mut/page.md"
+        if ( docs_axioms_status "$mut/page.md" "$scratch/neg-docs-axioms-check.out" ) > "$scratch/neg-docs-axioms.log" 2>&1; then
+          fail "negative-docs-axioms: a page with a stale axiom cell was accepted"
+          ok=1
+        else
+          pass negative-docs-axioms
+        fi
+      else
+        fail "negative-docs-axioms-control: the unmutated page did not pass the axiom table check"
+        ok=1
+      fi
+    else
+      fail "negative-docs-axioms-control: Check.lean did not elaborate"
+      ok=1
     fi
   else
     fail "negative-docs-control: the unmutated page did not pass"

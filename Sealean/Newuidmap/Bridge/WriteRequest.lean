@@ -1638,4 +1638,665 @@ theorem pinned_refusal_witness :
       m steps).1
   exact ⟨⟨st', hrun⟩, hparse, hvi, hrej, hflow⟩
 
+/-! ## Named failure-path contracts and exit boundary -/
+
+def formatBlockLive (w : Sealean.Extern.World) (fb : Block) (fo : Offset) : Bool :=
+  match w.mem.blocks fb with
+  | some blk => decide (fo < blk.size)
+  | none => false
+
+def ErrorReportPost (name : String) (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val) : Prop :=
+  w' = w ∧
+    ((name = "fprintf" ∧
+      ∃ (hb : Block) (ho : Offset) (fb : Block) (fo : Offset)
+        (rest : List Val) (blk : Alloc),
+        args = .ptr hb ho :: .ptr fb fo :: rest ∧
+        w.mem.blocks fb = some blk ∧ fo < blk.size ∧
+        (v = .int (-1) ∨ ∃ n : Int, 0 ≤ n ∧ v = .int n)) ∨
+     (name = "vfprintf" ∧
+      ∃ (hb : Block) (ho : Offset) (fb : Block) (fo : Offset)
+        (ap : Block) (apo : Offset) (blk : Alloc),
+        args = [.ptr hb ho, .ptr fb fo, .ptr ap apo] ∧
+        w.mem.blocks fb = some blk ∧ fo < blk.size ∧
+        (v = .int (-1) ∨ ∃ n : Int, 0 ≤ n ∧ v = .int n)))
+
+def ErrorReportOracleContract (o : ExternOracle) : Prop :=
+  (∀ w args w' v, o w "fprintf" args = some (w', v) →
+    ErrorReportPost "fprintf" w args w' v) ∧
+  (∀ w args w' v, o w "vfprintf" args = some (w', v) →
+    ErrorReportPost "vfprintf" w args w' v)
+
+def ExitBoundaryPost (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val) : Prop :=
+  ∃ code : Nat,
+    args = [.int (code : Int)] ∧
+    v = Sealean.C.Source.Admission.exitBoundaryVal code ∧ w' = w
+
+def ExitBoundaryOracleContract (o : ExternOracle) : Prop :=
+  ∀ w args w' v, o w "exit" args = some (w', v) → ExitBoundaryPost w args w' v
+
+def failurePathOracle (o : ExternOracle) : ExternOracle :=
+  fun w name args =>
+    if name = "fprintf" then
+      match args with
+      | .ptr hb ho :: .ptr fb fo :: rest =>
+          if formatBlockLive w fb fo then some (w, .int (-1)) else none
+      | _ => none
+    else if name = "vfprintf" then
+      match args with
+      | [.ptr hb ho, .ptr fb fo, .ptr ap apo] =>
+          if formatBlockLive w fb fo then some (w, .int (-1)) else none
+      | _ => none
+    else if name = "exit" then
+      match args with
+      | [.int code] =>
+          if decide (0 ≤ code) then
+            some (w, Sealean.C.Source.Admission.exitBoundaryVal code.toNat)
+          else none
+      | _ => none
+    else o w name args
+
+private theorem formatBlockLive_eq_true {w : Sealean.Extern.World} {fb : Block}
+    {fo : Offset} (h : formatBlockLive w fb fo = true) :
+    ∃ blk : Alloc, w.mem.blocks fb = some blk ∧ fo < blk.size := by
+  unfold formatBlockLive at h
+  cases hb : w.mem.blocks fb with
+  | none => simp [hb] at h
+  | some blk =>
+      simp only [hb, decide_eq_true_eq] at h
+      exact ⟨blk, rfl, h⟩
+
+theorem failurePathOracle_contracts (o : ExternOracle) :
+    ErrorReportOracleContract (failurePathOracle o) ∧
+    ExitBoundaryOracleContract (failurePathOracle o) := by
+  constructor
+  · constructor
+    · intro w args w' v h
+      simp only [failurePathOracle] at h
+      cases args with
+      | nil => simp at h
+      | cons a as =>
+        cases a with
+        | undef => simp at h
+        | int z => simp at h
+        | ptr hb ho =>
+          cases as with
+          | nil => simp at h
+          | cons b bs =>
+            cases b with
+            | undef => simp at h
+            | int z => simp at h
+            | ptr fb fo =>
+              by_cases hl : formatBlockLive w fb fo = true
+              · simp only [hl, if_true, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨hw, hv⟩ := h
+                obtain ⟨blk, hblk, hlt⟩ := formatBlockLive_eq_true hl
+                subst hw
+                subst hv
+                refine ⟨rfl, Or.inl ⟨rfl, hb, ho, fb, fo, bs, blk, rfl, hblk, hlt, Or.inl rfl⟩⟩
+              · simp [hl] at h
+    · intro w args w' v h
+      simp only [failurePathOracle] at h
+      by_cases hf : "vfprintf" = "fprintf"
+      · exact absurd hf (by decide)
+      · simp only [hf, if_false] at h
+        cases args with
+        | nil => simp at h
+        | cons a as =>
+          cases a with
+          | undef => simp at h
+          | int z => simp at h
+          | ptr hb ho =>
+            cases as with
+            | nil => simp at h
+            | cons b bs =>
+              cases b with
+              | undef => simp at h
+              | int z => simp at h
+              | ptr fb fo =>
+                cases bs with
+                | nil => simp at h
+                | cons c cs =>
+                  cases c with
+                  | undef => simp at h
+                  | int z => simp at h
+                  | ptr ap apo =>
+                    cases cs with
+                    | cons _ _ => simp at h
+                    | nil =>
+                      by_cases hl : formatBlockLive w fb fo = true
+                      · simp only [hl, if_true, Option.some.injEq, Prod.mk.injEq] at h
+                        obtain ⟨hw, hv⟩ := h
+                        obtain ⟨blk, hblk, hlt⟩ := formatBlockLive_eq_true hl
+                        subst hw
+                        subst hv
+                        refine ⟨rfl, Or.inr ⟨rfl, hb, ho, fb, fo, ap, apo, blk, rfl, hblk, hlt, Or.inl rfl⟩⟩
+                      · simp [hl] at h
+  · intro w args w' v h
+    simp only [failurePathOracle] at h
+    by_cases h1 : "exit" = "fprintf"
+    · exact absurd h1 (by decide)
+    · simp only [h1, if_false] at h
+      by_cases h2 : "exit" = "vfprintf"
+      · exact absurd h2 (by decide)
+      · simp only [h2, if_false] at h
+        cases args with
+        | nil => simp at h
+        | cons a as =>
+          cases a with
+          | undef => simp at h
+          | ptr _ _ => simp at h
+          | int code =>
+            cases as with
+            | cons _ _ => simp at h
+            | nil =>
+              by_cases hp : 0 ≤ code
+              · have hdec : decide (0 ≤ code) = true := decide_eq_true hp
+                simp only [hdec, if_true, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨hw, hv⟩ := h
+                subst hw
+                subst hv
+                have hcode : ((code.toNat : Nat) : Int) = code := Int.toNat_of_nonneg hp
+                refine ⟨code.toNat, ?_, rfl, rfl⟩
+                rw [← hcode]
+                rfl
+              · have hdec : decide (0 ≤ code) = false := decide_eq_false hp
+                simp [hdec] at h
+
+def witnessFailureBuf : Block := 512
+
+def writeEioFailureOracle (base : ExternOracle) (fd : Nat) (buf : Block)
+    (off : Offset) (len : Nat) : ExternOracle :=
+  fun w name args =>
+    if decide (name = "write" ∧
+        args = [.int (fd : Int), .ptr buf off, .int (len : Int)]) then
+      some ({ w with errno := some Sealean.Extern.Errno.eio }, .int (-1))
+    else base w name args
+
+def writeFullFailureOracle : ExternOracle :=
+  writeEioFailureOracle witnessOracle 0 witnessFailureBuf 0
+    (witnessRowBytes.length)
+
+def WriteFailureFirstAnswer : Prop :=
+  ∀ w : Sealean.Extern.World,
+    writeFullFailureOracle w "write"
+      [.int 0, .ptr witnessFailureBuf 0, .int (witnessRowBytes.length : Int)] =
+      some ({ w with errno := some Sealean.Extern.Errno.eio }, .int (-1))
+
+def refusalOracle : ExternOracle := failurePathOracle witnessOracle
+def allocFailureOracle : ExternOracle :=
+  failurePathOracle (writeAllocFailOracle witnessOracle)
+
+def malformedUpperBytes : List UInt8 := [120]
+def malformedInputs : List RowInputs :=
+  [⟨['x'], ['1', '0', '0', '0'], ['1']⟩]
+
+def malformedBaseOracle (o : ExternOracle) : ExternOracle :=
+  fun w name args =>
+    match name, args with
+    | "strtoumax", [.ptr b off, .ptr eb eo, .int base] =>
+        if base == 0 &&
+            Sealean.Extern.CStringAtB w.mem b off malformedUpperBytes then
+          match w.mem.store .ptr eb eo (.ptr b off) with
+          | .ok m => some ({ w with mem := m }, .int 0)
+          | .error _ => none
+        else none
+    | "strtoimax", [.ptr b off, .ptr eb eo, .int base] =>
+        if base == 0 &&
+            Sealean.Extern.CStringAtB w.mem b off malformedUpperBytes then
+          match w.mem.store .ptr eb eo (.ptr b off) with
+          | .ok m => some ({ w with mem := m }, .int 0)
+          | .error _ => none
+        else none
+    | "strtoumax", _ => none
+    | "strtoimax", _ => none
+    | _, _ => o w name args
+
+def malformedOracle : ExternOracle :=
+  failurePathOracle (malformedBaseOracle witnessOracle)
+
+/-! ## Concrete failure witness states -/
+
+private def pinnedUnitStringNats (unitName : String) (idx : Nat) : List Nat :=
+  match Sealean.C.Source.Admission.pinnedUnits.find? (fun u => u.unit = unitName) with
+  | some u => u.strings[idx]?.getD []
+  | none => []
+
+private def charListBytes (cs : List Char) : List UInt8 :=
+  cs.map (fun c => UInt8.ofNat c.toNat)
+
+private def witnessRefusalFormatBlock : Block := 1000
+private def witnessRowAllocFormatBlock : Block := 1001
+private def witnessFprintecFormatBlock : Block := 1002
+
+private def witnessRefusalFormatNats : List Nat :=
+  pinnedUnitStringNats "newuidmap" 4
+private def witnessRowAllocFormatNats : List Nat :=
+  pinnedUnitStringNats "idmapping" 6
+private def witnessFprintecFormatNats : List Nat :=
+  pinnedUnitStringNats "idmapping" 3
+
+private def witnessRefusalFormatBytes : List UInt8 :=
+  witnessRefusalFormatNats.map UInt8.ofNat ++ [0]
+private def witnessRowAllocFormatBytes : List UInt8 :=
+  witnessRowAllocFormatNats.map UInt8.ofNat ++ [0]
+private def witnessFprintecFormatBytes : List UInt8 :=
+  witnessFprintecFormatNats.map UInt8.ofNat ++ [0]
+
+private def witnessFailureMem : Mem :=
+  { witnessState.obj.mem with
+    blocks := fun b =>
+      if b = witnessFailureBuf then
+        some { size := 14,
+               data := fun i => MemVal.byte (witnessRowBytes.getD i 0),
+               writable := fun _ => true }
+      else if b = witnessRefusalFormatBlock then
+        some { size := witnessRefusalFormatBytes.length,
+               data := fun i => MemVal.byte (witnessRefusalFormatBytes.getD i 0),
+               writable := fun _ => true }
+      else if b = witnessRowAllocFormatBlock then
+        some { size := witnessRowAllocFormatBytes.length,
+               data := fun i => MemVal.byte (witnessRowAllocFormatBytes.getD i 0),
+               writable := fun _ => true }
+      else if b = witnessFprintecFormatBlock then
+        some { size := witnessFprintecFormatBytes.length,
+               data := fun i => MemVal.byte (witnessFprintecFormatBytes.getD i 0),
+               writable := fun _ => true }
+      else witnessState.obj.mem.blocks b }
+
+def failureWitnessState : WState :=
+  { witnessState with
+    obj := { witnessState.obj with mem := witnessFailureMem },
+    world := { witnessState.world with mem := witnessFailureMem },
+    strings := witnessState.strings ++
+      [(witnessRefusalFormatNats, witnessRefusalFormatBlock),
+       (witnessRowAllocFormatNats, witnessRowAllocFormatBlock),
+       (witnessFprintecFormatNats, witnessFprintecFormatBlock)] }
+
+def malformedArgvBlock : Block := 513
+private def malformedArgUpperBlock : Block := 514
+private def malformedArgLowerBlock : Block := 515
+private def malformedArgCountBlock : Block := 516
+
+private def malformedRow : RowInputs := malformedInputs.headD ⟨[], [], []⟩
+private def malformedArgLowerBytes : List UInt8 := charListBytes malformedRow.lower
+private def malformedArgCountBytes : List UInt8 := charListBytes malformedRow.count
+
+private def failurePtrCells (p : Val) : List MemVal :=
+  (List.range 8).map (fun i => MemVal.frag p 8 i)
+
+private def malformedMem : Mem :=
+  { witnessFailureMem with
+    blocks := fun b =>
+      if b = malformedArgvBlock then
+        some { size := 32,
+               data := fun i =>
+                 (failurePtrCells (.ptr malformedArgUpperBlock 0) ++
+                  failurePtrCells (.ptr malformedArgLowerBlock 0) ++
+                  failurePtrCells (.ptr malformedArgCountBlock 0) ++
+                  failurePtrCells (.ptr 0 0)).getD i (MemVal.byte 0),
+               writable := fun _ => true }
+      else if b = malformedArgUpperBlock then
+        some { size := (malformedUpperBytes ++ [0]).length,
+               data := fun i => MemVal.byte ((malformedUpperBytes ++ [0]).getD i 0),
+               writable := fun _ => true }
+      else if b = malformedArgLowerBlock then
+        some { size := (malformedArgLowerBytes ++ [0]).length,
+               data := fun i => MemVal.byte ((malformedArgLowerBytes ++ [0]).getD i 0),
+               writable := fun _ => true }
+      else if b = malformedArgCountBlock then
+        some { size := (malformedArgCountBytes ++ [0]).length,
+               data := fun i => MemVal.byte ((malformedArgCountBytes ++ [0]).getD i 0),
+               writable := fun _ => true }
+      else witnessFailureMem.blocks b }
+
+def malformedWitnessState : WState :=
+  { failureWitnessState with
+    obj := { failureWitnessState.obj with mem := malformedMem },
+    world := { failureWitnessState.world with mem := malformedMem } }
+
+/-! ## Failure-path witness theorems -/
+
+private theorem witnessOracle_writeContract :
+    WriteOracleContract witnessOracle := by
+  rcases witnessOracle_realizes with
+    ⟨_, _, _, _, _, _, _, hwrite, _, _, _, _, _, _, _, _⟩
+  intro w args w' v h
+  exact hwrite w args w' v h
+
+private theorem writeFullFailureOracle_contract :
+    WriteOracleContract writeFullFailureOracle := by
+  intro w args w' v h
+  unfold writeFullFailureOracle writeEioFailureOracle at h
+  split at h
+  · rename_i hguard
+    have hargs : args =
+        [.int 0, .ptr witnessFailureBuf 0, .int (witnessRowBytes.length : Int)] := by
+      have hd := of_decide_eq_true hguard
+      simpa using hd.2
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨hw, hv⟩ := h
+    subst hw
+    subst hv
+    refine Or.inr ⟨0, witnessFailureBuf, 0, witnessRowBytes.length,
+      hargs, rfl, ?_⟩
+    unfold Sealean.Extern.failedFrom
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · exact witnessOracle_writeContract w args w' v h
+
+private theorem writeFullFailure_firstAnswer : WriteFailureFirstAnswer := by
+  intro w
+  unfold writeFullFailureOracle writeEioFailureOracle
+  split
+  · rfl
+  · rename_i hguard
+    exfalso
+    apply hguard
+    simp
+
+private theorem malformedOracle_errorReport :
+    ErrorReportOracleContract malformedOracle :=
+  (failurePathOracle_contracts (malformedBaseOracle witnessOracle)).1
+
+private theorem malformedBaseOracle_post_umax (o : ExternOracle)
+    (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val)
+    (h : malformedBaseOracle o w "strtoumax" args = some (w', v)) :
+    StrtoumaxBase0Post w args w' v := by
+  cases args with
+  | nil => simp [malformedBaseOracle] at h
+  | cons a1 as1 =>
+    cases a1 with
+    | undef => simp [malformedBaseOracle] at h
+    | int z => simp [malformedBaseOracle] at h
+    | ptr b off =>
+      cases as1 with
+      | nil => simp [malformedBaseOracle] at h
+      | cons a2 as2 =>
+        cases a2 with
+        | undef => simp [malformedBaseOracle] at h
+        | int z => simp [malformedBaseOracle] at h
+        | ptr eb eo =>
+          cases as2 with
+          | nil => simp [malformedBaseOracle] at h
+          | cons a3 as3 =>
+            cases a3 with
+            | undef => simp [malformedBaseOracle] at h
+            | ptr _ _ => simp [malformedBaseOracle] at h
+            | int base =>
+              cases as3 with
+              | cons _ _ => simp [malformedBaseOracle] at h
+              | nil =>
+                simp only [malformedBaseOracle] at h
+                by_cases hc :
+                    (base == 0 &&
+                      Sealean.Extern.CStringAtB w.mem b off malformedUpperBytes) = true
+                · simp only [if_pos hc] at h
+                  cases hst : w.mem.store .ptr eb eo (.ptr b off) with
+                  | error e =>
+                      simp only [hst] at h
+                      simp at h
+                  | ok m =>
+                      simp only [hst] at h
+                      simp only [Option.some.injEq, Prod.mk.injEq] at h
+                      obtain ⟨hw, hv⟩ := h
+                      have hb0 : base = 0 := by
+                        have hb : (base == 0) = true :=
+                          (Bool.and_eq_true_iff.mp (of_decide_eq_true hc)).1
+                        simpa using hb
+                      have hcstr : Sealean.Extern.CStringAtB w.mem b off
+                          malformedUpperBytes = true :=
+                        (Bool.and_eq_true_iff.mp (of_decide_eq_true hc)).2
+                      subst hb0
+                      subst hw
+                      subst hv
+                      refine ⟨b, eb, off, eo, malformedUpperBytes, rfl, ?_, ?_⟩
+                      · exact (Sealean.Extern.cstringAtB_eq).mp hcstr
+                      · refine Or.inl ⟨?_, rfl, ?_⟩
+                        · decide
+                        · refine ⟨m, hst, ?_⟩
+                          rfl
+                · simp only [if_neg hc] at h
+                  simp at h
+
+private theorem malformedBaseOracle_post_imax (o : ExternOracle)
+    (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val)
+    (h : malformedBaseOracle o w "strtoimax" args = some (w', v)) :
+    StrtoimaxBase0Post w args w' v := by
+  cases args with
+  | nil => simp [malformedBaseOracle] at h
+  | cons a1 as1 =>
+    cases a1 with
+    | undef => simp [malformedBaseOracle] at h
+    | int z => simp [malformedBaseOracle] at h
+    | ptr b off =>
+      cases as1 with
+      | nil => simp [malformedBaseOracle] at h
+      | cons a2 as2 =>
+        cases a2 with
+        | undef => simp [malformedBaseOracle] at h
+        | int z => simp [malformedBaseOracle] at h
+        | ptr eb eo =>
+          cases as2 with
+          | nil => simp [malformedBaseOracle] at h
+          | cons a3 as3 =>
+            cases a3 with
+            | undef => simp [malformedBaseOracle] at h
+            | ptr _ _ => simp [malformedBaseOracle] at h
+            | int base =>
+              cases as3 with
+              | cons _ _ => simp [malformedBaseOracle] at h
+              | nil =>
+                simp only [malformedBaseOracle] at h
+                by_cases hc :
+                    (base == 0 &&
+                      Sealean.Extern.CStringAtB w.mem b off malformedUpperBytes) = true
+                · simp only [if_pos hc] at h
+                  cases hst : w.mem.store .ptr eb eo (.ptr b off) with
+                  | error e =>
+                      simp only [hst] at h
+                      simp at h
+                  | ok m =>
+                      simp only [hst] at h
+                      simp only [Option.some.injEq, Prod.mk.injEq] at h
+                      obtain ⟨hw, hv⟩ := h
+                      have hb0 : base = 0 := by
+                        have hb : (base == 0) = true :=
+                          (Bool.and_eq_true_iff.mp (of_decide_eq_true hc)).1
+                        simpa using hb
+                      have hcstr : Sealean.Extern.CStringAtB w.mem b off
+                          malformedUpperBytes = true :=
+                        (Bool.and_eq_true_iff.mp (of_decide_eq_true hc)).2
+                      subst hb0
+                      subst hw
+                      subst hv
+                      refine ⟨b, eb, off, eo, malformedUpperBytes, rfl, ?_, ?_⟩
+                      · exact (Sealean.Extern.cstringAtB_eq).mp hcstr
+                      · refine Or.inl ⟨?_, rfl, ?_⟩
+                        · decide
+                        · refine ⟨m, hst, ?_⟩
+                          rfl
+                · simp only [if_neg hc] at h
+                  simp at h
+
+private theorem malformedBaseOracle_post (o : ExternOracle)
+    (name : String) (w : Sealean.Extern.World) (args : List Val)
+    (w' : Sealean.Extern.World) (v : Val)
+    (hname : name = "strtoumax" ∨ name = "strtoimax")
+    (h : malformedBaseOracle o w name args = some (w', v)) :
+    Base0Post name w args w' v := by
+  rcases hname with rfl | rfl
+  · exact Or.inl ⟨rfl, malformedBaseOracle_post_umax o w args w' v h⟩
+  · exact Or.inr ⟨rfl, malformedBaseOracle_post_imax o w args w' v h⟩
+
+private theorem failurePathOracle_strto (o : ExternOracle) (name : String)
+    (w : Sealean.Extern.World) (args : List Val)
+    (hname : name = "strtoumax" ∨ name = "strtoimax") :
+    failurePathOracle o w name args = o w name args := by
+  rcases hname with rfl | rfl
+  · simp only [failurePathOracle]
+    rw [if_neg (by decide : ¬ ("strtoumax" = "fprintf")),
+      if_neg (by decide : ¬ ("strtoumax" = "vfprintf")),
+      if_neg (by decide : ¬ ("strtoumax" = "exit"))]
+  · simp only [failurePathOracle]
+    rw [if_neg (by decide : ¬ ("strtoimax" = "fprintf")),
+      if_neg (by decide : ¬ ("strtoimax" = "vfprintf")),
+      if_neg (by decide : ¬ ("strtoimax" = "exit"))]
+
+private theorem malformedOracle_base0 : Base0OracleContract malformedOracle := by
+  intro name w args w' v hname hpre hans
+  unfold malformedOracle at hans
+  rw [failurePathOracle_strto (malformedBaseOracle witnessOracle) name w args hname] at hans
+  exact malformedBaseOracle_post witnessOracle name w args w' v hname hans
+
+theorem pinned_write_full_failure_witness :
+    WriteOracleContract writeFullFailureOracle ∧
+    WriteFailureFirstAnswer ∧
+    ∃ st' : WState,
+      runUnit witnessCtx writeFullFailureOracle "write_full" "write_full"
+        witnessFuel failureWitnessState
+        [.int 0, .ptr witnessFailureBuf 0, .int (witnessRowBytes.length : Int)] =
+        .ok (st', .int (-1)) ∧
+      st'.world.files witnessMapPathBytes = [] ∧
+      Sealean.C.Source.Admission.readErrno st'.obj.mem =
+        .ok (some Sealean.Extern.Errno.eio) := by
+  refine ⟨writeFullFailureOracle_contract, writeFullFailure_firstAnswer, ?_⟩
+  rw [witnessCtx_eq_reqFast]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals (try rfl)
+
+theorem pinned_refusal_exit_boundary_witness :
+    ErrorReportOracleContract refusalOracle ∧
+    ExitBoundaryOracleContract refusalOracle ∧
+    (∃ st' : WState,
+      runUnit witnessCtx refusalOracle "newuidmap" "verify_ranges"
+        witnessFuel failureWitnessState
+        [.ptr witnessPwBlock 0, .int 1, .ptr witnessRefusalRangeBlock 0] =
+        .ok (st', Sealean.C.Source.Admission.exitBoundaryVal 1)) := by
+  refine ⟨(failurePathOracle_contracts witnessOracle).1,
+    (failurePathOracle_contracts witnessOracle).2, ?_⟩
+  rw [witnessCtx_eq_reqFast]
+  refine ⟨?_, ?_⟩
+  all_goals (try rfl)
+
+theorem pinned_row_allocation_failure_witness :
+    ErrorReportOracleContract allocFailureOracle ∧
+    (∃ st' : WState,
+      runUnit witnessCtx allocFailureOracle "idmapping" "get_map_ranges"
+        witnessFuel failureWitnessState
+        [.int 1, .int 3, .ptr witnessArgvBlock 0] =
+        .ok (st', .ptr 0 0)) := by
+  refine ⟨(failurePathOracle_contracts (writeAllocFailOracle witnessOracle)).1, ?_⟩
+  rw [witnessCtx_eq_reqFast]
+  refine ⟨?_, ?_⟩
+  all_goals (try rfl)
+
+theorem pinned_malformed_input_refusal_witness :
+    parseRows malformedInputs = none ∧
+    verifyInputs pilotTwoRow malformedInputs = none ∧
+    (∀ m : Mem,
+      newuidmapWrite pilotTwoRow malformedInputs m = .rejected ∧
+        ¬ WriteResult.IsRequest (newuidmapWrite pilotTwoRow malformedInputs m)) ∧
+    (∀ (m : Mem) (steps : List WriteStep),
+      cPilotFlow pilotTwoRow 1 3 malformedInputs true m steps = .noRequest) ∧
+    ErrorReportOracleContract malformedOracle ∧
+    Base0OracleContract malformedOracle ∧
+    (∃ st' : WState,
+      runUnit witnessCtx malformedOracle "idmapping" "get_map_ranges"
+        witnessFuel malformedWitnessState
+        [.int 1, .int 3, .ptr malformedArgvBlock 0] =
+        .ok (st', .ptr 0 0)) := by
+  have hparse : parseRows malformedInputs = none := by decide
+  have hvi : verifyInputs pilotTwoRow malformedInputs = none := by
+    simp [verifyInputs, hparse]
+  have hrej : ∀ m : Mem,
+      newuidmapWrite pilotTwoRow malformedInputs m = .rejected ∧
+        ¬ WriteResult.IsRequest (newuidmapWrite pilotTwoRow malformedInputs m) := by
+    intro m
+    have h := flow_parse_reject (v := pilotTwoRow) (is := malformedInputs)
+      (ranges := 1) (argc := 3) (by decide) (by decide) (by decide) hparse m []
+    exact ⟨h.2.2.1, h.2.2.2⟩
+  have hflow : ∀ (m : Mem) (steps : List WriteStep),
+      cPilotFlow pilotTwoRow 1 3 malformedInputs true m steps = .noRequest := by
+    intro m steps
+    exact (flow_parse_reject (v := pilotTwoRow) (is := malformedInputs)
+      (ranges := 1) (argc := 3) (by decide) (by decide) (by decide) hparse
+      m steps).1
+  refine ⟨hparse, hvi, hrej, hflow, malformedOracle_errorReport,
+    malformedOracle_base0, ?_⟩
+  rw [witnessCtx_eq_reqFast]
+  refine ⟨?_, ?_⟩
+  all_goals (try rfl)
+
+theorem pinned_buffer_allocation_exit_boundary_witness :
+    ErrorReportOracleContract allocFailureOracle ∧
+    ExitBoundaryOracleContract allocFailureOracle ∧
+    ∃ (stMap stVerify stExit : WState) (mapsPtr : Val),
+      runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges" witnessFuel
+        failureWitnessState [.int 1, .int 3, .ptr witnessArgvBlock 0] =
+          .ok (stMap, mapsPtr) ∧
+      runUnit witnessCtx witnessOracle "newuidmap" "verify_ranges" witnessFuel
+        stMap [.ptr witnessPwBlock 0, .int 1, mapsPtr] =
+          .ok (stVerify, .undef) ∧
+      runUnit witnessCtx allocFailureOracle "idmapping" "write_mapping" witnessFuel
+        stVerify [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
+          .int (witnessPwUid : Int)] =
+        .ok (stExit, Sealean.C.Source.Admission.exitBoundaryVal 13) := by
+  refine ⟨(failurePathOracle_contracts (writeAllocFailOracle witnessOracle)).1,
+    (failurePathOracle_contracts (writeAllocFailOracle witnessOracle)).2, ?_⟩
+  rw [witnessCtx_eq_reqFast]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals (try rfl)
+
+theorem pinned_exercised_paths_defined :
+    witnessFuel = 1024 ∧
+    (∃ stEnd : WState,
+      runProgram witnessCtx witnessOracle "d2Witness" witnessFuel
+        witnessState witnessEntryArgs = .ok (stEnd, .int 0)) ∧
+    (∃ stEnd : WState,
+      runUnit witnessCtx writeFullFailureOracle "write_full" "write_full"
+        witnessFuel failureWitnessState
+        [.int 0, .ptr witnessFailureBuf 0, .int (witnessRowBytes.length : Int)] =
+        .ok (stEnd, .int (-1))) ∧
+    (∃ stEnd : WState,
+      runUnit witnessCtx refusalOracle "newuidmap" "verify_ranges"
+        witnessFuel failureWitnessState
+        [.ptr witnessPwBlock 0, .int 1, .ptr witnessRefusalRangeBlock 0] =
+        .ok (stEnd, Sealean.C.Source.Admission.exitBoundaryVal 1)) ∧
+    (∃ stEnd : WState,
+      runUnit witnessCtx allocFailureOracle "idmapping" "get_map_ranges"
+        witnessFuel failureWitnessState
+        [.int 1, .int 3, .ptr witnessArgvBlock 0] =
+        .ok (stEnd, .ptr 0 0)) ∧
+    (∃ stEnd : WState,
+      runUnit witnessCtx malformedOracle "idmapping" "get_map_ranges"
+        witnessFuel malformedWitnessState
+        [.int 1, .int 3, .ptr malformedArgvBlock 0] =
+        .ok (stEnd, .ptr 0 0)) ∧
+    ∃ (stMap stVerify stEnd : WState) (mapsPtr : Val),
+      runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges" witnessFuel
+        failureWitnessState [.int 1, .int 3, .ptr witnessArgvBlock 0] =
+          .ok (stMap, mapsPtr) ∧
+      runUnit witnessCtx witnessOracle "newuidmap" "verify_ranges" witnessFuel
+        stMap [.ptr witnessPwBlock 0, .int 1, mapsPtr] =
+          .ok (stVerify, .undef) ∧
+      runUnit witnessCtx allocFailureOracle "idmapping" "write_mapping" witnessFuel
+        stVerify [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
+          .int (witnessPwUid : Int)] =
+        .ok (stEnd, Sealean.C.Source.Admission.exitBoundaryVal 13) := by
+  obtain ⟨_, stSuccess, hSuccess, _⟩ := witness_fuel_bound
+  obtain ⟨_, _, stWrite, hWrite, _, _⟩ := pinned_write_full_failure_witness
+  obtain ⟨_, _, stRefusal, hRefusal⟩ := pinned_refusal_exit_boundary_witness
+  obtain ⟨_, stRowAlloc, hRowAlloc⟩ := pinned_row_allocation_failure_witness
+  obtain ⟨_, _, _, _, _, _, stMalformed, hMalformed⟩ :=
+    pinned_malformed_input_refusal_witness
+  obtain ⟨_, _, stMap, stVerify, stExit, mapsPtr, hGet, hVerify, hWriteMap⟩ :=
+    pinned_buffer_allocation_exit_boundary_witness
+  refine ⟨rfl, ⟨stSuccess, hSuccess⟩, ⟨stWrite, hWrite⟩,
+    ⟨stRefusal, hRefusal⟩, ⟨stRowAlloc, hRowAlloc⟩,
+    ⟨stMalformed, hMalformed⟩, ⟨stMap, stVerify, stExit, mapsPtr,
+      hGet, hVerify, hWriteMap⟩⟩
+
 end Sealean.Newuidmap.Bridge

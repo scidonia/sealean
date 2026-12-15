@@ -23,11 +23,15 @@ transcription is [newuidmap-refinement-units.md](newuidmap-refinement-units.md)
   caller-side allocation-failure fact (§4); the harness and kernel receipt
   (§8).
 - **Not claimed.** No committed or emitted source `Program` for the closure's
-  `write_full` body; no executor run of that body; no heap or block
-  correspondence between the executor's `WState.obj.mem` and the source `Mem`;
-  no compiler, binary, ABI, linker or machine-code correspondence; no kernel
-  application; no claim about the target file's bytes. §6 says exactly which
-  half of the item's outcome is open.
+  `write_full` body and no all-input whole-body executor correspondence; no
+  heap or block correspondence between the executor's `WState.obj.mem` and the
+  source `Mem`; no compiler, binary, ABI, linker or machine-code
+  correspondence; no kernel application; no claim about the target file's
+  bytes. The pinned typed `write_full` failure arm is executed by `runUnit` in
+  `pinned_write_full_failure_witness`, recorded on
+  [newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md);
+  §6 says exactly which whole-body/all-input half of the item's outcome
+  remains open.
 - **Owned paths.** `Sealean/Newuidmap/Bridge/Write.lean`,
   `tests/newuidmap/bridge/write`, and this page.
 
@@ -211,9 +215,14 @@ Three facts bound the C-execution half of the item's outcome, each pinned:
 
 The item's all-input statement is therefore closed at the transcription and
 model boundary (§4) and at the per-call execution (§5), and its whole-body
-C-execution half is the named residual G1–G3. It is not a conditional theorem
-with a heap premise: G3 is the absence of a relation, not a hypothesis a later
-proof could discharge from `ExecutorRefines`.
+C-execution half is the named residual G1–G3. The pinned typed `write_full`
+body's failure arm is executed directly by `runUnit` in
+`pinned_write_full_failure_witness` on
+[newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md);
+G1–G3 remain the emitted-`Program`, value-only-observable and
+heap-correspondence gaps for an all-input whole-body claim. It is not a
+conditional theorem with a heap premise: G3 is the absence of a relation, not
+a hypothesis a later proof could discharge from `ExecutorRefines`.
 
 The page's checked counts are census rows: 18, guard rows: 9, residuals: 3.
 
@@ -227,7 +236,8 @@ The page's checked counts are census rows: 18, guard rows: 9, residuals: 3.
 | frozen `write` row classification and the `EINTR` gap | proved |
 | concrete `write` extern steps, full write and `EIO` | proved |
 | executor transfer at a value-determined observable | proved |
-| executor run of the `write_full` body | open: G1–G3 |
+| pinned typed `write_full` failure-arm `runUnit` execution | proved: `pinned_write_full_failure_witness` on [newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md) |
+| all-input whole-body executor refinement of `write_full` | open: G1–G3 |
 
 The item's outcome is partial: proved at the observable the model owns and open
 at the whole-body C execution; the open half is exactly G1–G3, each with its
@@ -349,30 +359,34 @@ printed `source gate OK` with 16 axiom reports.
   `WState`/errno cell and makes no endpoint call. `writeCall_captured_post` is
   the proved conditional frozen-row consequence: `writePost` over an
   uncaptured full `World` is not publicly reconstructed. The measured pinned
-  executor's `write_full` compares its `i64` return `w` against a `-1` literal
-  typed `i32`: `CTy.convert .i64 (.int (-1))` yields
-  `18446744073709551615` while the `i32` unary-minus yields `4294967295`, so
-  the comparison is false and an oracle answer `.int (-1)` does not enter the
-  failure arm. Because `writeCallOutcomeValidB` admits only `.int len` or
-  `.int (-1)` with `EIO`, no real pinned failure-arm capture can satisfy the
-  gate and reach `.ok`; no pinned failure-path capture witness is claimed.
-  The success capture reaches `.ok`, the target-fault sentinel reaches
-  `.error .invalidCast`, and `write_mapping` under
-  `writeAllocFailOracle witnessOracle` reaches `.error .undefinedValue`
-  (non-`invalidCast`). The pinned `get_map_ranges` run under
-  `writeCallFaultOracle (writeAllocFailOracle witnessOracle)` also reaches
-  `.error .undefinedValue`, not `.ok`, because the null-`calloc` branch calls
-  `fprintf`, delegated to `witnessOracle` (which lacks `fprintf`). The row
-  allocation exit is therefore an existential non-`invalidCast` fault fact.
+  executor's `write_full` comparison defect is fixed by `CTy.convertFrom` and
+  the `applyBin` comparison conversion; the pinned failure arm is witnessed by
+  `pinned_write_full_failure_witness` on
+  [newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md).
+  The pinned body tests `*__errno_location() == 4` (`EINTR = 4`), not EIO,
+  while the frozen write failure row sets `EIO = 5`; a single `-1`/`EIO`
+  oracle answer therefore takes `return -1` immediately, returns `.int (-1)`
+  through the signed `i32` return slot, writes no bytes and leaves errno
+  `EIO`, and the retry branch is unreachable under a faithful
+  `WriteOracleContract`. The missing `fprintf`/`vfprintf`/`exit` oracle
+  answers are modeled by `ErrorReportPost`/`ErrorReportOracleContract` and
+  `ExitBoundaryPost`/`ExitBoundaryOracleContract` with the named exit-boundary
+  sentinel, so the refusal, row-allocation and buffer-allocation witness runs
+  finish `.ok` (with `exitBoundaryVal 1` or `13`), and the malformed-input run
+  finishes `.ok` returning null. The finite captured record still does not
+  reconstruct the full call-time `World`, and `writeCall_captured_post` is
+  still only the conditional frozen-row consequence.
 - **Owned paths.** `Sealean/Newuidmap/Bridge/Write.lean`,
   `Sealean/Newuidmap/Bridge/WriteRequest.lean` (new),
   `tests/newuidmap/bridge/write`, `tests/newuidmap/bridge/writereq` (new),
   and this page.
-- **Counts.** The pinned write-request census has 81 declarations (4 in
-  `Write.lean` plus 77 public declarations in `WriteRequest.lean`) and the
-  fixture file has 21 guard rows; the page records `writereq census rows: 81`
-  and `writereq guard rows: 21`. The S4 section keeps its own `census rows:
-  18`, `guard rows: 9` and G1–G3 rows.
+- **Counts.** The D4 census retained in §16 has 81 declarations (4 in
+  `Write.lean` plus 77 public declarations in `WriteRequest.lean`) and 21 D4
+  guard rows; the active expanded failure-path gate census has 115
+  declarations and 33 guard rows and is recorded on
+  [newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md)
+  with `writereq census rows: 115` and `writereq guard rows: 33`. The S4
+  section keeps its own `census rows: 18`, `guard rows: 9` and G1–G3 rows.
 
 ## 11. Shared parsed mapping-array relation and call-time capture
 
@@ -1083,54 +1097,57 @@ map-file path block, `WriteOracleContract`, `WitnessOracleContract`,
 success outcome gate, decode and `Authorized`), `pinned_selfmap_witness`
 (pinned singleton self-map branch plus the model request, prefix, decode and
 authorization) and `pinned_refusal_witness` (pinned `verify_range` refusal plus
-model rejection and transcription `.noRequest`). The measured pinned executor
-limitation on the `write_full` `-1` comparison bars a pinned failure-arm
-capture witness; only the conditional failure branch over arbitrary
-`WriteOracleContract` answers is claimed.
+model rejection and transcription `.noRequest`). The measured pinned executor limitation on the `write_full` `-1` comparison is
+resolved by the failure-path conversion fix and pinned failure-arm witness on
+[newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md).
 
 ## 15. Harnesses and negative controls
 
 The existing S4 harness `tests/newuidmap/bridge/write/run.sh` is preserved: its
 18-name census, 9 guard rows, 3 gap rows, negative controls and page checks all
-remain, with `source-digest.tsv` refreshed for the new `Write.lean` bytes and
-D4 tokens added to `required-docs.txt`.
+remain, with `source-digest.tsv` unchanged for the `Write.lean` bytes and the
+failure-path cross-reference tokens added to `required-docs.txt`.
 
-The new harness is `tests/newuidmap/bridge/writereq/run.sh`, with modes
-`--axioms`, `--fixtures`, `--digest`, `--docs`, `--negative` and `--all`
-(default all). It:
+The active failure-path harness is `tests/newuidmap/bridge/writereq/run.sh`,
+with modes `--axioms`, `--fixtures`, `--digest`, `--docs`, `--negative` and
+`--all` (default all). It:
 
-- builds `Sealean.Newuidmap.Bridge.WriteRequest` (and its imported
-  `Sealean.Newuidmap.Bridge.Write`), scans `WriteRequest.lean` and `Write.lean`
-  for `sorry`, `sorryAx`, `native_decide` and new `axiom`, and checks the
-  declaration census of 81 names;
+- builds `Sealean.Newuidmap.Bridge.WriteRequest` (together with its changed
+  `Eval.lean` and `Exec.lean` dependencies), scans `WriteRequest.lean`,
+  `Write.lean`, `Eval.lean` and `Exec.lean` for `sorry`, `sorryAx`,
+  `native_decide` and `axiom`, and checks the 115-name census over those four
+  modules;
 - elaborates `Check.lean` and requires exactly one `#print axioms` report for
-  each of the 81 census names within `{propext, Classical.choice, Quot.sound}`
-  with no `sorryAx`, and compares the page table with the reports;
-- elaborates `Fixtures.lean` and enforces its 21 `#guard` rows, covering the
-  witness row, request encoding, parser rows, self-map lengths, fuel, call
-  state, capture record and exact nine-row entries, injection and length,
-  outcome-gate acceptance/rejection, exact target delegation and capture-log
-  equality, non-target preservation with the failure-tail stubs, witness-oracle
-  success fields, allocation-failure oracle answers, target-fault oracle
-  answer and the row-allocation non-`invalidCast` fact;
-- checks `source-digest.tsv` over `Write.lean`, `WriteRequest.lean`,
-  `Check.lean`, `Fixtures.lean` and `run.sh`;
-- checks the page's required tokens and its `writereq` census and guard counts;
+  each of the 115 census names within `{propext, Classical.choice, Quot.sound}`
+  with no `sorryAx`, and compares the active axiom table on
+  [newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md)
+  with the reports;
+- elaborates `Fixtures.lean` and enforces its 33 `#guard` rows: the 21 D4
+  write-request rows plus 12 failure-path rows covering conversion, exit
+  boundary, malformed input, failure-path oracles, concrete run outcomes,
+  fuel/state facts and request-byte/block regression;
+- checks `source-digest.tsv` over `Eval.lean`, `Exec.lean`, `Write.lean`,
+  `WriteRequest.lean`, `Check.lean`, `Fixtures.lean` and `run.sh`;
+- checks the failure-paths page's required tokens and counts;
 - runs positive-control-guarded negative controls: a duplicated census report,
-  a falsified guard (both the witness-fuel and probe-marker mutations), a stale
-  page token and stale census/guard counts, a mutated source digest, injected
-  forbidden tokens (`sorry`, `sorryAx`, `native_decide`, `axiom`) and a
-  failing `lake env lean` stub.
+  falsified guards (witness-fuel, probe-marker and exit-boundary mutations),
+  stale page token/census/guard counts and a stale page axiom cell, a mutated
+  source digest, injected forbidden tokens (`sorry`, `sorryAx`,
+  `native_decide`, `axiom`) and a failing `lake env lean` stub.
 
-The observed remote gate output on the copied worker bytes is recorded in the
-D4 receipt section below.
+The D4-era 81-declaration/21-guard table and D4 receipts remain as historical
+records in §16–§17; active gate results and module receipts are on
+[newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md)
+§8–§9.
 
 ## 16. Axiom census for the 81 pinned write-request declarations
 
-The following table is the kernel assumption report produced by
-`lake env lean tests/newuidmap/bridge/writereq/Check.lean` on the worker. The
-harness compares every row with the report it parses, so a row that overstates
-its set fails the gate; no row contains `sorryAx`.
+The following table is the historical D4 81-declaration kernel assumption
+report produced by `lake env lean tests/newuidmap/bridge/writereq/Check.lean`
+on the worker. The harness compares every row with the report it parses, so a
+row that overstates its set fails the gate; no row contains `sorryAx`. The
+active expanded 115-declaration census and its axiom table are on
+[newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md).
 
 | declaration | axioms |
 | --- | --- |
@@ -1218,6 +1235,11 @@ its set fails the gate; no row contains `sorryAx`.
 
 ## 17. D4 module digests and receipts
 
+The active failure-path module receipts for `Eval.lean`, `Exec.lean` and
+`WriteRequest.lean` are on
+[newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md)
+§9; the D4 receipts below remain the historical 81-declaration records.
+
 The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
 changes that module additively, so the D4 module digests below are the new byte
 identities. Both D4 receipts come from one fresh whole-module build of the
@@ -1241,7 +1263,8 @@ every row, no `sorryAx`, and 22/77 assumption rows respectively (the axiom
 report JSON hashes are `2e3a7ece0b055ad795f0b244f3dc4410264795f08ff80f3f841915991c18672a`
 and `517253ae05af6771d2de0725c144f618698b34e0dff6d0ff2749ea63e4573103`).
 
-Observed remote harness runs on the committed bytes under Lean 4.35.0:
+Historical D4 remote harness observations on the D4 committed bytes under Lean
+4.35.0 (not the active failure-path state):
 
 - `lake env lean tests/newuidmap/bridge/writereq/Check.lean`: exit 0, one
   `#print axioms` report for each of the 81 declarations in the §16 table, no
@@ -1256,7 +1279,8 @@ Observed remote harness runs on the committed bytes under Lean 4.35.0:
   `36 passed, 0 failed` (the 18-name census, 9 guard rows, 3 gap rows and all
   controls remain green).
 
-Full remote gates on the delivered module and harness bytes: `lake build`
+Historical D4 full remote gates on the D4 module and harness bytes (including
+the D4 `Build completed successfully (126 jobs).` record): `lake build`
 reported `Build completed successfully (126 jobs).`; `tests/checks/axioms.sh`
 exited 0; write harness `36 passed, 0 failed`; writereq harness
 `96 passed, 0 failed` (81 reports, 21 guard rows); conversion and serialization
@@ -1264,9 +1288,15 @@ gates exited 0; authorization gate reported 47 reports, 13 unmutated body rows
 and passed negative and docs modes; environment and backend gates exited 0;
 pilot `--all` exited 0; pinned gate `37 passed, 0 failed`; pinned witness gate
 `10 passed, 0 failed`; coverage ladder, docs, axioms and negative gates exited
-0; and `tools/check_parser_source.sh --gate` printed `source gate OK`. The
+0; and `tools/check_parser_source.sh --gate` printed `source gate OK`. The D4
 gate log on the module and harness bytes is
 `evidence-d4/final-gates-6724640.log` (sha256
 `9e0c09291af3bdad90f26b7db0a3492d8f082bcd6aad8bb13d2d201e37db7ec5`);
 the same gate script is rerun on the final documentation HEAD and kept beside
 it.
+
+The active failure-path state is recorded on
+[newuidmap-semantics-failure-paths.md](newuidmap-semantics-failure-paths.md)
+§8–§9: 115 reports, 33 guard rows, `60 passed, 0 failed` for writereq,
+`38 passed, 0 failed` for the write harness, and fresh `Eval.lean`,
+`Exec.lean` and `WriteRequest.lean` receipts.

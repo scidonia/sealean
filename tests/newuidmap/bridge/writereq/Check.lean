@@ -2,7 +2,8 @@
 The axiom census for the pinned write-request formalization.
 
 `run.sh` builds `Sealean.Newuidmap.Bridge.WriteRequest` and
-`Sealean.Newuidmap.Bridge.Write`, scans both modules for forbidden tokens,
+`Sealean.Newuidmap.Bridge.Write`, scans those modules plus `Eval.lean` and
+`Exec.lean` for forbidden tokens,
 elaborates this file and `Fixtures.lean`, and requires exactly one
 `#print axioms` report per listed declaration, naming only the repository's
 allowed axioms with no `sorryAx`. The fixture rows live in `Fixtures.lean`; the
@@ -95,3 +96,37 @@ open Sealean.Newuidmap.Bridge
 #print axioms pinned_write_request_witness
 #print axioms pinned_selfmap_witness
 #print axioms pinned_refusal_witness
+#print axioms Sealean.C.Source.Admission.CTy.convertFrom
+#print axioms Sealean.C.Source.Admission.CTy.convertFrom_i32_i64_neg_one
+#print axioms Sealean.C.Source.Admission.applyBin_eq_i64_i32_neg_one
+#print axioms Sealean.C.Source.Admission.exitBoundaryBlock
+#print axioms Sealean.C.Source.Admission.exitBoundaryVal
+#print axioms Sealean.C.Source.Admission.isExitBoundaryVal
+#print axioms Sealean.C.Source.Admission.ExitBoundaryResult
+#print axioms Sealean.C.Source.Admission.isExitBoundaryVal_eq_some_iff
+#print axioms formatBlockLive
+#print axioms ErrorReportPost
+#print axioms ErrorReportOracleContract
+#print axioms ExitBoundaryPost
+#print axioms ExitBoundaryOracleContract
+#print axioms failurePathOracle
+#print axioms failurePathOracle_contracts
+#print axioms witnessFailureBuf
+#print axioms writeEioFailureOracle
+#print axioms writeFullFailureOracle
+#print axioms WriteFailureFirstAnswer
+#print axioms refusalOracle
+#print axioms allocFailureOracle
+#print axioms malformedUpperBytes
+#print axioms malformedInputs
+#print axioms malformedBaseOracle
+#print axioms malformedOracle
+#print axioms failureWitnessState
+#print axioms malformedWitnessState
+#print axioms malformedArgvBlock
+#print axioms pinned_write_full_failure_witness
+#print axioms pinned_refusal_exit_boundary_witness
+#print axioms pinned_row_allocation_failure_witness
+#print axioms pinned_malformed_input_refusal_witness
+#print axioms pinned_buffer_allocation_exit_boundary_witness
+#print axioms pinned_exercised_paths_defined

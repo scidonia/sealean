@@ -378,6 +378,28 @@ def openFrame (ctx : ExecCtx) (f : FuncRef) (args : List Val) (st : WState) :
   | .error e => .error e
   | .ok st2 => .ok (st2, frame)
 
+/-! ## Exit boundary -/
+
+def exitBoundaryBlock : Block := 2 ^ 24
+
+def exitBoundaryVal (code : Nat) : Val := .ptr exitBoundaryBlock code
+
+def isExitBoundaryVal : Val → Option Nat
+  | .ptr b o => if b = exitBoundaryBlock then some o else none
+  | _ => none
+
+def ExitBoundaryResult (v : Val) : Prop :=
+  ∃ code : Nat, v = exitBoundaryVal code
+
+theorem isExitBoundaryVal_eq_some_iff {v : Val} {code : Nat} :
+    isExitBoundaryVal v = some code ↔ v = exitBoundaryVal code := by
+  cases v with
+  | undef => simp [isExitBoundaryVal, exitBoundaryVal]
+  | int x => simp [isExitBoundaryVal, exitBoundaryVal]
+  | ptr b o =>
+      by_cases hb : b = exitBoundaryBlock <;>
+        simp [isExitBoundaryVal, exitBoundaryVal, hb]
+
 /-! ## Extern calls and the errno cell -/
 
 /-- An errno code as the integer the errno cell holds; "no error" is zero. -/
@@ -611,9 +633,17 @@ def runFunctionWith (ctx : ExecCtx) (o : ExternOracle) (m : Machine) :
                   let st3 := match st2.frames with
                     | _ :: rest => { st2 with frames := rest }
                     | [] => st2
-                  match finishReturn frame st3 fl with
-                  | .error e => .error e
-                  | .ok (st4, v) => .ok (st4, .normal, some v)
+                  match fl with
+                  | .ret (some v) =>
+                      match isExitBoundaryVal v with
+                      | some _ => (EvalM.ret (some v)) st3
+                      | none => match finishReturn frame st3 fl with
+                          | .error e => .error e
+                          | .ok (st4, v) => .ok (st4, .normal, some v)
+                  | _ =>
+                      match finishReturn frame st3 fl with
+                      | .error e => .error e
+                      | .ok (st4, v) => .ok (st4, .normal, some v)
 
 /-- Dispatch a library call through the extern step and convert its value to
 the call expression's type. -/
@@ -621,9 +651,12 @@ def externCall (o : ExternOracle) (st : WState) (name : String)
     (vs : List Val) (ty : CTy) : EvalM Val := do
   match externStep o st name vs with
   | .error e => EvalM.fail e
-  | .ok (st', v) => do
-      EvalM.set st'
-      convertM ty v
+  | .ok (st', v) =>
+      match isExitBoundaryVal v with
+      | some _ => EvalM.abort st' (some v)
+      | none => do
+          EvalM.set st'
+          convertM ty v
 
 /-- Dispatch one call. A declaration of a library signature that has no
 project definition in the link table is dispatched through the extern step, so
@@ -712,6 +745,10 @@ def runDef (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat) (f : FuncRef)
   match runFunctionWith ctx o (machineAt ctx o fuel) fuel f args st with
   | .error e => .error e
   | .ok (st', .normal, some v) => .ok (st', v)
+  | .ok (st', .ret (some v), _) =>
+      match isExitBoundaryVal v with
+      | some _ => .ok (st', v)
+      | none => .error .fellOffEnd
   | .ok (_, _, _) => .error .fellOffEnd
 
 /-- Run the program's entry function with a small argument list. -/

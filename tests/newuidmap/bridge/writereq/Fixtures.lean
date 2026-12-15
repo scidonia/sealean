@@ -206,4 +206,90 @@ private def fixtureStubOk (oracle : ExternOracle) (w : Sealean.Extern.World)
       decide (Sealean.Fault.undefinedValue ≠ Sealean.Fault.invalidCast)
   | none => false)
 
+#guard
+  match CTy.convertFrom .i32 .i64 (.int (Val.normalize 32 (-1))),
+        applyBin witnessState.obj .eq .i32 .i64 .i32
+          (.int (Val.normalize 64 (-1))) (.int (Val.normalize 32 (-1))) with
+  | .ok (.int x), .ok (.int y) =>
+      x == Val.normalize 64 (-1) && y == 1 &&
+      Val.signedValue 32 (Val.normalize 32 (-1)) == -1
+  | _, _ => false
+#guard
+  isExitBoundaryVal (exitBoundaryVal 1) == some 1 &&
+  isExitBoundaryVal (exitBoundaryVal 13) == some 13 &&
+  isExitBoundaryVal (.int 0) == none
+#guard decide (parseRows malformedInputs = none) &&
+  (match malformedInputs with
+   | [r] => r.upper == ['x'] && r.lower == ['1', '0', '0', '0'] &&
+            r.count == ['1']
+   | _ => false)
+#guard
+  (match failurePathOracle witnessOracle failureWitnessState.world "exit" [.int 1] with
+   | some (_, v) => v == Sealean.C.Source.Admission.exitBoundaryVal 1
+   | none => false) &&
+  (match failurePathOracle witnessOracle failureWitnessState.world "fprintf"
+      [.ptr 0 0, .ptr 1000 0, .int 0] with
+   | some (_, v) => v == .int (-1)
+   | none => false)
+#guard
+  match runUnit witnessCtx writeFullFailureOracle "write_full" "write_full"
+      witnessFuel failureWitnessState
+      [.int 0, .ptr witnessFailureBuf 0, .int (witnessRowBytes.length : Int)] with
+  | .ok (st, v) =>
+      v == .int (-1) &&
+      st.world.files witnessMapPathBytes == [] &&
+      (match Sealean.C.Source.Admission.readErrno st.obj.mem with
+       | .ok e => e == some Sealean.Extern.Errno.eio
+       | .error _ => false)
+  | .error _ => false
+#guard
+  match runUnit witnessCtx refusalOracle "newuidmap" "verify_ranges"
+      witnessFuel failureWitnessState
+      [.ptr witnessPwBlock 0, .int 1, .ptr witnessRefusalRangeBlock 0] with
+  | .ok (_, v) => v == Sealean.C.Source.Admission.exitBoundaryVal 1
+  | .error _ => false
+#guard
+  match runUnit witnessCtx allocFailureOracle "idmapping" "get_map_ranges"
+      witnessFuel failureWitnessState
+      [.int 1, .int 3, .ptr witnessArgvBlock 0] with
+  | .ok (_, v) => v == .ptr 0 0
+  | .error _ => false
+#guard
+  match runUnit witnessCtx malformedOracle "idmapping" "get_map_ranges"
+      witnessFuel malformedWitnessState
+      [.int 1, .int 3, .ptr malformedArgvBlock 0] with
+  | .ok (_, v) => v == .ptr 0 0
+  | .error _ => false
+#guard
+  (match runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges" witnessFuel
+      failureWitnessState [.int 1, .int 3, .ptr witnessArgvBlock 0] with
+   | .ok (stMap, mapsPtr) =>
+       (match runUnit witnessCtx witnessOracle "newuidmap" "verify_ranges" witnessFuel
+          stMap [.ptr witnessPwBlock 0, .int 1, mapsPtr] with
+        | .ok (stVerify, _) =>
+            (match runUnit witnessCtx allocFailureOracle "idmapping" "write_mapping"
+                witnessFuel stVerify
+                [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
+                 .int (witnessPwUid : Int)] with
+             | .ok (_, v) => v == Sealean.C.Source.Admission.exitBoundaryVal 13
+             | .error _ => false)
+        | .error _ => false)
+   | .error _ => false)
+#guard
+  match runProgram witnessCtx witnessOracle "d2Witness" witnessFuel
+      witnessState witnessEntryArgs with
+  | .ok (_, v) => v == .int 0
+  | .error _ => false
+#guard
+  witnessFuel == 1024 &&
+  failureWitnessState.obj.mem.next == 32 &&
+  (failureWitnessState.obj.mem.blocks witnessFailureBuf).isSome
+#guard
+  decide (requestBytes [witnessBridgeParsedRow] = witnessRowBytes) &&
+  decide ((witnessFailureBuf : Block) = 512) &&
+  (List.range witnessRowBytes.length).all (fun i =>
+    match failureWitnessState.obj.mem.cell? witnessFailureBuf i with
+    | some (.byte u) => u == witnessRowBytes.getD i 0
+    | _ => false)
+
 end Sealean.Newuidmap.Bridge
