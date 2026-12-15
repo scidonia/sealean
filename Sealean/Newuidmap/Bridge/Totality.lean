@@ -6697,6 +6697,369 @@ private theorem gmr_applyBin_sub_u64_u32 (obj : ObjMem) (b : Int)
   have hp : (2 : Int) ^ 64 = 18446744073709551616 := by decide
   rw [hp]
 
+private theorem ev_bind_normal' {α β : Type} {f : EvalM α} {g : α → EvalM β}
+    {st st' : WState} {a : α} (h : f st = .ok (st', .normal, some a)) :
+    EvalM.bind f g st = g a st' := by
+  unfold EvalM.bind
+  rw [h]
+
+private theorem gmr_eval_max_count_cond
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) (f : Frame)
+    (mapBlk : Block) (mapOff : Offset) (l u : Int)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hload : loadScalar st.obj { block := f.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
+    (hloadL : loadScalar st.obj { block := mapBlk, off := mapOff + 8 } .u64 =
+      .ok (.int l))
+    (hloadU : loadScalar st.obj { block := mapBlk, off := mapOff } .u64 =
+      .ok (.int u))
+    (hl0 : 0 ≤ l) (hl1 : l < (2 : Int) ^ 64)
+    (hu0 : 0 ≤ u) (hu1 : u < (2 : Int) ^ 64) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 6)
+      (.cond
+        (.binary .gt
+          (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+            "map_range" "lower" 8 none none .u64)
+          (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+            "map_range" "upper" 0 none none .u64)
+          .i32)
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          "map_range" "lower" 8 none none .u64)
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          "map_range" "upper" 0 none none .u64)
+        .u64) st =
+      .ok (st, .normal, some (.int (if l > u then l else u))) := by
+  have hl4 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" "lower" 8 none none .u64) st =
+      .ok (st, .normal, some (.int l)) :=
+    gmr_eval_memberPtr_read_u64_m ctx h (fuel + 1) "lower" 8 l st f mapBlk mapOff
+      hframe hloc hload hloadL
+  have hu4 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" "upper" 0 none none .u64) st =
+      .ok (st, .normal, some (.int u)) :=
+    gmr_eval_memberPtr_read_u64_m ctx h (fuel + 1) "upper" 0 u st f mapBlk mapOff
+      hframe hloc hload hloadU
+  have hcond : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5)
+      (.binary .gt
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          "map_range" "lower" 8 none none .u64)
+        (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+          "map_range" "upper" 0 none none .u64)
+        .i32) st =
+      .ok (st, .normal, some (.int (if l > u then 1 else 0))) := by
+    rw [totality_evalExpr_binary ctx h (fuel + 4) .gt _ _ .i32]
+    rw [totality_evalM_bind_apply]
+    rw [ev_bind_normal' hl4]
+    dsimp only
+    rw [totality_evalM_bind_apply]
+    rw [ev_bind_normal' hu4]
+    rw [totality_evalM_bind_apply]
+    unfold EvalM.bind
+    rw [totality_evalM_get_apply]
+    dsimp only
+    simp only [TExpr.ty]
+    rw [gmr_applyBin_gt_u64 st.obj l u hl0 hl1 hu0 hu1]
+    rfl
+  rw [totality_evalExpr_cond ctx h (fuel + 5) _ _ _ .u64]
+  rw [totality_evalM_bind_apply]
+  rw [ev_bind_normal' hcond]
+  rw [gmr_truthy_int]
+  rw [totality_evalM_bind_apply]
+  rw [ev_pure_bind_apply']
+  have hl5 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" "lower" 8 none none .u64) st =
+      .ok (st, .normal, some (.int l)) :=
+    gmr_eval_memberPtr_read_u64_m ctx h (fuel + 2) "lower" 8 l st f mapBlk mapOff
+      hframe hloc hload hloadL
+  have hu5 : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" "upper" 0 none none .u64) st =
+      .ok (st, .normal, some (.int u)) :=
+    gmr_eval_memberPtr_read_u64_m ctx h (fuel + 2) "upper" 0 u st f mapBlk mapOff
+      hframe hloc hload hloadU
+  have hcvL : CTy.convert .u64 (.int l) = .ok (.int l) := by
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    rw [probe_normalize_64_of_lt hl0 hl1]
+  have hcvU : CTy.convert .u64 (.int u) = .ok (.int u) := by
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    rw [probe_normalize_64_of_lt hu0 hu1]
+  by_cases hlu : l > u
+  · have hdec : decide ((if l > u then (1 : Int) else 0) ≠ 0) = true := by
+      simp [hlu]
+    rw [hdec]
+    simp only [if_true]
+    rw [totality_evalM_bind_apply]
+    rw [ev_bind_normal' hl5]
+    have hconvM : convertM .u64 (.int l) = EvalM.pure (.int l) := by
+      unfold convertM; rw [hcvL]
+    rw [hconvM]
+    rw [totality_evalM_pure_apply]
+    simp [hlu]
+  · have hdec : decide ((if l > u then (1 : Int) else 0) ≠ 0) = false := by
+      simp [hlu]
+    rw [hdec]
+    simp only [Bool.false_eq_true, if_false]
+    rw [totality_evalM_bind_apply]
+    rw [ev_bind_normal' hu5]
+    have hconvM : convertM .u64 (.int u) = EvalM.pure (.int u) := by
+      unfold convertM; rw [hcvU]
+    rw [hconvM]
+    rw [totality_evalM_pure_apply]
+    simp [hlu]
+
+private theorem gmr_eval_max_count_expr
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) (f : Frame)
+    (mapBlk : Block) (mapOff : Offset) (l u : Int)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hload : loadScalar st.obj { block := f.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
+    (hloadL : loadScalar st.obj { block := mapBlk, off := mapOff + 8 } .u64 =
+      .ok (.int l))
+    (hloadU : loadScalar st.obj { block := mapBlk, off := mapOff } .u64 =
+      .ok (.int u))
+    (hl0 : 0 ≤ l) (hl1 : l < (2 : Int) ^ 64)
+    (hu0 : 0 ≤ u) (hu1 : u < (2 : Int) ^ 64) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 7)
+      gmrA2iMaxCountExpr st =
+      .ok (st, .normal, some (.int (Val.normalize 64
+        (4294967295 - (if l > u then l else u))))) := by
+  have hbase : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 6)
+      gmrA2iMaxBaseExpr st =
+      .ok (st, .normal, some (.int (Val.normalize 32 (2147483647 * 2 + 1)))) :=
+    gmr_eval_max_base ctx h fuel st
+  have hcond := gmr_eval_max_count_cond ctx h fuel st f mapBlk mapOff l u
+    hframe hloc hload hloadL hloadU hl0 hl1 hu0 hu1
+  unfold gmrA2iMaxCountExpr
+  rw [totality_evalExpr_binary ctx h (fuel + 6) .sub _ _ .u64]
+  rw [totality_evalM_bind_apply]
+  rw [ev_bind_normal' hbase]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  rw [ev_bind_normal' hcond]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [totality_evalM_get_apply]
+  dsimp only
+  have hbaseVal : Val.normalize 32 (2147483647 * 2 + 1) = 4294967295 := by
+    decide
+  have hsel0 : 0 ≤ (if l > u then l else u) := by
+    by_cases hlu : l > u <;> simp [hlu] <;> omega
+  have hsel1 : (if l > u then l else u) < (2 : Int) ^ 64 := by
+    by_cases hlu : l > u <;> simp [hlu] <;> omega
+  rw [hbaseVal]
+  simp only [TExpr.ty, gmrA2iMaxBaseExpr]
+  rw [gmr_applyBin_sub_u64_u32 st.obj (if l > u then l else u) hsel0 hsel1]
+  rfl
+
+private theorem normalize_64_bounds (x : Int) :
+    0 ≤ Val.normalize 64 x ∧ Val.normalize 64 x < (2 : Int) ^ 64 := by
+  unfold Val.normalize
+  have hp : (2 : Int) ^ 64 = 18446744073709551616 := by decide
+  constructor
+  · exact Int.emod_nonneg x (by decide)
+  · rw [hp]
+    exact Int.emod_lt_of_pos x (by decide)
+
+private theorem gmr_storeSlot_shape
+    (st : WState) (b : Block) (off : Offset) (t : OTy) (c : Chunk) (v : Val)
+    (blk : Alloc) (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true)
+    (hc : chunkOf? t = some c)
+    (hblk : st.obj.mem.blocks b = some blk)
+    (hbound : off + c.size ≤ 84) (halign : off % c.align = 0) :
+    ∃ obj', storeScalar st.obj { block := b, off := off } t v = .ok obj' ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ b → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      ∃ blk', obj'.mem.blocks b = some blk' ∧ blk'.size = 84 ∧
+        blk'.writable = fun _ => true := by
+  have hbound' : off + c.size ≤ blk.size := by rw [hsize]; exact hbound
+  have hw : blk.canWrite off c.size = true := by
+    simp [Alloc.canWrite, hwr]
+  obtain ⟨obj', hstore, hother, hnext⟩ :=
+    totality_storeScalar_ok_of (m := st.obj) (r := { block := b, off := off })
+      (t := t) (v := v) hc hblk hbound' halign hw
+  obtain ⟨blk0, c0, hblk0, blk', hblk', hsize', hwr'⟩ :=
+    totality_storeScalar_block_shape hstore
+  have hblk0eq : blk0 = blk := Option.some.inj (hblk0.symm.trans hblk)
+  subst hblk0eq
+  exact ⟨obj', hstore, hnext, hother, blk', hblk',
+    by rw [hsize', hsize], by rw [hwr', hwr]⟩
+
+private theorem gmr_a2i_init_n_field
+    (ctx : ExecCtx) (m : Machine) (fuel : Nat)
+    (st : WState) (f : Frame) (field : String) (fieldOff : Nat)
+    (mapBlk : Block) (mapOff : Offset) (blk : Alloc)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hload : loadScalar st.obj { block := f.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
+    (hblk : st.obj.mem.blocks f.block = some blk)
+    (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
+    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 4)
+      { block := f.block, off := 48 } (.ptr .u64)
+      (.expr (gmrA2iAddrField field fieldOff)) st =
+      .ok (st.setObj obj', .normal, some ()) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ f.block → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      ∃ blk', obj'.mem.blocks f.block = some blk' ∧ blk'.size = 84 ∧
+        blk'.writable = fun _ => true := by
+  have hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 3)
+      (gmrA2iAddrField field fieldOff) st =
+      .ok (st, .normal, some (.ptr mapBlk (mapOff + fieldOff))) :=
+    gmr_eval_addr_memberPtr_m ctx (machineHooks m) fuel "map_range" field fieldOff
+      .u64 st f mapBlk mapOff hframe hloc hload
+  obtain ⟨obj', hstore, hnext, hother, blk', hblk', hsize', hwr'⟩ :=
+    gmr_storeSlot_shape st f.block 48 (.ptr .u64) .ptr (.ptr mapBlk (mapOff + fieldOff))
+      blk hsize hwr rfl hblk (by decide) (by decide)
+  have hinit := gmr_initInto_ptr_u64 ctx (machineHooks m) (fuel + 3)
+    { block := f.block, off := 48 } (gmrA2iAddrField field fieldOff) st st
+    (.ptr mapBlk (mapOff + fieldOff)) (.ptr mapBlk (mapOff + fieldOff)) obj'
+    hev rfl hstore
+  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+
+private theorem gmr_a2i_init_endp
+    (ctx : ExecCtx) (m : Machine) (fuel : Nat)
+    (st : WState) (f : Frame) (blk : Alloc)
+    (hblk : st.obj.mem.blocks f.block = some blk)
+    (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
+    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 3)
+      { block := f.block, off := 56 } (.ptr (.ptr .i8))
+      (.expr gmrA2iNullPtrExpr) st =
+      .ok (st.setObj obj', .normal, some ()) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ f.block → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      ∃ blk', obj'.mem.blocks f.block = some blk' ∧ blk'.size = 84 ∧
+        blk'.writable = fun _ => true := by
+  have hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 2)
+      gmrA2iNullPtrExpr st = .ok (st, .normal, some (.ptr 0 0)) :=
+    gmr_eval_cast_null_ptr_void ctx (machineHooks m) fuel st
+  obtain ⟨obj', hstore, hnext, hother, blk', hblk', hsize', hwr'⟩ :=
+    gmr_storeSlot_shape st f.block 56 (.ptr (.ptr .i8)) .ptr (.ptr 0 0)
+      blk hsize hwr rfl hblk (by decide) (by decide)
+  have hinit := gmr_initInto_ptr_ptr_i8 ctx (machineHooks m) (fuel + 2)
+    { block := f.block, off := 56 } gmrA2iNullPtrExpr st st
+    (.ptr 0 0) (.ptr 0 0) obj' hev rfl hstore
+  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+
+private theorem gmr_a2i_init_min
+    (ctx : ExecCtx) (m : Machine) (fuel : Nat)
+    (st : WState) (f : Frame) (c : Int) (blk : Alloc)
+    (hkeep32 : Val.normalize 32 c = c)
+    (hkeep64 : Val.normalize 64 c = c)
+    (hblk : st.obj.mem.blocks f.block = some blk)
+    (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
+    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 2)
+      { block := f.block, off := 64 } .u64
+      (.expr (.intConst c .i32)) st =
+      .ok (st.setObj obj', .normal, some ()) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ f.block → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      ∃ blk', obj'.mem.blocks f.block = some blk' ∧ blk'.size = 84 ∧
+        blk'.writable = fun _ => true := by
+  have hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 1)
+      (.intConst c .i32) st = .ok (st, .normal, some (.int c)) := by
+    have := gmr_eval_intConst_i32_apply ctx (machineHooks m) fuel c st
+    simpa [hkeep32] using this
+  have hconv : CTy.convert .u64 (.int c) = .ok (.int c) := by
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    rw [hkeep64]
+  obtain ⟨obj', hstore, hnext, hother, blk', hblk', hsize', hwr'⟩ :=
+    gmr_storeSlot_shape st f.block 64 .u64 .u64 (.int c)
+      blk hsize hwr rfl hblk (by decide) (by decide)
+  have hinit := gmr_initInto_u64 ctx (machineHooks m) (fuel + 1)
+    { block := f.block, off := 64 } (.intConst c .i32) st st
+    (.int c) (.int c) obj' hev hconv hstore
+  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+
+private theorem gmr_a2i_init_max_const
+    (ctx : ExecCtx) (m : Machine) (fuel : Nat)
+    (st : WState) (f : Frame) (blk : Alloc)
+    (hblk : st.obj.mem.blocks f.block = some blk)
+    (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
+    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 5)
+      { block := f.block, off := 72 } .u64
+      (.expr gmrA2iMaxConstExpr) st =
+      .ok (st.setObj obj', .normal, some ()) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ f.block → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      ∃ blk', obj'.mem.blocks f.block = some blk' ∧ blk'.size = 84 ∧
+        blk'.writable = fun _ => true := by
+  have hnorm : Val.normalize 32 ((2147483647 * 2 + 1) - 1) = 4294967294 := by decide
+  have hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 4)
+      gmrA2iMaxConstExpr st = .ok (st, .normal, some (.int 4294967294)) := by
+    have h := gmr_eval_max_const ctx (machineHooks m) fuel st
+    rw [hnorm] at h
+    exact h
+  have hconv : CTy.convert .u64 (.int 4294967294) = .ok (.int 4294967294) := by
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    have h0 : 0 ≤ (4294967294 : Int) := by decide
+    have h1 : (4294967294 : Int) < (2 : Int) ^ 64 := by decide
+    rw [probe_normalize_64_of_lt h0 h1]
+  obtain ⟨obj', hstore, hnext, hother, blk', hblk', hsize', hwr'⟩ :=
+    gmr_storeSlot_shape st f.block 72 .u64 .u64 (.int 4294967294)
+      blk hsize hwr rfl hblk (by decide) (by decide)
+  have hinit := gmr_initInto_u64 ctx (machineHooks m) (fuel + 4)
+    { block := f.block, off := 72 } gmrA2iMaxConstExpr st st
+    (.int 4294967294) (.int 4294967294) obj' hev hconv hstore
+  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+
+private theorem gmr_a2i_init_max_count
+    (ctx : ExecCtx) (m : Machine) (fuel : Nat)
+    (st : WState) (f : Frame) (mapBlk : Block) (mapOff : Offset) (l u : Int)
+    (blk : Alloc)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hload : loadScalar st.obj { block := f.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
+    (hloadL : loadScalar st.obj { block := mapBlk, off := mapOff + 8 } .u64 =
+      .ok (.int l))
+    (hloadU : loadScalar st.obj { block := mapBlk, off := mapOff } .u64 =
+      .ok (.int u))
+    (hl0 : 0 ≤ l) (hl1 : l < (2 : Int) ^ 64)
+    (hu0 : 0 ≤ u) (hu1 : u < (2 : Int) ^ 64)
+    (hblk : st.obj.mem.blocks f.block = some blk)
+    (hsize : blk.size = 84) (hwr : blk.writable = fun _ => true) :
+    ∃ obj', Sealean.C.Source.Admission.initInto ctx (machineHooks m) (fuel + 8)
+      { block := f.block, off := 72 } .u64
+      (.expr gmrA2iMaxCountExpr) st =
+      .ok (st.setObj obj', .normal, some ()) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ f.block → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      ∃ blk', obj'.mem.blocks f.block = some blk' ∧ blk'.size = 84 ∧
+        blk'.writable = fun _ => true := by
+  have hev : Sealean.C.Source.Admission.evalExpr ctx (machineHooks m) (fuel + 7)
+      gmrA2iMaxCountExpr st =
+      .ok (st, .normal, some (.int (Val.normalize 64
+        (4294967295 - (if l > u then l else u))))) :=
+    gmr_eval_max_count_expr ctx (machineHooks m) fuel st f mapBlk mapOff l u
+      hframe hloc hload hloadL hloadU hl0 hl1 hu0 hu1
+  obtain ⟨hval0, hval1⟩ :=
+    normalize_64_bounds (4294967295 - (if l > u then l else u))
+  have hconv : CTy.convert .u64 (.int (Val.normalize 64
+      (4294967295 - (if l > u then l else u)))) =
+      .ok (.int (Val.normalize 64 (4294967295 - (if l > u then l else u)))) := by
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    rw [probe_normalize_64_of_lt hval0 hval1]
+  obtain ⟨obj', hstore, hnext, hother, blk', hblk', hsize', hwr'⟩ :=
+    gmr_storeSlot_shape st f.block 72 .u64 .u64
+      (.int (Val.normalize 64 (4294967295 - (if l > u then l else u))))
+      blk hsize hwr rfl hblk (by decide) (by decide)
+  have hinit := gmr_initInto_u64 ctx (machineHooks m) (fuel + 7)
+    { block := f.block, off := 72 } gmrA2iMaxCountExpr st st
+    (.int (Val.normalize 64 (4294967295 - (if l > u then l else u))))
+    (.int (Val.normalize 64 (4294967295 - (if l > u then l else u))))
+    obj' hev hconv hstore
+  exact ⟨obj', hinit, hnext, hother, blk', hblk', hsize', hwr'⟩
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
