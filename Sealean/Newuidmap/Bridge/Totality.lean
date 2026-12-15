@@ -6279,6 +6279,156 @@ private theorem gmr_eval_a2i_return
       simpa using this
     simpa [hx] using h4
 
+private theorem gmr_writeLValue_scalar (st : WState) (r : Ref) (ty : CTy)
+    (t : OTy) (v : Val) (obj' : ObjMem)
+    (hscalar : ty.isScalar = true) (hcty : ctyToOTy? ty = some t)
+    (hstore : storeScalar st.obj r t v = .ok obj') :
+    writeLValue { ref := r, ty := ty, bit := none } v st =
+      .ok (st.setObj obj', .normal, some ()) := by
+  unfold writeLValue
+  simp only [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [totality_evalM_get_apply]
+  dsimp only
+  simp only [hscalar, hcty, hstore, EvalM.set]
+  exact totality_evalM_set_apply (st.setObj obj') st
+
+private theorem gmr_initInto_expr_do
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (r : Ref) (ty : CTy)
+    (e : TExpr) (st st1 : WState) (v v' : Val) (obj' : ObjMem) (t : OTy)
+    (hdo : Sealean.C.Source.Admission.initInto ctx h (fuel + 1) r ty (.expr e) =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel e
+        let v' ← convertM ty v
+        writeLValue { ref := r, ty := ty, bit := none } v' : EvalM _root_.Unit))
+    (hev : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st1, .normal, some v))
+    (hconv : CTy.convert ty v = .ok v')
+    (hscalar : ty.isScalar = true) (hcty : ctyToOTy? ty = some t)
+    (hstore : storeScalar st1.obj r t v' = .ok obj') :
+    Sealean.C.Source.Admission.initInto ctx h (fuel + 1) r ty (.expr e) st =
+      .ok (st1.setObj obj', .normal, some ()) := by
+  rw [hdo]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hev]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  have hconvM : convertM ty v = EvalM.pure v' := by
+    unfold convertM
+    rw [hconv]
+  rw [hconvM]
+  rw [ev_pure_bind_apply']
+  simpa using gmr_writeLValue_scalar st1 r ty t v' obj' hscalar hcty hstore
+
+private theorem gmr_initInto_u64
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (r : Ref) (e : TExpr)
+    (st st1 : WState) (v v' : Val) (obj' : ObjMem)
+    (hev : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st1, .normal, some v))
+    (hconv : CTy.convert .u64 v = .ok v')
+    (hstore : storeScalar st1.obj r .u64 v' = .ok obj') :
+    Sealean.C.Source.Admission.initInto ctx h (fuel + 1) r .u64 (.expr e) st =
+      .ok (st1.setObj obj', .normal, some ()) :=
+  gmr_initInto_expr_do ctx h fuel r .u64 e st st1 v v' obj' .u64
+    (by rw [initInto_expr_rfl]; try rfl)
+    hev hconv rfl rfl hstore
+
+private theorem gmr_initInto_ptr_u64
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (r : Ref) (e : TExpr)
+    (st st1 : WState) (v v' : Val) (obj' : ObjMem)
+    (hev : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st1, .normal, some v))
+    (hconv : CTy.convert (.ptr .u64) v = .ok v')
+    (hstore : storeScalar st1.obj r (.ptr .u64) v' = .ok obj') :
+    Sealean.C.Source.Admission.initInto ctx h (fuel + 1) r (.ptr .u64) (.expr e) st =
+      .ok (st1.setObj obj', .normal, some ()) :=
+  gmr_initInto_expr_do ctx h fuel r (.ptr .u64) e st st1 v v' obj' (.ptr .u64)
+    (by rw [initInto_expr_rfl]; try rfl)
+    hev hconv rfl rfl hstore
+
+private theorem gmr_initInto_ptr_ptr_i8
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (r : Ref) (e : TExpr)
+    (st st1 : WState) (v v' : Val) (obj' : ObjMem)
+    (hev : Sealean.C.Source.Admission.evalExpr ctx h fuel e st =
+      .ok (st1, .normal, some v))
+    (hconv : CTy.convert (.ptr (.ptr .i8)) v = .ok v')
+    (hstore : storeScalar st1.obj r (.ptr (.ptr .i8)) v' = .ok obj') :
+    Sealean.C.Source.Admission.initInto ctx h (fuel + 1) r
+      (.ptr (.ptr .i8)) (.expr e) st =
+      .ok (st1.setObj obj', .normal, some ()) :=
+  gmr_initInto_expr_do ctx h fuel r (.ptr (.ptr .i8)) e st st1 v v' obj'
+    (.ptr (.ptr .i8))
+    (by rw [initInto_expr_rfl]; try rfl)
+    hev hconv rfl rfl hstore
+
+private theorem gmr_run_decl_none
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st : WState)
+    (name : String) (ty : CTy) (f : Frame) (blk : Alloc)
+    (h : code[pc]? = some (.decl name ty none))
+    (hframe : st.frames.head? = some f)
+    (hblk : st.obj.mem.block? f.block = some blk)
+    (hbound : alignTo f.cursor ty.alignOf +
+      ctx.initExtent st.currentUnit ty none ≤ blk.size) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code (pc + 1) last
+        (st.setTop { f with
+          cursor := alignTo f.cursor ty.alignOf +
+            ctx.initExtent st.currentUnit ty none,
+          locals := (name, { off := alignTo f.cursor ty.alignOf, ty := ty }) ::
+            f.locals }) := by
+  rw [VerifyLemmas.runInstrsWith_decl ctx o m fuel code pc last name ty none h]
+  have hgt : ¬ (blk.size < alignTo f.cursor ty.alignOf +
+      ctx.initExtent st.currentUnit ty none) := Nat.not_lt.mpr hbound
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [totality_evalM_get_apply]
+  dsimp only
+  rw [hframe]
+  dsimp only
+  rw [hblk]
+  dsimp only
+  rw [if_neg hgt]
+  simp only [totality_evalM_bind_apply, EvalM.bind, EvalM.set, EvalM.pure,
+    totality_evalM_set_apply, totality_evalM_pure_apply]
+
+private theorem gmr_run_decl_expr
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (code : List Instr) (pc : Nat) (last : Option Val) (st : WState)
+    (name : String) (ty : CTy) (init : TInit) (f : Frame) (blk : Alloc)
+    (stSet stOut : WState)
+    (h : code[pc]? = some (.decl name ty (some init)))
+    (hframe : st.frames.head? = some f)
+    (hblk : st.obj.mem.block? f.block = some blk)
+    (hbound : alignTo f.cursor ty.alignOf +
+      ctx.initExtent st.currentUnit ty (some init) ≤ blk.size)
+    (hset : st.setTop { f with
+      cursor := alignTo f.cursor ty.alignOf +
+        ctx.initExtent st.currentUnit ty (some init),
+      locals := (name, { off := alignTo f.cursor ty.alignOf, ty := ty }) ::
+        f.locals } = stSet)
+    (hinit : Sealean.C.Source.Admission.initInto ctx (machineHooks m) fuel
+      { block := f.block, off := alignTo f.cursor ty.alignOf } ty init stSet =
+      .ok (stOut, .normal, some ())) :
+    Sealean.C.Source.Admission.runInstrsWith ctx o m (fuel + 1) code pc last st =
+      Sealean.C.Source.Admission.runInstrsWith ctx o m fuel code (pc + 1) last stOut := by
+  rw [VerifyLemmas.runInstrsWith_decl ctx o m fuel code pc last name ty (some init) h]
+  have hgt : ¬ (blk.size < alignTo f.cursor ty.alignOf +
+      ctx.initExtent st.currentUnit ty (some init)) := Nat.not_lt.mpr hbound
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [totality_evalM_get_apply]
+  dsimp only
+  rw [hframe]
+  dsimp only
+  rw [hblk]
+  dsimp only
+  rw [if_neg hgt]
+  rw [hset]
+  simp only [totality_evalM_bind_apply, EvalM.bind, EvalM.set, EvalM.pure, hinit,
+    totality_evalM_set_apply, totality_evalM_pure_apply]
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
