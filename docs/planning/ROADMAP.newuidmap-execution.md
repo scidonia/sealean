@@ -54,6 +54,21 @@ kernel receipt.
   permissions, pointer values and bytes plus a shared event observation; reason
   over the `write_full` written-prefix events and return status separately.
   Otherwise publish the direct typed-semantics theorem with that trust boundary.
+- **T1 — Defined failure paths and `write_full` failure reachability.** Fix the
+  admission integer conversion so signed target comparisons treat `-1` as
+  signed, making the pinned `write_full` failure arm reachable for a `-1`/`EIO`
+  write row. Model the error-report/exit refusal and allocation-refusal paths
+  through named extern contracts and exit boundaries instead of an unregistered
+  `.undefinedValue` oracle miss. Add pinned witnesses for success, `-1`/`EIO`
+  write failure, refusal, row-allocation failure and malformed-input refusal,
+  with termination/fuel and definedness facts for the exercised paths.
+- **T2 — All-input totality and fault freedom.** Over the pinned artifact and
+  the named snapshot/profile/extern contracts, prove that `get_map_ranges`,
+  `verify_ranges` and `write_mapping` terminate under an explicit fuel bound and
+  that every execution returns or reaches a named non-returning exit boundary:
+  no uninitialized read, out-of-bounds access, invalid pointer, invalid cast,
+  fall-off-end or fuel exhaustion on success, malformed-input, refusal,
+  allocation-failure or write-failure paths.
 
 ## Delivery
 
@@ -88,6 +103,11 @@ kernel receipt.
   (the write-request theorem) and D5 (publication or relational reconciliation).
   Each item owns exact files; D2a and D2b precede D2c, and D3a/D3b consume D2c's
   execution boundary.
+- **T1 and T2 queued.** T1 closes the measured failure-path gaps: the
+  `write_full` `i64`/`i32` `-1` conversion mismatch, the unregistered
+  `fprintf`/exit refusal path, and the absence of pinned failure-path
+  witnesses. T2 follows T1 with the all-input termination/definedness theorem
+  over the full selected bodies.
 - **D1 delivered.** `openFrame` sizes frames by the cursor-aligned layout
   (`State.lean`: `frameSizeWith`/`stmtLayoutWith`, with initializer extents from
   `initExtent`); the regression theorem `haveSubUids_frame_fits` pins
@@ -157,15 +177,24 @@ boundary; no `sorryAx` and no unrecorded axiom.
         "Sealean/Newuidmap/Bridge/Environment.lean"
       ]
     },
-    {
-      "id": "WRITE4",
-      "name": "write-request theorem boundary",
-      "owner": "D4",
-      "surface": [
-        "Sealean/Newuidmap/Bridge/Write.lean"
-      ]
-    }
-  ],
+     {
+       "id": "WRITE4",
+       "name": "write-request theorem boundary",
+       "owner": "D4",
+       "surface": [
+         "Sealean/Newuidmap/Bridge/Write.lean"
+       ]
+     },
+     {
+       "id": "FAIL1",
+       "name": "defined failure paths and named exit contracts",
+       "owner": "T1",
+       "surface": [
+         "Sealean/Newuidmap/Bridge/WriteRequest.lean",
+         "tests/newuidmap/bridge/writereq"
+       ]
+     }
+   ],
   "items": [
     {
       "id": "D1",
@@ -394,8 +423,62 @@ boundary; no `sorryAx` and no unrecorded axiom.
         "the record's revised exclusions and receipts",
         "kernel receipt"
       ],
-      "commit": "semantics: publish the execution theorem boundary"
-    }
-  ]
-}
+       "commit": "semantics: publish the execution theorem boundary"
+     },
+     {
+       "id": "T1",
+       "title": "Defined failure paths and write_full failure reachability",
+       "outcome": "Signed target conversion makes the pinned write_full failure arm reachable for a -1/EIO write row; refusal and allocation-refusal error reporting and exit are modeled through named extern contracts and exit boundaries rather than an unregistered undefinedValue oracle miss; pinned witnesses cover success, -1/EIO write failure, refusal, row-allocation failure and malformed-input refusal; the exercised paths have termination/fuel and definedness facts with no uninitializedRead, out-of-bounds, invalid pointer or undefinedValue fault.",
+       "dependsOn": [],
+       "ownedPaths": [
+         "Sealean/C/Source/Admission/Eval.lean",
+         "Sealean/C/Source/Admission/Exec.lean",
+         "Sealean/Newuidmap/Bridge/WriteRequest.lean",
+         "Sealean/Newuidmap/Bridge/Write.lean",
+         "tests/newuidmap/bridge/writereq",
+         "tests/newuidmap/bridge/write",
+         "docs/planning/newuidmap-semantics-failure-paths.md",
+         "docs/planning/newuidmap-semantics-write.md"
+       ],
+       "order": 6,
+       "profile": "Assurance",
+       "workflow": "lean-proof",
+       "evidence": [
+         "the signed conversion regression and pinned write_full failure-arm witness",
+         "named error-report and exit extern contracts for refusal and allocation failure",
+         "termination/fuel and definedness facts for success, refusal, allocation-failure and write-failure paths",
+         "pinned witnesses for write success, write -1/EIO, refusal, row-allocation failure and malformed input",
+         "kernel receipt and harness negative controls"
+       ],
+       "commit": "semantics: define failure paths and reach the write_full failure arm"
+     },
+     {
+       "id": "T2",
+       "title": "All-input totality and fault freedom of the pinned flow",
+       "outcome": "For every input admitted by the pinned artifact and the named snapshot/profile/extern contracts, get_map_ranges, verify_ranges and write_mapping terminate under an explicit fuel bound and every execution returns or reaches a named non-returning exit boundary: no uninitializedRead, outOfBounds, invalidPointer, invalidCast, fellOffEnd or fuel-exhaustion fault on success, malformed-input, refusal, allocation-failure or write-failure paths; the theorem covers the full selected bodies rather than witnesses alone, with nonvacuity witnesses for each path.",
+       "dependsOn": [
+         "T1"
+       ],
+       "consumes": [
+         "FAIL1"
+       ],
+       "ownedPaths": [
+         "Sealean/Newuidmap/Bridge/Totality.lean",
+         "tests/newuidmap/bridge/totality",
+         "docs/planning/newuidmap-semantics-totality.md",
+         "docs/planning/newuidmap-semantics-final.md"
+       ],
+       "order": 7,
+       "profile": "Assurance",
+       "workflow": "lean-proof",
+       "evidence": [
+         "the all-input totality and fault-freedom theorem over the pinned get_map_ranges, verify_ranges and write_mapping bodies",
+         "the explicit termination/fuel bound and named-exit boundary",
+         "malformed-input, refusal, allocation-failure and write-failure witnesses",
+         "kernel receipt and harness negative controls"
+       ],
+       "commit": "semantics: prove totality and fault freedom of the pinned flow"
+     }
+   ]
+ }
 ```
