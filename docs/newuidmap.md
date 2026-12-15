@@ -831,11 +831,11 @@ module digests are §14.4's rows, each the revision its observations belong to.
 
 | bridge | observable | headline statements | interface premise | census |
 | --- | --- | --- | --- | ---: |
-| Interface / S0 — `Bridge/Interface.lean`, `Bridge/Conversion.lean` | the conversion result and the bridge interface | `ExecBridge` (:103), `ExecBridge.obs_unique` (:121), `twoStmtBridge` (:166), `externContractsHold_memcpy` (:207), `not_externContractsHold_unregistered` (:214); `shippedProgram_no_conversion` (`Conversion.lean:30`), `extern_layer_strtoumax` (:48), `sStep_strtoumax_externCall` (:59), `strtoumax_contract_base_zero` (:83), `contractCall_strtoumax_base_zero` (:96), `memOfWorld_errno_blind` (:107), `evalAddr_local_faults` (:116) | the interface's `bridge` field is the run obligation, not a premise; the conversion bridge is not claimed | 32 |
-| S2 — `Bridge/Authorization.lean` | the `Covers`/`Verify` decision and the accepted rows | `cVerifyRangeWith_eq` (:67), `cVerifyRangeWith_refines` (:75), `cVerifyRangeWith_accept_authorized` (:81), `cVerifyRangeWith_backend_covers` (:90), `cVerifyRangeWith_zero` (:101), `cVerifyRangeWith_reject_negative` (:120), `cVerifyRangeWith_reject_singleton_other` (:149), `cVerifyRangesWith_reject_failstop` (:192); obstruction facts `haveSubUids_no_row` (:218), `externExec_haveSubUids` (:227), `externStep_haveSubUids_faults` (:255), `callWith_indirect_libFunc_faults` (:282) | T9 | 47 |
-| S3 — `Bridge/Serialization.lean` | the request bytes | `sourceRequestBytes_of_executor` (:132), `executorBytes_of_externStep` (:551), `emptyRequest_refines` (:371), `sourceRequestBytes_nil` (:413), `vsnprintfPost_underdetermined` (:470), `externExec_seprintf` (:482), `sStep_seprintf_faults` (:511), `seprintf_not_a_row` (:528), `vsnprintf_is_a_row` (:540), `mallocMem_fresh_ne_errnoCell` (:609) | T10 | 36 |
+| Interface / S0 — `Bridge/Interface.lean`, `Bridge/Conversion.lean` | the conversion result and the bridge interface | `ExecBridge` (:103), `ExecBridge.obs_unique` (:121), `twoStmtBridge` (:166), `externContractsHold_memcpy` (:207), `not_externContractsHold_unregistered` (:214); `shippedProgram_no_conversion` (`Conversion.lean:36`), `extern_layer_strtoumax` (:54), `sStep_strtoumax_externCall` (:65), `strtoumax_contract_base_zero` (:89), `contractCall_strtoumax_base_zero` (:102), `memOfWorld_errno_blind` (:113), `evalAddr_local_faults` (:122) | the interface's `bridge` field is the run obligation, not a premise; the conversion bridge is not claimed | 32 |
+| S2 — `Bridge/Authorization.lean` | the `Covers`/`Verify` decision and the accepted rows | `cVerifyRangeWith_eq` (:78), `cVerifyRangeWith_refines` (:86), `cVerifyRangeWith_accept_authorized` (:92), `cVerifyRangeWith_backend_covers` (:101), `cVerifyRangeWith_zero` (:112), `cVerifyRangeWith_reject_negative` (:131), `cVerifyRangeWith_reject_singleton_other` (:160), `cVerifyRangesWith_reject_failstop` (:203); obstruction facts `haveSubUids_no_row` (:229), `externExec_haveSubUids` (:238), `externStep_haveSubUids_faults` (:266), `callWith_indirect_libFunc_faults` (:311) | T9 | 47 |
+| S3 — `Bridge/Serialization.lean` | the request bytes | `sourceRequestBytes_of_executor` (:134), `executorBytes_of_externStep` (:553), `emptyRequest_refines` (:373), `sourceRequestBytes_nil` (:415), `vsnprintfPost_underdetermined` (:472), `externExec_seprintf` (:484), `sStep_seprintf_faults` (:513), `seprintf_not_a_row` (:530), `vsnprintf_is_a_row` (:542), `mallocMem_fresh_ne_errnoCell` (:611) | T10 | 36 |
 | S4 — `Bridge/Write.lean` | the `write_full` result and the written bytes | `writeRequest_observable` (:148), `cWriteFull_bytes_spec` (:76), `writePost_outcome` (:95), `shippedProgram_no_write_full` (:195), `externStep_write_full` (:386), `externStep_write_eio` (:406), `executorRefines_transfer` (:428), `cWriteFull_not_value_determined` (:500), `seven_frame_block_outside_source_heap` (:511) | T13's row-faithful oracle at the two `write` steps; no premise closes the whole body (G1–G3, §18.1 X2) | 18 |
-| S5 — `Bridge/Environment.lean` | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `EnvObs` (:41), `envRows_eq` (:133), `envObs_eq` (:138), `executor_env_bridge` (:144), `envObs_numeric_two_sided` (:152), `envObs_no_uniform_correspondence` (:157), `shippedProgram_no_env` (:163), `extern_layer_env` (:166), `closure_env_units` (:173) | T11 | 16 |
+| S5 — `Bridge/Environment.lean` | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `EnvObs` (:43), `envRows_eq` (:135), `envObs_eq` (:140), `executor_env_bridge` (:146), `envObs_numeric_two_sided` (:154), `envObs_no_uniform_correspondence` (:159), `shippedProgram_no_env` (:165), `extern_layer_env` (:168), `closure_env_units` (:175) | T11 | 16 |
 | S6 — `Bridge/Pilot.lean` | the flow decision, including rejection and allocation failure | `flow_delivered` (:75), `flow_auth_reject` (:122), `flow_parse_reject` (:149), `flow_row_alloc_reject` (:164), `flow_buffer_alloc_failure` (:174), `flow_write_failure` (:195), `flow_getMapRanges` (:44), `flow_verify_of_decision` (:53); obstructions `shippedProgram_no_flow` (:237), `flow_externs_unrouted` (:258), `haveSubUids_frame_layout` (:272); witnesses `flow_delivered_emptyRequest` (:281), `flow_auth_reject_gapped` (:348), `flow_buffer_alloc_failure_occupiedHeap` (:391) | T14 at the per-unit premises; T9–T13 as the unit premises | 14 |
 
 **Current execution and publication rows (D1–D5).**
@@ -876,7 +876,7 @@ The 18 units of `c/newuidmap/admission/closure.tsv` are imported from the
 recorded Clang ASTs, typed, linked — `closureUnits`
 (`Sealean/C/Source/Admission/Link.lean:350`), with
 `closureUnits_length : closureUnits.length = 18` (`:363`) — and initialised by
-`initializeProgram` (`Sealean/C/Source/Admission/Init.lean:139`). The
+`initializeProgram` (`Sealean/C/Source/Admission/Init.lean:209`). The
 observations in this subsection belong to three module digests: `Coverage.lean`
 source `339f6674…`, `Reconcile.lean` `3e96430d…`, `Refinement.lean` `06244f3c…`.
 
@@ -1345,8 +1345,8 @@ premise a later theorem may assume.
 | --- | --- | --- |
 | X1 | repaired/closed history: D1's cursor-aligned layout fixes `have_sub_uids` at 48 bytes (`haveSubUids_frame_fits`) and D2a's typed-zero allocation fixes the tentative globals (`pinned_nss_tentative_globals`, `pinned_nss_globals_zero`); E2/E3/E4 reach backend/self-map paths (`ok int 1`/`ok int 0`/`ok int 0`) and D2c's witness reaches a non-empty decision. Not a current gap. | `haveSubUids_frame_fits` (`Bridge/Authorization.lean`), `pinned_nss_tentative_globals`/`pinned_nss_globals_zero` (`Admission/Pinned.lean`), `witness_continuous` (`Bridge/Pinned.lean`) |
 | X2 | whole-body `write_full`: no committed term, a value-only transfer, no block/heap relation (S4's G1–G3) | `shippedProgram_no_write_full` (`Bridge/Write.lean:195`), `cWriteFull_not_value_determined` (`:500`), `seven_frame_block_outside_source_heap` (`:511`) |
-| X3 | unemitted bodies: no source `Program` and no committed typed unit for the environment and loop bodies, although the closure names them | `shippedProgram_no_env` (`Bridge/Environment.lean:163`); `closure_env_units` (`:173`) is the contrast that the four names are closure members, not that a committed `TypedUnit` exists; [serialization](planning/newuidmap-semantics-serialization.md) §6 |
-| X4 | source extern transitions: `externExec` handles `memcpy` only; `strtoumax`, `have_sub_uids` and `seprintf` fault, two of them with no row | `extern_layer_strtoumax` (`Bridge/Conversion.lean:48`), `externExec_haveSubUids` (`Bridge/Authorization.lean:227`), `externExec_seprintf` (`Bridge/Serialization.lean:482`), `haveSubUids_no_row` (`:218`), `seprintf_not_a_row` (`:528`) |
+| X3 | unemitted bodies: no source `Program` and no committed typed unit for the environment and loop bodies, although the closure names them | `shippedProgram_no_env` (`Bridge/Environment.lean:165`); `closure_env_units` (`:175`) is the contrast that the four names are closure members, not that a committed `TypedUnit` exists; [serialization](planning/newuidmap-semantics-serialization.md) §6 |
+| X4 | source extern transitions: `externExec` handles `memcpy` only; `strtoumax`, `have_sub_uids` and `seprintf` fault, two of them with no row | `extern_layer_strtoumax` (`Bridge/Conversion.lean:54`), `externExec_haveSubUids` (`Bridge/Authorization.lean:238`), `externExec_seprintf` (`Bridge/Serialization.lean:484`), `haveSubUids_no_row` (`Bridge/Authorization.lean:229`), `seprintf_not_a_row` (`Bridge/Serialization.lean:530`) |
 | X5 | heap/block mapping absent: `ExecutorRefines` is value-only, and `hagree`/`readEnv` are premises | `Sealean/C/Source/Admission/Refinement.lean:38`, `seven_frame_block_outside_source_heap` (`Bridge/Write.lean:511`) |
 | X6 | narrowed typed census: the per-constructor kind→typed-spelling cross-check is not implemented, so the ladder rests on the committed C census and the typed import rows | [coverage](planning/newuidmap-semantics-coverage.md) §8's residual table |
 
@@ -1561,8 +1561,8 @@ holding `config.h`, and the configured build tree and raw `config.h` are
 unavailable (final page §7 and pinned page §1 and §6). The final gate ran the
 admission closure/registry/negative modes, the admission docs tokens and direct
 `TypeRun.lean` over the recorded dumps and the NSS root, which supplies the
-observed typed rows. The gate ran on committed `de720e9` and then on the final
-recorded gate commit `c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
+observed typed rows. The gate ran on committed `de720e9` and then on
+`c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
 `6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, whose log
 `evidence-d5/final-gates-c87141d.log` has sha256
 `8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`, and on
@@ -1575,10 +1575,14 @@ has sha256
 `aa83ec20c91624291c6810a4027ff34c0e26af2c`, clean status 0, with all 20 gate
 commands exiting 0 (`RC=0`), whose log `evidence-d5/final-gates-ef3a72e.log`
 has sha256
-`57334bbf212c53f126aeb043b066f0a27fc49e9a799ff4bcdda447b4a7fe9cef`. A
-subsequent documentation-only amendment is re-run on the final committed tree,
-with its log kept beside the gate script as
-`evidence-d5/final-gates-final.log`. Each command is the programme's own check,
+`57334bbf212c53f126aeb043b066f0a27fc49e9a799ff4bcdda447b4a7fe9cef`; and on
+committed HEAD `d61640e63d01bbe0548ea8b6cfc2b04d69cfa3d0`, tree
+`29c92156353d06ad6d3d1a43b62ad40fd62a75a6`, clean status 0, with all 20 gate
+commands exiting 0 (`RC=0`), whose log `evidence-d5/final-gates-final.log`
+has sha256
+`414c291f5765b8d55b902f292245958f63e5bfb384b06deb38c452809ce93c09`, kept
+beside the fresh-worker gate script `evidence-d5/final-gates-d5b.sh`. Each
+command is the programme's own check,
 and the item pages record their own observed rows. The C-semantics runs the
 item pages record used their recorded `$HOME/r0-build3` roots (authorization and
 coverage, the two pages that name roots), distinct from the final gate worker

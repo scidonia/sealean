@@ -85,8 +85,8 @@ premises are these, one per unit:
 | unit | C-side observable | premise | source |
 | --- | --- | --- | --- |
 | parse | `cGetMapRanges ranges argc is true = some (RowsToC rs)` | `parseRows is = some rs` and the entry shape | `getMapRanges_refines` (`Sealean/Newuidmap/Refinement.lean:366`); S0's measured gap (§4) |
-| authorization | `cVerifyRangesWith ans v.snap.uid (RowsToC rs)` | `BackendAgrees v ans` (S2's interface) and the decision | `cVerifyRangesWith_eq` (`Bridge/Authorization.lean:182`) |
-| serializer | the source/executor run at the request bytes | `ExecutorRefines`, the run, the returned value, the rendered payload, heap agreement at the buffer | `sourceRequestBytes_of_executor` (`Bridge/Serialization.lean:132`) |
+| authorization | `cVerifyRangesWith ans v.snap.uid (RowsToC rs)` | `BackendAgrees v ans` (S2's interface) and the decision | `cVerifyRangesWith_eq` (`Bridge/Authorization.lean:193`) |
+| serializer | the source/executor run at the request bytes | `ExecutorRefines`, the run, the returned value, the rendered payload, heap agreement at the buffer | `sourceRequestBytes_of_executor` (`Bridge/Serialization.lean:134`) |
 | write | `cWriteFull (requestBytes rs).length steps` | the loop's result and the model's `writeFullKernel` boundary | `writeRequest_post`/`writeRequest_step` (`Sealean/Newuidmap/Write.lean:391`, `:412`), `writeRequest_observable` (`Bridge/Write.lean:148`) |
 
 The six outcomes, each all-input at its premises:
@@ -128,16 +128,17 @@ the flow-level facts; the deeper per-unit measurements are cited, not restated.
 | O3 | `haveSubUids_frame_layout` | `32 + (8 + 1 + 4) < alignTo 41 4 + 4 ∧ alignTo 41 4 + 4 = 48`: the old packed `openFrame` size (45 bytes) was below the `.decl` placement's end (48), the arithmetic behind S2's `outOfBounds`; the cursor-aligned layout reserves 48 and covers it |
 
 The same absence is established piecewise for the conversion and write units
-by `shippedProgram_no_conversion` (`Bridge/Conversion.lean:30`) and
+by `shippedProgram_no_conversion` (`Bridge/Conversion.lean:36`) and
 `shippedProgram_no_write_full` (`Bridge/Write.lean:195`); the authorization and
 serializer entries are absent from the emitted inventory itself, whose nine
 functions are the JSON reader's. The emitted program is
 `c/json_parser.c` only (`Sealean/C/Source/Program.lean:1051`), with its nine
 functions at `:1241`. O2's transition half is `extern_layer_strtoumax`
-(`Bridge/Conversion.lean:48`), `externExec_haveSubUids`
-(`Bridge/Authorization.lean:227`) and `externExec_seprintf`
-(`Bridge/Serialization.lean:482`); its row half is `haveSubUids_no_row` (`:218`)
-and `seprintf_not_a_row` (`:528`).
+(`Bridge/Conversion.lean:54`), `externExec_haveSubUids`
+(`Bridge/Authorization.lean:238`) and `externExec_seprintf`
+(`Bridge/Serialization.lean:484`); its row half is `haveSubUids_no_row`
+(`Bridge/Authorization.lean:229`) and `seprintf_not_a_row`
+(`Bridge/Serialization.lean:530`).
 
 The pinned typed execution witness in §10 is separate from S6's source-Program
 obstruction O1–O3: it runs the actual imported bodies over the committed typed
@@ -153,16 +154,16 @@ no current frame or tentative-global obstruction
 §5–§6). O3 remains the recorded arithmetic of the historical measurement.
 
 The serializer's gap is S3's: `seprintf` has no row and no transition
-(`sStep_seprintf_faults`, `Bridge/Serialization.lean:511`), and the frozen
+(`sStep_seprintf_faults`, `Bridge/Serialization.lean:513`), and the frozen
 `vsnprintf` post does not determine the rendered bytes
-(`vsnprintfPost_underdetermined`, `:470`). The write body's gap is S4's G1–G3:
+(`vsnprintfPost_underdetermined`, `:472`). The write body's gap is S4's G1–G3:
 no committed `write_full` term (`shippedProgram_no_write_full`), the
 value-only `ExecutorRefines` transfer (`executorRefines_transfer`,
 `Bridge/Write.lean:428`) against `cWriteFull_not_value_determined` (`:500`), and
 the heap gap pinned by `seven_frame_block_outside_source_heap` (`:511`). The
 parse gap is S0's: no emitted conversion program and no `strtoumax` transition
 (`shippedProgram_no_conversion`, `extern_layer_strtoumax`), and no address for a
-local (`evalAddr_local_faults`, `Bridge/Conversion.lean:116`).
+local (`evalAddr_local_faults`, `Bridge/Conversion.lean:122`).
 
 ## 5. Non-vacuity
 

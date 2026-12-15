@@ -37,8 +37,8 @@ bytes relation, or a shared event observation. The disposition is:
 | consumer location | what it consumes | needs a relational heap/event statement? |
 | --- | --- | --- |
 | `Sealean/C/Source/Admission/Refinement.lean:38` | defines `ExecutorRefines`, returned value only (`r.v = v`), no `r.mem`/state conjunct | no; kept as the declared value-only relation (T12) |
-| `Sealean/Newuidmap/Bridge/Serialization.lean:132,551` | `sourceRequestBytes_of_executor`/`executorFormatRow_of_externStep`: `ExecutorRefines` plus `hval`, `hpayload`, `hagree` and the formatter contract | no; premises are named on each theorem |
-| `Sealean/Newuidmap/Bridge/Environment.lean:144` | `executor_env_bridge`: `ExecutorRefines` plus `EnvExecutorBridge`/`readEnv` projection and `input` | no; the projection premise T11 is the explicit interface |
+| `Sealean/Newuidmap/Bridge/Serialization.lean:134,860` | `sourceRequestBytes_of_executor`/`executorFormatRow_of_externStep`: `ExecutorRefines` plus `hval`, `hpayload`, `hagree` and the formatter contract | no; premises are named on each theorem |
+| `Sealean/Newuidmap/Bridge/Environment.lean:146` | `executor_env_bridge`: `ExecutorRefines` plus `EnvExecutorBridge`/`readEnv` projection and `input` | no; the projection premise T11 is the explicit interface |
 | `Sealean/Newuidmap/Bridge/Pilot.lean:75,122,149,164,174,195` | `flow_delivered` and the flow outcomes consume `ExecutorRefines` and per-unit premises | no; each theorem keeps model and executor heaps separate (G3) |
 | `Sealean/Newuidmap/Bridge/Write.lean:428,500,511` | `executorRefines_transfer` is value-only; `cWriteFull_not_value_determined` proves the written prefix is not value-determined | no; written-prefix information is carried on the transcription side by `WriteObservable`/`cWriteFull_bytes_spec` |
 | `Sealean/Newuidmap/Bridge/WriteRequest.lean:852,916,931` | D4 direct pinned call-boundary theorem under `PinnedWriteRequestRealizes`; uses capture oracles and `WriteOracleContract`, not `ExecutorRefines` | no; the theorem stops at the call boundary and carries `WriteCallOutcomeObserved`/`writePost` outcome separately |
@@ -628,10 +628,14 @@ for the run on `c87141d` is `evidence-d5/final-gates-c87141d.log` with sha256
 for the run on `7fc7f8f` is `evidence-d5/final-gates-7fc7f8f.log` with sha256
 `25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`; the log
 for the run on `ef3a72e` is `evidence-d5/final-gates-ef3a72e.log` with sha256
-`57334bbf212c53f126aeb043b066f0a27fc49e9a799ff4bcdda447b4a7fe9cef`. A
-subsequent documentation-only amendment is re-run on the final committed tree,
-with its log kept beside the gate script `evidence-d5/final-gates.sh` as
-`evidence-d5/final-gates-final.log`.
+`57334bbf212c53f126aeb043b066f0a27fc49e9a799ff4bcdda447b4a7fe9cef`. The
+final gate was re-run on committed HEAD
+`d61640e63d01bbe0548ea8b6cfc2b04d69cfa3d0`, tree
+`29c92156353d06ad6d3d1a43b62ad40fd62a75a6`, with clean status 0; all 20 gate
+commands exited 0 (`RC=0`), and the log
+`evidence-d5/final-gates-final.log` has sha256
+`414c291f5765b8d55b902f292245958f63e5bfb384b06deb38c452809ce93c09`, kept
+beside the fresh-worker gate script `evidence-d5/final-gates-d5b.sh`.
 
 The admission `--import` and `--witness` modes were not run in this gate:
 `shim-nss.sh` requires a configured build directory holding `config.h`, and
