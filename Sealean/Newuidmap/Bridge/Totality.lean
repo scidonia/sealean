@@ -4952,23 +4952,28 @@ private theorem gmr_externStep_post
       externStep o st name vs = .ok (st', v) ∧
       PinnedMemProfile st'.obj.mem ∧
       st'.world = { w' with mem := st'.obj.mem } ∧
-      readErrno st'.obj.mem = .ok w'.errno := by
+      readErrno st'.obj.mem = .ok w'.errno ∧
+      (∀ b : Block, b ≠ Sealean.Extern.errnoBlock →
+        st'.obj.mem.blocks b = w'.mem.blocks b) ∧
+      st'.obj.mem.next = w'.mem.next := by
   have hwrite := gmr_writeErrno_ok (obj := { st.obj with mem := w'.mem }) hm' w'.errno
-  obtain ⟨obj', hw, hmobj, -, -, -⟩ := hwrite
+  obtain ⟨obj', hw, hmobj, hnextobj, hblocksobj, -⟩ := hwrite
   refine ⟨{ (st.setObj obj') with world := { w' with mem := obj'.mem } }, ?_, hmobj, rfl,
-    readErrno_writeErrno hw⟩
-  unfold externStep
-  rw [hsig]
-  dsimp only
-  rw [hadapt]
-  dsimp only
-  rw [hrow]
-  dsimp only
-  rw [he0]
-  dsimp only
-  rw [hsome]
-  dsimp only
-  rw [hw]
+    readErrno_writeErrno hw, ?_, hnextobj⟩
+  · unfold externStep
+    rw [hsig]
+    dsimp only
+    rw [hadapt]
+    dsimp only
+    rw [hrow]
+    dsimp only
+    rw [he0]
+    dsimp only
+    rw [hsome]
+    dsimp only
+    rw [hw]
+  · intro b hb
+    simpa [WState.setObj] using hblocksobj b hb
 
 private theorem gmr_externCall_post
     {o : ExternOracle} {st st' : WState} {name : String} {vs : List Val}
@@ -4980,6 +4985,610 @@ private theorem gmr_externCall_post
   unfold externCall convertM
   simp only [hstep, hnotExit, hconv]
   rfl
+
+private theorem gmr_profile_log_get_logfd
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "shadowlog" "log_get_logfd" := by
+  unfold PinnedProfileContract at h
+  exact h.1
+
+private theorem gmr_profile_log_get_progname
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "shadowlog" "log_get_progname" := by
+  unfold PinnedProfileContract at h
+  exact h.2.1
+
+private theorem gmr_profile_strtou_noneg
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "idmapping" "strtou_noneg" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.1
+
+private theorem gmr_profile_maps_lower_root
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "idmapping" "maps_lower_root" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.1
+
+private theorem gmr_profile_my_capset
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "idmapping" "my_capset" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.1
+
+private theorem gmr_profile_mallocarray
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "idmapping" "mallocarray" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.1
+
+private theorem gmr_profile_exit_if_null
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "idmapping" "exit_if_null_" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.2.1
+
+private theorem gmr_profile_seprintf
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "idmapping" "seprintf" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.2.2.1
+
+private theorem gmr_profile_verify_range
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "newuidmap" "verify_range" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.2.2.2.1
+
+private theorem gmr_profile_samedev_openat
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "open" "samedev_openat" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.2.2.2.2.1
+
+private theorem gmr_profile_write_full
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "write_full" "write_full" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.2.2.2.2.2.1
+
+private theorem gmr_profile_fprintec
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (h : PinnedProfileContract ctx o ranges) :
+    PinnedHelperContract ctx o ranges "fprintf" "fprintec" := by
+  unfold PinnedProfileContract at h
+  exact h.2.2.2.2.2.2.2.2.2.2.2
+
+private theorem gmr_helper_call_normal
+    {ctx : ExecCtx} {o : ExternOracle} {ranges : Nat}
+    {unit entry : String}
+    (hunit : ¬ (unit = "idmapping" ∧ entry = "exit_if_null_"))
+    (hcontract : PinnedHelperContract ctx o ranges unit entry)
+    {currentUnit : String} {ret : CTy} {depth fuel : Nat} {st : WState}
+    {args : List Val}
+    (hcur : st.currentUnit = some currentUnit)
+    (hres : ∃ f : FuncRef,
+      ctx.funcOf? currentUnit entry = some f ∧ f.name = entry ∧ f.unit = unit)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hdepth : 2 ≤ depth)
+    (hfuel : pinnedProfileFuel ranges ≤ fuel)
+    (hpre : PinnedHelperPre unit entry st args) :
+    ∃ (st' : WState) (v : Val),
+      callWith ctx o (machineAt ctx o depth) (fuel + 1)
+        (.direct entry false) args ret st = .ok (st', .normal, some v) ∧
+      ¬ ExitBoundaryResult v ∧
+      PinnedRuntimeInvariant ctx st' ∧
+      PinnedHelperPreserves unit entry args st st' ∧
+      PinnedHelperPost unit entry ranges st args st' v := by
+  obtain ⟨st', hcase⟩ :=
+    hcontract currentUnit ret depth fuel st args hcur hres hrt hdepth hfuel hpre
+  rcases hcase with hnormal | ⟨hu, he, _⟩
+  · rcases hnormal with ⟨v, hcall, hnotExit, hrt', hpres, hpost⟩
+    exact ⟨st', v, hcall, hnotExit, hrt', hpres, hpost⟩
+  · exact absurd ⟨hu, he⟩ hunit
+
+private theorem gmr_helper_log_get_logfd
+    {ctx : ExecCtx} {o : ExternOracle} {ranges : Nat}
+    {currentUnit : String} {ret : CTy} {depth fuel : Nat} {st : WState}
+    {args : List Val}
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hcur : st.currentUnit = some currentUnit)
+    (hres : ∃ f : FuncRef,
+      ctx.funcOf? currentUnit "log_get_logfd" = some f ∧
+        f.name = "log_get_logfd" ∧ f.unit = "shadowlog")
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hdepth : 2 ≤ depth)
+    (hfuel : pinnedProfileFuel ranges ≤ fuel)
+    (hpre : PinnedHelperPre "shadowlog" "log_get_logfd" st args) :
+    ∃ (st' : WState) (v : Val),
+      callWith ctx o (machineAt ctx o depth) (fuel + 1)
+        (.direct "log_get_logfd" false) args ret st = .ok (st', .normal, some v) ∧
+      ¬ ExitBoundaryResult v ∧
+      PinnedRuntimeInvariant ctx st' ∧
+      PinnedHelperPreserves "shadowlog" "log_get_logfd" args st st' ∧
+      PinnedHelperPost "shadowlog" "log_get_logfd" ranges st args st' v :=
+  gmr_helper_call_normal (by decide)
+    (gmr_profile_log_get_logfd ctx o ranges hprof)
+    hcur hres hrt hdepth hfuel hpre
+
+private theorem gmr_helper_log_get_progname
+    {ctx : ExecCtx} {o : ExternOracle} {ranges : Nat}
+    {currentUnit : String} {ret : CTy} {depth fuel : Nat} {st : WState}
+    {args : List Val}
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hcur : st.currentUnit = some currentUnit)
+    (hres : ∃ f : FuncRef,
+      ctx.funcOf? currentUnit "log_get_progname" = some f ∧
+        f.name = "log_get_progname" ∧ f.unit = "shadowlog")
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hdepth : 2 ≤ depth)
+    (hfuel : pinnedProfileFuel ranges ≤ fuel)
+    (hpre : PinnedHelperPre "shadowlog" "log_get_progname" st args) :
+    ∃ (st' : WState) (v : Val),
+      callWith ctx o (machineAt ctx o depth) (fuel + 1)
+        (.direct "log_get_progname" false) args ret st = .ok (st', .normal, some v) ∧
+      ¬ ExitBoundaryResult v ∧
+      PinnedRuntimeInvariant ctx st' ∧
+      PinnedHelperPreserves "shadowlog" "log_get_progname" args st st' ∧
+      PinnedHelperPost "shadowlog" "log_get_progname" ranges st args st' v :=
+  gmr_helper_call_normal (by decide)
+    (gmr_profile_log_get_progname ctx o ranges hprof)
+    hcur hres hrt hdepth hfuel hpre
+
+private theorem gmr_helper_strtou_noneg
+    {ctx : ExecCtx} {o : ExternOracle} {ranges : Nat}
+    {currentUnit : String} {ret : CTy} {depth fuel : Nat} {st : WState}
+    {args : List Val}
+    (hprof : PinnedProfileContract ctx o ranges)
+    (hcur : st.currentUnit = some currentUnit)
+    (hres : ∃ f : FuncRef,
+      ctx.funcOf? currentUnit "strtou_noneg" = some f ∧
+        f.name = "strtou_noneg" ∧ f.unit = "idmapping")
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hdepth : 2 ≤ depth)
+    (hfuel : pinnedProfileFuel ranges ≤ fuel)
+    (hpre : PinnedHelperPre "idmapping" "strtou_noneg" st args) :
+    ∃ (st' : WState) (v : Val),
+      callWith ctx o (machineAt ctx o depth) (fuel + 1)
+        (.direct "strtou_noneg" false) args ret st = .ok (st', .normal, some v) ∧
+      ¬ ExitBoundaryResult v ∧
+      PinnedRuntimeInvariant ctx st' ∧
+      PinnedHelperPreserves "idmapping" "strtou_noneg" args st st' ∧
+      PinnedHelperPost "idmapping" "strtou_noneg" ranges st args st' v :=
+  gmr_helper_call_normal (by decide)
+    (gmr_profile_strtou_noneg ctx o ranges hprof)
+    hcur hres hrt hdepth hfuel hpre
+
+private theorem gmr_exists_rowOf (name : String)
+    (h : (Sealean.C.Source.rowOf? name).isSome = true) :
+    ∃ r, Sealean.C.Source.rowOf? name = some r := by
+  cases hr : Sealean.C.Source.rowOf? name with
+  | none => simp [hr] at h
+  | some r => exact ⟨r, rfl⟩
+
+private theorem gmr_externCall_from_facts
+    {o : ExternOracle} {st : WState} {name : String}
+    {vs vs' : List Val} {ps : List LibParam} {ret : STy}
+    {r : Sealean.Extern.SymbolSpec}
+    {w' : Sealean.Extern.World} {v : Val} {ty : CTy} {v' : Val}
+    {e0 : Option Sealean.Extern.Errno}
+    (hm' : PinnedMemProfile w'.mem)
+    (hrow : Sealean.C.Source.rowOf? name = some r)
+    (hsig : Sealean.C.Source.libSig name = some (ps, ret))
+    (hadapt : adaptLibVals vs ps = .ok vs')
+    (he0 : readErrno st.obj.mem = .ok e0)
+    (hsome : o { st.world with mem := st.obj.mem, errno := e0 } name
+      (Sealean.C.Source.adaptArgs name vs') = some (w', v))
+    (hnotExit : isExitBoundaryVal v = none)
+    (hconv : CTy.convert ty v = .ok v') :
+    ∃ st' : WState,
+      externStep o st name vs = .ok (st', v) ∧
+      externCall o st name vs ty st = .ok (st', .normal, some v') ∧
+      PinnedMemProfile st'.obj.mem ∧
+      st'.world = { w' with mem := st'.obj.mem } ∧
+      readErrno st'.obj.mem = .ok w'.errno ∧
+      (∀ b : Block, b ≠ Sealean.Extern.errnoBlock →
+        st'.obj.mem.blocks b = w'.mem.blocks b) ∧
+      st'.obj.mem.next = w'.mem.next := by
+  obtain ⟨st', hstep, hmst, hworld, hread, hblocks, hnext⟩ :=
+    gmr_externStep_post hm' hrow hsig hadapt he0 hsome
+  exact ⟨st', hstep, gmr_externCall_post hstep hnotExit hconv, hmst, hworld, hread,
+    hblocks, hnext⟩
+
+private theorem gmr_memProfile_fresh_region {m m' : Mem}
+    (hm : PinnedMemProfile m) {size : Nat} {v : Val}
+    (hreg : Sealean.Newuidmap.FreshRegion m size (.byte 0) v m') :
+    PinnedMemProfile m' ∧
+      ∃ b : Block, v = .ptr b 0 ∧ b ≠ exitBoundaryBlock ∧
+        b ≠ Sealean.Extern.errnoBlock := by
+  rcases hm with ⟨h0, hpos, hneqE, hlt, henone, hhigh, blk, herrBlk, herrSize,
+    herrWrite, herrCells⟩
+  rcases hreg with ⟨b, hb, hb0, hbnone, hv, hnext, hothers, blk', hblk', hsize',
+    hcells', hncell, hwrite'⟩
+  have herrLtExit : Sealean.Extern.errnoBlock < exitBoundaryBlock := by decide
+  have hbnext : b = m.next := hb
+  have hbneExit : b ≠ exitBoundaryBlock := by
+    intro hbeq
+    have hlt' : exitBoundaryBlock < b := by rw [hbnext]; exact hlt
+    rw [hbeq] at hlt'
+    exact Nat.lt_irrefl _ hlt'
+  have hbneErrno : b ≠ Sealean.Extern.errnoBlock := by
+    intro hbeq
+    exact hneqE (hbnext.symm.trans hbeq)
+  have herrLtB : Sealean.Extern.errnoBlock < b := by
+    rw [hbnext]
+    exact Nat.lt_trans herrLtExit hlt
+  have herrBlocks : m'.blocks Sealean.Extern.errnoBlock = m.blocks Sealean.Extern.errnoBlock :=
+    hothers Sealean.Extern.errnoBlock (Ne.symm hbneErrno)
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, blk, ?_, ?_, ?_, ?_⟩, b, hv, hbneExit, hbneErrno⟩
+  · by_cases hb0eq : b = 0
+    · exact absurd hb0eq hb0
+    · rw [hothers 0 (Ne.symm hb0eq)]; exact h0
+  · rw [hnext]; exact Nat.succ_pos b
+  · rw [hnext]
+    intro hEq
+    have hlt' : Sealean.Extern.errnoBlock < b + 1 :=
+      Nat.lt_trans herrLtB (Nat.lt_succ_self b)
+    rw [hEq] at hlt'
+    exact Nat.lt_irrefl _ hlt'
+  · rw [hnext, hbnext]
+    exact Nat.lt_succ_of_lt hlt
+  · by_cases hbe : b = exitBoundaryBlock
+    · exact absurd hbe hbneExit
+    · rw [hothers exitBoundaryBlock (Ne.symm hbe)]; exact henone
+  · intro x hx
+    have hxb : x ≠ b := by
+      rw [hnext] at hx
+      intro hEq
+      rw [hEq] at hx
+      exact Nat.not_succ_le_self b hx
+    rw [hothers x hxb]
+    apply hhigh
+    rw [hnext] at hx
+    rw [hbnext] at hx
+    exact Nat.le_of_succ_le hx
+  · rw [herrBlocks]
+    exact herrBlk
+  · exact herrSize
+  · exact herrWrite
+  · intro i hi
+    obtain ⟨u, hu⟩ := herrCells i hi
+    refine ⟨u, ?_⟩
+    simpa [Mem.cell?, herrBlocks] using hu
+
+private theorem gmr_memProfile_free {m m' : Mem}
+    (hm : PinnedMemProfile m) {args : List Val} {v : Val}
+    (hpost : freePost args m v m')
+    (hnotErrno : ∀ (a : Val), args = [a] → ∀ b : Block,
+      freeTarget a = some b → b ≠ Sealean.Extern.errnoBlock) :
+    PinnedMemProfile m' := by
+  rcases hm with ⟨h0, hpos, hneqE, hlt, henone, hhigh, blk, herrBlk, herrSize,
+    herrWrite, herrCells⟩
+  unfold freePost at hpost
+  cases args with
+  | nil => simp [freePost] at hpost
+  | cons a rest =>
+      cases rest with
+      | cons _ _ => simp [freePost] at hpost
+      | nil =>
+          simp only at hpost
+          rcases hpost with ⟨b, blk0, htarget, hblk, hv, hnone, hothers, hnextEq⟩
+          have hbne : b ≠ Sealean.Extern.errnoBlock := hnotErrno a rfl b htarget
+          have herrBlocks : m'.blocks Sealean.Extern.errnoBlock =
+              m.blocks Sealean.Extern.errnoBlock :=
+            hothers Sealean.Extern.errnoBlock (Ne.symm hbne)
+          refine ⟨?_, ?_, ?_, ?_, ?_, ?_, blk, ?_, ?_, ?_, ?_⟩
+          · by_cases hb0 : b = 0
+            · rw [hb0] at hnone; exact hnone
+            · rw [hothers 0 (Ne.symm hb0)]; exact h0
+          · rw [hnextEq]; exact hpos
+          · rw [hnextEq]; exact hneqE
+          · rw [hnextEq]; exact hlt
+          · by_cases hbe : b = exitBoundaryBlock
+            · rw [hbe] at hnone; exact hnone
+            · rw [hothers exitBoundaryBlock (Ne.symm hbe)]; exact henone
+          · intro x hx
+            rw [hnextEq] at hx
+            by_cases hxb : x = b
+            · rw [hxb]; exact hnone
+            · rw [hothers x hxb]
+              exact hhigh x hx
+          · rw [herrBlocks]; exact herrBlk
+          · exact herrSize
+          · exact herrWrite
+          · intro i hi
+            obtain ⟨u, hu⟩ := herrCells i hi
+            refine ⟨u, ?_⟩
+            simpa [Mem.cell?, herrBlocks] using hu
+
+private theorem gmr_externCall_errno_location
+    {ctx : ExecCtx} {o : ExternOracle} {st : WState} {vs : List Val}
+    (hext : PinnedExternContract o)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hvs : vs = []) :
+    ∃ st' : WState,
+      externCall o st "__errno_location" vs (.ptr .i32) st =
+        .ok (st', .normal, some (.ptr Sealean.Extern.errnoBlock 0)) ∧
+      PinnedMemProfile st'.obj.mem ∧
+      st'.world.mem = st'.obj.mem := by
+  subst vs
+  have hm : PinnedMemProfile st.obj.mem := hrt.1
+  have hwm : st.world.mem = st.obj.mem := hrt.2.1
+  have hwf : st.world.wellFormedB = true := hrt.2.2.1
+  obtain ⟨e0, he0⟩ := gmr_readErrno_ok hm
+  let w0e : Sealean.Extern.World :=
+    { st.world with mem := st.obj.mem, errno := e0 }
+  have hwf0 : w0e.wellFormedB = true := by
+    simpa [w0e, Sealean.Extern.World.wellFormedB, hwm] using hwf
+  obtain ⟨w', v, hsome, hfr⟩ :=
+    hext.2.2.1 w0e ([] : List Val) hwf0 rfl
+  rcases hfr with ⟨hpost, hframe⟩
+  unfold Sealean.Extern.errnoLocationPost at hpost
+  rcases hpost with ⟨-, hv, hw'eq⟩
+  subst v
+  have hm' : PinnedMemProfile w'.mem := by
+    rw [hw'eq]
+    simpa [w0e] using hm
+  have hrow : ∃ r, Sealean.C.Source.rowOf? "__errno_location" = some r :=
+    gmr_exists_rowOf "__errno_location" (by decide)
+  rcases hrow with ⟨r, hrow⟩
+  have hsig : Sealean.C.Source.libSig "__errno_location" =
+      some ([], .ptr .int) := by decide
+  have hsome' : o w0e "__errno_location"
+      (Sealean.C.Source.adaptArgs "__errno_location" []) = some (w', Sealean.Extern.errnoPointer) := by
+    simpa [w0e, Sealean.C.Source.adaptArgs] using hsome
+  have hnotExit : isExitBoundaryVal Sealean.Extern.errnoPointer = none :=
+    gmr_isExit_ptr_ne (by decide : Sealean.Extern.errnoBlock ≠ exitBoundaryBlock)
+  have hconv : CTy.convert (.ptr .i32) Sealean.Extern.errnoPointer =
+      .ok (.ptr Sealean.Extern.errnoBlock 0) := rfl
+  obtain ⟨st', -, hcall, hmst, hworld, -, -, -⟩ :=
+    gmr_externCall_from_facts hm' hrow hsig rfl he0
+      (vs := ([] : List Val)) (vs' := []) hsome' hnotExit hconv
+  refine ⟨st', ?_, hmst, ?_⟩
+  · simpa [Sealean.Extern.errnoPointer] using hcall
+  · rw [hworld]
+
+private theorem gmr_externCall_fprintf
+    {ctx : ExecCtx} {o : ExternOracle} {st : WState} {vs : List Val}
+    (hext : PinnedExternContract o)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hpre : PinnedErrorReportPre "fprintf" { st.world with mem := st.obj.mem } vs) :
+    ∃ (st' : WState) (z : Int),
+      externCall o st "fprintf" vs .i32 st =
+        .ok (st', .normal, some (.int (Val.normalize 32 z))) ∧
+      PinnedMemProfile st'.obj.mem ∧
+      st'.world.mem = st'.obj.mem := by
+  have hm : PinnedMemProfile st.obj.mem := hrt.1
+  have hwm : st.world.mem = st.obj.mem := hrt.2.1
+  have hwf : st.world.wellFormedB = true := hrt.2.2.1
+  obtain ⟨e0, he0⟩ := gmr_readErrno_ok hm
+  let w0e : Sealean.Extern.World :=
+    { st.world with mem := st.obj.mem, errno := e0 }
+  have hwf0 : w0e.wellFormedB = true := by
+    simpa [w0e, Sealean.Extern.World.wellFormedB, hwm] using hwf
+  have hpre0 : PinnedErrorReportPre "fprintf" w0e vs := by
+    unfold PinnedErrorReportPre at hpre ⊢
+    simpa [w0e] using hpre
+  have hshape : ∃ (hb : Block) (ho : Offset) (fb : Block) (fo : Offset)
+      (rest : List Val), vs = .ptr hb ho :: .ptr fb fo :: rest := by
+    unfold PinnedErrorReportPre at hpre0
+    rcases hpre0 with ⟨-, hb, ho, fb, fo, rest, -, hargs, -, -⟩
+    exact ⟨hb, ho, fb, fo, rest, hargs⟩
+  obtain ⟨w', v, hsome, hfr⟩ := hext.1 w0e vs hwf0 hpre0
+  rcases hfr with ⟨hpost, hframe⟩
+  unfold ErrorReportPost at hpost
+  rcases hpost with ⟨hw'eq, hbranch⟩
+  have hvint : ∃ z : Int, v = .int z := by
+    rcases hbranch with ⟨-, hb, ho, fb, fo, rest, blk, hargs, hblk, hfo, hvv⟩ | ⟨hvf, -⟩
+    · rcases hvv with hv | ⟨n, -, hv⟩
+      · exact ⟨-1, hv⟩
+      · exact ⟨n, hv⟩
+    · exact absurd hvf (by decide)
+  rcases hvint with ⟨z, hv⟩
+  subst v
+  have hm' : PinnedMemProfile w'.mem := by
+    rw [hw'eq]
+    simpa [w0e] using hm
+  rcases hshape with ⟨hb, ho, fb, fo, rest, hargs⟩
+  have hadapt : adaptLibVals vs
+      [.objPtr, .objPtr, .varargs] = .ok vs := by
+    rw [hargs]
+    cases rest <;> rfl
+  have hrow : ∃ r, Sealean.C.Source.rowOf? "fprintf" = some r :=
+    gmr_exists_rowOf "fprintf" (by decide)
+  rcases hrow with ⟨r, hrow⟩
+  have hsig : Sealean.C.Source.libSig "fprintf" =
+      some ([.objPtr, .objPtr, .varargs], .int) := by decide
+  have hsome' : o w0e "fprintf"
+      (Sealean.C.Source.adaptArgs "fprintf" vs) = some (w', .int z) := by
+    simpa [w0e, Sealean.C.Source.adaptArgs] using hsome
+  have hnotExit : isExitBoundaryVal (.int z) = none := rfl
+  have hconv : CTy.convert .i32 (.int z) =
+      .ok (.int (Val.normalize 32 z)) := rfl
+  obtain ⟨st', -, hcall, hmst, hworld, -, -, -⟩ :=
+    gmr_externCall_from_facts hm' hrow hsig hadapt he0 hsome' hnotExit hconv
+  refine ⟨st', z, hcall, hmst, ?_⟩
+  rw [hworld]
+
+private theorem gmr_freePost_shape {args : List Val} {m m' : Mem} {v : Val}
+    (h : freePost args m v m') :
+    ∃ (b : Block) (blk : Alloc),
+      args = [.ptr b 0] ∧ m.blocks b = some blk ∧ v = .undef ∧
+        m'.blocks b = none ∧ (∀ x : Block, x ≠ b → m'.blocks x = m.blocks x) ∧
+        m'.next = m.next := by
+  unfold freePost at h
+  cases args with
+  | nil => simp [freePost] at h
+  | cons a rest =>
+      cases rest with
+      | cons _ _ => simp [freePost] at h
+      | nil =>
+          simp only at h
+          rcases h with ⟨b, blk, htarget, hblk, hv, hnone, hothers, hnext⟩
+          cases a with
+          | undef => simp [freeTarget] at htarget
+          | int _ => simp [freeTarget] at htarget
+          | ptr b1 o1 =>
+              cases b1 with
+              | zero => simp [freeTarget] at htarget
+              | succ b2 =>
+                  cases o1 with
+                  | succ o2 => simp [freeTarget] at htarget
+                  | zero =>
+                      simp only [freeTarget, Option.some.injEq] at htarget
+                      subst b
+                      exact ⟨b2 + 1, blk, rfl, hblk, hv, hnone, hothers, hnext⟩
+
+private theorem gmr_externCall_free
+    {ctx : ExecCtx} {o : ExternOracle} {st : WState} {vs : List Val}
+    (hext : PinnedExternContract o)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hpre : Sealean.Extern.freePreW { st.world with mem := st.obj.mem } vs = true)
+    (hnotErrno : ∀ (a : Val), vs = [a] → ∀ b : Block,
+      freeTarget a = some b → b ≠ Sealean.Extern.errnoBlock) :
+    ∃ st' : WState,
+      externCall o st "free" vs .void st =
+        .ok (st', .normal, some .undef) ∧
+      PinnedMemProfile st'.obj.mem ∧
+      st'.world.mem = st'.obj.mem := by
+  have hm : PinnedMemProfile st.obj.mem := hrt.1
+  have hwm : st.world.mem = st.obj.mem := hrt.2.1
+  have hwf : st.world.wellFormedB = true := hrt.2.2.1
+  obtain ⟨e0, he0⟩ := gmr_readErrno_ok hm
+  let w0e : Sealean.Extern.World :=
+    { st.world with mem := st.obj.mem, errno := e0 }
+  have hwf0 : w0e.wellFormedB = true := by
+    simpa [w0e, Sealean.Extern.World.wellFormedB, hwm] using hwf
+  have hpre0 : Sealean.Extern.freePreW w0e vs = true := by
+    simpa [w0e, Sealean.Extern.freePreW, Sealean.Extern.World.wellFormedB, hwm] using hpre
+  obtain ⟨w', v, hsome, hfr⟩ := hext.2.2.2.2.1 w0e vs hwf0 hpre0
+  rcases hfr with ⟨hpostW, hframe⟩
+  have hfreePost : freePost vs w0e.mem v w'.mem := by
+    unfold Sealean.Extern.freePostW at hpostW
+    exact hpostW.1
+  have hm0 : PinnedMemProfile w0e.mem := by simpa [w0e] using hm
+  have hm' : PinnedMemProfile w'.mem :=
+    gmr_memProfile_free hm0 hfreePost hnotErrno
+  obtain ⟨b, blk, hargs, hblk, hv, hnone, hothers, hnextEq⟩ :=
+    gmr_freePost_shape hfreePost
+  have hvEq : v = .undef := hv
+  subst v
+  have hrow : ∃ r, Sealean.C.Source.rowOf? "free" = some r :=
+    gmr_exists_rowOf "free" (by decide)
+  rcases hrow with ⟨r, hrow⟩
+  have hsig : Sealean.C.Source.libSig "free" =
+      some ([.objPtr], .void) := by decide
+  have hadapt : adaptLibVals vs [.objPtr] = .ok vs := by
+    rw [hargs]; rfl
+  have hsome' : o w0e "free"
+      (Sealean.C.Source.adaptArgs "free" vs) = some (w', .undef) := by
+    simpa [w0e, Sealean.C.Source.adaptArgs] using hsome
+  have hnotExit : isExitBoundaryVal (.undef : Val) = none := rfl
+  have hconv : CTy.convert .void (.undef : Val) = .ok .undef := rfl
+  obtain ⟨st', -, hcall, hmst, hworld, -, -, -⟩ :=
+    gmr_externCall_from_facts hm' hrow hsig hadapt he0 hsome' hnotExit hconv
+  exact ⟨st', hcall, hmst, by rw [hworld]⟩
+
+private theorem gmr_canWrite_of_writable {blk : Alloc} {size : Nat}
+    (h : ∀ o : Offset, o < size → blk.writable o = true) :
+    blk.canWrite 0 size = true := by
+  unfold Alloc.canWrite
+  apply List.all_eq_true.mpr
+  intro i hi
+  have hi' : i < size := List.mem_range.mp hi
+  simpa using h i hi'
+
+private theorem gmr_externCall_calloc
+    {ctx : ExecCtx} {o : ExternOracle} {st : WState} {vs vs' : List Val}
+    (hext : PinnedExternContract o)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hadapt : adaptLibVals vs [.size, .size] = .ok vs')
+    (hpre : PinnedCallocPre { st.world with mem := st.obj.mem } vs') :
+    ∃ (st' : WState) (n s : Nat) (v : Val),
+      vs' = [.int (n : Int), .int (s : Int)] ∧ 0 ≤ n ∧ 0 ≤ s ∧
+      externCall o st "calloc" vs (.ptr .void) st =
+        .ok (st', .normal, some v) ∧
+      PinnedMemProfile st'.obj.mem ∧
+      st'.world.mem = st'.obj.mem ∧
+      (v = .ptr 0 0 ∨
+        ∃ (b : Block) (blk : Alloc),
+          v = .ptr b 0 ∧ b ≠ exitBoundaryBlock ∧
+          b ≠ Sealean.Extern.errnoBlock ∧
+          st'.obj.mem.blocks b = some blk ∧ blk.size = n * s ∧
+          blk.canWrite 0 (n * s) = true) := by
+  have hm : PinnedMemProfile st.obj.mem := hrt.1
+  have hwm : st.world.mem = st.obj.mem := hrt.2.1
+  have hwf : st.world.wellFormedB = true := hrt.2.2.1
+  obtain ⟨e0, he0⟩ := gmr_readErrno_ok hm
+  let w0e : Sealean.Extern.World :=
+    { st.world with mem := st.obj.mem, errno := e0 }
+  have hwf0 : w0e.wellFormedB = true := by
+    simpa [w0e, Sealean.Extern.World.wellFormedB, hwm] using hwf
+  have hpre0 : PinnedCallocPre w0e vs' := by
+    simpa [PinnedCallocPre, w0e] using hpre
+  obtain ⟨w', v, hsome, hfr⟩ := hext.2.2.2.1 w0e vs' hwf0 hpre0
+  rcases hfr with ⟨hpost, hframe⟩
+  unfold PinnedCallocPost at hpost
+  rcases hpost with ⟨n, s, hargs, hn, hs, hcases⟩
+  have hm0 : PinnedMemProfile w0e.mem := by simpa [w0e] using hm
+  have hvdata :
+      PinnedMemProfile w'.mem ∧
+      (v = .ptr 0 0 ∨
+        ∃ (b : Block) (blk : Alloc),
+          v = .ptr b 0 ∧ b ≠ exitBoundaryBlock ∧
+          b ≠ Sealean.Extern.errnoBlock ∧
+          w'.mem.blocks b = some blk ∧ blk.size = n * s ∧
+          blk.canWrite 0 (n * s) = true) := by
+    rcases hcases with ⟨hv0, hmem, -⟩ | ⟨hfresh, hreg, -⟩
+    · exact ⟨by simpa [hmem] using hm0, Or.inl hv0⟩
+    · obtain ⟨hm', b, hv, hbExit, hbErrno⟩ :=
+        gmr_memProfile_fresh_region hm0 hreg
+      rcases hreg with ⟨b0, -, -, -, hv0, -, -, blk0, hblk0, hsize0,
+        hcells0, hncell0, hwrite0⟩
+      have hbeq : b = b0 := by
+        have h := hv.symm.trans hv0
+        injection h with h'
+      subst b
+      have hcan : blk0.canWrite 0 (n * s) = true :=
+        gmr_canWrite_of_writable (fun o ho => hwrite0 o ho)
+      exact ⟨hm', Or.inr ⟨b0, blk0, hv0, hbExit, hbErrno, hblk0, hsize0, hcan⟩⟩
+  obtain ⟨hm', hvcases⟩ := hvdata
+  have hv1 := hvcases
+  have hv2 := hvcases
+  have hv3 := hvcases
+  have hnotExit : isExitBoundaryVal v = none := by
+    rcases hv1 with rfl | ⟨b, blk, rfl, hbExit, -⟩
+    · exact gmr_isExit_ptr_ne (by decide : (0 : Block) ≠ exitBoundaryBlock)
+    · exact gmr_isExit_ptr_ne hbExit
+  have hconv : CTy.convert (.ptr .void) v = .ok v := by
+    rcases hv2 with rfl | ⟨b, blk, rfl, -⟩ <;> rfl
+  have hrow : ∃ r, Sealean.C.Source.rowOf? "calloc" = some r :=
+    gmr_exists_rowOf "calloc" (by decide)
+  rcases hrow with ⟨r, hrow⟩
+  have hsig : Sealean.C.Source.libSig "calloc" =
+      some ([.size, .size], .ptr .void) := by decide
+  have hsome' : o w0e "calloc"
+      (Sealean.C.Source.adaptArgs "calloc" vs') = some (w', v) := by
+    simpa [w0e, Sealean.C.Source.adaptArgs] using hsome
+  obtain ⟨st', -, hcall, hmst, hworld, -, hblocks, -⟩ :=
+    gmr_externCall_from_facts hm' hrow hsig hadapt he0 hsome' hnotExit hconv
+  refine ⟨st', n, s, v, hargs, hn, hs, hcall, hmst, ?_, ?_⟩
+  · rw [hworld]
+  · rcases hv3 with rfl | ⟨b, blk, rfl, hbExit, hbErrno, hblk, hsize, hcan⟩
+    · exact Or.inl rfl
+    · exact Or.inr ⟨b, blk, rfl, hbExit, hbErrno,
+        by rw [hblocks b hbErrno]; exact hblk, hsize, hcan⟩
 
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
