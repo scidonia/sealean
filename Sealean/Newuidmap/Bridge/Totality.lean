@@ -12392,9 +12392,8 @@ private structure GmrLoopInv
   frames : st.frames = fr :: rest
   unit : fr.unit = "idmapping"
   cursor : fr.cursor = 44
-  frameBlk : st.obj.mem.blocks fr.block = some blk0
-  frameSize : blk0.size = 84
-  frameWritable : blk0.writable = fun _ => true
+  frameShape : ∃ blk : Alloc, st.obj.mem.blocks fr.block = some blk ∧
+    blk.size = 84 ∧ blk.writable = (fun _ => true)
   runtime : PinnedRuntimeInvariant ctx st
   frameNeErrno : fr.block ≠ Sealean.Extern.errnoBlock
   frameNeGlob : ∀ g ∈ st.globals, g.block ≠ fr.block
@@ -12418,12 +12417,11 @@ private structure GmrLoopInv
   kLe : k ≤ ranges
   mapOffZero : mapOff = 0
   overflowBound : 3 * (ranges : Int) < (2 : Int) ^ 31
-  mapBlkMem : st.obj.mem.blocks mapBlk = some mapAlloc
-  mapSize : mapAlloc.size = 24 * ranges
-  mapWritable : mapAlloc.writable = fun _ => true
-  curBound8 : mapOff + 24 * k + 8 ≤ mapAlloc.size
-  curBound16 : mapOff + 24 * k + 16 ≤ mapAlloc.size
-  curBound24 : mapOff + 24 * k + 24 ≤ mapAlloc.size
+  mapShape : ∃ blk : Alloc, st.obj.mem.blocks mapBlk = some blk ∧
+    blk.size = 24 * ranges ∧ blk.writable = (fun _ => true)
+  curBound8 : k < ranges → mapOff + 24 * k + 8 ≤ 24 * ranges
+  curBound16 : k < ranges → mapOff + 24 * k + 16 ≤ 24 * ranges
+  curBound24 : k < ranges → mapOff + 24 * k + 24 ≤ 24 * ranges
   curAlign0 : (mapOff + 24 * k) % 8 = 0
   curAlign8 : (mapOff + 24 * k + 8) % 8 = 0
   curAlign16 : (mapOff + 24 * k + 16) % 8 = 0
@@ -12431,9 +12429,38 @@ private structure GmrLoopInv
   mapNeFrame : mapBlk ≠ fr.block
   mapNeGlob : ∀ g ∈ st.globals, g.block ≠ mapBlk
   mapNeStr : ∀ p ∈ st.strings, p.2 ≠ mapBlk
-  argvBlkMem : st.obj.mem.blocks argvBlk = some argvAlloc
+  mapBlkNeArgv : mapBlk ≠ argvBlk
+  argvShape : ∃ blk : Alloc, st.obj.mem.blocks argvBlk = some blk ∧
+    8 * (3 * ranges) ≤ blk.size
+  argvNeErrno : argvBlk ≠ Sealean.Extern.errnoBlock
   argvNeFrame : argvBlk ≠ fr.block
-  argvBound : 8 * (3 * ranges) ≤ argvAlloc.size
+  argvNeMap : argvBlk ≠ mapBlk
+  argvRows : ∀ j : Nat, k ≤ j → j < ranges →
+    (∃ (sb : Block) (so : Offset) (sbytes : List UInt8),
+      loadScalar st.obj { block := argvBlk, off := 8 * (3 * j) } (.ptr .i8) =
+        .ok (.ptr sb so) ∧
+      CStringAt st.obj.mem sb so sbytes ∧
+      sb ≠ fr.block ∧ sb ≠ Sealean.Extern.errnoBlock ∧
+      sb ≠ mapBlk ∧ sb ≠ argvBlk) ∧
+    (∃ (sb : Block) (so : Offset) (sbytes : List UInt8),
+      loadScalar st.obj { block := argvBlk, off := 8 * (3 * j + 1) } (.ptr .i8) =
+        .ok (.ptr sb so) ∧
+      CStringAt st.obj.mem sb so sbytes ∧
+      sb ≠ fr.block ∧ sb ≠ Sealean.Extern.errnoBlock ∧
+      sb ≠ mapBlk ∧ sb ≠ argvBlk) ∧
+    (∃ (sb : Block) (so : Offset) (sbytes : List UInt8),
+      loadScalar st.obj { block := argvBlk, off := 8 * (3 * j + 2) } (.ptr .i8) =
+        .ok (.ptr sb so) ∧
+      CStringAt st.obj.mem sb so sbytes ∧
+      sb ≠ fr.block ∧ sb ≠ Sealean.Extern.errnoBlock ∧
+      sb ≠ mapBlk ∧ sb ≠ argvBlk)
+  zeroFrom : ∀ j : Nat, k < j → j < ranges →
+    loadScalar st.obj { block := mapBlk, off := mapOff + 24 * j } .u64 =
+      .ok (.int 0) ∧
+    loadScalar st.obj { block := mapBlk, off := mapOff + 24 * j + 8 } .u64 =
+      .ok (.int 0) ∧
+    loadScalar st.obj { block := mapBlk, off := mapOff + 24 * j + 16 } .u64 =
+      .ok (.int 0)
   exitMappings : ∃ (ls : List (String × LocalVal)) (cur : Offset)
       (scRest : List (List (String × LocalVal) × Offset)),
       fr.scopes = (ls, cur) :: scRest ∧
@@ -12703,15 +12730,20 @@ private theorem gmr_loop_fuel_le (ranges : Nat) :
   unfold getMapRangesFuel
   omega
 
-private theorem gmrLoopInv_cur_canWrite
+private theorem gmrLoopInv_map_canWrite
     (ctx : ExecCtx) (ranges : Nat)
     (fr : Frame) (rest : List Frame) (blk0 : Alloc)
     (mapBlk argvBlk : Block) (mapOff : Offset)
     (mapAlloc argvAlloc : Alloc) (k : Nat) (st : WState)
     (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
       mapAlloc argvAlloc k st) (off : Nat) :
-    mapAlloc.canWrite off 8 = true := by
-  simp [Alloc.canWrite, hinv.mapWritable]
+    ∀ blk : Alloc, st.obj.mem.blocks mapBlk = some blk →
+      blk.canWrite off 8 = true := by
+  intro blk hblk
+  rcases hinv.mapShape with ⟨blk0', hblk0', _, hwr⟩
+  have hEq : blk0' = blk := Option.some.inj (hblk0'.symm.trans hblk)
+  rw [show blk = blk0' from hEq.symm]
+  simp [Alloc.canWrite, hwr]
 
 private theorem gmr_loop_a2i28_step
     (ctx : ExecCtx) (o : ExternOracle) (d ranges f : Nat)
@@ -12730,14 +12762,19 @@ private theorem gmr_loop_a2i28_step
     (hCString : CStringAt st.obj.mem strBlk strOff sbytes)
     (hstrNeF : strBlk ≠ fr.block)
     (last : Option Val) :
-    ∃ (st' : WState) (zs : Int),
+    ∃ (st' : WState) (zs : Int) (mapCur : Alloc),
       runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 44) gmrCode 28 last st =
         runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 43) gmrCode
           (if decide (zs ≠ 0) then 29 else 36) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
       PinnedRuntimeInvariant ctx st' ∧
-      A2iPostMap mapAlloc st'.obj mapBlk (mapOff + 24 * k) 0 ∧
+      st.obj.mem.blocks mapBlk = some mapCur ∧
+      mapCur.size = 24 * ranges ∧
+      mapCur.writable = (fun _ => true) ∧
+      (∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+        blkM.size = 24 * ranges ∧ blkM.writable = (fun _ => true)) ∧
+      A2iPostMap mapCur st'.obj mapBlk (mapOff + 24 * k) 0 ∧
       A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) 0 := by
   have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
   have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
@@ -12751,27 +12788,34 @@ private theorem gmr_loop_a2i28_step
       rw [← hpow31]; exact hinv.overflowBound
     have hk' : (k : Int) < (ranges : Int) := Int.ofNat_lt.mpr hk
     omega
-  have hargvBound : 8 * (3 * k) ≤ argvAlloc.size := by
+  obtain ⟨blkF, hblkF, hsizeF, hwrF⟩ := hinv.frameShape
+  obtain ⟨mapCur, hmapCur, hszMap, hwrMap⟩ := hinv.mapShape
+  obtain ⟨argvCur, hargvCur, hszArgv⟩ := hinv.argvShape
+  have hargvBound : 8 * (3 * k) ≤ argvCur.size := by
     have hle : 3 * k ≤ 3 * ranges :=
       Nat.mul_le_mul_left 3 (Nat.le_of_lt hk)
-    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hinv.argvBound
+    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hszArgv
   have hframe : st.frames = fr :: rest := hinv.frames
-  have hmapCan : mapAlloc.canWrite (mapOff + 24 * k) 8 = true :=
-    gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
-      mapAlloc argvAlloc k st hinv (mapOff + 24 * k)
+  have hmapCan : mapCur.canWrite (mapOff + 24 * k) 8 = true :=
+    gmrLoopInv_map_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st hinv (mapOff + 24 * k) mapCur hmapCur
   obtain ⟨st', zs, hrun, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_run_a2i28_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
-      st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
-      argvBlk argvAlloc strBlk strOff sbytes
-      hframe hinv.unit hinv.cursor hinv.frameBlk hinv.frameSize hinv.frameWritable
+      st fr rest blkF mapBlk (mapOff + 24 * k) mapCur
+      argvBlk argvCur strBlk strOff sbytes
+      hframe hinv.unit hinv.cursor hblkF hsizeF hwrF
       hinv.runtime hinv.frameNeErrno hinv.frameNeGlob hinv.frameNeStr
       hinv.locM hinv.locArgv hinv.locI hinv.loadM hinv.loadArgv hloadI hi1
-      hinv.argvBlkMem hargvBound hargvLoad hCString hinv.argvNeFrame hstrNeF
-      hinv.mapBlkMem hinv.curBound8 hinv.curAlign0 hmapCan
+      hargvCur hargvBound hargvLoad hCString hinv.argvNeFrame hstrNeF
+      hmapCur (by rw [hszMap]; exact hinv.curBound8 hk) hinv.curAlign0 hmapCan
       hinv.mapNeErrno hinv.mapNeFrame hinv.mapNeGlob hinv.mapNeStr
       36 gmr_at_28_exact last
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
-  exact hrun
+  have hshapeMap : ∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+      blkM.size = 24 * ranges ∧ blkM.writable = fun _ => true := by
+    rcases hpostMap with ⟨⟨blkM, hblkM, hszM, hwrM⟩, _⟩
+    exact ⟨blkM, hblkM, by rw [hszM, hszMap], by rw [hwrM, hwrMap]⟩
+  refine ⟨st', zs, mapCur, hrun, hframes', hstatus, hrt', hmapCur, hszMap, hwrMap,
+    hshapeMap, hpostMap, hpres⟩
 
 private theorem gmr_loop_a2i37_step
     (ctx : ExecCtx) (o : ExternOracle) (d ranges f : Nat)
@@ -12790,14 +12834,19 @@ private theorem gmr_loop_a2i37_step
     (hCString : CStringAt st.obj.mem strBlk strOff sbytes)
     (hstrNeF : strBlk ≠ fr.block)
     (last : Option Val) :
-    ∃ (st' : WState) (zs : Int),
+    ∃ (st' : WState) (zs : Int) (mapCur : Alloc),
       runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 44) gmrCode 37 last st =
         runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 43) gmrCode
           (if decide (zs ≠ 0) then 38 else 45) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
       PinnedRuntimeInvariant ctx st' ∧
-      A2iPostMap mapAlloc st'.obj mapBlk (mapOff + 24 * k) 8 ∧
+      st.obj.mem.blocks mapBlk = some mapCur ∧
+      mapCur.size = 24 * ranges ∧
+      mapCur.writable = (fun _ => true) ∧
+      (∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+        blkM.size = 24 * ranges ∧ blkM.writable = (fun _ => true)) ∧
+      A2iPostMap mapCur st'.obj mapBlk (mapOff + 24 * k) 8 ∧
       A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) 8 := by
   have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
   have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
@@ -12818,27 +12867,35 @@ private theorem gmr_loop_a2i37_step
     have hk' : (k : Int) + 1 ≤ (ranges : Int) := by
       exact_mod_cast Nat.succ_le_of_lt hk
     omega
-  have hargvBound : 8 * (3 * k + 1) ≤ argvAlloc.size := by
+  obtain ⟨blkF, hblkF, hsizeF, hwrF⟩ := hinv.frameShape
+  obtain ⟨mapCur, hmapCur, hszMap, hwrMap⟩ := hinv.mapShape
+  obtain ⟨argvCur, hargvCur, hszArgv⟩ := hinv.argvShape
+  have hargvBound : 8 * (3 * k + 1) ≤ argvCur.size := by
     have hle : 3 * k + 1 ≤ 3 * ranges := by
       have hk1 : k + 1 ≤ ranges := Nat.succ_le_of_lt hk
       omega
-    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hinv.argvBound
-  have hmapCan : mapAlloc.canWrite (mapOff + 24 * k + 8) 8 = true :=
-    gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
-      mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 8)
+    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hszArgv
+  have hmapCan : mapCur.canWrite (mapOff + 24 * k + 8) 8 = true :=
+    gmrLoopInv_map_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 8) mapCur hmapCur
   obtain ⟨st', zs, hrun, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_run_a2i37_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
-      st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
-      argvBlk argvAlloc strBlk strOff sbytes
-      hinv.frames hinv.unit hinv.cursor hinv.frameBlk hinv.frameSize
-      hinv.frameWritable hinv.runtime hinv.frameNeErrno hinv.frameNeGlob
+      st fr rest blkF mapBlk (mapOff + 24 * k) mapCur
+      argvBlk argvCur strBlk strOff sbytes
+      hinv.frames hinv.unit hinv.cursor hblkF hsizeF
+      hwrF hinv.runtime hinv.frameNeErrno hinv.frameNeGlob
       hinv.frameNeStr hinv.locM hinv.locArgv hinv.locI hinv.loadM hinv.loadArgv
-      hloadI hi1 hik hinv.argvBlkMem hargvBound hargvLoad hCString
-      hinv.argvNeFrame hstrNeF hinv.mapBlkMem hinv.curBound16 hinv.curAlign8
+      hloadI hi1 hik hargvCur hargvBound hargvLoad hCString
+      hinv.argvNeFrame hstrNeF hmapCur
+        (by rw [hszMap]; have hb := hinv.curBound16 hk; omega) hinv.curAlign8
       hmapCan hinv.mapNeErrno hinv.mapNeFrame hinv.mapNeGlob hinv.mapNeStr
       45 gmr_at_37_exact last
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
-  exact hrun
+  have hshapeMap : ∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+      blkM.size = 24 * ranges ∧ blkM.writable = fun _ => true := by
+    rcases hpostMap with ⟨⟨blkM, hblkM, hszM, hwrM⟩, _⟩
+    exact ⟨blkM, hblkM, by rw [hszM, hszMap], by rw [hwrM, hwrMap]⟩
+  refine ⟨st', zs, mapCur, hrun, hframes', hstatus, hrt', hmapCur, hszMap, hwrMap,
+    hshapeMap, hpostMap, hpres⟩
 
 private theorem gmr_loop_a2i46_step
     (ctx : ExecCtx) (o : ExternOracle) (d ranges f : Nat)
@@ -12864,14 +12921,19 @@ private theorem gmr_loop_a2i46_step
     (hl0 : 0 ≤ l) (hl1 : l < (2 : Int) ^ 64)
     (hu0 : 0 ≤ u) (hu1 : u < (2 : Int) ^ 64)
     (last : Option Val) :
-    ∃ (st' : WState) (zs : Int),
+    ∃ (st' : WState) (zs : Int) (mapCur : Alloc),
       runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 44) gmrCode 46 last st =
         runInstrsWith ctx o (machineAt ctx o (d + 3)) (f + 43) gmrCode
           (if decide (zs ≠ 0) then 47 else 54) last st' ∧
       st'.frames = st.frames ∧
       loadScalar st'.obj { block := fr.block, off := 80 } .i32 = .ok (.int zs) ∧
       PinnedRuntimeInvariant ctx st' ∧
-      A2iPostMap mapAlloc st'.obj mapBlk (mapOff + 24 * k) 16 ∧
+      st.obj.mem.blocks mapBlk = some mapCur ∧
+      mapCur.size = 24 * ranges ∧
+      mapCur.writable = (fun _ => true) ∧
+      (∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+        blkM.size = 24 * ranges ∧ blkM.writable = (fun _ => true)) ∧
+      A2iPostMap mapCur st'.obj mapBlk (mapOff + 24 * k) 16 ∧
       A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) 16 := by
   have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
   have hcast : ((3 * k : Nat) : Int) = 3 * (k : Int) := by
@@ -12892,27 +12954,35 @@ private theorem gmr_loop_a2i46_step
     have hk2 : (k : Int) + 1 ≤ (ranges : Int) := by
       exact_mod_cast Nat.succ_le_of_lt hk
     omega
-  have hargvBound : 8 * (3 * k + 2) ≤ argvAlloc.size := by
+  obtain ⟨blkF, hblkF, hsizeF, hwrF⟩ := hinv.frameShape
+  obtain ⟨mapCur, hmapCur, hszMap, hwrMap⟩ := hinv.mapShape
+  obtain ⟨argvCur, hargvCur, hszArgv⟩ := hinv.argvShape
+  have hargvBound : 8 * (3 * k + 2) ≤ argvCur.size := by
     have hle : 3 * k + 2 ≤ 3 * ranges := by
       have hk1 : k + 1 ≤ ranges := Nat.succ_le_of_lt hk
       omega
-    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hinv.argvBound
-  have hmapCan : mapAlloc.canWrite (mapOff + 24 * k + 16) 8 = true :=
-    gmrLoopInv_cur_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
-      mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 16)
+    exact Nat.le_trans (Nat.mul_le_mul_left 8 hle) hszArgv
+  have hmapCan : mapCur.canWrite (mapOff + 24 * k + 16) 8 = true :=
+    gmrLoopInv_map_canWrite ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st hinv (mapOff + 24 * k + 16) mapCur hmapCur
   obtain ⟨st', zs, hrun, hframes', hstatus, hrt', hpostMap, hpres⟩ :=
     gmr_run_a2i46_jf_step ctx o d ranges f (3 * k) hd hsel hext hprof hfuel
-      st fr rest blk0 mapBlk (mapOff + 24 * k) mapAlloc
-      argvBlk argvAlloc strBlk strOff sbytes l u
-      hinv.frames hinv.unit hinv.cursor hinv.frameBlk hinv.frameSize
-      hinv.frameWritable hinv.runtime hinv.frameNeErrno hinv.frameNeGlob
+      st fr rest blkF mapBlk (mapOff + 24 * k) mapCur
+      argvBlk argvCur strBlk strOff sbytes l u
+      hinv.frames hinv.unit hinv.cursor hblkF hsizeF
+      hwrF hinv.runtime hinv.frameNeErrno hinv.frameNeGlob
       hinv.frameNeStr hinv.locM hinv.locArgv hinv.locI hinv.loadM hinv.loadArgv
-      hloadI hi1 hik hinv.argvBlkMem hargvBound hargvLoad hCString
-      hinv.argvNeFrame hstrNeF hinv.mapBlkMem hinv.curBound24 hinv.curAlign16
+      hloadI hi1 hik hargvCur hargvBound hargvLoad hCString
+      hinv.argvNeFrame hstrNeF hmapCur
+        (by rw [hszMap]; have hb := hinv.curBound24 hk; omega) hinv.curAlign16
       hmapCan hloadL hloadU hl0 hl1 hu0 hu1 hinv.mapNeErrno hinv.mapNeFrame
       hinv.mapNeGlob hinv.mapNeStr 54 gmr_at_46_exact last
-  refine ⟨st', zs, ?_, hframes', hstatus, hrt', hpostMap, hpres⟩
-  exact hrun
+  have hshapeMap : ∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+      blkM.size = 24 * ranges ∧ blkM.writable = fun _ => true := by
+    rcases hpostMap with ⟨⟨blkM, hblkM, hszM, hwrM⟩, _⟩
+    exact ⟨blkM, hblkM, by rw [hszM, hszMap], by rw [hwrM, hwrMap]⟩
+  refine ⟨st', zs, mapCur, hrun, hframes', hstatus, hrt', hmapCur, hszMap, hwrMap,
+    hshapeMap, hpostMap, hpres⟩
 
 /-- After the `upper` (offset 0) and `lower` (offset 8) writes of one loop
 iteration, the upper field written first survives the lower write, and both
@@ -12945,5 +13015,1177 @@ private theorem gmr_map_fields_after_upper_lower
     rfl rfl hdisj
   rw [hpres]
   exact hload1
+
+
+private def gmrErrnoCallExpr : TExpr :=
+  .call (.ident "__errno_location" .libFunc (.func (.ptr .i32) [] false))
+    [] .direct (.ptr .i32)
+
+private def gmrErrnoDeref : TExpr :=
+  .unary .indirection gmrErrnoCallExpr .i32
+
+private def gmrErrnoEq34 : TExpr :=
+  .binary .eq gmrErrnoDeref (.intConst 34 .i32) .i32
+
+private def gmrFprintfErrnoExpr : TExpr :=
+  .call (.ident "fprintf" .libFunc (.func .i32 [(.ptr .void), (.ptr .void)] true))
+    [.call (.ident "log_get_logfd" .func
+        (.func (.ptr (.opaque "_IO_FILE")) [] false))
+        [] .direct (.ptr (.opaque "_IO_FILE")),
+     .strLit 7 (.array .i8 31),
+     .call (.ident "log_get_progname" .func (.func (.ptr .i8) [] false))
+        [] .direct (.ptr .i8)]
+    .direct .i32
+
+private def gmrFreeMappingsExpr : TExpr :=
+  .call (.ident "free" .libFunc (.func .void [(.ptr .void)] false))
+    [.ident "mappings" .local (.ptr (.record "map_range" 24 8))]
+    .direct .void
+
+private def gmrRetNullExpr : TExpr :=
+  .cast (.ptr .void) (.intConst 0 .i32)
+
+private def gmrLoopIncExpr : TExpr :=
+  .comma
+    (.assign .add (.ident "i" .local .i32) (.intConst 3 .i32) .i32)
+    (.postIncr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+      (.ptr (.record "map_range" 24 8)))
+    (.ptr (.record "map_range" 24 8))
+
+private theorem gmr_jf30_cond : gmrJfCond 30 = gmrErrnoEq34 := by rfl
+private theorem gmr_jf30_next : gmrJfNext 30 = 32 := by rfl
+private theorem gmr_jf39_cond : gmrJfCond 39 = gmrErrnoEq34 := by rfl
+private theorem gmr_jf39_next : gmrJfNext 39 = 41 := by rfl
+private theorem gmr_jf48_cond : gmrJfCond 48 = gmrErrnoEq34 := by rfl
+private theorem gmr_jf48_next : gmrJfNext 48 = 50 := by rfl
+private theorem gmr_eval31_exact : gmrEvalAt 31 = gmrFprintfErrnoExpr := by rfl
+private theorem gmr_eval33_exact : gmrEvalAt 33 = gmrFreeMappingsExpr := by rfl
+private theorem gmr_eval40_exact : gmrEvalAt 40 = gmrFprintfErrnoExpr := by rfl
+private theorem gmr_eval42_exact : gmrEvalAt 42 = gmrFreeMappingsExpr := by rfl
+private theorem gmr_eval49_exact : gmrEvalAt 49 = gmrFprintfErrnoExpr := by rfl
+private theorem gmr_eval51_exact : gmrEvalAt 51 = gmrFreeMappingsExpr := by rfl
+private theorem gmr_eval57_exact : gmrEvalAt 57 = gmrLoopIncExpr := by rfl
+
+private theorem gmr_ret_null_rfl
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (st : WState) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2) gmrRetNullExpr st =
+      .ok (st, .normal, some (.ptr 0 0)) := by
+  unfold gmrRetNullExpr
+  exact gmr_eval_cast_null_ptr_void ctx h fuel st
+
+private theorem gmr_setScopeTo_two (f : Frame) (h : f.scopes.length = 2) :
+    setScopeTo f 2 = f := by
+  unfold setScopeTo
+  cases hs : f.scopes with
+  | nil => simp [hs] at h
+  | cons x xs =>
+      cases xs with
+      | nil => simp [hs] at h
+      | cons y ys =>
+          cases ys with
+          | nil => simp [popTo, hs]
+          | cons z zs => simp [hs] at h
+
+private theorem GmrLoopInv.after_a2i
+    {ctx : ExecCtx} {ranges : Nat}
+    {fr : Frame} {rest : List Frame} {blk0 : Alloc}
+    {mapBlk argvBlk : Block} {mapOff : Offset}
+    {mapAlloc argvAlloc : Alloc} {k : Nat} {st st' : WState}
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (fieldOff : Nat) (hfield : fieldOff + 8 ≤ 24)
+    (hframes : st'.frames = st.frames)
+    (hrt : PinnedRuntimeInvariant ctx st')
+    (hpres : A2iPreserve st st' fr.block mapBlk (mapOff + 24 * k) fieldOff)
+    (hmapShape : ∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+      blkM.size = 24 * ranges ∧ blkM.writable = (fun _ => true)) :
+    GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st' := by
+  have hargvLt : argvBlk < st.obj.mem.next := by
+    rcases hinv.argvShape with ⟨blkA, hblkA, _⟩
+    exact gmr_block_lt_next hinv.runtime.1 (by rw [hblkA]; simp)
+  have hblockArgv : st'.obj.mem.blocks argvBlk = st.obj.mem.blocks argvBlk :=
+    hpres.otherBlocks argvBlk hargvLt hinv.argvNeFrame hinv.argvNeMap hinv.argvNeErrno
+  have hkeepPtr : ∀ (sb : Block) (so : Offset) (sbytes : List UInt8) (off : Offset),
+      loadScalar st.obj { block := argvBlk, off := off } (.ptr .i8) =
+        .ok (.ptr sb so) →
+      CStringAt st.obj.mem sb so sbytes →
+      sb ≠ fr.block → sb ≠ Sealean.Extern.errnoBlock →
+      sb ≠ mapBlk → sb ≠ argvBlk →
+      loadScalar st'.obj { block := argvBlk, off := off } (.ptr .i8) =
+        .ok (.ptr sb so) ∧
+      CStringAt st'.obj.mem sb so sbytes ∧
+      sb ≠ fr.block ∧ sb ≠ Sealean.Extern.errnoBlock ∧
+      sb ≠ mapBlk ∧ sb ≠ argvBlk := by
+    intro sb so sbytes off hload hcs hneF hneE hneM hneA
+    have hsbLt : sb < st.obj.mem.next :=
+      gmr_block_lt_next hinv.runtime.1 (totality_cstringAt_blocks_ne hcs)
+    have hblockSb : st'.obj.mem.blocks sb = st.obj.mem.blocks sb :=
+      hpres.otherBlocks sb hsbLt hneF hneM hneE
+    refine ⟨?_, ?_, hneF, hneE, hneM, hneA⟩
+    · have h1 := totality_loadScalar_congr_blocks (obj := st'.obj) (obj' := st.obj)
+        (r := { block := argvBlk, off := off }) (t := .ptr .i8) hblockArgv
+      rw [h1]
+      exact hload
+    · have h1 := totality_cstringAt_congr_blocks (m := st'.obj.mem)
+        (m' := st.obj.mem) (b := sb) (o := so) (s := sbytes) hblockSb
+      rw [h1]
+      exact hcs
+  have hzero : ∀ j : Nat, k < j → j < ranges →
+      loadScalar st'.obj { block := mapBlk, off := mapOff + 24 * j } .u64 =
+        .ok (.int 0) ∧
+      loadScalar st'.obj { block := mapBlk, off := mapOff + 24 * j + 8 } .u64 =
+        .ok (.int 0) ∧
+      loadScalar st'.obj { block := mapBlk, off := mapOff + 24 * j + 16 } .u64 =
+        .ok (.int 0) := by
+    intro j hkj hjr
+    obtain ⟨hU, hL, hC⟩ := hinv.zeroFrom j hkj hjr
+    have hkj1 : k + 1 ≤ j := Nat.succ_le_of_lt hkj
+    have h24 : 24 * k + 24 ≤ 24 * j := by
+      have hm := Nat.mul_le_mul_left 24 hkj1
+      simpa [Nat.mul_add, Nat.mul_one] using hm
+    have hmid : 24 * k + (fieldOff + 8) ≤ 24 * k + 24 :=
+      Nat.add_le_add_left hfield (24 * k)
+    have hmain : 24 * k + (fieldOff + 8) ≤ 24 * j :=
+      Nat.le_trans hmid h24
+    have hbase : mapOff + 24 * k + fieldOff + 8 ≤ mapOff + 24 * j := by
+      rw [Nat.add_assoc (mapOff + 24 * k) fieldOff 8,
+        Nat.add_assoc mapOff (24 * k) (fieldOff + 8)]
+      exact Nat.add_le_add_left hmain mapOff
+    refine ⟨?_, ?_, ?_⟩
+    · have hdisj :
+          (({ block := mapBlk, off := mapOff + 24 * j } : Ref).off +
+            Chunk.size .u64 ≤ mapOff + 24 * k + fieldOff ∨
+            mapOff + 24 * k + fieldOff + 8 ≤
+              ({ block := mapBlk, off := mapOff + 24 * j } : Ref).off) :=
+        Or.inr (by
+          change mapOff + 24 * k + fieldOff + 8 ≤ mapOff + 24 * j
+          exact hbase)
+      have hp := hpres.mapDisjoint { block := mapBlk, off := mapOff + 24 * j }
+        .u64 .u64 rfl rfl hdisj
+      rw [hp]
+      exact hU
+    · have hdisj :
+          (({ block := mapBlk, off := mapOff + 24 * j + 8 } : Ref).off +
+            Chunk.size .u64 ≤ mapOff + 24 * k + fieldOff ∨
+            mapOff + 24 * k + fieldOff + 8 ≤
+              ({ block := mapBlk, off := mapOff + 24 * j + 8 } : Ref).off) :=
+        Or.inr (by
+          change mapOff + 24 * k + fieldOff + 8 ≤ mapOff + 24 * j + 8
+          exact Nat.le_trans hbase (Nat.le_add_right (mapOff + 24 * j) 8))
+      have hp := hpres.mapDisjoint { block := mapBlk, off := mapOff + 24 * j + 8 }
+        .u64 .u64 rfl rfl hdisj
+      rw [hp]
+      exact hL
+    · have hdisj :
+          (({ block := mapBlk, off := mapOff + 24 * j + 16 } : Ref).off +
+            Chunk.size .u64 ≤ mapOff + 24 * k + fieldOff ∨
+            mapOff + 24 * k + fieldOff + 8 ≤
+              ({ block := mapBlk, off := mapOff + 24 * j + 16 } : Ref).off) :=
+        Or.inr (by
+          change mapOff + 24 * k + fieldOff + 8 ≤ mapOff + 24 * j + 16
+          exact Nat.le_trans hbase (Nat.le_add_right (mapOff + 24 * j) 16))
+      have hp := hpres.mapDisjoint { block := mapBlk, off := mapOff + 24 * j + 16 }
+        .u64 .u64 rfl rfl hdisj
+      rw [hp]
+      exact hC
+  exact {
+    frames := by rw [hframes]; exact hinv.frames
+    unit := hinv.unit
+    cursor := hinv.cursor
+    frameShape := hpres.frameShape
+    runtime := hrt
+    frameNeErrno := hinv.frameNeErrno
+    frameNeGlob := by
+      intro g hg
+      rw [hpres.globals] at hg
+      exact hinv.frameNeGlob g hg
+    frameNeStr := by
+      intro p hp
+      rw [hpres.strings] at hp
+      exact hinv.frameNeStr p hp
+    locM := hinv.locM
+    locArgv := hinv.locArgv
+    locI := hinv.locI
+    locMappings := hinv.locMappings
+    locRanges := hinv.locRanges
+    loadM := hpres.load32.trans hinv.loadM
+    loadArgv := hpres.load16.trans hinv.loadArgv
+    loadI := hpres.load40.trans hinv.loadI
+    loadMappings := hpres.load24.trans hinv.loadMappings
+    loadRanges := hpres.load8.trans hinv.loadRanges
+    kLe := hinv.kLe
+    mapOffZero := hinv.mapOffZero
+    overflowBound := hinv.overflowBound
+    mapShape := hmapShape
+    curBound8 := hinv.curBound8
+    curBound16 := hinv.curBound16
+    curBound24 := hinv.curBound24
+    curAlign0 := hinv.curAlign0
+    curAlign8 := hinv.curAlign8
+    curAlign16 := hinv.curAlign16
+    mapNeErrno := hinv.mapNeErrno
+    mapNeFrame := hinv.mapNeFrame
+    mapNeGlob := by
+      intro g hg
+      rw [hpres.globals] at hg
+      exact hinv.mapNeGlob g hg
+    mapNeStr := by
+      intro p hp
+      rw [hpres.strings] at hp
+      exact hinv.mapNeStr p hp
+    mapBlkNeArgv := hinv.mapBlkNeArgv
+    argvShape := by
+      rcases hinv.argvShape with ⟨blkA, hblkA, hbound⟩
+      exact ⟨blkA, by rw [hblockArgv]; exact hblkA, hbound⟩
+    argvNeErrno := hinv.argvNeErrno
+    argvNeFrame := hinv.argvNeFrame
+    argvNeMap := hinv.argvNeMap
+    argvRows := by
+      intro j hkj hjr
+      obtain ⟨p0, p1, p2⟩ := hinv.argvRows j hkj hjr
+      obtain ⟨sb0, so0, sb0b, hload0, hcs0, hneF0, hneE0, hneM0, hneA0⟩ := p0
+      obtain ⟨sb1, so1, sb1b, hload1, hcs1, hneF1, hneE1, hneM1, hneA1⟩ := p1
+      obtain ⟨sb2, so2, sb2b, hload2, hcs2, hneF2, hneE2, hneM2, hneA2⟩ := p2
+      refine ⟨⟨sb0, so0, sb0b, ?_⟩, ⟨sb1, so1, sb1b, ?_⟩,
+        ⟨sb2, so2, sb2b, ?_⟩⟩
+      · exact hkeepPtr sb0 so0 sb0b (8 * (3 * j)) hload0 hcs0
+          hneF0 hneE0 hneM0 hneA0
+      · exact hkeepPtr sb1 so1 sb1b (8 * (3 * j + 1)) hload1 hcs1
+          hneF1 hneE1 hneM1 hneA1
+      · exact hkeepPtr sb2 so2 sb2b (8 * (3 * j + 2)) hload2 hcs2
+          hneF2 hneE2 hneM2 hneA2
+    zeroFrom := hzero
+    exitMappings := hinv.exitMappings }
+
+private theorem totality_canonical_i32_of_bounds (x : Int)
+    (h0 : 0 ≤ x) (hhi : x < (2 : Int) ^ 31) :
+    Canonical .i32 (.int x) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell hc
+      simp only [Chunk.encode, Chunk.encodeInt, List.mem_map, List.mem_range] at hc
+      rcases hc with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · have hdecBytes : Chunk.decodeBytes (Chunk.encodeInt .i32 x) = some x := by
+      have hlen : Chunk.encodeInt .i32 x = (List.range 4).map fun i =>
+          MemVal.byte (UInt8.ofNat ((x / ((256 : Int) ^ i)) % 256).toNat) := by
+        simp [Chunk.encodeInt, Chunk.size]
+      rw [hlen]
+      have hp : (2 : Int) ^ 32 = (256 : Int) ^ 4 := by decide
+      have hlt : x < (256 : Int) ^ 4 := by rw [← hp]; omega
+      exact gmr_dec_enc_aux 4 (x := x) h0 hlt
+    have hsigned : Val.signedValue 32 x = x := by
+      unfold Val.signedValue
+      dsimp only
+      have hnorm : Val.normalize 32 x = x := by
+        unfold Val.normalize
+        have hp : (2 : Int) ^ 32 = 4294967296 := by decide
+        rw [hp]
+        exact Int.emod_eq_of_lt h0 (by omega)
+      rw [hnorm]
+      have hpow31 : (2 : Int) ^ (32 - 1) = (2 : Int) ^ 31 := by decide
+      rw [hpow31, if_pos hhi]
+    show (.int x : Val) = Chunk.decode .i32 (Chunk.encode .i32 (.int x))
+    rw [show Chunk.encode .i32 (.int x) = Chunk.encodeInt .i32 x from rfl]
+    unfold Chunk.decode
+    rw [hdecBytes]
+    dsimp only
+    unfold Chunk.interpret
+    have hsig : Chunk.signed .i32 = true := rfl
+    rw [hsig]
+    simp only [if_true]
+    simpa [Chunk.size, hsigned]
+
+private theorem gmr_ptrAdd_record24 (st : WState) (mapBlk : Block) (blk : Alloc)
+    (off : Offset) (hblk : st.obj.mem.blocks mapBlk = some blk)
+    (hbound : off + 24 ≤ blk.size) :
+    Mem.ptrAdd st.obj.mem (.ptr mapBlk off)
+      ((1 : Int) * (CTy.sizeOf (.record "map_range" 24 8) : Int)) =
+      .ok (.ptr mapBlk (off + 24)) := by
+  unfold Mem.ptrAdd
+  dsimp only
+  have hsize : CTy.sizeOf (.record "map_range" 24 8) = 24 := rfl
+  have hk : (1 : Int) * ((CTy.sizeOf (.record "map_range" 24 8) : Nat) : Int) =
+      ((24 : Nat) : Int) := by rw [hsize]; decide
+  rw [hk]
+  have hoff : ((off : Offset) : Int) + ((24 : Nat) : Int) =
+      ((off + 24 : Nat) : Int) := (Int.natCast_add off 24).symm
+  rw [hoff]
+  have hneg : ¬ (((off + 24 : Nat) : Int) < 0) :=
+    Int.not_lt.mpr (Int.natCast_nonneg (off + 24))
+  simp only [hneg, if_false, hblk, Int.toNat_natCast, hbound, if_true]
+
+private theorem totality_evalExpr_postIncr (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (e : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.postIncr e ty) =
+      (do
+        let lv ← evalLValue ctx h fuel e
+        let old ← readLValue lv
+        let st ← EvalM.get
+        match stepValue st lv.ty old 1 with
+        | .error f => EvalM.fail f
+        | .ok new => do
+            writeLValue lv new
+            convertM ty old : EvalM Val) := rfl
+
+private theorem totality_evalExpr_comma (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (lhs rhs : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.comma lhs rhs ty) =
+      (do
+        let _ ← Sealean.C.Source.Admission.evalExpr ctx h fuel lhs
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel rhs
+        convertM ty v : EvalM Val) := rfl
+
+private theorem s0_eval_compound_assign_apply
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (op : TAssignOp)
+    (lhs rhs : TExpr) (ty : CTy)
+    (st st1 st2 st3 : WState) (lv : Sealean.C.Source.Admission.LValue)
+    (old v new new' v'' : Val)
+    (hop : op ≠ .assign)
+    (hlv : evalLValue ctx h fuel lhs st = .ok (st1, .normal, some lv))
+    (hread : readLValue lv st1 = .ok (st1, .normal, some old))
+    (hr : Sealean.C.Source.Admission.evalExpr ctx h fuel rhs st1 =
+      .ok (st2, .normal, some v))
+    (happly : applyBin st2.obj (compoundBinOp op) lv.ty lv.ty rhs.ty old v =
+      .ok new)
+    (hconv1 : CTy.convert lv.ty new = .ok new')
+    (hwrite : writeLValue lv new' st2 = .ok (st3, .normal, some ()))
+    (hconv2 : CTy.convert ty new' = .ok v'') :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.assign op lhs rhs ty) st = .ok (st3, .normal, some v'') := by
+  rw [totality_evalExpr_assign ctx h fuel op lhs rhs ty]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hlv]
+  dsimp only
+  rw [if_neg hop]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hread]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hr]
+  dsimp only
+  rw [totality_evalM_get_bind]
+  rw [happly]
+  dsimp only
+  have hconv1M : convertM lv.ty new st2 = .ok (st2, .normal, some new') := by
+    unfold convertM
+    rw [hconv1]
+    rfl
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hconv1M]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hwrite]
+  dsimp only
+  have hconv2M : convertM ty new' st3 = .ok (st3, .normal, some v'') := by
+    unfold convertM
+    rw [hconv2]
+    rfl
+  rw [hconv2M]
+
+private theorem s0_eval_postIncr_apply
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (e : TExpr) (ty : CTy)
+    (st st1 st2 : WState) (lv : Sealean.C.Source.Admission.LValue)
+    (old new v' : Val)
+    (hlv : evalLValue ctx h (fuel + 1) e st = .ok (st1, .normal, some lv))
+    (hread : readLValue lv st1 = .ok (st1, .normal, some old))
+    (hstep : stepValue st1 lv.ty old 1 = .ok new)
+    (hwrite : writeLValue lv new st1 = .ok (st2, .normal, some ()))
+    (hconv : CTy.convert ty old = .ok v') :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 2) (.postIncr e ty) st =
+      .ok (st2, .normal, some v') := by
+  rw [totality_evalExpr_postIncr ctx h (fuel + 1) e ty]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hlv]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hread]
+  dsimp only
+  rw [totality_evalM_get_bind]
+  rw [hstep]
+  dsimp only
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hwrite]
+  dsimp only
+  have hconvM : convertM ty old st2 = .ok (st2, .normal, some v') := by
+    unfold convertM
+    rw [hconv]
+    rfl
+  rw [hconvM]
+
+private theorem gmr_evalAt57_apply
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (st : WState) (fr : Frame) (mapBlk : Block) (mapOff : Offset)
+    (k ranges : Nat)
+    (hframe : st.frames.head? = some fr)
+    (hlocM : fr.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hlocI : fr.local? "i" = some { off := 40, ty := .i32 })
+    (hloadM : loadScalar st.obj { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk (mapOff + 24 * k)))
+    (hloadI : loadScalar st.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int (3 * (k : Int))))
+    (hfrShape : ∃ blk : Alloc, st.obj.mem.blocks fr.block = some blk ∧
+      blk.size = 84 ∧ blk.writable = (fun _ => true))
+    (hmapShape : ∃ blk : Alloc, st.obj.mem.blocks mapBlk = some blk ∧
+      blk.size = 24 * ranges ∧ blk.writable = (fun _ => true))
+    (hboundI : 3 * (k : Int) + 3 < (2 : Int) ^ 31)
+    (hboundM : mapOff + 24 * k + 24 ≤ 24 * ranges)
+    (hrt : PinnedRuntimeInvariant ctx st)
+    (hfrNeErrno : fr.block ≠ Sealean.Extern.errnoBlock)
+    (hfrNeGlob : ∀ g ∈ st.globals, g.block ≠ fr.block)
+    (hfrNeStr : ∀ p ∈ st.strings, p.2 ≠ fr.block)
+    (hmapNeF : mapBlk ≠ fr.block) :
+    ∃ st' : WState,
+      Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5) gmrLoopIncExpr st =
+        .ok (st', .normal, some (.ptr mapBlk (mapOff + 24 * k))) ∧
+      st'.frames = st.frames ∧
+      st'.globals = st.globals ∧
+      st'.strings = st.strings ∧
+      st'.unit = st.unit ∧
+      PinnedRuntimeInvariant ctx st' ∧
+      (∃ blkF' : Alloc, st'.obj.mem.blocks fr.block = some blkF' ∧
+        blkF'.size = 84 ∧ blkF'.writable = (fun _ => true)) ∧
+      (∀ b : Block, b ≠ fr.block → st'.obj.mem.blocks b = st.obj.mem.blocks b) ∧
+      st'.obj.mem.next = st.obj.mem.next ∧
+      loadScalar st'.obj { block := fr.block, off := 40 } .i32 =
+        .ok (.int (3 * (k : Int) + 3)) ∧
+      loadScalar st'.obj { block := fr.block, off := 32 }
+        (.ptr (.record "map_range" 24 8)) =
+        .ok (.ptr mapBlk (mapOff + 24 * k + 24)) ∧
+      loadScalar st'.obj { block := fr.block, off := 8 } .i32 =
+        loadScalar st.obj { block := fr.block, off := 8 } .i32 ∧
+      loadScalar st'.obj { block := fr.block, off := 16 } (.ptr (.ptr .i8)) =
+        loadScalar st.obj { block := fr.block, off := 16 } (.ptr (.ptr .i8)) ∧
+      loadScalar st'.obj { block := fr.block, off := 24 }
+        (.ptr (.record "map_range" 24 8)) =
+        loadScalar st.obj { block := fr.block, off := 24 }
+          (.ptr (.record "map_range" 24 8)) := by
+  rcases hfrShape with ⟨blkF, hblkF, hsizeF, hwrF⟩
+  rcases hmapShape with ⟨blkM, hblkM, hsizeM, hwrM⟩
+  have h3k0 : 0 ≤ 3 * (k : Int) :=
+    Int.mul_nonneg (by decide) (Int.natCast_nonneg k)
+  have h3k3_0 : 0 ≤ 3 * (k : Int) + 3 := by omega
+  have h3k3_1 : 3 * (k : Int) + 3 < (2 : Int) ^ 32 := by
+    have hpow : (2 : Int) ^ 31 = 2147483648 := by decide
+    have hpow32 : (2 : Int) ^ 32 = 4294967296 := by decide
+    omega
+  have h3k1 : 3 * (k : Int) < (2 : Int) ^ 31 := by omega
+  have hlvI : evalLValue ctx h (fuel + 3) (.ident "i" .local .i32) st =
+      .ok (st, .normal,
+        some { ref := { block := fr.block, off := 40 }, ty := .i32, bit := none }) :=
+    gmr_evalLValue_local ctx h (fuel + 2) "i" .i32 st fr
+      { off := 40, ty := .i32 } hframe hlocI
+  have hreadI : readLValue
+      ({ ref := { block := fr.block, off := 40 }, ty := .i32, bit := none } :
+        Sealean.C.Source.Admission.LValue) st =
+      .ok (st, .normal, some (.int (3 * (k : Int)))) :=
+    readLValue_scalar st
+      { ref := { block := fr.block, off := 40 }, ty := .i32, bit := none }
+      .i32 (.int (3 * (k : Int))) rfl rfl rfl hloadI
+  have hrhsI : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 3)
+      (.intConst 3 .i32) st = .ok (st, .normal, some (.int 3)) := by
+    have h3 := gmr_eval_intConst_i32_apply ctx h (fuel + 2) 3 st
+    have hn : Val.normalize 32 (3 : Int) = 3 := by decide
+    simpa [hn] using h3
+  have haddBin : applyBin st.obj .add .i32 .i32 .i32
+      (.int (3 * (k : Int))) (.int 3) =
+      .ok (.int (3 * (k : Int) + 3)) :=
+    gmr_applyBin_add_i32_const st.obj (3 * (k : Int)) 3 h3k0 h3k1
+      (by decide) (by decide) h3k3_0 hboundI
+  have hconvNew : CTy.convert .i32 (.int (3 * (k : Int) + 3)) =
+      .ok (.int (3 * (k : Int) + 3)) := by
+    unfold CTy.convert CTy.intWidth?
+    dsimp only
+    rw [probe_val_normalize_i32_of_nonneg h3k3_0 h3k3_1]
+  obtain ⟨objI, hstoreI, hnextI, hotherI, blkFI, hblkFI, hsizeFI, hwrFI⟩ :=
+    gmr_storeSlot_shape st fr.block 40 .i32 .i32 (.int (3 * (k : Int) + 3))
+      blkF hsizeF hwrF rfl hblkF (by decide) (by decide)
+  have hwriteI : writeLValue
+      ({ ref := { block := fr.block, off := 40 }, ty := .i32, bit := none } :
+        Sealean.C.Source.Admission.LValue) (.int (3 * (k : Int) + 3)) st =
+      .ok (st.setObj objI, .normal, some ()) :=
+    gmr_writeLValue_scalar st { block := fr.block, off := 40 } .i32 .i32
+      (.int (3 * (k : Int) + 3)) objI rfl rfl hstoreI
+  have hlhsEval : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      (.assign .add (.ident "i" .local .i32) (.intConst 3 .i32) .i32) st =
+      .ok (st.setObj objI, .normal, some (.int (3 * (k : Int) + 3))) :=
+    s0_eval_compound_assign_apply ctx h (fuel + 3) .add
+      (.ident "i" .local .i32) (.intConst 3 .i32) .i32
+      st st st (st.setObj objI)
+      { ref := { block := fr.block, off := 40 }, ty := .i32, bit := none }
+      (.int (3 * (k : Int))) (.int 3) (.int (3 * (k : Int) + 3))
+      (.int (3 * (k : Int) + 3)) (.int (3 * (k : Int) + 3))
+      (by decide) hlvI hreadI hrhsI haddBin hconvNew hwriteI hconvNew
+  let st1 : WState := st.setObj objI
+  have hframes1 : st1.frames = st.frames := rfl
+  have hframe1 : st1.frames.head? = some fr := by rw [hframes1]; exact hframe
+  have hrt1 : PinnedRuntimeInvariant ctx st1 :=
+    gmr_runtimeInvariant_store_away hrt hstoreI hfrNeErrno hfrNeGlob hfrNeStr
+  have hloadM1 : loadScalar st1.obj { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk (mapOff + 24 * k)) := by
+    have h := loadScalar_store_disjoint (h := hstoreI)
+      (r' := { block := fr.block, off := 32 })
+      (t' := (.ptr (.record "map_range" 24 8)))
+      (c' := .ptr) (c := .i32) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    rw [show st1.obj = objI from rfl, h]
+    exact hloadM
+  have hlvM : evalLValue ctx h (fuel + 3)
+      (.ident "m" .local (.ptr (.record "map_range" 24 8))) st1 =
+      .ok (st1, .normal,
+        some { ref := { block := fr.block, off := 32 }, ty := .ptr (.record "map_range" 24 8), bit := none }) :=
+    gmr_evalLValue_local ctx h (fuel + 2) "m"
+      (.ptr (.record "map_range" 24 8)) st1 fr
+      { off := 32, ty := .ptr (.record "map_range" 24 8) } hframe1 hlocM
+  have hreadM : readLValue
+      ({ ref := { block := fr.block, off := 32 },
+         ty := .ptr (.record "map_range" 24 8), bit := none } :
+        Sealean.C.Source.Admission.LValue) st1 =
+      .ok (st1, .normal, some (.ptr mapBlk (mapOff + 24 * k))) :=
+    readLValue_scalar st1
+      { ref := { block := fr.block, off := 32 },
+        ty := .ptr (.record "map_range" 24 8), bit := none }
+      (.ptr (.record "map_range" 24 8)) (.ptr mapBlk (mapOff + 24 * k))
+      rfl rfl rfl hloadM1
+  have hmapBlk1 : st1.obj.mem.blocks mapBlk = some blkM := by
+    change objI.mem.blocks mapBlk = some blkM
+    rw [hotherI mapBlk hmapNeF]
+    exact hblkM
+  have hboundM1 : mapOff + 24 * k + 24 ≤ blkM.size := by
+    rw [hsizeM]
+    exact hboundM
+  have hstepM : stepValue st1
+      (.ptr (.record "map_range" 24 8) : CTy)
+      (.ptr mapBlk (mapOff + 24 * k)) 1 =
+      .ok (.ptr mapBlk (mapOff + 24 * k + 24)) := by
+    unfold stepValue ptrStep
+    exact gmr_ptrAdd_record24 st1 mapBlk blkM (mapOff + 24 * k)
+      hmapBlk1 hboundM1
+  have hconvPush : CTy.convert (.ptr (.record "map_range" 24 8))
+      (.ptr mapBlk (mapOff + 24 * k + 24)) =
+      .ok (.ptr mapBlk (mapOff + 24 * k + 24)) := rfl
+  obtain ⟨objM, hstoreM, hnextM, hotherM, blkFM, hblkFM, hsizeFM, hwrFM⟩ :=
+    gmr_storeSlot_shape st1 fr.block 32
+      (.ptr (.record "map_range" 24 8)) .ptr
+      (.ptr mapBlk (mapOff + 24 * k + 24))
+      blkFI hsizeFI hwrFI rfl hblkFI (by decide) (by decide)
+  have hwriteM : writeLValue
+      ({ ref := { block := fr.block, off := 32 },
+         ty := .ptr (.record "map_range" 24 8), bit := none } :
+        Sealean.C.Source.Admission.LValue)
+      (.ptr mapBlk (mapOff + 24 * k + 24)) st1 =
+      .ok (st1.setObj objM, .normal, some ()) :=
+    gmr_writeLValue_scalar st1 { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) (.ptr (.record "map_range" 24 8))
+      (.ptr mapBlk (mapOff + 24 * k + 24)) objM rfl rfl hstoreM
+  have hrhsM : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      (.postIncr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        (.ptr (.record "map_range" 24 8))) st1 =
+      .ok (st1.setObj objM, .normal, some (.ptr mapBlk (mapOff + 24 * k))) :=
+    s0_eval_postIncr_apply ctx h (fuel + 2)
+      (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+      (.ptr (.record "map_range" 24 8)) st1 st1 (st1.setObj objM)
+      { ref := { block := fr.block, off := 32 },
+        ty := .ptr (.record "map_range" 24 8), bit := none }
+      (.ptr mapBlk (mapOff + 24 * k))
+      (.ptr mapBlk (mapOff + 24 * k + 24))
+      (.ptr mapBlk (mapOff + 24 * k))
+      hlvM hreadM hstepM hwriteM rfl
+  let st2 : WState := st1.setObj objM
+  have hrhsM' : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 4)
+      (.postIncr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        (.ptr (.record "map_range" 24 8))) (st.setObj objI) =
+      .ok (st1.setObj objM, .normal, some (.ptr mapBlk (mapOff + 24 * k))) := by
+    simpa [st1] using hrhsM
+  have hcomma : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 5)
+      gmrLoopIncExpr st =
+      .ok (st2, .normal, some (.ptr mapBlk (mapOff + 24 * k))) := by
+    unfold gmrLoopIncExpr
+    rw [totality_evalExpr_comma ctx h (fuel + 4)
+      (.assign .add (.ident "i" .local .i32) (.intConst 3 .i32) .i32)
+      (.postIncr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        (.ptr (.record "map_range" 24 8)))
+      (.ptr (.record "map_range" 24 8))]
+    rw [totality_evalM_bind_apply]
+    unfold EvalM.bind
+    rw [hlhsEval]
+    dsimp only
+    rw [totality_evalM_bind_apply]
+    unfold EvalM.bind
+    rw [hrhsM']
+    dsimp only
+    have hconvOld : CTy.convert (.ptr (.record "map_range" 24 8))
+        (.ptr mapBlk (mapOff + 24 * k)) =
+        .ok (.ptr mapBlk (mapOff + 24 * k)) := rfl
+    have hconvME : convertM (.ptr (.record "map_range" 24 8))
+        (.ptr mapBlk (mapOff + 24 * k)) st2 =
+        .ok (st2, .normal, some (.ptr mapBlk (mapOff + 24 * k))) := by
+      unfold convertM
+      rw [hconvOld]
+      rfl
+    rw [hconvME]
+  have hframes2 : st2.frames = st.frames := rfl
+  have hglobals2 : st2.globals = st.globals := rfl
+  have hstrings2 : st2.strings = st.strings := rfl
+  have hunit2 : st2.unit = st.unit := rfl
+  have hrt2 : PinnedRuntimeInvariant ctx st2 := by
+    have hfrNeGlob1 : ∀ g ∈ st1.globals, g.block ≠ fr.block := by
+      intro g hg
+      exact hfrNeGlob g hg
+    have hfrNeStr1 : ∀ p ∈ st1.strings, p.2 ≠ fr.block := by
+      intro p hp
+      exact hfrNeStr p hp
+    exact gmr_runtimeInvariant_store_away hrt1 hstoreM hfrNeErrno
+      hfrNeGlob1 hfrNeStr1
+  have hfrShape2 : ∃ blkF' : Alloc, st2.obj.mem.blocks fr.block = some blkF' ∧
+      blkF'.size = 84 ∧ blkF'.writable = (fun _ => true) :=
+    ⟨blkFM, hblkFM, hsizeFM, hwrFM⟩
+  have hother2 : ∀ b : Block, b ≠ fr.block →
+      st2.obj.mem.blocks b = st.obj.mem.blocks b := by
+    intro b hb
+    exact (hotherM b hb).trans (hotherI b hb)
+  have hnext2 : st2.obj.mem.next = st.obj.mem.next :=
+    hnextM.trans hnextI
+  have hloadI2 : loadScalar st2.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int (3 * (k : Int) + 3)) := by
+    have hstoreLoadI : loadScalar objI { block := fr.block, off := 40 } .i32 =
+        .ok (.int (3 * (k : Int) + 3)) :=
+      storeScalar_load_canonical hstoreI
+        (totality_canonical_i32_of_bounds (3 * (k : Int) + 3)
+          h3k3_0 hboundI)
+    have h2 : loadScalar st2.obj { block := fr.block, off := 40 } .i32 =
+        loadScalar st1.obj { block := fr.block, off := 40 } .i32 := by
+      exact loadScalar_store_disjoint (h := hstoreM)
+        (r' := { block := fr.block, off := 40 }) (t' := .i32)
+        (c' := .i32) (c := .ptr) rfl rfl
+        (Or.inr (Or.inr (by simp [Chunk.size])))
+    have h1 : loadScalar st1.obj { block := fr.block, off := 40 } .i32 =
+        .ok (.int (3 * (k : Int) + 3)) := hstoreLoadI
+    exact h2.trans h1
+  have hloadM2 : loadScalar st2.obj { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) =
+      .ok (.ptr mapBlk (mapOff + 24 * k + 24)) := by
+    have hloadMCanon : loadScalar st2.obj { block := fr.block, off := 32 }
+        (.ptr (.record "map_range" 24 8)) =
+        .ok (.ptr mapBlk (mapOff + 24 * k + 24)) :=
+      storeScalar_load_canonical hstoreM
+        (totality_canonical_ptr (.record "map_range" 24 8)
+          mapBlk (mapOff + 24 * k + 24))
+    exact hloadMCanon
+  have hload8Eq : loadScalar st2.obj { block := fr.block, off := 8 } .i32 =
+      loadScalar st.obj { block := fr.block, off := 8 } .i32 := by
+    have h1 := loadScalar_store_disjoint (h := hstoreI)
+      (r' := { block := fr.block, off := 8 }) (t' := .i32)
+      (c' := .i32) (c := .i32) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    have h2 := loadScalar_store_disjoint (h := hstoreM)
+      (r' := { block := fr.block, off := 8 }) (t' := .i32)
+      (c' := .i32) (c := .ptr) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    exact h2.trans h1
+  have hload16Eq : loadScalar st2.obj { block := fr.block, off := 16 }
+        (.ptr (.ptr .i8)) =
+      loadScalar st.obj { block := fr.block, off := 16 } (.ptr (.ptr .i8)) := by
+    have h1 := loadScalar_store_disjoint (h := hstoreI)
+      (r' := { block := fr.block, off := 16 }) (t' := (.ptr (.ptr .i8)))
+      (c' := .ptr) (c := .i32) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    have h2 := loadScalar_store_disjoint (h := hstoreM)
+      (r' := { block := fr.block, off := 16 }) (t' := (.ptr (.ptr .i8)))
+      (c' := .ptr) (c := .ptr) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    exact h2.trans h1
+  have hload24Eq : loadScalar st2.obj { block := fr.block, off := 24 }
+        (.ptr (.record "map_range" 24 8)) =
+      loadScalar st.obj { block := fr.block, off := 24 }
+        (.ptr (.record "map_range" 24 8)) := by
+    have h1 := loadScalar_store_disjoint (h := hstoreI)
+      (r' := { block := fr.block, off := 24 })
+      (t' := (.ptr (.record "map_range" 24 8)))
+      (c' := .ptr) (c := .i32) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    have h2 := loadScalar_store_disjoint (h := hstoreM)
+      (r' := { block := fr.block, off := 24 })
+      (t' := (.ptr (.record "map_range" 24 8)))
+      (c' := .ptr) (c := .ptr) rfl rfl
+      (Or.inr (Or.inl (by simp [Chunk.size])))
+    exact h2.trans h1
+  exact ⟨st2, hcomma, hframes2, hglobals2, hstrings2, hunit2, hrt2,
+    hfrShape2, hother2, hnext2, hloadI2, hloadM2, hload8Eq, hload16Eq, hload24Eq⟩
+private theorem gmr_runtimeInvariant_pushScope {ctx : ExecCtx} {st : WState}
+    (hrt : PinnedRuntimeInvariant ctx st) :
+    PinnedRuntimeInvariant ctx
+      (updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes })) := by
+  cases hfr : st.frames with
+  | nil =>
+      simpa [updateTop, hfr] using hrt
+  | cons f rest =>
+      rcases hrt with ⟨hmem, hwmem, hwf, hptr, hstr, hframeInv, hstrlt, hgloblt⟩
+      let fn : Frame := { f with scopes := (f.locals, f.cursor) :: f.scopes }
+      have hst : updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes })
+          = { st with frames := fn :: rest } := by
+        simp [updateTop, hfr, fn]
+      rw [hst]
+      refine ⟨hmem, hwmem, hwf, hptr, hstr, ?_, hstrlt, hgloblt⟩
+      intro f' hf'
+      simp only [List.mem_cons] at hf'
+      rcases hf' with hEq | hrest
+      · subst hEq
+        obtain ⟨blk, hblk, hcan, hcur, hret, hloc, hsc⟩ :=
+          hframeInv f (by rw [hfr]; exact List.mem_cons_self)
+        refine ⟨blk, hblk, hcan, hcur, hret, ?_, ?_⟩
+        · intro p hp
+          exact hloc p hp
+        · intro sc hscm p hp
+          change sc ∈ (f.locals, f.cursor) :: f.scopes at hscm
+          simp only [List.mem_cons] at hscm
+          rcases hscm with hscEq | hscMem
+          · cases hscEq
+            exact hloc p hp
+          · exact hsc sc hscMem p hp
+      · exact hframeInv f' (by rw [hfr]; exact List.mem_cons_of_mem f hrest)
+
+private theorem GmrLoopInv.pushScope
+    {ctx : ExecCtx} {ranges : Nat}
+    {fr : Frame} {rest : List Frame} {blk0 : Alloc}
+    {mapBlk argvBlk : Block} {mapOff : Offset}
+    {mapAlloc argvAlloc : Alloc} {k : Nat} {st : WState}
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st) :
+    GmrLoopInv ctx ranges
+      { fr with scopes := (fr.locals, fr.cursor) :: fr.scopes } rest blk0
+      mapBlk argvBlk mapOff mapAlloc argvAlloc k
+      (updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes })) := by
+  let frS : Frame := { fr with scopes := (fr.locals, fr.cursor) :: fr.scopes }
+  let stS : WState := updateTop st (fun f => { f with scopes := (f.locals, f.cursor) :: f.scopes })
+  change GmrLoopInv ctx ranges frS rest blk0 mapBlk argvBlk mapOff
+    mapAlloc argvAlloc k stS
+  have hframesS : stS.frames = frS :: rest := by
+    simp [stS, frS, updateTop, hinv.frames]
+  have hobjS : stS.obj = st.obj := by
+    simp [stS, updateTop, hinv.frames]
+  have hglobalsS : stS.globals = st.globals := by
+    simp [stS, updateTop, hinv.frames]
+  have hstringsS : stS.strings = st.strings := by
+    simp [stS, updateTop, hinv.frames]
+  have hrtS : PinnedRuntimeInvariant ctx stS :=
+    gmr_runtimeInvariant_pushScope hinv.runtime
+  exact {
+    frames := hframesS
+    unit := hinv.unit
+    cursor := hinv.cursor
+    frameShape := by simpa [hobjS, frS] using hinv.frameShape
+    runtime := hrtS
+    frameNeErrno := hinv.frameNeErrno
+    frameNeGlob := by
+      intro g hg
+      rw [hglobalsS] at hg
+      exact hinv.frameNeGlob g hg
+    frameNeStr := by
+      intro p hp
+      rw [hstringsS] at hp
+      exact hinv.frameNeStr p hp
+    locM := hinv.locM
+    locArgv := hinv.locArgv
+    locI := hinv.locI
+    locMappings := hinv.locMappings
+    locRanges := hinv.locRanges
+    loadM := by rw [hobjS]; exact hinv.loadM
+    loadArgv := by rw [hobjS]; exact hinv.loadArgv
+    loadI := by rw [hobjS]; exact hinv.loadI
+    loadMappings := by rw [hobjS]; exact hinv.loadMappings
+    loadRanges := by rw [hobjS]; exact hinv.loadRanges
+    kLe := hinv.kLe
+    mapOffZero := hinv.mapOffZero
+    overflowBound := hinv.overflowBound
+    mapShape := by simpa [hobjS] using hinv.mapShape
+    curBound8 := hinv.curBound8
+    curBound16 := hinv.curBound16
+    curBound24 := hinv.curBound24
+    curAlign0 := hinv.curAlign0
+    curAlign8 := hinv.curAlign8
+    curAlign16 := hinv.curAlign16
+    mapNeErrno := hinv.mapNeErrno
+    mapNeFrame := hinv.mapNeFrame
+    mapNeGlob := by
+      intro g hg
+      rw [hglobalsS] at hg
+      exact hinv.mapNeGlob g hg
+    mapNeStr := by
+      intro p hp
+      rw [hstringsS] at hp
+      exact hinv.mapNeStr p hp
+    mapBlkNeArgv := hinv.mapBlkNeArgv
+    argvShape := by simpa [hobjS] using hinv.argvShape
+    argvNeErrno := hinv.argvNeErrno
+    argvNeFrame := hinv.argvNeFrame
+    argvNeMap := hinv.argvNeMap
+    argvRows := by
+      intro j hkj hjr
+      simpa [hobjS] using hinv.argvRows j hkj hjr
+    zeroFrom := by
+      intro j hkj hjr
+      simpa [hobjS] using hinv.zeroFrom j hkj hjr
+    exitMappings := by
+      refine ⟨fr.locals, fr.cursor, fr.scopes, rfl, ?_⟩
+      simpa [frS] using hinv.locMappings }
+
+private theorem gmr_mod8_24 (x r : Nat) (hr : r = 0 ∨ r = 8 ∨ r = 16) :
+    (24 * x + r) % 8 = 0 := by
+  rcases hr with rfl | rfl | rfl
+  · refine Nat.mod_eq_zero_of_dvd ⟨3 * x, ?_⟩
+    rw [Nat.add_zero, show (24 : Nat) = 8 * 3 by decide, Nat.mul_assoc]
+  · refine Nat.mod_eq_zero_of_dvd ⟨3 * x + 1, ?_⟩
+    rw [Nat.mul_add, Nat.mul_one, show (24 : Nat) = 8 * 3 by decide, Nat.mul_assoc]
+  · refine Nat.mod_eq_zero_of_dvd ⟨3 * x + 2, ?_⟩
+    rw [Nat.mul_add, show (8 : Nat) * 2 = 16 by decide,
+      show (24 : Nat) = 8 * 3 by decide, Nat.mul_assoc]
+
+private theorem gmr_next_bound (mapOff k ranges r : Nat) (hoff : mapOff = 0)
+    (hr : r ≤ 24) (hk : k + 1 < ranges) :
+    mapOff + 24 * (k + 1) + r ≤ 24 * ranges := by
+  subst hoff
+  rw [Nat.zero_add]
+  have hk2 : k + 2 ≤ ranges := by omega
+  have hm := Nat.mul_le_mul_left 24 hk2
+  have heq : 24 * (k + 2) = 24 * (k + 1) + 24 := by
+    rw [show k + 2 = (k + 1) + 1 by omega, Nat.mul_add, Nat.mul_one]
+  have hm' : 24 * (k + 1) + 24 ≤ 24 * ranges := by
+    rw [← heq]
+    exact hm
+  exact Nat.le_trans (Nat.add_le_add_left hr (24 * (k + 1))) hm'
+
+private theorem GmrLoopInv.popPushed
+    {ctx : ExecCtx} {ranges : Nat}
+    {fr : Frame} {rest : List Frame} {blk0 : Alloc}
+    {mapBlk argvBlk : Block} {mapOff : Offset}
+    {mapAlloc argvAlloc : Alloc} {k : Nat} {st : WState}
+    (hinvS : GmrLoopInv ctx ranges
+      { fr with scopes := (fr.locals, fr.cursor) :: fr.scopes } rest
+      blk0 mapBlk argvBlk mapOff mapAlloc argvAlloc k st)
+    (hExit : ∃ (ls : List (String × LocalVal)) (cur : Offset)
+      (scRest : List (List (String × LocalVal) × Offset)),
+      fr.scopes = (ls, cur) :: scRest ∧
+      ({ fr with scopes := scRest, locals := ls, cursor := cur } : Frame).local? "mappings" =
+        some { off := 24, ty := .ptr (.record "map_range" 24 8) }) :
+    GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k { st with frames := fr :: rest } := by
+  let frS : Frame := { fr with scopes := (fr.locals, fr.cursor) :: fr.scopes }
+  have hfrInvS := hinvS.runtime
+  obtain ⟨_, _, _, _, _, hframeInvS, _, _⟩ := hinvS.runtime
+  obtain ⟨blk, hblkS, hcanS, hcurS, hretS, hlocS, hscS⟩ :=
+    hframeInvS frS (by rw [hinvS.frames]; exact List.mem_cons_self)
+  have hblk : st.obj.mem.blocks fr.block = some blk := by
+    simpa [frS] using hblkS
+  have hcur : fr.cursor ≤ blk.size := hcurS
+  have hret : fr.retSlot + 8 ≤ blk.size := hretS
+  have hloc : ∀ p ∈ fr.locals, p.2.off + p.2.ty.sizeOf ≤ blk.size := hlocS
+  have hsc : ∀ sc ∈ fr.scopes, ∀ p ∈ sc.1, p.2.off + p.2.ty.sizeOf ≤ blk.size := by
+    intro sc hscm p hp
+    exact hscS sc (by
+      change sc ∈ (fr.locals, fr.cursor) :: fr.scopes
+      exact List.mem_cons_of_mem _ hscm) p hp
+  have hrtE : PinnedRuntimeInvariant ctx { st with frames := fr :: rest } :=
+    gmr_restoreTop_runtimeInvariant hinvS.runtime hinvS.frames
+      ⟨blk, hblk, hcanS, hcur, hret, hloc, hsc⟩
+  exact {
+    frames := rfl
+    unit := hinvS.unit
+    cursor := hinvS.cursor
+    frameShape := by simpa [frS] using hinvS.frameShape
+    runtime := hrtE
+    frameNeErrno := by simpa [frS] using hinvS.frameNeErrno
+    frameNeGlob := by simpa [frS] using hinvS.frameNeGlob
+    frameNeStr := by simpa [frS] using hinvS.frameNeStr
+    locM := hinvS.locM
+    locArgv := hinvS.locArgv
+    locI := hinvS.locI
+    locMappings := hinvS.locMappings
+    locRanges := hinvS.locRanges
+    loadM := hinvS.loadM
+    loadArgv := hinvS.loadArgv
+    loadI := hinvS.loadI
+    loadMappings := hinvS.loadMappings
+    loadRanges := hinvS.loadRanges
+    kLe := hinvS.kLe
+    mapOffZero := hinvS.mapOffZero
+    overflowBound := hinvS.overflowBound
+    mapShape := hinvS.mapShape
+    curBound8 := hinvS.curBound8
+    curBound16 := hinvS.curBound16
+    curBound24 := hinvS.curBound24
+    curAlign0 := hinvS.curAlign0
+    curAlign8 := hinvS.curAlign8
+    curAlign16 := hinvS.curAlign16
+    mapNeErrno := hinvS.mapNeErrno
+    mapNeFrame := by simpa [frS] using hinvS.mapNeFrame
+    mapNeGlob := hinvS.mapNeGlob
+    mapNeStr := hinvS.mapNeStr
+    mapBlkNeArgv := hinvS.mapBlkNeArgv
+    argvShape := hinvS.argvShape
+    argvNeErrno := hinvS.argvNeErrno
+    argvNeFrame := by simpa [frS] using hinvS.argvNeFrame
+    argvNeMap := hinvS.argvNeMap
+    argvRows := by simpa [frS] using hinvS.argvRows
+    zeroFrom := hinvS.zeroFrom
+    exitMappings := hExit }
+
+private theorem GmrLoopInv.after_eval57
+    {ctx : ExecCtx} {ranges : Nat}
+    {fr : Frame} {rest : List Frame} {blk0 : Alloc}
+    {mapBlk argvBlk : Block} {mapOff : Offset}
+    {mapAlloc argvAlloc : Alloc} {k : Nat} {st st' : WState}
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st)
+    (hk : k < ranges)
+    (hframes : st'.frames = st.frames)
+    (hglobals : st'.globals = st.globals)
+    (hstrings : st'.strings = st.strings)
+    (hrt : PinnedRuntimeInvariant ctx st')
+    (hfrShape : ∃ blkF' : Alloc, st'.obj.mem.blocks fr.block = some blkF' ∧
+      blkF'.size = 84 ∧ blkF'.writable = (fun _ => true))
+    (hother : ∀ b : Block, b ≠ fr.block → st'.obj.mem.blocks b = st.obj.mem.blocks b)
+    (hloadI : loadScalar st'.obj { block := fr.block, off := 40 } .i32 =
+      .ok (.int (3 * (k : Int) + 3)))
+    (hloadM : loadScalar st'.obj { block := fr.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) =
+      .ok (.ptr mapBlk (mapOff + 24 * k + 24)))
+    (hload8 : loadScalar st'.obj { block := fr.block, off := 8 } .i32 =
+      loadScalar st.obj { block := fr.block, off := 8 } .i32)
+    (hload16 : loadScalar st'.obj { block := fr.block, off := 16 } (.ptr (.ptr .i8)) =
+      loadScalar st.obj { block := fr.block, off := 16 } (.ptr (.ptr .i8)))
+    (hload24 : loadScalar st'.obj { block := fr.block, off := 24 }
+        (.ptr (.record "map_range" 24 8)) =
+      loadScalar st.obj { block := fr.block, off := 24 }
+        (.ptr (.record "map_range" 24 8))) :
+    GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc (k + 1) st' := by
+  have h3k : (3 : Int) * ((k + 1 : Nat) : Int) = 3 * (k : Int) + 3 := by
+    rw [Int.natCast_add, Int.mul_add]
+    rfl
+  have hmul : mapOff + 24 * (k + 1) = mapOff + 24 * k + 24 := by
+    rw [Nat.mul_add, Nat.mul_one, Nat.add_assoc]
+  have hmapShape : ∃ blkM : Alloc, st'.obj.mem.blocks mapBlk = some blkM ∧
+      blkM.size = 24 * ranges ∧ blkM.writable = (fun _ => true) := by
+    rcases hinv.mapShape with ⟨blkM, hblkM, hszM, hwrM⟩
+    exact ⟨blkM, (hother mapBlk hinv.mapNeFrame).trans hblkM, hszM, hwrM⟩
+  have hargvShape : ∃ blkA : Alloc, st'.obj.mem.blocks argvBlk = some blkA ∧
+      8 * (3 * ranges) ≤ blkA.size := by
+    rcases hinv.argvShape with ⟨blkA, hblkA, hboundA⟩
+    exact ⟨blkA, (hother argvBlk hinv.argvNeFrame).trans hblkA, hboundA⟩
+  have hkeep : ∀ (sb : Block) (so : Offset) (sbytes : List UInt8) (off : Offset),
+      loadScalar st.obj { block := argvBlk, off := off } (.ptr .i8) =
+        .ok (.ptr sb so) →
+      CStringAt st.obj.mem sb so sbytes →
+      sb ≠ fr.block → sb ≠ Sealean.Extern.errnoBlock →
+      sb ≠ mapBlk → sb ≠ argvBlk →
+      loadScalar st'.obj { block := argvBlk, off := off } (.ptr .i8) =
+        .ok (.ptr sb so) ∧
+      CStringAt st'.obj.mem sb so sbytes ∧
+      sb ≠ fr.block ∧ sb ≠ Sealean.Extern.errnoBlock ∧
+      sb ≠ mapBlk ∧ sb ≠ argvBlk := by
+    intro sb so sbytes off hload hcs hneF hneE hneM hneA
+    have hbArgv : st'.obj.mem.blocks argvBlk = st.obj.mem.blocks argvBlk :=
+      hother argvBlk hinv.argvNeFrame
+    have hbSb : st'.obj.mem.blocks sb = st.obj.mem.blocks sb :=
+      hother sb hneF
+    refine ⟨?_, ?_, hneF, hneE, hneM, hneA⟩
+    · rw [totality_loadScalar_congr_blocks (obj := st'.obj) (obj' := st.obj)
+        (r := { block := argvBlk, off := off }) (t := .ptr .i8) hbArgv]
+      exact hload
+    · rw [totality_cstringAt_congr_blocks (m := st'.obj.mem) (m' := st.obj.mem)
+        (b := sb) (o := so) (s := sbytes) hbSb]
+      exact hcs
+  have hzero : ∀ j : Nat, k + 1 < j → j < ranges →
+      loadScalar st'.obj { block := mapBlk, off := mapOff + 24 * j } .u64 =
+        .ok (.int 0) ∧
+      loadScalar st'.obj { block := mapBlk, off := mapOff + 24 * j + 8 } .u64 =
+        .ok (.int 0) ∧
+      loadScalar st'.obj { block := mapBlk, off := mapOff + 24 * j + 16 } .u64 =
+        .ok (.int 0) := by
+    intro j hkj hjr
+    have hkj0 : k < j := Nat.lt_trans (Nat.lt_succ_self k) hkj
+    obtain ⟨hU, hL, hC⟩ := hinv.zeroFrom j hkj0 hjr
+    have hbMap : st'.obj.mem.blocks mapBlk = st.obj.mem.blocks mapBlk :=
+      hother mapBlk hinv.mapNeFrame
+    refine ⟨?_, ?_, ?_⟩
+    · rw [totality_loadScalar_congr_blocks (obj := st'.obj) (obj' := st.obj)
+        (r := { block := mapBlk, off := mapOff + 24 * j }) (t := .u64) hbMap]
+      exact hU
+    · rw [totality_loadScalar_congr_blocks (obj := st'.obj) (obj' := st.obj)
+        (r := { block := mapBlk, off := mapOff + 24 * j + 8 }) (t := .u64) hbMap]
+      exact hL
+    · rw [totality_loadScalar_congr_blocks (obj := st'.obj) (obj' := st.obj)
+        (r := { block := mapBlk, off := mapOff + 24 * j + 16 }) (t := .u64) hbMap]
+      exact hC
+  exact {
+    frames := by rw [hframes]; exact hinv.frames
+    unit := hinv.unit
+    cursor := hinv.cursor
+    frameShape := hfrShape
+    runtime := hrt
+    frameNeErrno := hinv.frameNeErrno
+    frameNeGlob := by
+      intro g hg
+      rw [hglobals] at hg
+      exact hinv.frameNeGlob g hg
+    frameNeStr := by
+      intro p hp
+      rw [hstrings] at hp
+      exact hinv.frameNeStr p hp
+    locM := hinv.locM
+    locArgv := hinv.locArgv
+    locI := hinv.locI
+    locMappings := hinv.locMappings
+    locRanges := hinv.locRanges
+    loadM := by rw [hmul]; exact hloadM
+    loadArgv := hload16.trans hinv.loadArgv
+    loadI := by rw [h3k]; exact hloadI
+    loadMappings := hload24.trans hinv.loadMappings
+    loadRanges := hload8.trans hinv.loadRanges
+    kLe := Nat.succ_le_of_lt hk
+    mapOffZero := hinv.mapOffZero
+    overflowBound := hinv.overflowBound
+    mapShape := hmapShape
+    curBound8 := by
+      intro hlt
+      exact gmr_next_bound mapOff k ranges 8 hinv.mapOffZero (by decide) hlt
+    curBound16 := by
+      intro hlt
+      exact gmr_next_bound mapOff k ranges 16 hinv.mapOffZero (by decide) hlt
+    curBound24 := by
+      intro hlt
+      exact gmr_next_bound mapOff k ranges 24 hinv.mapOffZero (by decide) hlt
+    curAlign0 := by
+      rw [hinv.mapOffZero, Nat.zero_add]
+      exact gmr_mod8_24 (k + 1) 0 (Or.inl rfl)
+    curAlign8 := by
+      rw [hinv.mapOffZero, Nat.zero_add]
+      exact gmr_mod8_24 (k + 1) 8 (Or.inr (Or.inl rfl))
+    curAlign16 := by
+      rw [hinv.mapOffZero, Nat.zero_add]
+      exact gmr_mod8_24 (k + 1) 16 (Or.inr (Or.inr rfl))
+    mapNeErrno := hinv.mapNeErrno
+    mapNeFrame := hinv.mapNeFrame
+    mapNeGlob := by
+      intro g hg
+      rw [hglobals] at hg
+      exact hinv.mapNeGlob g hg
+    mapNeStr := by
+      intro p hp
+      rw [hstrings] at hp
+      exact hinv.mapNeStr p hp
+    mapBlkNeArgv := hinv.mapBlkNeArgv
+    argvShape := hargvShape
+    argvNeErrno := hinv.argvNeErrno
+    argvNeFrame := hinv.argvNeFrame
+    argvNeMap := hinv.argvNeMap
+    argvRows := by
+      intro j hkj hjr
+      have hkj0 : k ≤ j := Nat.le_trans (Nat.le_succ k) hkj
+      obtain ⟨p0, p1, p2⟩ := hinv.argvRows j hkj0 hjr
+      obtain ⟨sb0, so0, sb0b, hload0, hcs0, hneF0, hneE0, hneM0, hneA0⟩ := p0
+      obtain ⟨sb1, so1, sb1b, hload1, hcs1, hneF1, hneE1, hneM1, hneA1⟩ := p1
+      obtain ⟨sb2, so2, sb2b, hload2, hcs2, hneF2, hneE2, hneM2, hneA2⟩ := p2
+      refine ⟨⟨sb0, so0, sb0b, ?_⟩, ⟨sb1, so1, sb1b, ?_⟩,
+        ⟨sb2, so2, sb2b, ?_⟩⟩
+      · exact hkeep sb0 so0 sb0b (8 * (3 * j)) hload0 hcs0
+          hneF0 hneE0 hneM0 hneA0
+      · exact hkeep sb1 so1 sb1b (8 * (3 * j + 1)) hload1 hcs1
+          hneF1 hneE1 hneM1 hneA1
+      · exact hkeep sb2 so2 sb2b (8 * (3 * j + 2)) hload2 hcs2
+          hneF2 hneE2 hneM2 hneA2
+    zeroFrom := hzero
+    exitMappings := hinv.exitMappings }
+
+private def GmrLoopBodyDisj
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc) : Prop :=
+  ∀ (st : WState) (k fuel : Nat) (last : Option Val),
+    GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st →
+    k < ranges → 13 ≤ fuel →
+    (∃ (st' : WState) (last' : Option Val),
+      runInstrsWith ctx o m fuel gmrCode 25 last st =
+        runInstrsWith ctx o m (fuel - 13) gmrCode 25 last' st' ∧
+      GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+        mapAlloc argvAlloc (k + 1) st') ∨
+    (∃ st' : WState,
+      runInstrsWith ctx o m fuel gmrCode 25 last st =
+        .ok (st', .ret (some (.ptr 0 0)), none))
+
+private theorem gmr_loop_induction_disj
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine)
+    (ranges : Nat) (fr : Frame) (rest : List Frame) (blk0 : Alloc)
+    (mapBlk argvBlk : Block) (mapOff : Offset)
+    (mapAlloc argvAlloc : Alloc)
+    (hbody : GmrLoopBodyDisj ctx o m ranges fr rest blk0 mapBlk argvBlk
+      mapOff mapAlloc argvAlloc)
+    (st : WState) (last : Option Val) (k : Nat)
+    (hk : k ≤ ranges)
+    (hinv : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc k st) :
+    ∃ (st' : WState) (fl : Flow) (last' : Option (Option Val)),
+      runInstrsWith ctx o m (13 * (ranges - k) + 9) gmrCode 25 last st =
+        .ok (st', fl, last') := by
+  let P : Nat → WState → Prop := fun n st =>
+    n ≤ ranges ∧ GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+      mapAlloc argvAlloc (ranges - n) st
+  have hmain : ∀ n st last, P n st →
+      ∃ st' fl last',
+        runInstrsWith ctx o m (13 * n + 9) gmrCode 25 last st =
+          .ok (st', fl, last') := by
+    intro n
+    induction n with
+    | zero =>
+        intro st last hP
+        obtain ⟨_, hinv0⟩ := hP
+        have hkR : ranges - 0 = ranges := by omega
+        have hinvR : GmrLoopInv ctx ranges fr rest blk0 mapBlk argvBlk mapOff
+            mapAlloc argvAlloc ranges st := by
+          simpa [hkR] using hinv0
+        obtain ⟨st60, hrun, _⟩ :=
+          gmr_loop_exit_run ctx o m ranges fr rest blk0 mapBlk argvBlk mapOff
+            mapAlloc argvAlloc ranges st hinvR rfl 0 last
+        refine ⟨st60, .ret (some (.ptr mapBlk mapOff)), none, ?_⟩
+        simpa [Nat.mul_zero, Nat.zero_add] using hrun
+    | succ n ih =>
+        intro st last hP
+        obtain ⟨hnle, hinvN⟩ := hP
+        have hklt : ranges - (n + 1) < ranges := by omega
+        have hfuelge : 13 ≤ 13 * (n + 1) + 9 := by omega
+        rcases hbody st (ranges - (n + 1)) (13 * (n + 1) + 9) last
+            hinvN hklt hfuelge with
+          ⟨st1, last1, hred, hinv1⟩ | ⟨st1, hret⟩
+        · have hsub : 13 * (n + 1) + 9 - 13 = 13 * n + 9 := by omega
+          have hP1 : P n st1 := by
+            refine ⟨by omega, ?_⟩
+            have hsubk : ranges - n = ranges - (n + 1) + 1 := by omega
+            rw [hsubk]
+            exact hinv1
+          obtain ⟨st2, fl, last2, hrest⟩ := ih st1 last1 hP1
+          refine ⟨st2, fl, last2, ?_⟩
+          rw [hred, hsub]
+          exact hrest
+        · exact ⟨st1, .ret (some (.ptr 0 0)), none, hret⟩
+  have hP0 : P (ranges - k) st := by
+    refine ⟨by omega, ?_⟩
+    have hsub : ranges - (ranges - k) = k := by omega
+    simpa [hsub] using hinv
+  exact hmain (ranges - k) st last hP0
 
 end Sealean.Newuidmap.Bridge
