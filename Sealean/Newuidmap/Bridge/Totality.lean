@@ -4268,6 +4268,704 @@ private theorem gmr_openFrame
     rw [h1, hloadP3]
 
 
+/-! ## C9 — get_map_ranges evaluation infrastructure -/
+
+private theorem ev_bind_normal {α β : Type} {f : EvalM α} {g : α → EvalM β}
+    {st st' : WState} {a : α} (h : f st = .ok (st', .normal, some a)) :
+    (f >>= g) st = g a st' := by
+  change EvalM.bind f g st = g a st'
+  unfold EvalM.bind
+  rw [h]
+
+private theorem ev_bind_ret {α β : Type} {f : EvalM α} {g : α → EvalM β}
+    {st st' : WState} {v : Val} (h : f st = .ok (st', .ret (some v), none)) :
+    (f >>= g) st = .ok (st', .ret (some v), none) := by
+  change EvalM.bind f g st = _
+  unfold EvalM.bind
+  rw [h]
+
+private theorem ev_bind_ret_none {α β : Type} {f : EvalM α} {g : α → EvalM β}
+    {st st' : WState} {v : Option Val} (h : f st = .ok (st', .ret v, none)) :
+    (f >>= g) st = .ok (st', .ret v, none) := by
+  change EvalM.bind f g st = _
+  unfold EvalM.bind
+  rw [h]
+
+private theorem ev_bind_fail {α β : Type} {f : EvalM α} {g : α → EvalM β}
+    {st : WState} {e : Fault} (h : f st = .error e) :
+    (f >>= g) st = .error e := by
+  change EvalM.bind f g st = _
+  unfold EvalM.bind
+  rw [h]
+
+private theorem ev_pure_val {α : Type} {a : α} {st : WState} :
+    (EvalM.pure a : EvalM α) st = .ok (st, .normal, some a) := rfl
+
+private theorem evalExpr_cast_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (to : CTy) (e : TExpr) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.cast to e) =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel e
+        convertM to v : EvalM Val) := rfl
+
+private theorem evalExpr_unary_address_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (e : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.unary .address e ty) =
+      (match e with
+       | .ident name .func _ => do
+           let st ← EvalM.get
+           match st.currentUnit with
+           | none => EvalM.fail .undefinedValue
+           | some u =>
+               match ctx.funcOf? u name with
+               | some f => EvalM.pure f.addr
+               | none => EvalM.fail .invalidPointer
+       | .ident _ .libFunc _ => EvalM.pure (.ptr libFuncBlockBase 0)
+       | _ => do
+           let lv ← Sealean.C.Source.Admission.evalLValue ctx h fuel e
+           match lv.bit with
+           | some _ => EvalM.fail .badChunk
+           | none => EvalM.pure (.ptr lv.ref.block lv.ref.off) : EvalM Val) := rfl
+
+private theorem evalExpr_unary_minus_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (e : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.unary .minus e ty) =
+      (do
+        let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel e
+        let v' ← convertM ty v
+        match Val.unary ty.toTy .neg v' with
+        | .error f => EvalM.fail f
+        | .ok r => EvalM.pure r : EvalM Val) := rfl
+
+private theorem evalExpr_sizeofType_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (operand : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.sizeofType operand) =
+      EvalM.pure (.int (operand.sizeOf : Int)) := rfl
+
+private theorem evalExpr_subscript_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (base idx : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.subscript base idx ty) =
+      (do
+        let lv ← Sealean.C.Source.Admission.evalLValue ctx h fuel (.subscript base idx ty)
+        readLValue lv : EvalM Val) := rfl
+
+private theorem evalLValue_subscript_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (base idx : TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalLValue ctx h (fuel + 1) (.subscript base idx ty) =
+      (do
+        let p ← Sealean.C.Source.Admission.evalExpr ctx h fuel base
+        let k ← Sealean.C.Source.Admission.evalExpr ctx h fuel idx
+        match p, k with
+        | .ptr b o, .int i => do
+            let st ← EvalM.get
+            match Mem.ptrAdd st.obj.mem (.ptr b o) (i * (ty.sizeOf : Int)) with
+            | .error f => EvalM.fail f
+            | .ok (.ptr b' o') =>
+                EvalM.pure { ref := { block := b', off := o' }, ty := ty, bit := none }
+            | .ok _ => EvalM.fail .undefinedValue
+        | _, _ => EvalM.fail .undefinedValue :
+          EvalM Sealean.C.Source.Admission.LValue) := rfl
+
+private theorem initInto_expr_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (r : Ref) (ty : CTy) (e : TExpr) :
+    Sealean.C.Source.Admission.initInto ctx h (fuel + 1) r ty (.expr e) =
+      (match ty, e with
+       | .array .i8 _, .strLit idx _ => do
+           let st ← EvalM.get
+           let bytes := (ctx.stringBytes? st.currentUnit idx).getD []
+           let extent := ctx.initExtent st.currentUnit ty (some (.expr e))
+           let cells := bytes.map (fun b => MemVal.byte (UInt8.ofNat b)) ++ [MemVal.byte 0]
+           match zeroRefObj st.obj r extent with
+           | .error f => EvalM.fail f
+           | .ok obj =>
+               match storeBytes obj r (cells.take extent) with
+               | .error f => EvalM.fail f
+               | .ok obj' => EvalM.set (st.setObj obj')
+       | _, _ => do
+           let v ← Sealean.C.Source.Admission.evalExpr ctx h fuel e
+           let v' ← convertM ty v
+           writeLValue { ref := r, ty := ty, bit := none } v' : EvalM _root_.Unit) := rfl
+
+private theorem readLValue_scalar (st : WState) (lv : Sealean.C.Source.Admission.LValue)
+    (t : OTy) (v : Val)
+    (hbit : lv.bit = none) (hscalar : lv.ty.isScalar = true)
+    (hcty : ctyToOTy? lv.ty = some t)
+    (hload : loadScalar st.obj lv.ref t = .ok v) :
+    readLValue lv st = .ok (st, .normal, some v) := by
+  unfold readLValue
+  simp only [hbit, hscalar, hcty, hload, totality_evalM_get_bind]
+  rfl
+
+private theorem readRef_eq_readLValue (r : Ref) (ty : CTy) :
+    readRef r ty = readLValue { ref := r, ty := ty, bit := none } := rfl
+
+private theorem gmr_load_i32_byte_cells {m : Mem} {b : Block} {o : Offset}
+    (hblk : m.blocks b = some blk)
+    (hsize : o + 4 ≤ blk.size) (halign : o % 4 = 0)
+    (hcells : ∀ i : Nat, i < 4 → ∃ u : UInt8, blk.data (o + i) = .byte u) :
+    ∃ x : Int, m.load .i32 b o = .ok (.int x) := by
+  unfold Mem.load
+  rw [hblk]
+  have hnot : ¬ o + Chunk.size .i32 > blk.size := by
+    show ¬ o + 4 > blk.size
+    exact Nat.not_lt.mpr hsize
+  simp only [hnot, ite_false]
+  have hal : o % Chunk.align .i32 = 0 := by
+    show o % 4 = 0; exact halign
+  simp only [hal, ite_false]
+  have hrange : List.range (Chunk.size .i32) = [0, 1, 2, 3] := rfl
+  have hcells' : (List.range (Chunk.size .i32)).map (fun i => blk.data (o + i)) =
+      [blk.data o, blk.data (o + 1), blk.data (o + 2), blk.data (o + 3)] := by
+    rw [hrange]
+    simp only [List.map_cons, List.map_nil, Nat.add_zero]
+  rw [hcells']
+  obtain ⟨u0, h0⟩ := hcells 0 (by decide)
+  obtain ⟨u1, h1⟩ := hcells 1 (by decide)
+  obtain ⟨u2, h2⟩ := hcells 2 (by decide)
+  obtain ⟨u3, h3⟩ := hcells 3 (by decide)
+  have h0' : blk.data o = .byte u0 := by simpa using h0
+  have h1' : blk.data (o + 1) = .byte u1 := h1
+  have h2' : blk.data (o + 2) = .byte u2 := h2
+  have h3' : blk.data (o + 3) = .byte u3 := h3
+  rw [h0', h1', h2', h3']
+  have hne : ∀ (a b c d : UInt8),
+      ((List.any [MemVal.byte a, MemVal.byte b, MemVal.byte c, MemVal.byte d]
+          (fun cell => cell == MemVal.undef)) = false) := by
+    intro a b c d; rfl
+  simp only [List.any, hne, Bool.false_eq_true, ite_false]
+  let x : Int := (u0.toNat : Int) + 256 * ((u1.toNat : Int) + 256 * ((u2.toNat : Int) + 256 * (u3.toNat : Int)))
+  refine ⟨Chunk.interpret .i32 x, ?_⟩
+  have hdec : Chunk.decodeBytes [MemVal.byte u0, MemVal.byte u1, MemVal.byte u2, MemVal.byte u3] = some x := by
+    rfl
+  simp [Chunk.decode, hdec]
+
+private theorem gmr_errno_load {m : Mem} (hm : PinnedMemProfile m) :
+    ∃ x : Int, m.load .i32 Sealean.Extern.errnoBlock 0 = .ok (.int x) := by
+  rcases hm with ⟨_, _, _, _, _, _, blk, hblk, hsize, _, hcells⟩
+  exact gmr_load_i32_byte_cells hblk (by omega) (by decide)
+    (fun i hi => by
+      obtain ⟨u, hu⟩ := hcells i hi
+      refine ⟨u, ?_⟩
+      unfold Mem.cell? at hu
+      rw [hblk] at hu
+      have hlt : i < blk.size := by omega
+      simp only [hlt, ite_true] at hu
+      injection hu with h
+      simpa using h)
+
+private theorem probe_signedValue_32 {x : Int}
+    (hlo : -((2 : Int) ^ 31) ≤ x) (hhi : x < (2 : Int) ^ 31) :
+    Val.signedValue 32 (Val.normalize 32 x) = x := by
+  have hpow32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  unfold Val.signedValue Val.normalize
+  rw [hpow32, hpow31]
+  have hidem : (x % 4294967296) % 4294967296 = x % 4294967296 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.emod_nonneg x (by decide)
+    · exact Int.emod_lt_of_pos x (by decide)
+  rw [hidem]
+  by_cases hx : 0 ≤ x
+  · have hxmod : x % 4294967296 = x := Int.emod_eq_of_lt hx (by omega)
+    rw [hxmod]
+    have hhalf : x < 2147483648 := by omega
+    simp [hhalf]
+  · have hneg : x < 0 := by omega
+    have hshift : 0 ≤ x + 4294967296 ∧ x + 4294967296 < 4294967296 := by omega
+    have h1 : (x + 4294967296) % 4294967296 = x + 4294967296 :=
+      Int.emod_eq_of_lt hshift.1 hshift.2
+    have h2 : (x + 4294967296) % 4294967296 = x % 4294967296 := by
+      rw [Int.add_emod]
+      have h3 : (4294967296 : Int) % 4294967296 = 0 := Int.emod_self
+      rw [h3]; simp
+    have hmod : x % 4294967296 = x + 4294967296 := by omega
+    rw [hmod]
+    have hnot : ¬ (x + 4294967296 < 2147483648) := by omega
+    simp [hnot]
+
+private theorem probe_signedValue_self {x : Int}
+    (hlo : -((2 : Int) ^ 31) ≤ x) (hhi : x < (2 : Int) ^ 31) :
+    Val.signedValue 32 x = x := by
+  have h := probe_signedValue_32 hlo hhi
+  -- signedValue unrolls normalize, so it suffices to relate the two unfoldings
+  unfold Val.signedValue Val.normalize at h ⊢
+  have hpow32 : (2 : Int) ^ 32 = 4294967296 := by decide
+  have hpow31 : (2 : Int) ^ 31 = 2147483648 := by decide
+  rw [hpow32, hpow31] at h ⊢
+  have hidem : (x % 4294967296) % 4294967296 = x % 4294967296 := by
+    apply Int.emod_eq_of_lt
+    · exact Int.emod_nonneg x (by decide)
+    · exact Int.emod_lt_of_pos x (by decide)
+  simpa [hidem] using h
+
+
+private theorem probe_ty_interpret_i32 (x : Int) :
+    Ty.interpret Ty.i32 x = Val.signedValue 32 x := by
+  simp [Ty.interpret, Ty.isSigned, Ty.bitWidth]
+
+private theorem probe_val_normalize_i32_of_nonneg {x : Int}
+    (h0 : 0 ≤ x) (h1 : x < (2 : Int) ^ 32) : Val.normalize 32 x = x := by
+  unfold Val.normalize
+  have hp : (2 : Int) ^ 32 = 4294967296 := by decide
+  rw [hp]
+  exact Int.emod_eq_of_lt h0 (by omega)
+
+private theorem gmr_convertFrom_i32_i32 {a : Int}
+    (hlo : -((2 : Int) ^ 31) ≤ a) (hhi : a < (2 : Int) ^ 31) :
+    CTy.convertFrom .i32 .i32 (.int a) = .ok (.int (Val.normalize 32 a)) := by
+  unfold CTy.convertFrom CTy.interpret CTy.intWidth?
+  simp only [Option.some.injEq]
+  simp [CTy.isUnsigned, probe_signedValue_self hlo hhi]
+
+private theorem gmr_convertM_i32 {a : Int} :
+    convertM .i32 (.int a) = EvalM.pure (.int (Val.normalize 32 a)) := by
+  unfold convertM CTy.convert CTy.intWidth?
+  rfl
+
+private theorem gmr_truthy_int (a : Int) :
+    truthyM (.int a) = EvalM.pure (decide (a ≠ 0)) := by
+  unfold truthyM Val.truthy
+  rfl
+
+private theorem gmr_applyBin_lt_i32 (obj : ObjMem) (a b : Int)
+    (hloa : -((2 : Int) ^ 31) ≤ a) (hhia : a < (2 : Int) ^ 31)
+    (hlob : -((2 : Int) ^ 31) ≤ b) (hhib : b < (2 : Int) ^ 31) :
+    applyBin obj .lt .i32 .i32 .i32 (.int a) (.int b) =
+      .ok (.int (if a < b then 1 else 0)) := by
+  have hcfA := gmr_convertFrom_i32_i32 hloa hhia
+  have hcfB := gmr_convertFrom_i32_i32 hlob hhib
+  have hsA : Val.signedValue 32 (Val.normalize 32 a) = a := probe_signedValue_32 hloa hhia
+  have hsB : Val.signedValue 32 (Val.normalize 32 b) = b := probe_signedValue_32 hlob hhib
+  have hca : CTy.commonArith .i32 .i32 = .i32 := by
+    simp [CTy.commonArith, CTy.promote, CTy.rank, CTy.isInteger, CTy.isUnsigned, CTy.intLike]
+  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_or, or_self, ite_false,
+    cmpOpOf, CTy.decay, hca, hcfA, hcfB]
+  simp only [Val.compare, CTy.toTy, probe_ty_interpret_i32, hsA, hsB]
+  have hif : (if decide (a < b) = true then (1 : Int) else 0) =
+      (if a < b then (1 : Int) else 0) := by
+    by_cases hab : a < b <;> simp [hab]
+  simp only [hif]
+
+private theorem gmr_eval_local_i32 (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (name : String)
+    (st : WState) (f : Frame) (lv : LocalVal) (x : Int)
+    (hframe : st.frames.head? = some f) (hloc : f.local? name = some lv)
+    (hload : loadScalar st.obj { block := f.block, off := lv.off } .i32 = .ok (.int x)) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.ident name .local .i32) st =
+      .ok (st, .normal, some (.int x)) := by
+  rw [totality_evalExpr_ident_local]
+  simp only [totality_evalM_get_bind, hframe, hloc]
+  unfold readRef readLValue
+  simp only [totality_evalM_get_bind]
+  simp [CTy.isScalar, CTy.isInteger, CTy.isPointer, ctyToOTy?, hload]
+  rfl
+
+private theorem gmr_eval_intConst_i32 (ctx : ExecCtx) (h : Hooks) (fuel : Nat) (v : Int) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.intConst v .i32) =
+      EvalM.pure (.int (Val.normalize 32 v)) := by
+  rw [totality_evalExpr_intConst]
+  exact gmr_convertM_i32
+
+private theorem encode_i32_getD_byte (x : Int) (i : Nat) (hi : i < 4) :
+    ∃ u : UInt8, (Chunk.encode .i32 (.int x)).getD i .undef = .byte u := by
+  have hdisj : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
+  rcases hdisj with rfl | rfl | rfl | rfl
+  · exact ⟨UInt8.ofNat ((x / 1) % 256).toNat, by
+      simp [Chunk.encode, Chunk.encodeInt, Chunk.size]⟩
+  · exact ⟨UInt8.ofNat ((x / 256) % 256).toNat, by
+      have h1 : (256 : Int) ^ 1 = 256 := by decide
+      simp [Chunk.encode, Chunk.encodeInt, Chunk.size, h1]⟩
+  · exact ⟨UInt8.ofNat ((x / 65536) % 256).toNat, by
+      have h2 : (256 : Int) ^ 2 = 65536 := by decide
+      simp [Chunk.encode, Chunk.encodeInt, Chunk.size, h2]⟩
+  · exact ⟨UInt8.ofNat ((x / 16777216) % 256).toNat, by
+      have h3 : (256 : Int) ^ 3 = 16777216 := by decide
+      simp [Chunk.encode, Chunk.encodeInt, Chunk.size, h3]⟩
+
+private theorem gmr_writeErrno_ok {obj : ObjMem} (hm : PinnedMemProfile obj.mem)
+    (e : Option Sealean.Extern.Errno) :
+    ∃ obj', writeErrno obj e = .ok obj' ∧
+      PinnedMemProfile obj'.mem ∧
+      obj'.mem.next = obj.mem.next ∧
+      (∀ b, b ≠ Sealean.Extern.errnoBlock →
+        obj'.mem.blocks b = obj.mem.blocks b) ∧
+      (∃ blk blk', obj.mem.blocks Sealean.Extern.errnoBlock = some blk ∧
+        obj'.mem.blocks Sealean.Extern.errnoBlock = some blk' ∧
+        blk'.size = blk.size ∧ blk'.writable = blk.writable) := by
+  rcases hm with ⟨h0, hpos, hneq, hlt, henone, hhigh, blk, hblk, hsize, hwr, hcells⟩
+  have hchunk : chunkOf? .i32 = some .i32 := rfl
+  have hbound : (0 : Offset) + Chunk.size .i32 ≤ blk.size := by
+    simp [Chunk.size]; exact hsize
+  have halign : (0 : Offset) % Chunk.align .i32 = 0 := by decide
+  have hcanWrite : blk.canWrite 0 (Chunk.size .i32) = true := by
+    simpa [Chunk.size] using hwr
+  obtain ⟨obj', hstore, hblocksOther, hnext⟩ :=
+    totality_storeScalar_ok_of (m := obj) (r := { block := Sealean.Extern.errnoBlock, off := 0 })
+      (t := .i32) (v := .int (errnoCodeOf e)) hchunk hblk hbound halign hcanWrite
+  have hwrite : writeErrno obj e = .ok obj' := by
+    unfold writeErrno
+    simpa [storeScalar, errnoCellBlock] using hstore
+  obtain ⟨c0, hc0, blk0, hblk0, hbnd0, hal0, hw0, hmem0⟩ := totality_storeScalar_shape hstore
+  have hc0eq : c0 = .i32 := Option.some.inj (hc0.symm.trans hchunk)
+  have hblk0eq : blk0 = blk := Option.some.inj (hblk0.symm.trans hblk)
+  subst hc0eq; subst hblk0eq
+  have hblocksOther' : ∀ b, b ≠ Sealean.Extern.errnoBlock →
+      obj'.mem.blocks b = obj.mem.blocks b := by
+    intro b hb
+    simpa using hblocksOther b hb
+  let blk' : Alloc := Alloc.writeRange blk0 0 (Chunk.encode .i32 (.int (errnoCodeOf e)))
+  have hmem0' : obj'.mem = { obj.mem with
+      blocks := fun x => if x = Sealean.Extern.errnoBlock then some blk'
+        else obj.mem.blocks x } := by
+    have hbase : obj'.mem = { obj.mem with
+        blocks := fun x => if x = Sealean.Extern.errnoBlock then
+          some (Alloc.writeRange blk0 0 (Chunk.encode .i32 (.int (errnoCodeOf e))))
+          else obj.mem.blocks x } := by
+      simpa using hmem0
+    simpa [blk'] using hbase
+  have hblk' : obj'.mem.blocks Sealean.Extern.errnoBlock = some blk' := by
+    rw [hmem0']; simp
+  have herrBlock_lt_exit : Sealean.Extern.errnoBlock < exitBoundaryBlock := by decide
+  have herr_lt_next : Sealean.Extern.errnoBlock < obj.mem.next :=
+    Nat.lt_trans herrBlock_lt_exit hlt
+  have hnewmem : PinnedMemProfile obj'.mem := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, blk', hblk', ?_, ?_, ?_⟩
+    · rw [hblocksOther' 0 (by decide)]
+      exact h0
+    · rw [hnext]; exact hpos
+    · rw [hnext]; exact hneq
+    · rw [hnext]; exact hlt
+    · rw [hblocksOther' exitBoundaryBlock (by decide)]
+      exact henone
+    · intro b hb
+      rw [hnext] at hb
+      have hbne : b ≠ Sealean.Extern.errnoBlock := by
+        intro hEq
+        rw [hEq] at hb
+        exact Nat.not_le_of_gt herr_lt_next hb
+      rw [hblocksOther' b hbne]
+      exact hhigh b hb
+    · change 4 ≤ (Alloc.writeRange blk0 0 (Chunk.encode .i32 (.int (errnoCodeOf e)))).size
+      rw [Alloc.writeRange_size]; exact hsize
+    · change blk'.canWrite 0 4 = true
+      have hcan : blk'.canWrite 0 4 = blk0.canWrite 0 4 := rfl
+      rw [hcan]
+      exact hwr
+    · intro i hi
+      have hilt : i < blk'.size := by
+        exact Nat.lt_of_lt_of_le hi hsize
+      have hcell : obj'.mem.cell? Sealean.Extern.errnoBlock i = some (blk'.data i) := by
+        unfold Mem.cell?
+        rw [hblk']
+        simp [hilt]
+      have hlen : (Chunk.encode .i32 (.int (errnoCodeOf e))).length = 4 := by
+        simp [Chunk.encode, Chunk.encodeInt, Chunk.size]
+      have hdat : blk'.data i =
+          (Chunk.encode .i32 (.int (errnoCodeOf e))).getD i .undef := by
+        have hi' : i < (Chunk.encode .i32 (.int (errnoCodeOf e))).length := by
+          rw [hlen]; exact hi
+        have hw := Alloc.writeRange_at blk0 0 (Chunk.encode .i32 (.int (errnoCodeOf e))) hi'
+        simpa [blk'] using hw
+      obtain ⟨u, hu⟩ := encode_i32_getD_byte (errnoCodeOf e) i hi
+      refine ⟨u, ?_⟩
+      rw [hcell, hdat, hu]
+  refine ⟨obj', hwrite, hnewmem, hnext, hblocksOther', ?_⟩
+  exact ⟨blk0, blk', hblk, hblk', by change (Alloc.writeRange blk0 0 _).size = blk0.size; exact Alloc.writeRange_size _ _ _, rfl⟩
+
+
+
+private theorem gmr_eval_strLit_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (idx : Nat) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.strLit idx ty) =
+      (do
+        let st ← EvalM.get
+        match ctx.stringBytes? st.currentUnit idx with
+        | none => EvalM.fail .undefinedValue
+        | some bytes =>
+            match st.stringBlock? bytes with
+            | some b => EvalM.pure (.ptr b 0)
+            | none => EvalM.fail .undefinedValue : EvalM Val) := rfl
+
+private theorem gmr_eval_local_scalar (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (name : String) (ty : CTy) (st : WState) (f : Frame) (lv : LocalVal) (v : Val) (t : OTy)
+    (hframe : st.frames.head? = some f) (hloc : f.local? name = some lv)
+    (hscalar : ty.isScalar = true) (hcty : ctyToOTy? ty = some t)
+    (hload : loadScalar st.obj { block := f.block, off := lv.off } t = .ok v) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.ident name .local ty) st =
+      .ok (st, .normal, some v) := by
+  rw [totality_evalExpr_ident_local]
+  simp only [totality_evalM_get_bind, hframe, hloc]
+  unfold readRef readLValue
+  simp only [totality_evalM_get_bind]
+  simp [hscalar, hcty, hload]
+  rfl
+
+private theorem gmr_evalLValue_local_rfl (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (name : String) (ty : CTy) :
+    Sealean.C.Source.Admission.evalLValue ctx h (fuel + 1) (.ident name .local ty) =
+      (do
+        let st ← EvalM.get
+        match st.frames.head? with
+        | none => EvalM.fail .unboundVariable
+        | some f =>
+            match f.local? name with
+            | none => EvalM.fail .unboundVariable
+            | some lv =>
+                EvalM.pure { ref := { block := f.block, off := lv.off }, ty := ty,
+                             bit := none } : EvalM Sealean.C.Source.Admission.LValue) := rfl
+
+private theorem gmr_evalLValue_local (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (name : String) (ty : CTy) (st : WState) (f : Frame) (lv : LocalVal)
+    (hframe : st.frames.head? = some f) (hloc : f.local? name = some lv) :
+    Sealean.C.Source.Admission.evalLValue ctx h (fuel + 1) (.ident name .local ty) st =
+      .ok (st, .normal, some { ref := { block := f.block, off := lv.off }, ty := ty, bit := none }) := by
+  rw [gmr_evalLValue_local_rfl]
+  simp only [totality_evalM_get_bind, hframe, hloc]
+  rfl
+
+private theorem gmr_eval_strLit (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (idx : Nat) (ty : CTy) (st : WState) (bytes : List Nat) (b : Block)
+    (hbytes : ctx.stringBytes? st.currentUnit idx = some bytes)
+    (hblock : st.stringBlock? bytes = some b) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.strLit idx ty) st =
+      .ok (st, .normal, some (.ptr b 0)) := by
+  rw [gmr_eval_strLit_rfl]
+  simp only [totality_evalM_get_bind, hbytes, hblock]
+  rfl
+
+private theorem gmr_eval_sizeofType (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (operand : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.sizeofType operand) =
+      EvalM.pure (.int (operand.sizeOf : Int)) := by
+  rfl
+
+private theorem gmr_find?_some_pred {α : Type} {p : α → Bool} {l : List α} {a : α}
+    (h : l.find? p = some a) : p a = true := by
+  induction l with
+  | nil => simp [List.find?] at h
+  | cons x xs ih =>
+      simp only [List.find?_cons] at h
+      cases hp : p x with
+      | true => simp [hp] at h; subst h; exact hp
+      | false => simp [hp] at h; exact ih h
+
+private theorem gmr_stringBytes_mem {ctx : ExecCtx} {u : String} {idx : Nat}
+    {bytes : List Nat} (h : ctx.stringBytes? (some u) idx = some bytes) :
+    ∃ tu ∈ ctx.units, tu.unit = u ∧ bytes ∈ tu.strings := by
+  unfold ExecCtx.stringBytes? at h
+  cases hf : ctx.units.find? (fun x => x.unit = u) with
+  | none => simp [hf] at h
+  | some tu =>
+      simp only [hf] at h
+      have hpred := gmr_find?_some_pred hf
+      have htu : tu.unit = u := by simpa using hpred
+      refine ⟨tu, totality_mem_of_find?_some hf, htu, ?_⟩
+      exact List.mem_of_getElem? h
+
+private theorem gmr_pinnedLiteral_of_stringBytes {ctx : ExecCtx} {st : WState}
+    {u : String} {idx : Nat} {bytes : List Nat}
+    (hprof : PinnedStringsProfile ctx st)
+    (h : ctx.stringBytes? (some u) idx = some bytes) :
+    PinnedLiteralReady st bytes := by
+  obtain ⟨tu, hmem, -, hbytesmem⟩ := gmr_stringBytes_mem h
+  exact hprof.1 tu hmem bytes hbytesmem
+
+private theorem gmr_stringBytes_4 :
+    pinnedCtx.stringBytes? (some "idmapping") 4 = some
+      [37, 115, 58, 32, 101, 114, 114, 111, 114, 32, 99, 97, 108, 99, 117, 108, 97,
+       116, 105, 110, 103, 32, 110, 117, 109, 98, 101, 114, 32, 111, 102, 32, 97, 114,
+       103, 117, 109, 101, 110, 116, 115, 10] := by rfl
+
+private theorem gmr_stringBytes_5 :
+    pinnedCtx.stringBytes? (some "idmapping") 5 = some
+      [37, 115, 58, 32, 114, 97, 110, 103, 101, 115, 58, 32, 37, 117, 32, 105, 115,
+       32, 119, 114, 111, 110, 103, 32, 102, 111, 114, 32, 97, 114, 103, 99, 58, 32,
+       37, 100, 10] := by rfl
+
+private theorem gmr_stringBytes_6 :
+    pinnedCtx.stringBytes? (some "idmapping") 6 = some
+      [37, 115, 58, 32, 77, 101, 109, 111, 114, 121, 32, 97, 108, 108, 111, 99, 97,
+       116, 105, 111, 110, 32, 102, 97, 105, 108, 117, 114, 101, 10] := by rfl
+
+private theorem gmr_stringBytes_7 :
+    pinnedCtx.stringBytes? (some "idmapping") 7 = some
+      [37, 115, 58, 32, 115, 117, 98, 117, 105, 100, 32, 111, 118, 101, 114, 102, 108,
+       111, 119, 32, 100, 101, 116, 101, 99, 116, 101, 100, 46, 10] := by rfl
+
+private theorem gmr_selected_strings {ctx : ExecCtx} (hsel : SelectedBodiesPinned ctx) :
+    SelectedStringsPinned ctx := by
+  unfold SelectedBodiesPinned at hsel
+  exact hsel.2.2.2.2.2.2.1
+
+private theorem gmr_ctx_stringBytes {ctx : ExecCtx} (hsel : SelectedBodiesPinned ctx)
+    (idx : Nat) :
+    ctx.stringBytes? (some "idmapping") idx =
+      pinnedCtx.stringBytes? (some "idmapping") idx :=
+  (gmr_selected_strings hsel).1 idx
+
+private theorem gmr_pinned_entry :
+    PinnedEntry pinnedCtx "idmapping" "get_map_ranges" = some gmrFunc := by rfl
+
+private theorem gmr_funcOf_selected {ctx : ExecCtx} (hsel : SelectedBodiesPinned ctx) :
+    ctx.funcOf? "idmapping" "get_map_ranges" = some gmrFunc := by
+  unfold SelectedBodiesPinned at hsel
+  rw [hsel.1, gmr_pinned_lookup]
+
+private theorem gmr_finishReturn_ptr (st : WState) (b : Block) (blk : Alloc)
+    (p : Block) (q : Offset)
+    (hblk : st.obj.mem.blocks b = some blk) (hsize : 8 ≤ blk.size)
+    (hwr : blk.writable = fun _ => true) :
+    ∃ obj' : ObjMem,
+      finishReturn (gmrFrame b) st (.ret (some (.ptr p q))) =
+        .ok (st.setObj obj', .ptr p q) ∧
+      obj'.mem.next = st.obj.mem.next ∧
+      (∀ x, x ≠ b → obj'.mem.blocks x = st.obj.mem.blocks x) ∧
+      (∃ blk', obj'.mem.blocks b = some blk' ∧ blk'.size = blk.size ∧
+        blk'.writable = blk.writable) := by
+  have hc : chunkOf? (.ptr (.record "map_range" 24 8)) = some .ptr := rfl
+  have hbound : (0 : Offset) + Chunk.size .ptr ≤ blk.size := by
+    simp [Chunk.size]; exact hsize
+  have halign : (0 : Offset) % Chunk.align .ptr = 0 := by decide
+  have hcanWrite : blk.canWrite 0 (Chunk.size .ptr) = true := by
+    simp [Alloc.canWrite, hwr]
+  obtain ⟨obj', hstore, hblocksOther, hnext⟩ :=
+    totality_storeScalar_ok_of (m := st.obj) (r := { block := b, off := 0 })
+      (t := .ptr (.record "map_range" 24 8)) (v := .ptr p q) hc hblk hbound halign hcanWrite
+  have hload : loadScalar obj' { block := b, off := 0 } (.ptr (.record "map_range" 24 8)) =
+      .ok (.ptr p q) :=
+    storeScalar_load_canonical hstore (totality_canonical_ptr (.record "map_range" 24 8) p q)
+  refine ⟨obj', ?_, hnext, hblocksOther, ?_⟩
+  · unfold finishReturn
+    simp only [gmrFrame, CTy.isVoid, CTy.isScalar, CTy.isInteger, CTy.isPointer,
+      CTy.convert, CTy.intWidth?, ctyToOTy?, chunkOf?, hstore, hload]
+    rfl
+  · obtain ⟨blk0, c0, hblk0, blk1, hblk1, hsize1, hwr1⟩ :=
+      totality_storeScalar_block_shape hstore
+    have hblk0eq : blk0 = blk := Option.some.inj (hblk0.symm.trans hblk)
+    subst hblk0eq
+    exact ⟨blk1, hblk1, by rw [hsize1], hwr1⟩
+
+private theorem gmr_runDef_ret_ptr
+    (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat)
+    (args : List Val) (st0 st1 : WState) (b : Block) (blk : Alloc)
+    (st2 : WState) (top : Frame) (rest : List Frame) (p : Block) (q : Offset)
+    (hopen : openFrame ctx gmrFunc args st0 = .ok (st1, gmrFrame b))
+    (hrun : Sealean.C.Source.Admission.runInstrsWith ctx o (machineAt ctx o fuel) fuel
+        gmrCode 0 none { st1 with frames := gmrFrame b :: st1.frames } =
+        .ok (st2, .ret (some (.ptr p q)), none))
+    (hframes : st2.frames = top :: rest)
+    (hclean : rest = st1.frames)
+    (hnotExit : p ≠ exitBoundaryBlock)
+    (hblk : st2.obj.mem.blocks b = some blk)
+    (hsize : 8 ≤ blk.size)
+    (hwr : blk.writable = fun _ => true) :
+    ∃ stFinal : WState,
+      runDef ctx o (fuel + 1) gmrFunc args st0 = .ok (stFinal, .ptr p q) := by
+  -- unfold the function return packaging
+  have hcode : compileBody [gmrFunc.body] = .ok gmrCode := gmr_compile
+  have hst3 : (match st2.frames with
+      | _ :: r => { st2 with frames := r }
+      | [] => st2) = { st2 with frames := rest } := by
+    rw [hframes]
+  have hst3Obj : ({ st2 with frames := rest } : WState).obj = st2.obj := rfl
+  have hblk3 : ({ st2 with frames := rest } : WState).obj.mem.blocks b = some blk := hblk
+  obtain ⟨obj', hfin, hnext, hblocksOther, hblkShape⟩ :=
+    gmr_finishReturn_ptr { st2 with frames := rest } b blk p q hblk3 hsize hwr
+  have hexit : isExitBoundaryVal (.ptr p q) = none := by
+    unfold isExitBoundaryVal
+    have : (p = exitBoundaryBlock) = false := by simp [hnotExit]
+    simp [this]
+  refine ⟨({ st2 with frames := rest }.setObj obj'), ?_⟩
+  unfold runDef runFunctionWith
+  have hmrun : (machineAt ctx o (fuel + 1)).run =
+      Sealean.C.Source.Admission.runInstrsWith ctx o (machineAt ctx o fuel) := rfl
+  dsimp only
+  simp only [hmrun, hopen, hcode, hrun, hframes, hst3, hexit, hfin]
+
+private theorem gmr_runUnit_eq_runDef
+    {ctx : ExecCtx} {o : ExternOracle} {st : WState}
+    {rangesArg argcArg : Int} {argvBlk : Block}
+    (hsel : SelectedBodiesPinned ctx)
+    (hframes0 : st.frames = []) :
+    runUnit ctx o "idmapping" "get_map_ranges"
+        (getMapRangesFuel (if 0 ≤ rangesArg then rangesArg.toNat else 0)) st
+        [.int rangesArg, .int argcArg, .ptr argvBlk 0] =
+      runDef ctx o (getMapRangesFuel (if 0 ≤ rangesArg then rangesArg.toNat else 0))
+        gmrFunc [.int rangesArg, .int argcArg, .ptr argvBlk 0] st := by
+  unfold runUnit
+  have hentry : ctx.funcTable.find? (fun f => f.name = "get_map_ranges" && f.unit = "idmapping") =
+      some gmrFunc := by
+    unfold SelectedBodiesPinned at hsel
+    have heq : PinnedEntry ctx "idmapping" "get_map_ranges" =
+        PinnedEntry pinnedCtx "idmapping" "get_map_ranges" := hsel.2.2.2.1
+    have h1 : PinnedEntry ctx "idmapping" "get_map_ranges" = some gmrFunc := by
+      rw [heq, gmr_pinned_entry]
+    simpa [PinnedEntry] using h1
+  simp only [hentry]
+
+
+private theorem gmr_readErrno_ok {m : Mem} (hm : PinnedMemProfile m) :
+    ∃ e0 : Option Sealean.Extern.Errno, readErrno m = .ok e0 := by
+  obtain ⟨x, hx⟩ := gmr_errno_load hm
+  unfold readErrno errnoCellBlock
+  rw [hx]
+  exact ⟨errnoOfCode x, rfl⟩
+
+private theorem gmr_isExit_int (z : Int) :
+    isExitBoundaryVal (.int z) = none := rfl
+
+private theorem gmr_isExit_undef :
+    isExitBoundaryVal (.undef : Val) = none := rfl
+
+private theorem gmr_isExit_ptr_ne {p : Block} {q : Offset} (hp : p ≠ exitBoundaryBlock) :
+    isExitBoundaryVal (.ptr p q) = none := by
+  unfold isExitBoundaryVal
+  simp [hp]
+
+private theorem gmr_externStep_post
+    {o : ExternOracle} {st : WState} {name : String}
+    {vs : List Val} {ps : List LibParam} {ret : STy} {vs' : List Val}
+    {e0 : Option Sealean.Extern.Errno} {r : Sealean.Extern.SymbolSpec}
+    {w' : Sealean.Extern.World} {v : Val}
+    (hm' : PinnedMemProfile w'.mem)
+    (hrow : Sealean.C.Source.rowOf? name = some r)
+    (hsig : Sealean.C.Source.libSig name = some (ps, ret))
+    (hadapt : adaptLibVals vs ps = .ok vs')
+    (he0 : readErrno st.obj.mem = .ok e0)
+    (hsome : o { st.world with mem := st.obj.mem, errno := e0 } name
+      (Sealean.C.Source.adaptArgs name vs') = some (w', v)) :
+    ∃ st' : WState,
+      externStep o st name vs = .ok (st', v) ∧
+      PinnedMemProfile st'.obj.mem ∧
+      st'.world = { w' with mem := st'.obj.mem } ∧
+      readErrno st'.obj.mem = .ok w'.errno := by
+  have hwrite := gmr_writeErrno_ok (obj := { st.obj with mem := w'.mem }) hm' w'.errno
+  obtain ⟨obj', hw, hmobj, -, -, -⟩ := hwrite
+  refine ⟨{ (st.setObj obj') with world := { w' with mem := obj'.mem } }, ?_, hmobj, rfl,
+    readErrno_writeErrno hw⟩
+  unfold externStep
+  rw [hsig]
+  dsimp only
+  rw [hadapt]
+  dsimp only
+  rw [hrow]
+  dsimp only
+  rw [he0]
+  dsimp only
+  rw [hsome]
+  dsimp only
+  rw [hw]
+
+private theorem gmr_externCall_post
+    {o : ExternOracle} {st st' : WState} {name : String} {vs : List Val}
+    {ty : CTy} {v v' : Val}
+    (hstep : externStep o st name vs = .ok (st', v))
+    (hnotExit : isExitBoundaryVal v = none)
+    (hconv : CTy.convert ty v = .ok v') :
+    externCall o st name vs ty st = .ok (st', .normal, some v') := by
+  unfold externCall convertM
+  simp only [hstep, hnotExit, hconv]
+  rfl
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
