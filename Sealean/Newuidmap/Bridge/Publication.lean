@@ -55,10 +55,121 @@ def PublishedWrittenPrefixOutcome (rows : List ParsedRow)
   (r.1 = 0 ∧ r.2 = (requestBytes rows).length) ∨
     (r.1 = -1 ∧ r.2 ≤ (requestBytes rows).length)
 
+private def pubDb (u : Nat) : List PwEntry := [⟨"alice", u⟩]
+
+private def pubLine : List Char := "alice:100000:1".toList
+
+private theorem pubDb_unique (u : Nat) : PwNamesUnique (pubDb u) := by
+  intro e1 h1 e2 h2 hname
+  simp only [pubDb, List.mem_cons, List.mem_nil_iff, or_false] at h1 h2
+  rcases h1 with rfl | rfl <;> rcases h2 with rfl | rfl <;> simp_all
+
+private theorem pubDb_ownerMem (u : Nat) :
+    "alice" ∈ (snapOf (pubDb u) u).names := by
+  unfold snapOf namesOfUid
+  simp [pubDb]
+
+private theorem colonFree_alice : ColonFree "alice".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
+private theorem colonFree_100000 : ColonFree "100000".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
+private theorem colonFree_1 : ColonFree "1".toList := by
+  intro c hc hcol
+  subst hcol
+  simp at hc
+
+private theorem splitColon_pubLine :
+    splitColon pubLine = ["alice".toList, "100000".toList, "1".toList] :=
+  splitColon_complete
+    (l := "alice:100000:1".toList) (f0 := "alice".toList)
+    (f1 := "100000".toList) (f2 := "1".toList) (by rfl)
+    colonFree_alice colonFree_100000 colonFree_1
+
+private theorem accepts_digits_100000 :
+    Accepts "100000".toList 0 idMax 100000 := by
+  refine ⟨⟨[], Sign.none, "100000".toList, by simp [Sign.toChars], rfl, trivial, ?_⟩,
+    ?_, ?_⟩
+  · exact DenotesBody.dec (c := '1') (cs := "00000".toList)
+      (by decide) (by decide) rfl
+  · decide
+  · unfold idMax convU32Max; decide
+
+private theorem accepts_digits_1 :
+    Accepts "1".toList 0 (Nat.min (idMax + 1 - 100000) idMax) 1 := by
+  refine ⟨⟨[], Sign.none, "1".toList, by simp [Sign.toChars], rfl, trivial, ?_⟩,
+    by decide, ?_⟩
+  · exact DenotesBody.dec (c := '1') (cs := []) (by decide) (by decide) rfl
+  · unfold idMax convU32Max; decide
+
+private theorem parseLine_pubLine :
+    parseLine pubLine = some ⟨"alice", 100000, 1⟩ := by
+  refine parseLine_complete (f0 := "alice".toList) (f1 := "100000".toList)
+    (f2 := "1".toList) (st := 100000) (ct := 1) splitColon_pubLine
+    (by simp) (by simp) (by simp) ?_
+    accepts_digits_100000 accepts_digits_1
+  simp [pubLine]
+
+private theorem loadRows_pubLine :
+    loadRows [pubLine] = [⟨"alice", 100000, 1⟩] := by
+  unfold loadRows
+  have hf : List.filter (fun l => !nisLine l) [pubLine] = [pubLine] := by
+    simp [pubLine, nisLine]
+  rw [hf]
+  simp [parseLine_pubLine]
+
+private theorem resolveName_pubDb (u : Nat) :
+    resolveName (pubDb u) "alice" = some ⟨u, "alice"⟩ := by
+  simp [resolveName, numField, pubDb, pwByName, principal, stripSign, isSpace,
+    isDig]
+
+private theorem rowsOf_pubDb (u : Nat) :
+    rowsOf (pubDb u) [pubLine] = [⟨⟨u, "alice"⟩, 100000, 1⟩] := by
+  unfold rowsOf
+  rw [loadRows_pubLine]
+  simp [resolveName_pubDb u]
+
+private def pubSnapshot (u : Nat) : StableDelegationSnapshot where
+  loadDb := pubDb u
+  queryDb := pubDb u
+  lines := [pubLine]
+  uid := u
+  owner := "alice"
+  stable := rfl
+  unique := pubDb_unique u
+  ownerMem := pubDb_ownerMem u
+
+private theorem pubSnapshot_rows (u : Nat) :
+    (pubSnapshot u).rows = [⟨⟨u, "alice"⟩, 100000, 1⟩] := by
+  simpa [pubSnapshot, StableDelegationSnapshot.rows] using rowsOf_pubDb u
+
+private theorem pubSnapshot_covers (u : Nat) :
+    Covers (pubSnapshot u).rows (pubSnapshot u).snap ⟨0, 100000, 1⟩ := by
+  intro v hv
+  refine ⟨⟨⟨u, "alice"⟩, 100000, 1⟩, ?_, ⟨rfl, ?_⟩, hv⟩
+  · rw [pubSnapshot_rows u]
+    simp
+  · simpa [pubSnapshot, StableDelegationSnapshot.snap, snapOf] using pubDb_ownerMem u
+
+private theorem pubSnapshot_answer (u : Nat) :
+    stableSnapshotAnswer (pubSnapshot u) 100000 1 = true := by
+  simpa [stableSnapshotAnswer] using
+    stableSnapshot_haveRange_complete (pubSnapshot u) (by decide)
+      (pubSnapshot_covers u)
+
 theorem published_local_file_realizes (s : StableDelegationSnapshot)
     (req : PinnedWriteRequest) (h : PublishedWriteBoundary s req) :
     PinnedWriteRequestRealizes req (stableVerifier s) (stableSnapshotAnswer s) := by
-  sorry
+  unfold PublishedWriteBoundary at h
+  unfold PinnedWriteRequestRealizes
+  obtain ⟨hverify, hcaller, hreach, hptr, hfd, hlenb, hlenEq⟩ := h
+  exact ⟨stableVerifier_backendAgrees s, hverify, hcaller, hreach, hptr,
+    hfd, hlenb, hlenEq⟩
 
 theorem published_write_request_boundary
     {s : StableDelegationSnapshot} {req : PinnedWriteRequest}
@@ -96,7 +207,19 @@ theorem published_write_request_boundary
           "idmapping" "write_mapping" req.fuel req.stVerify
           [.int (req.inputFd : Int), .int (req.parsed.length : Int),
            req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .error .invalidCast := by
-  sorry
+  have hreal : PinnedWriteRequestRealizes req (stableVerifier s)
+      (stableSnapshotAnswer s) :=
+    published_local_file_realizes s req hboundary
+  obtain ⟨stEnd, vEnd, blockPresent, extentFit, callErrno, outcome,
+    hrun, hlog, hgate, hbObs, _, hpre, hbytes, hbyteslen, hcallErrno,
+    houtObs, hpost, hfault⟩ :=
+    pinned_write_request_boundary (v := stableVerifier s)
+      (ans := stableSnapshotAnswer s) hreal hcontract
+  refine ⟨stEnd, vEnd, blockPresent, extentFit, callErrno, outcome,
+    hrun, hlog, hgate, ?_, hpre, hbytes, hbyteslen, hcallErrno, hpost, hfault⟩
+  unfold PublishedWriteCallEvent
+  refine ⟨hbObs, houtObs, ?_⟩
+  exact hpre
 
 theorem published_write_request_decode_authorized
     {s : StableDelegationSnapshot} {req : PinnedWriteRequest}
@@ -108,7 +231,9 @@ theorem published_write_request_decode_authorized
       decode (requestBytes req.parsed) = some (RowsToC req.parsed) ∧
       ∀ c ∈ RowsToC req.parsed,
         Authorized (stableVerifier s).rows (stableVerifier s).snap (MapRange.ofC c) := by
-  sorry
+  have hreal := published_local_file_realizes s req hboundary
+  exact pinned_write_request_decode_authorized (v := stableVerifier s)
+    (ans := stableSnapshotAnswer s) hreal
 
 theorem published_write_request_initialized_prefix
     {s : StableDelegationSnapshot} {req : PinnedWriteRequest}
@@ -139,12 +264,19 @@ theorem published_write_request_initialized_prefix
             req.mapFilePath wOut v' = capture →
         blockPresent = true → extentFit = true →
         Mem.InitializedRange w.mem req.buf req.off req.len) := by
-  sorry
+  have hreal := published_local_file_realizes s req hboundary
+  exact pinned_write_request_initialized_prefix (v := stableVerifier s)
+    (ans := stableSnapshotAnswer s) hreal
 
 theorem published_written_prefix_outcome (rows : List ParsedRow)
     (steps : List WriteStep) :
     PublishedWrittenPrefixOutcome rows steps := by
-  sorry
+  obtain ⟨hres, hok, hfail⟩ := cWriteFull_bytes_spec (requestBytes rows) steps
+  unfold PublishedWrittenPrefixOutcome
+  dsimp only
+  rcases hres with h0 | hneg
+  · exact Or.inl ⟨h0, hok h0⟩
+  · exact Or.inr ⟨hneg, hfail hneg⟩
 
 theorem published_stable_boundary_witness :
     ∃ (s : StableDelegationSnapshot) (req : PinnedWriteRequest)
@@ -153,8 +285,50 @@ theorem published_stable_boundary_witness :
         PinnedWriteRequestRealizes req v ans ∧
         WriteOracleContract req.o ∧
         PublishedWriteCallEvent req capture := by
-  sorry
+  obtain ⟨req, v, ans, capture, _hctx, ho, _hst0, _hargs0, _hranges, _hargc,
+    _hargv, _his, hparsed, _hfd, _hmapFile, _hmapPath, _hlen, hreal,
+    _hcapfd, _hcapbuf, _hcapoff, _hcaplen, _hcapmapFile, _hcapmapPath, hpre,
+    hcapbp, hcapef, _hcapinit, _hcapbytes, _hcapbyteslen, _hcapfdPresent,
+    _hcapfdPath, _hcapmapCString, _houtres, _houterr, _hcapentrieslen,
+    _hgate, houtObs, hboundObs, _hcapInitPrefix, _hcapTarget,
+    hwriteContractOracle, _hwitnessContract, _hfmt, _hdecode, _hauth⟩ :=
+    pinned_write_request_witness
+  obtain ⟨hans, hdec, hcaller, hreach, hptr, hfdBound, hlenBound, hlenEq⟩ :=
+    hreal
+  have hanswer : stableSnapshotAnswer (pubSnapshot req.uid) 100000 1 = true :=
+    pubSnapshot_answer req.uid
+  have hverify : cVerifyRangesWith (stableSnapshotAnswer (pubSnapshot req.uid))
+      (stableVerifier (pubSnapshot req.uid)).snap.uid (RowsToC req.parsed) = true := by
+    rw [hparsed, cVerifyRangesWith_true_iff]
+    intro r hr
+    simp only [RowsToC, List.map_cons, List.map_nil, List.mem_singleton] at hr
+    subst hr
+    simp [cVerifyRangeWith, ParsedRow.toC, witnessBridgeParsedRow, witnessRowLower,
+      witnessRowCount, hanswer]
+  have hsnapuid : (stableVerifier (pubSnapshot req.uid)).snap.uid = req.uid := by
+    simp [stableVerifier, Verifier.ofFile, StableDelegationSnapshot.snap, pubSnapshot,
+      snapOf]
+  have hcallerStable : CallerBound req (stableVerifier (pubSnapshot req.uid)) := by
+    unfold CallerBound
+    refine ⟨hsnapuid.symm, ?_⟩
+    rw [hsnapuid, hcaller.1]
+    exact hcaller.2
+  have hboundary : PublishedWriteBoundary (pubSnapshot req.uid) req :=
+    ⟨hverify, hcallerStable, hreach, hptr, hfdBound, hlenBound, hlenEq⟩
+  have hwriteContract : WriteOracleContract req.o := by
+    rw [ho]
+    exact hwriteContractOracle
+  have hcallEvent : PublishedWriteCallEvent req capture := by
+    unfold PublishedWriteCallEvent
+    refine ⟨hboundObs, houtObs, ?_⟩
+    rw [hcapbp, hcapef]
+    exact hpre
+  exact ⟨pubSnapshot req.uid, req, v, ans, capture, hboundary,
+    ⟨hans, hdec, hcaller, hreach, hptr, hfdBound, hlenBound, hlenEq⟩,
+    hwriteContract, hcallEvent⟩
 
 theorem published_written_prefix_witness :
     PublishedWrittenPrefixOutcome [] [] := by
-  sorry
+  unfold PublishedWrittenPrefixOutcome
+  dsimp only
+  simp [requestBytes, RowsToC, encode, cWriteFull, cWriteFullGo]
