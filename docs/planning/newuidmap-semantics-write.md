@@ -1220,22 +1220,27 @@ its set fails the gate; no row contains `sorryAx`.
 
 The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
 changes that module additively, so the D4 module digests below are the new byte
-identities. Both D4 receipts are produced from fresh whole-module builds of the
-delivered bytes and are pending the lead's receipt run; the module sha256
-values are fixed by the committed bytes.
+identities. Both D4 receipts come from one fresh whole-module build of the
+delivered bytes on the worker in `/tmp/d4b` (module/IR artifacts removed and
+rebuilt after a clean path-local build); the `Write.lean` receipt carries 22
+assumption rows and the `WriteRequest.lean` receipt carries 77 assumption rows,
+covering the §16 81-declaration harness census together with the four
+`Write.lean` corollaries.
 
 | module | source sha256 | receipt | trace sha256 | build log sha256 |
 | --- | --- | --- | --- | --- |
-| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | pending fresh D4 receipt | pending fresh D4 trace | pending fresh D4 build log |
-| `WriteRequest.lean` | `77c1614047a7c8407b67bcddd3cec584a475b7cb383482ac6d46b43d29439a87` | pending fresh D4 receipt | pending fresh D4 trace | pending fresh D4 build log |
+| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | `evidence-d4/d4-finish-evidence-write/proof-receipt.json` (`ac56a8040c6ba50079375a43f49de1b2cc32d27490bc754c38835f2d5ce16dd4`) | `ac6d8b0379ee0dd90081bbe2c9d4b1246e0d02075724ea62e64083d4df861389` | `45944532201c097448398d914552fe65155979832503d9e7f1e2871d506eb636` |
+| `WriteRequest.lean` | `77c1614047a7c8407b67bcddd3cec584a475b7cb383482ac6d46b43d29439a87` | `evidence-d4/d4-finish-evidence-writereq/proof-receipt.json` (`dff941ca90628edb0225831815335b435a9460ed9dbd1e0fe77a313255f74362`) | `17c3a5d0bfa046dd917244c455450ef888e13e15190ead4dfa9ccb75d6dab0e5` | `45944532201c097448398d914552fe65155979832503d9e7f1e2871d506eb636` |
 
 Target `Sealean`; toolchain `leanprover/lean4:v4.35.0`; allowance
-`[propext, Classical.choice, Quot.sound]`. The fresh whole-module build is
-expected to report `Build completed successfully (95 jobs).` and `omp-proof
-axioms` zero excess on every row with no `sorryAx`; the lead fills the receipt,
-trace and build-log digests from the fresh receipt run.
+`[propext, Classical.choice, Quot.sound]`. Both receipts record a fresh
+whole-module build `Build completed successfully (95 jobs).` and bind the
+committed source digests above; `omp-proof axioms` reported zero `excess` on
+every row, no `sorryAx`, and 22/77 assumption rows respectively (the axiom
+report JSON hashes are `2e3a7ece0b055ad795f0b244f3dc4410264795f08ff80f3f841915991c18672a`
+and `517253ae05af6771d2de0725c144f618698b34e0dff6d0ff2749ea63e4573103`).
 
-Observed remote harness runs on the worker bytes under Lean 4.35.0:
+Observed remote harness runs on the committed bytes under Lean 4.35.0:
 
 - `lake env lean tests/newuidmap/bridge/writereq/Check.lean`: exit 0, one
   `#print axioms` report for each of the 81 declarations in the §16 table, no
@@ -1249,6 +1254,15 @@ Observed remote harness runs on the worker bytes under Lean 4.35.0:
 - `bash tests/newuidmap/bridge/write/run.sh --all`: exit 0,
   `36 passed, 0 failed` (the 18-name census, 9 guard rows, 3 gap rows and all
   controls remain green).
-- The fresh whole-module receipts for the committed bytes are produced by the
-  lead's receipt run; the current module sha256 values above fix the source
-  identities those receipts must bind.
+
+Full remote gates on the delivered module and harness bytes: `lake build`
+reported `Build completed successfully (126 jobs).`; `tests/checks/axioms.sh`
+exited 0; write harness `36 passed, 0 failed`; writereq harness
+`96 passed, 0 failed` (81 reports, 21 guard rows); conversion and serialization
+gates exited 0; authorization gate reported 47 reports, 13 unmutated body rows
+and passed negative and docs modes; environment and backend gates exited 0;
+pilot `--all` exited 0; pinned gate `37 passed, 0 failed`; pinned witness gate
+`10 passed, 0 failed`; coverage ladder, docs, axioms and negative gates exited
+0; and `tools/check_parser_source.sh --gate` printed `source gate OK`. The
+gate log is `evidence-d4/final-gates-6724640.log` (sha256
+`9e0c09291af3bdad90f26b7db0a3492d8f082bcd6aad8bb13d2d201e37db7ec5`).
