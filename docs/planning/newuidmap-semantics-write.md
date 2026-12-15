@@ -320,33 +320,61 @@ printed `source gate OK` with 16 axiom reports.
 ## 10. D4 scope and status
 
 - **Delivered.** The additive bridge corollaries in
-  `Sealean/Newuidmap/Bridge/Write.lean`; the pinned write-request module
-  `Sealean/Newuidmap/Bridge/WriteRequest.lean`; the pinned all-input
-  conditional theorem over the reached `write(2)` call boundary under one
-  exact trusted premise; the output initialized-prefix invariant; refusal,
-  parse-refusal, buffer-allocation and row-allocation no-request corollaries;
-  the marker-probe definitions and caller binding (`writeProbeMarker`,
-  `writeProbeOracle`, `PinnedWriteMappingReach`, `PinnedWriteMappingNoCall`,
-  `CallerPasswdBound`, `CallerBound`, `PinnedAllocationExitNoWrite`) and the
-  refusal-exclusion and probe-absence theorems (`pinned_no_call_no_reach`,
-  `pinned_allocation_exit_no_write`, `pinned_refusal_forecloses_write`);
-  termination/fault freedom and the pinned witness fuel bound; the
-  three nonvacuity witnesses; and the `tests/newuidmap/bridge/writereq` harness.
-- **Trust boundary.** D4 states its request conclusion at the reached call
-  boundary under `PinnedWriteRequestRealizes`; it does not claim a committed
-  all-input IR-to-transcription equivalence between the pinned typed bodies
-  and the transcription. `PinnedWriteRequestRealizes` is supplied as a
-  theorem hypothesis and realized concretely by the genuine-grant witness.
+  `Sealean/Newuidmap/Bridge/Write.lean`
+  (`requestBytes_decode`, `writeRequest_request_full`,
+  `writeRequest_rejected_no_request`,
+  `writeRequest_allocFailure_no_request`); the pinned write-request module
+  `Sealean/Newuidmap/Bridge/WriteRequest.lean`; the shared parsed
+  mapping-array relation; the call-time capture record, encoding, outcome
+  gate and capture/fault/allocation oracles; the pinned all-input conditional
+  theorem over the reached `write(2)` call boundary under one exact trusted
+  premise; the output initialized-prefix invariant; refusal, parse-refusal,
+  buffer-allocation and row-allocation no-request corollaries; the marker and
+  caller binding (`writeProbeMarker`, `CallerPasswdBound`, `CallerBound`); the
+  target-fault sentinel and pinned exit facts (`writeCallFaultOracle`,
+  `PinnedRunNoTargetWrite`, `pinned_exit_no_target_write`,
+  `pinned_ok_no_target_write`, `pinned_refusal_exit_no_write`,
+  `pinned_allocation_exit_no_write`, `witness_get_map_ranges_alloc_refusal`);
+  termination/fault freedom and the pinned witness fuel bound; the three
+  nonvacuity witnesses; and the `tests/newuidmap/bridge/writereq` harness.
+- **Trust boundary.** D4 states its request conclusion at the call-time
+  capture interface under `PinnedWriteRequestRealizes`. It does not claim a
+  committed all-input IR-to-transcription equivalence between the pinned typed
+  bodies and the transcription, nor a universal `runUnit` log-invariant
+  theorem. `PinnedWriteRequestRealizes` is supplied as a theorem hypothesis
+  and realized concretely by the genuine-grant witness.
+- **Limitations.** The finite `CapturedWriteCall` records the fixed target
+  arguments, dynamic pre-call observations and the delegated result and
+  post-errno; it does not reconstruct the full call-time `World` or C
+  `WState`/errno cell and makes no endpoint call. `writeCall_captured_post` is
+  the proved conditional frozen-row consequence: `writePost` over an
+  uncaptured full `World` is not publicly reconstructed. The measured pinned
+  executor's `write_full` compares its `i64` return `w` against a `-1` literal
+  typed `i32`: `CTy.convert .i64 (.int (-1))` yields
+  `18446744073709551615` while the `i32` unary-minus yields `4294967295`, so
+  the comparison is false and an oracle answer `.int (-1)` does not enter the
+  failure arm. Because `writeCallOutcomeValidB` admits only `.int len` or
+  `.int (-1)` with `EIO`, no real pinned failure-arm capture can satisfy the
+  gate and reach `.ok`; no pinned failure-path capture witness is claimed.
+  The success capture reaches `.ok`, the target-fault sentinel reaches
+  `.error .invalidCast`, and `write_mapping` under
+  `writeAllocFailOracle witnessOracle` reaches `.error .undefinedValue`
+  (non-`invalidCast`). The pinned `get_map_ranges` run under
+  `writeCallFaultOracle (writeAllocFailOracle witnessOracle)` also reaches
+  `.error .undefinedValue`, not `.ok`, because the null-`calloc` branch calls
+  `fprintf`, delegated to `witnessOracle` (which lacks `fprintf`). The row
+  allocation exit is therefore an existential non-`invalidCast` fault fact.
 - **Owned paths.** `Sealean/Newuidmap/Bridge/Write.lean`,
   `Sealean/Newuidmap/Bridge/WriteRequest.lean` (new),
   `tests/newuidmap/bridge/write`, `tests/newuidmap/bridge/writereq` (new),
   and this page.
-- **Counts.** The pinned write-request census has 47 declarations and the
-  fixture file has 14 guard rows; the page records `writereq census rows: 47`
-  and `writereq guard rows: 14`. The S4 section keeps its own `census rows:
+- **Counts.** The pinned write-request census has 81 declarations (4 in
+  `Write.lean` plus 77 public declarations in `WriteRequest.lean`) and the
+  fixture file has 21 guard rows; the page records `writereq census rows: 81`
+  and `writereq guard rows: 21`. The S4 section keeps its own `census rows:
   18`, `guard rows: 9` and G1–G3 rows.
 
-## 11. Shared parsed mapping-array relation and pinned layout
+## 11. Shared parsed mapping-array relation and call-time capture
 
 `MapRangeRecordAt`, `MappingArrayRows` and `ParsedMappingArray` name one live
 array relation used by both the verifier and the serializer. The record layout
@@ -377,159 +405,204 @@ def ParsedMappingArray (st : WState) (is : List RowInputs) (mapsPtr : Val)
 
 `PinnedWriteRequest` carries the same relation at both the conversion state
 (`shared`) and the verifier/serializer input state (`sharedVerify`), together
-with the prefix stage equations (`mapStage`, `verifyStage`), the entry shape
-tying the row list to `ranges`/`argc`/`argvBlk`, and the observed call boundary
-(`call : WriteCallObserved`). `parsedMappingArray_consumers` exposes the parsed
+with the prefix stage equations (`mapStage`, `verifyStage`) and the entry shape
+tying the row list to `ranges`/`argc`/`argvBlk`; there is no endpoint
+`callState` or `call` field. `parsedMappingArray_consumers` exposes the parsed
 row list and the live record relation at the pointer; `pinned_shared_array_verify`
 re-exposes the verifier/serializer-input relation `req.sharedVerify`. Both the
 verifier and serializer therefore consume the same `RowsToC parsed`.
 
-The call-boundary, prefix, oracle, target-handle and entry-shape predicates:
-
-```lean
-def WriteCallObserved (o : ExternOracle) (st : WState) (fd : Nat)
-    (buf : Block) (off : Offset) (len : Nat) : Prop :=
-  ∃ (st' : WState) (v : Val),
-    Sealean.C.Source.Admission.externStep o st "write"
-      [.int (fd : Int), .ptr buf off, .int (len : Int)] = .ok (st', v)
-
-def OutputInitializedPrefix (m : Mem) (b : Block) (off len : Nat) : Prop :=
-  ∀ i : Nat, i < len → ∃ u : UInt8, m.cell? b (off + i) = some (.byte u)
-
-def WriteOracleContract (o : ExternOracle) : Prop :=
-  ∀ (w : Sealean.Extern.World) (args : List Val)
-    (w' : Sealean.Extern.World) (v : Val),
-    o w "write" args = some (w', v) →
-      Sealean.Extern.writePost w args w' v
-
-def MapFileTargetBound (st : WState) (fd : Nat) (mapFile : Val)
-    (path : List UInt8) : Prop :=
-  ∃ (b : Block) (o : Offset),
-    mapFile = .ptr b o ∧
-      Sealean.Extern.CStringAt st.obj.mem b o path ∧
-      ∃ e : Sealean.Extern.FdEntry,
-        st.world.fds.lookup fd = some e ∧ e.path = path
-
-def EntryShape (is : List RowInputs) (ranges argc : Int)
-    (argvBlk : Block) : Prop :=
-  0 ≤ ranges ∧ is.length = ranges.toNat ∧ ranges * 3 = argc ∧ argvBlk ≠ 0
-```
-
-The stronger probe adds the marker, probe oracle with tail `close`/`free`
-no-op stubs, operational serializer reach ending at `callState`, runtime-caller
-binding, the probe-absence predicate and the named allocation-exit absence
-predicate:
+The call-time capture record, encoding, outcome gate, oracle and predicates:
 
 ```lean
 def writeProbeMarker : List UInt8 := [87, 82, 73, 84, 69]
 
-def writeProbeOracle (o : ExternOracle) (fd : Nat) (buf : Block)
-    (off : Offset) (len : Nat) : ExternOracle :=
-  fun w name args =>
-    if decide (name = "write" ∧
-        args = [.int (fd : Int), .ptr buf off, .int (len : Int)]) then
-      some ({ w with log := writeProbeMarker :: w.log }, .int (len : Int))
-    else if decide (name = "close" ∧ args = [.int (fd : Int)]) then
-      some (w, .int 0)
-    else if decide (name = "free" ∧ args = [.ptr buf 0]) then
-      some (w, .undef)
-    else
-      match o w name args with
-      | some (w', v) => some ({ w' with log := w.log }, v)
-      | none => none
+structure CapturedPre where
+  bufferInitialized : Bool
+  bufferBytes : List UInt8
+  bufBlockPresent : Bool
+  bufExtentFit : Bool
+  fdPresent : Bool
+  fdPath : List UInt8
+  mapFileCString : Bool
+  callErrno : Option Sealean.Extern.Errno
 
-def PinnedWriteMappingReach (req : PinnedWriteRequest) : Prop :=
-  ∃ (stEnd : WState) (vEnd : Val),
-    runUnit req.ctx
-      (writeProbeOracle req.o req.inputFd req.buf req.off req.len)
-      "idmapping" "write_mapping" req.fuel req.stVerify
-      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
-       req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .ok (stEnd, vEnd) ∧
-    stEnd.world.log = writeProbeMarker :: req.stVerify.world.log ∧
-    req.callState = stEnd
+structure CapturedOutcome where
+  result : Val
+  errnoAfter : Option Sealean.Extern.Errno
+
+structure CapturedWriteCall where
+  fd : Nat
+  buf : Block
+  off : Offset
+  len : Nat
+  mapFile : Val
+  mapFilePath : List UInt8
+  pre : CapturedPre
+  outcome : CapturedOutcome
+
+def observedPre (w : Sealean.Extern.World) (fd : Nat) (buf : Block)
+    (off : Offset) (len : Nat) (mapFile : Val) (mapFilePath : List UInt8) :
+    CapturedPre :=
+  { bufferInitialized := captureBufferInitializedB w.mem buf off len,
+    bufferBytes := Sealean.Newuidmap.Bridge.bytesAt w.mem buf off len,
+    bufBlockPresent := captureBufBlockPresentB w.mem buf,
+    bufExtentFit := captureBufExtentFitB w.mem buf off len,
+    fdPresent := (w.fds.lookup fd).isSome,
+    fdPath := match w.fds.lookup fd with | some e => e.path | none => [],
+    mapFileCString :=
+      match mapFile with
+      | .ptr b o => Sealean.Extern.CStringAtB w.mem b o mapFilePath
+      | _ => false,
+    callErrno := w.errno }
+
+def observedOutcome (wOut : Sealean.Extern.World) (v : Val) : CapturedOutcome :=
+  { result := v, errnoAfter := wOut.errno }
+
+def observedCapture (w : Sealean.Extern.World) (fd : Nat) (buf : Block)
+    (off : Offset) (len : Nat) (mapFile : Val) (mapFilePath : List UInt8)
+    (wOut : Sealean.Extern.World) (v : Val) : CapturedWriteCall :=
+  { fd := fd, buf := buf, off := off, len := len,
+    mapFile := mapFile, mapFilePath := mapFilePath,
+    pre := observedPre w fd buf off len mapFile mapFilePath,
+    outcome := observedOutcome wOut v }
+
+def expectedPreWith (req : PinnedWriteRequest) (bufBlockPresent bufExtentFit : Bool)
+    (callErrno : Option Sealean.Extern.Errno) : CapturedPre :=
+  { bufferInitialized := true, bufferBytes := requestBytes req.parsed,
+    bufBlockPresent := bufBlockPresent, bufExtentFit := bufExtentFit,
+    fdPresent := true, fdPath := req.mapFilePath, mapFileCString := true,
+    callErrno := callErrno }
+
+def expectedCaptureWith (req : PinnedWriteRequest) (bufBlockPresent bufExtentFit : Bool)
+    (callErrno : Option Sealean.Extern.Errno) (outcome : CapturedOutcome) :
+    CapturedWriteCall :=
+  { fd := req.inputFd, buf := req.buf, off := req.off, len := req.len,
+    mapFile := req.mapFile, mapFilePath := req.mapFilePath,
+    pre := expectedPreWith req bufBlockPresent bufExtentFit callErrno,
+    outcome := outcome }
+
+def expectedPre (req : PinnedWriteRequest) : CapturedPre :=
+  expectedPreWith req true true none
+
+def writeCallCaptureEntries (c : CapturedWriteCall) : List (List UInt8) :=
+  [ writeProbeMarker,
+    encodeBoolU8 c.pre.bufferInitialized ++ c.pre.bufferBytes,
+    encodeBoolU8 c.pre.bufBlockPresent,
+    encodeBoolU8 c.pre.bufExtentFit,
+    encodeBoolU8 c.pre.fdPresent ++ c.pre.fdPath,
+    encodeBoolU8 c.pre.mapFileCString,
+    encodeValU8 c.outcome.result,
+    encodeErrnoOptionU8 c.outcome.errnoAfter,
+    encodeErrnoOptionU8 c.pre.callErrno ]
+```
+
+`writeCallCaptureEntries_length` fixes the captured log rows at nine;
+`writeCallCaptureEntries_injective` recovers both `c.pre` and `c.outcome`
+from equal entry rows under the injective boolean, natural, integer, value and
+errno encoders (`encodeBoolU8`, `encodeNatU8`, `encodeIntU8`, `encodeValU8`,
+`encodeErrnoOptionU8`). `writeCallOutcomeValidB` is the target outcome gate:
+
+```lean
+def writeCallOutcomeValidB : Nat → Val → Option Sealean.Extern.Errno → Bool
+  | len, .int z, e =>
+      decide (z = (len : Int)) ||
+        (decide (z = (-1 : Int)) &&
+          match e with
+          | some .eio => true
+          | _ => false)
+  | _, _, _ => false
+
+theorem writeCallOutcomeValidB_iff {len : Nat} {v : Val}
+    {e : Option Sealean.Extern.Errno} :
+    writeCallOutcomeValidB len v e = true ↔
+      v = .int (len : Int) ∨
+        (v = .int (-1) ∧ e = some Sealean.Extern.Errno.eio)
+```
+
+`writeCallCaptureOracle` delegates the exact target `write` call to `o`,
+computes `observedCapture` from the actual incoming call-time `World` and the
+delegated answer, gates the answer with `writeCallOutcomeValidB`, prepends the
+nine `writeCallCaptureEntries` rows of that capture to the log, and returns the
+delegated value. It stubs `close`, `free`, `__errno_location`,
+`__builtin_c23_va_start`, `__builtin_va_end`, `vfprintf`, `fprintf`,
+`strerror` and `exit` so both real write outcomes continue to `.ok`, and every
+non-target fallback preserves the incoming log while discarding `o`'s log
+change. `writeCallCaptureOracle_target` states that any successful target-branch
+answer delegates to `o`, passes the gate, and installs the captured entry rows.
+`writeCallFaultOracle` replaces the exact target `write` answer with `.ptr 0 0`
+while stubbing `close`/`free` and preserving non-target logs, and
+`writeAllocFailOracle` returns a null pointer for `calloc` and `reallocarray`.
+
+```lean
+def PinnedRunNoTargetWrite (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat)
+    (unit entry : String) (st : WState) (args : List Val)
+    (fd : Nat) (buf : Block) (off : Offset) (len : Nat) : Prop :=
+  ∀ e : Fault,
+    runUnit ctx (writeCallFaultOracle o fd buf off len) unit entry fuel st args =
+      .error e → e ≠ .invalidCast
 
 def PinnedWriteMappingNoCall (ctx : ExecCtx) (o : ExternOracle) (fuel : Nat)
     (stVerify : WState) (fd : Nat) (buf : Block) (off : Offset) (len : Nat)
     (args : List Val) : Prop :=
-  match runUnit ctx (writeProbeOracle o fd buf off len)
-      "idmapping" "write_mapping" fuel stVerify args with
-  | .ok (stEnd, _) => stEnd.world.log = stVerify.world.log
-  | .error _ => True
+  PinnedRunNoTargetWrite ctx o fuel "idmapping" "write_mapping" stVerify args
+    fd buf off len
 
-def CallerPasswdBound (req : PinnedWriteRequest) (uid : Nat) : Prop :=
-  ∃ (b : Block) (o : Offset),
-    req.pw = .ptr b o ∧
-    loadScalar req.stMap.obj { block := b, off := o + 16 } .u32 =
-      .ok (.int (uid : Int))
-
-def CallerBound (req : PinnedWriteRequest) (v : Verifier) : Prop :=
-  req.uid = v.snap.uid ∧ CallerPasswdBound req v.snap.uid
-
-def PinnedAllocationExitNoWrite (req : PinnedWriteRequest) : Prop :=
-  PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify req.inputFd
-      req.buf req.off req.len
+def PinnedWriteMappingReach (req : PinnedWriteRequest) : Prop :=
+  ∃ (stEnd : WState) (vEnd : Val)
+    (blockPresent extentFit : Bool)
+    (callErrno : Option Sealean.Extern.Errno)
+    (outcome : CapturedOutcome),
+    let capture : CapturedWriteCall :=
+      expectedCaptureWith req blockPresent extentFit callErrno outcome
+    runUnit req.ctx
+      (writeCallCaptureOracle req.o req.inputFd req.buf req.off req.len
+        req.mapFile req.mapFilePath)
+      "idmapping" "write_mapping" req.fuel req.stVerify
       [.int (req.inputFd : Int), .int (req.parsed.length : Int),
-       req.mapsPtr, req.mapFile, .int (req.uid : Int)] ∧
-    ¬ PinnedWriteMappingReach req
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .ok (stEnd, vEnd) ∧
+    stEnd.world.log =
+      writeCallCaptureEntries capture ++ req.stVerify.world.log ∧
+    writeCallOutcomeValidB req.len outcome.result outcome.errnoAfter = true ∧
+    runUnit req.ctx
+      (writeCallFaultOracle req.o req.inputFd req.buf req.off req.len)
+      "idmapping" "write_mapping" req.fuel req.stVerify
+      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .error .invalidCast
 ```
 
-`writeProbeOracle` intercepts only the exact target call `[.int fd, .ptr buf
-off, .int len]` on name `"write"`, appends `writeProbeMarker` to the incoming
-log and returns `len`; the tail `close` of the target fd and `free` of the
-target buf are stubbed as no-op successes so the buffer and descriptor remain
-live at the run endpoint; every other call delegates to `o` while preserving
-the incoming log and discarding `o`'s log changes, so only the target call can
-introduce a marker. `PinnedWriteMappingReach` additionally binds the probe
-run's endpoint `stEnd` to `req.callState`. `PinnedWriteMappingNoCall` records
-that a probe run leaves the log unchanged, or faults; `PinnedAllocationExitNoWrite`
-conjoins that absence with `¬ PinnedWriteMappingReach req`. The success override
-is probe-only: it establishes operational reachability of the target call, not
-the real `write` result, and the real boundary still admits both `writePost`
-branches.
+The captured boundary predicates and the outcome observation:
 
-The concrete fixture inputs are `witnessGrantInputs` (`1000,100000,1`),
-`witnessBridgeParsedRow` (`⟨witnessRowUpper, witnessRowLower, witnessRowCount⟩`)
-and `refusalInputs` (`[⟨0,1000,2⟩]`).
+```lean
+def CapturedMapFileTargetBound (c : CapturedWriteCall) (fd : Nat)
+    (mapFile : Val) (path : List UInt8) : Prop :=
+  c.fd = fd ∧ c.pre.fdPresent = true ∧ c.pre.fdPath = path ∧
+    c.mapFile = mapFile ∧ c.mapFilePath = path ∧
+    c.pre.mapFileCString = true ∧
+    ∃ (b : Block) (o : Offset), mapFile = .ptr b o
+
+def CapturedInitializedPrefix (c : CapturedWriteCall) : Prop :=
+  c.pre.bufferInitialized = true
+
+def WriteCallBoundaryObserved (req : PinnedWriteRequest)
+    (c : CapturedWriteCall) : Prop :=
+  c.fd = req.inputFd ∧ c.buf = req.buf ∧ c.off = req.off ∧
+    c.len = req.len ∧ c.len = (requestBytes req.parsed).length ∧
+    CapturedInitializedPrefix c ∧
+    c.pre.bufferBytes = requestBytes req.parsed ∧
+    c.pre.bufferBytes.length = c.len ∧
+    CapturedMapFileTargetBound c req.inputFd req.mapFile req.mapFilePath
+
+def WriteCallOutcomeObserved (req : PinnedWriteRequest)
+    (c : CapturedWriteCall) : Prop :=
+  c.outcome.result = .int (req.len : Int) ∨
+    (c.outcome.result = .int (-1) ∧
+      c.outcome.errnoAfter = some Sealean.Extern.Errno.eio)
+```
 
 ## 12. Exact theorem statements
 
-The additive bridge corollaries in `Sealean/Newuidmap/Bridge/Write.lean`
-preserve every existing S4 declaration and add:
-
-```lean
-theorem requestBytes_decode (rs : List ParsedRow) :
-    decode (requestBytes rs) = some (RowsToC rs)
-
-theorem writeRequest_request_full {v : Verifier} {is : List RowInputs}
-    {rows : List ParsedRow} {m₀ m : Mem} {buf : Block} {fd : Nat}
-    (h : newuidmapWrite v is m₀ = .request rows buf m) :
-    writeMapping m₀ rows = some (buf, m) ∧
-      BytesAt m buf 0 (requestBytes rows) ∧
-      Mem.InitializedRange m buf 0 (requestBytes rows).length ∧
-      decode (requestBytes rows) = some (RowsToC rows) ∧
-      (∀ c ∈ RowsToC rows, Authorized v.rows v.snap (MapRange.ofC c)) ∧
-      (∀ res : Int, res = 0 ∨ res = -1 →
-        (writeFullKernel buf 0 (requestBytes rows).length res).pre
-            [.int (fd : Int), .ptr buf 0,
-             .int ((requestBytes rows).length : Int)] m = true ∧
-        (writeFullKernel buf 0 (requestBytes rows).length res).post
-            [.int (fd : Int), .ptr buf 0,
-             .int ((requestBytes rows).length : Int)] m (.int res) m)
-
-theorem writeRequest_rejected_no_request {v : Verifier} {is : List RowInputs}
-    {m : Mem} (h : verifyInputs v is = none) :
-    newuidmapWrite v is m = .rejected ∧
-      ¬ WriteResult.IsRequest (newuidmapWrite v is m)
-
-theorem writeRequest_allocFailure_no_request {v : Verifier} {is : List RowInputs}
-    {rows : List ParsedRow} (hv : verifyInputs v is = some rows)
-    (hb : RowsBounded (RowsToC rows)) {m : Mem} (hm : Mem.nextFresh m = false) :
-    newuidmapWrite v is m = .allocFailure ∧
-      XmallocExit [.int ((bufSize (RowsToC rows).length : Int))] m ∧
-      ¬ WriteResult.IsRequest (newuidmapWrite v is m)
-```
-
-The shared-relation and carrier lemmas in `WriteRequest.lean`:
+The shared-relation and boundary-observation surface:
 
 ```lean
 theorem parsedMappingArray_consumers {st : WState} {is : List RowInputs}
@@ -545,75 +618,64 @@ theorem parsedMappingArray_consumers {st : WState} {is : List RowInputs}
 theorem pinned_shared_array_verify (req : PinnedWriteRequest) :
     ParsedMappingArray req.stVerify req.is req.mapsPtr req.parsed
 
-theorem writeCall_boundary_observes {o : ExternOracle} {st : WState}
-    {fd : Nat} {buf : Block} {off : Offset} {len : Nat}
-    {st' : WState} {v : Val} {ps : List LibParam} {ret : STy}
-    {vs' : List Val} {e0 : Option Sealean.Extern.Errno}
-    {rrow : Sealean.Extern.SymbolSpec}
-    (hrow : Sealean.C.Source.rowOf? "write" = some rrow)
-    (hsig : Sealean.C.Source.libSig "write" = some (ps, ret))
-    (hadapt : Sealean.C.Source.Admission.adaptLibVals
-      [.int (fd : Int), .ptr buf off, .int (len : Int)] ps = .ok vs')
-    (he0 : Sealean.C.Source.Admission.readErrno st.obj.mem = .ok e0)
-    (hcontract : WriteOracleContract o)
-    (h : Sealean.C.Source.Admission.externStep o st "write"
-      [.int (fd : Int), .ptr buf off, .int (len : Int)] = .ok (st', v)) :
-    ∃ w' : Sealean.Extern.World,
-      o { st.world with mem := st.obj.mem, errno := e0 } "write"
-          (Sealean.C.Source.adaptArgs "write" vs') = some (w', v) ∧
-        Sealean.Extern.writePost
-          { st.world with mem := st.obj.mem, errno := e0 }
-          (Sealean.C.Source.adaptArgs "write" vs') w' v ∧
-        st'.world = { w' with mem := st'.obj.mem } ∧
-        Sealean.C.Source.Admission.readErrno st'.obj.mem = .ok w'.errno
-
 theorem cVerifyRangesWith_true_iff (ans : BackendAnswers) (uid : Nat)
     (rs : List CMapRange) :
     cVerifyRangesWith ans uid rs = true ↔
       ∀ r ∈ rs, cVerifyRangeWith ans uid r = true
 ```
 
-The stronger probe enriches `PinnedWriteRequestRealizes` with the
-`CallerBound req v` and `PinnedWriteMappingReach req` conjuncts (the full
-definition is in §13), binds `PinnedWriteMappingReach`'s endpoint `stEnd` to
-`req.callState`, and adds the refusal-exclusion and probe-absence theorems
-below; the boundary statement itself is unchanged.
+`writeCall_boundary_observes` carries any answered `write` extern step to the
+oracle world at the adapted arguments: the oracle call returns `some (w', v)`,
+`writePost` holds at that call, the resulting executor world is `{ w' with
+mem := st'.obj.mem }`, and the errno cell reads `w'.errno`.
 
-The main pinned request theorem observes the reached `write(2)` call boundary
-before the write result, carries the target-handle relation and request bytes,
-allows both `writePost` outcomes, and derives the initialized prefix:
+The main pinned request theorem consumes the capture-oracle run and log
+equality, the outcome gate, the captured boundary observations, the initialized
+prefix, and a conditional frozen-row clause over any answered call at the
+captured arguments:
 
 ```lean
 theorem pinned_write_request_boundary
     {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
     (hreal : PinnedWriteRequestRealizes req v ans)
-    (hwc : WriteOracleContract req.o) :
-    ∃ (st' : WState) (v' : Val) (e0 : Option Sealean.Extern.Errno)
-      (w' : Sealean.Extern.World),
-      Sealean.C.Source.Admission.readErrno req.callState.obj.mem = .ok e0 ∧
-      Sealean.C.Source.Admission.externStep req.o req.callState "write"
-        [.int (req.inputFd : Int), .ptr req.buf req.off,
-          .int (req.len : Int)] = .ok (st', v') ∧
-      req.o { req.callState.world with mem := req.callState.obj.mem, errno := e0 }
-        "write" [.int (req.inputFd : Int), .ptr req.buf req.off,
-          .int (req.len : Int)] = some (w', v') ∧
-      Sealean.Extern.writePost
-        { req.callState.world with mem := req.callState.obj.mem, errno := e0 }
-        [.int (req.inputFd : Int), .ptr req.buf req.off,
-          .int (req.len : Int)] w' v' ∧
-      ((∃ bytes : List UInt8, bytes.length = req.len ∧
-          Sealean.Extern.memBytesEq req.callState.obj.mem req.buf req.off bytes ∧
-          v' = .int (bytes.length : Int)) ∨
-        (v' = .int (-1) ∧ w'.errno = some Sealean.Extern.Errno.eio)) ∧
-      st'.world = { w' with mem := st'.obj.mem } ∧
-      Sealean.C.Source.Admission.readErrno st'.obj.mem = .ok w'.errno ∧
-      req.len = (requestBytes req.parsed).length ∧
-      MapFileTargetBound req.callState req.inputFd req.mapFile req.mapFilePath ∧
-      Sealean.Extern.memBytesEq req.callState.obj.mem req.buf req.off
-        (requestBytes req.parsed) ∧
-      Sealean.Newuidmap.Bridge.execBytesAt req.callState req.buf req.off req.len =
-        requestBytes req.parsed ∧
-      OutputInitializedPrefix req.callState.obj.mem req.buf req.off req.len
+    (hcontract : WriteOracleContract req.o) :
+    ∃ (stEnd : WState) (vEnd : Val)
+      (blockPresent extentFit : Bool)
+      (callErrno : Option Sealean.Extern.Errno)
+      (outcome : CapturedOutcome),
+      let capture : CapturedWriteCall :=
+        expectedCaptureWith req blockPresent extentFit callErrno outcome
+      runUnit req.ctx
+          (writeCallCaptureOracle req.o req.inputFd req.buf req.off req.len
+            req.mapFile req.mapFilePath)
+          "idmapping" "write_mapping" req.fuel req.stVerify
+          [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+           req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .ok (stEnd, vEnd) ∧
+      stEnd.world.log =
+        writeCallCaptureEntries capture ++ req.stVerify.world.log ∧
+      writeCallOutcomeValidB req.len outcome.result outcome.errnoAfter = true ∧
+      WriteCallBoundaryObserved req capture ∧
+      CapturedInitializedPrefix capture ∧
+      capture.pre = expectedPreWith req blockPresent extentFit callErrno ∧
+      capture.pre.bufferBytes = requestBytes req.parsed ∧
+      capture.pre.bufferBytes.length = req.len ∧
+      capture.pre.callErrno = callErrno ∧
+      WriteCallOutcomeObserved req capture ∧
+      (∀ (w wOut : Sealean.Extern.World) (v' : Val),
+        req.o w "write"
+            [.int (req.inputFd : Int), .ptr req.buf req.off,
+             .int (req.len : Int)] = some (wOut, v') →
+          Sealean.Extern.writePost w
+              [.int (req.inputFd : Int), .ptr req.buf req.off,
+               .int (req.len : Int)] wOut v' ∧
+            ((v' = .int (req.len : Int)) ∨
+              (v' = .int (-1) ∧
+                wOut.errno = some Sealean.Extern.Errno.eio))) ∧
+      runUnit req.ctx
+          (writeCallFaultOracle req.o req.inputFd req.buf req.off req.len)
+          "idmapping" "write_mapping" req.fuel req.stVerify
+          [.int (req.inputFd : Int), .int (req.parsed.length : Int),
+           req.mapsPtr, req.mapFile, .int (req.uid : Int)] = .error .invalidCast
 ```
 
 The decode and authorization theorem, and the initialized-prefix theorem:
@@ -630,14 +692,64 @@ theorem pinned_write_request_decode_authorized
 
 theorem pinned_write_request_initialized_prefix
     {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
-    (hreal : PinnedWriteRequestRealizes req v ans)
-    {blk : Alloc}
-    (hblk : req.callState.obj.mem.blocks req.buf = some blk)
-    (hfit : req.off + req.len ≤ blk.size) :
-    OutputInitializedPrefix req.callState.obj.mem req.buf req.off req.len ∧
-      Mem.InitializedRange req.callState.obj.mem req.buf req.off req.len ∧
-      Sealean.Newuidmap.Bridge.bytesAt req.callState.obj.mem req.buf req.off req.len =
-        requestBytes req.parsed
+    (hreal : PinnedWriteRequestRealizes req v ans) :
+    ∃ (capture : CapturedWriteCall) (blockPresent extentFit : Bool)
+      (callErrno : Option Sealean.Extern.Errno),
+      capture.pre = expectedPreWith req blockPresent extentFit callErrno ∧
+      CapturedInitializedPrefix capture ∧
+      capture.pre.bufferBytes = requestBytes req.parsed ∧
+      capture.pre.bufferBytes.length = req.len ∧
+      req.len = (requestBytes req.parsed).length ∧
+      capture.pre.bufBlockPresent = blockPresent ∧
+      capture.pre.bufExtentFit = extentFit ∧
+      capture.pre.callErrno = callErrno ∧
+      (∀ (w : Sealean.Extern.World) (wOut : Sealean.Extern.World)
+          (v' : Val) (blk : Alloc),
+        observedCapture w req.inputFd req.buf req.off req.len req.mapFile
+            req.mapFilePath wOut v' = capture →
+        w.mem.blocks req.buf = some blk →
+        req.off + req.len ≤ blk.size →
+        OutputInitializedPrefix w.mem req.buf req.off req.len ∧
+        Mem.InitializedRange w.mem req.buf req.off req.len ∧
+        Sealean.Extern.memBytesEq w.mem req.buf req.off (requestBytes req.parsed) ∧
+        Sealean.Newuidmap.Bridge.bytesAt w.mem req.buf req.off req.len =
+          requestBytes req.parsed) ∧
+      (∀ (w : Sealean.Extern.World) (wOut : Sealean.Extern.World) (v' : Val),
+        observedCapture w req.inputFd req.buf req.off req.len req.mapFile
+            req.mapFilePath wOut v' = capture →
+        blockPresent = true → extentFit = true →
+        Mem.InitializedRange w.mem req.buf req.off req.len)
+```
+
+The capture laws `capturedPre_mem_equiv` and `writeCall_captured_post`:
+
+```lean
+theorem capturedPre_mem_equiv
+    {w : Sealean.Extern.World} {fd : Nat} {buf : Block} {off : Offset}
+    {len : Nat} {mapFile : Val} {mapFilePath : List UInt8}
+    {pre : CapturedPre}
+    (h : observedPre w fd buf off len mapFile mapFilePath = pre) :
+    (pre.bufferInitialized = true ↔ OutputInitializedPrefix w.mem buf off len) ∧
+    (pre.bufferInitialized = true →
+      Sealean.Extern.memBytesEq w.mem buf off pre.bufferBytes ∧
+      Sealean.Newuidmap.Bridge.bytesAt w.mem buf off len = pre.bufferBytes) ∧
+    ((pre.bufBlockPresent = true ∧ pre.bufExtentFit = true) ↔
+      ∃ blk : Alloc, w.mem.blocks buf = some blk ∧ off + len ≤ blk.size) ∧
+    (pre.bufferInitialized = true → pre.bufBlockPresent = true →
+      pre.bufExtentFit = true → Mem.InitializedRange w.mem buf off len)
+
+theorem writeCall_captured_post {o : ExternOracle}
+    {capture : CapturedWriteCall}
+    (hcontract : WriteOracleContract o)
+    {w w' : Sealean.Extern.World} {v' : Val}
+    (hans : o w "write"
+      [.int (capture.fd : Int), .ptr capture.buf capture.off,
+       .int (capture.len : Int)] = some (w', v')) :
+    Sealean.Extern.writePost w
+        [.int (capture.fd : Int), .ptr capture.buf capture.off,
+         .int (capture.len : Int)] w' v' ∧
+      ((v' = .int (capture.len : Int)) ∨
+        (v' = .int (-1) ∧ w'.errno = some Sealean.Extern.Errno.eio))
 ```
 
 The refusal and allocation corollaries state that a rejected verifier, parse
@@ -673,25 +785,8 @@ theorem pinned_no_call_no_reach {req : PinnedWriteRequest}
     (hnc : PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify
       req.inputFd req.buf req.off req.len
       [.int (req.inputFd : Int), .int (req.parsed.length : Int),
-       req.mapsPtr, req.mapFile, .int (req.uid : Int)])
-    (hmarker : writeProbeMarker ≠ []) : ¬ PinnedWriteMappingReach req
-
-theorem pinned_allocation_exit_no_write {req : PinnedWriteRequest}
-    (hnc : PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify
-      req.inputFd req.buf req.off req.len
-      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
-       req.mapsPtr, req.mapFile, .int (req.uid : Int)])
-    (hmarker : writeProbeMarker ≠ []) : PinnedAllocationExitNoWrite req
-
-theorem pinned_refusal_forecloses_write
-    {req : PinnedWriteRequest} {v : Verifier} {ans : BackendAnswers}
-    (hrej : cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = false)
-    (hnc : PinnedWriteMappingNoCall req.ctx req.o req.fuel req.stVerify
-      req.inputFd req.buf req.off req.len
-      [.int (req.inputFd : Int), .int (req.parsed.length : Int),
-       req.mapsPtr, req.mapFile, .int (req.uid : Int)])
-    (hmarker : writeProbeMarker ≠ []) :
-    ¬ PinnedWriteRequestRealizes req v ans ∧ ¬ PinnedWriteMappingReach req
+       req.mapsPtr, req.mapFile, .int (req.uid : Int)]) :
+    ¬ PinnedWriteMappingReach req
 
 theorem pinned_parse_refusal_no_request
     {v : Verifier} {is : List RowInputs} {ranges argc : Int}
@@ -733,8 +828,8 @@ theorem pinned_row_allocation_refusal_no_request
       cPilotFlow v ranges argc is false m steps = .noRequest
 ```
 
-Fault freedom, the pinned witness fuel bound, and the three nonvacuity
-witnesses:
+Fault freedom fixes the two prefix `.ok` stages, and the exit facts use the
+target-fault sentinel:
 
 ```lean
 theorem pinned_request_fault_free (req : PinnedWriteRequest) :
@@ -742,21 +837,88 @@ theorem pinned_request_fault_free (req : PinnedWriteRequest) :
         req.st0 req.args0 = .ok (st', v')) ∧
     (∃ st' v', runUnit req.ctx req.o "newuidmap" "verify_ranges" req.fuel
         req.stMap [req.pw, .int (req.parsed.length : Int), req.mapsPtr] =
-          .ok (st', v')) ∧
-    (∃ st' v', Sealean.C.Source.Admission.externStep req.o req.callState "write"
-        [.int (req.inputFd : Int), .ptr req.buf req.off, .int (req.len : Int)] =
           .ok (st', v'))
 
 theorem witness_fuel_bound :
     witnessFuel = 1024 ∧
       ∃ st' : WState,
-        runProgram witnessCtx witnessOracle "d2Witness" witnessFuel witnessState
-          witnessEntryArgs = .ok (st', .int 0) ∧
+        runProgram witnessCtx witnessOracle "d2Witness" witnessFuel
+          witnessState witnessEntryArgs = .ok (st', .int 0) ∧
         st'.world.files witnessMapPathBytes = witnessRowBytes
 
+theorem pinned_exit_no_target_write
+    {ctx : ExecCtx} {o : ExternOracle} {fuel : Nat} {unit entry : String}
+    {st : WState} {args : List Val} {fd : Nat} {buf : Block}
+    {off : Offset} {len : Nat}
+    (hrun : ∃ e : Fault,
+      runUnit ctx (writeCallFaultOracle o fd buf off len) unit entry fuel st args =
+        .error e ∧ e ≠ .invalidCast) :
+    PinnedRunNoTargetWrite ctx o fuel unit entry st args fd buf off len
+
+theorem pinned_ok_no_target_write
+    {ctx : ExecCtx} {o : ExternOracle} {fuel : Nat} {unit entry : String}
+    {st : WState} {args : List Val} {fd : Nat} {buf : Block}
+    {off : Offset} {len : Nat} {st' : WState} {v' : Val}
+    (hrun : runUnit ctx (writeCallFaultOracle o fd buf off len)
+      unit entry fuel st args = .ok (st', v')) :
+    PinnedRunNoTargetWrite ctx o fuel unit entry st args fd buf off len
+
+theorem pinned_refusal_exit_no_write :
+    (∃ e : Fault,
+      runUnit witnessCtx
+        (writeCallFaultOracle witnessOracle 0 witnessCallBuf 0
+          (requestBytes [witnessBridgeParsedRow]).length)
+        "newuidmap" "verify_ranges" witnessFuel witnessState
+        [.ptr witnessPwBlock 0, .int 1, .ptr witnessRefusalRangeBlock 0] =
+          .error e ∧ e ≠ .invalidCast) ∧
+    PinnedRunNoTargetWrite witnessCtx witnessOracle witnessFuel
+      "newuidmap" "verify_ranges" witnessState
+      [.ptr witnessPwBlock 0, .int 1, .ptr witnessRefusalRangeBlock 0]
+      0 witnessCallBuf 0 (requestBytes [witnessBridgeParsedRow]).length
+
+theorem pinned_allocation_exit_no_write :
+    ∃ (stMap stVerify : WState) (mapsPtr : Val) (e : Fault),
+      runUnit witnessCtx witnessOracle "idmapping" "get_map_ranges" witnessFuel
+          witnessState [.int 1, .int 3, .ptr witnessArgvBlock 0] =
+            .ok (stMap, mapsPtr) ∧
+      runUnit witnessCtx witnessOracle "newuidmap" "verify_ranges" witnessFuel
+          stMap [.ptr witnessPwBlock 0, .int 1, mapsPtr] =
+            .ok (stVerify, .undef) ∧
+      runUnit witnessCtx
+          (writeCallFaultOracle (writeAllocFailOracle witnessOracle) 0
+            witnessCallBuf 0 (requestBytes [witnessBridgeParsedRow]).length)
+          "idmapping" "write_mapping" witnessFuel stVerify
+          [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
+           .int (witnessPwUid : Int)] = .error e ∧
+      e ≠ .invalidCast ∧
+      PinnedWriteMappingNoCall witnessCtx (writeAllocFailOracle witnessOracle)
+        witnessFuel stVerify 0 witnessCallBuf 0
+        (requestBytes [witnessBridgeParsedRow]).length
+        [.int 0, .int 1, mapsPtr, .ptr witnessMapPathBlock 0,
+         .int (witnessPwUid : Int)]
+
+theorem witness_get_map_ranges_alloc_refusal :
+    ∃ (e : Fault),
+      runUnit witnessCtx
+        (writeCallFaultOracle (writeAllocFailOracle witnessOracle) 0
+          witnessCallBuf 0 (requestBytes [witnessBridgeParsedRow]).length)
+        "idmapping" "get_map_ranges" witnessFuel witnessState
+        [.int 1, .int 3, .ptr witnessArgvBlock 0] = .error e ∧
+      e ≠ .invalidCast ∧
+      PinnedRunNoTargetWrite witnessCtx (writeAllocFailOracle witnessOracle)
+        witnessFuel "idmapping" "get_map_ranges" witnessState
+        [.int 1, .int 3, .ptr witnessArgvBlock 0]
+        0 witnessCallBuf 0 (requestBytes [witnessBridgeParsedRow]).length
+```
+
+The three nonvacuity witnesses:
+
+```lean
 theorem pinned_write_request_witness :
-    ∃ (req : PinnedWriteRequest) (v : Verifier) (ans : BackendAnswers),
-      req.ctx = witnessCtx ∧ req.o = witnessOracle ∧ req.st0 = witnessState ∧
+    ∃ (req : PinnedWriteRequest) (v : Verifier) (ans : BackendAnswers)
+      (capture : CapturedWriteCall),
+      req.ctx = witnessCtx ∧ req.o = witnessOracle ∧
+      req.st0 = witnessState ∧
       req.args0 = [.int 1, .int 3, .ptr witnessArgvBlock 0] ∧
       req.ranges = 1 ∧ req.argc = 3 ∧ req.argvBlk = witnessArgvBlock ∧
       req.is = [witnessGrantInputs] ∧
@@ -765,52 +927,41 @@ theorem pinned_write_request_witness :
       req.mapFilePath = witnessMapPathBytes ∧
       req.len = (requestBytes [witnessBridgeParsedRow]).length ∧
       PinnedWriteRequestRealizes req v ans ∧
+      capture.fd = 0 ∧ capture.buf = witnessCallBuf ∧
+      capture.off = 0 ∧ capture.len = req.len ∧
+      capture.mapFile = .ptr witnessMapPathBlock 0 ∧
+      capture.mapFilePath = witnessMapPathBytes ∧
+      capture.pre = expectedPreWith req true true capture.pre.callErrno ∧
+      capture.pre.bufBlockPresent = true ∧
+      capture.pre.bufExtentFit = true ∧
+      capture.pre.bufferInitialized = true ∧
+      capture.pre.bufferBytes = witnessRowBytes ∧
+      capture.pre.bufferBytes.length = req.len ∧
+      capture.pre.fdPresent = true ∧
+      capture.pre.fdPath = witnessMapPathBytes ∧
+      capture.pre.mapFileCString = true ∧
+      capture.outcome.result = .int (req.len : Int) ∧
+      capture.outcome.errnoAfter = capture.pre.callErrno ∧
+      (writeCallCaptureEntries capture).length = 9 ∧
+      writeCallOutcomeValidB req.len capture.outcome.result
+          capture.outcome.errnoAfter = true ∧
+      WriteCallOutcomeObserved req capture ∧
+      WriteCallBoundaryObserved req capture ∧
+      CapturedInitializedPrefix capture ∧
+      CapturedMapFileTargetBound capture 0 (.ptr witnessMapPathBlock 0)
+        witnessMapPathBytes ∧
       WriteOracleContract witnessOracle ∧
       WitnessOracleContract witnessOracle ∧
       FormatterOracleContract witnessBridgeRow witnessOracle ∧
-      MapFileTargetBound req.callState 0 (.ptr witnessMapPathBlock 0)
-        witnessMapPathBytes ∧
       decode (requestBytes [witnessBridgeParsedRow]) = some [witnessBridgeRow] ∧
-      (∀ c ∈ RowsToC [witnessBridgeParsedRow],
-        Authorized v.rows v.snap (MapRange.ofC c))
-
-theorem pinned_selfmap_witness :
-    (∃ st' : WState,
-      runUnit witnessCtx witnessOracle "newuidmap" "verify_range" witnessFuel
-        witnessState [.ptr witnessPwBlock 0, .ptr witnessSelfmapRangeBlock 0] =
-          .ok (st', .int 1)) ∧
-    (∃ (buf : Block) (m' : Mem),
-      newuidmapWrite pilotTwoRow [selfMapInputs] Mem.empty =
-          .request [⟨1000, 1000, 1⟩] buf m' ∧
-      BytesAt m' buf 0 (requestBytes [⟨1000, 1000, 1⟩]) ∧
-      Mem.InitializedRange m' buf 0 (requestBytes [⟨1000, 1000, 1⟩]).length ∧
-      decode (requestBytes [⟨1000, 1000, 1⟩]) = some [⟨1000, 1000, 1⟩] ∧
-      Authorized pilotTwoRow.rows pilotTwoRow.snap (MapRange.ofC ⟨1000, 1000, 1⟩))
-
-theorem pinned_refusal_witness :
-    (∃ st' : WState,
-      runUnit witnessCtx witnessOracle "newuidmap" "verify_range" witnessFuel
-        witnessState [.ptr witnessPwBlock 0, .ptr witnessRefusalRangeBlock 0] =
-          .ok (st', .int 0)) ∧
-    parseRows refusalInputs = some [⟨0, 1000, 2⟩] ∧
-    verifyInputs pilotTwoRow refusalInputs = none ∧
-    (∀ m : Mem,
-      newuidmapWrite pilotTwoRow refusalInputs m = .rejected ∧
-        ¬ WriteResult.IsRequest (newuidmapWrite pilotTwoRow refusalInputs m)) ∧
-    (∀ (m : Mem) (steps : List WriteStep),
-      cPilotFlow pilotTwoRow 1 3 refusalInputs true m steps = .noRequest)
+      ∀ c ∈ RowsToC [witnessBridgeParsedRow],
+        Authorized v.rows v.snap (MapRange.ofC c)
 ```
 
-The genuine-grant witness's call state is the probed `write_mapping` endpoint:
-the stage run from `stVerify` under
-`writeProbeOracle witnessOracle 0 witnessCallBuf 0 14` returns `stEnd`, sets
-`req.callState = stEnd`, and mounts the request bytes in block 58 at offset 0
-with length 14 while retaining block 58 and descriptor 0 to the endpoint; the
-oracle's `close`/`free` no-op stubs keep that buffer and descriptor live, and
-`stEnd.world.log = writeProbeMarker :: stVerify.world.log`. There is no
-separate call state. That is the concrete witness for
-`PinnedWriteMappingReach`, while `CallerBound` pins the passwd `pw_uid` field
-at offset 16 to the snapshot uid.
+`pinned_selfmap_witness` and `pinned_refusal_witness` keep their statements:
+the pinned singleton self-map branch plus the model request, prefix, decode
+and authorization; the pinned `verify_range` refusal plus model rejection,
+`verifyInputs = none`, and transcription `.noRequest`.
 
 ## 13. Trust boundary and consumed contracts
 
@@ -823,49 +974,43 @@ def PinnedWriteRequestRealizes (req : PinnedWriteRequest)
     cVerifyRangesWith ans v.snap.uid (RowsToC req.parsed) = true ∧
     CallerBound req v ∧
     PinnedWriteMappingReach req ∧
+    (∃ (b : Block) (o : Offset), req.mapFile = .ptr b o) ∧
     req.inputFd < 2 ^ 64 ∧
     req.len < 2 ^ 64 ∧
-    req.len = (requestBytes req.parsed).length ∧
-    Sealean.Extern.memBytesEq req.callState.obj.mem req.buf req.off
-      (requestBytes req.parsed) ∧
-    MapFileTargetBound req.callState req.inputFd req.mapFile req.mapFilePath
+    req.len = (requestBytes req.parsed).length
 ```
 
 It carries the pinned verifier's acceptance of the shared parsed rows under
 `BackendAgrees`; the runtime-caller binding `CallerBound`, which ties
 `req.uid` and the passwd record's `pw_uid` field loaded as `u32` at offset 16
 to `v.snap.uid`; the operational serializer-reach premise
-`PinnedWriteMappingReach`, which runs the pinned `write_mapping` unit from
-`req.stVerify` under `writeProbeOracle`; the descriptor and length bounds
-needed for the `write` row's `size` argument adaptation; the request-byte
-length and memory relation; and the target-handle relation between the input
-descriptor and the map-file path. `writeProbeOracle` overrides only the exact
-target `write` call with a success returning `len` and appends
-`writeProbeMarker` to the log, stubs the tail `close`/`free` as no-op
-successes, and `PinnedWriteMappingReach` requires the probe run's endpoint to
-equal `req.callState`; it establishes operational reach of that call, while
-the real `writePost` branches at the boundary still both remain covered, and
-`write_mapping` completion is not required. It
-does not state `decode`, policy authorization or prefix initialization; those
-are derived from `decode_encode`, `cVerifyRangeWith_accept_authorized`, the
-policy definitions and `memBytesEq` / `initializedRange_of_cells`. It also omits
+`PinnedWriteMappingReach`, which states the capture-oracle run's `.ok` result,
+the direct equality of the final log with
+`writeCallCaptureEntries (expectedCaptureWith ...) ++ req.stVerify.world.log`,
+the target outcome gate `writeCallOutcomeValidB req.len outcome.result
+outcome.errnoAfter = true`, and the target-fault sentinel
+`.error .invalidCast` run; the explicit map-file pointer-shape conjunct; the
+descriptor and length bounds needed for the `write` row's `size` argument
+adaptation; and the request-byte length equality. It does not state `decode`,
+policy authorization or prefix initialization; those are derived from
+`decode_encode`, `cVerifyRangeWith_accept_authorized`, the policy definitions
+and `capturedPre_mem_equiv` / `initializedRange_of_cells`. It omits
 `write_mapping` completion and final-file equality, so a write error returned
 after the boundary remains covered by `writePost`'s failure branch.
 
-`PinnedWriteMappingNoCall` names the probe-absence condition: the
-`write_mapping` probe run from `stVerify` leaves the log unchanged, or faults.
-`PinnedAllocationExitNoWrite` conjoins that absence with
-`¬ PinnedWriteMappingReach req`, and `pinned_allocation_exit_no_write` derives
-it from `PinnedWriteMappingNoCall` using `writeProbeMarker ≠ []`;
-`pinned_no_call_no_reach` derives `¬ PinnedWriteMappingReach req` from the same
-absence. C17's model/transcription allocation corollary does not derive this
-absence from the model heap's `Mem.nextFresh = false`, so mapping the model and
-D3b allocation failure to `PinnedWriteMappingNoCall` remains the named trusted
-pinned-flow guard, stated explicitly rather than obtained from that model heap
-flag. Refusal forecloses the write path through
-`pinned_refusal_forecloses_write`, which combines
-`pinned_refusal_no_realized_request` with `pinned_no_call_no_reach` to conclude
-`¬ PinnedWriteRequestRealizes req v ans ∧ ¬ PinnedWriteMappingReach req`.
+**Semantic boundary.** There is no universal `runUnit` log-invariant theorem.
+The capture-oracle definition shows that only its exact target branch appends
+the nine rows of `observedCapture` (computed from the incoming world and the
+delegated answer), while every other branch preserves the incoming log; the
+trusted `PinnedWriteMappingReach` log equality names the expected capture
+entries, and the witness proves its concrete instance by fast-context
+reduction of the actual run log. This is an explicit assurance boundary, not a
+kernel-checked universal trace invariant. Non-target calls still delegate to
+`o` with the incoming log preserved; reach requires `o` to answer the calls
+needed to reach the target. The finite capture does not reconstruct a full
+call-time `World` or `WState`/errno cell, and `Fault` carries no state, so the
+target-fault sentinel distinguishes reach only by fault constructor
+(`.invalidCast`), not post-fault state.
 
 **Consumed contracts.** The pinned stage and witness facts are EXEC2's pinned
 execution boundary (`witness_stages`, `witness_continuous`, `witnessFuel = 1024`,
@@ -895,56 +1040,53 @@ is claimed.
 ## 14. Initialized prefix, boundary-before-result and termination
 
 `OutputInitializedPrefix` is the cellwise invariant: every cell in
-`[off, off + len)` is a concrete byte. `pinned_write_request_initialized_prefix`
-derives it from the boundary memory relation `memBytesEq`, together with
-`Mem.InitializedRange` and exact `bytesAt` readback of `requestBytes req.parsed`
-under a live block and extent. The same relation appears inside
-`pinned_write_request_boundary`.
+`[off, off + len)` is a concrete byte, and `captureBufferInitializedB_iff`
+links its computable boolean form to the invariant.
+`pinned_write_request_initialized_prefix` derives the captured prefix fields
+and the universal Mem-level consequences from `capturedPre_mem_equiv` under
+the captured block/extent flags, including `OutputInitializedPrefix`,
+`Mem.InitializedRange`, `memBytesEq` and exact `bytesAt` readback of
+`requestBytes req.parsed` when the block is live and the extent fits.
 
 The request conclusion is stated at the reached `write(2)` call boundary before
 the write result. Both `writePost` outcomes are allowed: a full write returning
 the written count, or `-1` with `EIO`. The premise deliberately omits
 `write_mapping` completion and final-file equality, so a later `-1` or exit
 after the boundary is outside the request conclusion while `writePost`'s
-failure branch still holds at the boundary. The initialized prefix and decode
-do not depend on the write result. `PinnedWriteMappingReach` witnesses
-operational reach of the exact target call under `writeProbeOracle`'s
-probe-only success override and binds the probe endpoint `stEnd` to
-`req.callState`, while the boundary theorem still covers both real `writePost`
-branches. `PinnedWriteMappingNoCall` names the log-preserving probe absence,
-`pinned_no_call_no_reach` derives `¬ PinnedWriteMappingReach` from it,
-`pinned_allocation_exit_no_write` derives `PinnedAllocationExitNoWrite`, and
-`pinned_refusal_forecloses_write` combines refusal with probe absence to
-foreclose both realization and reach.
+failure branch still holds at the boundary. Outcome classification follows
+from the Reach gate conjunct via `writeCallOutcomeValidB_iff`;
+`WriteCallOutcomeObserved` records it at the expected capture, while the
+frozen-row consequence is the proved conditional `writeCall_captured_post`.
+`PinnedWriteMappingNoCall` names the target-fault absence condition,
+`pinned_no_call_no_reach` derives `¬ PinnedWriteMappingReach` from it by
+construing `.invalidCast` as a contradiction with the absence predicate, and
+`pinned_exit_no_target_write` lifts an existential non-`invalidCast` fault run
+to `PinnedRunNoTargetWrite`. `pinned_allocation_exit_no_write` derives the
+allocation-exit absence from the concrete `write_mapping` run under
+`writeAllocFailOracle`, and `witness_get_map_ranges_alloc_refusal` records the
+concrete row-allocation `.undefinedValue` fault and derives its no-target
+absence.
 
 Termination and fault freedom are stated separately from the trusted premise:
 `runUnit` and `runProgram` are total structural recursions on fuel, so no
 divergence is possible and a too-small fuel yields `.error` rather than a
 request. `pinned_request_fault_free` records the `.ok` equations for the
-conversion and verifier prefix stages and the reached call boundary; the
-request record does not require `write_mapping` completion. `witness_fuel_bound`
-fixes the concrete pinned witness fuel (`1024`) and the final file bytes of the
-pinned run. The witness call state is the probed `write_mapping` endpoint
-`stEnd`, which mounts the 14 request bytes at block 58 offset 0 and retains
-block 58 and descriptor 0; the probe run from `stVerify` returns `.ok` with
-`stEnd.world.log = writeProbeMarker :: stVerify.world.log`, while the real call
-boundary uses the unprobed `witnessOracle` at `stEnd`.
+conversion and verifier prefix stages; it does not require `write_mapping`
+completion. `witness_fuel_bound` fixes the concrete pinned witness fuel
+(`1024`) and the final file bytes of the pinned run.
 
 The three nonvacuity witnesses are `pinned_write_request_witness` (genuine
-grant row `1000,100000,1` with the probe endpoint `stEnd` as call state at
-block 58 offset 0 with length 14, fd 0 on `uid_map`, map-file path block,
-`WriteOracleContract`, `WitnessOracleContract`, `FormatterOracleContract`,
-`CallerBound`, `PinnedWriteMappingReach` from the probe run, decode and
-`Authorized`), `pinned_selfmap_witness` (pinned singleton self-map branch plus
-the model request, prefix, decode and authorization) and
-`pinned_refusal_witness` (pinned `verify_range` refusal plus model rejection
-and transcription `.noRequest`). The refusal-exclusion and probe-absence
-theorems `pinned_refusal_no_realized_request`,
-`pinned_parse_refusal_no_realized_request`, `pinned_no_call_no_reach`,
-`pinned_allocation_exit_no_write` and `pinned_refusal_forecloses_write` state
-that verifier or parse refusal is incompatible with a realized pinned request,
-that probe absence contradicts reach, that the allocation exit is no-write, and
-that refusal forecloses the write path.
+grant row `1000,100000,1` with the capture-oracle endpoint run and expected
+success capture at block 58 offset 0 with length 14, fd 0 on `uid_map`,
+map-file path block, `WriteOracleContract`, `WitnessOracleContract`,
+`FormatterOracleContract`, `CallerBound`, `PinnedWriteMappingReach` with the
+success outcome gate, decode and `Authorized`), `pinned_selfmap_witness`
+(pinned singleton self-map branch plus the model request, prefix, decode and
+authorization) and `pinned_refusal_witness` (pinned `verify_range` refusal plus
+model rejection and transcription `.noRequest`). The measured pinned executor
+limitation on the `write_full` `-1` comparison bars a pinned failure-arm
+capture witness; only the conditional failure branch over arbitrary
+`WriteOracleContract` answers is claimed.
 
 ## 15. Harnesses and negative controls
 
@@ -960,18 +1102,22 @@ The new harness is `tests/newuidmap/bridge/writereq/run.sh`, with modes
 - builds `Sealean.Newuidmap.Bridge.WriteRequest` (and its imported
   `Sealean.Newuidmap.Bridge.Write`), scans `WriteRequest.lean` and `Write.lean`
   for `sorry`, `sorryAx`, `native_decide` and new `axiom`, and checks the
-  declaration census;
+  declaration census of 81 names;
 - elaborates `Check.lean` and requires exactly one `#print axioms` report for
-  each of the 47 census names within `{propext, Classical.choice, Quot.sound}`
+  each of the 81 census names within `{propext, Classical.choice, Quot.sound}`
   with no `sorryAx`, and compares the page table with the reports;
-- elaborates `Fixtures.lean` and enforces its 14 `#guard` rows, including the
-  marker/probe-oracle guard checking `writeProbeMarker` bytes, exact-target
-  marker append, non-target delegation and log preservation;
+- elaborates `Fixtures.lean` and enforces its 21 `#guard` rows, covering the
+  witness row, request encoding, parser rows, self-map lengths, fuel, call
+  state, capture record and exact nine-row entries, injection and length,
+  outcome-gate acceptance/rejection, exact target delegation and capture-log
+  equality, non-target preservation with the failure-tail stubs, witness-oracle
+  success fields, allocation-failure oracle answers, target-fault oracle
+  answer and the row-allocation non-`invalidCast` fact;
 - checks `source-digest.tsv` over `Write.lean`, `WriteRequest.lean`,
   `Check.lean`, `Fixtures.lean` and `run.sh`;
 - checks the page's required tokens and its `writereq` census and guard counts;
 - runs positive-control-guarded negative controls: a duplicated census report,
-  a falsified guard (both the witness-fuel and probe-guard mutations), a stale
+  a falsified guard (both the witness-fuel and probe-marker mutations), a stale
   page token and stale census/guard counts, a mutated source digest, injected
   forbidden tokens (`sorry`, `sorryAx`, `native_decide`, `axiom`) and a
   failing `lake env lean` stub.
@@ -979,7 +1125,7 @@ The new harness is `tests/newuidmap/bridge/writereq/run.sh`, with modes
 The observed remote gate output on the copied worker bytes is recorded in the
 D4 receipt section below.
 
-## 16. Axiom census for the 47 pinned write-request declarations
+## 16. Axiom census for the 81 pinned write-request declarations
 
 The following table is the kernel assumption report produced by
 `lake env lean tests/newuidmap/bridge/writereq/Check.lean` on the worker. The
@@ -998,20 +1144,51 @@ its set fails the gate; no row contains `sorryAx`.
 | `WriteCallObserved` | `propext`, `Classical.choice`, `Quot.sound` |
 | `OutputInitializedPrefix` | none |
 | `WriteOracleContract` | `propext` |
-| `MapFileTargetBound` | `propext` |
 | `EntryShape` | none |
 | `PinnedWriteRequest` | `propext`, `Classical.choice`, `Quot.sound` |
-| `PinnedWriteRequestRealizes` | `propext`, `Classical.choice`, `Quot.sound` |
 | `writeProbeMarker` | none |
-| `writeProbeOracle` | none |
-| `PinnedWriteMappingReach` | `propext`, `Classical.choice`, `Quot.sound` |
+| `CapturedPre` | none |
+| `CapturedOutcome` | none |
+| `CapturedWriteCall` | none |
+| `captureBufferInitializedB` | `propext` |
+| `captureBufferInitializedB_iff` | `propext`, `Classical.choice`, `Quot.sound` |
+| `captureBufBlockPresentB` | none |
+| `captureBufExtentFitB` | none |
+| `observedPre` | `propext` |
+| `observedOutcome` | none |
+| `observedCapture` | `propext` |
+| `expectedPreWith` | `propext`, `Classical.choice`, `Quot.sound` |
+| `expectedCaptureWith` | `propext`, `Classical.choice`, `Quot.sound` |
+| `expectedPre` | `propext`, `Classical.choice`, `Quot.sound` |
+| `encodeBoolU8` | none |
+| `encodeNatU8` | none |
+| `encodeIntU8` | none |
+| `encodeValU8` | none |
+| `encodeErrnoOptionU8` | none |
+| `writeCallCaptureEntries` | none |
+| `writeCallCaptureEntries_length` | none |
+| `writeCallCaptureEntries_injective` | `propext`, `Quot.sound` |
+| `writeCallOutcomeValidB` | `propext` |
+| `writeCallOutcomeValidB_iff` | `propext` |
+| `writeCallCaptureOracle` | `propext` |
+| `writeCallCaptureOracle_target` | `propext` |
+| `writeCallFaultOracle` | none |
+| `writeAllocFailOracle` | none |
+| `PinnedRunNoTargetWrite` | `propext`, `Classical.choice`, `Quot.sound` |
 | `PinnedWriteMappingNoCall` | `propext`, `Classical.choice`, `Quot.sound` |
+| `PinnedWriteMappingReach` | `propext`, `Classical.choice`, `Quot.sound` |
 | `CallerPasswdBound` | `propext`, `Classical.choice`, `Quot.sound` |
 | `CallerBound` | `propext`, `Classical.choice`, `Quot.sound` |
-| `PinnedAllocationExitNoWrite` | `propext`, `Classical.choice`, `Quot.sound` |
+| `PinnedWriteRequestRealizes` | `propext`, `Classical.choice`, `Quot.sound` |
+| `CapturedMapFileTargetBound` | none |
+| `CapturedInitializedPrefix` | none |
+| `WriteCallBoundaryObserved` | `propext`, `Classical.choice`, `Quot.sound` |
+| `WriteCallOutcomeObserved` | `propext`, `Classical.choice`, `Quot.sound` |
 | `witnessGrantInputs` | `propext`, `Classical.choice`, `Quot.sound` |
 | `witnessBridgeParsedRow` | none |
 | `refusalInputs` | none |
+| `capturedPre_mem_equiv` | `propext`, `Classical.choice`, `Quot.sound` |
+| `writeCall_captured_post` | `propext` |
 | `parsedMappingArray_consumers` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_shared_array_verify` | `propext`, `Classical.choice`, `Quot.sound` |
 | `writeCall_boundary_observes` | `propext`, `Classical.choice`, `Quot.sound` |
@@ -1023,8 +1200,6 @@ its set fails the gate; no row contains `sorryAx`.
 | `pinned_refusal_excludes_realization` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_refusal_no_realized_request` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_no_call_no_reach` | `propext`, `Classical.choice`, `Quot.sound` |
-| `pinned_allocation_exit_no_write` | `propext`, `Classical.choice`, `Quot.sound` |
-| `pinned_refusal_forecloses_write` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_parse_refusal_no_request` | `propext`, `Quot.sound` |
 | `pinned_parse_refusal_no_boundary` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_parse_refusal_no_realized_request` | `propext`, `Classical.choice`, `Quot.sound` |
@@ -1032,6 +1207,11 @@ its set fails the gate; no row contains `sorryAx`.
 | `pinned_row_allocation_refusal_no_request` | `propext` |
 | `pinned_request_fault_free` | `propext`, `Classical.choice`, `Quot.sound` |
 | `witness_fuel_bound` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_exit_no_target_write` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_ok_no_target_write` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_refusal_exit_no_write` | `propext`, `Classical.choice`, `Quot.sound` |
+| `pinned_allocation_exit_no_write` | `propext`, `Classical.choice`, `Quot.sound` |
+| `witness_get_map_ranges_alloc_refusal` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_write_request_witness` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_selfmap_witness` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_refusal_witness` | `propext`, `Classical.choice`, `Quot.sound` |
@@ -1039,41 +1219,36 @@ its set fails the gate; no row contains `sorryAx`.
 ## 17. D4 module digests and receipts
 
 The S4 receipt in §9 binds the pre-D4 `Write.lean` bytes (`1946c1b5...`); D4
-changes that module additively, so the D4 module digest below is the new byte
-identity. Both D4 receipts come from one fresh whole-module build of the
-delivered bytes; the `Write.lean` receipt carries 22 assumption rows and the
-`WriteRequest.lean` receipt carries 43 assumption rows, together covering the
-47-declaration harness census.
+changes that module additively, so the D4 module digests below are the new byte
+identities. Both D4 receipts are produced from fresh whole-module builds of the
+delivered bytes and are pending the lead's receipt run; the module sha256
+values are fixed by the committed bytes.
 
 | module | source sha256 | receipt | trace sha256 | build log sha256 |
 | --- | --- | --- | --- | --- |
-| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | `evidence-d4/d4-evidence-write/proof-receipt.json` (`532fe11bf30d470d15206313b78ee548a704c939005b298b7f993dfc8ca9f088`) | `948d89680c6b1b116be3ca4509c765cd08e69f2cbcb8df45d3868a0ca3f2a096` | `9441c56fda890146685632efd64d096b632102faeec62977b6d6101d5eb1f284` |
-| `WriteRequest.lean` | `aef26821f905b7a88b9951f199ac63caeff752ae50261f280c2f8e3f90ea8949` | `evidence-d4/d4-evidence-writereq/proof-receipt.json` (`213ad5476d9459176c82f3ec7647c5565c451d85e80a79fee4cabeef46d3fcc5`) | `4bc7a9167160ac7eccb28850945635ca9a3caa8aaf22ef349a5813341872d871` | `9441c56fda890146685632efd64d096b632102faeec62977b6d6101d5eb1f284` |
+| `Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | pending fresh D4 receipt | pending fresh D4 trace | pending fresh D4 build log |
+| `WriteRequest.lean` | `77c1614047a7c8407b67bcddd3cec584a475b7cb383482ac6d46b43d29439a87` | pending fresh D4 receipt | pending fresh D4 trace | pending fresh D4 build log |
 
 Target `Sealean`; toolchain `leanprover/lean4:v4.35.0`; allowance
-`[propext, Classical.choice, Quot.sound]`. Both receipts record a fresh
-whole-module build `Build completed successfully (95 jobs).`, and
-`omp-proof axioms` exited 0 with zero excess on every theorem row and no
-`sorryAx`.
+`[propext, Classical.choice, Quot.sound]`. The fresh whole-module build is
+expected to report `Build completed successfully (95 jobs).` and `omp-proof
+axioms` zero excess on every row with no `sorryAx`; the lead fills the receipt,
+trace and build-log digests from the fresh receipt run.
 
 Observed remote harness runs on the worker bytes under Lean 4.35.0:
 
-- `bash tests/newuidmap/bridge/write/run.sh --all`: exit 0, `36 passed, 0 failed`
-  (the 18-name census, 9 guard rows, 3 gap rows and all controls remain green).
-- `bash tests/newuidmap/bridge/writereq/run.sh --all`: exit 0,
-  `70 passed, 0 failed` (47 reports, 14 guard rows, digest, page checks and all
-  negative controls with their positive controls, including the probe-guard
-  mutation).
 - `lake env lean tests/newuidmap/bridge/writereq/Check.lean`: exit 0, one
-  `#print axioms` report for each of the 47 declarations in the §16 table, no
+  `#print axioms` report for each of the 81 declarations in the §16 table, no
   `sorryAx`.
-
-Full remote gates on the delivered module and harness bytes: `lake build`
-reported `Build completed successfully (126 jobs).`; `tests/checks/axioms.sh`
-exited 0; write harness `36 passed, 0 failed`; writereq harness
-`70 passed, 0 failed` (47 reports, 14 guard rows); conversion and serialization
-gates exited 0; authorization gate reported 47 reports, 13 unmutated body rows
-and passed negative and docs modes; environment and backend gates exited 0;
-pilot `--all` exited 0; pinned gate `37 passed, 0 failed`; pinned witness gate
-`10 passed, 0 failed`; coverage ladder, docs, axioms and negative gates exited
-0; and `tools/check_parser_source.sh --gate` printed `source gate OK`.
+- `lake env lean tests/newuidmap/bridge/writereq/Fixtures.lean`: exit 0, 21
+  `#guard` rows elaborated.
+- `bash tests/newuidmap/bridge/writereq/run.sh --all`: exit 0,
+  `96 passed, 0 failed` (81 reports, 21 guard rows, digest, page checks and all
+  negative controls with their positive controls, including the witness-fuel
+  and probe-marker mutations).
+- `bash tests/newuidmap/bridge/write/run.sh --all`: exit 0,
+  `36 passed, 0 failed` (the 18-name census, 9 guard rows, 3 gap rows and all
+  controls remain green).
+- The fresh whole-module receipts for the committed bytes are produced by the
+  lead's receipt run; the current module sha256 values above fix the source
+  identities those receipts must bind.

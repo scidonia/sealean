@@ -35,7 +35,7 @@ digest=$dir/source-digest.tsv
 docs_required=$dir/required-docs.txt
 page=${WRITEREQ_PAGE:-docs/planning/newuidmap-semantics-write.md}
 
-expected_guards=14
+expected_guards=21
 
 if [ -z "${LAKE:-}" ] && [ -x "${HOME}/.elan/bin/lake" ]; then
   LAKE="${HOME}/.elan/bin/lake"
@@ -56,20 +56,51 @@ census=(
   WriteCallObserved
   OutputInitializedPrefix
   WriteOracleContract
-  MapFileTargetBound
   EntryShape
   PinnedWriteRequest
-  PinnedWriteRequestRealizes
   writeProbeMarker
-  writeProbeOracle
-  PinnedWriteMappingReach
+  CapturedPre
+  CapturedOutcome
+  CapturedWriteCall
+  captureBufferInitializedB
+  captureBufferInitializedB_iff
+  captureBufBlockPresentB
+  captureBufExtentFitB
+  observedPre
+  observedOutcome
+  observedCapture
+  expectedPreWith
+  expectedCaptureWith
+  expectedPre
+  encodeBoolU8
+  encodeNatU8
+  encodeIntU8
+  encodeValU8
+  encodeErrnoOptionU8
+  writeCallCaptureEntries
+  writeCallCaptureEntries_length
+  writeCallCaptureEntries_injective
+  writeCallOutcomeValidB
+  writeCallOutcomeValidB_iff
+  writeCallCaptureOracle
+  writeCallCaptureOracle_target
+  writeCallFaultOracle
+  writeAllocFailOracle
+  PinnedRunNoTargetWrite
   PinnedWriteMappingNoCall
+  PinnedWriteMappingReach
   CallerPasswdBound
   CallerBound
-  PinnedAllocationExitNoWrite
+  PinnedWriteRequestRealizes
+  CapturedMapFileTargetBound
+  CapturedInitializedPrefix
+  WriteCallBoundaryObserved
+  WriteCallOutcomeObserved
   witnessGrantInputs
   witnessBridgeParsedRow
   refusalInputs
+  capturedPre_mem_equiv
+  writeCall_captured_post
   parsedMappingArray_consumers
   pinned_shared_array_verify
   writeCall_boundary_observes
@@ -81,8 +112,6 @@ census=(
   pinned_refusal_excludes_realization
   pinned_refusal_no_realized_request
   pinned_no_call_no_reach
-  pinned_allocation_exit_no_write
-  pinned_refusal_forecloses_write
   pinned_parse_refusal_no_request
   pinned_parse_refusal_no_boundary
   pinned_parse_refusal_no_realized_request
@@ -90,6 +119,11 @@ census=(
   pinned_row_allocation_refusal_no_request
   pinned_request_fault_free
   witness_fuel_bound
+  pinned_exit_no_target_write
+  pinned_ok_no_target_write
+  pinned_refusal_exit_no_write
+  pinned_allocation_exit_no_write
+  witness_get_map_ranges_alloc_refusal
   pinned_write_request_witness
   pinned_selfmap_witness
   pinned_refusal_witness
@@ -480,7 +514,7 @@ check_negative() {
     mut=$scratch/neg-page-census
     mkdir -p "$mut"
     cp "$page" "$mut/page.md"
-    sed -i "s/writereq census rows: ${#census[@]}/writereq census rows: 34/" "$mut/page.md"
+    sed -i "s/writereq census rows: ${#census[@]}/writereq census rows: 47/" "$mut/page.md"
     if docs_status "$mut/page.md"; then
       fail "negative-docs-census: a page with a stale census count was accepted"
       ok=1
@@ -491,7 +525,7 @@ check_negative() {
     mut=$scratch/neg-page-guards
     mkdir -p "$mut"
     cp "$page" "$mut/page.md"
-    sed -i "s/writereq guard rows: ${expected_guards}/writereq guard rows: 12/" "$mut/page.md"
+    sed -i "s/writereq guard rows: ${expected_guards}/writereq guard rows: 14/" "$mut/page.md"
     if docs_status "$mut/page.md"; then
       fail "negative-docs-guards: a page with a stale guard count was accepted"
       ok=1
