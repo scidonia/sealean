@@ -16,6 +16,13 @@ environment page [newuidmap-semantics-environment.md](newuidmap-semantics-enviro
 the pinned page [newuidmap-semantics-pinned.md](newuidmap-semantics-pinned.md),
 and the pilot page [newuidmap-semantics-pilot.md](newuidmap-semantics-pilot.md).
 
+The active all-input totality and fault-freedom results over the pinned
+selected bodies are recorded on
+[newuidmap-semantics-totality.md](newuidmap-semantics-totality.md), with the
+harness under `tests/newuidmap/bridge/totality`. Those results are additive to
+the published D5 boundary below; the D5 statements, receipts and historical
+gate rows remain as recorded.
+
 ## 1. Scope, decision and provenance
 
 **Scope.** `Sealean/Newuidmap/Bridge/Publication.lean` is a leaf bridge module
@@ -555,6 +562,10 @@ lake env lean --run tests/newuidmap/refinement/admission/TypeRun.lean \
 bash tools/check_parser_source.sh --gate
 ```
 
+The active harness set adds `bash tests/newuidmap/bridge/totality/run.sh --all`
+alongside `bash tests/newuidmap/bridge/writereq/run.sh --all`; the D5 gate
+command set above remains the historical record.
+
 The fresh whole-module receipt and pure-axiom census for the published module
 use the foreign-census file `PublicationCheck.lean` with one `#print axioms`
 per declaration, the module's artifacts removed first, and the corrected trace
@@ -666,3 +677,51 @@ instead and supply the observed typed rows below.
 | admission-docs | `2 passed, 0 failed`; exit 0 |
 | admission-type-run | `25 passed, 0 failed`, including `PASS type nss: functions=13 globals=3 expressions=372 statements=194`; exit 0 |
 | source-gate | `source gate OK (C revision ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`; exit 0 |
+
+## 9. All-input totality and fault freedom
+
+The all-input totality and fault-freedom results the roadmap records as
+`T2 — All-input totality and fault freedom`
+([ROADMAP.newuidmap-execution.md](ROADMAP.newuidmap-execution.md)) are stated
+in `Sealean/Newuidmap/Bridge/Totality.lean` and documented in full on
+[newuidmap-semantics-totality.md](newuidmap-semantics-totality.md). Under
+`SelectedBodiesPinned ctx`, the admission predicates, the eleven-name
+`PinnedExternContract o` and the named `PinnedProfileContract ctx o ranges`,
+the three selected bodies terminate within explicit fuel bounds and return
+`.ok (st', v)` with the stated terminal outcome predicate, with no fault.
+
+| theorem or witness | role |
+| --- | --- |
+| `pinned_fuel_bounds` | fuel values at one range and explicit profile/body fuel functions |
+| `pinned_total_oracle_witness` | constructive total extern oracle for the eleven directly called externs |
+| `pinned_model_context_witness` | concrete model context, selected pinning and helper-profile nonvacuity |
+| `pinned_get_map_ranges_total` | all-input `get_map_ranges` totality and pointer/null outcome |
+| `pinned_verify_ranges_total` | all-input `verify_ranges` totality and `.undef`/exit-1 outcome |
+| `pinned_write_mapping_total` | all-input `write_mapping` totality and `.undef`/exit-1/exit-13 outcome |
+| `pinned_selected_bodies_total` | combined theorem over all three selected bodies |
+| `pinned_totality_success_witness` | closed success path for all three selected bodies |
+| `pinned_totality_malformed_witness` | closed malformed-input refusal path returning null |
+| `pinned_totality_refusal_witness` | closed refusal path reaching exit boundary 1 |
+| `pinned_totality_allocation_witness` | closed allocation-failure paths returning null and reaching exit boundary 13 |
+| `pinned_totality_write_failure_witness` | closed write-failure path reaching exit boundary 1 |
+
+**Active harness references.** The write-request and all-input totality
+harnesses are active and self-contained:
+
+```bash
+bash tests/newuidmap/bridge/writereq/run.sh --all
+bash tests/newuidmap/bridge/totality/run.sh --all
+```
+
+The totality harness modes are `--axioms`, `--fixtures`, `--digest`, `--docs`,
+`--negative` and `--all`; `census.sh --write` refreshes the declaration census
+and page table skeleton. The allowed axioms are
+`{propext, Classical.choice, Quot.sound}` with no `sorryAx`.
+
+**Receipt record.** The fresh whole-module receipt, trace, build log and
+pure-axiom report for `Sealean/Newuidmap.Bridge.Totality` are recorded under
+`evidence-t2/Totality/`; the observed receipt fields and per-declaration axiom
+table are recorded on
+[newuidmap-semantics-totality.md](newuidmap-semantics-totality.md) §11, and
+remain pending until that fresh receipt is recorded. The D5 receipts and row
+tables above are unchanged historical records.
