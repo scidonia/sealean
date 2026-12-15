@@ -835,7 +835,7 @@ PASS type xgetpwnam: functions=5 globals=0 expressions=148 statements=77
 PASS type xgetpwuid: functions=5 globals=0 expressions=148 statements=77
 PASS type commonio: functions=49 globals=2 expressions=2483 statements=958
 PASS type open: functions=2 globals=0 expressions=17 statements=5
-PASS type nss: functions=13 globals=0 expressions=372 statements=194
+PASS type nss: functions=13 globals=3 expressions=372 statements=194
 PASS type aprintf: functions=5 globals=0 expressions=76 statements=43
 PASS refuse-pointer-depth-3
 PASS refuse-false-static-assert
@@ -847,6 +847,10 @@ PASS refuse-asm
 PASS import-deterministic
 PASS mode import
 ```
+
+D2a's typed-zero tentative-global allocation moved the `nss` file-scope
+tentative globals into `typed.globals`, so the historical `globals=0` row must
+not be used as current.
 
 The fourth invocation checks this section:
 

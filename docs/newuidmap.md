@@ -542,6 +542,15 @@ and S5's composition are executor-side and consume `ExecutorRefines`. The bridge
 is conditional exactly where its premise is named, and §14.5 gives the per-unit
 theorems.
 
+The published direct typed-semantics boundary is D5's:
+`Sealean/Newuidmap/Bridge/Publication.lean` states the write-request theorem
+over a coherent stable local-file delegation snapshot, ending at the reached
+`write(2)` call boundary with the trust boundary and exclusions recorded in
+[newuidmap-semantics-final.md](planning/newuidmap-semantics-final.md); the
+R5/R6 and C-admission refinement modules stay byte-identical, and no relational
+reconciliation is claimed because the consumer census found no consumer
+requiring it.
+
 Three results are not available, and the record states them as absent: no
 theorem equates a transcription with its admitted typed body; no whole-body
 execution of a closure function is proved; and no single raw execution of `main`
@@ -634,10 +643,10 @@ deterministic replay gate; S2–S5 are the per-unit
 bridges at the authorization backend interface, the serialization transfer's
 returned-value, payload and heap premises, the write composition boundary with
 G1–G3 open, and the environment observable projection; S6 composes the flow at the per-unit boundary and pins
-the three obstructions to a raw run; S7 is this record. The residue — frame
-sizing, whole-body execution, unemitted bodies, source extern transitions, a
-heap/block mapping and the narrowed typed census — is §18.1's, owned by the
-execution successor.
+the three obstructions to a raw run; S7 is this record. The remaining residue —
+whole-body execution, unemitted bodies, source extern transitions, a
+heap/block mapping and the narrowed typed census — is §18.1's X2–X6; X1 records
+the repaired frame-sizing and tentative-global history.
 
 Section 12 indexes the model chain's receipts; the refinement's are in §14.4 and
 §19.
@@ -775,31 +784,36 @@ host; its source digest is
 `tests/checks/axioms.sh` re-elaborates `Sealean/Checks.lean`, which these
 modules do not extend, so it is the repository-wide gate and not their census.
 
-**Bridge and executor modules.** One row per module, with the source sha256 each
-receipt binds and the build's job count:
+**Bridge and executor modules.** One row per module, with the source sha256
+verified against the committed bytes and the evidence the item pages record:
 
-| module | source sha256 | jobs |
+| module | source sha256 | evidence |
 | --- | --- | --- |
 | `Sealean/Newuidmap/Bridge/Interface.lean` | `9f81818f1b3a27190cf4ca1ef7e6f679cb9ff14ee3c4494c2ea9f80a9d1fb35e` | in `Conversion`'s import closure (not the bound module) |
-| `Sealean/Newuidmap/Bridge/Conversion.lean` | `19db25bee9d14bb4afa6a5a2a9ec903ec372dbd27dcb86bd3d722093af94aee6` | 59 |
-| `Sealean/Newuidmap/Bridge/Authorization.lean` | `e40498f1c617e59efa66837af954a120311286404eea8f14fc081303487ccbdc` | 42 |
-| `Sealean/Newuidmap/Bridge/Serialization.lean` | `bc184c6a51169d2d028cb68cef3c4f7fb4f0f8995d9c6e77e6e15c47689a11b6` | 73 |
-| `Sealean/Newuidmap/Bridge/Write.lean` | `1946c1b5d358bcf7373100ef3bebbc1a2fa19164e4f35e255ee1614c449f275a` | 74 |
-| `Sealean/Newuidmap/Bridge/Environment.lean` | `48239717c99a45ceeffdba120aaba750e02fc866cd65f701f6756f39fa3b22b7` | 78 |
-| `Sealean/Newuidmap/Bridge/Pilot.lean` | `e959e366016f36a9b0b03a8c7a554a29cb9f3f0108d4d0f7c2d673811ba6e9f6` | 85 |
-| `Sealean/C/Source/Admission/Coverage.lean` | `339f66745cd94b317fd1fa6d60f00a371309d21090c3245bb48dff36b3abde31` | 14 |
-| `Sealean/C/Source/Admission/Reconcile.lean` | `3e96430de81b40ddfcee0b252ba057a8a45557a2a01b81126f592f55665089b8` | 34 |
-| `Sealean/C/Source/Admission/Refinement.lean` | `06244f3cf253b18f8e336a41f9189f7ca6eda182b6138635d3f1a82a55577d95` | 64 |
+| `Sealean/Newuidmap/Bridge/Conversion.lean` | `5d0ecd98a5eca506e8e2feff7d740489a20fd5dee8a276ac7f001391ec1d24e0` | conversion page §7–§8; fresh receipt, 79 jobs |
+| `Sealean/Newuidmap/Bridge/Authorization.lean` | `d5e02b2f02be7bccd149d43bf861e1698b5c788d058d4779a2c6dc3ee252b055` | backend page §7; fresh receipt, 79 jobs |
+| `Sealean/Newuidmap/Bridge/Serialization.lean` | `b7d124035106e3cd5655684440963a1a13807cb2619771317877b03d627179f5` | serialization page §7–§8; fresh receipt, 79 jobs |
+| `Sealean/Newuidmap/Bridge/Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | write page §17; fresh receipt, 95 jobs |
+| `Sealean/Newuidmap/Bridge/WriteRequest.lean` | `77c1614047a7c8407b67bcddd3cec584a475b7cb383482ac6d46b43d29439a87` | write page §17; fresh receipt, 95 jobs |
+| `Sealean/Newuidmap/Bridge/Publication.lean` | `f8c3857db00e75fa9e373b204ca4c15c5a67dcac7d9406adc75ce16e5ff1b1e0` | [write page](planning/newuidmap-semantics-write.md) §17 and [final page](planning/newuidmap-semantics-final.md) §5; fresh receipt, 96 jobs, 10 assumption rows |
+| `Sealean/Newuidmap/Bridge/Environment.lean` | `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470` | backend page §7; fresh receipt, 79 jobs |
+| `Sealean/Newuidmap/Bridge/Pilot.lean` | `126cb8857bb1923dd58cf9e74b6aeacc966171d6f365838de02741c4e1b43301` | pilot page §8; gate capture (page's external receipt binds earlier `e959e366…` bytes; current digest checked by `sha256sum`) |
+| `Sealean/C/Source/Admission/Pinned.lean` | `ceff034dcf16d432b93c7a60262f5a838a877ba38c55e518ca931de16eb8ab02` | pinned page §5; fresh receipt, 18 assumption rows |
+| `Sealean/Newuidmap/Bridge/Pinned.lean` | `3973545da221a0008dbce8143efde89a9f76173b62b342665747c2d7bf280573` | pilot page §10; fresh receipt, 42 jobs |
+| `Sealean/C/Source/Admission/Coverage.lean` | `339f66745cd94b317fd1fa6d60f00a371309d21090c3245bb48dff36b3abde31` | item page record; 14 jobs |
+| `Sealean/C/Source/Admission/Reconcile.lean` | `3e96430de81b40ddfcee0b252ba057a8a45557a2a01b81126f592f55665089b8` | item page record; 34 jobs |
+| `Sealean/C/Source/Admission/Refinement.lean` | `06244f3cf253b18f8e336a41f9189f7ca6eda182b6138635d3f1a82a55577d95` | item page record; 64 jobs |
 
-Each receipt's provenance is `kind = fresh`, `status = completed`, and its
-toolchain is `leanprover/lean4:v4.35.0`. The receipt paths and the trace and
+Each external receipt's provenance is `kind = fresh`, `status = completed`, and
+its toolchain is `leanprover/lean4:v4.35.0`. The receipt paths and the trace and
 build-log digests are on the corresponding item page's checks-and-receipt
 section, with one exception: the environment page identifies its receipt by
 source digest and fresh-build provenance only, and names no receipt path or
-trace/build-log digest. This record adds no run-state path of its own.
-`Interface.lean` is the one row that is not a receipt's bound module: its bytes
-are the committed bytes S0 records, and it is in `Conversion.lean`'s import
-closure.
+trace/build-log digest. The `Pilot.lean` entry's external receipt binds earlier
+bytes while its current committed digest is verified by `sha256sum` and the gate
+capture. This record adds no run-state path of its own. `Interface.lean` is the
+one row that is not a receipt's bound module: its bytes are the committed bytes
+S0 records, and it is in `Conversion.lean`'s import closure.
 
 ### 14.5 The C-semantics bridge theorems
 
@@ -809,19 +823,33 @@ admitted input, under the interface premise named in its row. An
 **executor-side** bridge relates a successful admission-executor run to the
 source relation at one observable, consuming `ExecutorRefines` (T12) and the row's
 additional premise. No row is an all-input theorem about a raw execution, and
-S2's executor-level decision is not claimed: its theorem is the decision
-transcription under T9, and its obstruction facts record why no non-empty
-request decides in the raw executor. The premise lists are §16's T9–T14, and the
+S2's executor-level all-input decision is not claimed: its theorem is the
+decision transcription under T9, and its obstruction facts record the
+unregistered `have_sub_uids` row, the indirect-call designator and the remaining
+open raw executor-level decision. The premise lists are §16's T9–T14, and the
 module digests are §14.4's rows, each the revision its observations belong to.
 
 | bridge | observable | headline statements | interface premise | census |
 | --- | --- | --- | --- | ---: |
-| Interface / S0 — `Bridge/Interface.lean`, `Bridge/Conversion.lean` | the conversion result and the bridge interface | `ExecBridge` (:103), `ExecBridge.obs_unique` (:121), `twoStmtBridge` (:166), `externContractsHold_memcpy` (:207), `not_externContractsHold_unregistered` (:214); `shippedProgram_no_conversion` (`Conversion.lean:30`), `extern_layer_strtoumax` (:48), `sStep_strtoumax_externCall` (:59), `strtoumax_contract_base_zero` (:83), `contractCall_strtoumax_base_zero` (:96), `memOfWorld_errno_blind` (:107), `evalAddr_local_faults` (:116) | the interface's `bridge` field is the run obligation, not a premise; the conversion bridge is not claimed | 14 |
-| S2 — `Bridge/Authorization.lean` | the `Covers`/`Verify` decision and the accepted rows | `cVerifyRangeWith_eq` (:67), `cVerifyRangeWith_refines` (:75), `cVerifyRangeWith_accept_authorized` (:81), `cVerifyRangeWith_backend_covers` (:90), `cVerifyRangeWith_zero` (:101), `cVerifyRangeWith_reject_negative` (:120), `cVerifyRangeWith_reject_singleton_other` (:149), `cVerifyRangesWith_reject_failstop` (:192); obstruction facts `haveSubUids_no_row` (:218), `externExec_haveSubUids` (:227), `externStep_haveSubUids_faults` (:255), `callWith_indirect_libFunc_faults` (:282) | T9 | 26 |
-| S3 — `Bridge/Serialization.lean` | the request bytes | `sourceRequestBytes_of_executor` (:132), `executorBytes_of_externStep` (:551), `emptyRequest_refines` (:371), `sourceRequestBytes_nil` (:413), `vsnprintfPost_underdetermined` (:470), `externExec_seprintf` (:482), `sStep_seprintf_faults` (:511), `seprintf_not_a_row` (:528), `vsnprintf_is_a_row` (:540), `mallocMem_fresh_ne_errnoCell` (:609) | T10 | 28 |
+| Interface / S0 — `Bridge/Interface.lean`, `Bridge/Conversion.lean` | the conversion result and the bridge interface | `ExecBridge` (:103), `ExecBridge.obs_unique` (:121), `twoStmtBridge` (:166), `externContractsHold_memcpy` (:207), `not_externContractsHold_unregistered` (:214); `shippedProgram_no_conversion` (`Conversion.lean:30`), `extern_layer_strtoumax` (:48), `sStep_strtoumax_externCall` (:59), `strtoumax_contract_base_zero` (:83), `contractCall_strtoumax_base_zero` (:96), `memOfWorld_errno_blind` (:107), `evalAddr_local_faults` (:116) | the interface's `bridge` field is the run obligation, not a premise; the conversion bridge is not claimed | 32 |
+| S2 — `Bridge/Authorization.lean` | the `Covers`/`Verify` decision and the accepted rows | `cVerifyRangeWith_eq` (:67), `cVerifyRangeWith_refines` (:75), `cVerifyRangeWith_accept_authorized` (:81), `cVerifyRangeWith_backend_covers` (:90), `cVerifyRangeWith_zero` (:101), `cVerifyRangeWith_reject_negative` (:120), `cVerifyRangeWith_reject_singleton_other` (:149), `cVerifyRangesWith_reject_failstop` (:192); obstruction facts `haveSubUids_no_row` (:218), `externExec_haveSubUids` (:227), `externStep_haveSubUids_faults` (:255), `callWith_indirect_libFunc_faults` (:282) | T9 | 47 |
+| S3 — `Bridge/Serialization.lean` | the request bytes | `sourceRequestBytes_of_executor` (:132), `executorBytes_of_externStep` (:551), `emptyRequest_refines` (:371), `sourceRequestBytes_nil` (:413), `vsnprintfPost_underdetermined` (:470), `externExec_seprintf` (:482), `sStep_seprintf_faults` (:511), `seprintf_not_a_row` (:528), `vsnprintf_is_a_row` (:540), `mallocMem_fresh_ne_errnoCell` (:609) | T10 | 36 |
 | S4 — `Bridge/Write.lean` | the `write_full` result and the written bytes | `writeRequest_observable` (:148), `cWriteFull_bytes_spec` (:76), `writePost_outcome` (:95), `shippedProgram_no_write_full` (:195), `externStep_write_full` (:386), `externStep_write_eio` (:406), `executorRefines_transfer` (:428), `cWriteFull_not_value_determined` (:500), `seven_frame_block_outside_source_heap` (:511) | T13's row-faithful oracle at the two `write` steps; no premise closes the whole body (G1–G3, §18.1 X2) | 18 |
-| S5 — `Bridge/Environment.lean` | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `EnvObs` (:41), `envRows_eq` (:133), `envObs_eq` (:138), `executor_env_bridge` (:144), `envObs_numeric_two_sided` (:152), `envObs_no_uniform_correspondence` (:157), `shippedProgram_no_env` (:163), `extern_layer_env` (:166), `closure_env_units` (:173) | T11 | 8 |
+| S5 — `Bridge/Environment.lean` | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `EnvObs` (:41), `envRows_eq` (:133), `envObs_eq` (:138), `executor_env_bridge` (:144), `envObs_numeric_two_sided` (:152), `envObs_no_uniform_correspondence` (:157), `shippedProgram_no_env` (:163), `extern_layer_env` (:166), `closure_env_units` (:173) | T11 | 16 |
 | S6 — `Bridge/Pilot.lean` | the flow decision, including rejection and allocation failure | `flow_delivered` (:75), `flow_auth_reject` (:122), `flow_parse_reject` (:149), `flow_row_alloc_reject` (:164), `flow_buffer_alloc_failure` (:174), `flow_write_failure` (:195), `flow_getMapRanges` (:44), `flow_verify_of_decision` (:53); obstructions `shippedProgram_no_flow` (:237), `flow_externs_unrouted` (:258), `haveSubUids_frame_layout` (:272); witnesses `flow_delivered_emptyRequest` (:281), `flow_auth_reject_gapped` (:348), `flow_buffer_alloc_failure_occupiedHeap` (:391) | T14 at the per-unit premises; T9–T13 as the unit premises | 14 |
+
+**Current execution and publication rows (D1–D5).**
+
+| item | module(s) | delivered rows | observed census / guards | item page |
+| --- | --- | --- | --- | --- |
+| D1 frame layout | `Bridge/Authorization.lean` frame repair | `haveSubUids_frame_fits` pins the 48-byte frame; F1 sizes `verify_range=24, verify_ranges=44, have_sub_uids=48, have_range=72`; E2/E3/E4 reach the backend/self-map paths (`ok int 1`/`ok int 0`/`ok int 0`) | authorization gate: 47 reports, 11 guards, 13 body/row rows | [authorization](planning/newuidmap-semantics-authorization.md) §5–§6 |
+| D2a tentative globals | `Sealean/C/Source/Admission/Tentative.lean` | 12 kernel facts T1–T12 and typed-zero allocation of the `nss` tentative globals | authorization census includes 7 definitions and 12 theorems; 47 reports total | [authorization](planning/newuidmap-semantics-authorization.md) §6, [backend](planning/newuidmap-semantics-backend.md) §5 |
+| D2b pinned artifact | `Sealean/C/Source/Admission/Pinned.lean` | 4 kernel facts: `pinned_units_closure`, `pinned_nss_tentative_globals`, `pinned_nss_globals_zero`, `pinned_witness_layout` | pinned gate: 4 theorem reports, 7 approved guards | [pinned](planning/newuidmap-semantics-pinned.md) §3, §5 |
+| D2c pinned witness | `Bridge/Pinned.lean` | 11 theorems and 7 trace rows, including `witness_continuous` and `pinned_witness_delivery` | pinned witness: 11 reports, 8 witness guards, 7 trace rows | [pilot](planning/newuidmap-semantics-pilot.md) §10, [backend](planning/newuidmap-semantics-backend.md) §5 |
+| D3a conversion/formatter contracts | `Bridge/Conversion.lean`, `Bridge/Serialization.lean` | conversion byte-map/parse contracts and formatter contracts F1–F8 | conversion: 32 declarations, 18 contract rows, 8 contract guard rows (plus S0's 5 fixture guards); serialization: 36 reports, 5 census rows, 18 guard rows | [conversion](planning/newuidmap-semantics-conversion.md) §6–§8, [serialization](planning/newuidmap-semantics-serialization.md) §7, §11 |
+| D3b allocation/stable-snapshot/backend contracts | `Bridge/Authorization.lean`, `Bridge/Environment.lean` | allocation, stable-snapshot lookup and derived backend-agreement contracts | backend: 17 reports, 8 guards; environment: 16 reports, 5 census rows, 11 guards | [backend](planning/newuidmap-semantics-backend.md) §2–§7, [environment](planning/newuidmap-semantics-environment.md) §6–§7 |
+| D4 write-request theorem | `Bridge/Write.lean`, `Bridge/WriteRequest.lean` | direct pinned write-request theorem at the captured call boundary, with refusal/allocation and initialized-prefix rows | write: 18 census names, 9 guards, 3 gaps; writereq: 81 census names (4 in `Write.lean` and 77 public declarations in `WriteRequest.lean`), 21 guards | [write](planning/newuidmap-semantics-write.md) §10–§17 |
+| D5 direct boundary publication | `Bridge/Publication.lean` | published direct typed-semantics write-request boundary at the call boundary with explicit exclusions; no relational reconciliation (consumer census found none) | 10 public declarations; final statement and receipt in `docs/planning/newuidmap-semantics-final.md` | `docs/planning/newuidmap-semantics-final.md` |
 
 The S0 pilot does not close, and its four obstructions stand as kernel-checked
 facts: `shippedProgram_no_conversion` (no emitted conversion program; the source
@@ -884,8 +912,8 @@ initialisation rows and `PASS import-deterministic`, and an absent dump is a
 What did not happen is part of the claim: no closure body is executed on the
 source relation; the replay pins import, typing, link tables and initialisation,
 and the admission gate's construct witnesses are hand-built admitted terms, not
-the closure's own bodies; and no raw execution of `main` exists. §18.1 names the
-six measured gaps between this executor and a whole-body execution.
+the closure's own bodies; and no raw execution of `main` exists. §18.1 records X1 as repaired history and names the
+remaining measured gaps X2–X6 between this executor and a whole-body execution.
 
 ## 15. The admission gate
 
@@ -981,7 +1009,7 @@ PASS type xgetpwnam: functions=5 globals=0 expressions=148 statements=77
 PASS type xgetpwuid: functions=5 globals=0 expressions=148 statements=77
 PASS type commonio: functions=49 globals=2 expressions=2483 statements=958
 PASS type open: functions=2 globals=0 expressions=17 statements=5
-PASS type nss: functions=13 globals=0 expressions=372 statements=194
+PASS type nss: functions=13 globals=3 expressions=372 statements=194
 PASS type aprintf: functions=5 globals=0 expressions=76 statements=43
 PASS refuse-pointer-depth-3
 PASS refuse-false-static-assert
@@ -993,6 +1021,10 @@ PASS refuse-asm
 PASS import-deterministic
 PASS mode import
 ```
+
+D2a's typed-zero tentative-global allocation moved the `nss` file-scope
+tentative globals into `typed.globals`, so the historical `globals=0` row must
+not be used as current.
 
 The fourth invocation checks the admission page's §14.10:
 
@@ -1280,15 +1312,16 @@ one host's and one toolchain's observations.
 **E12 — the differential corpus is regression fixtures.** It is not the
 evidence; §17 states the distinction.
 
-### 18.1 The execution successor's measured gaps
+### 18.1 The execution successor's measured gaps and repaired history
 
-Each row below names one measured gap between the admitted closure's execution
-and a whole-body execution of its functions, the fact that pins it, and its
-owner — the execution successor. None is a premise a later theorem may assume.
+X1 records repaired/closed history. X2–X6 each name one measured gap between
+the admitted closure's execution and a whole-body execution of its functions,
+the fact that pins it, and its owner — the execution successor. None is a
+premise a later theorem may assume.
 
 | # | gap | pinning fact |
 | --- | --- | --- |
-| X1 | frame sizing: repaired by the cursor-aligned layout; `have_sub_uids`'s frame is 48 bytes and E2/E3/E4 reach the backend call, then stop at the tentative-static-global gap (`nss_init_started` emitted as `TDecl.global`, not allocated) | `haveSubUids_frame_fits` (`Bridge/Authorization.lean`); S2's E2/E3/E4 now `invalidPointer`; F1 sizes `verify_range=24,verify_ranges=44,have_sub_uids=48,have_range=72` |
+| X1 | repaired/closed history: D1's cursor-aligned layout fixes `have_sub_uids` at 48 bytes (`haveSubUids_frame_fits`) and D2a's typed-zero allocation fixes the tentative globals (`pinned_nss_tentative_globals`, `pinned_nss_globals_zero`); E2/E3/E4 reach backend/self-map paths (`ok int 1`/`ok int 0`/`ok int 0`) and D2c's witness reaches a non-empty decision. Not a current gap. | `haveSubUids_frame_fits` (`Bridge/Authorization.lean`), `pinned_nss_tentative_globals`/`pinned_nss_globals_zero` (`Admission/Pinned.lean`), `witness_continuous` (`Bridge/Pinned.lean`) |
 | X2 | whole-body `write_full`: no committed term, a value-only transfer, no block/heap relation (S4's G1–G3) | `shippedProgram_no_write_full` (`Bridge/Write.lean:195`), `cWriteFull_not_value_determined` (`:500`), `seven_frame_block_outside_source_heap` (`:511`) |
 | X3 | unemitted bodies: no source `Program` and no committed typed unit for the environment and loop bodies, although the closure names them | `shippedProgram_no_env` (`Bridge/Environment.lean:163`); `closure_env_units` (`:173`) is the contrast that the four names are closure members, not that a committed `TypedUnit` exists; [serialization](planning/newuidmap-semantics-serialization.md) §6 |
 | X4 | source extern transitions: `externExec` handles `memcpy` only; `strtoumax`, `have_sub_uids` and `seprintf` fault, two of them with no row | `extern_layer_strtoumax` (`Bridge/Conversion.lean:48`), `externExec_haveSubUids` (`Bridge/Authorization.lean:227`), `externExec_seprintf` (`Bridge/Serialization.lean:482`), `haveSubUids_no_row` (`:218`), `seprintf_not_a_row` (`:528`) |
@@ -1296,8 +1329,23 @@ owner — the execution successor. None is a premise a later theorem may assume.
 | X6 | narrowed typed census: the per-constructor kind→typed-spelling cross-check is not implemented, so the ladder rests on the committed C census and the typed import rows | [coverage](planning/newuidmap-semantics-coverage.md) §8's residual table |
 
 S4's G1–G3 fold into X2 — the missing committed term, the value-only transfer
-and the absent block relation are one gap, not three — so the six rows do not
-double-count.
+and the absent block relation are one gap, not three — so X2–X6 do not
+double-count; X1 is repaired history. X1's F1 sizes
+(`verify_range=24,verify_ranges=44,have_sub_uids=48,have_range=72`) are on the
+[authorization](planning/newuidmap-semantics-authorization.md) page §5–§6, and
+D2c's pinned witness and `witness_continuous` are on the
+[pilot](planning/newuidmap-semantics-pilot.md) page §10.
+
+The published direct typed-semantics write-request boundary is
+`Sealean/Newuidmap/Bridge/Publication.lean` (`PublishedWriteBoundary` and its
+corollaries), ending at the reached `write(2)` call boundary over a coherent
+local-file delegation snapshot. It explicitly excludes kernel installation,
+compiler/binary/ABI/linker/machine-code correspondence, live NSS plugin
+semantics, live `commonio` store equality, whole-body `write_full` execution and
+any heap/block/permission/pointer/bytes relation. The consumer census found no
+consumer requiring relational reconciliation, so it is not claimed; the final
+statement and receipt are recorded in
+[newuidmap-semantics-final.md](planning/newuidmap-semantics-final.md).
 
 **Residuals stated, not fixed.** Three pre-existing residuals stand in place and
 are recorded here. The docstrings at
@@ -1310,8 +1358,15 @@ while that item's runs used `$HOME/r0-build3`; the record's own refinement block
 at §19 legitimately names `$HOME/r0-build2`, the root R0–R8 recorded its gates
 with, so the two are different citations rather than one stale path. Each is a
 documentation or dead-definition defect outside the theorem chain, and none
-changes a theorem.
-X6 is the fourth: the narrowed typed census.
+changes a theorem. X6 remains the narrowed typed census. The frame-sizing and
+tentative-global items formerly listed here are repaired by D1/D2a and recorded
+in X1 as history, not live residuals. Two out-of-owned records retain historical
+wording: `docs/planning/newuidmap-semantics-authorization.md` §9's list of
+earlier pages and counts is historical (the owned pages it names are reconciled
+by this record, and its §5–§6 carry the repaired rows), and
+`docs/planning/ROADMAP.newuidmap-execution.md`'s D1-delivered record retains the
+pre-repair 28-report, 8-guard, 11/11-row counts and tentative-gap prose; neither
+is a current claim.
 
 ## 19. Reproduction of the refinement
 
@@ -1385,53 +1440,57 @@ When the wrapper is absent, the gate capture is the receipt, as it is for R5;
 
 ### The C-semantics bridge and execution checks
 
-The programme's checks, one line each. A command that names no root needs only
-Lean; the `--dumps`/`--source`/`--build` roots are the recorded admission dumps,
-the pinned shadow-utils tree and the configured build, created by
+The final D5 gate command set, one line per check. A command that names no root
+needs only Lean; the `--dumps`/`--source`/`--build` roots are the recorded
+admission dumps, the pinned shadow-utils tree and the configured build, created
+by
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
 §12 with `--build WORK --out OUT`, with the pinned tree cloned as §11 does. The
 recorded runs used `$HOME/shadow-src`, `$HOME/r0-build3` and
 `$HOME/r0-build3/admission`.
 
 ```bash
-# S0: the bridge interface and the conversion census
+# full repository gate
+lake build
+bash tests/checks/axioms.sh
+
+# all nine bridge harnesses and their modes
 bash tests/newuidmap/bridge/conversion/run.sh
-
-# S2: the decision census, the no-sorry scan and the mutation controls
-bash tests/newuidmap/bridge/authorization/run.sh --axioms --nosorry --negative
-
-# S2: the admitted bodies over the recorded dumps, with the body control
-bash tests/newuidmap/bridge/authorization/run.sh --bodies --negative \
+bash tests/newuidmap/bridge/authorization/run.sh \
+  --axioms --nosorry --bodies --negative --docs \
   --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
   --build "$HOME/r0-build3"
-
-# S3: the census and the admitted body's shape over the recorded dumps
+bash tests/newuidmap/bridge/serialization/run.sh
+bash tests/newuidmap/bridge/serialization/run.sh --negative
 bash tests/newuidmap/bridge/serialization/run.sh \
   --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
   --build "$HOME/r0-build3"
-
-# S4: the write-request census, fixtures, digest, gaps and page rows
 bash tests/newuidmap/bridge/write/run.sh --all
-
-# S5: the environment census and its mutation controls
-bash tests/newuidmap/bridge/environment/run.sh --negative
-
-# S6: the flow census, fixtures, digest, gaps and page rows
+bash tests/newuidmap/bridge/writereq/run.sh --all
+bash tests/newuidmap/bridge/environment/run.sh --docs --negative
+bash tests/newuidmap/bridge/backend/run.sh --all
 bash tests/newuidmap/bridge/pilot/run.sh --all
+bash tests/newuidmap/bridge/pinned/run.sh \
+  --axioms --nosorry --pin --docs --negative
+bash tests/newuidmap/bridge/pinned/run.sh \
+  --witness-axioms --witness --witness-negative
 
-# S1: the coverage ladder and the construct-census mutation controls
-bash tests/frontend/semantics-coverage/run.sh --ladder --negative
-
-# S1: the deterministic replay over the recorded dumps
-bash tests/frontend/semantics-coverage/run.sh --replay \
+# coverage, admission docs/import and source gate
+bash tests/frontend/semantics-coverage/run.sh \
+  --ladder --negative --docs --axioms
+bash tests/newuidmap/refinement/admission/run.sh --docs
+bash tests/newuidmap/refinement/admission/run.sh --import \
   --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
   --build "$HOME/r0-build3"
+bash tools/check_parser_source.sh --gate
 ```
 
-Each command is the programme's own check. This record did not re-run the full
-item harnesses: the focused modes §7 records were run on this revision, and every
-other row it states is the row its item page records at the revision the page
-names. The C-semantics runs the item pages record used
+The command set above is the final D5 gate on committed bytes; the observed
+outputs, the admission `--import` rows and the `Publication.lean` receipt are
+recorded in
+[newuidmap-semantics-final.md](planning/newuidmap-semantics-final.md). Each
+command is the programme's own check, and the item pages record their own
+observed rows. The C-semantics runs the item pages record used
 `$HOME/r0-build3` (authorization and coverage, the two pages that name roots).
 The refinement block above writes `$HOME/r0-build2` because that is the root the
 R0–R8 gates were recorded with; the two citations are not interchangeable, and

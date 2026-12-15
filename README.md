@@ -147,16 +147,22 @@ programme continues the refinement and narrows that premise at named boundaries:
 per boundary, under an enumerated interface or heap premise, a kernel-checked
 theorem relates the transcription to the theory, and, where an executor run
 exists, a successful executor run to the source relation, at one stated
-observable, while the whole-body execution of a closure function and a single
-raw run of `main` remain measured and open. Neither part
+observable, while the whole-body execution of a closure function and a single raw run of `main` remain measured and open. Neither part
 claims compiler, binary, ABI, linker, machine-code or kernel-application
-correspondence.
+correspondence. The published direct typed-semantics boundary in
+`Sealean/Newuidmap/Bridge/Publication.lean` states the write-request theorem over
+a coherent local-file delegation snapshot, ending at the reached `write(2)` call
+boundary, with explicit exclusions (no kernel installation, compiler, binary, ABI,
+linker or machine-code correspondence, live NSS plugin semantics, live
+`commonio` store equality, whole-body `write_full` execution or
+heap/block/permission/pointer/bytes relation) and no relational reconciliation,
+because the consumer census found no consumer requiring it.
 
 - [docs/newuidmap.md](docs/newuidmap.md) — the programme record: the model theorem chain, axioms, source gates, build and differential results and boundary, and §13–§19's refinement theorem, axioms, admission gate, trusted contracts and exclusions.
 - [docs/planning/ROADMAP.newuidmap.md](docs/planning/ROADMAP.newuidmap.md) — the N0–N14 work DAG.
 - [docs/planning/ROADMAP.newuidmap-refinement.md](docs/planning/ROADMAP.newuidmap-refinement.md) — the R0–R8 refinement DAG.
 - [docs/planning/ROADMAP.newuidmap-semantics.md](docs/planning/ROADMAP.newuidmap-semantics.md) — the S0–S7 C-semantics bridge DAG.
-- Bridge item pages: [reference and conversion](docs/planning/newuidmap-semantics.md), [coverage](docs/planning/newuidmap-semantics-coverage.md), [authorization](docs/planning/newuidmap-semantics-authorization.md), [serialization](docs/planning/newuidmap-semantics-serialization.md), [write](docs/planning/newuidmap-semantics-write.md), [environment](docs/planning/newuidmap-semantics-environment.md) and [pilot](docs/planning/newuidmap-semantics-pilot.md).
+- Bridge item pages: [reference](docs/planning/newuidmap-semantics.md), [coverage](docs/planning/newuidmap-semantics-coverage.md), [authorization](docs/planning/newuidmap-semantics-authorization.md), [conversion](docs/planning/newuidmap-semantics-conversion.md), [serialization](docs/planning/newuidmap-semantics-serialization.md), [pinned](docs/planning/newuidmap-semantics-pinned.md), [backend](docs/planning/newuidmap-semantics-backend.md), [write](docs/planning/newuidmap-semantics-write.md), [environment](docs/planning/newuidmap-semantics-environment.md), [pilot](docs/planning/newuidmap-semantics-pilot.md) and [final published boundary](docs/planning/newuidmap-semantics-final.md).
 - Refinement item pages: [admission](docs/planning/newuidmap-refinement-admission.md), [importer](docs/planning/newuidmap-refinement-importer.md), [ABI](docs/planning/newuidmap-refinement-abi.md), [extern contracts](docs/planning/newuidmap-refinement-extern.md), [units](docs/planning/newuidmap-refinement-units.md), [pilot](docs/planning/newuidmap-refinement-pilot.md) and [environment](docs/planning/newuidmap-refinement-env.md).
 - [docs/planning/newuidmap-policy.md](docs/planning/newuidmap-policy.md) — `Covers`/`Authorized` and the endpoint decision.
 - [docs/planning/newuidmap-source-pin.md](docs/planning/newuidmap-source-pin.md) — the shadow-utils pin and LP64 profile.
@@ -182,8 +188,8 @@ from a cached build.
 The newuidmap refinement and C-semantics bridge gates are conditional and are not
 part of `lake build`: the refinement gates
 `tests/newuidmap/refinement/admission/run.sh` and
-`tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the six bridge harnesses
-`tests/newuidmap/bridge/{conversion,authorization,serialization,write,environment,pilot}/run.sh`,
+`tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the nine bridge harnesses
+`tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned}/run.sh`,
 and the semantics-coverage gate `tests/frontend/semantics-coverage/run.sh`. The
 modes that read the admitted closure need the recorded admission dumps, the
 pinned shadow-utils tree and the configured build.

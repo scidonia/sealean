@@ -34,8 +34,9 @@ boundary, the same posture S2–S4 take.
   no source `Program` or flow-execution claim (D2c's pinned typed execution
   witness is separate and §10 records it, not a source `Program` run); no raw
   executor run of the closure's bodies on the source tree; no heap or block correspondence between `WState.obj.mem` and the
-  source `Mem`; no kernel-checked `outOfBounds` for `have_sub_uids` (that fault
-  is S2's measured row, §4); no compiler, binary, ABI, linker or machine-code
+  source `Mem`; no kernel-checked `outOfBounds` for `have_sub_uids` (that
+  historical fault was repaired by D1; §4 records the history); no compiler,
+  binary, ABI, linker or machine-code
   correspondence; no kernel application; no claim about the target file.
 - **Owned paths.** `Sealean/Newuidmap/Bridge/Pilot.lean`,
   `tests/newuidmap/bridge/pilot/`, and this page.
@@ -142,14 +143,14 @@ The pinned typed execution witness in §10 is separate from S6's source-Program
 obstruction O1–O3: it runs the actual imported bodies over the committed typed
 artifact through the typed executor, not a source `Program`.
 
-The frame fault itself is **S2's measured row**, not a theorem of this item:
-the old `openFrame` packed sizing allocated 45 bytes while the `.decl` handler
-places `status` at `alignTo 41 4 = 44` with extent four, ending at 48. The
-frame-layout repair sizes frames by the same cursor-alignment rule, so the
-frame is 48 bytes and the body reaches the backend call
+The old packed `openFrame` 45-byte frame for `have_sub_uids` was a measured S2
+row, not a theorem of this item; it was repaired by D1's cursor-aligned layout to
+48 bytes (`haveSubUids_frame_fits`), and the tentative `nss` globals were
+repaired by D2a (`pinned_nss_tentative_globals`, `pinned_nss_globals_zero`).
+E2 reaches the self-map branch and E3/E4 reach the backend/refusal paths, with
+no current frame or tentative-global obstruction
 ([newuidmap-semantics-authorization.md](newuidmap-semantics-authorization.md)
-§5). O3 records the arithmetic of that repair; the imported-body bound is
-`haveSubUids_frame_fits` in `Bridge/Authorization.lean`.
+§5–§6). O3 remains the recorded arithmetic of the historical measurement.
 
 The serializer's gap is S3's: `seprintf` has no row and no transition
 (`sStep_seprintf_faults`, `Bridge/Serialization.lean:511`), and the frozen
@@ -185,7 +186,7 @@ the two-row request, and `Fixtures.lean:26` decides
 | level | state |
 | --- | --- |
 | parse | transcription equality all-input (`getMapRanges_refines`); the C conversion is S0's measured obstruction; `flow_getMapRanges` states the C parse equation from the `parseRows = some rs` premise |
-| authorization | S2's decision equality and rejections all-input at `BackendAgrees`; the frame fault was repaired by D1/D2a and the pinned typed-execution witness in §10 reaches a non-empty decision |
+| authorization | S2's decision equality and rejections all-input at `BackendAgrees`; D1's frame repair and D2a's tentative-global repair are in place, and D2c §10's pinned typed-execution witness reaches a non-empty decision |
 | serializer | S3's transfer to `SourceRequestBytes` conditional on `ExecutorRefines` and the run, the value, the payload and heap agreement; `seprintf` has no transition or row |
 | write | S4's transcription side all-input three-way, the two concrete `write` steps, and the value-only executor transfer; G1–G3 open |
 | flow | the six outcomes composed at the per-unit boundary; O1–O3 pin the absent raw run |
@@ -206,8 +207,9 @@ about a raw execution of `main`.
   recorded Cabs dumps, and the recorded dumps' correspondence to the pinned
   source (S1 §2). S2's interface premise is trusted as stated: the backend
   answers agree with `haveSubUids` and a positive answer covers the interval.
-- **Measured, not trusted.** The `have_sub_uids` frame fault (S2's harness row),
-  the admitted body shapes (S1/S3's gate rows), and the absence of a block
+- **Measured, not trusted.** The `have_sub_uids` frame fault is historical (S2's
+  harness row, repaired by D1), not a current measurement; the admitted body
+  shapes (S1/S3's gate rows), and the absence of a block
   correspondence (an inspection claim with anchors, S1 §5, S4 §6).
 - **Excluded, unchanged.** Compiler, binary, ABI, linker and machine-code
   correspondence; kernel application of a mapping; the NSS plugin; live and
@@ -307,8 +309,9 @@ its set fails the gate. No module in the change carries `sorryAx`, `sorry`, an
   zero-payload witness by `rfl`, but no block correspondence between the
   executor's `WState.obj.mem` and the source `Mem` is proved, and the identity
   reading is false (`seven_frame_block_outside_source_heap`).
-- That `have_sub_uids` faults `outOfBounds` by a kernel theorem of this item:
-  S2 measured it, and O3 records its arithmetic, not the body reduction.
+- That `have_sub_uids` faults `outOfBounds`: that was the historical S2
+  measurement, repaired by D1; no current `outOfBounds` theorem is claimed, and
+  O3 records the historical arithmetic only.
 - That the request buffer is the executor's buffer or one heap; §3 keeps the
   model's `buf'`/`m'` and the executor's `buf`/`st'` separate.
 - That the source layer observes `errno` the `write_full` body reads; the
@@ -385,9 +388,11 @@ artifact and its manifest/regeneration pin, Clang AST/layout dumps and the
 recorded atomic shim, the pinned admission elaboration, and the 85 frozen
 extern contracts. Not claimed: no source `Program` for the pinned units, no
 compiler/ABI/binary/linker/machine/kernel-installation correspondence, no live
-NSS/plugin/store equality, no general conversion/formatter/allocation/file
-contracts (D3a/D3b), no all-input write-request theorem (D4), and no relational
-reconciliation (D5). `verify_ranges` is reached only via the pinned address and
+NSS/plugin/store equality; the general contracts are D3a/D3b's, the pinned
+all-input write-request theorem is D4's (`Bridge/WriteRequest.lean`), the
+published direct boundary is D5's (`Bridge/Publication.lean`), and relational
+reconciliation is not claimed because no consumer requires it. `verify_ranges`
+is reached only via the pinned address and
 indirect dispatch. The pinned page (§6) records the pinned artifact's scope;
 this section records the typed-execution witness.
 

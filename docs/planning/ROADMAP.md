@@ -598,7 +598,8 @@ only through that premise — and its axioms, the admission gate reproduction, t
 trusted contracts and assumptions,
 the corpus demoted to regression fixtures, and the revised exclusions; the item
 pages [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) and
-its six siblings are normative for their own statements. The gates are
+its sibling item pages under `docs/planning/newuidmap-refinement-*.md` are
+normative for their own statements. The gates are
 `tests/newuidmap/refinement/admission/run.sh` (modes `--closure`, `--registry`,
 `--negative`, `--witness`, `--import`, `--docs`),
 `tests/newuidmap/refinement/units/run.sh`,
@@ -636,10 +637,11 @@ is [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md).
 
 ### Delivery status
 
-The programme's S0–S6 items are delivered, and sections 13–19 of
-[../newuidmap.md](../newuidmap.md) record them; the item pages
-[newuidmap-semantics.md](newuidmap-semantics.md) and its six siblings are
-normative for their own statements. The delivered result is the reference
+The programme's S0–S6 items and the D1–D5 execution and publication items are
+delivered, and sections 13–19 of [../newuidmap.md](../newuidmap.md) record them;
+the item pages [newuidmap-semantics.md](newuidmap-semantics.md) and its sibling
+item pages under `docs/planning/newuidmap-semantics-*.md` are normative for their
+own statements. The delivered result is the reference
 decision (execution over the source relation `SStep`), S1's executor-refinement
 branch — the admitted typed IR retained as the executable, with the
 executor-refinement predicate `ExecutorRefines` (returned value only) stated and
@@ -653,12 +655,16 @@ this record.
 The transcription premise is not replaced. It stands at T3 and is narrowed at
 those boundaries under the enumerated interface and heap premises — S2's backend
 interface, S3's transfer premises, S5's projection and S1's value-only
-observable — and the six gaps of the record's section 18.1, from frame sizing to
-the narrowed typed census, remain the execution successor's: no whole-body
-execution of a closure function and no raw execution of `main` is proved. The
-exclusions above are unchanged.
+observable — and the remaining gaps of §18.1 (X2–X6, with X1 recorded as
+repaired history), including the narrowed typed census, remain the execution
+successor's: no whole-body execution of a closure function and no raw execution
+of `main` is proved. The exclusions above are unchanged. The published direct
+typed-semantics write-request boundary is D5's
+(`Sealean/Newuidmap/Bridge/Publication.lean`), recorded in
+[newuidmap-semantics-final.md](newuidmap-semantics-final.md); no consumer
+required relational reconciliation, so it is not claimed.
 
-The gates are `tests/newuidmap/bridge/*/run.sh` (six harnesses),
+The gates are `tests/newuidmap/bridge/*/run.sh` (nine harnesses),
 `tests/frontend/semantics-coverage/run.sh` (its `--ladder`, `--replay`,
 `--docs` and `--axioms` modes), and the refinement gates
 `tests/newuidmap/refinement/admission/run.sh` with

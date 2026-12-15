@@ -116,7 +116,7 @@ are enumerated; and the corpus remains regression fixtures.
     {
       "id": "S2",
       "title": "Authorization bridge",
-      "outcome": "The C semantics' execution of the authorization functions (`have_sub_uids`, `have_range`, `verify_range`) has the same observable as the transcription and the `Covers`/`Verify` decision for all admitted inputs under the backend-agreement interface (`BackendAgrees` + `Verifier.sound`), including the rejection cases; the raw executor's frame fault is the measured obstruction, owned by the execution successor; kernel receipt.",
+      "outcome": "The C semantics' execution of the authorization functions (`have_sub_uids`, `have_range`, `verify_range`) has the same observable as the transcription and the `Covers`/`Verify` decision for all admitted inputs under the backend-agreement interface (`BackendAgrees` + `Verifier.sound`), including the rejection cases; the raw executor's former frame fault was repaired by D1's cursor-aligned layout and D2a's tentative-global allocation, while the raw all-input executor decision theorem remains open; kernel receipt.",
       "dependsOn": [
         "S1"
       ],
@@ -129,7 +129,7 @@ are enumerated; and the corpus remains regression fixtures.
       "workflow": "lean-proof",
       "evidence": [
         "kernel receipt",
-        "the interface-conditioned all-input authorization bridge, with the measured raw-executor frame fault and obstruction facts",
+        "the interface-conditioned all-input authorization bridge, with the repaired frame-fault history and obstruction facts",
         "the rejection cases"
       ],
       "commit": "semantics: bridge the authorization to the C semantics"
@@ -199,7 +199,7 @@ are enumerated; and the corpus remains regression fixtures.
     {
       "id": "S6",
       "title": "Pilot flow bridge",
-      "outcome": "The C semantics' execution of the actual `newuidmap` flow (argv and the snapshot through the verifier and serializer to the model's `write_full` `Step`) has the same observable as `pilot_compose` at the composition boundary, including rejection and allocation failure; a single raw all-input execution of `main` is measured as obstructed (S0's parse gap, S2's frame fault, S3's conditional transfer, S4's G1-G3) and recorded for the execution successor; kernel receipt.",
+      "outcome": "The C semantics' execution of the actual `newuidmap` flow (argv and the snapshot through the verifier and serializer to the model's `write_full` `Step`) has the same observable as `pilot_compose` at the composition boundary, including rejection and allocation failure; a single raw all-input execution of `main` is measured as obstructed (S0's parse gap, S2's former frame fault (repaired by D1/D2a; raw all-input decision open), S3's conditional transfer, S4's G1-G3) and recorded for the execution successor; kernel receipt.",
       "dependsOn": [
         "S2",
         "S3",

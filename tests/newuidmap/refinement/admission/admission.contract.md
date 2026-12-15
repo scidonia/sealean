@@ -374,7 +374,7 @@ row for each closure unit in table order — `newuidmap`, `get_pid`, `getdef`,
 `commonio`, `open`, `nss`, `aprintf` — with the shimmed unit's row pinned at
 
 ```text
-PASS type nss: functions=13 globals=0 expressions=372 statements=194
+PASS type nss: functions=13 globals=3 expressions=372 statements=194
 ```
 
 (the other rows print their own counts). The refusal rows and the total follow:
@@ -388,6 +388,10 @@ PASS refuse-union
 PASS refuse-asm
 25 passed, 0 failed
 ```
+
+D2a's typed-zero tentative-global allocation moved the `nss` file-scope
+tentative globals into `typed.globals`, so the historical `globals=0` row must
+not be used as current.
 
 The `system-layouts` agreement prints no row of its own, but it is checked
 first and contributes one to the counter: a passing run therefore prints 24
