@@ -5908,6 +5908,171 @@ private theorem tExpr_cond_decomp (e : TExpr)
     e = .cond (tExprCondC e) (tExprCondA e) (tExprCondB e) (tExprCondTy e) := by
   rcases h with ⟨c, a, b, ty, rfl⟩; rfl
 
+/-! ### a2i statement-expression compiled-body projections -/
+
+private def gmrA2iExpr (pc : Nat) : TExpr := tExprBinLhs (gmrJfCond pc)
+private def gmrA2iBody (pc : Nat) : List TStmt := tExprStmtBody (gmrA2iExpr pc)
+private def gmrA2iVal (pc : Nat) : Option TExpr := tExprStmtVal (gmrA2iExpr pc)
+private def gmrA2iTy (pc : Nat) : CTy := tExprStmtTy (gmrA2iExpr pc)
+
+private def gmrA2iCode (pc : Nat) : List Instr :=
+  match compileBody (gmrA2iBody pc) with
+  | .ok c => c
+  | .error _ => []
+
+private def a2iInstrAt (pc idx : Nat) : Option Instr := (gmrA2iCode pc)[idx]?
+
+private def a2iDeclName (pc idx : Nat) : String :=
+  match a2iInstrAt pc idx with | some (.decl n _ _) => n | _ => ""
+private def a2iDeclTy (pc idx : Nat) : CTy :=
+  match a2iInstrAt pc idx with | some (.decl _ t _) => t | _ => .i32
+private def a2iDeclInit (pc idx : Nat) : Option TInit :=
+  match a2iInstrAt pc idx with | some (.decl _ _ i) => i | _ => none
+
+private def a2iEvalAt (pc idx : Nat) : TExpr :=
+  match a2iInstrAt pc idx with | some (.eval e) => e | _ => .intConst 0 .i32
+
+private def a2iJfCondAt (pc idx : Nat) : TExpr :=
+  match a2iInstrAt pc idx with | some (.jumpIfFalse e _) => e | _ => .intConst 0 .i32
+private def a2iJfPcAt (pc idx : Nat) : Nat :=
+  match a2iInstrAt pc idx with | some (.jumpIfFalse _ p) => p | _ => 0
+
+private theorem gmr_a2i_compile_28 :
+    compileBody (gmrA2iBody 28) = .ok (gmrA2iCode 28) := by rfl
+private theorem gmr_a2i_compile_37 :
+    compileBody (gmrA2iBody 37) = .ok (gmrA2iCode 37) := by rfl
+private theorem gmr_a2i_compile_46 :
+    compileBody (gmrA2iBody 46) = .ok (gmrA2iCode 46) := by rfl
+
+private theorem gmr_a2i_len_28 : (gmrA2iCode 28).length = 10 := by rfl
+private theorem gmr_a2i_len_37 : (gmrA2iCode 37).length = 10 := by rfl
+private theorem gmr_a2i_len_46 : (gmrA2iCode 46).length = 10 := by rfl
+
+private theorem gmr_a2i_28_0 :
+    (gmrA2iCode 28)[0]? = some (.decl (a2iDeclName 28 0)
+      (a2iDeclTy 28 0) (a2iDeclInit 28 0)) := by rfl
+private theorem gmr_a2i_28_1 :
+    (gmrA2iCode 28)[1]? = some (.decl (a2iDeclName 28 1)
+      (a2iDeclTy 28 1) (a2iDeclInit 28 1)) := by rfl
+private theorem gmr_a2i_28_2 :
+    (gmrA2iCode 28)[2]? = some (.decl (a2iDeclName 28 2)
+      (a2iDeclTy 28 2) (a2iDeclInit 28 2)) := by rfl
+private theorem gmr_a2i_28_3 :
+    (gmrA2iCode 28)[3]? = some (.decl (a2iDeclName 28 3)
+      (a2iDeclTy 28 3) (a2iDeclInit 28 3)) := by rfl
+private theorem gmr_a2i_28_4 :
+    (gmrA2iCode 28)[4]? = some (.decl (a2iDeclName 28 4)
+      (a2iDeclTy 28 4) (a2iDeclInit 28 4)) := by rfl
+private theorem gmr_a2i_28_5 :
+    (gmrA2iCode 28)[5]? = some (.eval (a2iEvalAt 28 5)) := by rfl
+private theorem gmr_a2i_28_6 :
+    (gmrA2iCode 28)[6]? = some (.jumpIfFalse (a2iJfCondAt 28 6) (a2iJfPcAt 28 6)) := by rfl
+private theorem gmr_a2i_28_7 :
+    (gmrA2iCode 28)[7]? = some (.eval (a2iEvalAt 28 7)) := by rfl
+private theorem gmr_a2i_28_8 :
+    (gmrA2iCode 28)[8]? = some .nop := by rfl
+private theorem gmr_a2i_28_9 :
+    (gmrA2iCode 28)[9]? = some (.eval (a2iEvalAt 28 9)) := by rfl
+
+private theorem gmr_a2i_37_0 :
+    (gmrA2iCode 37)[0]? = some (.decl (a2iDeclName 37 0)
+      (a2iDeclTy 37 0) (a2iDeclInit 37 0)) := by rfl
+private theorem gmr_a2i_37_1 :
+    (gmrA2iCode 37)[1]? = some (.decl (a2iDeclName 37 1)
+      (a2iDeclTy 37 1) (a2iDeclInit 37 1)) := by rfl
+private theorem gmr_a2i_37_2 :
+    (gmrA2iCode 37)[2]? = some (.decl (a2iDeclName 37 2)
+      (a2iDeclTy 37 2) (a2iDeclInit 37 2)) := by rfl
+private theorem gmr_a2i_37_3 :
+    (gmrA2iCode 37)[3]? = some (.decl (a2iDeclName 37 3)
+      (a2iDeclTy 37 3) (a2iDeclInit 37 3)) := by rfl
+private theorem gmr_a2i_37_4 :
+    (gmrA2iCode 37)[4]? = some (.decl (a2iDeclName 37 4)
+      (a2iDeclTy 37 4) (a2iDeclInit 37 4)) := by rfl
+private theorem gmr_a2i_37_5 :
+    (gmrA2iCode 37)[5]? = some (.eval (a2iEvalAt 37 5)) := by rfl
+private theorem gmr_a2i_37_6 :
+    (gmrA2iCode 37)[6]? = some (.jumpIfFalse (a2iJfCondAt 37 6) (a2iJfPcAt 37 6)) := by rfl
+private theorem gmr_a2i_37_7 :
+    (gmrA2iCode 37)[7]? = some (.eval (a2iEvalAt 37 7)) := by rfl
+private theorem gmr_a2i_37_8 :
+    (gmrA2iCode 37)[8]? = some .nop := by rfl
+private theorem gmr_a2i_37_9 :
+    (gmrA2iCode 37)[9]? = some (.eval (a2iEvalAt 37 9)) := by rfl
+
+private theorem gmr_a2i_46_0 :
+    (gmrA2iCode 46)[0]? = some (.decl (a2iDeclName 46 0)
+      (a2iDeclTy 46 0) (a2iDeclInit 46 0)) := by rfl
+private theorem gmr_a2i_46_1 :
+    (gmrA2iCode 46)[1]? = some (.decl (a2iDeclName 46 1)
+      (a2iDeclTy 46 1) (a2iDeclInit 46 1)) := by rfl
+private theorem gmr_a2i_46_2 :
+    (gmrA2iCode 46)[2]? = some (.decl (a2iDeclName 46 2)
+      (a2iDeclTy 46 2) (a2iDeclInit 46 2)) := by rfl
+private theorem gmr_a2i_46_3 :
+    (gmrA2iCode 46)[3]? = some (.decl (a2iDeclName 46 3)
+      (a2iDeclTy 46 3) (a2iDeclInit 46 3)) := by rfl
+private theorem gmr_a2i_46_4 :
+    (gmrA2iCode 46)[4]? = some (.decl (a2iDeclName 46 4)
+      (a2iDeclTy 46 4) (a2iDeclInit 46 4)) := by rfl
+private theorem gmr_a2i_46_5 :
+    (gmrA2iCode 46)[5]? = some (.eval (a2iEvalAt 46 5)) := by rfl
+private theorem gmr_a2i_46_6 :
+    (gmrA2iCode 46)[6]? = some (.jumpIfFalse (a2iJfCondAt 46 6) (a2iJfPcAt 46 6)) := by rfl
+private theorem gmr_a2i_46_7 :
+    (gmrA2iCode 46)[7]? = some (.eval (a2iEvalAt 46 7)) := by rfl
+private theorem gmr_a2i_46_8 :
+    (gmrA2iCode 46)[8]? = some .nop := by rfl
+private theorem gmr_a2i_46_9 :
+    (gmrA2iCode 46)[9]? = some (.eval (a2iEvalAt 46 9)) := by rfl
+
+private theorem ev_pure_bind_apply {α β : Type} (a : α) (g : α → EvalM β) (st : WState) :
+    ((EvalM.pure a) >>= g) st = g a st := by
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind EvalM.pure
+  rfl
+
+private theorem gmr_blockWith_some
+    (ctx : ExecCtx) (o : ExternOracle) (m : Machine) (fuel : Nat)
+    (body : List TStmt) (code : List Instr) (st st' : WState) (last : Option Val)
+    (hcomp : compileBody body = .ok code)
+    (hrun : m.run fuel (.enterScope :: (code ++ [.exitScope])) 0 none st =
+      .ok (st', .normal, some last)) :
+    blockWith ctx o m (fuel + 1) body st = .ok (st', .normal, some last) := by
+  unfold blockWith
+  simp only [hcomp, ev_pure_bind_apply, totality_evalM_get_bind]
+  rw [hrun]
+  rfl
+
+private theorem gmr_evalExpr_stmtExpr_rfl
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (body : List TStmt) (value : Option TExpr) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.stmtExpr body value ty) =
+      (do
+        let last ← h.block fuel body
+        match value with
+        | some _ =>
+            match last with
+            | some v => convertM ty v
+            | none => EvalM.fail .undefinedValue
+        | none => EvalM.pure .undef : EvalM Val) := rfl
+
+private theorem gmr_eval_stmtExpr_some
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (body : List TStmt) (e : TExpr) (ty : CTy)
+    (st st' st'' : WState) (last v' : Val)
+    (hblock : h.block fuel body st = .ok (st', .normal, some (some last)))
+    (hconv : convertM ty last st' = .ok (st'', .normal, some v')) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.stmtExpr body (some e) ty) st = .ok (st'', .normal, some v') := by
+  rw [gmr_evalExpr_stmtExpr_rfl]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hblock]
+  dsimp only
+  rw [hconv]
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
