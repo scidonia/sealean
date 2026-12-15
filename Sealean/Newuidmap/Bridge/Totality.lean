@@ -6556,6 +6556,54 @@ private theorem gmr_eval_max_const
   unfold gmrA2iMaxConstExpr
   rfl
 
+private theorem gmr_evalExpr_memberPtr_none_direct
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (base : TExpr) (record field : String) (offset : Nat) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.memberPtr base record field offset none none ty) =
+      (do
+        let lv ← Sealean.C.Source.Admission.evalLValue ctx h fuel
+          (.memberPtr base record field offset none none ty)
+        readLValue lv : EvalM Val) := rfl
+
+private theorem gmr_eval_memberPtr_read_u64_m
+    (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (field : String) (fieldOff : Nat) (l : Int)
+    (st : WState) (f : Frame) (mapBlk : Block) (mapOff : Offset)
+    (hframe : st.frames.head? = some f)
+    (hloc : f.local? "m" = some { off := 32, ty := .ptr (.record "map_range" 24 8) })
+    (hload : loadScalar st.obj { block := f.block, off := 32 }
+      (.ptr (.record "map_range" 24 8)) = .ok (.ptr mapBlk mapOff))
+    (hloadField : loadScalar st.obj { block := mapBlk, off := mapOff + fieldOff } .u64 =
+      .ok (.int l)) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 3)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" field fieldOff none none .u64) st =
+      .ok (st, .normal, some (.int l)) := by
+  have hbase : Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
+      (.ident "m" .local (.ptr (.record "map_range" 24 8))) st =
+      .ok (st, .normal, some (.ptr mapBlk mapOff)) :=
+    gmr_eval_local_scalar ctx h fuel "m" (.ptr (.record "map_range" 24 8))
+      st f { off := 32, ty := .ptr (.record "map_range" 24 8) }
+      (.ptr mapBlk mapOff) (.ptr (.record "map_range" 24 8))
+      hframe hloc (by rfl) (by rfl) hload
+  have hlv : Sealean.C.Source.Admission.evalLValue ctx h (fuel + 2)
+      (.memberPtr (.ident "m" .local (.ptr (.record "map_range" 24 8)))
+        "map_range" field fieldOff none none .u64) st =
+      .ok (st, .normal, some ({ ref := { block := mapBlk, off := mapOff + fieldOff }, ty := .u64, bit := none } : Sealean.C.Source.Admission.LValue)) := by
+    rw [gmr_evalLValue_memberPtr_none_direct ctx h (fuel + 1) _ "map_range" field fieldOff .u64]
+    rw [totality_evalM_bind_apply]
+    unfold EvalM.bind
+    rw [hbase]
+    dsimp only
+    rw [totality_evalM_pure_apply]
+  rw [gmr_evalExpr_memberPtr_none_direct ctx h (fuel + 2) _ "map_range" field fieldOff .u64]
+  rw [totality_evalM_bind_apply]
+  unfold EvalM.bind
+  rw [hlv]
+  dsimp only
+  exact readLValue_scalar st { ref := { block := mapBlk, off := mapOff + fieldOff }, ty := .u64, bit := none } .u64 (.int l) rfl rfl rfl hloadField
+
 theorem pinned_get_map_ranges_total
     {ctx : ExecCtx} {o : ExternOracle} {st : WState}
     {rangesArg argcArg : Int} {argvBlk : Block}
