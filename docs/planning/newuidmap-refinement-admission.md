@@ -749,15 +749,18 @@ prints the bare `PASS init program`; each unit row prints its own
 
 The gate is `tests/newuidmap/refinement/admission/run.sh`. Four invocations
 were recorded from the repository root on the recording host; each exits 0
-when every selected mode passed. These four blocks and their pass totals are
-historical recordings from the admission gate run with the configured build,
-not current D5 observations. The D5 final gate did not run the `--witness` or
-`--import` invocations: `shim-nss.sh` requires a configured build directory
-holding `config.h`, and the configured build tree and raw `config.h` are
-unavailable. The final gate ran `--closure --registry --negative --source DIR`,
-`--docs`, and direct `TypeRun.lean` over the recorded dumps and the NSS root;
-that direct run produced the current
-`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row.
+when every selected mode passed. Their blocks below are labelled by provenance.
+The D5 final gate reran `--closure --registry --negative --source DIR` and
+`--docs`, and ran direct `TypeRun.lean` over the recorded dumps and the NSS
+root; that direct run produced the current
+`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row. The
+D5 final gate did not rerun `--witness` or `--import`: `shim-nss.sh` requires a
+configured build directory holding `config.h`, and the configured build tree
+and raw `config.h` are unavailable. The first block and the `--docs` block
+below are the final-gate observations; the `--witness` invocation is
+historical. In the `--import` block below, the `nss` row is the current direct
+`TypeRun.lean` observation over the recorded dumps and NSS root; every other
+row in that block is the historical configured-build recording.
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -818,8 +821,10 @@ expression driver's own `53 passed, 0 failed`; then the 36 statement rows,
 `PASS init program`, the 18 `PASS init <unit>: globals=<n> strings=<m>` rows,
 ending with `55 passed, 0 failed`; then `PASS mode witness`.
 
-**Historical recording.** The third invocation types and initialises the
-imported units twice:
+**The `--import` invocation.** It was not rerun in the D5 final gate. Its
+displayed block carries the historical configured-build rows, except the
+current `nss` row observed by direct `TypeRun.lean` over the recorded dumps and
+NSS root:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -858,11 +863,12 @@ PASS import-deterministic
 PASS mode import
 ```
 
+The historical configured-build run printed the `nss` row with `globals=0`;
 D2a's typed-zero tentative-global allocation moved the `nss` file-scope
-tentative globals into `typed.globals`, so the historical `globals=0` row must
-not be used as current.
+tentative globals into `typed.globals`, and the current direct `TypeRun.lean`
+row is the `globals=3` row displayed above.
 
-The fourth invocation checks this section:
+The fourth invocation checks this section and was part of the D5 final gate:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh --docs

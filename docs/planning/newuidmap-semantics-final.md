@@ -1,6 +1,9 @@
 # newuidmap C-semantics bridge: the published final boundary
 
-This page records D5 of [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md):
+This page records D5 of
+[ROADMAP.newuidmap-execution.md](ROADMAP.newuidmap-execution.md) and the
+predecessor S0–S7 semantics roadmap
+[ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md):
 the published direct typed-semantics write-request boundary in
 `Sealean/Newuidmap/Bridge/Publication.lean`, its exact statements, trust
 boundary, exclusions, consumed contracts, kernel receipt and pure-axiom census,
@@ -235,7 +238,7 @@ The published boundary consumes these existing declarations unchanged:
 `Sealean/Newuidmap/Bridge/Environment.lean`'s `StableDelegationSnapshot`
 (`:182`), `stableSnapshot_coherent` (`:205`),
 `stableSnapshot_haveRange_sound` (`:238`) and
-`stableSnapshot_haveRange_complete` (`:248`); and
+`stableSnapshot_haveRange_complete` (`:247`); and
 `Sealean/Newuidmap/Bridge/Write.lean`'s `cWriteFull_bytes_spec` (`:76`),
 `writePost_outcome` (`:95`), `writeTranscribe_witness` (`:518`) and
 `requestBytes_decode` (`:544`).
@@ -454,16 +457,27 @@ assume.
 
 ## 7. Reproduction checks
 
-The final D5 gate command set, one line per check. The `--dumps`, `--source`,
-`--build` and `--nss` roots are the recorded admission dumps, the pinned
-shadow-utils tree, the configured build and the NSS root; the recorded
-repository roots are `$HOME/r0-build3/admission`, `$HOME/shadow-src` and
-`$HOME/r0-build3`, and the commands below write the same roots with
-`$HOME`-relative placeholders. The pinned shadow-utils tree's expected HEAD is
+The final D5 gate command set, one line per check. The commands use the
+recorded worker inputs below: `DUMPS` is the recorded AST/layout dump root,
+`NSS` the shim NSS dump root, `SOURCE_CHECKOUT` the pinned shadow-utils
+checkout, and `SOURCE_ROOT`/`BUILD_ROOT` the AST-embedded path-prefix filters
+(their directories need not exist for the importer; the configured build
+directory holding `config.h` is unavailable). The pinned shadow-utils
+checkout's expected HEAD is
 `038dee1daf6f100f1c5f290d70c0f2aff79c6b37`. If any expected root or file is
 missing or has the wrong identity, stop and record the failed preflight command
 and output as an evidence question; never fabricate a passing row and never
-delete or relocate caches. A command that names no root needs only Lean.
+delete or relocate caches. A command that names no root needs only Lean. The
+earlier item-page runs used their recorded `$HOME/r0-build3` roots, distinct
+from these final gate worker inputs.
+
+```text
+DUMPS=/tmp/dumps
+NSS=/tmp/nss
+SOURCE_CHECKOUT=/tmp/shadow-src
+SOURCE_ROOT=/home/sa_109093299163291667573/shadow-bootstrap
+BUILD_ROOT=/home/sa_109093299163291667573/build-shadow-r0
+```
 
 The admission `--import` and `--witness` modes are not in the command set
 below. `tests/newuidmap/refinement/admission/shim-nss.sh` requires a configured
@@ -482,13 +496,13 @@ bash tests/checks/axioms.sh
 bash tests/newuidmap/bridge/conversion/run.sh
 bash tests/newuidmap/bridge/authorization/run.sh \
   --axioms --nosorry --bodies --negative --docs \
-  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
-  --build "$HOME/r0-build3" --nss "$HOME/nss"
+  --dumps "$DUMPS" --source "$SOURCE_ROOT" \
+  --build "$BUILD_ROOT" --nss "$NSS"
 bash tests/newuidmap/bridge/serialization/run.sh
 bash tests/newuidmap/bridge/serialization/run.sh --negative
 bash tests/newuidmap/bridge/serialization/run.sh \
-  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
-  --build "$HOME/r0-build3"
+  --dumps "$DUMPS" --source "$SOURCE_ROOT" \
+  --build "$BUILD_ROOT"
 bash tests/newuidmap/bridge/write/run.sh --all
 bash tests/newuidmap/bridge/writereq/run.sh --all
 bash tests/newuidmap/bridge/environment/run.sh --docs --negative
@@ -499,21 +513,21 @@ bash tests/newuidmap/bridge/pinned/run.sh \
 bash tests/newuidmap/bridge/pinned/run.sh \
   --witness-axioms --witness --witness-negative
 bash tests/newuidmap/bridge/pinned/run.sh \
-  --regenerate --dumps "$HOME/r0-build3/admission" --nss "$HOME/nss" \
-  --source-checkout "$HOME/shadow-src" --source-root "$HOME/shadow-bootstrap" \
-  --build-root "$HOME/r0-build3"
+  --regenerate --dumps "$DUMPS" --nss "$NSS" \
+  --source-checkout "$SOURCE_CHECKOUT" --source-root "$SOURCE_ROOT" \
+  --build-root "$BUILD_ROOT"
 
 # coverage, admission and source gate
 bash tests/frontend/semantics-coverage/run.sh \
   --ladder --negative --docs --axioms
 bash tests/newuidmap/refinement/admission/run.sh \
-  --closure --registry --negative --source "$HOME/shadow-src"
+  --closure --registry --negative --source "$SOURCE_CHECKOUT"
 bash tests/newuidmap/refinement/admission/run.sh --docs
 lake env lean --run tests/newuidmap/refinement/admission/TypeRun.lean \
-  --units all --dumps "$HOME/r0-build3/admission" \
-  --source "$HOME/shadow-src" --build "$HOME/r0-build3" \
+  --units all --dumps "$DUMPS" \
+  --source "$SOURCE_ROOT" --build "$BUILD_ROOT" \
   --system-layouts tests/newuidmap/refinement/admission/system-layouts.tsv \
-  --nss "$HOME/nss"
+  --nss "$NSS"
 bash tools/check_parser_source.sh --gate
 ```
 
@@ -575,15 +589,18 @@ recorded here.
 
 The full final gate first ran on committed HEAD
 `de720e9df0760814d72ee31a4918ecb84903ebfe`, tree
-`b3a187fdb507ec53bc4cc55c84219a2fce334f13`, with clean status 0, and then on
-the final recorded gate commit
+`b3a187fdb507ec53bc4cc55c84219a2fce334f13`, with clean status 0, then on
 `c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
-`6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, with clean status 0. All 20 gate
-commands exited 0 on both runs (`RC=0`). The first log is
+`6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, with clean status 0, and on
+`7fc7f8f366e6b99968c5cc3d7d65b133fe992c22`, tree
+`3410ea551471a9ae1bd8d356bbbb9dc7bfb08832`, with clean status 0. All 20 gate
+commands exited 0 on each run (`RC=0`). The first log is
 `evidence-d5/final-gates-de720e9.log` with sha256
 `8eb03a4147aacfc0f327bde4fe5daddc1ed64733f7d21361731d8eda088cbb7f`; the log
 for the run on `c87141d` is `evidence-d5/final-gates-c87141d.log` with sha256
-`8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`. A
+`8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`; the log
+for the run on `7fc7f8f` is `evidence-d5/final-gates-7fc7f8f.log` with sha256
+`25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`. A
 subsequent documentation-only amendment is re-run on the final committed tree,
 with its log kept beside the gate script `evidence-d5/final-gates.sh` as
 `evidence-d5/final-gates-final.log`.
@@ -613,7 +630,7 @@ instead and supply the observed typed rows below.
 | pinned-witness | 11 theorem reports, eight witness guards, nine semantics guards, 7 trace rows; `10 passed, 0 failed`; exit 0 |
 | pinned-regenerate | `2 passed, 0 failed`; exit 0 |
 | coverage | ladder, docs and axioms pass (14-job and 66-job build logs); exit 0 |
-| admission-closure-registry-negative | `5 passed, 0 failed` closure, `9 passed, 0 failed` registry, `5 passed, 0 failed` negative, `5 passed, 0 failed`; exit 0 |
+| admission-closure-registry-negative | `5 passed, 0 failed` scope/closure-table driver, `9 passed, 0 failed` closure/link driver, `5 passed, 0 failed` registry, `5 passed, 0 failed` negative; exit 0 |
 | admission-docs | `2 passed, 0 failed`; exit 0 |
 | admission-type-run | `25 passed, 0 failed`, including `PASS type nss: functions=13 globals=3 expressions=372 statements=194`; exit 0 |
 | source-gate | `source gate OK (C revision ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`; exit 0 |

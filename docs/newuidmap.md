@@ -795,7 +795,7 @@ verified against the committed bytes and the evidence the item pages record:
 | `Sealean/Newuidmap/Bridge/Serialization.lean` | `b7d124035106e3cd5655684440963a1a13807cb2619771317877b03d627179f5` | serialization page §7–§8; fresh receipt, 79 jobs |
 | `Sealean/Newuidmap/Bridge/Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | write page §17; fresh receipt, 95 jobs |
 | `Sealean/Newuidmap/Bridge/WriteRequest.lean` | `77c1614047a7c8407b67bcddd3cec584a475b7cb383482ac6d46b43d29439a87` | write page §17; fresh receipt, 95 jobs |
-| `Sealean/Newuidmap/Bridge/Publication.lean` | `f8c3857db00e75fa9e373b204ca4c15c5a67dcac7d9406adc75ce16e5ff1b1e0` | [write page](planning/newuidmap-semantics-write.md) §17 and [final page](planning/newuidmap-semantics-final.md) §5; fresh receipt, 96 jobs, 10 assumption rows |
+| `Sealean/Newuidmap/Bridge/Publication.lean` | `f8c3857db00e75fa9e373b204ca4c15c5a67dcac7d9406adc75ce16e5ff1b1e0` | [final page](planning/newuidmap-semantics-final.md) §2, §5; fresh receipt, 96 jobs, 10 assumption rows |
 | `Sealean/Newuidmap/Bridge/Environment.lean` | `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470` | backend page §7; fresh receipt, 79 jobs |
 | `Sealean/Newuidmap/Bridge/Pilot.lean` | `126cb8857bb1923dd58cf9e74b6aeacc966171d6f365838de02741c4e1b43301` | pilot page §8; gate capture (page's external receipt binds earlier `e959e366…` bytes; current digest checked by `sha256sum`) |
 | `Sealean/C/Source/Admission/Pinned.lean` | `ceff034dcf16d432b93c7a60262f5a838a877ba38c55e518ca931de16eb8ab02` | pinned page §5; fresh receipt, 18 assumption rows |
@@ -917,21 +917,22 @@ remaining measured gaps X2–X6 between this executor and a whole-body execution
 
 ## 15. The admission gate
 
-The gate is `tests/newuidmap/refinement/admission/run.sh`. Recorded provenance:
-the four invocations and their blocks below are historical recordings from the
-admission gate run with the configured build on the recording host. The D5
-final gate did not run the `--witness` or `--import` invocations: `shim-nss.sh`
-requires a configured build directory holding `config.h`, and the configured
-build tree and raw `config.h` are unavailable. The final gate ran
+The gate is `tests/newuidmap/refinement/admission/run.sh`. Its blocks below
+are labelled by provenance. The D5 final gate ran
 `--closure --registry --negative --source DIR`, `--docs`, and direct
-`TypeRun.lean` over the recorded dumps and the NSS root; that direct run
-produced the current
-`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row.
-The historical blocks and pass totals are retained below as recorded and are
-not presented as current D5 observations.
+`TypeRun.lean` over the recorded dumps and the NSS root. It did not rerun the
+`--witness` or `--import` invocations: `shim-nss.sh` requires a configured
+build directory holding `config.h`, and the configured build tree and raw
+`config.h` are unavailable. The `--closure`/`--registry`/`--negative` block and
+the `--docs` block below are the D5 final gate observations; the `--witness`
+invocation is historical. The direct `TypeRun.lean` run produced the current
+`PASS type nss: functions=13 globals=3 expressions=372 statements=194` row. In
+the `--import` block below, that `nss` row is the current direct `TypeRun.lean`
+observation over the recorded dumps and NSS root; every other row in the block
+is the historical configured-build recording.
 
-Four invocations were recorded from the repository root. The blocks and their
-prose counts below are the historical recording in
+Four invocations were recorded from the repository root. The pass totals and
+prose counts below match the record in
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
 §14.10: the `--witness` invocation printed 53 witness rows, 36 statement rows,
 18 `init <unit>` rows and `55 passed`. A historical rerun of the same
@@ -996,8 +997,10 @@ PASS mode negative
 `PASS init <unit>: globals=<n> strings=<m>` rows, ending with
 `55 passed, 0 failed`; then `PASS mode witness`.
 
-**Historical recording.** The third invocation types and initialises the
-imported units twice:
+**The `--import` invocation.** It was not rerun in the D5 final gate. Its
+displayed block carries the historical configured-build rows, except the
+current `PASS type nss: functions=13 globals=3 expressions=372 statements=194`
+row observed by direct `TypeRun.lean` over the recorded dumps and NSS root:
 
 ```sh
 bash tests/newuidmap/refinement/admission/run.sh \
@@ -1036,9 +1039,10 @@ PASS import-deterministic
 PASS mode import
 ```
 
+The historical configured-build run printed the `nss` row with `globals=0`;
 D2a's typed-zero tentative-global allocation moved the `nss` file-scope
-tentative globals into `typed.globals`, so the historical `globals=0` row must
-not be used as current.
+tentative globals into `typed.globals`, and the current direct `TypeRun.lean`
+row is the `globals=3` row displayed above.
 
 The fourth invocation checks the admission page's §14.10 and was part of the D5
 final gate:
@@ -1456,13 +1460,25 @@ When the wrapper is absent, the gate capture is the receipt, as it is for R5;
 ### The C-semantics bridge and execution checks
 
 The final D5 gate command set, one line per check. A command that names no root
-needs only Lean; the `--dumps`/`--source`/`--build` roots are the recorded
-admission dumps, the pinned shadow-utils tree and the configured build, created
-by
+needs only Lean. The commands use the recorded worker inputs below: `DUMPS` is
+the recorded AST/layout dump root, `NSS` the shim NSS dump root,
+`SOURCE_CHECKOUT` the pinned shadow-utils checkout (HEAD
+`038dee1daf6f100f1c5f290d70c0f2aff79c6b37`), and `SOURCE_ROOT`/`BUILD_ROOT`
+the AST-embedded path-prefix filters (their directories need not exist for the
+importer; the configured build directory holding `config.h` is unavailable).
+The item pages' earlier runs used their recorded `$HOME/r0-build3` roots,
+distinct from these final gate worker inputs. The dumps and configured build
+for those earlier runs were created by
 [newuidmap-refinement-admission.md](planning/newuidmap-refinement-admission.md)
-§12 with `--build WORK --out OUT`, with the pinned tree cloned as §11 does. The
-recorded runs used `$HOME/shadow-src`, `$HOME/r0-build3` and
-`$HOME/r0-build3/admission`.
+§12 with `--build WORK --out OUT`, with the pinned tree cloned as §11 does.
+
+```text
+DUMPS=/tmp/dumps
+NSS=/tmp/nss
+SOURCE_CHECKOUT=/tmp/shadow-src
+SOURCE_ROOT=/home/sa_109093299163291667573/shadow-bootstrap
+BUILD_ROOT=/home/sa_109093299163291667573/build-shadow-r0
+```
 
 ```bash
 # full repository gate
@@ -1473,13 +1489,13 @@ bash tests/checks/axioms.sh
 bash tests/newuidmap/bridge/conversion/run.sh
 bash tests/newuidmap/bridge/authorization/run.sh \
   --axioms --nosorry --bodies --negative --docs \
-  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
-  --build "$HOME/r0-build3"
+  --dumps "$DUMPS" --source "$SOURCE_ROOT" \
+  --build "$BUILD_ROOT" --nss "$NSS"
 bash tests/newuidmap/bridge/serialization/run.sh
 bash tests/newuidmap/bridge/serialization/run.sh --negative
 bash tests/newuidmap/bridge/serialization/run.sh \
-  --dumps "$HOME/r0-build3/admission" --source "$HOME/shadow-src" \
-  --build "$HOME/r0-build3"
+  --dumps "$DUMPS" --source "$SOURCE_ROOT" \
+  --build "$BUILD_ROOT"
 bash tests/newuidmap/bridge/write/run.sh --all
 bash tests/newuidmap/bridge/writereq/run.sh --all
 bash tests/newuidmap/bridge/environment/run.sh --docs --negative
@@ -1490,21 +1506,21 @@ bash tests/newuidmap/bridge/pinned/run.sh \
 bash tests/newuidmap/bridge/pinned/run.sh \
   --witness-axioms --witness --witness-negative
 bash tests/newuidmap/bridge/pinned/run.sh \
-  --regenerate --dumps "$HOME/r0-build3/admission" --nss "$HOME/nss" \
-  --source-checkout "$HOME/shadow-src" --source-root "$HOME/shadow-bootstrap" \
-  --build-root "$HOME/r0-build3"
+  --regenerate --dumps "$DUMPS" --nss "$NSS" \
+  --source-checkout "$SOURCE_CHECKOUT" --source-root "$SOURCE_ROOT" \
+  --build-root "$BUILD_ROOT"
 
 # coverage, admission and source gate
 bash tests/frontend/semantics-coverage/run.sh \
   --ladder --negative --docs --axioms
 bash tests/newuidmap/refinement/admission/run.sh \
-  --closure --registry --negative --source "$HOME/shadow-src"
+  --closure --registry --negative --source "$SOURCE_CHECKOUT"
 bash tests/newuidmap/refinement/admission/run.sh --docs
 lake env lean --run tests/newuidmap/refinement/admission/TypeRun.lean \
-  --units all --dumps "$HOME/r0-build3/admission" \
-  --source "$HOME/shadow-src" --build "$HOME/r0-build3" \
+  --units all --dumps "$DUMPS" \
+  --source "$SOURCE_ROOT" --build "$BUILD_ROOT" \
   --system-layouts tests/newuidmap/refinement/admission/system-layouts.tsv \
-  --nss "$HOME/nss"
+  --nss "$NSS"
 bash tools/check_parser_source.sh --gate
 ```
 
@@ -1522,12 +1538,19 @@ observed typed rows. The gate ran on committed `de720e9` and then on the final
 recorded gate commit `c87141d351132e4162ee3cd2925b94750fe52b8c`, tree
 `6a0c1546f2bae7ae3737cfebd3d398d1becf980a`, whose log
 `evidence-d5/final-gates-c87141d.log` has sha256
-`8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`. A
+`8807a3940fbe938fea7e73cb8d2ef9de505ad7714e301e90a1ac8f4ca1f189b5`, and on
+`7fc7f8f366e6b99968c5cc3d7d65b133fe992c22`, tree
+`3410ea551471a9ae1bd8d356bbbb9dc7bfb08832`, clean status 0, with all 20 gate
+commands exiting 0 (`RC=0`), whose log `evidence-d5/final-gates-7fc7f8f.log`
+has sha256
+`25ce7384e5d3d4b5382a04ce4b1e0828faabd443113c565586787ddb398c691b`. A
 subsequent documentation-only amendment is re-run on the final committed tree,
 with its log kept beside the gate script as
 `evidence-d5/final-gates-final.log`. Each command is the programme's own check,
-and the item pages record their own observed rows. The C-semantics runs the item pages record used
-`$HOME/r0-build3` (authorization and coverage, the two pages that name roots).
+and the item pages record their own observed rows. The C-semantics runs the
+item pages record used their recorded `$HOME/r0-build3` roots (authorization and
+coverage, the two pages that name roots), distinct from the final gate worker
+inputs above.
 The refinement block above writes `$HOME/r0-build2` because that is the root the
 R0–R8 gates were recorded with; the two citations are not interchangeable, and
 the S1 item's recorded run plan citing `$HOME/r0-build2` is the residual §18.1

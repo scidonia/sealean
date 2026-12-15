@@ -318,15 +318,17 @@ color and fails closed on a dump it cannot read, and the driver fails a unit
 that imports no definition, so an empty unit is a failed row rather than a
 pass. The delivered `nss` row checks 13 functions.
 
-**Provenance.** The `--witness` and `--import` blocks shown in A7 are historical
-recordings from the admission gate run with the configured build. The D5 final
-gate did not run those modes: `shim-nss.sh` requires the configured build's
-`config.h`, which is unavailable, so the final gate ran
-`--closure --registry --negative --source DIR`, `--docs`, and direct
-`TypeRun.lean` over the recorded dumps and the NSS root. That direct run
-produced the current
+**Provenance.** The `--witness` invocation shown in A7 is a historical
+recording from the admission gate run with the configured build. The D5 final
+gate reran `--closure --registry --negative --source DIR` and `--docs`, and did
+not rerun `--witness` or `--import`: `shim-nss.sh` requires the configured
+build's `config.h`, which is unavailable. The final gate supplied the typed
+rows through direct `TypeRun.lean` over the recorded dumps and the NSS root;
+that direct run produced the current
 `PASS type nss: functions=13 globals=3 expressions=372 statements=194` row
-pinned below.
+pinned below. In the `--import` invocation shown in A7, every row other than
+the current `nss` row is a historical configured-build recording; the `nss`
+row pinned below is the current direct `TypeRun.lean` observation.
 
 **Actor.** A developer running the whole-program checker driver from the
 repository root on the host that holds the pinned shadow-utils tree and its
@@ -399,9 +401,10 @@ PASS refuse-asm
 25 passed, 0 failed
 ```
 
+The historical configured-build run printed the `nss` row with `globals=0`;
 D2a's typed-zero tentative-global allocation moved the `nss` file-scope
-tentative globals into `typed.globals`, so the historical `globals=0` row must
-not be used as current.
+tentative globals into `typed.globals`, and the current direct `TypeRun.lean`
+row is the `globals=3` row displayed above.
 
 The `system-layouts` agreement prints no row of its own, but it is checked
 first and contributes one to the counter: a passing run therefore prints 24
@@ -482,10 +485,11 @@ row pinned above.
 
 **Provenance.** The `--witness` invocation of the admission gate (EvalRun and
 ExecRun over the shim output) is a historical recording from the admission gate
-run with the configured build; the D5 final gate did not run `--witness` or
-`--import`, supplying the typed rows through direct `TypeRun.lean` over the
+run with the configured build. The D5 final gate reran `--closure --registry
+--negative --source DIR` and `--docs`, and did not rerun `--witness` or
+`--import`; it supplied the typed rows through direct `TypeRun.lean` over the
 recorded dumps and the NSS root. The EvalRun contract and its 53 witness rows
-below are retained as recorded.
+below are the historical configured-build observation.
 
 **Actor.** A developer running the expression-evaluation driver from the
 repository root.
