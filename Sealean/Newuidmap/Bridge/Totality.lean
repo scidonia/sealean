@@ -1176,6 +1176,18 @@ theorem totality_evalExpr_ident_local (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
             | none => EvalM.fail .unboundVariable
             | some lv => readRef { block := f.block, off := lv.off } ty : EvalM Val) := rfl
 
+theorem totality_evalExpr_ident_global (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
+    (name : String) (ty : CTy) :
+    Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1) (.ident name .global ty) =
+      (do
+        let st ← EvalM.get
+        match st.currentUnit with
+        | none => EvalM.fail .undefinedValue
+        | some u =>
+            match st.globalOf? u name with
+            | some g => readRef { block := g.block, off := g.off } ty
+            | none => EvalM.pure (.ptr libObjectBlockBase 0) : EvalM Val) := rfl
+
 theorem totality_evalLValue_unary_indirection (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
     (e : TExpr) (ty : CTy) :
     Sealean.C.Source.Admission.evalLValue ctx h (fuel + 1) (.unary .indirection e ty) =
@@ -19985,7 +19997,8 @@ private theorem vrf_init
       fr6.block = fr3.block ∧ st6.obj.mem.next = st3.obj.mem.next ∧
       (∀ b : Block, b ≠ fr3.block → st6.obj.mem.blocks b = st3.obj.mem.blocks b) ∧
       runInstrsWith ctx o (machineAt ctx o D) (K0 + 5) vrfCode 3 none st3 =
-        runInstrsWith ctx o (machineAt ctx o D) (K0 + 2) vrfCode 6 none st6 := by
+        runInstrsWith ctx o (machineAt ctx o D) (K0 + 2) vrfCode 6
+          (some (.int 0)) st6 := by
   let ptrTy : CTy := .ptr (.record "map_range" 24 8)
   let hk : Hooks := machineHooks (machineAt ctx o D)
   have hframe3 : st3.frames.head? = some fr3 := by
@@ -20238,7 +20251,6 @@ private theorem vrf_init
       loadIdx := hloadIdx6
       mapProfile := hmapProf6
       kLe := Nat.zero_le rangesArg.toNat }
-  · rfl
   · calc st6.obj.mem.next = objI.mem.next := rfl
       _ = st5.obj.mem.next := hnextI
       _ = st4.obj.mem.next := by rw [hst5obj]
@@ -20338,11 +20350,11 @@ private theorem vrf_eval_global_ptr (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
       .ok (.ptr b o)) :
     Sealean.C.Source.Admission.evalExpr ctx h (fuel + 1)
       (.ident name .global ty) st = .ok (st, .normal, some (.ptr b o)) := by
-  rw [evalExpr_ident_global]
+  rw [totality_evalExpr_ident_global]
   simp only [totality_evalM_get_bind, hcur, hglob]
   unfold readRef readLValue
   simp only [totality_evalM_get_bind]
-  simp [hscalar, hcty, hload]
+  simp [hscalar, hcty, hload, totality_evalM_pure_apply]
 
 private theorem vrf_eval_global_stderr (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
     (st : WState) (hptr : PinnedOptionalPointerGlobals st)
@@ -20359,7 +20371,7 @@ private theorem vrf_eval_global_stderr (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
         (.ptr (.opaque "_IO_FILE")) st g b o hcur hglob rfl rfl hload
   | none =>
       refine ⟨libObjectBlockBase, 0, ?_⟩
-      rw [evalExpr_ident_global]
+      rw [totality_evalExpr_ident_global]
       simp only [totality_evalM_get_bind, hcur, hglob]
       rfl
 
@@ -20371,25 +20383,36 @@ private theorem vrf_eval_global_prog (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
   match hglob : st.globalOf? "newuidmap" "Prog" with
   | some g =>
       refine ⟨g.block, g.off, ?_⟩
-      rw [evalExpr_ident_global]
+      rw [totality_evalExpr_ident_global]
       simp only [totality_evalM_get_bind, hcur, hglob]
       unfold readRef readLValue
       simp only [totality_evalM_get_bind]
-      simp [CTy.isScalar]
+      simp [CTy.isScalar, CTy.isInteger, CTy.isPointer, totality_evalM_pure_apply]
   | none =>
       refine ⟨libObjectBlockBase, 0, ?_⟩
-      rw [evalExpr_ident_global]
+      rw [totality_evalExpr_ident_global]
       simp only [totality_evalM_get_bind, hcur, hglob]
       rfl
 
 private theorem vrf_applyBin_add_u64 (obj : ObjMem) (a b : Int) :
     applyBin obj .add .u64 .u64 .u64 (.int a) (.int b) =
       .ok (.int (Val.normalize 64 (Val.normalize 64 a + Val.normalize 64 b))) := by
-  simp only [applyBin, CTy.isPointer, Bool.false_eq_true, false_and, if_false,
-    Bool.true_and, CTy.isInteger, arithOpOf, CTy.convert, CTy.intWidth?,
-    CTy.isUnsigned, Bool.false_eq_true, if_false, CTy.toTy, Val.arith,
-    ofSigned, Ty.isSigned, Ty.bitWidth, Ty.interpret]
-  rfl
+  have hconvL : CTy.convert .u64 (.int a) = .ok (.int (Val.normalize 64 a)) := rfl
+  have hconvR : CTy.convert .u64 (.int b) = .ok (.int (Val.normalize 64 b)) := rfl
+  have hcp : CTy.isPointer .u64 = false := rfl
+  have hci : CTy.isInteger .u64 = true := rfl
+  have harithOp : arithOpOf .add = some Val.ArithOp.add := rfl
+  have harith : Val.arith Ty.u64 .add (.int (Val.normalize 64 a))
+      (.int (Val.normalize 64 b)) =
+      .ok (.int (Val.normalize 64 (Val.normalize 64 a + Val.normalize 64 b))) := by
+    change Val.ofSigned Ty.u64
+        (Val.normalize 64 (Val.normalize 64 a) + Val.normalize 64 (Val.normalize 64 b)) =
+      Except.ok (Val.int (Val.normalize 64 (Val.normalize 64 a + Val.normalize 64 b)))
+    rw [gmr_normalize64_idem a, gmr_normalize64_idem b]
+    rfl
+  simp only [applyBin, hcp, hci, Bool.and_false, Bool.false_and, ite_false,
+    harithOp, hconvL, hconvR, CTy.toTy]
+  exact harith
 
 private theorem vrf_eval_memberPtr_u64 (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
     (field : String) (fieldOff : Nat) (l : Int)
@@ -20415,8 +20438,7 @@ private theorem vrf_eval_memberPtr_u64 (ctx : ExecCtx) (h : Hooks) (fuel : Nat)
   have hlv : Sealean.C.Source.Admission.evalLValue ctx h (fuel + 2)
       (.memberPtr (.ident "mapping" .local (.ptr (.record "map_range" 24 8)))
         "map_range" field fieldOff none none .u64) st =
-      .ok (st, .normal, some ({ ref := { block := mapsBlk, off := mapsOff + fieldOff },
-        ty := .u64, bit := none } : Sealean.C.Source.Admission.LValue)) := by
+      .ok (st, .normal, some ({ ref := { block := mapsBlk, off := mapsOff + fieldOff }, ty := .u64, bit := none } : Sealean.C.Source.Admission.LValue)) := by
     rw [gmr_evalLValue_memberPtr_none_direct ctx h (fuel + 1) _ "map_range" field fieldOff .u64]
     rw [totality_evalM_bind_apply]
     unfold EvalM.bind
@@ -20469,8 +20491,8 @@ private theorem vrf_externCall_exit {ctx : ExecCtx} {o : ExternOracle} {st : WSt
   have hcode : code = 1 := by omega
   subst hcode
   subst hv
-  subst hw'eq
   have hm' : PinnedMemProfile w'.mem := by
+    rw [hw'eq]
     simpa [w0e] using hm
   have hrow : ∃ r, Sealean.C.Source.rowOf? "exit" = some r :=
     gmr_exists_rowOf "exit" (by decide)
@@ -20483,7 +20505,7 @@ private theorem vrf_externCall_exit {ctx : ExecCtx} {o : ExternOracle} {st : WSt
   obtain ⟨st', hstep, -, -, -, -, -, -, -, -, -, -⟩ :=
     gmr_externStep_post hm' hrow hsig hadapt he0 hsome'
   have hexit : isExitBoundaryVal (exitBoundaryVal 1) = some 1 := by decide
-  have hcall := s0_externCall_abort hstep hexit
+  have hcall := s0_externCall_abort (ty := .void) hstep hexit
   exact ⟨st', hstep, hcall⟩
 
 
