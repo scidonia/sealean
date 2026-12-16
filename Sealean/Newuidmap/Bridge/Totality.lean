@@ -7905,49 +7905,791 @@ private theorem gmr_ptrAdd_argv (st : WState) (argvBlk : Block) (blk : Alloc) (i
   simp only [hneg, if_false, hblk, Int.toNat_natCast, hbound, if_true]
 
 
-theorem pinned_selected_bodies_total
-    {ctx : ExecCtx} {o : ExternOracle}
-    (hsel : SelectedBodiesPinned ctx)
-    (hext : PinnedExternContract o) :
-    (∀ (st : WState) (rangesArg argcArg : Int) (argvBlk : Block)
-      (argStrings : List (List UInt8)),
-      GetMapRangesAdmission ctx st rangesArg argcArg argvBlk argStrings →
-      PinnedProfileContract ctx o
-        (if 0 ≤ rangesArg then rangesArg.toNat else 0) →
-      ∃ st' v,
-        runUnit ctx o "idmapping" "get_map_ranges"
-          (getMapRangesFuel (if 0 ≤ rangesArg then rangesArg.toNat else 0)) st
-          [.int rangesArg, .int argcArg, .ptr argvBlk 0] = .ok (st', v) ∧
-        GetMapRangesOutcome v) ∧
-    (∀ (st : WState) (rangesArg : Int) (pw : Val)
-      (entry : Sealean.Newuidmap.PasswdEntry) (mapsBlk : Block)
-      (mapsOff : Offset),
-      VerifyRangesAdmission ctx st rangesArg pw entry mapsBlk mapsOff →
-      PinnedProfileContract ctx o
-        (if 0 ≤ rangesArg then rangesArg.toNat else 0) →
-      ∃ st' v,
-        runUnit ctx o "newuidmap" "verify_ranges"
-          (verifyRangesFuel (if 0 ≤ rangesArg then rangesArg.toNat else 0)) st
-          [pw, .int rangesArg, .ptr mapsBlk mapsOff] = .ok (st', v) ∧
-        VerifyRangesOutcome v) ∧
-    (∀ (st : WState) (rangesArg : Int) (procDirFd : Int) (mapsBlk : Block)
-      (mapsOff : Offset) (mapFile : Val) (mapFilePath : List UInt8)
-      (ruid : Nat),
-      WriteMappingAdmission ctx st rangesArg procDirFd mapsBlk mapsOff
-        mapFile mapFilePath ruid →
-      PinnedProfileContract ctx o rangesArg.toNat →
-      ∃ st' v,
-        runUnit ctx o "idmapping" "write_mapping"
-          (writeMappingFuel rangesArg.toNat) st
-          [.int procDirFd, .int rangesArg, .ptr mapsBlk mapsOff,
-           mapFile, .int (ruid : Int)] = .ok (st', v) ∧
-        WriteMappingOutcome v) := by
-  sorry
-
 /-! ## S8 — closed path witnesses against `totalityModelCtx` -/
 
 def totalityArgStrings : List (List UInt8) :=
   [[49,48,48,48], [49,48,48,48,48,48], [49]]
+
+/-! ### Private witness state, fixture layout and admission facts -/
+
+private def twCStrCells (bs : List UInt8) : List MemVal :=
+  (bs ++ [0]).map (fun b => MemVal.byte b)
+
+private def twPtrCells (p : Val) : List MemVal :=
+  (List.range 8).map (fun i => MemVal.frag p 8 i)
+
+private def twU32Cells (n : Nat) : List MemVal :=
+  (Sealean.Extern.encodeU32 n).map (fun b => MemVal.byte b)
+
+private def twU64Bytes (n : Nat) : List UInt8 :=
+  (List.range 8).map (fun i => UInt8.ofNat ((n / 256 ^ i) % 256))
+
+private def twU64Cells (n : Nat) : List MemVal :=
+  (twU64Bytes n).map (fun b => MemVal.byte b)
+
+private def twAlloc (size : Nat) (cells : List MemVal) : Alloc :=
+  { size := size
+    data := fun i => cells.getD i (MemVal.byte (0 : UInt8))
+    writable := fun _ => true }
+
+private def totalityLitBlockBase : Block := exitBoundaryBlock + 1
+
+private noncomputable def totalityLitBytes : List (List Nat) :=
+  pinnedCtx.units.flatMap (fun u => u.strings)
+
+private def totalityLitPairsAux (base : Block) :
+    List (List Nat) → List (List Nat × Block)
+  | [] => []
+  | bytes :: rest => (bytes, base) :: totalityLitPairsAux (base + 1) rest
+
+private noncomputable def totalityLitPairs : List (List Nat × Block) :=
+  totalityLitPairsAux totalityLitBlockBase totalityLitBytes
+
+private noncomputable def totalitySpareBlock : Block :=
+  totalityLitBlockBase + totalityLitBytes.length
+
+private noncomputable def totalityWitnessNext : Block :=
+  totalitySpareBlock + 1
+
+private def totalityLitAllocVia (o : Option (List Nat)) : Option Alloc :=
+  match o with
+  | some bytes => some (stringBlock (bytes.map UInt8.ofNat))
+  | none => none
+
+private noncomputable def totalityLitAlloc? (b : Block) : Option Alloc :=
+  totalityLitAllocVia (totalityLitBytes.get? (b - totalityLitBlockBase))
+
+private def totalitySpareAlloc : Alloc where
+  size := 67
+  data := fun _ => MemVal.byte (0 : UInt8)
+  writable := fun _ => true
+
+private def totalityErrnoAlloc : Alloc where
+  size := 4
+  data := fun _ => MemVal.byte (0 : UInt8)
+  writable := fun _ => true
+
+private def totalityNssFlagAlloc : Alloc where
+  size := 1
+  data := fun _ => MemVal.byte (1 : UInt8)
+  writable := fun _ => true
+
+private def totalityPwAlloc : Alloc :=
+  twAlloc 48 (
+    twPtrCells (.ptr witnessOwnerBlock 0) ++
+    twPtrCells (.ptr 0 0) ++
+    twU32Cells witnessPwUid ++
+    twU32Cells witnessPwUid ++
+    twPtrCells (.ptr 0 0) ++
+    twPtrCells (.ptr 0 0) ++
+    twPtrCells (.ptr 0 0))
+
+private def totalityOwnerAlloc : Alloc :=
+  twAlloc 6 (twCStrCells witnessPwNameBytes)
+
+private def totalityArgvAlloc : Alloc :=
+  twAlloc 32 (
+    twPtrCells (.ptr witnessArgUpperBlock 0) ++
+    twPtrCells (.ptr witnessArgLowerBlock 0) ++
+    twPtrCells (.ptr witnessArgCountBlock 0) ++
+    twPtrCells (.ptr 0 0))
+
+private def totalityArgUpperAlloc : Alloc :=
+  twAlloc 5 (twCStrCells [49, 48, 48, 48])
+
+private def totalityArgLowerAlloc : Alloc :=
+  twAlloc 7 (twCStrCells [49, 48, 48, 48, 48, 48])
+
+private def totalityArgCountAlloc : Alloc :=
+  twAlloc 2 (twCStrCells [49])
+
+private def totalityMapPathAlloc : Alloc :=
+  twAlloc 8 (twCStrCells witnessMapPathBytes)
+
+private def totalityDbAlloc : Alloc :=
+  twAlloc 1088 (
+    twCStrCells witnessSubuidFilenameBytes ++
+    List.replicate (1024 - (witnessSubuidFilenameBytes.length + 1))
+      (MemVal.byte (0 : UInt8)) ++
+    twPtrCells (.ptr 0 0) ++
+    twPtrCells (.ptr 0 0) ++
+    List.replicate 16 (MemVal.byte (0 : UInt8)) ++
+    twPtrCells (.ptr witnessDbEntryBlock 0) ++
+    twPtrCells (.ptr witnessDbEntryBlock 0) ++
+    twPtrCells (.ptr 0 0) ++
+    [MemVal.byte (2 : UInt8)] ++
+    List.replicate 7 (MemVal.byte (0 : UInt8)))
+
+private def totalityDbEntryAlloc : Alloc :=
+  twAlloc 40 (
+    twPtrCells (.ptr 0 0) ++
+    twPtrCells (.ptr witnessGrantRangeBlock 0) ++
+    twPtrCells (.ptr 0 0) ++
+    twPtrCells (.ptr 0 0) ++
+    [MemVal.byte (0 : UInt8)] ++
+    List.replicate 7 (MemVal.byte (0 : UInt8)))
+
+private def totalityGrantRangeAlloc : Alloc :=
+  twAlloc 24 (
+    twPtrCells (.ptr witnessOwnerBlock 0) ++
+    twU64Cells witnessRowLower ++
+    twU64Cells witnessRowCount)
+
+private def totalitySelfmapAlloc : Alloc :=
+  twAlloc 24 (
+    twU64Cells 0 ++
+    twU64Cells witnessPwUid ++
+    twU64Cells witnessRowCount)
+
+private def totalityRefusalAlloc : Alloc :=
+  twAlloc 24 (
+    twU64Cells 0 ++
+    twU64Cells witnessPwUid ++
+    twU64Cells 2)
+
+private def totalitySubidNssAlloc : Alloc :=
+  twAlloc 8 (twPtrCells (.ptr 0 0))
+
+private def totalityMalformedArgUpperBlock : Block := 514
+private def totalityMalformedArgLowerBlock : Block := 515
+private def totalityMalformedArgCountBlock : Block := 516
+
+private def totalityMalformedArgvAlloc : Alloc :=
+  twAlloc 32 (
+    twPtrCells (.ptr totalityMalformedArgUpperBlock 0) ++
+    twPtrCells (.ptr totalityMalformedArgLowerBlock 0) ++
+    twPtrCells (.ptr totalityMalformedArgCountBlock 0) ++
+    twPtrCells (.ptr 0 0))
+
+private def totalityMalformedArgUpperAlloc : Alloc :=
+  twAlloc 2 (twCStrCells [120])
+
+private def totalityMalformedArgLowerAlloc : Alloc :=
+  twAlloc 5 (twCStrCells [49, 48, 48, 48])
+
+private def totalityMalformedArgCountAlloc : Alloc :=
+  twAlloc 2 (twCStrCells [49])
+
+private noncomputable def totalityFixtureBlocks (b : Block) : Option Alloc :=
+  if b = 0 then none
+  else if b = Sealean.Extern.errnoBlock then some totalityErrnoAlloc
+  else if b = exitBoundaryBlock then none
+  else if b = witnessPwBlock then some totalityPwAlloc
+  else if b = witnessOwnerBlock then some totalityOwnerAlloc
+  else if b = witnessArgvBlock then some totalityArgvAlloc
+  else if b = witnessArgUpperBlock then some totalityArgUpperAlloc
+  else if b = witnessArgLowerBlock then some totalityArgLowerAlloc
+  else if b = witnessArgCountBlock then some totalityArgCountAlloc
+  else if b = witnessMapPathBlock then some totalityMapPathAlloc
+  else if b = witnessDbBlock then some totalityDbAlloc
+  else if b = witnessDbEntryBlock then some totalityDbEntryAlloc
+  else if b = witnessGrantRangeBlock then some totalityGrantRangeAlloc
+  else if b = witnessSelfmapRangeBlock then some totalitySelfmapAlloc
+  else if b = witnessRefusalRangeBlock then some totalityRefusalAlloc
+  else if b = witnessNssStartedBlock then some totalityNssFlagAlloc
+  else if b = witnessNssCompletedBlock then some totalityNssFlagAlloc
+  else if b = witnessSubidNssBlock then some totalitySubidNssAlloc
+  else if b = malformedArgvBlock then some totalityMalformedArgvAlloc
+  else if b = totalityMalformedArgUpperBlock then
+    some totalityMalformedArgUpperAlloc
+  else if b = totalityMalformedArgLowerBlock then
+    some totalityMalformedArgLowerAlloc
+  else if b = totalityMalformedArgCountBlock then
+    some totalityMalformedArgCountAlloc
+  else malformedWitnessState.obj.mem.blocks b
+
+private noncomputable def totalityWitnessMem : Mem where
+  next := totalityWitnessNext
+  blocks := fun b =>
+    if b < totalityLitBlockBase then totalityFixtureBlocks b
+    else if b < totalitySpareBlock then totalityLitAlloc? b
+    else if b = totalitySpareBlock then some totalitySpareAlloc
+    else none
+
+private def totalityNssStartedGlobal : Global where
+  name := "nss_init_started"
+  unit := "nss"
+  ty := .u8
+  static := true
+  block := witnessNssStartedBlock
+  off := 0
+
+private def totalityNssCompletedGlobal : Global where
+  name := "nss_init_completed"
+  unit := "nss"
+  ty := .u8
+  static := true
+  block := witnessNssCompletedBlock
+  off := 0
+
+private def totalitySubidNssGlobal : Global where
+  name := "subid_nss"
+  unit := "nss"
+  ty := .ptr (.record "subid_nss_ops" 40 8)
+  static := true
+  block := witnessSubidNssBlock
+  off := 0
+
+private def totalityDbGlobal : Global where
+  name := "subordinate_uid_db"
+  unit := "subordinateio"
+  ty := .record "commonio_db" 1088 8
+  static := true
+  block := witnessDbBlock
+  off := 0
+
+private def totalityGlobals : List Global :=
+  [totalityNssStartedGlobal, totalityNssCompletedGlobal,
+   totalitySubidNssGlobal, totalityDbGlobal]
+
+private def totalityWitnessFds : FdTable where
+  next := 1
+  entries :=
+    [(0, { path := witnessMapPathBytes, off := 0, readable := true,
+           writable := true, append := false, eof := false })]
+
+private noncomputable def totalityWitnessState : WState where
+  obj := { mem := totalityWitnessMem, eff := fun _ _ => none }
+  world :=
+    { Sealean.Extern.World.empty with
+      mem := totalityWitnessMem
+      fds := totalityWitnessFds
+      files := fun _ => []
+      creds :=
+        { uid := witnessPwUid, gid := witnessPwUid, euid := witnessPwUid,
+          egid := witnessPwUid, login := [] } }
+  globals := totalityGlobals
+  frames := []
+  strings := totalityLitPairs
+  unit := none
+
+private def totalityPasswd : Sealean.Newuidmap.PasswdEntry :=
+  ⟨witnessPwNameBytes, witnessPwUid, witnessPwUid⟩
+
+private theorem totalityLitPairsAux_mem {base : Block} {l : List (List Nat)}
+    {p : List Nat × Block}
+    (h : p ∈ totalityLitPairsAux base l) :
+    ∃ i, l.get? i = some p.1 ∧ p.2 = base + i := by
+  induction l generalizing base with
+  | nil => simp [totalityLitPairsAux] at h
+  | cons a rest ih =>
+      change p ∈ (a, base) :: totalityLitPairsAux (base + 1) rest at h
+      rcases List.mem_cons.mp h with rfl | htail
+      · refine ⟨0, ?_, ?_⟩
+        · simp [List.get?]
+        · simp
+      · obtain ⟨i, hget, hb⟩ := ih (base := base + 1) htail
+        refine ⟨i + 1, ?_, ?_⟩
+        · have hc : (a :: rest).get? (i + 1) = rest.get? i := by
+            simp [List.get?]
+          rw [hc]
+          exact hget
+        · rw [hb, Nat.add_assoc, Nat.add_comm 1 i]
+
+private theorem totalityLitPairsAux_cover {base : Block} {l : List (List Nat)}
+    {bytes : List Nat} (h : bytes ∈ l) :
+    ∃ p ∈ totalityLitPairsAux base l, p.1 = bytes := by
+  induction l generalizing base with
+  | nil => simp at h
+  | cons a rest ih =>
+      change bytes ∈ a :: rest at h
+      rcases List.mem_cons.mp h with hhead | hrest
+      · rw [hhead]
+        refine ⟨(a, base), ?_, rfl⟩
+        change (a, base) ∈ (a, base) :: totalityLitPairsAux (base + 1) rest
+        exact List.mem_cons_self
+      · obtain ⟨p, hp, hpq⟩ := ih (base := base + 1) hrest
+        refine ⟨p, ?_, hpq⟩
+        change p ∈ (a, base) :: totalityLitPairsAux (base + 1) rest
+        exact List.mem_cons_of_mem _ hp
+
+private theorem totalityLitPairs_cover {bytes : List Nat}
+    (h : bytes ∈ totalityLitBytes) :
+    ∃ p ∈ totalityLitPairs, p.1 = bytes :=
+  totalityLitPairsAux_cover (base := totalityLitBlockBase) h
+
+private theorem totality_get?_lt {α : Type} {l : List α} {i : Nat} {a : α}
+    (h : l.get? i = some a) : i < l.length := by
+  simp only [List.get?] at h
+  exact (List.getElem?_eq_some_iff.mp h).1
+
+private theorem totality_errno_lt_litBlockBase :
+    Sealean.Extern.errnoBlock < totalityLitBlockBase := by
+  unfold totalityLitBlockBase exitBoundaryBlock Sealean.Extern.errnoBlock
+  decide
+
+private theorem totality_litBlockBase_lt_next :
+    totalityLitBlockBase < totalityWitnessNext := by
+  unfold totalityWitnessNext totalitySpareBlock
+  exact Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (Nat.lt_succ_self _)
+
+private theorem totality_spare_lt_next :
+    totalitySpareBlock < totalityWitnessNext := by
+  unfold totalityWitnessNext totalitySpareBlock
+  exact Nat.lt_succ_self _
+
+private theorem totality_lt_next_of_lt_exit {x : Block}
+    (hx : x < exitBoundaryBlock) : x < totalityWitnessNext :=
+  Nat.lt_trans
+    (Nat.lt_trans hx (Nat.lt_succ_self exitBoundaryBlock))
+    totality_litBlockBase_lt_next
+
+private theorem totalityLitAlloc?_some {b : Block} {bytes : List Nat}
+    (h : totalityLitBytes.get? (b - totalityLitBlockBase) = some bytes) :
+    totalityLitAlloc? b = some (stringBlock (bytes.map UInt8.ofNat)) := by
+  have hcongr : totalityLitAllocVia
+        (totalityLitBytes.get? (b - totalityLitBlockBase)) =
+      totalityLitAllocVia (some bytes) := congrArg totalityLitAllocVia h
+  have hred : totalityLitAllocVia (some bytes) =
+      some (stringBlock (bytes.map UInt8.ofNat)) := rfl
+  exact hcongr.trans hred
+
+private theorem totalityLitPair_alloc {p : List Nat × Block}
+    (hp : p ∈ totalityLitPairs) :
+    totalityWitnessMem.blocks p.2 = some (stringBlock (p.1.map UInt8.ofNat)) := by
+  obtain ⟨i, hget, hb⟩ := totalityLitPairsAux_mem hp
+  have hilen : i < totalityLitBytes.length := totality_get?_lt hget
+  have hnotlt : ¬ p.2 < totalityLitBlockBase := by
+    rw [hb]
+    exact Nat.not_lt.mpr (Nat.le_add_right _ _)
+  have hlt : p.2 < totalitySpareBlock := by
+    unfold totalitySpareBlock
+    rw [hb]
+    exact Nat.add_lt_add_left hilen _
+  have hsub : p.2 - totalityLitBlockBase = i := by
+    rw [hb, Nat.add_sub_cancel_left]
+  have hget' : totalityLitBytes.get? (p.2 - totalityLitBlockBase) = some p.1 := by
+    rw [hsub]
+    exact hget
+  unfold totalityWitnessMem
+  dsimp only
+  rw [if_neg hnotlt, if_pos hlt]
+  exact totalityLitAlloc?_some hget'
+
+private theorem totalityLitPair_ready {p : List Nat × Block}
+    (hp : p ∈ totalityLitPairs) :
+    p.2 ≠ Sealean.Extern.errnoBlock ∧
+      Sealean.Extern.CStringAt totalityWitnessMem p.2 0
+        (p.1.map UInt8.ofNat) := by
+  obtain ⟨i, hget, hb⟩ := totalityLitPairsAux_mem hp
+  have hne : p.2 ≠ Sealean.Extern.errnoBlock := by
+    rw [hb]
+    exact Nat.ne_of_gt (Nat.lt_of_lt_of_le totality_errno_lt_litBlockBase
+      (Nat.le_add_right _ _))
+  exact ⟨hne, Sealean.Extern.cstringAt_stringBlock (totalityLitPair_alloc hp)⟩
+
+private theorem totality_stringBlockLiteral {bytes : List Nat}
+    (hmem : bytes ∈ totalityLitBytes) :
+    PinnedLiteralReady totalityWitnessState bytes := by
+  obtain ⟨p0, hp0, hp0eq⟩ := totalityLitPairs_cover hmem
+  let q : List Nat × Block → Bool := fun p => decide (p.1 = bytes)
+  have hq0 : q p0 = true := by
+    dsimp [q]
+    rw [hp0eq]
+    simp
+  obtain ⟨p, hfind, hqp⟩ := totality_find?_some_of_mem q hp0 hq0
+  have hpmem : p ∈ totalityLitPairs := totality_mem_of_find?_some hfind
+  have hp1 : p.1 = bytes := by
+    have hq := hqp
+    dsimp [q] at hq
+    exact of_decide_eq_true hq
+  refine ⟨p.2, ?_, ?_, ?_⟩
+  · show (totalityLitPairs.find? q).map (fun p : List Nat × Block => p.2) =
+      some p.2
+    rw [hfind]
+    rfl
+  · exact (totalityLitPair_ready hpmem).1
+  · have hc := (totalityLitPair_ready hpmem).2
+    rw [hp1] at hc
+    exact hc
+
+private theorem totalityWitness_stringsProfile :
+    PinnedStringsProfile totalityModelCtx totalityWitnessState := by
+  unfold PinnedStringsProfile
+  refine ⟨?_, ?_⟩
+  · intro u hu bytes hb
+    apply totality_stringBlockLiteral
+    unfold totalityLitBytes
+    exact List.mem_flatMap.mpr ⟨u, hu, hb⟩
+  · intro u hu hunit bytes hb
+    apply totality_stringBlockLiteral
+    unfold totalityLitBytes
+    exact List.mem_flatMap.mpr ⟨u, hu, hb⟩
+
+private theorem totalityWitness_blocks_zero :
+    totalityWitnessMem.blocks 0 = none := by rfl
+
+private theorem totalityWitness_blocks_exit :
+    totalityWitnessMem.blocks exitBoundaryBlock = none := by rfl
+
+private theorem totalityWitness_blocks_errno :
+    totalityWitnessMem.blocks Sealean.Extern.errnoBlock =
+      some totalityErrnoAlloc := by rfl
+
+private theorem totalityWitness_blocks_spare :
+    totalityWitnessMem.blocks totalitySpareBlock = some totalitySpareAlloc := by
+  unfold totalityWitnessMem
+  dsimp only
+  have hnot1 : ¬ totalitySpareBlock < totalityLitBlockBase := by
+    unfold totalitySpareBlock
+    exact Nat.not_lt.mpr (Nat.le_add_right _ _)
+  have hnot2 : ¬ totalitySpareBlock < totalitySpareBlock := Nat.lt_irrefl _
+  rw [if_neg hnot1, if_neg hnot2, if_pos rfl]
+
+private theorem totalityWitness_memProfile :
+    PinnedMemProfile totalityWitnessMem := by
+  refine ⟨totalityWitness_blocks_zero, ?_, ?_, ?_,
+    totalityWitness_blocks_exit, ?_, ?_⟩
+  · change 0 < totalityWitnessNext
+    unfold totalityWitnessNext totalitySpareBlock
+    exact Nat.succ_pos _
+  · change totalityWitnessNext ≠ Sealean.Extern.errnoBlock
+    exact Nat.ne_of_gt (Nat.lt_trans totality_errno_lt_litBlockBase
+      totality_litBlockBase_lt_next)
+  · change exitBoundaryBlock < totalityWitnessNext
+    exact Nat.lt_trans (Nat.lt_succ_self exitBoundaryBlock)
+      totality_litBlockBase_lt_next
+  · intro b hb
+    have hbase_le : totalityLitBlockBase ≤ b :=
+      Nat.le_trans (Nat.le_of_lt totality_litBlockBase_lt_next) hb
+    have hspare_le : totalitySpareBlock ≤ b :=
+      Nat.le_trans (Nat.le_of_lt totality_spare_lt_next) hb
+    have hnot1 : ¬ b < totalityLitBlockBase := Nat.not_lt.mpr hbase_le
+    have hnot2 : ¬ b < totalitySpareBlock := Nat.not_lt.mpr hspare_le
+    have hne : b ≠ totalitySpareBlock := by
+      intro heq
+      rw [heq] at hb
+      exact (Nat.not_le.mpr totality_spare_lt_next) hb
+    unfold totalityWitnessMem
+    dsimp only
+    rw [if_neg hnot1, if_neg hnot2, if_neg hne]
+  · refine ⟨totalityErrnoAlloc, totalityWitness_blocks_errno, by decide, by decide, ?_⟩
+    intro i hi
+    refine ⟨0, ?_⟩
+    have hi4 : i < 4 := hi
+    simp [Mem.cell?, totalityWitness_blocks_errno, totalityErrnoAlloc, hi4]
+
+private theorem totalityWitness_world_wf :
+    totalityWitnessState.world.wellFormedB = true := by
+  have hnext_pos : 0 < totalityWitnessMem.next := by
+    change 0 < totalityWitnessNext
+    unfold totalityWitnessNext totalitySpareBlock
+    exact Nat.succ_pos _
+  have hnext_none : totalityWitnessMem.blocks totalityWitnessMem.next = none := by
+    unfold totalityWitnessMem
+    dsimp only
+    have hnot1 : ¬ totalityWitnessNext < totalityLitBlockBase :=
+      Nat.not_lt.mpr (Nat.le_of_lt totality_litBlockBase_lt_next)
+    have hnot2 : ¬ totalityWitnessNext < totalitySpareBlock :=
+      Nat.not_lt.mpr (Nat.le_of_lt totality_spare_lt_next)
+    have hne : totalityWitnessNext ≠ totalitySpareBlock :=
+      Nat.ne_of_gt totality_spare_lt_next
+    rw [if_neg hnot1, if_neg hnot2, if_neg hne]
+  have hmem : totalityWitnessState.world.mem = totalityWitnessMem := rfl
+  have hdec : decide (0 < totalityWitnessMem.next) = true :=
+    decide_eq_true hnext_pos
+  unfold Sealean.Extern.World.wellFormedB
+  rw [hmem, hnext_none, hdec]
+  simp [totalityWitnessState, totalityWitnessFds, Sealean.Extern.World.empty]
+
+private theorem totalityWitness_globalOf_shadow_logfd_none :
+    totalityWitnessState.globalOf? "shadowlog" "shadow_logfd" = none := by rfl
+
+private theorem totalityWitness_globalOf_shadow_progname_none :
+    totalityWitnessState.globalOf? "shadowlog" "shadow_progname" = none := by rfl
+
+private theorem totalityWitness_globalOf_Prog_none :
+    totalityWitnessState.globalOf? "newuidmap" "Prog" = none := by rfl
+
+private theorem totalityWitness_globalOf_stderr_none :
+    totalityWitnessState.globalOf? "newuidmap" "stderr" = none := by rfl
+
+private theorem totalityWitness_optionalPointerGlobals :
+    PinnedOptionalPointerGlobals totalityWitnessState := by
+  unfold PinnedOptionalPointerGlobals PinnedPointerGlobal
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro g hg
+    rw [totalityWitness_globalOf_shadow_logfd_none] at hg
+    cases hg
+  · intro g hg
+    rw [totalityWitness_globalOf_shadow_progname_none] at hg
+    cases hg
+  · intro g hg
+    rw [totalityWitness_globalOf_Prog_none] at hg
+    cases hg
+  · intro g hg
+    rw [totalityWitness_globalOf_stderr_none] at hg
+    cases hg
+
+private theorem totalityWitness_globalOf_nss_started :
+    totalityWitnessState.globalOf? "nss" "nss_init_started" =
+      some totalityNssStartedGlobal := by rfl
+
+private theorem totalityWitness_globalOf_nss_completed :
+    totalityWitnessState.globalOf? "nss" "nss_init_completed" =
+      some totalityNssCompletedGlobal := by rfl
+
+private theorem totalityWitness_globalOf_subid_nss :
+    totalityWitnessState.globalOf? "nss" "subid_nss" =
+      some totalitySubidNssGlobal := by rfl
+
+private theorem totalityWitness_globalOf_db :
+    totalityWitnessState.globalOf? "subordinateio" "subordinate_uid_db" =
+      some totalityDbGlobal := by rfl
+
+private theorem totalityWitness_blocks_nssStarted :
+    totalityWitnessMem.blocks witnessNssStartedBlock =
+      some totalityNssFlagAlloc := by rfl
+
+private theorem totalityWitness_blocks_nssCompleted :
+    totalityWitnessMem.blocks witnessNssCompletedBlock =
+      some totalityNssFlagAlloc := by rfl
+
+private theorem totalityWitness_blocks_subidNss :
+    totalityWitnessMem.blocks witnessSubidNssBlock =
+      some totalitySubidNssAlloc := by rfl
+
+private theorem totalityWitness_blocks_db :
+    totalityWitnessMem.blocks witnessDbBlock = some totalityDbAlloc := by rfl
+
+private theorem totalityWitness_runtimeInvariant :
+    PinnedRuntimeInvariant totalityModelCtx totalityWitnessState := by
+  unfold PinnedRuntimeInvariant PinnedStateProfile
+  refine ⟨totalityWitness_memProfile, rfl, totalityWitness_world_wf,
+    totalityWitness_optionalPointerGlobals, totalityWitness_stringsProfile, ?_, ?_, ?_⟩
+  · intro f hf
+    simp [totalityWitnessState] at hf
+  · intro p hp
+    have hmem : p ∈ totalityLitPairs := by
+      change p ∈ totalityLitPairs at hp
+      exact hp
+    obtain ⟨i, hget, hb⟩ := totalityLitPairsAux_mem hmem
+    have hilen : i < totalityLitBytes.length := totality_get?_lt hget
+    have hspare : p.2 < totalitySpareBlock := by
+      unfold totalitySpareBlock
+      rw [hb]
+      exact Nat.add_lt_add_left hilen _
+    change p.2 < totalityWitnessNext
+    exact Nat.lt_trans hspare totality_spare_lt_next
+  · intro g hg
+    change g ∈ totalityGlobals at hg
+    simp only [totalityGlobals, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl | rfl | rfl
+    · dsimp [totalityNssStartedGlobal]
+      change witnessNssStartedBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+    · dsimp [totalityNssCompletedGlobal]
+      change witnessNssCompletedBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+    · dsimp [totalitySubidNssGlobal]
+      change witnessSubidNssBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+    · dsimp [totalityDbGlobal]
+      change witnessDbBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+
+private theorem totalityWitness_admissionState :
+    PinnedAdmissionState totalityModelCtx totalityWitnessState :=
+  ⟨totalityWitness_runtimeInvariant, rfl, rfl⟩
+
+private theorem totalityWitness_cstring_owner :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem witnessOwnerBlock 0
+      witnessPwNameBytes := by rfl
+
+private theorem totalityWitness_cstring_upper :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem witnessArgUpperBlock 0
+      [49, 48, 48, 48] := by rfl
+
+private theorem totalityWitness_cstring_lower :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem witnessArgLowerBlock 0
+      [49, 48, 48, 48, 48, 48] := by rfl
+
+private theorem totalityWitness_cstring_count :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem witnessArgCountBlock 0
+      [49] := by rfl
+
+private theorem totalityWitness_cstring_mapPath :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem witnessMapPathBlock 0
+      witnessMapPathBytes := by rfl
+
+private theorem totalityWitness_cstring_malformed_upper :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem
+      totalityMalformedArgUpperBlock 0 [120] := by rfl
+
+private theorem totalityWitness_cstring_malformed_lower :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem
+      totalityMalformedArgLowerBlock 0 [49, 48, 48, 48] := by rfl
+
+private theorem totalityWitness_cstring_malformed_count :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem
+      totalityMalformedArgCountBlock 0 [49] := by rfl
+
+private theorem totalityWitness_cstring_db :
+    Sealean.Extern.CStringAt totalityWitnessState.obj.mem witnessDbBlock 0
+      witnessSubuidFilenameBytes := by rfl
+
+private theorem totalityWitness_argvStringsAt :
+    ArgvStringsAt totalityWitnessState witnessArgvBlock totalityArgStrings := by
+  refine ⟨by decide, by decide, totalityArgvAlloc, rfl, ?_, ?_⟩
+  · decide
+  · intro i hi
+    have hi3 : i < 3 := by simpa [totalityArgStrings] using hi
+    cases i with
+    | zero =>
+        refine ⟨witnessArgUpperBlock, 0, ?_, by decide, ?_⟩
+        · rfl
+        · simpa [totalityArgStrings] using totalityWitness_cstring_upper
+    | succ i1 =>
+        cases i1 with
+        | zero =>
+            refine ⟨witnessArgLowerBlock, 0, ?_, by decide, ?_⟩
+            · rfl
+            · simpa [totalityArgStrings] using totalityWitness_cstring_lower
+        | succ i2 =>
+            cases i2 with
+            | zero =>
+                refine ⟨witnessArgCountBlock, 0, ?_, by decide, ?_⟩
+                · rfl
+                · simpa [totalityArgStrings] using totalityWitness_cstring_count
+            | succ i3 =>
+                omega
+
+private theorem totalityWitness_malformedArgvStringsAt :
+    ArgvStringsAt totalityWitnessState malformedArgvBlock
+      [[120], [49, 48, 48, 48], [49]] := by
+  refine ⟨by decide, by decide, totalityMalformedArgvAlloc, rfl, ?_, ?_⟩
+  · decide
+  · intro i hi
+    have hi3 : i < 3 := by simpa using hi
+    cases i with
+    | zero =>
+        refine ⟨totalityMalformedArgUpperBlock, 0, ?_, by decide, ?_⟩
+        · rfl
+        · rfl
+    | succ i1 =>
+        cases i1 with
+        | zero =>
+            refine ⟨totalityMalformedArgLowerBlock, 0, ?_, by decide, ?_⟩
+            · rfl
+            · rfl
+        | succ i2 =>
+            cases i2 with
+            | zero =>
+                refine ⟨totalityMalformedArgCountBlock, 0, ?_, by decide, ?_⟩
+                · rfl
+                · rfl
+            | succ i3 =>
+                omega
+
+private theorem totalityWitness_mapsProfile :
+    MappingArrayProfile totalityWitnessState witnessSelfmapRangeBlock 0 1 := by
+  refine ⟨by decide, by decide, totalitySelfmapAlloc, rfl, ?_, ?_⟩
+  · decide
+  · intro j hj
+    have hj0 : j = 0 := by omega
+    subst hj0
+    refine ⟨0, witnessPwUid, witnessRowCount, rfl, rfl, rfl⟩
+
+private theorem totalityWitness_passwdProfile :
+    PinnedPasswdProfile totalityWitnessState (.ptr witnessPwBlock 0)
+      totalityPasswd := by
+  refine ⟨witnessPwBlock, 0, rfl, by decide, by decide, ?_, ?_, ?_⟩
+  · refine ⟨witnessOwnerBlock, 0, rfl, by decide, ?_⟩
+    exact totalityWitness_cstring_owner
+  · rfl
+  · rfl
+
+private theorem totalityWitness_dbNssProfile :
+    PinnedDbNssProfile totalityWitnessState := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · refine ⟨totalityNssStartedGlobal, totalityNssFlagAlloc, 1,
+      totalityWitness_globalOf_nss_started, by decide, ?_, ?_, ?_, ?_, ?_⟩
+    · exact totalityWitness_blocks_nssStarted
+    · decide
+    · rfl
+    · decide
+    · rfl
+  · refine ⟨totalityNssCompletedGlobal, totalityNssFlagAlloc, 1,
+      totalityWitness_globalOf_nss_completed, by decide, ?_, ?_, ?_, ?_, ?_⟩
+    · exact totalityWitness_blocks_nssCompleted
+    · decide
+    · rfl
+    · decide
+    · rfl
+  · refine ⟨totalitySubidNssGlobal, totalityWitness_globalOf_subid_nss,
+      by decide, rfl⟩
+  · refine ⟨totalityDbGlobal, witnessDbBlock, 0, witnessSubuidFilenameBytes,
+      totalityDbAlloc, .ptr witnessDbEntryBlock 0, ?_, ?_, ?_, ?_, ?_, ?_,
+      ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact totalityWitness_globalOf_db
+    · rfl
+    · rfl
+    · decide
+    · decide
+    · exact totalityWitness_blocks_db
+    · decide
+    · decide
+    · exact totalityWitness_cstring_db
+    · decide
+    · rfl
+    · rfl
+
+private theorem totalityWitness_bufferSpare :
+    PinnedBufferSpare totalityWitnessState 67 := by
+  have hbase_pos : 0 < totalityLitBlockBase := by
+    unfold totalityLitBlockBase exitBoundaryBlock
+    decide
+  have hspare_pos : 0 < totalitySpareBlock := by
+    unfold totalitySpareBlock
+    exact Nat.lt_of_lt_of_le hbase_pos (Nat.le_add_right _ _)
+  have herr_spare : Sealean.Extern.errnoBlock < totalitySpareBlock := by
+    unfold totalitySpareBlock
+    exact Nat.lt_of_lt_of_le totality_errno_lt_litBlockBase
+      (Nat.le_add_right _ _)
+  refine ⟨totalitySpareBlock, totalitySpareAlloc, Nat.ne_of_gt hspare_pos,
+    Nat.ne_of_gt herr_spare, totalityWitness_blocks_spare, by decide, by decide⟩
+
+private theorem totality_getMapRangesAdmission :
+    GetMapRangesAdmission totalityModelCtx totalityWitnessState 1 3
+      witnessArgvBlock totalityArgStrings := by
+  refine ⟨totalityWitness_admissionState, by decide, by decide, by decide,
+    by decide, ?_, ?_⟩
+  · intro _
+    decide
+  · intro _
+    refine ⟨by decide, totalityWitness_argvStringsAt⟩
+
+private theorem totality_malformedGetMapRangesAdmission :
+    GetMapRangesAdmission totalityModelCtx totalityWitnessState 1 3
+      malformedArgvBlock [[120], [49, 48, 48, 48], [49]] := by
+  refine ⟨totalityWitness_admissionState, by decide, by decide, by decide,
+    by decide, ?_, ?_⟩
+  · intro _
+    decide
+  · intro _
+    refine ⟨by decide, totalityWitness_malformedArgvStringsAt⟩
+
+private theorem totality_verifyRangesAdmission :
+    VerifyRangesAdmission totalityModelCtx totalityWitnessState 1
+      (.ptr witnessPwBlock 0) totalityPasswd witnessSelfmapRangeBlock 0 := by
+  refine ⟨totalityWitness_admissionState, by decide, by decide, ?_, ?_⟩
+  · exact ⟨witnessPwBlock, 0, rfl, by decide⟩
+  · intro _
+    refine ⟨by decide, totalityWitness_passwdProfile, ?_,
+      totalityWitness_dbNssProfile⟩
+    simpa using totalityWitness_mapsProfile
+
+private theorem totality_writeMappingAdmission :
+    WriteMappingAdmission totalityModelCtx totalityWitnessState 1 0
+      witnessSelfmapRangeBlock 0 (.ptr witnessMapPathBlock 0)
+      witnessMapPathBytes witnessPwUid := by
+  refine ⟨totalityWitness_admissionState, by decide, by decide, ?_, ?_, ?_,
+    by decide⟩
+  · simpa using totalityWitness_mapsProfile
+  · exact ⟨witnessMapPathBlock, 0, rfl, by decide,
+      totalityWitness_cstring_mapPath⟩
+  · have hbuf : bufSize 1 = 67 := by decide
+    simpa [hbuf] using totalityWitness_bufferSpare
 
 theorem pinned_totality_success_witness :
     (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val),
@@ -38451,5 +39193,50 @@ theorem pinned_write_mapping_total
             [.int procDirFd, .int rangesArg, .ptr mapsBlk mapsOff, .ptr fb fo,
               .int (ruid : Int)]]
           exact hdef
+
+theorem pinned_selected_bodies_total
+    {ctx : ExecCtx} {o : ExternOracle}
+    (hsel : SelectedBodiesPinned ctx)
+    (hext : PinnedExternContract o) :
+    (∀ (st : WState) (rangesArg argcArg : Int) (argvBlk : Block)
+      (argStrings : List (List UInt8)),
+      GetMapRangesAdmission ctx st rangesArg argcArg argvBlk argStrings →
+      PinnedProfileContract ctx o
+        (if 0 ≤ rangesArg then rangesArg.toNat else 0) →
+      ∃ st' v,
+        runUnit ctx o "idmapping" "get_map_ranges"
+          (getMapRangesFuel (if 0 ≤ rangesArg then rangesArg.toNat else 0)) st
+          [.int rangesArg, .int argcArg, .ptr argvBlk 0] = .ok (st', v) ∧
+        GetMapRangesOutcome v) ∧
+    (∀ (st : WState) (rangesArg : Int) (pw : Val)
+      (entry : Sealean.Newuidmap.PasswdEntry) (mapsBlk : Block)
+      (mapsOff : Offset),
+      VerifyRangesAdmission ctx st rangesArg pw entry mapsBlk mapsOff →
+      PinnedProfileContract ctx o
+        (if 0 ≤ rangesArg then rangesArg.toNat else 0) →
+      ∃ st' v,
+        runUnit ctx o "newuidmap" "verify_ranges"
+          (verifyRangesFuel (if 0 ≤ rangesArg then rangesArg.toNat else 0)) st
+          [pw, .int rangesArg, .ptr mapsBlk mapsOff] = .ok (st', v) ∧
+        VerifyRangesOutcome v) ∧
+    (∀ (st : WState) (rangesArg : Int) (procDirFd : Int) (mapsBlk : Block)
+      (mapsOff : Offset) (mapFile : Val) (mapFilePath : List UInt8)
+      (ruid : Nat),
+      WriteMappingAdmission ctx st rangesArg procDirFd mapsBlk mapsOff
+        mapFile mapFilePath ruid →
+      PinnedProfileContract ctx o rangesArg.toNat →
+      ∃ st' v,
+        runUnit ctx o "idmapping" "write_mapping"
+          (writeMappingFuel rangesArg.toNat) st
+          [.int procDirFd, .int rangesArg, .ptr mapsBlk mapsOff,
+           mapFile, .int (ruid : Int)] = .ok (st', v) ∧
+        WriteMappingOutcome v) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro st rangesArg argcArg argvBlk argStrings hadm hprof
+    exact pinned_get_map_ranges_total hsel hadm hext hprof
+  · intro st rangesArg pw entry mapsBlk mapsOff hadm hprof
+    exact pinned_verify_ranges_total hsel hadm hext hprof
+  · intro st rangesArg procDirFd mapsBlk mapsOff mapFile mapFilePath ruid hadm hprof
+    exact pinned_write_mapping_total hsel hadm hext hprof
 
 end Sealean.Newuidmap.Bridge
