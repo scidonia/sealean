@@ -432,7 +432,7 @@ ten declarations above.
 
 ## 6. Record reconciliation and carried historical notes
 
-The record surfaces are reconciled to the nine-harness tree and current rows:
+At D5 the record surfaces were reconciled to the nine-harness tree and current rows:
 `README.md`'s bridge page list and harness count, `AGENTS.md`'s nine-harness
 enumeration and modes, `docs/planning/ROADMAP.md`'s harness count,
 `docs/newuidmap.md` §13–§19 (including §14.4 module digests and the
@@ -443,9 +443,10 @@ enumeration and modes, `docs/planning/ROADMAP.md`'s harness count,
 `docs/planning/newuidmap-semantics-pilot.md`, and
 `docs/planning/newuidmap-refinement-admission.md` with
 `tests/newuidmap/refinement/admission/admission.contract.md` (the observed
-`globals=3` `nss` row and the typed-zero note). The current harnesses are
+`globals=3` `nss` row and the typed-zero note). The D5 harnesses are
 `tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned}/run.sh`,
-nine in total.
+nine in total; the active harness set additionally includes
+`tests/newuidmap/bridge/totality/run.sh --all` (§9).
 
 Carried historical notes, outside this record's edit scope, are recorded here
 and in `docs/newuidmap.md` §18.1: `docs/planning/newuidmap-semantics-authorization.md`
