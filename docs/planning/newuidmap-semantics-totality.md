@@ -932,13 +932,14 @@ theorem pinned_totality_write_failure_witness :
       v = exitBoundaryVal 1
 ```
 
-The success witness returns a pointer from `get_map_ranges`, `.undef` from
-`verify_ranges` and `.undef` from `write_mapping`; the malformed witness takes
-the parser-refusal branch and returns the null pointer; the refusal witness
-reaches `exitBoundaryVal 1`; the allocation witness returns the null pointer
-from `get_map_ranges` on `calloc` failure and reaches `exitBoundaryVal 13`
-through `mallocarray`/`exit_if_null_`; the write-failure witness reaches
-`exitBoundaryVal 1`.
+The success witness returns a non-null pointer from `get_map_ranges` through
+the calloc-success allocation oracle, `.undef` from `verify_ranges` and
+`.undef` from `write_mapping`; the malformed witness takes the parser-refusal
+branch through a nonzero-status parser stub after a successful allocation and
+returns the null pointer; the refusal witness reaches `exitBoundaryVal 1`; the
+allocation witness returns the null pointer from `get_map_ranges` on `calloc`
+failure and reaches `exitBoundaryVal 13` through `mallocarray`/`exit_if_null_`;
+the write-failure witness reaches `exitBoundaryVal 1`.
 
 ## 9. Proof architecture
 
@@ -1091,17 +1092,21 @@ The fresh whole-module build, trace copy and `Check.lean` axiom report for
 the module, build log, trace and assumption/axiom rows. The `--verbose` build
 completed 96 jobs and `lake env lean tests/newuidmap/bridge/totality/Check.lean`
 exited `0`, reproducing the 214-row axiom report filled into the table below.
-The worker has no `omp-proof` wrapper, so no `proof-receipt.json` was generated
-and that row remains pending for the lead; the remaining observed fields are:
+The fresh receipt was produced on the worker with the matching
+`leanprover/lean4:v4.35.0` toolchain and `omp-proof receipt`/`omp-proof axioms`
+over the committed module bytes; `proof-receipt.json` binds the module sha256,
+build log, trace and the 214-row assumption report, and `axioms-report.json`
+records the per-theorem axiom census with no `sorryAx` and no excess axioms.
+The observed fields are:
 
 | receipt field | observed value |
 | --- | --- |
-| commit | `2e11d558be90483a36211a888d8602b7fa6bcbfa` |
-| source sha256 | `4434f5c7528d2289a6bc40c938f637b38b6fd2d21273580abcc9f5ed5dbe1c96` |
-| proof receipt sha256 | pending (`omp-proof` absent on worker) |
-| axioms report sha256 | `2554a670a3c2482c38785521220d09216cdeb37afa06b32173e0287ed0860163` |
-| build log sha256 | `cf54d47baec78eb1d6248f1b3ce1c3ff5f54064afea3c11e02c968155d57fee1` |
-| module trace sha256 | `81a4263e5e4bd31378c728867578e8a7328dbbbe05ef662c1f33e53177660b2e` |
+| commit | `0fc94969a0e172d13d4297f582c06e7967ca08b4` |
+| source sha256 | `89f08c9febdfca8ebe9a6568fecdb4c1ca39adb97f63606eaa4642f47b56c261` |
+| proof receipt sha256 | `293355dcedef34ef70e9eea5e40a7ab5db09b583798a894be505e9c97b80c2c1` |
+| axioms report sha256 | `8d1cc3e2034410197da5990d234abcb4cc8e06503a13bce00107f8dce2e8bd0e` |
+| build log sha256 | `50f0fec7613935ec528462a61f0da5b977c6e5a908900d762c32ae8f45fa0849` |
+| module trace sha256 | `35a1ab4dfe374639ecdefcd2cb44c0c613f673fcdf0017fcc619797d0e6ef3bb` |
 | assumption rows | 214 declarations, 0 `sorryAx` |
 
 <!-- BEGIN AXIOM TABLE -->
