@@ -1100,12 +1100,12 @@ The observed fields are:
 
 | receipt field | observed value |
 | --- | --- |
-| commit | `0fc94969a0e172d13d4297f582c06e7967ca08b4` |
-| source sha256 | `89f08c9febdfca8ebe9a6568fecdb4c1ca39adb97f63606eaa4642f47b56c261` |
-| proof receipt sha256 | `293355dcedef34ef70e9eea5e40a7ab5db09b583798a894be505e9c97b80c2c1` |
-| axioms report sha256 | `8d1cc3e2034410197da5990d234abcb4cc8e06503a13bce00107f8dce2e8bd0e` |
-| build log sha256 | `50f0fec7613935ec528462a61f0da5b977c6e5a908900d762c32ae8f45fa0849` |
-| module trace sha256 | `35a1ab4dfe374639ecdefcd2cb44c0c613f673fcdf0017fcc619797d0e6ef3bb` |
+| commit | `21958cc907453cad1b3d62d80209c049e7bede95` |
+| source sha256 | `7745e6338eb13cfb000a2cfdb2f645faa8d7cb1a74d2263f077b9c9cbc077e4c` |
+| proof receipt sha256 | `d8023e98f0e42597f24b90327b2cf2c36d198f5d1c36f591780a22ae6d453a03` |
+| axioms report sha256 | `6c3c45c069fc6fa6866f8c54426d445efd31a5b8c911061772f3947786974bec` |
+| build log sha256 | `17651a17dcbf394c5b79cff0c9f0da7f29359bbe5e6d7fa9b0fa97d33f10cf0f` |
+| module trace sha256 | `296c3e928f726d67f96fa2c5acc2ab7d2531708a67acad8c14fa9ad11b23a703` |
 | assumption rows | 96 declarations, 0 `sorryAx` |
 
 <!-- BEGIN AXIOM TABLE -->
