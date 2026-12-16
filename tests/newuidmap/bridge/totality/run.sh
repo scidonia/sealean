@@ -34,7 +34,7 @@ digest=$dir/source-digest.tsv
 docs_required=$dir/required-docs.txt
 page=${TOTALITY_PAGE:-docs/planning/newuidmap-semantics-totality.md}
 
-expected_guards=19
+expected_guards=21
 
 if [ -z "${LAKE:-}" ] && [ -x "${HOME}/.elan/bin/lake" ]; then
   LAKE="${HOME}/.elan/bin/lake"
@@ -85,29 +85,181 @@ census=(
   PinnedClosePre
   PinnedExternContract
   pinnedTrivialTotalOracle
+  pinned_trivial_total_oracle_contract
   pinned_total_oracle_witness
   PinnedEntry
   SelectedStringsPinned
   ResolvesTo
   SelectedHelperResolutionPinned
   SelectedBodiesPinned
+  StatusCellSafe
   PinnedHelperPre
   PinnedHelperPost
   StatusCellOnlyChange
   PinnedHelperPreserves
   PinnedHelperContract
   PinnedProfileContract
+  VerifyLemmas.evalExpr_ident_local
+  VerifyLemmas.evalExpr_ident_global
+  VerifyLemmas.evalExpr_intConst
+  VerifyLemmas.evalExpr_strLit
+  VerifyLemmas.evalExpr_call_direct
+  VerifyLemmas.evalExpr_call_indirect
+  VerifyLemmas.evalExpr_memberPtr_none
+  VerifyLemmas.evalExpr_member_none
+  VerifyLemmas.evalExpr_postIncr
+  VerifyLemmas.evalExpr_unary_not
+  VerifyLemmas.evalExpr_unary_indirection
+  VerifyLemmas.evalExpr_binary
+  VerifyLemmas.evalExpr_assign
+  VerifyLemmas.evalExpr_comma
+  VerifyLemmas.evalExpr_stmtExpr
+  VerifyLemmas.evalExpr_compound
+  VerifyLemmas.evalLValue_ident_local
+  VerifyLemmas.evalLValue_memberPtr_none
+  VerifyLemmas.evalArgs_nil
+  VerifyLemmas.evalArgs_cons
+  VerifyLemmas.runInstrsWith_nop
+  VerifyLemmas.runInstrsWith_enterScope
+  VerifyLemmas.runInstrsWith_exitScope
+  VerifyLemmas.runInstrsWith_goto
+  VerifyLemmas.runInstrsWith_eval
+  VerifyLemmas.runInstrsWith_jumpIfFalse
+  VerifyLemmas.runInstrsWith_jumpIfTrue
+  VerifyLemmas.runInstrsWith_ret_none
+  VerifyLemmas.runInstrsWith_ret_some
+  VerifyLemmas.runInstrsWith_decl
+  VerifyLemmas.evalLValue_unary_indirection
+  VerifyLemmas.evalExpr_ident_func
+  VerifyLemmas.evalExpr_cond
+  totality_evalExpr_intConst
+  totality_evalExpr_ident_local
+  totality_evalExpr_ident_global
+  totality_evalLValue_unary_indirection
+  totality_evalExpr_assign
+  totality_evalExpr_ident_func
+  totality_evalExpr_cond
+  totality_evalExpr_binary
+  totality_bindParams_step
+  totality_statusCellOnlyChange_writeRange
+  totality_statusCellOnlyChange_writeRange4
+  totality_runInstrsWith_ret_some
+  totality_evalM_get_bind
+  totality_evalM_bind_apply
+  totality_evalM_pure_apply
+  totality_evalM_set_apply
+  totality_evalM_get_apply
+  totality_evalM_ret_apply
+  totality_canonical_i32_zero
+  totality_canonical_u8_zero
+  totality_canonical_u64_zero
+  totality_canonical_ptr
+  totality_mem_store_shape
+  totality_storeScalar_shape
+  totality_storeScalar_ok_of
+  totality_storeScalar_block_shape
+  totality_storeAtObj_scalar_succeeds
+  totality_fresh_canWrite
+  totality_finishReturn_scalar_ret
+  TotalityShape
+  totality_openFrame_zeroStub
+  totality_runFunction_zeroStub
+  totality_zeroStub_callWith
+  totality_loadScalar_ok_blocks_ne
+  totality_loadScalar_congr_blocks
+  totality_cstringAt_blocks_ne
+  totality_cstringAt_congr_blocks
+  totality_mem_of_find?_some
+  totality_globalOf?_mem
+  totality_stringBlock?_mem
+  totality_wellFormedB_update_mem
+  TotalityShape.preserves
+  TotalityShape.runtimeInvariant
+  TotalityStatusShape
+  totality_statusCellOnlyChange_canWrite
+  TotalityStatusShape.runtimeInvariant
+  TotalityStatusShape.preserves_strtou
+  totalityHelperNames
+  totalityIsHelperName
+  totalityLogGetLogfd
+  totalityLogGetProgname
+  totalityStrtouNoneg
+  totalityMapsLowerRoot
+  totalityMyCapset
+  totalityMallocarray
+  totalityExitIfNull
+  totalitySprintf
+  totalitySamedevOpenat
+  totalityWriteFull
+  totalityFprintec
+  totalityVerifyRange
+  totalityStrtouSlots
+  totality_slotLayout_strtou
+  totalityStrtouFrame
+  totality_strtou_frameSize
+  totality_strtou_local_status
+  totality_storeScalar_blocks_other
+  totality_storeScalar_next
+  totality_finishReturn_u64_fresh
+  totality_eval_strtou_assign
+  totality_storeAtObj_scalar_load_canonical
+  totality_openFrame_strtou
+  totality_finishReturn_void
+  totalityExitFrame
+  totality_slotLayout_exitIfNull
+  totality_exit_frameSize
+  totality_openFrame_exitIfNull
+  totality_eval_exit_cond_null
+  totality_eval_exit_cond_nonnull
+  totality_runFunction_strtou
+  totality_runFunction_exitIfNull_null
+  totality_runFunction_exitIfNull_nonnull
+  totalityModelRefs
+  totalityModelCtx
+  totalityModelOracle
+  totality_find?_filter_eq
+  totality_find?_none_of_false
+  totality_find?_append_none
+  totality_find?_some_of_mem
+  totality_find?_some_sound
+  totality_eq_of_mem_filter_singleton
+  totality_funcOf?_of_stub
+  totality_resolve_log_get_logfd
+  totality_resolve_log_get_progname
+  totality_resolve_strtou_noneg
+  totality_resolve_maps_lower_root
+  totality_resolve_my_capset
+  totality_resolve_mallocarray
+  totality_resolve_exit_if_null
+  totality_resolve_seprintf
+  totality_resolve_samedev_openat
+  totality_resolve_write_full
+  totality_resolve_fprintec
+  totality_resolve_verify_range
+  totality_zeroStub_contract
+  totality_helper_log_get_logfd
+  totality_helper_log_get_progname
+  totality_helper_maps_lower_root
+  totality_helper_my_capset
+  totality_helper_mallocarray
+  totality_helper_seprintf
+  totality_helper_samedev_openat
+  totality_helper_write_full
+  totality_helper_fprintec
+  totality_helper_verify_range
+  totality_helper_strtou_noneg
+  totality_helper_exit_if_null_
   pinned_model_context_witness
+  totalityArgStrings
   pinned_get_map_ranges_total
   pinned_verify_ranges_total
   pinned_write_mapping_total
   pinned_selected_bodies_total
-  totalityArgStrings
-  pinned_totality_success_witness
-  pinned_totality_malformed_witness
   pinned_totality_refusal_witness
   pinned_totality_allocation_witness
   pinned_totality_write_failure_witness
+  pinned_totality_success_witness
+  pinned_totality_malformed_witness
 )
 # END CENSUS
 
@@ -173,10 +325,21 @@ qualify_name() {
 }
 
 census_status() {
-  local name count total=0 bad=0
+  local name lookup name_re count total=0 bad=0
   for name in "${census[@]}"; do
-    count=$(grep -hEc "^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque) ${name}([[:space:]]|$)" \
-      "$module" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+    lookup="$name"
+    case "$name" in
+      VerifyLemmas.*) lookup="${name#VerifyLemmas.}" ;;
+    esac
+    name_re=$(printf '%s' "$lookup" | sed 's/[][\.^$*+?(){}|]/\\&/g')
+    if [[ "$name" == VerifyLemmas.* ]]; then
+      count=$(awk '/^namespace VerifyLemmas$/{f=1;next} /^end VerifyLemmas$/{f=0;next} f' "$module" 2>/dev/null \
+        | grep -hEc "^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque) ${name_re}([[:space:]]|$)" \
+        | awk '{s+=$1} END {print s+0}')
+    else
+      count=$(grep -hEc "^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque) ${name_re}([[:space:]]|$)" \
+        "$module" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+    fi
     if [ "$count" -ne 1 ]; then
       fail "census-${name}: expected one declaration, found ${count}"
       bad=1
@@ -229,7 +392,7 @@ axioms_report_status() {
   local q qre
   for name in "${census[@]}"; do
     q=$(qualify_name "$name")
-    qre=$(printf '%s' "$q" | sed 's/\./\\./g')
+    qre=$(printf '%s' "$q" | sed 's/\./\\./g; s/?/\\?/g')
     rcount=$(printf '%s\n' "$flat" | grep -oE \
       "'${qre}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
       | wc -l | tr -d ' ')
@@ -268,7 +431,7 @@ docs_axioms_status() {
   local q qre
   for name in "${census[@]}"; do
     q=$(qualify_name "$name")
-    qre=$(printf '%s' "$q" | sed 's/\./\\./g')
+    qre=$(printf '%s' "$q" | sed 's/\./\\./g; s/?/\\?/g')
     rline=$(printf '%s\n' "$flat" | grep -oE \
       "'${qre}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
       | head -1 || true)
@@ -283,8 +446,8 @@ docs_axioms_status() {
       report=$(printf '%s' "$rline" | sed 's/.*\[//; s/\].*//' \
         | tr ',' '\n' | tr -d '[:space:]' | sed '/^$/d' | sort | tr '\n' ' ')
     fi
-    cell=$(awk -F'|' -v n="$name" '$2 ~ ("`" n "`") \
-      { gsub(/^[ \t]+|[ \t]+$/, "", $3); print $3; exit }' "$page_file")
+    cell=$(awk -F'|' -v n="\`$name\`" \
+      '{ l=$2; gsub(/^[ \t]+|[ \t]+$/, "", l); if (l == n) { c=$3; gsub(/^[ \t]+|[ \t]+$/, "", c); print c; exit } }' "$page_file")
     if [ -z "$cell" ]; then
       fail "docs-axioms: ${name} page=absent report='${report}'"
       docs_ok=0
@@ -491,8 +654,8 @@ check_negative() {
   mut=$scratch/neg-fixtures-outcome
   mkdir -p "$mut"
   cp "$fixtures" "$mut/Fixtures.lean"
-  if grep -Fq '#guard decide (WriteMappingOutcome (exitBoundaryVal 13))' "$mut/Fixtures.lean"; then
-    sed -i 's/#guard decide (WriteMappingOutcome (exitBoundaryVal 13))/#guard decide (WriteMappingOutcome (exitBoundaryVal 14))/' "$mut/Fixtures.lean"
+  if grep -Fq '#guard fixtureWriteMappingOutcomeB (exitBoundaryVal 13)' "$mut/Fixtures.lean"; then
+    sed -i 's/#guard fixtureWriteMappingOutcomeB (exitBoundaryVal 13)/#guard fixtureWriteMappingOutcomeB (exitBoundaryVal 14)/' "$mut/Fixtures.lean"
     if "$LAKE" env lean "$mut/Fixtures.lean" > "$scratch/neg-fixtures-outcome.log" 2>&1; then
       fail "negative-fixtures-outcome: the falsified outcome guard was accepted"
       ok=1

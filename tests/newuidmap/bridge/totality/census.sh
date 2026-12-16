@@ -45,10 +45,18 @@ scratch=$(mktemp -d) || { echo "census.sh: cannot create a scratch directory" >&
 trap 'rm -rf "$scratch"' EXIT
 names=$scratch/names.txt
 
-grep -E '^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque)[[:space:]]' \
+ns_start=$(grep -n '^namespace VerifyLemmas$' "$module" 2>/dev/null | head -1 | cut -d: -f1 || true)
+ns_end=$(grep -n '^end VerifyLemmas$' "$module" 2>/dev/null | head -1 | cut -d: -f1 || true)
+grep -nE '^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque)[[:space:]]' \
     "$module" 2>/dev/null \
-  | sed -E 's/^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque)[[:space:]]+([A-Za-z0-9_'"'"'.]+).*/\4/' \
-  > "$names" || true
+  | while IFS=: read -r line_no rest; do
+      name=$(printf '%s' "$rest" | sed -E 's/^(noncomputable[[:space:]]+)?(protected[[:space:]]+)?(theorem|def|structure|inductive|abbrev|lemma|opaque)[[:space:]]+([A-Za-z0-9_'"'"'.?]+).*/\4/')
+      if [ -n "$ns_start" ] && [ -n "$ns_end" ] && [ "$line_no" -gt "$ns_start" ] && [ "$line_no" -lt "$ns_end" ]; then
+        printf 'VerifyLemmas.%s\n' "$name"
+      else
+        printf '%s\n' "$name"
+      fi
+    done > "$names" || true
 count=$(wc -l < "$names" | tr -d ' ')
 
 if [ "$write" -eq 0 ]; then
@@ -85,7 +93,7 @@ open Sealean.Newuidmap.Bridge
 HEADER
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    printf '#print axioms %s\n' "$name"
+    printf '#print axioms Sealean.Newuidmap.Bridge.%s\n' "$name"
   done < "$names"
 } > "$check"
 
@@ -119,11 +127,11 @@ if [ -f "$page" ]; then
     echo '| --- | --- |'
     while IFS= read -r name; do
       [ -n "$name" ] || continue
-      cell=$(awk -F'|' -v n="$name" '$2 ~ ("`" n "`") \
-        { gsub(/^[ \t]+|[ \t]+$/, "", $3); print $3; exit }' "$page")
+      cell=$(awk -F'|' -v n="\`$name\`" \
+        '{ l=$2; gsub(/^[ \t]+|[ \t]+$/, "", l); if (l == n) { c=$3; gsub(/^[ \t]+|[ \t]+$/, "", c); print c; exit } }' "$page")
       if [ -n "$report" ]; then
         q="Sealean.Newuidmap.Bridge.${name}"
-        qre=$(printf '%s' "$q" | sed 's/\./\\./g')
+        qre=$(printf '%s' "$q" | sed 's/\./\\./g; s/?/\\?/g')
         rline=$(printf '%s\n' "$flat" | grep -oE \
           "'${qre}' (depends on axioms: \\[[^]]*\\]|does not depend on any axioms)" \
           | head -1 || true)
