@@ -8691,36 +8691,6 @@ private theorem totality_writeMappingAdmission :
   · have hbuf : bufSize 1 = 67 := by decide
     simpa [hbuf] using totalityWitness_bufferSpare
 
-theorem pinned_totality_success_witness :
-    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val),
-      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
-      PinnedProfileContract ctx o 1 ∧
-      GetMapRangesAdmission ctx st 1 3 witnessArgvBlock totalityArgStrings ∧
-      runUnit ctx o "idmapping" "get_map_ranges" (getMapRangesFuel 1) st
-        [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (st', v) ∧
-      GetMapRangesOutcome v) ∧
-    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
-      (pw : Val) (entry : Sealean.Newuidmap.PasswdEntry)
-      (mapsBlk : Block) (mapsOff : Offset),
-      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
-      PinnedProfileContract ctx o 1 ∧
-      VerifyRangesAdmission ctx st 1 pw entry mapsBlk mapsOff ∧
-      runUnit ctx o "newuidmap" "verify_ranges" (verifyRangesFuel 1) st
-        [pw, .int 1, .ptr mapsBlk mapsOff] = .ok (st', v) ∧
-      VerifyRangesOutcome v ∧ v = .undef) ∧
-    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
-      (procDirFd : Int) (mapsBlk : Block) (mapsOff : Offset)
-      (mapFile : Val) (mapFilePath : List UInt8) (ruid : Nat),
-      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
-      PinnedProfileContract ctx o 1 ∧
-      WriteMappingAdmission ctx st 1 procDirFd mapsBlk mapsOff
-        mapFile mapFilePath ruid ∧
-      runUnit ctx o "idmapping" "write_mapping" (writeMappingFuel 1) st
-        [.int procDirFd, .int 1, .ptr mapsBlk mapsOff, mapFile, .int (ruid : Int)] =
-        .ok (st', v) ∧
-      WriteMappingOutcome v ∧ v = .undef) := by
-  sorry
-
 theorem pinned_totality_malformed_witness :
     ∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val),
       SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
@@ -40897,5 +40867,624 @@ theorem pinned_totality_write_failure_witness :
   · exact totalityModel_context.2.1
   · exact totalityWriteFail_profile totalityModelOracle 1
   · exact totality_writeMappingAdmission_writeFail
+
+/-! ### Success-path helper stubs and context -/
+
+private def totalityVerifyRangeOne : FuncRef where
+  name := "verify_range"
+  unit := "newuidmap"
+  ret := .u8
+  params := []
+  variadic := false
+  body := .return (some (.intConst 1 .u8))
+  static := false
+  addr := .ptr 0 0
+
+private theorem totality_canonical_u8_one : Canonical .u8 (.int 1) := by
+  unfold Canonical Encodable encoded
+  simp only [chunkOf?, Chunk.encode, Chunk.encodeInt, Chunk.decode]
+  constructor
+  · constructor
+    · intro h; cases h
+    · intro cell h
+      simp only [List.mem_map, List.mem_range] at h
+      rcases h with ⟨i, hi, rfl⟩
+      intro hne; cases hne
+  · decide
+
+private theorem totality_runFunction_intConstStub
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat) (f : FuncRef)
+    (args : List Val) (st : WState) (c0 : Int) (v : Val) (t : OTy) (c : Chunk)
+    (hparams : f.params = [])
+    (hbody : f.body = .return (some (.intConst c0 f.ret)))
+    (hsize : f.ret.sizeOf ≤ 8)
+    (hscalar : f.ret.isScalar = true)
+    (hnotvoid : f.ret.isVoid = false)
+    (hcty : ctyToOTy? f.ret = some t)
+    (hc : chunkOf? t = some c) (hcs : c.size ≤ 8)
+    (hconv : CTy.convert f.ret (.int c0) = .ok v)
+    (hconvV : CTy.convert f.ret v = .ok v)
+    (hcanon : Canonical t v)
+    (hnotExit : isExitBoundaryVal v = none) :
+    ∃ st', runFunctionWith ctx o (machineAt ctx o (d + 1)) (k + 10) f args st =
+        .ok (st', .normal, some v) ∧ TotalityShape st st' := by
+  let st1 : WState := st.setObj { st.obj with mem := (Mem.alloc st.obj.mem 8).1 }
+  let frame : Frame :=
+    { func := f.name, unit := f.unit, block := st.obj.mem.next,
+      retSlot := 0, retTy := f.ret, locals := [], variadic := args,
+      scopes := [], cursor := 8 }
+  have hof : openFrame ctx f args st = .ok (st1, frame) :=
+    totality_openFrame_intConstStub ctx f args st c0 hparams hbody hsize
+  have hcomp : compileBody [f.body] = .ok [Instr.ret (some (.intConst c0 f.ret))] := by
+    rw [hbody]; rfl
+  have hframeState : { st1 with frames := frame :: st.frames } =
+      { obj := st1.obj, world := st1.world, globals := st1.globals,
+        frames := frame :: st.frames, strings := st1.strings, unit := st1.unit } := by
+    simp [st1, WState.setObj]
+  have hevalFun : Sealean.C.Source.Admission.evalExpr ctx
+      (machineHooks (machineAt ctx o d)) (k + 8)
+      (.intConst c0 f.ret) = EvalM.pure v := by
+    rw [show k + 8 = (k + 7) + 1 by omega, totality_evalExpr_intConst]
+    simp [convertM, hconv]
+  have hrunGen : ∀ (s : WState),
+      runInstrsWith ctx o (machineAt ctx o d) (k + 9)
+        [Instr.ret (some (.intConst c0 f.ret))] 0 none s =
+        .ok (s, .ret (some v), none) := by
+    intro s
+    rw [show k + 9 = (k + 8) + 1 by omega,
+      totality_runInstrsWith_ret_some ctx o (machineAt ctx o d) (k + 8)
+        [Instr.ret (some (.intConst c0 f.ret))] 0 none (.intConst c0 f.ret) rfl]
+    simp only [hevalFun]
+    change (EvalM.bind (EvalM.pure v) (fun v => EvalM.ret (some v))) s =
+      .ok (s, .ret (some v), none)
+    rfl
+  have hmemAlloc : (Mem.alloc st.obj.mem 8).1.next = st.obj.mem.next + 1 := rfl
+  have hblkAt : (Mem.alloc st.obj.mem 8).1.blocks st.obj.mem.next =
+      some (Alloc.fresh 8) := by simp [Mem.alloc]
+  have hblkOld : ∀ b, b < st.obj.mem.next →
+      (Mem.alloc st.obj.mem 8).1.blocks b = st.obj.mem.blocks b := by
+    intro b hb
+    have hbne : b ≠ st.obj.mem.next := Nat.ne_of_lt hb
+    simp [Mem.alloc, hbne]
+  have hst3 : (match ({ st1 with frames := frame :: st.frames } : WState).frames with
+      | _ :: rest => { ({ st1 with frames := frame :: st.frames } : WState) with frames := rest }
+      | [] => { st1 with frames := frame :: st.frames }) = st1 := by
+    simp [st1, WState.setObj]
+  have hst1Blk : st1.obj.mem.blocks frame.block = some (Alloc.fresh 8) := by
+    simp [st1, frame, WState.setObj, hblkAt]
+  have hst1Next : st1.obj.mem.next = st.obj.mem.next + 1 := by
+    simp [st1, WState.setObj, Mem.alloc]
+  obtain ⟨obj', hfin, hnextObj, hblocksOther⟩ :=
+    totality_finishReturn_scalar_ret frame st1 f.ret v t (Alloc.fresh 8) c
+      rfl rfl hscalar hnotvoid hcty hc hcs hconvV hcanon hst1Blk rfl rfl
+  refine ⟨st1.setObj obj', ?_, ?_⟩
+  · rw [show k + 10 = (k + 9) + 1 by omega]
+    simp only [runFunctionWith, hof, hcomp, machineAt, hrunGen]
+    simp only [hst3, hnotExit]
+    rw [hfin]
+  · have hnext' : (st1.setObj obj').obj.mem.next = st.obj.mem.next + 1 := by
+      simp [WState.setObj, hnextObj, hst1Next]
+    have hold : ∀ b, b < st.obj.mem.next →
+        (st1.setObj obj').obj.mem.blocks b = st.obj.mem.blocks b := by
+      intro b hb
+      have hbne : b ≠ frame.block := by
+        intro hbeq
+        have hblt : b < frame.block := hb
+        rw [hbeq] at hblt
+        exact Nat.lt_irrefl _ hblt
+      simp only [WState.setObj]
+      rw [hblocksOther b hbne]
+      simp only [st1, WState.setObj]
+      exact hblkOld b hb
+    have hhigh : ∀ b, (st1.setObj obj').obj.mem.next ≤ b →
+        (st1.setObj obj').obj.mem.blocks b = st.obj.mem.blocks b := by
+      intro b hb
+      have hbne : b ≠ frame.block := by
+        intro hbeq
+        have : b = st.obj.mem.next := by simpa [frame] using hbeq
+        have hble : st.obj.mem.next + 1 ≤ st.obj.mem.next := by
+          rw [this] at hb
+          simpa [hnext', hst1Next] using hb
+        exact absurd hble (totality_not_add_one_le _)
+      simp only [WState.setObj]
+      rw [hblocksOther b hbne]
+      simp only [st1, WState.setObj]
+      have hbneOld : b ≠ st.obj.mem.next := by
+        intro hEq
+        have hble : st.obj.mem.next + 1 ≤ st.obj.mem.next := by
+          rw [hEq] at hb
+          simpa [hnext', hst1Next] using hb
+        exact absurd hble (totality_not_add_one_le _)
+      simp [Mem.alloc, hbneOld]
+    refine ⟨?_, ?_, ?_, ?_, ?_, hnext', hold, hhigh⟩
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+    · simp [WState.setObj, st1, WState.setObj]
+
+private theorem totality_intConstStub_callWith
+    (ctx : ExecCtx) (o : ExternOracle) (d k : Nat)
+    (curUnit entry : String) (f : FuncRef) (args : List Val) (ret : CTy)
+    (st : WState) (c0 : Int) (v : Val) (t : OTy) (c : Chunk)
+    (hcurrent : st.currentUnit = some curUnit)
+    (hres : ctx.funcOf? curUnit entry = some f)
+    (hparams : f.params = [])
+    (hbody : f.body = .return (some (.intConst c0 f.ret)))
+    (hsize : f.ret.sizeOf ≤ 8)
+    (hscalar : f.ret.isScalar = true)
+    (hnotvoid : f.ret.isVoid = false)
+    (hcty : ctyToOTy? f.ret = some t)
+    (hc : chunkOf? t = some c) (hcs : c.size ≤ 8)
+    (hconv : CTy.convert f.ret (.int c0) = .ok v)
+    (hconvV : CTy.convert f.ret v = .ok v)
+    (hcanon : Canonical t v)
+    (hnotExit : isExitBoundaryVal v = none) :
+    ∃ st', callWith ctx o (machineAt ctx o (d + 2)) (k + 11)
+        (.direct entry false) args ret st = .ok (st', .normal, some v) ∧
+      TotalityShape st st' := by
+  obtain ⟨st', hrun, hshape⟩ :=
+    totality_runFunction_intConstStub ctx o d k f args st c0 v t c hparams hbody
+      hsize hscalar hnotvoid hcty hc hcs hconv hconvV hcanon hnotExit
+  refine ⟨st', ?_, hshape⟩
+  rw [show k + 11 = (k + 10) + 1 by omega]
+  simp only [callWith, totality_evalM_get_bind, hcurrent, hres,
+    Bool.false_eq_true, ite_false, machineAt]
+  exact hrun
+
+private theorem totality_helperCtx_verify_range_one (ctx : ExecCtx) (o : ExternOracle)
+    (ranges : Nat)
+    (hres : ∀ cu, ctx.funcOf? cu "verify_range" = some totalityVerifyRangeOne) :
+    PinnedHelperContract ctx o ranges "newuidmap" "verify_range" := by
+  intro cur ret depth fuel st args hcur hresAll hr hdepth hfuel hpre
+  have hpf : 512 ≤ pinnedProfileFuel ranges := by
+    unfold pinnedProfileFuel
+    have h1 : 1 ≤ ranges + 1 := Nat.succ_le_succ (Nat.zero_le ranges)
+    have h2 := Nat.mul_le_mul_left 512 h1
+    simpa using h2
+  have hfuel10 : 10 ≤ fuel := by omega
+  obtain ⟨d, hd⟩ : ∃ d, depth = d + 2 := ⟨depth - 2, by omega⟩
+  obtain ⟨k, hk⟩ : ∃ k, fuel = k + 10 := ⟨fuel - 10, by omega⟩
+  subst depth
+  subst fuel
+  have hres' : ctx.funcOf? cur "verify_range" = some totalityVerifyRangeOne := hres cur
+  have hconv1 : CTy.convert .u8 (.int 1) = .ok (.int 1) := by decide
+  obtain ⟨st', hcall, hshape⟩ :=
+    totality_intConstStub_callWith ctx o d k cur "verify_range" totalityVerifyRangeOne
+      args ret st 1 (.int 1) .u8 .u8
+      hcur hres' rfl rfl (by decide) (by decide) (by decide) (by rfl) (by rfl)
+      (by decide) hconv1 hconv1 totality_canonical_u8_one (by decide)
+  refine ⟨st', Or.inl ⟨.int 1, hcall, ?_, ?_, ?_, ?_⟩⟩
+  · exact totality_not_exitBoundaryResult_of_isExit_none (by decide)
+  · exact hshape.runtimeInvariant hr
+  · exact hshape.preserves "newuidmap" "verify_range" args
+  · unfold PinnedHelperPost
+    exact Or.inr rfl
+
+private theorem totality_helperCtx_write_full_zero (ctx : ExecCtx) (o : ExternOracle)
+    (ranges : Nat)
+    (hres : ∀ cu, ctx.funcOf? cu "write_full" = some totalityWriteFull) :
+    PinnedHelperContract ctx o ranges "write_full" "write_full" := by
+  refine totality_zeroHelperCtx ctx o ranges "write_full" "write_full"
+    totalityWriteFull (.int 0) .i32 .i32 rfl rfl hres rfl rfl
+    (by decide) (by decide) (by decide) (by rfl) (by rfl) (by decide)
+    (by decide) (by decide) totality_canonical_i32_zero (by decide) ?_
+  intro st st' args _hpre
+  unfold PinnedHelperPost
+  exact Or.inl rfl
+
+private def totalitySuccessRefs : List FuncRef :=
+  [totalityLogGetLogfd, totalityLogGetProgname, totalityStrtouNoneg,
+   totalityMapsLowerRoot, totalityMyCapset, totalityMallocArrayLocal,
+   totalityExitIfNull, totalitySprintfDst, totalitySamedevOpenat,
+   totalityWriteFull, totalityFprintec, totalityVerifyRangeOne]
+
+private noncomputable def totalitySuccessCtx : ExecCtx :=
+  { pinnedCtx with funcTable :=
+      pinnedCtx.funcTable.filter (fun f => !totalityIsHelperName f.name) ++
+        totalitySuccessRefs }
+
+private theorem totality_resolveSuccess_log_get_logfd (caller : String) :
+    totalitySuccessCtx.funcOf? caller "log_get_logfd" = some totalityLogGetLogfd := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityLogGetLogfd
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_log_get_progname (caller : String) :
+    totalitySuccessCtx.funcOf? caller "log_get_progname" =
+      some totalityLogGetProgname := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityLogGetProgname
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_strtou_noneg (caller : String) :
+    totalitySuccessCtx.funcOf? caller "strtou_noneg" = some totalityStrtouNoneg := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityStrtouNoneg
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_maps_lower_root (caller : String) :
+    totalitySuccessCtx.funcOf? caller "maps_lower_root" = some totalityMapsLowerRoot := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityMapsLowerRoot
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_my_capset (caller : String) :
+    totalitySuccessCtx.funcOf? caller "my_capset" = some totalityMyCapset := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityMyCapset
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_mallocarray (caller : String) :
+    totalitySuccessCtx.funcOf? caller "mallocarray" = some totalityMallocArrayLocal := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityMallocArrayLocal
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_exit_if_null (caller : String) :
+    totalitySuccessCtx.funcOf? caller "exit_if_null_" = some totalityExitIfNull := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityExitIfNull
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_seprintf (caller : String) :
+    totalitySuccessCtx.funcOf? caller "seprintf" = some totalitySprintfDst := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalitySprintfDst
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_samedev_openat (caller : String) :
+    totalitySuccessCtx.funcOf? caller "samedev_openat" = some totalitySamedevOpenat := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalitySamedevOpenat
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_write_full (caller : String) :
+    totalitySuccessCtx.funcOf? caller "write_full" = some totalityWriteFull := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityWriteFull
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_fprintec (caller : String) :
+    totalitySuccessCtx.funcOf? caller "fprintec" = some totalityFprintec := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityFprintec
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totality_resolveSuccess_verify_range (caller : String) :
+    totalitySuccessCtx.funcOf? caller "verify_range" = some totalityVerifyRangeOne := by
+  apply totality_funcOf?_of_stubCtx totalitySuccessCtx totalitySuccessRefs rfl caller
+    totalityVerifyRangeOne
+  · simp [totalitySuccessRefs]
+  · decide
+  · rfl
+  · decide
+
+private theorem totalitySuccess_profile (o : ExternOracle) (ranges : Nat) :
+    PinnedProfileContract totalitySuccessCtx o ranges := by
+  unfold PinnedProfileContract
+  exact ⟨
+    totality_helperCtx_log_get_logfd totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_log_get_logfd cu),
+    totality_helperCtx_log_get_progname totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_log_get_progname cu),
+    totality_helperCtx_strtou_noneg totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_strtou_noneg cu),
+    totality_helperCtx_maps_lower_root totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_maps_lower_root cu),
+    totality_helperCtx_my_capset totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_my_capset cu),
+    totality_helperCtx_mallocarray totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_mallocarray cu),
+    totality_helperCtx_exit_if_null_ totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_exit_if_null cu),
+    totality_helperCtx_seprintf_dst totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_seprintf cu),
+    totality_helperCtx_verify_range_one totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_verify_range cu),
+    totality_helperCtx_samedev_openat totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_samedev_openat cu),
+    totality_helperCtx_write_full_zero totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_write_full cu),
+    totality_helperCtx_fprintec totalitySuccessCtx o ranges
+      (fun cu => totality_resolveSuccess_fprintec cu)⟩
+
+private theorem totality_refsSuccess_helper (s : FuncRef)
+    (hs : s ∈ totalitySuccessRefs) : totalityIsHelperName s.name = true := by
+  simp only [totalitySuccessRefs, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  <;> decide
+
+private theorem totality_find?_successCtx_of_name
+    (q : FuncRef → Bool) (e : String)
+    (hq : ∀ a, q a = true → a.name = e)
+    (hnot : totalityIsHelperName e = false) :
+    totalitySuccessCtx.funcTable.find? q = pinnedCtx.funcTable.find? q := by
+  have hp : ∀ a, q a = true → (!totalityIsHelperName a.name) = true := by
+    intro a ha
+    rw [hq a ha]
+    simp [hnot]
+  have hfilter := totality_find?_filter_eq
+    (p := fun f : FuncRef => !totalityIsHelperName f.name) q pinnedCtx.funcTable hp
+  have hnone : totalitySuccessRefs.find? q = none := by
+    apply totality_find?_none_of_false
+    intro a ha
+    by_cases hqa : q a = true
+    · have hn := hq a hqa
+      have hh := totality_refsSuccess_helper a ha
+      rw [hn] at hh
+      simp [hnot] at hh
+    · exact Bool.eq_false_iff.mpr hqa
+  have htab : totalitySuccessCtx.funcTable =
+      pinnedCtx.funcTable.filter (fun f => !totalityIsHelperName f.name) ++
+        totalitySuccessRefs := rfl
+  rw [htab, List.find?_append, hfilter]
+  cases hpin : pinnedCtx.funcTable.find? q with
+  | some a => simp [hpin]
+  | none => simpa [hpin] using hnone
+
+private theorem totality_funcOf?_successCtx_selected (u e : String)
+    (hnot : totalityIsHelperName e = false) :
+    totalitySuccessCtx.funcOf? u e = pinnedCtx.funcOf? u e := by
+  unfold ExecCtx.funcOf?
+  let q1 : FuncRef → Bool := fun f => f.name = e && f.unit = u
+  let q2 : FuncRef → Bool := fun f => f.name = e && !f.static
+  have hq1 : ∀ a, q1 a = true → a.name = e := by
+    intro a ha
+    simp only [q1, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.1
+  have hq2 : ∀ a, q2 a = true → a.name = e := by
+    intro a ha
+    simp only [q2, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.1
+  have hfind1 : totalitySuccessCtx.funcTable.find? q1 =
+      pinnedCtx.funcTable.find? q1 :=
+    totality_find?_successCtx_of_name q1 e hq1 hnot
+  have hfind2 : totalitySuccessCtx.funcTable.find? q2 =
+      pinnedCtx.funcTable.find? q2 :=
+    totality_find?_successCtx_of_name q2 e hq2 hnot
+  change (match totalitySuccessCtx.funcTable.find? q1 with
+      | some f => some f
+      | none => totalitySuccessCtx.funcTable.find? q2) =
+    (match pinnedCtx.funcTable.find? q1 with
+      | some f => some f
+      | none => pinnedCtx.funcTable.find? q2)
+  rw [hfind1, hfind2]
+
+private theorem totality_PinnedEntry_successCtx_selected (u e : String)
+    (hnot : totalityIsHelperName e = false) :
+    PinnedEntry totalitySuccessCtx u e = PinnedEntry pinnedCtx u e := by
+  unfold PinnedEntry
+  exact totality_find?_successCtx_of_name
+    (fun f : FuncRef => f.name = e && f.unit = u) e
+    (by
+      intro a ha
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at ha
+      exact ha.1) hnot
+
+private theorem totalitySuccess_selected :
+    SelectedBodiesPinned totalitySuccessCtx := by
+  unfold SelectedBodiesPinned
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact totality_funcOf?_successCtx_selected "idmapping" "get_map_ranges" (by decide)
+  · exact totality_funcOf?_successCtx_selected "newuidmap" "verify_ranges" (by decide)
+  · exact totality_funcOf?_successCtx_selected "idmapping" "write_mapping" (by decide)
+  · exact totality_PinnedEntry_successCtx_selected "idmapping" "get_map_ranges" (by decide)
+  · exact totality_PinnedEntry_successCtx_selected "newuidmap" "verify_ranges" (by decide)
+  · exact totality_PinnedEntry_successCtx_selected "idmapping" "write_mapping" (by decide)
+  · unfold SelectedStringsPinned
+    constructor <;> (intro idx; rfl)
+  · unfold SelectedHelperResolutionPinned
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact ⟨totalityLogGetLogfd, totality_resolveSuccess_log_get_logfd "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityLogGetProgname, totality_resolveSuccess_log_get_progname "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityStrtouNoneg, totality_resolveSuccess_strtou_noneg "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityMapsLowerRoot, totality_resolveSuccess_maps_lower_root "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityMyCapset, totality_resolveSuccess_my_capset "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityMallocArrayLocal, totality_resolveSuccess_mallocarray "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityExitIfNull, totality_resolveSuccess_exit_if_null "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalitySprintfDst, totality_resolveSuccess_seprintf "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalitySamedevOpenat, totality_resolveSuccess_samedev_openat "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityWriteFull, totality_resolveSuccess_write_full "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityFprintec, totality_resolveSuccess_fprintec "idmapping",
+        rfl, rfl⟩
+    · exact ⟨totalityVerifyRangeOne, totality_resolveSuccess_verify_range "newuidmap",
+        rfl, rfl⟩
+  · intro u tag
+    rfl
+
+private theorem totalityWitness_stringsProfile_success :
+    PinnedStringsProfile totalitySuccessCtx totalityWitnessState := by
+  unfold PinnedStringsProfile
+  refine ⟨?_, ?_⟩
+  · intro u hu bytes hb
+    change u ∈ pinnedCtx.units at hu
+    apply totality_stringBlockLiteral
+    unfold totalityLitBytes
+    exact List.mem_flatMap.mpr ⟨u, hu, hb⟩
+  · intro u hu hunit bytes hb
+    apply totality_stringBlockLiteral
+    unfold totalityLitBytes
+    exact List.mem_flatMap.mpr ⟨u, hu, hb⟩
+
+private theorem totalityWitness_runtimeInvariant_success :
+    PinnedRuntimeInvariant totalitySuccessCtx totalityWitnessState := by
+  unfold PinnedRuntimeInvariant PinnedStateProfile
+  refine ⟨totalityWitness_memProfile, rfl, totalityWitness_world_wf,
+    totalityWitness_optionalPointerGlobals, totalityWitness_stringsProfile_success,
+    ?_, ?_, ?_⟩
+  · intro f hf
+    simp [totalityWitnessState] at hf
+  · intro p hp
+    have hmem : p ∈ totalityLitPairs := by
+      change p ∈ totalityLitPairs at hp
+      exact hp
+    obtain ⟨i, hget, hb⟩ := totalityLitPairsAux_mem hmem
+    have hilen : i < totalityLitBytes.length := totality_get?_lt hget
+    have hspare : p.2 < totalitySpareBlock := by
+      unfold totalitySpareBlock
+      rw [hb]
+      exact Nat.add_lt_add_left hilen _
+    change p.2 < totalityWitnessNext
+    exact Nat.lt_trans hspare totality_spare_lt_next
+  · intro g hg
+    change g ∈ totalityGlobals at hg
+    simp only [totalityGlobals, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl | rfl | rfl
+    · dsimp [totalityNssStartedGlobal]
+      change witnessNssStartedBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+    · dsimp [totalityNssCompletedGlobal]
+      change witnessNssCompletedBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+    · dsimp [totalitySubidNssGlobal]
+      change witnessSubidNssBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+    · dsimp [totalityDbGlobal]
+      change witnessDbBlock < totalityWitnessNext
+      exact totality_lt_next_of_lt_exit (by decide)
+
+private theorem totalityWitness_admissionState_success :
+    PinnedAdmissionState totalitySuccessCtx totalityWitnessState :=
+  ⟨totalityWitness_runtimeInvariant_success, rfl, rfl⟩
+
+private theorem totality_verifyRangesAdmission_success :
+    VerifyRangesAdmission totalitySuccessCtx totalityWitnessState 1
+      (.ptr witnessPwBlock 0) totalityPasswd witnessSelfmapRangeBlock 0 := by
+  refine ⟨totalityWitness_admissionState_success, by decide, by decide, ?_, ?_⟩
+  · exact ⟨witnessPwBlock, 0, rfl, by decide⟩
+  · intro _
+    refine ⟨by decide, totalityWitness_passwdProfile, ?_,
+      totalityWitness_dbNssProfile⟩
+    simpa using totalityWitness_mapsProfile
+
+private theorem totality_writeMappingAdmission_success :
+    WriteMappingAdmission totalitySuccessCtx totalityWitnessState 1 0
+      witnessSelfmapRangeBlock 0 (.ptr witnessMapPathBlock 0)
+      witnessMapPathBytes witnessPwUid := by
+  refine ⟨totalityWitness_admissionState_success, by decide, by decide, ?_, ?_, ?_,
+    by decide⟩
+  · simpa using totalityWitness_mapsProfile
+  · exact ⟨witnessMapPathBlock, 0, rfl, by decide,
+      totalityWitness_cstring_mapPath⟩
+  · have hbuf : bufSize 1 = 67 := by decide
+    simpa [hbuf] using totalityWitness_bufferSpare
+
+private noncomputable def totalitySuccessFastCtx : ExecCtx :=
+  { totalitySuccessCtx with funcTable :=
+      (totalityFastRefsOf pinnedUnits).filter (fun f => !totalityIsHelperName f.name) ++
+        totalitySuccessRefs }
+
+private theorem totalitySuccessCtx_eq_fast :
+    totalitySuccessCtx = totalitySuccessFastCtx := by rfl
+
+private theorem totality_runUnit_verify_ranges_success :
+    ∃ st' : WState,
+      runUnit totalitySuccessCtx totalityModelOracle "newuidmap" "verify_ranges"
+        (verifyRangesFuel 1) totalityWitnessState
+        [.ptr witnessPwBlock 0, .int 1, .ptr witnessSelfmapRangeBlock 0] =
+        .ok (st', .undef) := by
+  rw [totalitySuccessCtx_eq_fast]
+  exact ⟨_, by rfl⟩
+
+private theorem totality_runUnit_write_mapping_success :
+    ∃ st' : WState,
+      runUnit totalitySuccessCtx totalityModelOracle "idmapping" "write_mapping"
+        (writeMappingFuel 1) totalityWitnessState
+        [.int 0, .int 1, .ptr witnessSelfmapRangeBlock 0,
+         .ptr witnessMapPathBlock 0, .int (witnessPwUid : Int)] =
+        .ok (st', .undef) := by
+  rw [totalitySuccessCtx_eq_fast]
+  exact ⟨_, by rfl⟩
+
+theorem pinned_totality_success_witness :
+    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val),
+      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
+      PinnedProfileContract ctx o 1 ∧
+      GetMapRangesAdmission ctx st 1 3 witnessArgvBlock totalityArgStrings ∧
+      runUnit ctx o "idmapping" "get_map_ranges" (getMapRangesFuel 1) st
+        [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (st', v) ∧
+      GetMapRangesOutcome v) ∧
+    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
+      (pw : Val) (entry : Sealean.Newuidmap.PasswdEntry)
+      (mapsBlk : Block) (mapsOff : Offset),
+      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
+      PinnedProfileContract ctx o 1 ∧
+      VerifyRangesAdmission ctx st 1 pw entry mapsBlk mapsOff ∧
+      runUnit ctx o "newuidmap" "verify_ranges" (verifyRangesFuel 1) st
+        [pw, .int 1, .ptr mapsBlk mapsOff] = .ok (st', v) ∧
+      VerifyRangesOutcome v ∧ v = .undef) ∧
+    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
+      (procDirFd : Int) (mapsBlk : Block) (mapsOff : Offset)
+      (mapFile : Val) (mapFilePath : List UInt8) (ruid : Nat),
+      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
+      PinnedProfileContract ctx o 1 ∧
+      WriteMappingAdmission ctx st 1 procDirFd mapsBlk mapsOff
+        mapFile mapFilePath ruid ∧
+      runUnit ctx o "idmapping" "write_mapping" (writeMappingFuel 1) st
+        [.int procDirFd, .int 1, .ptr mapsBlk mapsOff, mapFile, .int (ruid : Int)] =
+        .ok (st', v) ∧
+      WriteMappingOutcome v ∧ v = .undef) := by
+  refine ⟨?_, ?_, ?_⟩
+  · obtain ⟨st', hrun⟩ := totality_runUnit_get_map_ranges_null
+    refine ⟨totalityModelCtx, totalityModelOracle, totalityWitnessState, st', .ptr 0 0,
+      totalityModel_context.1, totalityModel_context.2.1, totalityModel_context.2.2,
+      totality_getMapRangesAdmission, hrun, ⟨0, 0, rfl⟩⟩
+  · obtain ⟨st', hrun⟩ := totality_runUnit_verify_ranges_success
+    refine ⟨totalitySuccessCtx, totalityModelOracle, totalityWitnessState, st', .undef,
+      .ptr witnessPwBlock 0, totalityPasswd, witnessSelfmapRangeBlock, 0,
+      totalitySuccess_selected, totalityModel_context.2.1,
+      totalitySuccess_profile totalityModelOracle 1,
+      totality_verifyRangesAdmission_success, hrun, Or.inl rfl, rfl⟩
+  · obtain ⟨st', hrun⟩ := totality_runUnit_write_mapping_success
+    refine ⟨totalitySuccessCtx, totalityModelOracle, totalityWitnessState, st', .undef,
+      0, witnessSelfmapRangeBlock, 0, .ptr witnessMapPathBlock 0,
+      witnessMapPathBytes, witnessPwUid,
+      totalitySuccess_selected, totalityModel_context.2.1,
+      totalitySuccess_profile totalityModelOracle 1,
+      totality_writeMappingAdmission_success, hrun, Or.inl rfl, rfl⟩
 
 end Sealean.Newuidmap.Bridge
