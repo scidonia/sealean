@@ -8732,39 +8732,6 @@ theorem pinned_totality_malformed_witness :
       v = .ptr 0 0 := by
   sorry
 
-theorem pinned_totality_refusal_witness :
-    ∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
-      (pw : Val) (entry : Sealean.Newuidmap.PasswdEntry)
-      (mapsBlk : Block) (mapsOff : Offset),
-      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
-      PinnedProfileContract ctx o 1 ∧
-      VerifyRangesAdmission ctx st 1 pw entry mapsBlk mapsOff ∧
-      runUnit ctx o "newuidmap" "verify_ranges" (verifyRangesFuel 1) st
-        [pw, .int 1, .ptr mapsBlk mapsOff] = .ok (st', v) ∧
-      v = exitBoundaryVal 1 := by
-  sorry
-
-theorem pinned_totality_allocation_witness :
-    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val),
-      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
-      PinnedProfileContract ctx o 1 ∧
-      GetMapRangesAdmission ctx st 1 3 witnessArgvBlock totalityArgStrings ∧
-      runUnit ctx o "idmapping" "get_map_ranges" (getMapRangesFuel 1) st
-        [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (st', v) ∧
-      v = .ptr 0 0) ∧
-    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
-      (procDirFd : Int) (mapsBlk : Block) (mapsOff : Offset)
-      (mapFile : Val) (mapFilePath : List UInt8) (ruid : Nat),
-      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
-      PinnedProfileContract ctx o 1 ∧
-      WriteMappingAdmission ctx st 1 procDirFd mapsBlk mapsOff
-        mapFile mapFilePath ruid ∧
-      runUnit ctx o "idmapping" "write_mapping" (writeMappingFuel 1) st
-        [.int procDirFd, .int 1, .ptr mapsBlk mapsOff, mapFile, .int (ruid : Int)] =
-        .ok (st', v) ∧
-      v = exitBoundaryVal 13) := by
-  sorry
-
 theorem pinned_totality_write_failure_witness :
     ∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
       (procDirFd : Int) (mapsBlk : Block) (mapsOff : Offset)
@@ -39238,5 +39205,149 @@ theorem pinned_selected_bodies_total
     exact pinned_verify_ranges_total hsel hadm hext hprof
   · intro st rangesArg procDirFd mapsBlk mapsOff mapFile mapFilePath ruid hadm hprof
     exact pinned_write_mapping_total hsel hadm hext hprof
+
+/-! ## S9 — closed path witnesses -/
+
+private theorem totalityModel_context :
+    SelectedBodiesPinned totalityModelCtx ∧
+      PinnedExternContract totalityModelOracle ∧
+      PinnedProfileContract totalityModelCtx totalityModelOracle 1 := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold SelectedBodiesPinned
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact totality_funcOf?_modelCtx_selected "idmapping" "get_map_ranges" (by decide)
+    · exact totality_funcOf?_modelCtx_selected "newuidmap" "verify_ranges" (by decide)
+    · exact totality_funcOf?_modelCtx_selected "idmapping" "write_mapping" (by decide)
+    · exact totality_PinnedEntry_modelCtx_selected "idmapping" "get_map_ranges" (by decide)
+    · exact totality_PinnedEntry_modelCtx_selected "newuidmap" "verify_ranges" (by decide)
+    · exact totality_PinnedEntry_modelCtx_selected "idmapping" "write_mapping" (by decide)
+    · unfold SelectedStringsPinned
+      constructor <;> (intro idx; rfl)
+    · unfold SelectedHelperResolutionPinned
+      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · exact ⟨totalityLogGetLogfd, totality_resolve_log_get_logfd "idmapping", rfl, rfl⟩
+      · exact ⟨totalityLogGetProgname, totality_resolve_log_get_progname "idmapping", rfl, rfl⟩
+      · exact ⟨totalityStrtouNoneg, totality_resolve_strtou_noneg "idmapping", rfl, rfl⟩
+      · exact ⟨totalityMapsLowerRoot, totality_resolve_maps_lower_root "idmapping", rfl, rfl⟩
+      · exact ⟨totalityMyCapset, totality_resolve_my_capset "idmapping", rfl, rfl⟩
+      · exact ⟨totalityMallocarray, totality_resolve_mallocarray "idmapping", rfl, rfl⟩
+      · exact ⟨totalityExitIfNull, totality_resolve_exit_if_null "idmapping", rfl, rfl⟩
+      · exact ⟨totalitySprintf, totality_resolve_seprintf "idmapping", rfl, rfl⟩
+      · exact ⟨totalitySamedevOpenat, totality_resolve_samedev_openat "idmapping", rfl, rfl⟩
+      · exact ⟨totalityWriteFull, totality_resolve_write_full "idmapping", rfl, rfl⟩
+      · exact ⟨totalityFprintec, totality_resolve_fprintec "idmapping", rfl, rfl⟩
+      · exact ⟨totalityVerifyRange, totality_resolve_verify_range "newuidmap", rfl, rfl⟩
+    · intro u tag
+      rfl
+  · exact pinned_trivial_total_oracle_contract
+  · unfold PinnedProfileContract
+    exact ⟨totality_helper_log_get_logfd totalityModelOracle 1,
+      totality_helper_log_get_progname totalityModelOracle 1,
+      totality_helper_strtou_noneg totalityModelOracle 1,
+      totality_helper_maps_lower_root totalityModelOracle 1,
+      totality_helper_my_capset totalityModelOracle 1,
+      totality_helper_mallocarray totalityModelOracle 1,
+      totality_helper_exit_if_null_ totalityModelOracle 1,
+      totality_helper_seprintf totalityModelOracle 1,
+      totality_helper_verify_range totalityModelOracle 1,
+      totality_helper_samedev_openat totalityModelOracle 1,
+      totality_helper_write_full totalityModelOracle 1,
+      totality_helper_fprintec totalityModelOracle 1⟩
+
+private def totalityFastRefsOf (units : List TypedUnit) : List FuncRef :=
+  let rec go (i : Nat) : List (String × TFunc) → List FuncRef
+    | [] => []
+    | (unit, f) :: rest =>
+        { name := f.name, unit := unit, ret := f.ret, params := f.params,
+          variadic := f.variadic, body := f.body, static := f.static,
+          addr := (.ptr (funcBlockBase + i) 0) } :: go (i + 1) rest
+  go 0 (units.flatMap (fun u => u.funcs.map (fun f => (u.unit, f))))
+
+private noncomputable def totalityFastCtx : ExecCtx :=
+  { totalityModelCtx with funcTable := (totalityFastRefsOf pinnedUnits).filter (fun f => !totalityIsHelperName f.name) ++ totalityModelRefs }
+
+private theorem totalityModelCtx_eq_fast : totalityModelCtx = totalityFastCtx := by
+  rfl
+
+private theorem totality_runUnit_verify_ranges_refusal :
+    ∃ st' : WState,
+      runUnit totalityModelCtx totalityModelOracle "newuidmap" "verify_ranges"
+        (verifyRangesFuel 1) totalityWitnessState
+        [.ptr witnessPwBlock 0, .int 1, .ptr witnessSelfmapRangeBlock 0] =
+        .ok (st', exitBoundaryVal 1) := by
+  rw [totalityModelCtx_eq_fast]
+  exact ⟨_, by rfl⟩
+
+private theorem totality_runUnit_get_map_ranges_null :
+    ∃ st' : WState,
+      runUnit totalityModelCtx totalityModelOracle "idmapping" "get_map_ranges"
+        (getMapRangesFuel 1) totalityWitnessState
+        [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (st', .ptr 0 0) := by
+  rw [totalityModelCtx_eq_fast]
+  exact ⟨_, by rfl⟩
+
+private theorem totality_runUnit_write_mapping_malloc_null :
+    ∃ st' : WState,
+      runUnit totalityModelCtx totalityModelOracle "idmapping" "write_mapping"
+        (writeMappingFuel 1) totalityWitnessState
+        [.int 0, .int 1, .ptr witnessSelfmapRangeBlock 0,
+         .ptr witnessMapPathBlock 0, .int (witnessPwUid : Int)] =
+        .ok (st', exitBoundaryVal 13) := by
+  rw [totalityModelCtx_eq_fast]
+  exact ⟨_, by rfl⟩
+
+theorem pinned_totality_refusal_witness :
+    ∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
+      (pw : Val) (entry : Sealean.Newuidmap.PasswdEntry)
+      (mapsBlk : Block) (mapsOff : Offset),
+      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
+      PinnedProfileContract ctx o 1 ∧
+      VerifyRangesAdmission ctx st 1 pw entry mapsBlk mapsOff ∧
+      runUnit ctx o "newuidmap" "verify_ranges" (verifyRangesFuel 1) st
+        [pw, .int 1, .ptr mapsBlk mapsOff] = .ok (st', v) ∧
+      v = exitBoundaryVal 1 := by
+  obtain ⟨st', hrun⟩ := totality_runUnit_verify_ranges_refusal
+  refine ⟨totalityModelCtx, totalityModelOracle, totalityWitnessState, st', exitBoundaryVal 1,
+    .ptr witnessPwBlock 0, totalityPasswd, witnessSelfmapRangeBlock, 0,
+    ?_, ?_, ?_, ?_, hrun, rfl⟩
+  · exact totalityModel_context.1
+  · exact totalityModel_context.2.1
+  · exact totalityModel_context.2.2
+  · exact totality_verifyRangesAdmission
+
+theorem pinned_totality_allocation_witness :
+    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val),
+      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
+      PinnedProfileContract ctx o 1 ∧
+      GetMapRangesAdmission ctx st 1 3 witnessArgvBlock totalityArgStrings ∧
+      runUnit ctx o "idmapping" "get_map_ranges" (getMapRangesFuel 1) st
+        [.int 1, .int 3, .ptr witnessArgvBlock 0] = .ok (st', v) ∧
+      v = .ptr 0 0) ∧
+    (∃ (ctx : ExecCtx) (o : ExternOracle) (st st' : WState) (v : Val)
+      (procDirFd : Int) (mapsBlk : Block) (mapsOff : Offset)
+      (mapFile : Val) (mapFilePath : List UInt8) (ruid : Nat),
+      SelectedBodiesPinned ctx ∧ PinnedExternContract o ∧
+      PinnedProfileContract ctx o 1 ∧
+      WriteMappingAdmission ctx st 1 procDirFd mapsBlk mapsOff
+        mapFile mapFilePath ruid ∧
+      runUnit ctx o "idmapping" "write_mapping" (writeMappingFuel 1) st
+        [.int procDirFd, .int 1, .ptr mapsBlk mapsOff, mapFile, .int (ruid : Int)] =
+        .ok (st', v) ∧
+      v = exitBoundaryVal 13) := by
+  constructor
+  · obtain ⟨st', hrun⟩ := totality_runUnit_get_map_ranges_null
+    refine ⟨totalityModelCtx, totalityModelOracle, totalityWitnessState, st', .ptr 0 0,
+      ?_, ?_, ?_, totality_getMapRangesAdmission, hrun, rfl⟩
+    · exact totalityModel_context.1
+    · exact totalityModel_context.2.1
+    · exact totalityModel_context.2.2
+  · obtain ⟨st', hrun⟩ := totality_runUnit_write_mapping_malloc_null
+    refine ⟨totalityModelCtx, totalityModelOracle, totalityWitnessState, st',
+      exitBoundaryVal 13, 0, witnessSelfmapRangeBlock, 0, .ptr witnessMapPathBlock 0,
+      witnessMapPathBytes, witnessPwUid, ?_, ?_, ?_, ?_, hrun, rfl⟩
+    · exact totalityModel_context.1
+    · exact totalityModel_context.2.1
+    · exact totalityModel_context.2.2
+    · exact totality_writeMappingAdmission
 
 end Sealean.Newuidmap.Bridge
