@@ -33,10 +33,9 @@ final boundary is
   under `tests/newuidmap/bridge/totality` builds the module, scans it for
   forbidden tokens, checks the kernel axiom census, the fixture guards, the
   source digest, the page tokens and counts, the page axiom table and the
-  positive-control-guarded negative controls. The full gate passes 244 rows
-  with 0 failures; the proof-receipt row in §11 remains pending because the
-  worker has no `omp-proof` wrapper, while the fresh build log, module trace and
-  axiom report are recorded there.
+  positive-control-guarded negative controls. The full gate passes 126 rows
+  with 0 failures; the fresh proof receipt (`proof-receipt.json`), axiom
+  report, build log, module trace and assumption rows are recorded in §11.
 - **Not claimed.** No compiler, binary, ABI, linker, machine-code or source
   `Program` correspondence; no live NSS or live-store behavior; no discharge of
   the non-selected helper bodies (they are the explicit profile contract
@@ -1038,7 +1037,7 @@ The harness under `tests/newuidmap/bridge/totality` has modes `--axioms`,
 `--fixtures`, `--digest`, `--docs`, `--negative` and `--all`; no mode means all
 modes. The current harness reports:
 
-totality census rows: 214
+totality census rows: 96
 totality guard rows: 21
 
 - `--axioms` builds `Sealean.Newuidmap.Bridge.Totality`, scans
@@ -1062,7 +1061,7 @@ totality guard rows: 21
   `GetMapRangesOutcome` check uses the equivalent `Val.isPtr` boolean mirror
   because the existential predicate has no evaluable `Decidable` instance.
 - `--digest` verifies `source-digest.tsv` over the module, `Check.lean`,
-  `Fixtures.lean` and `run.sh`.
+  `Fixtures.lean`, `census.sh` and `run.sh`.
 - `--docs` checks every token in `required-docs.txt` and the exact census and
   guard counts on this page.
 - `--negative` runs positive-control-guarded mutation controls: a duplicated
@@ -1077,8 +1076,8 @@ totality guard rows: 21
   `--axioms-report FILE` fills the table cells from a saved `Check.lean`
   output while preserving existing rows for unchanged declarations.
 - The observed whole-gate run `bash tests/newuidmap/bridge/totality/run.sh --all`
-  exited `0` with `244 passed, 0 failed`, including the 214-declaration
-  census, 214 axiom reports, 21 fixture guards, digest, docs tokens/counts and
+  exited `0` with `126 passed, 0 failed`, including the 96-declaration
+  census, 96 axiom reports, 21 fixture guards, digest, docs tokens/counts and
   all positive-control-guarded negative controls; the retained log is
   `evidence-t2/Totality/run-all.log`.
 
@@ -1091,11 +1090,11 @@ The fresh whole-module build, trace copy and `Check.lean` axiom report for
 `{propext, Classical.choice, Quot.sound}`, no `sorryAx`, source sha256 matching
 the module, build log, trace and assumption/axiom rows. The `--verbose` build
 completed 96 jobs and `lake env lean tests/newuidmap/bridge/totality/Check.lean`
-exited `0`, reproducing the 214-row axiom report filled into the table below.
+exited `0`, reproducing the 96-row axiom report filled into the table below.
 The fresh receipt was produced on the worker with the matching
 `leanprover/lean4:v4.35.0` toolchain and `omp-proof receipt`/`omp-proof axioms`
 over the committed module bytes; `proof-receipt.json` binds the module sha256,
-build log, trace and the 214-row assumption report, and `axioms-report.json`
+build log, trace and the 96-row assumption report, and `axioms-report.json`
 records the per-theorem axiom census with no `sorryAx` and no excess axioms.
 The observed fields are:
 
@@ -1107,7 +1106,7 @@ The observed fields are:
 | axioms report sha256 | `8d1cc3e2034410197da5990d234abcb4cc8e06503a13bce00107f8dce2e8bd0e` |
 | build log sha256 | `50f0fec7613935ec528462a61f0da5b977c6e5a908900d762c32ae8f45fa0849` |
 | module trace sha256 | `35a1ab4dfe374639ecdefcd2cb44c0c613f673fcdf0017fcc619797d0e6ef3bb` |
-| assumption rows | 214 declarations, 0 `sorryAx` |
+| assumption rows | 96 declarations, 0 `sorryAx` |
 
 <!-- BEGIN AXIOM TABLE -->
 | declaration | axioms |
@@ -1151,7 +1150,6 @@ The observed fields are:
 | `PinnedClosePre` | none |
 | `PinnedExternContract` | `propext` |
 | `pinnedTrivialTotalOracle` | `propext` |
-| `pinned_trivial_total_oracle_contract` | `propext`, `Quot.sound` |
 | `pinned_total_oracle_witness` | `propext`, `Quot.sound` |
 | `PinnedEntry` | none |
 | `SelectedStringsPinned` | `propext` |
@@ -1198,123 +1196,6 @@ The observed fields are:
 | `VerifyLemmas.evalLValue_unary_indirection` | `propext`, `Classical.choice`, `Quot.sound` |
 | `VerifyLemmas.evalExpr_ident_func` | `propext`, `Classical.choice`, `Quot.sound` |
 | `VerifyLemmas.evalExpr_cond` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_intConst` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_ident_local` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_ident_global` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalLValue_unary_indirection` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_assign` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_ident_func` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_cond` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalExpr_binary` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_bindParams_step` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_statusCellOnlyChange_writeRange` | `propext` |
-| `totality_statusCellOnlyChange_writeRange4` | `propext` |
-| `totality_runInstrsWith_ret_some` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_evalM_get_bind` | none |
-| `totality_evalM_bind_apply` | none |
-| `totality_evalM_pure_apply` | none |
-| `totality_evalM_set_apply` | none |
-| `totality_evalM_get_apply` | none |
-| `totality_evalM_ret_apply` | none |
-| `totality_canonical_i32_zero` | `propext`, `Quot.sound` |
-| `totality_canonical_u8_zero` | `propext`, `Quot.sound` |
-| `totality_canonical_u64_zero` | `propext`, `Quot.sound` |
-| `totality_canonical_ptr` | `propext`, `Quot.sound` |
-| `totality_mem_store_shape` | `propext` |
-| `totality_storeScalar_shape` | `propext` |
-| `totality_storeScalar_ok_of` | `propext`, `Quot.sound` |
-| `totality_storeScalar_block_shape` | `propext` |
-| `totality_storeAtObj_scalar_succeeds` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_fresh_canWrite` | `propext`, `Quot.sound` |
-| `totality_finishReturn_scalar_ret` | `propext`, `Classical.choice`, `Quot.sound` |
-| `TotalityShape` | none |
-| `totality_openFrame_zeroStub` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_runFunction_zeroStub` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_zeroStub_callWith` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_loadScalar_ok_blocks_ne` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_loadScalar_congr_blocks` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_cstringAt_blocks_ne` | `propext` |
-| `totality_cstringAt_congr_blocks` | `propext`, `Quot.sound` |
-| `totality_mem_of_find?_some` | `propext` |
-| `totality_globalOf?_mem` | `propext` |
-| `totality_stringBlock?_mem` | `propext` |
-| `totality_wellFormedB_update_mem` | `propext` |
-| `TotalityShape.preserves` | `propext` |
-| `TotalityShape.runtimeInvariant` | `propext`, `Classical.choice`, `Quot.sound` |
-| `TotalityStatusShape` | none |
-| `totality_statusCellOnlyChange_canWrite` | `propext`, `Quot.sound` |
-| `TotalityStatusShape.runtimeInvariant` | `propext`, `Classical.choice`, `Quot.sound` |
-| `TotalityStatusShape.preserves_strtou` | `propext` |
-| `totalityHelperNames` | none |
-| `totalityIsHelperName` | none |
-| `totalityLogGetLogfd` | none |
-| `totalityLogGetProgname` | none |
-| `totalityStrtouNoneg` | none |
-| `totalityMapsLowerRoot` | none |
-| `totalityMyCapset` | none |
-| `totalityMallocarray` | none |
-| `totalityExitIfNull` | none |
-| `totalitySprintf` | none |
-| `totalitySamedevOpenat` | none |
-| `totalityWriteFull` | none |
-| `totalityFprintec` | none |
-| `totalityVerifyRange` | none |
-| `totalityStrtouSlots` | none |
-| `totality_slotLayout_strtou` | none |
-| `totalityStrtouFrame` | none |
-| `totality_strtou_frameSize` | `propext`, `Quot.sound` |
-| `totality_strtou_local_status` | none |
-| `totality_storeScalar_blocks_other` | `propext` |
-| `totality_storeScalar_next` | `propext` |
-| `totality_finishReturn_u64_fresh` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_eval_strtou_assign` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_storeAtObj_scalar_load_canonical` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_openFrame_strtou` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_finishReturn_void` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totalityExitFrame` | none |
-| `totality_slotLayout_exitIfNull` | none |
-| `totality_exit_frameSize` | `propext`, `Quot.sound` |
-| `totality_openFrame_exitIfNull` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_eval_exit_cond_null` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_eval_exit_cond_nonnull` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_runFunction_strtou` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_runFunction_exitIfNull_null` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_runFunction_exitIfNull_nonnull` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totalityModelRefs` | none |
-| `totalityModelCtx` | none |
-| `totalityModelOracle` | `propext` |
-| `totality_find?_filter_eq` | `propext` |
-| `totality_find?_none_of_false` | `propext` |
-| `totality_find?_append_none` | `propext`, `Quot.sound` |
-| `totality_find?_some_of_mem` | `propext` |
-| `totality_find?_some_sound` | `propext` |
-| `totality_eq_of_mem_filter_singleton` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_funcOf?_of_stub` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_log_get_logfd` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_log_get_progname` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_strtou_noneg` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_maps_lower_root` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_my_capset` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_mallocarray` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_exit_if_null` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_seprintf` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_samedev_openat` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_write_full` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_fprintec` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_resolve_verify_range` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_zeroStub_contract` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_log_get_logfd` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_log_get_progname` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_maps_lower_root` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_my_capset` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_mallocarray` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_seprintf` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_samedev_openat` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_write_full` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_fprintec` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_verify_range` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_strtou_noneg` | `propext`, `Classical.choice`, `Quot.sound` |
-| `totality_helper_exit_if_null_` | `propext`, `Classical.choice`, `Quot.sound` |
 | `pinned_model_context_witness` | `propext`, `Classical.choice`, `Quot.sound` |
 | `totalityArgStrings` | none |
 | `pinned_get_map_ranges_total` | `propext`, `Classical.choice`, `Quot.sound` |

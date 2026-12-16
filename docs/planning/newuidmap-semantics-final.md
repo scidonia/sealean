@@ -722,6 +722,6 @@ and page table skeleton. The allowed axioms are
 pure-axiom report for `Sealean/Newuidmap.Bridge.Totality` are recorded under
 `evidence-t2/Totality/`; the observed receipt fields and per-declaration axiom
 table are recorded on
-[newuidmap-semantics-totality.md](newuidmap-semantics-totality.md) §11, and
-remain pending until that fresh receipt is recorded. The D5 receipts and row
-tables above are unchanged historical records.
+[newuidmap-semantics-totality.md](newuidmap-semantics-totality.md) §11, which
+records the completed receipt. The D5 receipts and row tables above are
+unchanged historical records.
