@@ -1,0 +1,53 @@
+# The eight system records the pinned closure reads.
+#
+# Derived by `system-layouts.c`: the build's gcc preprocesses it with the
+# build's include flags, clang prints every record layout, and each field below
+# is transcribed in declaration order with its recorded offset. The types use
+# the object-model spelling: `ptr i8` is `char *`, `ptr void` is `void *`,
+# `ptr i32` is `int *`, `i64` is `long`, `u64` is `unsigned long`, `u32` is
+# `unsigned int`, `i32` is `int`. `struct timespec` is a row because the closure
+# reaches it through `struct stat`'s time macros: `st_atime`, `st_mtime` and
+# `st_ctime` expand to `st_atim.tv_sec`, `st_mtim.tv_sec` and `st_ctim.tv_sec`.
+#
+# The nine project records are not here; `Sealean.C.Source.recordDefs` carries
+# them from `c/newuidmap/admission/layouts.tsv`. A member access on a system
+# record outside this table is refused by the admission checker, and so is an
+# aggregate initializer for a system record whose field order is not here.
+#
+# record	size	align	field	offset	ty
+passwd	48	8	pw_name	0	ptr i8
+passwd	48	8	pw_passwd	8	ptr i8
+passwd	48	8	pw_uid	16	u32
+passwd	48	8	pw_gid	20	u32
+passwd	48	8	pw_gecos	24	ptr i8
+passwd	48	8	pw_dir	32	ptr i8
+passwd	48	8	pw_shell	40	ptr i8
+stat	144	8	st_dev	0	u64
+stat	144	8	st_ino	8	u64
+stat	144	8	st_nlink	16	u64
+stat	144	8	st_mode	24	u32
+stat	144	8	st_uid	28	u32
+stat	144	8	st_gid	32	u32
+stat	144	8	st_rdev	40	u64
+stat	144	8	st_size	48	i64
+stat	144	8	st_blksize	56	i64
+stat	144	8	st_blocks	64	i64
+stat	144	8	st_atim	72	record timespec
+stat	144	8	st_mtim	88	record timespec
+stat	144	8	st_ctim	104	record timespec
+timespec	16	8	tv_sec	0	i64
+timespec	16	8	tv_nsec	8	i64
+utimbuf	16	8	actime	0	i64
+utimbuf	16	8	modtime	8	i64
+option	32	8	name	0	ptr i8
+option	32	8	has_arg	8	i32
+option	32	8	flag	16	ptr i32
+option	32	8	val	24	i32
+open_how	24	8	flags	0	u64
+open_how	24	8	mode	8	u64
+open_how	24	8	resolve	16	u64
+__user_cap_header_struct	8	4	version	0	u32
+__user_cap_header_struct	8	4	pid	4	i32
+__user_cap_data_struct	12	4	effective	0	u32
+__user_cap_data_struct	12	4	permitted	4	u32
+__user_cap_data_struct	12	4	inheritable	8	u32

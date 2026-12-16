@@ -1,0 +1,5 @@
+unit	function	reason
+xgetpwnam	getpw_uid_or_nam	not a FunctionDecl in the typed table (inline in getpw.h)
+xgetpwnam	get_uid	not a FunctionDecl in the typed table (inline in getnum.h)
+xgetpwuid	getpw_uid_or_nam	not a FunctionDecl in the typed table (inline in getpw.h)
+xgetpwuid	get_uid	not a FunctionDecl in the typed table (inline in getnum.h)

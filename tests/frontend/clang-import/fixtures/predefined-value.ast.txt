@@ -1,0 +1,5 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-VarDecl 0x1001 </src/lib/commonio.c:817:1, col:84> col:10 used v 'const char *' cinit
+| `-ImplicitCastExpr 0x1002 <col:84> 'const char *' <ArrayToPointerDecay>
+| | |-PredefinedExpr 0x5f8aa653a378 <col:84> 'const char[42]' lvalue __PRETTY_FUNCTION__
+| | | |-StringLiteral 0x5f8aa653a330 <col:84> 'const char[42]' lvalue "int write_all(const struct commonio_db *)"

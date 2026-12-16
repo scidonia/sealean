@@ -1,0 +1,16 @@
+TranslationUnitDecl 0x0 <<invalid sloc>> <invalid sloc>
+|-TypedefDecl 0x0 <<invalid sloc>> <invalid sloc> implicit __int128_t '__int128'
+| `-BuiltinType 0x0 '__int128'
+|-TypedefDecl 0x0 <<invalid sloc>> <invalid sloc> implicit __uint128_t 'unsigned __int128'
+| `-BuiltinType 0x0 'unsigned __int128'
+|-TypedefDecl 0x0 <<invalid sloc>> <invalid sloc> implicit __NSConstantString 'struct __NSConstantString_tag'
+| `-RecordType 0x0 'struct __NSConstantString_tag'
+|   `-Record 0x0 '__NSConstantString_tag'
+|-TypedefDecl 0x0 <<invalid sloc>> <invalid sloc> implicit __builtin_ms_va_list 'char *'
+| `-PointerType 0x0 'char *'
+|   `-BuiltinType 0x0 'char'
+|-TypedefDecl 0x0 <<invalid sloc>> <invalid sloc> implicit __builtin_va_list 'struct __va_list_tag[1]'
+| `-ConstantArrayType 0x0 'struct __va_list_tag[1]' 1 
+|   `-RecordType 0x0 'struct __va_list_tag'
+|     `-Record 0x0 '__va_list_tag'
+`-VarDecl 0x0 </src/eq-refused.c:1:1, col:6> col:6 c 'char'

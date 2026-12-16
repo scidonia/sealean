@@ -510,3 +510,164 @@ occurrences (43 `jsonFrame_`), 226 `inBounds` occurrences over 219 lines, 447
   ]
 }
 ```
+
+## Safety-law programme
+
+The safety-law programme asks whether the model can state and prove the kinds
+of laws that exclude memory-corruption bugs, rather than verify a known fix.
+Its laws are model-level statements about the admitted C execution under its
+admissions and named trust boundaries; `docs/safety.md` is their record and the
+record of the SQLite btree case.
+
+The claim is bounded. Compiler and ABI correspondence, binary behaviour, the
+OS, allocator and Python runtime, concurrency, I/O and crash behaviour,
+attacker reachability, exploit construction, and logic or authentication
+properties are outside the model and are not claimed. The btree case's theorem
+`decodeSafetyClaim` is over the model's page domain, and its native route is an
+access-level observation under the recorded allocation shapes rather than a
+claim about a binary or an exploit.
+
+## C work - semantics fidelity, front end and oracle
+
+The C-work programme followed the safety-law programme. Items C1-C6 are
+delivered and merged, and C7 records the programme; see
+[ROADMAP.c-work.md](ROADMAP.c-work.md) for the work breakdown and
+[../c-work.md](../c-work.md) for the record and its residuals. C1 closes the
+btree model gaps and re-proves `DecodeSafetyClaim` over big-endian varints, the
+recorded read set and the four-byte cell-size clamp. C2 packs the OCaml
+Cerberus Cabs bridge, C3 vendors the fork's generated Cabs types and builds the
+Lean lexer/parser, C4 translates the parsed Cabs into `Sealean.C.Source`, C5
+differentially tests the admitted units, and C6 expands the admitted subset and
+its coverage.
+
+The boundary is that the admitted subset is translated into the source
+semantics and tested, not proved: the kernel theorems are about the emitted
+`Sealean.C.Source` terms, the translation is tested, and no compiler, binary,
+ABI, exploit or reachability correspondence is claimed. The component records
+are [c-frontend.md](c-frontend.md), [lean-c-parser.md](lean-c-parser.md),
+[c-coverage.md](c-coverage.md), [cerberus-oracle.md](cerberus-oracle.md) and
+[../safety.md](../safety.md).
+
+## newuidmap authorization theory
+
+The newuidmap programme (N0–N14, [ROADMAP.newuidmap.md](ROADMAP.newuidmap.md))
+delivered a model-level theory of UID-map authorization: the `Covers`/`Authorized`
+policy, the pinned conversion and serializer, the allocation and extern contracts,
+the file-backend scan, the verifier and write request at the model's `write_full`
+step, the pilot composition, and the `/etc/subuid` parse and owner resolution. The
+pinned source is shadow-utils `038dee1d`; the record is
+[../newuidmap.md](../newuidmap.md). The model chain is Lean over the model's
+definitions; the refinement below holds at its trusted-transcription boundary, and
+compiler, binary, ABI, linker, kernel and NSS correspondence stays excluded.
+
+## newuidmap refinement programme (scope decision)
+
+The model-level theory above is extended, by this explicit scope decision, to a
+C-to-model refinement of the pinned `newuidmap` binary's source closure. For
+every admitted input, the pinned shadow-utils source (`038dee1d`), executed
+under SeaLean's C semantics, must yield the theory's observable at the model's
+`write_full` Step: the accepted row list, the serialized bytes, and the
+accept/reject decision (no write request on rejection or on a reachable
+allocation failure). The quantification is over all admitted inputs; the
+existing 41/23-row differential corpus is regression fixtures only and is not
+the evidence.
+
+The refinement admits real C through a Clang frontend used as a trusted parser:
+the preprocessed units' Clang AST is imported into SeaLean's C syntax, and the
+typing, execution and kernel remain SeaLean's. The configuration is the declared
+profile in [newuidmap-source-pin.md](newuidmap-source-pin.md); the link closure
+is the actual `newuidmap` link (`newuidmap.c` plus the libshadow units), not the
+theory's helper closure.
+
+Explicitly excluded, and unchanged by this decision: compiler, binary, ABI,
+machine-code and linker correspondence; kernel application of a mapping; the
+NSS plugin; live/`commonio` store equality; and the numeric-login-name
+grant/refusal correspondence unless a later item closes it. The libc and syscall
+interface is a trusted contract layer enumerated in the record. This paragraph
+is the scope decision this file requires for a correspondence claim; the
+programme is [ROADMAP.newuidmap-refinement.md](ROADMAP.newuidmap-refinement.md).
+
+### Delivery status
+
+The refinement programme is delivered (R0–R8). Sections 13–19 of
+[../newuidmap.md](../newuidmap.md) state the all-input refinement theorem at its
+trusted-transcription boundary — the agreement between each Lean transcription and
+its admitted typed IR body is a named premise, not a theorem, so the source-level
+reading, including this section's "executed under SeaLean's C semantics", holds
+only through that premise — and its axioms, the admission gate reproduction, the
+trusted contracts and assumptions,
+the corpus demoted to regression fixtures, and the revised exclusions; the item
+pages [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) and
+its sibling item pages under `docs/planning/newuidmap-refinement-*.md` are
+normative for their own statements. The gates are
+`tests/newuidmap/refinement/admission/run.sh` (modes `--closure`, `--registry`,
+`--negative`, `--witness`, `--import`, `--docs`),
+`tests/newuidmap/refinement/units/run.sh`,
+`tests/newuidmap/refinement/pilot/run.sh` and
+`tests/newuidmap/refinement/env/run.sh`; none is part of `lake build`. The
+numeric-login-name correspondence stays excluded: the environment refinement
+narrows it to the non-numeric regime with a proved two-sided counterexample
+(record section 14.3), so it is bounded rather than closed. This status adds no correspondence class and does not change the scope decision above.
+
+## newuidmap C-semantics bridge (scope decision)
+
+The delivered refinement states its all-input theorem at a trusted-transcription
+boundary: the agreement between each Lean transcription and its admitted typed IR
+body is a premise, so the source-level reading - "executed under SeaLean's C
+semantics" - holds only through that premise (see the delivery status above).
+
+This decision authorises the next programme: re-state the refinement over the
+toolkit's C operational semantics. For every admitted input, the C source
+executed by SeaLean's C semantics (`Sealean.C.Source` terms and executor, and the
+relational `Sealean.Semantics` execution) must yield the model's observable at
+the same boundary (the accepted rows, the `Covers` decision, the request bytes,
+the `write_full` `Step`, the flow decision). The admission's separate IR executor
+is unified with that semantics or proved a refinement of it; the transcription
+premise is replaced by proved bridges, and any retained transcription is a proof
+device proved equal to the semantics at the observable.
+
+The trusted layer remains: the extern contracts enumerated in the record, the
+semantics' own machine model, and Clang as a trusted parser. Explicitly excluded
+and unchanged: compiler, binary, ABI, machine-code and linker correspondence;
+kernel application of a mapping; the NSS plugin; live and `commonio` store
+equality; and the numeric-login-name grant/refusal correspondence, which stays
+bounded by the proved two-sided counterexample. This paragraph is the scope
+decision this file requires for the stronger correspondence claim; the programme
+is [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md).
+
+### Delivery status
+
+The programme's S0–S6 items and the D1–D5 execution and publication items are
+delivered, and sections 13–19 of [../newuidmap.md](../newuidmap.md) record them;
+the item pages [newuidmap-semantics.md](newuidmap-semantics.md) and its sibling
+item pages under `docs/planning/newuidmap-semantics-*.md` are normative for their
+own statements. The delivered result is the reference
+decision (execution over the source relation `SStep`), S1's executor-refinement
+branch — the admitted typed IR retained as the executable, with the
+executor-refinement predicate `ExecutorRefines` (returned value only) stated and
+inhabited at its witness `executorRefines_witness`, not unified with the
+relation — the whole-closure replay
+gate and the 27-kind coverage ladder with 11 `executed`, 15 `frontend-gap` and
+one `residual` (`atomic-expr`), the conditional per-unit bridges S2–S5 under
+T9–T13, S6's per-unit-boundary flow composition with its obstructions O1–O3, and
+this record.
+
+The transcription premise is not replaced. It stands at T3 and is narrowed at
+those boundaries under the enumerated interface and heap premises — S2's backend
+interface, S3's transfer premises, S5's projection and S1's value-only
+observable — and the remaining gaps of §18.1 (X2–X6, with X1 recorded as
+repaired history), including the narrowed typed census, remain the execution
+successor's: no whole-body execution of a closure function and no raw execution
+of `main` is proved. The exclusions above are unchanged. The published direct
+typed-semantics write-request boundary is D5's
+(`Sealean/Newuidmap/Bridge/Publication.lean`), recorded in
+[newuidmap-semantics-final.md](newuidmap-semantics-final.md); no consumer
+required relational reconciliation, so it is not claimed.
+
+The gates are `tests/newuidmap/bridge/*/run.sh` (nine harnesses),
+`tests/frontend/semantics-coverage/run.sh` (its `--ladder`, `--replay`,
+`--docs` and `--axioms` modes), and the refinement gates
+`tests/newuidmap/refinement/admission/run.sh` with
+`tests/newuidmap/refinement/{units,pilot,env}/run.sh`; none is part of
+`lake build`. This status adds no correspondence class and does not change the
+scope decision above.

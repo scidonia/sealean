@@ -1,0 +1,13 @@
+TranslationUnitDecl 0x5f8aa6338818 <<invalid sloc>> <invalid sloc>
+|-TypedefDecl 0x5f8aa64f1268 </src/lib/prototypes.h:66:1, col:45> col:16 referenced cleanup_function 'void (*)(void *)'
+| `-PointerType 0x5f8aa64ccb60 'void (*)(void *)'
+|   `-ParenType 0x5f8aa64ccb00 'void (void *)' sugar
+|     `-FunctionProtoType 0x5f8aa6416030 'void (void *)' cdecl
+|       |-BuiltinType 0x5f8aa6338880 'void'
+|       `-PointerType 0x5f8aa6338fc0 'void *'
+|         `-BuiltinType 0x5f8aa6338880 'void'
+|-FunctionDecl 0x5f8aa64f14d0 <line:67:1, col:51> col:6 add_cleanup 'void (cleanup_function, void *)'
+| |-ParmVarDecl 0x5f8aa64f1330 <col:20, col:37> col:37 pcf 'cleanup_function':'void (*)(void *)'
+| `-ParmVarDecl 0x5f8aa64f13b0 <col:42, col:48> col:48 arg 'void *'
+|-FunctionDecl 0x5f8aa64f16a0 <line:68:1, col:40> col:6 del_cleanup 'void (cleanup_function)'
+| `-ParmVarDecl 0x5f8aa64f1598 <col:20, col:37> col:37 pcf 'cleanup_function':'void (*)(void *)'

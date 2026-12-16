@@ -15,9 +15,92 @@ reference policy, and the written-region and input frame.
 `docs/c-json-parser.md` is the full record of the theorem, its limits and its
 trust boundary.
 
-The semantic core is taken from the C target of verified compilation — CompCert's
-Clight and memory model, which is what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
-emits C in. Concretely:
+The pinned SQLite WAL checksum body is the second translation unit bound to a
+kernel-checked Lean term: `Sealean/Sqlite/Wal/Program.lean` reads
+`c/sqlite/wal_pin.c` at elaboration time, and the kernel checks the emitted
+`walChecksumBytes` term's typing, a census of its loop, seed and output shapes,
+and a mutation control; `walChecksum_correct` then proves that every admitted
+call of that term has one final heap reached by every maximal run without fault
+or divergence, with the two output words equal to the format's eight-byte-group
+fold and every cell outside the eight output bytes unchanged. The pinned WAL
+decoder and its `sqlite3Get4byte` helper are the third:
+`Sealean/Sqlite/Wal/Decoder.lean` reads the same pin, and the kernel checks the
+emitted `walDecoderProg` term's typing, a census of the decoder body's field
+reads, stores and guard shapes with a near-miss control, a concrete run of the
+helper, and a salt-offset mutation control; `walDecodeFrame_correct` proves its
+exit table — return 1 exactly for an accepted frame and 0 otherwise, the
+big-endian page number and database size written on acceptance and the outputs
+unchanged on rejection, the salt, nonzero page number and nonzero page size
+guards, the stored words compared against the running checksum candidate, and
+the rolling pair left at that candidate after a guard-passing mismatch
+(`guardsHold f = true`) but at the previous pair after an early guard failure.
+Every exit row is under `WalDecoderAdmitted`.
+
+The accepted-prefix results in `Sealean/Sqlite/Wal/Prefix.lean` (C1-C24) fold
+acceptance at a caller-supplied order through a caller-supplied finite frame
+list, stop at the first rejection, and agree with the format fold when the
+24-byte WAL header is present and every returned frame's contribution is a
+whole number of eight-byte groups; the decoder rows there take
+`WalDecoderAdmitted` and `RecoveryLayout P` per call, so no heap is threaded
+across calls and no recovery loop, filesystem I/O, index update, transaction
+application or commit handling is modelled. Acceptance means agreement with the
+format recurrence, not authenticity. The execution claims
+(`walChecksum_correct`, `walDecodeFrame_correct` and the C20/C21 decoder rows)
+are about the emitted terms under their stated admissions, while the scan's
+equations and fold laws are format-model properties; neither is a claim about
+the C source's meaning or compiled code. `docs/sqlite-wal.md` is the full record;
+`docs/c-semantics.md` section 9 states what those readers refuse and where their
+trust boundaries lie.
+
+The Pillow JPEG decoder case is the fourth kernel-checked unit:
+`Sealean/Pillow/Jpeg/Contract.lean` states the row-buffer relation
+`bytes = (bits * xsize + 7) / 8`, the allocation overflow test, the 13.0.0
+geometry guard and the libjpeg scanline read; `Sealean/Pillow/Jpeg/GuardProof.lean`
+emits the guard and one read from the pinned `c/pillow/jpegdecode_13.c` and the
+unguarded 12.3.0 read from `c/pillow/jpegdecode_12.c` at elaboration time, types
+both slices, and proves that a firing guard returns the i32 word for `-1` before
+any read and a passing guard reaches a read whose assumed
+`output_width * output_components` extent fits the row buffer, while the 12.3.0
+form is refuted at the SOF3 witness by a 600-byte buffer and a 1200-byte write.
+libjpeg's output geometry and write extent are the named trust boundary, and
+`docs/pillow-jpeg.md` is the full record. The slice is the guard and one read,
+not the decode loop, and the native AddressSanitizer result recorded in
+`tests/pillow/README.md` is an observation of two pinned fixtures and two pinned
+builds rather than a theorem.
+
+The SQLite btree page/record decoder model is the fifth kernel-checked unit,
+after the JSON parser, the WAL checksum, the WAL decoder and the Pillow case.
+`Sealean/Sqlite/Btree/SafetyProof.lean` proves
+`decodeSafetyClaim : DecodeSafetyClaim`, for every page in the admitted `Page`
+domain (`512 ≤ pageSize ≤ 65536`, `480 ≤ usable ≤ pageSize`, `pageSize + slack ≤
+bytes.length`, where `slack` is the pager's overrun allocation: `0` for an exact
+buffer and `144` for the recorded pager-shaped one), through the sixteen
+theorems listed in `docs/safety.md` and `Sealean/Checks.lean`, including
+`page8100_oversize`, `page8001_admitted`, `floorPage_admitted`,
+`nineBytePage_admitted`, `pagerLookahead_rejected` and `lookaheadPage_rejected`.
+The model reads the payload and key varints big-endian and lazily, records the
+pointer-array, cell and varint extents in `Decoded.reads` against the allocation,
+and applies the pinned four-byte leaf cell-size clamp. The three base model gaps
+(varint byte order, the unlogged lookahead/read set, and the missing clamp) are
+closed; the residual boundary is model-level: the model is not a projection of
+the C bytes, the faulting read in the exact-512 ASan report is stated by the
+recorded attempted extent, which the model refuses rather than performs, the
+mmap page path is outside the stated buffer contract, and no cell-size
+correspondence is claimed for payload varints of `2 ^ 32` or more.
+The native route
+`bash tools/btree_native.sh --source DIR [--cc CC] [--negative]` and its
+contract `bash tests/btree/native_witness_contract.sh` observe the compiled
+projection's access behaviour under two allocation shapes; that is an
+access-level observation, not a claim about a binary or an exploit.
+[docs/safety.md](docs/safety.md) is the full record of the laws, the btree
+result and the claim boundary.
+
+The semantic core is modelled on CompCert's Clight and memory model, the C
+target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
+emits C in). That is the semantic lineage, not a build step: this repository
+contains no C-to-Clight compiler and imports no Clight AST. The C bytes are read
+by the trusted admitted-C reader (`Sealean/C/Frontend.lean` and
+`Sealean/C/Source/Program.lean`) into `Sealean.C.Source`. Concretely:
 
 - pointers are `(block, offset)` values, never machine addresses;
 - memory is a partial map from block identity to an allocation, with byte cells
@@ -31,6 +114,59 @@ emits C in. Concretely:
 to write a contract. The modules under `Sealean/Examples/` are worked,
 kernel-checked contracts: `StoreByte`, `Skip`, `Whitespace`, `Number`,
 `Literal`, `String` and `Emit`.
+
+## C work
+
+The C-work programme delivered a Lean front end for the admitted C subset. Its
+parser builds the fork's real generated Cabs types, and its adapter translates
+those types into `Sealean.C.Source`; the translation is tested by checked rows,
+not proved. The kernel theorems are about the emitted source terms and do not
+flow back through the front end.
+
+The pinned OCaml Cerberus oracle and the Cabs fixtures are a development
+reference, never a kernel or build component. No compiler, binary, ABI, exploit
+or reachability claim is made.
+
+- [docs/c-work.md](docs/c-work.md) — the programme record, evidence and residuals.
+- [docs/planning/c-frontend.md](docs/planning/c-frontend.md) — the Cabs-to-source adapter.
+- [tests/frontend/README.md](tests/frontend/README.md) — the translation fixtures and pins.
+- [docs/planning/lean-c-parser.md](docs/planning/lean-c-parser.md) — the Lean lexer and parser.
+- [docs/planning/c-coverage.md](docs/planning/c-coverage.md) — the admitted-subset coverage.
+- [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
+
+## newuidmap
+
+The newuidmap authorization theory is a model-level Lean development of the UID-map
+policy, the pinned check-and-format path and the `/etc/subuid` environment. A
+kernel-checked refinement extends it to the pinned shadow-utils closure at a stated
+boundary: its theorems relate Lean transcriptions of the admitted control flow to
+the theory for every admitted input, while the agreement between each transcription
+and its admitted typed IR body is a named premise (T3), not a theorem, so the
+source-level reading holds only through that premise. A C-semantics bridge
+programme continues the refinement and narrows that premise at named boundaries:
+per boundary, under an enumerated interface or heap premise, a kernel-checked
+theorem relates the transcription to the theory, and, where an executor run
+exists, a successful executor run to the source relation, at one stated
+observable, while the whole-body execution of a closure function and a single raw run of `main` remain measured and open. Neither part
+claims compiler, binary, ABI, linker, machine-code or kernel-application
+correspondence. The published direct typed-semantics boundary in
+`Sealean/Newuidmap/Bridge/Publication.lean` states the write-request theorem over
+a coherent local-file delegation snapshot, ending at the reached `write(2)` call
+boundary, with explicit exclusions (no kernel installation, compiler, binary, ABI,
+linker or machine-code correspondence, live NSS plugin semantics, live
+`commonio` store equality, whole-body `write_full` execution or
+heap/block/permission/pointer/bytes relation) and no relational reconciliation,
+because the consumer census found no consumer requiring it.
+
+- [docs/newuidmap.md](docs/newuidmap.md) — the programme record: the model theorem chain, axioms, source gates, build and differential results and boundary, and §13–§19's refinement theorem, axioms, admission gate, trusted contracts and exclusions.
+- [docs/planning/ROADMAP.newuidmap.md](docs/planning/ROADMAP.newuidmap.md) — the N0–N14 work DAG.
+- [docs/planning/ROADMAP.newuidmap-refinement.md](docs/planning/ROADMAP.newuidmap-refinement.md) — the R0–R8 refinement DAG.
+- [docs/planning/ROADMAP.newuidmap-semantics.md](docs/planning/ROADMAP.newuidmap-semantics.md) — the S0–S7 C-semantics bridge DAG.
+- Bridge item pages: [reference](docs/planning/newuidmap-semantics.md), [coverage](docs/planning/newuidmap-semantics-coverage.md), [authorization](docs/planning/newuidmap-semantics-authorization.md), [conversion](docs/planning/newuidmap-semantics-conversion.md), [serialization](docs/planning/newuidmap-semantics-serialization.md), [pinned](docs/planning/newuidmap-semantics-pinned.md), [backend](docs/planning/newuidmap-semantics-backend.md), [write](docs/planning/newuidmap-semantics-write.md), [environment](docs/planning/newuidmap-semantics-environment.md), [pilot](docs/planning/newuidmap-semantics-pilot.md), [failure paths](docs/planning/newuidmap-semantics-failure-paths.md) and [final published boundary](docs/planning/newuidmap-semantics-final.md).
+- Refinement item pages: [admission](docs/planning/newuidmap-refinement-admission.md), [importer](docs/planning/newuidmap-refinement-importer.md), [ABI](docs/planning/newuidmap-refinement-abi.md), [extern contracts](docs/planning/newuidmap-refinement-extern.md), [units](docs/planning/newuidmap-refinement-units.md), [pilot](docs/planning/newuidmap-refinement-pilot.md) and [environment](docs/planning/newuidmap-refinement-env.md).
+- [docs/planning/newuidmap-policy.md](docs/planning/newuidmap-policy.md) — `Covers`/`Authorized` and the endpoint decision.
+- [docs/planning/newuidmap-source-pin.md](docs/planning/newuidmap-source-pin.md) — the shadow-utils pin and LP64 profile.
+- Item pages: [conversion](docs/planning/newuidmap-conversion.md), [allocation](docs/planning/newuidmap-alloc.md), [extern contracts](docs/planning/newuidmap-extern.md), [serializer](docs/planning/newuidmap-serialize.md), [grammar admission](docs/planning/newuidmap-grammar.md), [file backend](docs/planning/newuidmap-file.md), [verifier](docs/planning/newuidmap-verify.md), [write request](docs/planning/newuidmap-write.md), [pilot](docs/planning/newuidmap-pilot.md), [environment](docs/planning/newuidmap-env.md) and [differential](docs/planning/newuidmap-differential.md).
 
 ## Build
 
@@ -48,6 +184,15 @@ of `c/json_parser.c` and `c/json_parser.h` and the canonical body lines, then
 re-elaborates `Sealean/C/SourceSemantics.lean`, `Sealean/C/Source/Program.lean`
 and the source-body modules, so the C bytes are read again rather than taken
 from a cached build.
+
+The newuidmap refinement and C-semantics bridge gates are conditional and are not
+part of `lake build`: the refinement gates
+`tests/newuidmap/refinement/admission/run.sh` and
+`tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the ten bridge harnesses
+`tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned,totality}/run.sh`,
+and the semantics-coverage gate `tests/frontend/semantics-coverage/run.sh`. The
+modes that read the admitted closure need the recorded admission dumps, the
+pinned shadow-utils tree and the configured build.
 
 ## Contract examples
 

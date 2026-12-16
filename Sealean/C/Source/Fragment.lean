@@ -90,18 +90,24 @@ theorem frag_chunk_ofTy_scalar :
     cases t with
     | void => simp [STy.isIntegral] at h
     | u8 => exact ⟨.u8, rfl⟩
+    | u32 => exact ⟨.u32, rfl⟩
     | u64 => exact ⟨.u64, rfl⟩
     | int => exact ⟨.i32, rfl⟩
     | long => exact ⟨.i64, rfl⟩
     | ptr _ => simp [STy.isIntegral] at h
+    | array _ _ => simp [STy.isIntegral] at h
+    | struct _ _ _ => simp [STy.isIntegral] at h
   · intro t h
     cases t with
     | void => simp [STy.isPointer] at h
     | u8 => simp [STy.isPointer] at h
+    | u32 => simp [STy.isPointer] at h
     | u64 => simp [STy.isPointer] at h
     | int => simp [STy.isPointer] at h
     | long => simp [STy.isPointer] at h
     | ptr _ => exact ⟨.ptr, rfl⟩
+    | array _ _ => simp [STy.isPointer] at h
+    | struct _ _ _ => simp [STy.isPointer] at h
 
 example : Chunk.ofTy? STy.u64.target = some .u64 := rfl
 
@@ -114,10 +120,13 @@ theorem frag_chunk_facts {t : STy} {c : Chunk}
   cases t with
   | void => simp [STy.target, Chunk.ofTy?] at h
   | u8 => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
+  | u32 => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
   | u64 => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
   | int => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
   | long => simp [STy.target, Chunk.ofTy?] at h; cases h; decide
   | ptr _ => simp [STy.target, Chunk.ofTy?] at h; cases h; simp [STy.target]
+  | array _ _ => simp [STy.target, Chunk.ofTy?] at h
+  | struct _ _ _ => simp [STy.target, Chunk.ofTy?] at h
 
 example : Chunk.u64.size = Ty.sizeOf STy.u64.target := rfl
 
@@ -142,18 +151,24 @@ theorem frag_promote_facts :
     cases t with
     | void => simp [STy.isIntegral] at h
     | u8 => exact Promote.narrow _ (by decide)
+    | u32 => exact Promote.wide _ (by decide)
     | u64 => exact Promote.wide _ (by decide)
     | int => exact Promote.wide _ (by decide)
     | long => exact Promote.wide _ (by decide)
     | ptr _ => simp [STy.isIntegral] at h
+    | array _ _ => simp [STy.isIntegral] at h
+    | struct _ _ _ => simp [STy.isIntegral] at h
   · intro t h
     cases t with
     | void => simp [STy.isIntegral] at h
     | u8 => exact Assignable.integral rfl rfl
+    | u32 => exact Assignable.integral rfl rfl
     | u64 => exact Assignable.integral rfl rfl
     | int => exact Assignable.integral rfl rfl
     | long => exact Assignable.integral rfl rfl
     | ptr _ => simp [STy.isIntegral] at h
+    | array _ _ => simp [STy.isIntegral] at h
+    | struct _ _ _ => simp [STy.isIntegral] at h
 
 example : STy.u8.promote = STy.int := rfl
 
@@ -496,9 +511,11 @@ example : evalExpr (fun _ => none) Mem.empty
 
 theorem frag_indexTyping_facts :
     (∀ {Γ : EnvT} {a i : SExpr} {t : STy},
-        ExprTyping Γ (.index a i t) t → a.ty = .ptr t ∧ i.ty.isIntegral = true) ∧
+        ExprTyping Γ (.index a i t) t → indexElemTy a.ty = some t ∧
+          i.ty.isIntegral = true) ∧
     (∀ {Γ : EnvT} {a i : SExpr} {t : STy},
-        LValueTyping Γ (.index a i t) t → a.ty = .ptr t ∧ i.ty.isIntegral = true)
+        LValueTyping Γ (.index a i t) t → indexElemTy a.ty = some t ∧
+          i.ty.isIntegral = true)
     := by
   refine ⟨?_, ?_⟩
   · intro Γ a i t h
@@ -914,7 +931,7 @@ theorem frag_typing_exclusions :
   · exact ExprTyping.num (by decide)
   · intro h
     cases h with
-    | index ha hi hp hk => simp [SExpr.ty] at hp
+    | index ha hi hp hk => simp [SExpr.ty, indexElemTy] at hp
   · exact ExprTyping.index (ExprTyping.var (by decide))
       (ExprTyping.num (by decide)) rfl rfl
 

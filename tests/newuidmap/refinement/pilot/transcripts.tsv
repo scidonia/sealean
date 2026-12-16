@@ -1,0 +1,10 @@
+unit	function	expressions	statements	parameters	variadic	calls	globals	indirect	anchor
+newuidmap	main	205	57	2	false	__errno_location:lib:6 fprintec:func:2 fprintf:lib:2 fstat:lib:1 get_map_ranges:func:1 get_my_pwent:func:1 getdef_bool:func:1 getgid:lib:3 getuid:lib:3 log_set_logfd:func:1 log_set_progname:func:1 open_pidfd:func:1 sub_uid_close:func:1 sub_uid_dbname:func:1 sub_uid_open:func:1 syslog:lib:1 usage:func:3 verify_ranges:func:1 want_subuid_file:func:2 write_mapping:func:1	Prog:5 stderr:5	0	get_map_ranges
+newuidmap	usage	8	3	0	false	exit:lib:1 fprintf:lib:1	Prog:1 stderr:1	0	usage
+newuidmap	verify_range	26	8	2	false	have_sub_uids:func:1	none	0	verify_range
+newuidmap	verify_ranges	41	11	3	false	exit:lib:1 fprintf:lib:1 verify_range:func:1	Prog:1 stderr:1	0	not allowed
+myname	get_my_pwent	40	14	0	false	getlogin:lib:1 getuid:lib:1 pw_free:func:1 strcmp:lib:1 xgetpwnam:func:1 xgetpwuid:func:1	none	0	getlogin
+subordinateio	have_sub_uids	30	12	3	false	get_subid_nss_handle:func:1 have_range:func:1	subordinate_uid_db:1	1	have_range
+idmapping	get_map_ranges	282	67	3	false	__errno_location:lib:6 calloc:lib:2 fprintf:lib:6 free:lib:3 log_get_logfd:func:6 log_get_progname:func:6 strtou_noneg:func:3	none	0	get_map_ranges
+idmapping	write_mapping	323	84	5	false	__errno_location:lib:7 bzero:lib:1 close:lib:1 exit:lib:8 exit_if_null_:func:1 fprintec:func:3 fprintf:lib:5 free:lib:1 geteuid:lib:2 log_get_logfd:func:8 log_get_progname:func:8 mallocarray:func:2 maps_lower_root:func:1 my_capset:func:1 prctl:lib:1 samedev_openat:func:1 seprintf:func:1 seteuid:lib:1 strcmp:lib:2 write_full:func:1	none	0	%lu %lu %lu
+write_full	write_full	31	15	3	false	__errno_location:lib:1 write:lib:1	none	0	write_full

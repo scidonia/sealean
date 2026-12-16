@@ -1,0 +1,32 @@
+cSplitColon_eq
+cParseLine_eq
+cLoadRows_eq
+cGetUid_eq
+cResolveName_eq
+cFindRange_corresponds
+cScan_eq
+cHaveRange_eq
+cHaveRange_covers
+cHaveRange_iff_covers
+cEnv_authorized
+numericName_cGrants_modelDenies
+numericName_cRefuses_modelGrants
+numericName_two_sided
+numericName_no_uniform_correspondence
+NonNumericNames
+NonNumericOwners
+guard rows: 26
+trusted-transcription boundary
+kernel receipt
+strsep2arr
+does not compare the Lean transcription
+propext, Classical.choice, Quot.sound
+## 1. Scope and boundary
+## 2. The pinned functions
+## 3. The parse
+## 4. The owner matching
+## 5. The numeric-login-name
+## 6. The trusted-transcription
+## 7. Fixtures
+## 8. Kernel receipt
+## 9. Reproduction

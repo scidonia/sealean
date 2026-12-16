@@ -1,0 +1,5 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-TypedefDecl 0x1001 </usr/include/x86_64-linux-gnu/sys/capability.h:35:1, col:23> col:23 cap_user_data_t 'struct __user_cap_data_struct *'
+|-TypedefDecl 0x1002 </usr/include/stdio.h:35:1, col:19> col:19 FILE 'struct _IO_FILE'
+|-VarDecl 0x1003 </src/lib/xtest.c:10:1, col:14> col:14 data 'cap_user_data_t *'
+|-VarDecl 0x1004 </src/lib/xtest.c:11:1, col:14> col:14 fp 'FILE *'

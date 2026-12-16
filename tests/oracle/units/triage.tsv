@@ -1,0 +1,2 @@
+unit	case	classification	reason	native_control
+btree_decoder	lookahead-exact	model/reader gap	The pin reads offset 512 in cellSizePtrTableLeaf on an exact 512-byte page; the model refuses the varint at 508 (508 + 5 > 512) and records the attempted extent.	ASan heap-buffer-overflow READ of size 1 at a 512-byte region; oracle UB_CERB002a_out_of_bound_load.

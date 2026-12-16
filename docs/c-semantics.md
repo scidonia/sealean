@@ -37,6 +37,11 @@ resource exhaustion. Sealean keeps the C-side half of that idea (values are
 canonical words and pointers; memory representation is explicit) and drops the
 source-language half, because there is no source language to compile.
 
+That borrow is conceptual: Sealean imports no Clight AST and contains no
+C-to-Clight compiler. The admitted-C reader (`Sealean/C/Frontend.lean`,
+`Sealean/C/Source/Program.lean`) parses the pinned bytes into
+`Sealean.C.Source`; the reader is a named trust boundary.
+
 | Concept | CompCert origin | Sealean module |
 | --- | --- | --- |
 | Values | `Values.val`: `Vundef`, `Vint`, `Vlong`, `Vptr` | `Core/Val.lean` |
@@ -105,6 +110,75 @@ undefined programs. A contract-oriented model can be stricter: the fault is
 where the obligation is, and a contract that needs a signed operation promises
 its range.
 
+The source layer (`Sealean/C/Source/Syntax.lean`) narrows this vocabulary to
+the C types a checked translation unit uses. Its `STy` has `void`, `u8`, `u32`,
+`u64`, `int`, `long`, one pointer level, and the two aggregate types a struct
+field or a fixed-length array needs:
+
+- `array t n` is `n` objects of type `t`. Its target type is `Ty.array`, its
+  size is `STy.sizeOf t * n` and its alignment is `STy.alignOf t`.
+- `struct name size align` is a named struct with the size and alignment its
+  declaration recorded. Its target is `Ty.struct`, and its size and alignment
+  are the recorded ones.
+
+`STy.sizeOf` and `STy.alignOf` are the target's layout functions applied to the
+type's target type. Neither aggregate is integral or a pointer, so neither
+promotes, takes part in the usual arithmetic conversions, or has a scalar
+chunk; the kernel checks that a chunk exists only for the scalar types.
+
+The struct's *fields* are not part of the inductive: `STy.struct` carries no
+field table, so the type stays a plain algebraic type with decidable equality.
+The field table is the front-end layout registry
+`structInfo : String → Option (Nat × Nat × List (String × Nat × STy))` in
+`Sealean/C/Source/Typing.lean`, keyed by the struct's name and holding the
+*accessed-field projection* of the pinned size/offset tables
+(`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md`
+§2) — the fields the admitted bodies access, not the complete table. It
+records `Wal` (size 144, align 8; `hdr` at 72 as a
+`WalIndexHdr`, `szPage` at 56 as `u32`) and `WalIndexHdr` (size 48, align 4;
+`bigEndCksum` at 13 as `u8`, `aFrameCksum` at 24 and `aSalt` at 32 as
+`u32[2]`). Beside the WAL structs it records the Pillow JPEG decoder's
+accessed fields (`docs/planning/pillow-source-pin.md` §2, §11):
+`ImagingCodecStateInstance130` (size 88, align 8; `xsize` at 24 as `int`,
+`bytes` at 52 as `int`, `buffer` at 64 as `u8 *`, `context` at 72 as
+`void *`), `ImagingCodecStateInstance123` (size 80, align 8; the same four
+fields with `buffer` at 56 and `context` at 64), `JPEGSTATE` (size 1080,
+align 8; `cinfo` at 16 as a `jpeg_decompress_struct`) and
+`jpeg_decompress_struct` (size 632, align 8; `output_width` at 136 as `u32`,
+`output_components` at 148 as `int`). Beside the Pillow structs it records the
+newuidmap slice's two entries: `passwd` (size 48, align 8; `pw_name` at 0 as
+`u8 *`, `pw_uid` at 16 as `u32`), the host C library's LP64 `pwd.h` record,
+and `map_range` (size 24, align 8; `upper` at 0, `lower` at 8 and `count` at
+16, each `u64`), the pinned `lib/idmapping.h:14-18` declaration. Those offsets
+rest on the LP64 widths `docs/planning/newuidmap-source-pin.md` §2 records.
+The two codec-state keys carry a release
+suffix because the registry is keyed by name and one C tag carries two pinned
+layouts: each suffix names the release whose layout probe recorded the entry,
+so the 13.0.0 and 12.3.0 forms are distinct keys rather than one entry
+standing for both. `fieldOf?` is the lookup by struct and field name, and
+`layoutOK` decides the registry's consistency: each field's offset plus its
+size is within the struct's size, each offset meets the field's alignment, and
+the struct's size is a multiple of its alignment. Every field-access rule below
+compares its node's `(fname, off, t)` against that entry, so the offset is the
+recorded one and not a number the reader chose.
+
+A decimal literal is typed by value as
+`int`, then `long` (`STy.numTy`); an unsuffixed hexadecimal literal follows C11
+6.4.4.1 and takes the first of `int`, `unsigned int` (`u32`), `long`,
+`unsigned long` (`u64`) that represents it (`STy.hexNumTy`). This is why
+`0xFF000000` is `u32`, so a hexadecimal literal does not widen the checksum's
+`&` and `<<` to 64 bits. `u32` still targets `Ty.u32` with rank 32, unsigned
+and integral, so it promotes to itself and converts to `long` or `u64` in the
+usual arithmetic conversions; the new aggregate constructors add no rank and no
+conversion.
+
+A character constant is a source-layer literal: the reader translates one
+basic ASCII character or one standard escape sequence to the integer literal
+that is its value (`'A'` is `65`, `'\n'` is `10`), and the resulting `.num`
+node is typed `int` by the same rules as any other decimal literal. A
+prefixed or multi-character constant has no translated form and is refused by
+the adapter, so it never reaches the source syntax.
+
 ## 4. Memory
 
 Memory (`Core/Mem.lean`) is CompCert's block model without physical addresses.
@@ -142,6 +216,49 @@ of a physical address, because blocks are abstract. That is enough for
 `uint8_t *` kernels and for contracts that quantify over block/offset pairs; a
 concrete ABI belongs to a later correspondence item, not to the semantics.
 
+An address-taken local is a heap cell. `SStmt.declCell x t` allocates
+`STy.sizeOf t` fresh, undefined, writable bytes with `Mem.alloc` and binds `x`
+to the cell's base address at the pointer type `.ptr t`; the name therefore
+denotes the address, and a read or a write of the stored object is the indexed
+lvalue `x[0]` at type `t`. The cell is aligned at offset 0 of its own block, so
+every scalar access through it meets the chunk's alignment. The cell is a
+fresh block allocated at the declaration and is not released by the model: a
+caller observes the new block and an advanced `Mem.next`, while every block of
+the initial heap is unchanged. A contract over a caller that invokes such a
+function states that fresh-block effect. A local whose address is never taken
+stays a register (`decl`), and `&x` on it still faults `addressOfLocal`.
+
+The source layer's library operations are byte-level and defined over
+`Mem.load .u8` and `Mem.store .u8`, so each byte's initialization and write
+permission is observed:
+
+- `loadBytes m b o n` reads `n` bytes left to right and stops at the first
+  fault (a dead block, an out-of-bounds range, or an uninitialized byte).
+- `copyBytes m src dst n` copies `n` bytes one at a time. The source byte is
+  loaded first, then stored at the destination, so an uninitialized source byte
+  is a fault even when the destination would have been writable. A fault after
+  some bytes have been copied reports the fault and no partial copy: the
+  caller's outcome is a fault, not the half-written heap.
+- `bytesEqual m a b n` reads all `n` bytes of each range and compares them; a
+  fault on either side is the comparison's fault.
+- `bswap32Word x` is the pinned `BYTESWAP32` arithmetic on the canonical
+  32-bit word: the four masked bytes exchanged, little-endian storage giving
+  C's byte reversal of the `uint32_t`.
+
+A successful `copyBytes m src dst n` therefore writes only inside the
+destination range: `Contracts.copyBytes_frame` states that a run reaching
+`.ok m'` changes no byte outside `Footprint.range dst.1 dst.2 n`, and
+`Contracts.copyBytes_within_capacity` widens that to any capacity with
+`n ≤ capacity`; `Contracts.writes_within_capacity` states the same
+prefix-induction shape over a generic list of write extents.
+
+`memcpy`'s destination range must be in bounds and writable and its source
+range initialized; the destination need not be disjoint from the source, and
+the semantics performs the copy byte by byte, so an overlapping copy has the
+byte-by-byte result rather than the `memmove` result. C leaves overlapping
+`memcpy` undefined, so no contract may rely on either behaviour; the model's
+choice names the outcome instead of leaving it indeterminate.
+
 The fault vocabulary is the observable "this C program is undefined here" set:
 
 | Fault | Cause | C reading |
@@ -177,6 +294,84 @@ right, as in Clight. `evalExpr env m e` returns `Except Fault Val`:
 - `&&` and `||` short-circuit and yield `0`/`1`;
 - `sizeof` and `alignof` yield the layout facts of the type.
 
+The source layer's `SExpr` is the annotated form its checker and evaluator
+consume (`Sealean/C/Source/Typing.lean`, `Exec.lean`). On top of the core
+expression forms it has:
+
+- `cast e t`, an explicit cast. Only integral-to-integral and
+  object-pointer-to-object-pointer conversions are admitted (`Castable`);
+  integer/pointer punning is rejected at typing and faults `invalidCast` at the
+  value layer. `castVal` passes `Val.undef` through unchanged, so a conversion
+  of an uninitialised value stays undefined rather than faulting at the
+  conversion.
+- `addrOfIndex a i t`, the address `&a[i]` at the pointer type `t = .ptr τ`. It
+  evaluates the pointer and the index and forms the scaled address
+  `a + i * sizeof τ` without a load.
+- `arith op a b t` includes `&`, `|` and `^` (`SArithOp.band`, `.bor`, `.bxor`),
+  which use the usual arithmetic conversions exactly as `+` does.
+- `shift op a b t` (`<<`, `>>`; `SShiftOp`) is a distinct node, not an
+  `SArithOp`: its result is the promoted left operand, and evaluation converts
+  the left operand to the result type and the right operand only to its own
+  promotion.
+- `ptrCmp op a b`, a relational comparison (`<`, `<=`, `>`, `>=`) of two
+  identical pointer types. Its typing rule requires a relational operator
+  (`SCmpOp.isRelational`); evaluation requires both values to be pointers to
+  the same live block, with both offsets in `[0, size]` (one past the end
+  included). It compares their offsets; a dead block, an offset outside the
+  allocation's extent, or a different block faults `undefinedValue`. Equality
+  and inequality of pointers stay in `cmp` and use `Val.compare`.
+- `undef t`, an undefined value at type `t`; an uninitialised declaration binds
+  it.
+- An array object is an assignable source: `Assignable.decay` admits the
+  conversion of `.array τ n` to `.ptr τ` in an assignment or an argument, and
+  the runtime passes the array's pointer through. Indexing an array object or a
+  pointer denotes the element type `indexElemTy` returns, and the address
+  stride is that element type's size.
+- `sizeofType t`, `sizeofExpr e`, `alignofType t` and
+  `offsetofField base f off`, the layout forms. The first three are `u64` and
+  evaluate through `STy.sizeOf`/`STy.alignOf`; `sizeofExpr` uses its operand's
+  declared type, so `sizeof` of a local array is the array's own size.
+  `offsetofField` carries the registry offset and is typed only when
+  `offsetofCheck` accepts the base struct, its size and alignment, the field
+  and the offset (`Typing.lean`); evaluation returns the offset. `constEval`
+  folds all four, which is what a static assertion reads.
+- `fieldLoad base fname off t`, a struct field's value. The base's type is
+  `.ptr (.struct sname size align)`, the registry entry for `sname` matches the
+  type's size and alignment, and `fieldOf? fields fname = some (off, t)`. It
+  evaluates the base once and loads the chunk of `t` at `(b, o + off)`; a
+  non-pointer base faults `undefinedValue` and a type with no scalar chunk
+  faults `badChunk`.
+- `addrOfField base fname off t`, the field's address `&base->fname`. The same
+  registry premises hold and the node's type is `.ptr ft` where `(off, ft)` is
+  the entry. It evaluates the base and forms the address `.ptr b (o + off)`
+  with no load.
+- `decay base fname off t`, the explicit array-to-pointer decay of a field.
+  The registry entry is `(off, .array τ n)` and the node's type is `.ptr τ`; the
+  value is the same address as `addrOfField`, so the conversion is visible in
+  the term rather than implicit.
+- `memcmp a b n`, the byte comparison of two pointer operands over `n` bytes.
+  Both operands are object pointers; the value is `.int 0` when every byte of
+  the two ranges is equal and `.int 1` otherwise, with the byte-read faults of
+  section 4. C's negative/positive sign convention is not modelled, and the
+  admitted C bodies compare the result against zero only.
+- `bswap32 a`, the compiler builtin `__builtin_bswap32` on a `uint32_t`
+  operand; the value is `bswap32Word` of the operand's canonical word, an
+  undefined operand faults `undefinedValue`.
+
+Forming a field address is not checked against the heap. `addrOfField` and
+`decay` evaluate their base and add the field's byte offset, so a pointer into
+a dead block or past the allocation's end can be formed; the liveness,
+in-bounds and alignment checks are the ones the load or store performs when the
+address is used (`invalidPointer`, `outOfBounds`, `misaligned`,
+`uninitializedRead`). `addrOfIndex` is the exception among the address
+formations: it scales the index and adds it with `Mem.ptrAdd`, which checks that
+the block is live and the result is at most one past the end.
+
+The `cmp` node itself is unchanged: it converts both operands to the common
+operand type and applies `Val.compare`. Pointer ordering is therefore a
+separate node rather than a change to the comparison rule, and the established
+comparison facts continue to hold verbatim.
+
 ```mermaid
 flowchart TD
   E[Expr] -->|evalExpr| V[Val]
@@ -198,6 +393,147 @@ must be caller-provided heap objects behind a pointer; `&x` on a local faults.
 This keeps a first-order model where a store through a pointer cannot silently
 overwrite a loop counter, and it makes the frame a heap frame. It is a real
 restriction on the admitted C, recorded in section 8.
+
+The source layer's `SStmt` is the typed statement form. The untyped statement
+surface (`UStmt`) adds forms that lower to it, so the core statement form gains
+no constructor; `SStmt` itself gains the block and array declaration forms
+below, which the reader resolves from a compound statement and a declaration,
+and the two direct forms that follow them:
+
+- `block body` scopes the declarations of a compound statement. Typing returns
+  the enclosing environment, and `freshDecls` refuses a block declaration that
+  shadows a visible name (the check that rejects a re-declaration in a nested
+  block); execution steps into the body with the same continuation, so the
+  run-time environment is not restored when the block exits. The leftover
+  binding is unobservable: freshness forbids shadowing it, and later well-typed
+  code cannot name a declaration whose static scope has ended. A block with no
+  direct object declaration is flattened to its statement sequence by the
+  reader, so `block` appears only where a declaration actually needs the scope.
+- `declArray x t n init` allocates one block of `n` objects of type `t` and
+  binds `x` at the array type. `init = none` leaves the elements uninitialized,
+  and a read faults `uninitializedRead`; `init = some xs` stores the listed
+  elements and zero-fills the rest (`declArrayExec`). The element type is
+  integral and the length positive. An index into the array denotes its element
+  type (`indexElemTy`), an assignment from the array to a pointer to its
+  element type is `Assignable.decay`, and a library argument carrying the array
+  uses `LibAssignable.objArray`.
+- `declUninit x t` lowers to `decl x t (.undef t)`: the local binds `Val.undef`,
+  and an operation that consumes the value faults `undefinedValue` when it
+  needs a concrete value.
+- `for (init; c; post) body` lowers through `UStmt.forLoop`/`SStmt.forLoop`:
+  the initializer once (a declaration initializer is wrapped in a `block`), the
+  condition before each iteration, then the body followed by the update. The
+  lowering is exact because `break` and `continue` are outside the subset. The
+  adapter admits only a plain-assignment initializer and a post-increment
+  update; `UStmt.forLoop`/`SStmt.forLoop` themselves accept any initializer and
+  update, but the adapter is the only producer.
+- `do body while (c)` lowers to `SStmt.doWhile body c = seq body (loop c body)`;
+  the body runs once before the first test and no effect is dropped. A
+  declaration directly in the loop body (not inside a compound statement) is
+  refused at annotation, as for `while`; a block in the body is admitted and
+  scoped.
+- `lv += rhs` on an integral lvalue lowers to
+  `assign lv (arith add lv.toExpr rhs t)` at the usual arithmetic conversion `t`
+  of the lvalue's type and the right-hand side's type, so the result converts
+  back to the lvalue's type on assignment. On a pointer variable `p` with a
+  decimal literal index `k` it lowers to `p = &p[k]` (`addrOfIndex`); `-=`
+  mirrors this with `p = &p[-k]`. Every other compound operator is refused.
+- A post-increment or post-decrement in statement position (`x++;`, `x--;`)
+  lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
+  pre-decrement are refused in statement position and in a `for` clause, and
+  value-position inc/dec has no typed expression and is refused.
+- A static assertion is not a statement: `inferExpr`, `checkExpr` and
+  `constTrue` decide its condition at translation time, a true assertion emits
+  no statement (or `skip` inside a declaration list), and a false or
+  non-constant one is a `typeError`. Nothing about the assertion reaches the
+  execution relation.
+- `*p++` is not a typed expression: `UExpr.postIncDeref p` is refused by
+  `inferExpr`. The reader lowers `lv += *p++ + rest` to a load of `p[0]`, the
+  pointer store `p = &p[1]`, and the `+=` at `lv`, in that order, so the load's
+  address, the cursor increment and the updated accumulator are all preserved.
+
+Two typed statement forms are not lowered from the untyped surface, because the
+source text they come from is a declaration and a call the reader resolves
+directly:
+
+- `declCell x t` is the addressable-local promotion. The declaration allocates
+  a cell of the declared type and binds the name to its address (section 4).
+  The reader promotes a local to a cell when the body takes its address, emits
+  the reads and writes of the object as `x[0]` and `&x` as the pointer `x`, and
+  leaves a local whose address is never taken a register. The promoted name
+  has type `.ptr t`, so the typing judgment sees the address type and the
+  reads and writes are the existing indexed lvalue at offset 0; `SStmt` needs
+  no dereference lvalue and the core relation is unchanged.
+- `externCall name args dest` is a library call statement. Its typing uses the
+  front end's signature table `libSig`, which has five entries: `memcpy` (two
+  object-pointer parameters and a size parameter, returning `void`),
+  `jpeg_read_scanlines` (two object-pointer parameters and a size parameter,
+  returning `int`), `jpeg_destroy_decompress` (one object-pointer
+  parameter, returning `void`), `have_sub_uids` (one object-pointer parameter
+  and two size parameters, returning a one-byte unsigned result) and
+  `seprintf` (three object-pointer parameters and a trailing varargs
+  position, returning a pointer to `u8`). An object-pointer argument must have
+  a pointer type and a size argument an integral type (`LibAssignable`); a
+  trailing varargs position accepts any number of further arguments, each
+  typed at its own type with no declared conversion (`LibVarArgsTyping`); a
+  call to a name outside the table is untyped. Execution evaluates the
+  arguments left to right with those conversions, runs the library transition
+  (`externExec`: byte copy for `memcpy`), binds the result into the destination
+  when the call names one, and resumes. A name in `libSig` with no
+  `externExec` transition — the two JPEG entries and the two newuidmap
+  entries — is typed, but its execution faults `undefinedValue`; the Pillow
+  slice reaches the read and does not execute it, and the newuidmap extern
+  transitions belong to the extern contracts. The step relation has
+  one rule per outcome: success, an argument or transition fault, a destination
+  conversion fault, and a name outside the table (which faults
+  `unboundVariable`).
+
+The decoder reader's own lowerings are over the pinned text, not over an untyped
+node:
+
+- The pinned `sqlite3Get4byte` has four preprocessor branches. The reader
+  selects the profile's branch by its directive line,
+  `#elif SQLITE_BYTEORDER==1234 && GCC_VERSION>=4003000`, takes the statements
+  up to the next `#elif`/`#else`/`#endif`, and refuses a pin where the directive
+  or those statements are absent. The selected statements must be exactly
+  `u32 x;`, `memcpy(&x,p,4);`, `return __builtin_bswap32(x);`; the reader checks
+  the typed term they lower to, so a pin whose selected branch differs is
+  refused rather than silently emitting a different helper.
+- That helper is the address-taken cell of section 4. `u32 x;` becomes
+  `declCell x u32`, `memcpy(&x,p,4)` becomes `externCall "memcpy"` with the cell
+  pointer `x`, the source `p` and the byte count `4`, and
+  `return __builtin_bswap32(x)` becomes `ret (some (bswap32 x[0]))`: the value
+  use of the promoted local is the index-0 load, and `&x` is the cell pointer.
+  A local whose address is never taken stays a register, and the address of a
+  register local or of a parameter is refused.
+- A program call in a condition is hoisted to a statement call with a top-level
+  temporary. In the decoder's `||` guard, `sqlite3Get4byte(&aFrame[16])` and
+  `sqlite3Get4byte(&aFrame[20])` become two `call` statements on `u32`
+  temporaries, and `if (A || B) { return 0; }` becomes
+  `seq (call A) (ite testA (ret 0) (seq (call B) (ite testB (ret 0) skip)))`.
+  The second call therefore runs only on the first comparison's false branch:
+  the order and the short-circuit are the shape of the emitted statements, which
+  the kernel checks (`hasShortCircuitCall`), not a side condition on a reader
+  rule. A `memcmp(...) != 0` condition stays a pure `memcmp` node inside a
+  `cmp`, with no hoisting. A condition that contains a program call and has a
+  non-`skip` `else` branch is refused. The refusal is conservative: lowering the
+  call with its nested `if` would duplicate the else branch and bind the call on
+  each path, a statement shape the reader does not emit, so it refuses rather
+  than choosing a duplication.
+- `*p` is the existing index-0 lvalue: `*piPage = pgno` is
+  `piPage[0] = pgno`, and `*pnTruncate = sqlite3Get4byte(&aFrame[4])` is a call
+  to a `u32` temporary followed by `pnTruncate[0] = tmp`. No dereference lvalue
+  is added, so the core statement relation is unchanged.
+
+A `void` function whose body falls off its end is a `return;` in C, but the
+statement relation's body boundary faults `fellOffEnd`; the relation is not
+changed to admit fall-off. The reader therefore emits the implicit
+`return;` as an explicit `ret none` on the emitted body's right spine, which
+is what `walChecksumBody` ends in. This is a reader lowering over the pinned
+body, not a change to the model's `stop` semantics: a body that reaches `stop`
+without such a return still faults, and the emitted term's terminal statement
+is kernel-visible (`walChecksum_retNone : endsWithRetNone walChecksumBody =
+true`, with `endsWithRetNone_skip` the rejecting control).
 
 A machine state is `⟨env, mem, stmt, k⟩`, where `k` is a continuation: `stop`
 (the function body boundary), `seq b k` (run `b` next), `loop c body k` (the
@@ -417,6 +753,84 @@ the one-state form the existing loop proofs use, and it carries the induction:
 `satisfiesTotal_of_triple`, `seq_rule`, `assignHeap_rule`, `retNone_rule` and
 `store_frame`.
 
+### Safety laws
+
+`Sealean/Contracts/Safety.lean` states the safety laws a contract uses over the
+contract layer. They are model-level facts about `Mem`, under the admissions and
+trust boundaries of section 9; none of them is a claim about a compiler, a
+binary, an ABI, or attacker reachability. The full record, with the btree case
+and the claim boundary, is [docs/safety.md](safety.md).
+
+A write extent (`WriteExtent`) is a block, an offset, the number of bytes
+actually written, and the buffer capacity; `WriteExtent.Within` is
+`written ≤ capacity`. `writeAdmitted written capacity` is the computable guard
+`decide (written ≤ capacity)`, and `guardedWrite w exec m` is `Except`-valued:
+a failing guard returns `.error .outOfBounds` before `exec` runs, and a passing
+guard invokes `exec m` (`guardedWrite_admits`, `guardedWrite_refuses`,
+`guardedWrite_refuses_not_ok`, `writeAdmitted_iff`). The composed extent law is
+`guardedWrite_within`: an extern whose result agrees with the initial heap
+outside the written range, called successfully through the guard, changes no
+byte outside the capacity footprint. Its unguarded core is
+`exactExtent_capacity` and its record form is `WriteExtent.frame`; the
+`guardedWrite_within` conclusion is `agreesOutside` at
+`Footprint.range block off capacity`.
+
+The loop law is `writes_within_capacity`: when every write of a sequence lies in
+one block, starts at or after `base`, and ends by `base + capacity`, every
+location of every write's footprint lies in `Footprint.range b base capacity`.
+`copyBytes_frame` is its real instance over the byte-wise copy — a successful
+`copyBytes m src dst n` changes no byte outside `Footprint.range dst.1 dst.2 n`
+— proved by induction on the byte count with `range_succ_same` splitting off the
+first byte and `agreesOutside_union` joining the frame; `copyBytes_within_capacity`
+widens the extent to any capacity `n ≤ capacity`.
+
+Disjoint-frame composition is stated over heap predicates: `Framed P fp` says
+two heaps that agree outside `fp` cannot disagree on `P`, so `P` is invariant
+under changes confined to `fp`; `Framed.preserved` moves a framed predicate
+across such an agreement. `Framed.mono` is the antitone reading — a predicate
+framed by `fp` is framed by every `r` contained in `fp` — and `framed_and`
+composes two framed predicates over a common region `r` contained in both
+footprints, never over their union; `framed_and_witness` is the concrete
+instance. `frame_cells_preserved` is the disjoint-frame guarantee: a write
+confined to `fq` cannot change a cell of a disjoint `fp`. The agreement
+relation itself is transported and composed: `agreesOutside_same` transports
+the statement across equal footprints, `agreesOutside_trans` composes two
+steps transitively, `agreesOutside_union` joins two steps over the union of
+their footprints, and `agreesOutside_mono` weakens the statement under
+footprint inclusion.
+
+The length arithmetic is overflow-checked. `byteLength_le_iff` is the
+`ceil(bits * width / 8) ≤ capacity` guard in `Nat` arithmetic,
+`mul_le_of_le_div` turns `a ≤ max / b` into `a * b ≤ max`, and its 64-bit form
+`u64_mul_le_of_le_div` bounds the `size_t` product when the mathematical product
+fits below `2 ^ 64`. `sizeTMulChecked` is the checked product (`none` when it
+does not fit) with `sizeTMulChecked_sound`, `sizeTMulChecked_some`,
+`sizeTMulChecked_none` and `sizeT_mul_toNat` pinning it, and `alloc_extent_le`
+carries an allocation's requested size into the same capacity vocabulary.
+
+The no-fault link is `satisfiesTotal_faultFree`: total correctness already
+excludes faults through determinism, since a returning run and a faulting run
+cannot both exist. `verified_safety` packages the consequence a caller uses:
+every admitted call of a totally correct function returns a heap satisfying any
+safety predicate implied by the postcondition, and no run of it faults.
+`stage1Compose_safety` is the concrete instance for the composed two-call
+function.
+
+Two instances close the law over the shipped externs. `memcpy` is
+`memcpy_guarded_no_write_outside`: a checked count `n.toNat ≤ capacity` plus a
+successful call through `guardedWrite` changes no byte outside
+`Footprint.range db doff capacity`, with `externExec_memcpy_frame` and
+`memcpy_within_capacity` stating the unguarded extent. The Pillow
+`ScanlineRead` instance is `scanline_guarded_no_write_outside`: a passing
+geometry guard gives `written ≤ bytes` by `guard_pass_scanline_fits`, and given
+the exact-extent write the `jpeg_read_scanlines` call is trusted to perform, a
+successful guarded write changes no byte outside the row-buffer capacity
+`Footprint.range block off bytes`. That exact-extent premise is the libjpeg
+trust entry of section 9, not a proved fact; the theorem is conditional on it.
+`scanline_guard_admits` is the admitted instance, `scanline_pass_witness` the
+passing-geometry instance of the law at a 600-byte row buffer of width 600 and
+one component, and `sof3_scanline_rejected` the pinned refusal.
+
 ## 8. Deliberate differences from CompCert and C
 
 | Aspect | CompCert / C | Sealean |
@@ -425,13 +839,17 @@ the one-state form the existing loop proofs use, and it carries the induction:
 | Uninitialized load | `Mem.load` can return `Vundef` | `Fault.uninitializedRead`; a contract promises initialization |
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
-| Pointer ordering | CompCert defines an ordering of pointer values | `eq`/`ne` only; ordering faults |
+| Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one live block only when both offsets lie in the allocation's extent (`[0, size]`, one past included), and a dead block, an out-of-extent offset, or a cross-block pair faults; the block is the model's object unit, an approximation of C's same-array-object rule |
 | Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
-| Locals | Clight has `temp_env` and addressable `fn_vars` | all locals are registers; `&local` faults |
+| Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
+| Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
-| Structs, arrays | fields and array types | `array` size; `struct` size/alignment; field lvalues carry a front-end offset, element addresses are scaled by the element size |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`, `have_sub_uids`, `seprintf`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
+| Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
+| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry table (`structInfo`), holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`); every field rule checks the node's entry against it, and `layoutOK` checks the registry's consistency; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
+| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
@@ -454,8 +872,175 @@ semantics it borrows is the same one a compiler would target.
   has the kernel check that each emitted definition equals its proved model.
   The front end is trusted — the kernel checks the term equality, not that
   elaboration preserves C meaning — and it covers that translation unit only.
+  Source-layer forms beyond the JSON unit's (`u32` and hexadecimal literals,
+  casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
+  declarations, `do`/`while`, `+=`, the reader's `*p++` lowering, the aggregate
+  types with their field-load, field-address and array-decay nodes, and the
+  library statement `externCall` with the `memcmp` and `bswap32` expressions)
+  extend the checked subset; a translation unit that uses them is read by its
+  own trusted reader. The kernel checks the emitted term's typing and shape
+  controls, and for the WAL units it also checks execution theorems over the
+  term — `walChecksum_correct`, `walDecodeFrame_correct`, and the decoder rows
+  `scan_accept_row` and `scan_reject_row` over the prefix scan in
+  `Sealean/Sqlite/Wal/Prefix.lean` — which are claims about the emitted term
+  under the stated admissions, not about the C source's meaning. The scan's own
+  equations and fold laws are properties of the format model, not of an
+  execution. The WAL checksum unit is the first such translation unit:
+  `Sealean/Sqlite/Wal/Program.lean` reads the pinned `c/sqlite/wal_pin.c` at
+  elaboration time, strips comments, tokenizes, locates the unique
+  `static void walChecksumBytes` definition,
+  applies the pinned `BYTESWAP32` definition through the reader's fixed
+  four-mask expansion with the pure argument substituted, lowers the
+  `do`/`while` loop, `+=`, the hoisted `*aData++` temporary and the
+  uninitialised `tmp` declaration, and annotates the body with `inferProgram`
+  to emit `walChecksumProg`. The kernel checks that emitted
+  term: `walChecksum_typed_check` typechecks it, `walChecksum_census` names the
+  swapped loop, the 64-byte unrolled loop, the ordinary pair, the pointer test,
+  the seed branch and both output stores in it, and
+  `walChecksum_mutation_sensitive` requires a one-line data-dependent mutation
+  of the pinned bytes to produce a structurally different program, and pins
+  the seed operand each body names (`s2` in the pinned body, `s1` in the
+  mutant). The reader refuses an unrecognised construct, a second definition,
+  an unrecognised macro use, or a post-increment outside the admitted
+  lowering, and the elaboration refuses a no-op mutation or an unchanged term.
+  `tools/check_parser_source.sh` covers the JSON front end only, so the WAL
+  source binding is the focused re-elaboration of
+  `Sealean/Sqlite/Wal/Program.lean`; that reader is trusted, and the pinned
+  bytes are read when that module is elaborated — a plain `lake build` does not
+  track the included file, so elaborating the module again is what re-checks
+  the emitted term.
+  The decoder unit is the second such translation unit:
+  `Sealean/Sqlite/Wal/Decoder.lean` reads the same pinned file at elaboration
+  time, strips block comments, selects the `sqlite3Get4byte` branch as section
+  6 describes (refusing a pin without it), parses the selected statements and
+  the `walDecodeFrame` body into typed terms, and emits `walHelperProg`,
+  `walDecoderPairProg` and the full `walDecoderProg` — the checksum function,
+  the helper and the decoder. The reader omits the pinned `assert(...)`
+  statements; the recorded build defines `NDEBUG`
+  (`docs/planning/wal-source-pin.md` §2), which compiles `assert` out, so the
+  omission is faithful to that configuration. The kernel checks that term:
+  `walDecoder_typed_check` typechecks it, `walDecoder_census` names the pinned
+  field reads, the index-0 stores, the salt `memcmp` at its frame offset, a
+  `memcmp` compared against zero in either operand order, the hoisted
+  short-circuit guard with each call's destination appearing in the test that
+  directly follows it, the helper calls at their frame offsets and the
+  five-argument checksum calls,
+  and `walDecoder_mutation_sensitive` requires the one-line salt-offset mutation
+  (`&aFrame[8]` to `&aFrame[16]`) to change the emitted program, through a
+  complete structural equality and the census at both offsets.
+  `walDecoder_walkers_discriminate` is the near-miss control for the two shape
+  walkers: a bare `memcmp` used as a condition, a `memcmp` compared against a
+  nonzero literal, and a call/`if` pair with no destination, no `&aFrame`
+  argument and no test mentioning a bound temporary are each rejected, so the
+  census establishes the relations it names rather than the presence of a node.
+  `walGet4byte_run` is a concrete run of the emitted helper on a four-byte
+  block: `declCell` allocates the fresh cell, `memcpy` fills it, and
+  `__builtin_bswap32` of its index-0 load returns the big-endian word
+  `0x00010203`, leaving the caller's block unchanged. The decoder elaboration
+  re-runs on the pinned bytes for the same reason: a plain `lake build` does
+  not track the included file.
   A source-span-carrying front end for arbitrary C, with adjacent contract
   attachment, is still open (section 10).
+- The extended source forms of sections 5 and 6 — the four layout nodes,
+  character constants, `SStmt.block`, `SStmt.declArray` with its braced
+  initializer, the `for` lowering and statement-position inc/dec — are modelled
+  in `Sealean/C/Source` and checked by `checkProgram`; the Cabs adapter that
+  produces them is tested rather than proved (`docs/planning/c-frontend.md`),
+  and the core `Stmt` relation and its theorems are unchanged. The adapter's
+  boundary is exact: string expressions and string storage, designators,
+  array parameters, struct definitions, file-scope objects, general member
+  access, pointer depth beyond one, and `break`/`continue`/`switch`/`goto` have
+  no source-layer form and are refused before a term is built. The coverage
+  rows and the full boundary are recorded in `docs/planning/c-coverage.md`.
+- Pointer order in these theorems is the source layer's `pointerOrder`
+  (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
+  offset only when both offsets lie in the allocation's extent (`[0, size]`,
+  one past included), and faults `undefinedValue` for a dead block, an
+  out-of-extent offset, or a cross-block pair. `walChecksum_correct` is sound
+  on its admitted domain because each compared pair lies in one bounded
+  admitted block, whose admission and loop invariants supply liveness and both
+  offsets' in-extent facts. `walDecodeFrame_correct` does not use pointer
+  ordering, so it makes no such claim. It approximates C's
+  same-live-array-object rule by taking the block as the object unit. The
+  trusted-reader boundary is explicit: the kernel checks the emitted term and
+  the execution theorems over it, not that elaboration preserves C meaning; the
+  projection is textual and the selected preprocessor branches are those
+  recorded in the pin.
+- The source layer's library and builtin contracts are its trust ledger: each
+  is an assumption about the C library or compiler, recorded here rather than
+  proved, and a contract that rests on one inherits it.
+  - `memcpy` (`externCall "memcpy"`, `externExec`): libc copies `n` bytes
+    byte-wise from the source to the destination. The model's obligation is
+    that the source range is initialized and the destination range is in
+    bounds and writable; it performs the copy one `u8` load and store at a
+    time, in increasing offset order. C leaves overlapping ranges undefined,
+    and the model's byte order is the analogue of the libc one-pass copy, so no
+    contract may depend on the overlap behaviour. The guarded write's extent is
+    proved inside the destination capacity:
+    `Contracts.memcpy_guarded_no_write_outside` states that a checked count
+    `n.toNat ≤ capacity` plus a successful call through `guardedWrite` changes
+    no byte outside `Footprint.range db doff capacity`, with
+    `Contracts.externExec_memcpy_frame` and `Contracts.memcpy_within_capacity`
+    the unguarded extent. The source-range initialization and
+    destination-range in-bounds and writability obligations, and the overlap
+    caveat above, remain this entry's trust assumptions.
+  - `jpeg_read_scanlines` (`externCall "jpeg_read_scanlines"`): libjpeg's
+    scanline read; a successful call returns `1` and writes
+    `output_width * output_components` bytes at `state->buffer`. This is the
+    named trust boundary of `docs/planning/pillow-source-pin.md` §9 item 2.
+    The model does not execute the call (`externExec` has no entry): the
+    emitted slice's run stops at the read statement, and no step of the call
+    succeeds — a step into it faults, `undefinedValue` once its arguments
+    evaluate (section 6). The write extent is P1's `ScanlineRead`; the extent
+    itself is the trust assumption recorded here, and
+    `Contracts.scanline_guarded_no_write_outside` is the conditional law that
+    consumes it: a passing geometry guard and a successful exact-extent read
+    change no byte outside the row-buffer capacity
+    `Footprint.range block off bytes`. The law's exact-extent premise is this
+    trust entry, not a proved fact.
+  - `jpeg_destroy_decompress` (`externCall "jpeg_destroy_decompress"`): libjpeg
+    releases the decompression context; the model does not execute it
+    (`externExec` has no entry). The P2 slice's executed error row is the
+    return, and the reader requires the pinned destroy call between the guard
+    and `state->state++;` without emitting it; it has its own typed statement,
+    `jpegDestroyStmt`.
+  - `memcmp` (`SExpr.memcmp`): libc compares two byte ranges. The model reads
+    all `n` bytes of each and yields `0` exactly when the ranges are equal and
+    `1` otherwise; it does not model C's negative/positive sign convention,
+    which the admitted bodies never observe (they compare against zero).
+  - `__builtin_bswap32` / `BYTESWAP32` (`SExpr.bswap32`): the compiler's
+    byte-reversal of a canonical 32-bit word, with the pinned macro's four
+    masked bytes exchanged. The model's `bswap32Word` is that arithmetic, and
+    the load feeding it is the little-endian `u32` load of the promoted cell.
+  - The promoted cell (`SStmt.declCell`): an address-taken local's effective
+    type is the declared type and its alignment is the type's (`alignOf`), at
+    offset 0 of its own block, so a `u32` read through it is an aligned
+    little-endian `u32` load. The reader promotes a local only when the body
+    takes its address; the pinned helper's `x` in `memcpy(&x,p,4)` is the
+    cell.
+  - The reader's branch selection and lowerings: `sqlite3Get4byte` is emitted
+    from the `SQLITE_BYTEORDER==1234 && GCC_VERSION>=4003000` branch (the
+    `memcpy`-then-`__builtin_bswap32` form), which is the selected pinned
+    configuration; the reader is trusted machinery, and the kernel checks the
+    emitted term rather than that the branch was chosen correctly. The decoder
+    reader's condition-call hoisting order, its nested-`if` short-circuit, its
+    `*p` index-0 lowering and its address promotion are part of the same trust:
+    `walDecoder_census` checks the emitted statements' shape, not that the
+    reader read the C correctly.
+- The Pillow JPEG decoder unit is the third such translation unit:
+  `Sealean/Pillow/Jpeg/GuardProof.lean` emits the 13.0.0 slice's geometry guard
+  and `jpeg_read_scanlines` call and the 12.3.0 slice's unguarded read over the
+  pinned spans, types both, and checks execution theorems over the emitted
+  terms. The emitted 13.0.0 slice returns the i32 word for `-1` on a firing
+  geometry (`jpegPatched_guard_fires_returns_error`,
+  `sof3_patched_returns_error`) and reaches the read on a passing one
+  (`jpegPatched_guard_passes_reaches_read`, `pass_patched_reaches_read`), while
+  the 12.3.0 slice's SOF3 read reports a 1200-byte write that exceeds the
+  600-byte row buffer (`sof3_vulnerable_overrun`); the model does not execute
+  the call. The kernel checks the emitted terms and these
+  theorems, not the reader: the projection is the trusted boundary stated
+  above, and libjpeg's write extent is the named trust entry for
+  `jpeg_read_scanlines`.
 - Nothing here claims that a C compiler compiles the modelled function to the
   behaviour of the model. That is a correspondence theorem, not part of this
   deliverable.
@@ -487,21 +1072,40 @@ semantics it borrows is the same one a compiler would target.
    the call rule and its frame continuation are in place.
    Allocation and release are extern kernels with freshness, extent and release
    contracts (section 4); allocation is total, with no out-of-memory outcome.
-4. Compute a struct layout function and derive field offsets from it; field
-   lvalues and element addressing are in place.
-5. Extend the C front end beyond the shipped translation unit: a parser and
+4. The struct layout is delivered as the front end's accessed-field registry:
+   `structInfo` holds the pinned `Wal`/`WalIndexHdr`, Pillow JPEG
+   (`ImagingCodecStateInstance130`, `ImagingCodecStateInstance123`,
+   `JPEGSTATE`, `jpeg_decompress_struct`) and newuidmap (`passwd`,
+   `map_range`) entries, every field rule checks its node against the entry,
+   and `layoutOK` checks the registry's consistency. What remains open is a
+   complete layout function for arbitrary structs, deriving the full
+   size/offset table from declarations instead of holding the accessed
+   projection; the complete pinned tables stay in
+   `docs/planning/wal-source-pin.md` §2 and `docs/planning/pillow-source-pin.md`
+   §2, and the newuidmap entries rest on the pinned `lib/idmapping.h:14-18`
+   declaration and the host C library's LP64 `pwd.h` record
+   (`docs/planning/newuidmap-source-pin.md` §2).
+5. Addressable locals are closed: a local whose address is taken is promoted by
+   the reader to a cell (`declCell`), and its reads, writes and address are the
+   indexed lvalue at 0 and the cell pointer, so `&x` no longer restricts the
+   admitted subset to register-only locals. The register-local `&x` fault
+   remains for a local the reader did not promote.
+6. Extend the C front end beyond the shipped translation unit: a parser and
    elaborator for the admitted surface that carries source spans and attaches
    adjacent Lean contracts to functions. The shipped JSON parser is already
    elaborated: the five required definitions `json_parse`, `json_lex`,
    `json_machine`, `grammar_step` and `scan_number` have their kernel-checked
    term equalities, the remaining helper bodies have their own source-body
-   theorems, and section 9 states the boundary. The general front end and
-   contract attachment remain open.
-6. Extend the frame rule to access confinement. The preservation half is
+   theorems, and section 9 states the boundary. The WAL checksum unit and the
+   decoder unit each have a module-specific reader that emits their bodies and
+   carries a mutation control; a reader for either unit that carries source
+   spans and attaches adjacent contracts is not yet built. The general front
+   end and contract attachment remain open.
+7. Extend the frame rule to access confinement. The preservation half is
    delivered (`store_frame`, section 7); what remains is a postcondition that
    states exactly which footprint was written and a trace or effect projection
    for out-of-footprint access.
-7. If a compiler claim is ever wanted, add a translation-validation bridge to
+8. If a compiler claim is ever wanted, add a translation-validation bridge to
    CompCert's Clight rather than a new code generator. That is a separate
    scope decision, not an extension of this document.
 

@@ -1,0 +1,55 @@
+# The admission gate's scope.
+#
+# One `unit` row per `kind = tu` row of `c/newuidmap/admission/closure.tsv`,
+# naming the route that unit's typed IR comes from. One `off-profile` row per
+# `off-profile` row of `c/newuidmap/admission/target.tsv`, carrying that row's
+# reason. One `scope` row per recorded scope decision the admission rests on.
+#
+# Closed vocabulary: `unit`, `off-profile` and `scope` are the only kinds, and
+# the driver reads every row of the three kinds it asks for. A missing or extra
+# row fails the gate rather than being skipped.
+#
+kind	subject	detail
+unit	newuidmap	unshimmed dump
+unit	get_pid	unshimmed dump
+unit	getdef	unshimmed dump
+unit	idmapping	unshimmed dump
+unit	fprintf	unshimmed dump
+unit	myname	unshimmed dump
+unit	pwmem	unshimmed dump
+unit	shadowlog	unshimmed dump
+unit	seprintf	unshimmed dump
+unit	stprintf	unshimmed dump
+unit	subordinateio	unshimmed dump
+unit	write_full	unshimmed dump
+unit	xgetpwnam	unshimmed dump
+unit	xgetpwuid	unshimmed dump
+unit	commonio	unshimmed dump
+unit	open	unshimmed dump
+unit	nss	shim-nss.sh
+unit	aprintf	unshimmed dump
+off-profile	audit_help.c	WITH_AUDIT off; empty bodies
+off-profile	btrfs.c	WITH_BTRFS off (lib/Makefile.am:303)
+off-profile	freezero.c	WITH_LIBBSD=0 (lib/Makefile.am:317)
+off-profile	libsubid/api.c	in the pin closure, not in newuidmap_LDADD
+off-profile	log.c	ENABLE_LASTLOG off (lib/Makefile.am:307)
+off-profile	logind.c	ENABLE_LOGIND off (lib/Makefile.am:311)
+off-profile	nscd.c	USE_NSCD off; empty unit (lib/Makefile.am:146)
+off-profile	pam_pass.c	USE_PAM off; unreferenced
+off-profile	pam_pass_non_interactive.c	USE_PAM off; unreferenced
+off-profile	readpassphrase.c	WITH_LIBBSD=0 (lib/Makefile.am:317)
+off-profile	selinux.c	WITH_SELINUX off; unreferenced
+off-profile	semanage.c	WITH_SELINUX off; unreferenced
+off-profile	sssd.c	USE_SSSD off; empty unit (lib/Makefile.am:219)
+off-profile	tcbfuncs.c	WITH_TCB off (lib/Makefile.am:299)
+off-profile	utmp.c	ENABLE_LOGIND off selects it (lib/Makefile.am:314)
+scope	nss-atomics	atomic_load, atomic_store and atomic_flag_test_and_set are redefined as byte accesses over the same storage (atomic-shim.h), and the atomic_flag and atomic_bool type spellings become unsigned char in the generated atomic-scope.h; the world model is single-threaded, so an atomic object is an ordinary one-byte object
+scope	foreign-indirect	an NSS plugin dispatch through dlsym is outside the closure; its function pointer is modelled as invalidPointer
+scope	numeric-name	the numeric-name mapping resolution is R6/R7's scope (pilot flow and environment layer): stated here, not decided
+scope	system-records	the eight system-layouts.tsv records: passwd, stat, timespec, utimbuf, option, open_how, __user_cap_header_struct, __user_cap_data_struct
+scope	open	the contract carries the mode the C two-argument form omits; adaptArgs supplies mode 0 for a two-argument call
+scope	sscanf	the pinned call's argument shape already matches the contract; adaptArgs leaves it unchanged
+scope	syscall	the pinned call's argument shape already matches the contract; adaptArgs leaves it unchanged
+scope	passwd-lookups	getpwnam_r and getpwuid_r drop the caller's struct passwd * out-parameter; the contract reads (key, buf, len, result), so adaptArgs drops that argument
+scope	__builtin_c23_va_start	the pinned call's argument shape already matches the contract; adaptArgs leaves it unchanged
+scope	variadic-body	extra arguments are bound in the callee's Frame.variadic; the typed IR has no va_start/va_arg node, so a variadic project body reads only its declared parameters

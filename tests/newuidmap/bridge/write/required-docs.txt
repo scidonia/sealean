@@ -1,0 +1,14 @@
+write_full
+EIO
+EINTR
+xmalloc
+value-only
+no committed
+all admitted inputs
+residuals: 3
+WriteRequest
+PinnedWriteRequestRealizes
+OutputInitializedPrefix
+trusted premise
+newuidmap-semantics-failure-paths.md
+pinned_write_full_failure_witness

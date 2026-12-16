@@ -14546,13 +14546,14 @@ theorem json_lex_universal_body_run (db tb : Block) (do' to' : Offset) (n cap : 
 /-- The universal `json_lex` source run. -/
 theorem json_lex_run_universal :
     ∀ (args : List Val) (m : Mem) (k : SCont), jsonLexPreTape args m →
+      k.cellFree = true →
       ∃ (f : SFunc) (v : Val) (m' : Mem) (db tb : Block) (do' to' : Offset)
         (n cap : Nat),
         args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
           shippedProgram.lookup "json_lex" = some f ∧
           jsonLexPost args m v m' ∧ jsonTapePre m' tb to' cap ∧
           BodyRun shippedProgram f args m k v m' := by
-  intro args m k hpre
+  intro args m k hpre hk
   obtain ⟨hpreLex, db2, tb2, do2', to2', n2, cap2, hargs2, hTape2⟩ := hpre
   obtain ⟨db, tb, do', to', n, cap, bs, hargs, hlen, h30, hcap64, hal, hbytes, hrec, hdis⟩ :=
     hpreLex
@@ -14607,19 +14608,26 @@ theorem json_lex_run_universal :
   have hpost' : jsonLexPost args m v m' := by
     rw [hargs]
     exact hpost
-  -- the prepared tape survives the run
+  -- the run is cell free, so the prepared tape survives it
+  have hcell : (⟨bindParams f.params args, m, shippedProgram, f.ret, f.body, k⟩ :
+      SState).cellFree = true := by
+    rw [hparams, hbody, hret, hargs]
+    simp only [SState.cellFree, SStmt.cellFree, SCont.cellFree, hk, Bool.and_true,
+      Bool.true_and]
+    decide
+  have hprog : shippedProgram.cellFree = true := by decide
   have htape' : jsonTapePre m' tb to' cap := by
     obtain ⟨halign, hin0, hwr0, hin1, hwr1, hin2⟩ := hTape2
     refine ⟨halign, ?_, ?_, ?_, ?_, ?_⟩
-    · rw [SRunN_inBounds hrun tb to' 8]; exact hin0
-    · rw [SRunN_writable hrun tb to' 8]; exact hwr0
-    · rw [SRunN_inBounds hrun tb (to' + 8) 8]; exact hin1
-    · rw [SRunN_writable hrun tb (to' + 8) 8]; exact hwr1
+    · rw [SRunN_inBounds hrun' hcell hprog tb to' 8]; exact hin0
+    · rw [SRunN_writable hrun' hcell hprog tb to' 8]; exact hwr0
+    · rw [SRunN_inBounds hrun' hcell hprog tb (to' + 8) 8]; exact hin1
+    · rw [SRunN_writable hrun' hcell hprog tb (to' + 8) 8]; exact hwr1
     · intro h3
       obtain ⟨hb2, hw2⟩ := hin2 h3
       refine ⟨?_, ?_⟩
-      · rw [SRunN_inBounds hrun tb (to' + 16) 8]; exact hb2
-      · rw [SRunN_writable hrun tb (to' + 16) 8]; exact hw2
+      · rw [SRunN_inBounds hrun' hcell hprog tb (to' + 16) 8]; exact hb2
+      · rw [SRunN_writable hrun' hcell hprog tb (to' + 16) 8]; exact hw2
   exact ⟨f, v, m', db, tb, do', to', n, cap, hargs, hfn, hpost', htape',
     ⟨nn, e, env', kw, hrun', hpass, he, hcast'⟩⟩
 

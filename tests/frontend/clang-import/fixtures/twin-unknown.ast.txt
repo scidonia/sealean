@@ -1,0 +1,4 @@
+TranslationUnitDecl 0x1000 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x1001 </src/lib/xtest.c:5:1, col:12> col:6 unknown_holder 'void (void)'
+| `-CompoundStmt 0x1002 </src/lib/xtest.c:5:14, col:30>
+|   `-ReturnStmt 0x1003 </src/lib/xtest.c:6:3, col:20>

@@ -1,0 +1,47 @@
+kind	key	value	source
+declare	ENABLE_SUBIDS	1	configure.ac:295
+declare	SHADOWGRP	1	configure.ac:265
+declare	USE_SYSLOG	1	configure.ac:211
+declare	ENABLE_NLS	undef	configure.ac:581
+declare	ENABLE_LASTLOG	undef	configure.ac:315
+declare	ENABLE_LOGIND	undef	configure.ac:324
+declare	USE_NSCD	undef	configure.ac:225
+declare	USE_SSSD	undef	configure.ac:231
+declare	WITH_SELINUX	undef	configure.ac:456
+declare	WITH_AUDIT	undef	configure.ac:407
+declare	WITH_TCB	undef	configure.ac:481
+declare	USE_PAM	undef	configure.ac:537
+declare	WITH_BTRFS	undef	configure.ac:425
+declare	WITH_ACL	undef	configure.ac:375
+declare	WITH_LIBBSD	0	configure.ac:355
+declare	SKEY	undef	configure.ac:567
+declare	USE_BCRYPT	undef	configure.ac:215
+declare	USE_YESCRYPT	undef	configure.ac:220
+declare	WITH_SU	1	configure.ac:235
+declare	HAVE_SEPRINTF	undef	configure.ac:44-50
+declare	HAVE_STPECPY	undef	configure.ac:44-50
+declare	SU_ACCESS	1	configure.ac:543
+declare	HAVE_VENDORDIR	undef	configure.ac:260
+declare	GROUP_NAME_MAX_LENGTH	32	configure.ac:207
+declare	SHELL	"/bin/sh"	configure.ac:578
+declare	PASSWD_PROGRAM	"/bin/passwd"	configure.ac:100
+declare	FAILLOG_FILE	"/var/log/faillog"	configure.ac:97
+declare	MAIL_SPOOL_DIR	undef	configure.ac:76
+declare	MAIL_SPOOL_FILE	undef	configure.ac:87
+declare	__GNUC__	15.3.0	configure.ac:2
+declare	compiler-branch typeof	selected	lib/typetraits.h:14-24
+declare	compiler-branch malloc-attr	selected	lib/attr.h:43-47
+tool	gcc	gcc (GCC) 15.3.0	observed
+tool	clang	clang version 21.1.8	observed
+tool	ld	GNU ld (GNU Binutils) 2.46	observed
+tool	autoconf	autoconf (GNU Autoconf) 2.73	observed
+tool	automake	automake (GNU automake) 1.18.1	observed
+tool	libtool	libtool (GNU libtool) 2.5.4	observed
+tool	gettext	autopoint (GNU gettext-tools) 1.0	observed
+tool	crypt-prefix	libxcrypt	caller
+command	bootstrap	cp -a ${source} ${build}/source-copy && cd ${build}/source-copy && autoreconf -fi	source copy
+command	configure	cd ${build} && ac_cv_lib_econf_econf_readDirs=no source-copy/configure --prefix=/usr --without-audit --without-libpam --without-selinux --without-tcb --without-btrfs --without-acl --without-libbsd --without-skey --without-bcrypt --without-yescrypt --without-nscd --without-sssd --disable-nls --disable-lastlog --disable-man --disable-logind --enable-subordinate-ids --enable-shadowgrp --enable-syslog	profile line
+command	make-lib	cd ${build} && make -C lib libshadow.la	library
+command	make-newuidmap	cd ${build}/src && make newuidmap	program object
+command	relink-map	cd ${build}/src && gcc -g -O2 -Wl,-Map=${build}/newuidmap.map -o ${build}/newuidmap newuidmap.o ../lib/.libs/libshadow.a -ldl	link map
+digest	config.h	c777337edf57a995bc636b034c7d33ae3204749c4aa2fb8cc43bd8dc9103600c	recorded-host

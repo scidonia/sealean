@@ -10,9 +10,12 @@ caller's continuation resumes. `extern_step_contract` states that the result
 satisfies the kernel's named postcondition.
 -/
 
+import Sealean.Contracts.Footprint
 import Sealean.Semantics.Run
 
 namespace Sealean
+
+open Sealean.Contracts
 
 /-- Stage-1 low-byte mask unit: one integer argument, observable result `52`,
 heap unchanged. The transition is a summary, not an instruction model. -/
@@ -91,6 +94,50 @@ theorem extern_step_contract {kd : VerifiedKernel} {env : Env} {m : Mem}
   obtain ⟨v, m', hexec, hpost⟩ := kd.sound vs m hpre
   exact ⟨v, m', hexec, hpost,
     Step.extern hargs hpre hexec (Resume_finish (bindDest env dest v) m' k)⟩
+
+/-- The declared effect of an external call: the locations it may write and the
+result it returns. A read-only call declares `Footprint.empty`. -/
+structure CallEffect where
+  writes : Footprint
+  result : Val
+
+/-- The heap relation a declared effect asserts: the next allocation identity is
+kept, a block with no written location is unchanged, and a location outside the
+write footprint keeps its cell. -/
+def CallEffect.Holds (e : CallEffect) (m m' : Mem) : Prop :=
+  m'.next = m.next ∧
+    (∀ b : Block, (∀ o : Offset, (⟨b, o⟩ : Loc) ∉ e.writes) → m'.blocks b = m.blocks b) ∧
+    (∀ l : Loc, l ∉ e.writes → m'.cell? l.block l.off = m.cell? l.block l.off)
+
+/-- An extern call under a declared effect: when the arguments evaluate and meet
+the named precondition, the kernel's transition returns the declared result on a
+heap satisfying the declared effect, the postcondition holds at that result, the
+result is bound into the destination, and the caller's continuation resumes. -/
+theorem extern_step_effect {kd : VerifiedKernel} {env : Env} {m : Mem} {args : List Expr} {dest : Option VarName} {k : Cont} {vs : List Val} {e : CallEffect} (hargs : evalExprs env m args = .ok vs) (hpre : kd.kernel.pre vs m = true) (hpost : ∀ v m', kd.kernel.post vs m v m' → v = e.result ∧ e.Holds m m') : ∃ m', kd.kernel.exec vs m = .ok e.result m' ∧ kd.kernel.post vs m e.result m' ∧ e.Holds m m' ∧ Step ⟨env, m, .extern kd args dest, k⟩ (finish (bindDest env dest e.result) m' k) := by
+  obtain ⟨v, m', hexec, hpost'⟩ := kd.sound vs m hpre
+  obtain ⟨hv, he⟩ := hpost v m' hpost'
+  subst hv
+  exact ⟨m', hexec, hpost', he,
+    Step.extern hargs hpre hexec (Resume_finish (bindDest env dest e.result) m' k)⟩
+
+/-- The declared effect of the read-only stage-1 unit: result `52`, no writes. -/
+example :
+    ∃ m', stage1LowByte.exec [.int 0] Mem.empty = .ok (.int 52) m' ∧
+      stage1LowByte.post [.int 0] Mem.empty (.int 52) m' ∧
+      (⟨Footprint.empty, .int 52⟩ : CallEffect).Holds Mem.empty m' ∧
+      Step ⟨(fun _ => none), Mem.empty,
+        .extern stage1LowByteVerified [.const (.int 0) .u64] (some "mask"), .stop⟩
+        (finish (bindDest (fun _ => none) (some "mask") (.int 52)) m' .stop) := by
+  have hpost : ∀ v m', stage1LowByte.post [.int 0] Mem.empty v m' →
+      v = .int 52 ∧ (⟨Footprint.empty, .int 52⟩ : CallEffect).Holds Mem.empty m' := by
+    intro v m' hp
+    rcases hp with ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+  obtain ⟨m', hexec, hpost', he, hstep⟩ :=
+    extern_step_effect (kd := stage1LowByteVerified)
+      (args := [.const (.int 0) .u64]) (dest := some "mask") (k := .stop)
+      (vs := [.int 0]) (e := ⟨Footprint.empty, .int 52⟩) rfl rfl hpost
+  exact ⟨m', hexec, hpost', he, hstep⟩
 
 /-- The witness call: `stage1LowByte` at `0` returns `52`, binds it to `mask`,
 and steps into the caller's continuation. -/

@@ -1,0 +1,27 @@
+TranslationUnitDecl 0x5901dd5986d8 <<invalid sloc>> <invalid sloc>
+|-EnumDecl 0x5901dd7328e8 </build/libsubid/subid.h:32:1, line:35:1> line:32:6 subid_type
+| |-EnumConstantDecl 0x5901dd7329f0 <line:33:2, col:16> col:2 referenced ID_TYPE_UID 'int'
+| | `-ConstantExpr 0x5901dd7329d0 <col:16> 'int'
+| |   |-value: Int 1
+| |   `-IntegerLiteral 0x5901dd7329b0 <col:16> 'int' 1
+| `-EnumConstantDecl 0x5901dd732a88 <line:34:2, col:16> col:2 referenced ID_TYPE_GID 'int'
+|   `-ConstantExpr 0x5901dd732a68 <col:16> 'int'
+|     |-value: Int 2
+|     `-IntegerLiteral 0x5901dd732a48 <col:16> 'int' 2
+|-EnumDecl 0x5901dd732ae0 <line:37:1, line:42:1> line:37:6 subid_status
+| |-EnumConstantDecl 0x5901dd732be0 <line:38:2, col:25> col:2 referenced SUBID_STATUS_SUCCESS 'int'
+| | `-ConstantExpr 0x5901dd732bc0 <col:25> 'int'
+| |   |-value: Int 0
+| |   `-IntegerLiteral 0x5901dd732ba0 <col:25> 'int' 0
+| |-EnumConstantDecl 0x5901dd732c78 <line:39:2, col:30> col:2 SUBID_STATUS_UNKNOWN_USER 'int'
+| | `-ConstantExpr 0x5901dd732c58 <col:30> 'int'
+| |   |-value: Int 1
+| |   `-IntegerLiteral 0x5901dd732c38 <col:30> 'int' 1
+| |-EnumConstantDecl 0x5901dd732d10 <line:40:2, col:28> col:2 SUBID_STATUS_ERROR_CONN 'int'
+| | `-ConstantExpr 0x5901dd732cf0 <col:28> 'int'
+| |   |-value: Int 2
+| |   `-IntegerLiteral 0x5901dd732cd0 <col:28> 'int' 2
+| `-EnumConstantDecl 0x5901dd732da8 <line:41:2, col:23> col:2 SUBID_STATUS_ERROR 'int'
+|   `-ConstantExpr 0x5901dd732d88 <col:23> 'int'
+|     |-value: Int 3
+|     `-IntegerLiteral 0x5901dd732d68 <col:23> 'int' 3

@@ -1,0 +1,63 @@
+TranslationUnitDecl 0x5bf3f295d828 <<invalid sloc>> <invalid sloc>
+|-FunctionDecl 0x5bf3f2b3d0c8 prev 0x5bf3f2ae0e00 </src/lib/getdef.c:222:1, line:236:1> line:222:6 getdef_bool 'bool (const char *)'
+| |-ParmVarDecl 0x5bf3f2b3d038 <col:19, col:31> col:31 used item 'const char *'
+| `-CompoundStmt 0x5bf3f2b3d980 <line:223:1, line:236:1>
+|   |-DeclStmt 0x5bf3f2b3d208 <line:224:2, col:19>
+|   | `-VarDecl 0x5bf3f2b3d1a0 <col:2, col:18> col:18 used d 'struct itemdef *'
+|   |-IfStmt 0x5bf3f2b3d2e8 <line:226:2, line:228:2>
+|   | |-UnaryOperator 0x5bf3f2b3d258 <line:226:6, col:7> 'int' prefix '!' cannot overflow
+|   | | `-ImplicitCastExpr 0x5bf3f2b3d240 <col:7> 'bool' <LValueToRValue>
+|   | |   `-DeclRefExpr 0x5bf3f2b3d220 <col:7> 'bool' lvalue Var 0x5bf3f2b3c3b8 'def_loaded' 'bool'
+|   | `-CompoundStmt 0x5bf3f2b3d2d0 <col:19, line:228:2>
+|   |   `-CallExpr 0x5bf3f2b3d2a8 <line:227:3, col:13> 'void'
+|   |     `-ImplicitCastExpr 0x5bf3f2b3d290 <col:3> 'void (*)(void)' <FunctionToPointerDecay>
+|   |       `-DeclRefExpr 0x5bf3f2b3d270 <col:3> 'void (void)' Function 0x5bf3f2b3c7f8 'def_load' 'void (void)'
+|   |-BinaryOperator 0x5bf3f2b3d468 <line:230:2, col:25> 'struct itemdef *' '='
+|   | |-DeclRefExpr 0x5bf3f2b3d308 <col:2> 'struct itemdef *' lvalue Var 0x5bf3f2b3d1a0 'd' 'struct itemdef *'
+|   | `-CallExpr 0x5bf3f2b3d400 <col:6, col:25> 'struct itemdef *'
+|   |   |-ImplicitCastExpr 0x5bf3f2b3d3e8 <col:6> 'struct itemdef *(*)(const char *, const char *)' <FunctionToPointerDecay>
+|   |   | `-DeclRefExpr 0x5bf3f2b3d328 <col:6> 'struct itemdef *(const char *, const char *)' Function 0x5bf3f2b3c6a8 'def_find' 'struct itemdef *(const char *, const char *)'
+|   |   |-ImplicitCastExpr 0x5bf3f2b3d438 <col:16> 'const char *' <LValueToRValue>
+|   |   | `-DeclRefExpr 0x5bf3f2b3d348 <col:16> 'const char *' lvalue ParmVar 0x5bf3f2b3d038 'item' 'const char *'
+|   |   `-ImplicitCastExpr 0x5bf3f2b3d450 <col:21, col:31> 'const char *' <NullToPointer>
+|   |     `-ParenExpr 0x5bf3f2b3d3c8 <col:21, col:31> 'void *'
+|   |       `-CStyleCastExpr 0x5bf3f2b3d3a0 <col:22, col:30> 'void *' <NullToPointer>
+|   |         `-IntegerLiteral 0x5bf3f2b3d368 <col:30> 'int' 0
+|   |-IfStmt 0x5bf3f2b3d748 <line:231:2, line:233:2>
+|   | |-BinaryOperator 0x5bf3f2b3d6f0 <line:231:6, col:37> 'int' '||'
+|   | | |-ParenExpr 0x5bf3f2b3d578 <col:6, col:15> 'int'
+|   | | | `-BinaryOperator 0x5bf3f2b3d558 <col:6, col:14> 'int' '=='
+|   | | |   |-ImplicitCastExpr 0x5bf3f2b3d540 <col:6, col:16> 'struct itemdef *' <BitCast>
+|   | | |   | `-ParenExpr 0x5bf3f2b3d4e8 <col:6, col:16> 'void *'
+|   | | |   |   `-CStyleCastExpr 0x5bf3f2b3d4c0 <col:7, col:15> 'void *' <NullToPointer>
+|   | | |   |     `-IntegerLiteral 0x5bf3f2b3d488 <col:15> 'int' 0
+|   | | |   `-ImplicitCastExpr 0x5bf3f2b3d528 <col:14> 'struct itemdef *' <LValueToRValue>
+|   | | |     `-DeclRefExpr 0x5bf3f2b3d508 <col:14> 'struct itemdef *' lvalue Var 0x5bf3f2b3d1a0 'd' 'struct itemdef *'
+|   | | `-ParenExpr 0x5bf3f2b3d6d0 <col:20, col:37> 'int'
+|   | |   `-BinaryOperator 0x5bf3f2b3d6b0 <col:21, col:32> 'int' '=='
+|   | |     |-ImplicitCastExpr 0x5bf3f2b3d698 <col:21, col:31> 'char *' <BitCast>
+|   | |     | `-ParenExpr 0x5bf3f2b3d5f8 <col:21, col:31> 'void *'
+|   | |     |   `-CStyleCastExpr 0x5bf3f2b3d5d0 <col:22, col:30> 'void *' <NullToPointer>
+|   | |     |     `-IntegerLiteral 0x5bf3f2b3d598 <col:30> 'int' 0
+|   | |     `-ImplicitCastExpr 0x5bf3f2b3d680 <col:29, col:32> 'char *' <LValueToRValue>
+|   | |       `-MemberExpr 0x5bf3f2b3d650 <col:29, col:32> 'char *' lvalue ->value 0x5bf3f2a82880
+|   | |         `-ImplicitCastExpr 0x5bf3f2b3d638 <col:29> 'struct itemdef *' <LValueToRValue>
+|   | |           `-DeclRefExpr 0x5bf3f2b3d618 <col:29> 'struct itemdef *' lvalue Var 0x5bf3f2b3d1a0 'd' 'struct itemdef *'
+|   | `-CompoundStmt 0x5bf3f2b3d730 <col:40, line:233:2>
+|   |   `-ReturnStmt 0x5bf3f2b3d720 <line:232:3, col:10>
+|   |     `-CXXBoolLiteralExpr 0x5bf3f2b3d710 <col:10> 'bool' false
+|   `-ReturnStmt 0x5bf3f2b3d970 <line:235:2, col:38>
+|     `-ImplicitCastExpr 0x5bf3f2b3d958 <col:9, col:38> 'bool' <IntegralToBoolean>
+|       `-ParenExpr 0x5bf3f2b3d938 <col:9, col:38> 'int'
+|         `-UnaryOperator 0x5bf3f2b3d920 <col:10, col:37> 'int' prefix '!' cannot overflow
+|           `-CallExpr 0x5bf3f2b3d888 <col:11, col:37> 'int'
+|             |-ImplicitCastExpr 0x5bf3f2b3d870 <col:11> 'int (*)(const char *, const char *)' <FunctionToPointerDecay>
+|             | `-DeclRefExpr 0x5bf3f2b3d768 <col:11> 'int (const char *, const char *)' Function 0x5bf3f2a5b1f0 'strcasecmp' 'int (const char *, const char *)'
+|             |-ImplicitCastExpr 0x5bf3f2b3d8d8 <col:22, col:25> 'const char *' <NoOp>
+|             | `-ImplicitCastExpr 0x5bf3f2b3d8c0 <col:22, col:25> 'char *' <LValueToRValue>
+|             |   `-MemberExpr 0x5bf3f2b3d7c0 <col:22, col:25> 'char *' lvalue ->value 0x5bf3f2a82880
+|             |     `-ImplicitCastExpr 0x5bf3f2b3d7a8 <col:22> 'struct itemdef *' <LValueToRValue>
+|             |       `-DeclRefExpr 0x5bf3f2b3d788 <col:22> 'struct itemdef *' lvalue Var 0x5bf3f2b3d1a0 'd' 'struct itemdef *'
+|             `-ImplicitCastExpr 0x5bf3f2b3d908 <col:32> 'const char *' <NoOp>
+|               `-ImplicitCastExpr 0x5bf3f2b3d8f0 <col:32> 'char *' <ArrayToPointerDecay>
+|                 `-StringLiteral 0x5bf3f2b3d7f0 <col:32> 'char[4]' lvalue "yes"

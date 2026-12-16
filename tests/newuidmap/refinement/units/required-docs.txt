@@ -1,0 +1,28 @@
+## 1. Status and scope
+## 2. The pinned functions and the transcription
+## 3. Conversion
+## 4. Authorization
+## 5. Serialization
+## 6. The write request
+## 7. Admitted inputs and premises
+## 8. The units gate
+## 9. The kernel receipt
+## 10. What this item does not claim
+## 11. Reproduction
+a2i_refines
+getMapRanges_refines
+verifyRange_refines
+verifyRanges_refines
+encode_refines
+writeMapping_refines
+writeFull_refines
+P1
+P11
+trusted-transcription boundary
+propext, Classical.choice, Quot.sound
+R6 pilot flow
+R7 environment
+omp-proof
+direct-call/referenced-global signature
+does not compare the Lean transcription
+c/newuidmap/admission/calls.tsv
