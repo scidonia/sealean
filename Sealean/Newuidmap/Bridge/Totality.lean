@@ -39350,4 +39350,182 @@ theorem pinned_totality_allocation_witness :
     · exact totalityModel_context.2.2
     · exact totality_writeMappingAdmission
 
+/-! ## Context-generic writer witness machinery -/
+
+private def totalityWriteFullNegOne : FuncRef where
+  name := "write_full"
+  unit := "write_full"
+  ret := .i32
+  params := []
+  variadic := false
+  body := .return (some (.intConst (-1) .i32))
+  static := false
+  addr := .ptr 0 0
+
+private def totalitySprintfDst : FuncRef where
+  name := "seprintf"
+  unit := "idmapping"
+  ret := .ptr .i8
+  params := [("dst", .ptr .i8)]
+  variadic := true
+  body := .return (some (.ident "dst" .local (.ptr .i8)))
+  static := false
+  addr := .ptr 0 0
+
+private def totalityMallocArrayTy : CTy := .array .i8 (2 ^ 128)
+
+private def totalityMallocBufExpr : TExpr :=
+  .cast (.ptr .void)
+    (.binary .sub
+      (.cast (.ptr .i8)
+        (.unary .address
+          (.ident "buf" .local totalityMallocArrayTy)
+          (.ptr totalityMallocArrayTy)))
+      (.intConst 8 .i64)
+      (.ptr .i8))
+
+private def totalityMallocArrayLocal : FuncRef where
+  name := "mallocarray"
+  unit := "idmapping"
+  ret := .ptr .void
+  params := []
+  variadic := false
+  body := .block
+    [.decl [("buf", totalityMallocArrayTy, (none : Option TInit))],
+     .return (some totalityMallocBufExpr)]
+  static := false
+  addr := .ptr 0 0
+
+private def totalityWriteFailRefs : List FuncRef :=
+  [totalityLogGetLogfd, totalityLogGetProgname, totalityStrtouNoneg,
+   totalityMapsLowerRoot, totalityMyCapset, totalityMallocArrayLocal,
+   totalityExitIfNull, totalitySprintfDst, totalitySamedevOpenat,
+   totalityWriteFullNegOne, totalityFprintec, totalityVerifyRange]
+
+private noncomputable def totalityWriteFailCtx : ExecCtx :=
+  { pinnedCtx with funcTable :=
+      pinnedCtx.funcTable.filter (fun f => !totalityIsHelperName f.name) ++
+        totalityWriteFailRefs }
+
+private theorem totality_funcOf?_of_stubCtx (ctx : ExecCtx) (refs : List FuncRef)
+    (htab : ctx.funcTable =
+      pinnedCtx.funcTable.filter (fun f => !totalityIsHelperName f.name) ++ refs)
+    (caller : String) (s : FuncRef)
+    (hmem : s ∈ refs)
+    (hlen : (refs.filter (fun f => decide (f.name = s.name))).length = 1)
+    (hstatic : s.static = false)
+    (hhelper : totalityIsHelperName s.name = true) :
+    ctx.funcOf? caller s.name = some s := by
+  let p : FuncRef → Bool := fun x => decide (x.name = s.name)
+  have huniq : ∀ f ∈ refs, f.name = s.name → f = s := by
+    intro f hf hfn
+    have hps : p s = true := by simp [p]
+    have hpf : p f = true := by simp [p, hfn]
+    exact totality_eq_of_mem_filter_singleton hf hmem hpf hps hlen
+  have htab' : ctx.funcTable =
+      pinnedCtx.funcTable.filter (fun f => !totalityIsHelperName f.name) ++
+        refs := htab
+  unfold ExecCtx.funcOf?
+  rw [htab']
+  let q1 : FuncRef → Bool := fun f => f.name = s.name && f.unit = caller
+  let q2 : FuncRef → Bool := fun f => f.name = s.name && !f.static
+  have hq1name : ∀ a, q1 a = true → a.name = s.name := by
+    intro a ha
+    simp only [q1, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.1
+  have hq2name : ∀ a, q2 a = true → a.name = s.name := by
+    intro a ha
+    simp only [q2, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.1
+  have hnone1 := totality_filter_find_none s q1 hq1name hhelper
+  have hnone2 := totality_filter_find_none s q2 hq2name hhelper
+  have hfindRefs2 : refs.find? q2 = some s := by
+    have hqs : q2 s = true := by simp [q2, hstatic]
+    obtain ⟨b, hbfind, hqb⟩ := totality_find?_some_of_mem q2 hmem hqs
+    have hbn : b.name = s.name := hq2name b hqb
+    have hbmem : b ∈ refs := totality_mem_of_find?_some hbfind
+    have hbeq := huniq b hbmem hbn
+    subst hbeq
+    exact hbfind
+  have hwhole2 : (pinnedCtx.funcTable.filter
+      (fun f => !totalityIsHelperName f.name) ++ refs).find? q2 = some s := by
+    rw [totality_find?_append_none q2 hnone2]
+    exact hfindRefs2
+  by_cases hcaller : caller = s.unit
+  · subst hcaller
+    have hfindRefs1 : refs.find? q1 = some s := by
+      have hqs : q1 s = true := by simp [q1]
+      obtain ⟨b, hbfind, hqb⟩ := totality_find?_some_of_mem q1 hmem hqs
+      have hbn : b.name = s.name := hq1name b hqb
+      have hbmem : b ∈ refs := totality_mem_of_find?_some hbfind
+      have hbeq := huniq b hbmem hbn
+      subst hbeq
+      exact hbfind
+    have hwhole1 : (pinnedCtx.funcTable.filter
+        (fun f => !totalityIsHelperName f.name) ++ refs).find? q1 = some s := by
+      rw [totality_find?_append_none q1 hnone1]
+      exact hfindRefs1
+    simp only [q1] at hwhole1
+    rw [hwhole1]
+  · have hfindRefs1none : refs.find? q1 = none := by
+      apply totality_find?_none_of_false
+      intro a ha
+      by_cases hqa : q1 a = true
+      · simp only [q1, Bool.and_eq_true, decide_eq_true_eq] at hqa
+        have hbn : a.name = s.name := hqa.1
+        have hua : a.unit = caller := hqa.2
+        have haeq := huniq a ha hbn
+        subst haeq
+        exact absurd hua.symm hcaller
+      · exact Bool.eq_false_iff.mpr hqa
+    have hwhole1 : (pinnedCtx.funcTable.filter
+        (fun f => !totalityIsHelperName f.name) ++ refs).find? q1 = none := by
+      rw [totality_find?_append_none q1 hnone1]
+      exact hfindRefs1none
+    simp only [q1] at hwhole1
+    simp only [q2] at hwhole2
+    rw [hwhole1]
+    rw [hwhole2]
+
+private theorem totality_zeroStub_contractCtx
+    (ctx : ExecCtx) (o : ExternOracle) (ranges : Nat)
+    (unit entry : String) (s : FuncRef) (v : Val) (t : OTy) (c : Chunk)
+    (hunit : s.unit = unit) (hentry : s.name = entry)
+    (hresolve : ∀ cu, ctx.funcOf? cu s.name = some s)
+    (hparams : s.params = [])
+    (hbody : s.body = .return (some (.intConst 0 s.ret)))
+    (hsize : s.ret.sizeOf ≤ 8) (hscalar : s.ret.isScalar = true)
+    (hnotvoid : s.ret.isVoid = false) (hcty : ctyToOTy? s.ret = some t)
+    (hc : chunkOf? t = some c) (hcs : c.size ≤ 8)
+    (hconv : CTy.convert s.ret (.int 0) = .ok v)
+    (hconvV : CTy.convert s.ret v = .ok v)
+    (hcanon : Canonical t v) (hnotExit : isExitBoundaryVal v = none)
+    (hpost : ∀ (st st' : WState) (args : List Val),
+      PinnedHelperPre unit entry st args →
+      PinnedHelperPost unit entry ranges st args st' v) :
+    PinnedHelperContract ctx o ranges unit entry := by
+  intro cur ret depth fuel st args hcur hres hr hdepth hfuel hpre
+  have hpf : 512 ≤ pinnedProfileFuel ranges := by
+    unfold pinnedProfileFuel
+    have h1 : 1 ≤ ranges + 1 := Nat.succ_le_succ (Nat.zero_le ranges)
+    have h2 := Nat.mul_le_mul_left 512 h1
+    simpa using h2
+  have hfuel10 : 10 ≤ fuel := by omega
+  obtain ⟨d, hd⟩ : ∃ d, depth = d + 2 := ⟨depth - 2, by omega⟩
+  obtain ⟨k, hk⟩ : ∃ k, fuel = k + 10 := ⟨fuel - 10, by omega⟩
+  subst depth
+  subst fuel
+  have hres' : ctx.funcOf? cur entry = some s := by
+    rw [← hentry]
+    exact hresolve cur
+  obtain ⟨st', hcall, hshape⟩ :=
+    totality_zeroStub_callWith ctx o d k cur entry s args ret st v t c
+      hcur hres' hparams hbody hsize hscalar hnotvoid hcty hc hcs hconv hconvV
+      hcanon hnotExit
+  refine ⟨st', Or.inl ⟨v, hcall, ?_, ?_, ?_, ?_⟩⟩
+  · exact totality_not_exitBoundaryResult_of_isExit_none hnotExit
+  · exact hshape.runtimeInvariant hr
+  · exact hshape.preserves unit entry args
+  · exact hpost st st' args hpre
+
 end Sealean.Newuidmap.Bridge
