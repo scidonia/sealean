@@ -125,7 +125,7 @@ nix dev shell; `lake build` is the whole build.
   checks above use.
 
 - newuidmap C-semantics bridge checks (conditional): none is part of `lake build`.
-  Each of the nine bridge harnesses builds or checks its module and requires one
+  Each of the ten bridge harnesses builds or checks its module and requires one
   `#print axioms` report per census declaration (or its declared census rows)
   within `{propext, Classical.choice, Quot.sound}`, with no `sorryAx`. They are
   `bash tests/newuidmap/bridge/conversion/run.sh` (default census/containment:
@@ -148,7 +148,8 @@ nix dev shell; `lake build` is the whole build.
   `.../pinned/run.sh --witness-axioms --witness --witness-negative`, and
   `.../pinned/run.sh --regenerate --dumps DIR --nss DIR --source-checkout DIR
   --source-root PATH --build-root PATH` (`--pin` defaults to the recorded
-  worker input roots when those inputs are omitted). A receipt built from one of
+  worker input roots when those inputs are omitted), and `.../totality/run.sh
+  --all` (modes `--axioms --fixtures --digest --docs --negative`). A receipt built from one of
   these modules takes its trace from `.lake/build/lib/lean/<path>/<Module>.trace` (no
   `.olean.` infix), copied as `module.olean.trace`, and a build helper that caps
   CPU takes a systemd `CPUQuota` percentage (`1600%` for 16 cores), not a core

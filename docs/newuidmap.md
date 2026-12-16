@@ -796,6 +796,7 @@ verified against the committed bytes and the evidence the item pages record:
 | `Sealean/Newuidmap/Bridge/Write.lean` | `9929d64d21c3c3cb27e7c7319f485f91a451788e962e11b889db86464e6d3de2` | write page §17; fresh receipt, 95 jobs |
 | `Sealean/Newuidmap/Bridge/WriteRequest.lean` | `77c1614047a7c8407b67bcddd3cec584a475b7cb383482ac6d46b43d29439a87` | write page §17; fresh receipt, 95 jobs |
 | `Sealean/Newuidmap/Bridge/Publication.lean` | `f8c3857db00e75fa9e373b204ca4c15c5a67dcac7d9406adc75ce16e5ff1b1e0` | [final page](planning/newuidmap-semantics-final.md) §2, §5; fresh receipt, 96 jobs, 10 assumption rows |
+| `Sealean/Newuidmap/Bridge/Totality.lean` | `7745e6338eb13cfb000a2cfdb2f645faa8d7cb1a74d2263f077b9c9cbc077e4c` | [totality page](planning/newuidmap-semantics-totality.md) §11; fresh receipt, 96 jobs, 96 assumption rows |
 | `Sealean/Newuidmap/Bridge/Environment.lean` | `a1ecfe0bb6789e4c0e2452b311158a38a36bc77739c131b7ea3159cf71530470` | backend page §7; fresh receipt, 79 jobs |
 | `Sealean/Newuidmap/Bridge/Pilot.lean` | `126cb8857bb1923dd58cf9e74b6aeacc966171d6f365838de02741c4e1b43301` | pilot page §8; gate capture (page's external receipt binds earlier `e959e366…` bytes; current digest checked by `sha256sum`) |
 | `Sealean/C/Source/Admission/Pinned.lean` | `ceff034dcf16d432b93c7a60262f5a838a877ba38c55e518ca931de16eb8ab02` | pinned page §5; fresh receipt, 18 assumption rows |
@@ -838,7 +839,7 @@ module digests are §14.4's rows, each the revision its observations belong to.
 | S5 — `Bridge/Environment.lean` | `EnvObs`: the loaded rows, the owner resolution and the covering decision | `EnvObs` (:43), `envRows_eq` (:135), `envObs_eq` (:140), `executor_env_bridge` (:146), `envObs_numeric_two_sided` (:154), `envObs_no_uniform_correspondence` (:159), `shippedProgram_no_env` (:165), `extern_layer_env` (:168), `closure_env_units` (:175) | T11 | 16 |
 | S6 — `Bridge/Pilot.lean` | the flow decision, including rejection and allocation failure | `flow_delivered` (:75), `flow_auth_reject` (:122), `flow_parse_reject` (:149), `flow_row_alloc_reject` (:164), `flow_buffer_alloc_failure` (:174), `flow_write_failure` (:195), `flow_getMapRanges` (:44), `flow_verify_of_decision` (:53); obstructions `shippedProgram_no_flow` (:237), `flow_externs_unrouted` (:258), `haveSubUids_frame_layout` (:272); witnesses `flow_delivered_emptyRequest` (:281), `flow_auth_reject_gapped` (:348), `flow_buffer_alloc_failure_occupiedHeap` (:391) | T14 at the per-unit premises; T9–T13 as the unit premises | 14 |
 
-**Current execution and publication rows (D1–D5, T1).**
+**Current execution and publication rows (D1–D5, T1, T2).**
 
 | item | module(s) | delivered rows | observed census / guards | item page |
 | --- | --- | --- | --- | --- |
@@ -851,10 +852,7 @@ module digests are §14.4's rows, each the revision its observations belong to.
 | D4 write-request theorem | `Bridge/Write.lean`, `Bridge/WriteRequest.lean` | direct pinned write-request theorem at the captured call boundary, with refusal/allocation and initialized-prefix rows | write: 18 census names, 9 guards, 3 gaps; writereq: 81 census names (4 in `Write.lean` and 77 public declarations in `WriteRequest.lean`), 21 guards | [write](planning/newuidmap-semantics-write.md) §10–§17 |
 | D5 direct boundary publication | `Bridge/Publication.lean` | published direct typed-semantics write-request boundary at the call boundary with explicit exclusions; no relational reconciliation (consumer census found none) | 10 public declarations; final statement and receipt in `docs/planning/newuidmap-semantics-final.md` | `docs/planning/newuidmap-semantics-final.md` |
 | T1 defined failure paths | `Sealean/C/Source/Admission/Eval.lean`, `Sealean/C/Source/Admission/Exec.lean`, `Bridge/WriteRequest.lean` | signed target conversion and `write_full` `-1`/`EIO` failure reachability; named error-report and exit-boundary contracts; pinned success, refusal, allocation-failure and malformed-input witnesses with `pinned_exercised_paths_defined` | writereq: 115 census names, 33 guards, 60 passed; write: 18 census names, 9 guards, 3 gaps, 38 passed | [failure paths](planning/newuidmap-semantics-failure-paths.md) |
-
-T2, the all-input totality and fault-freedom successor over the full pinned
-`get_map_ranges`, `verify_ranges` and `write_mapping` bodies, is queued behind
-T1 in `docs/planning/ROADMAP.newuidmap-execution.md`.
+| T2 all-input totality | `Bridge/Totality.lean` | all-input termination and fault freedom over the pinned `get_map_ranges`, `verify_ranges` and `write_mapping` bodies under explicit fuel and named-exit bounds, with success, malformed-input, refusal, allocation-failure and write-failure witnesses | 96 public declarations (63 contract and 33 `VerifyLemmas`), 96 axiom reports, 21 guards, 126 passed | [totality](planning/newuidmap-semantics-totality.md) §1, §11 |
 
 The S0 pilot does not close, and its four obstructions stand as kernel-checked
 facts: `shippedProgram_no_conversion` (no emitted conversion program; the source
@@ -1517,7 +1515,7 @@ BUILD_ROOT=/home/sa_109093299163291667573/build-shadow-r0
 lake build
 bash tests/checks/axioms.sh
 
-# all nine bridge harnesses and their modes
+# all ten bridge harnesses and their modes
 bash tests/newuidmap/bridge/conversion/run.sh
 bash tests/newuidmap/bridge/authorization/run.sh \
   --axioms --nosorry --bodies --negative --docs \
@@ -1533,6 +1531,7 @@ bash tests/newuidmap/bridge/writereq/run.sh --all
 bash tests/newuidmap/bridge/environment/run.sh --docs --negative
 bash tests/newuidmap/bridge/backend/run.sh --all
 bash tests/newuidmap/bridge/pilot/run.sh --all
+bash tests/newuidmap/bridge/totality/run.sh --all
 bash tests/newuidmap/bridge/pinned/run.sh \
   --axioms --nosorry --pin --docs --negative
 bash tests/newuidmap/bridge/pinned/run.sh \

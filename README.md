@@ -188,8 +188,8 @@ from a cached build.
 The newuidmap refinement and C-semantics bridge gates are conditional and are not
 part of `lake build`: the refinement gates
 `tests/newuidmap/refinement/admission/run.sh` and
-`tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the nine bridge harnesses
-`tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned}/run.sh`,
+`tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the ten bridge harnesses
+`tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned,totality}/run.sh`,
 and the semantics-coverage gate `tests/frontend/semantics-coverage/run.sh`. The
 modes that read the admitted closure need the recorded admission dumps, the
 pinned shadow-utils tree and the configured build.

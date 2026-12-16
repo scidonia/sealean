@@ -72,6 +72,12 @@ kernel receipt.
 
 ## Delivery
 
+- **T2 delivered.** The all-input totality and fault-freedom theorem over the
+  pinned selected bodies is proved in `Sealean/Newuidmap/Bridge/Totality.lean`
+  with explicit fuel and named-exit bounds, five path witnesses and a fresh
+  receipt; the harness passes 126 rows (96 axiom census rows, 21 guards and
+  the digest/docs/negative controls) and the page is
+  [newuidmap-semantics-totality.md](newuidmap-semantics-totality.md).
 - **D3 and D4 delivered.** D3a proved the conversion base-0 grammar/bounds/effects
   and indexed formatter byte contract; D3b proved the allocation, stable-snapshot
   file-lookup, `have_range` and backend-agreement contracts; D4 proved the
@@ -103,11 +109,12 @@ kernel receipt.
   (the write-request theorem) and D5 (publication or relational reconciliation).
   Each item owns exact files; D2a and D2b precede D2c, and D3a/D3b consume D2c's
   execution boundary.
-- **T1 and T2 queued.** T1 closes the measured failure-path gaps: the
+- **T1 and T2 delivered.** T1 closed the measured failure-path gaps: the
   `write_full` `i64`/`i32` `-1` conversion mismatch, the unregistered
   `fprintf`/exit refusal path, and the absence of pinned failure-path
-  witnesses. T2 follows T1 with the all-input termination/definedness theorem
-  over the full selected bodies.
+  witnesses. T2 followed with the all-input termination/definedness theorem
+  over the full selected `get_map_ranges`, `verify_ranges` and `write_mapping`
+  bodies, with zero `sorry` declarations and the recorded kernel receipt.
 - **D1 delivered.** `openFrame` sizes frames by the cursor-aligned layout
   (`State.lean`: `frameSizeWith`/`stmtLayoutWith`, with initializer extents from
   `initExtent`); the regression theorem `haveSubUids_frame_fits` pins
