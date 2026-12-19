@@ -10,13 +10,14 @@ semantics, typing and checking, pinned-slice/candidate import, extern contracts
 and `Sealean.External`. It must not pull in the shipped JSON parser proof or the
 independent Newuidmap, SQLite and Pillow projects.
 
-The current tree has 133 modules. `Sealean.External` reaches 57 of them only
-because `C.Source.Theorem` mixes generic source-run definitions with JSON
-specific definitions and imports `Json.CBoundary`. Separating the generic
-source-run definitions drops the downstream closure to the core modules without
-`Sealean.Json` or the parser/grammar modules under `Sealean.Examples`. The
-parser/grammar modules stay at their current paths in 0.3.0; they belong to the
-parser/JSON target rather than the core target.
+The 0.2.0 tree has 133 modules, and `Sealean.External` reached 57 of them only
+because `C.Source.Theorem` mixed generic source-run definitions with JSON
+specific definitions and imported `Json.CBoundary`. CORE separates the generic
+source-run definitions into `Sealean.C.Source.SourceRun`; the downstream
+closure is then 29 modules without `Sealean.Json` or the parser/grammar modules
+under `Sealean.Examples`. The parser/grammar modules stay at their current
+paths in 0.3.0; they belong to the parser/JSON target rather than the core
+target.
 
 `Sealean.Contracts.Safety` also imports `Sealean.Pillow.Jpeg.Contract` for the
 Pillow scanline instance; that instance moves to the Pillow project so the

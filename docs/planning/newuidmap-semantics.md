@@ -48,7 +48,7 @@ The reasons are mechanical, not stylistic:
   (`Sealean/C/Source/Compose.lean:639`), `SHaltsTo_deterministic` (:838),
   `SRunN_iff_sRunFun` (:659), the composition idiom `BodyRun` (:923) /
   `SourceHelperRuns` (:1590), and the public source-contract shape
-  `AllMaximalSourceRunsReturn` (`Sealean/C/Source/Theorem.lean:55`). The
+  `AllMaximalSourceRunsReturn` (`Sealean/C/Source/SourceRun.lean:31`). The
   interface in §6 is modelled on those, not on a new vocabulary.
 
 ## 3. The core relation's role: values, memory and model boundaries
@@ -152,7 +152,7 @@ structure ExecBridge (Arg : Type) (Obs : Type) where
 ```
 
 `CReturns` is not weakened to an existential halting run: the second conjunct is
-`AllMaximalSourceRunsReturn` (`Sealean/C/Source/Theorem.lean:55`), which carries a
+`AllMaximalSourceRunsReturn` (`Sealean/C/Source/SourceRun.lean:31`), which carries a
 return, terminal uniqueness, fault freedom and no divergence. A fault or a
 divergence is therefore an observable difference, not an alternative run. The
 companion `ExecBridge.obs_unique` (`Interface.lean`) makes the observable
