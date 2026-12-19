@@ -236,7 +236,7 @@ run_refusal missing-entry tests/candidate/RefusalMissingEntry.lean \
 run_refusal wrong-signature tests/candidate/RefusalWrongSignature.lean \
   "candidateProgram RefuseWrongSig: wrong signature for entry 'entry': got ([u64, u64], u64), expected ([u64], u64)"
 run_refusal parse-error tests/candidate/RefusalParse.lean \
-  "candidateProgram RefuseParse: parse error: #pragma at <candidate>:1:1"
+  "candidateProgram RefuseParse: parse error: #define at <candidate>:1:1"
 run_refusal translate-error tests/candidate/RefusalTranslate.lean \
   "candidateProgram RefuseTranslate: translate error: unknown typedef __cerbty_uint64_t"
 

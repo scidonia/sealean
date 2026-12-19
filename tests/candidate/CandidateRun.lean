@@ -248,8 +248,8 @@ private def checkParseRefusal (res : Except CandidateError Program) :
         .error s!"kind {repr e.kind} differs from parseError"
       else if e.entry != "entry" then
         .error s!"entry {repr e.entry} differs from \"entry\""
-      else if e.construct != "#pragma" then
-        .error s!"construct {repr e.construct} differs from \"#pragma\""
+      else if e.construct != "#define" then
+        .error s!"construct {repr e.construct} differs from \"#define\""
       else if e.file != "<candidate>" then
         .error s!"file {repr e.file} differs from \"<candidate>\""
       else if e.line != 1 then
@@ -257,7 +257,7 @@ private def checkParseRefusal (res : Except CandidateError Program) :
       else if e.col != 1 then
         .error s!"col {e.col} differs from 1"
       else
-        let expected := "#pragma at <candidate>:1:1"
+        let expected := "#define at <candidate>:1:1"
         if e.detail != expected then
           .error s!"detail {repr e.detail} differs from {repr expected}"
         else .ok ()

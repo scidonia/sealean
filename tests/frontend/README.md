@@ -10,6 +10,14 @@ fixture. `units/manifest.tsv` records the bytes, sha256 and cpp vector of
 relative to this directory;
 paths under `c/` and `docs/` are relative to the repository root.
 
+`directive/` holds the checked-in fixtures for the additive `--directives` mode
+of `tests/frontend/check.sh`: the positive and provenance fixtures, the
+refusal fixtures under `directive/refusal/` listed in `directive/refusals.tsv`,
+and their normative description in `tests/frontend/directive.contract.md`. The
+group drives `Parser.parseUnit` and `Translate.translateUnit` through
+`TranslateRun.lean --directives`; a no-argument run includes it alongside the
+other groups.
+
 ## Pinned values
 
 `units/json_parser.c.i`, `units/signature.c.i` and
