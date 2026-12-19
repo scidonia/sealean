@@ -349,6 +349,19 @@ expression forms it has:
   the runtime passes the array's pointer through. Indexing an array object or a
   pointer denotes the element type `indexElemTy` returns, and the address
   stride is that element type's size.
+- Assignment conversion is the relation `Assignable`: identity, any
+  integer-to-integer conversion, array-to-pointer decay, and the `void *`
+  object-pointer conversions in both directions (`Assignable.voidPtr` for
+  `.ptr .void` to `.ptr t` and `Assignable.ptrVoid` for `.ptr t` to
+  `.ptr .void`). The decision procedure `assignable` is widened to match the
+  pointer clauses `decide (τ = σ) || decide (τ = .void) || decide (σ = .void)`,
+  and `assignable_sound` proves that every accepted pair is `Assignable`.
+  Runtime conversion is `castVal`: array-to-pointer decay passes the pointer
+  through, while a pointer-to-pointer conversion calls `Val.cast`, whose
+  pointer-to-pointer branch returns the same `.ptr b o` without changing the
+  offset, so a `void *` allocation result binds to an object-pointer
+  destination such as `.ptr .u8`; an undefined value stays `.undef`.
+  Integer/pointer mixing remains excluded.
 - `sizeofType t`, `sizeofExpr e`, `alignofType t` and
   `offsetofField base f off`, the layout forms. The first three are `u64` and
   evaluate through `STy.sizeOf`/`STy.alignOf`; `sizeofExpr` uses its operand's
@@ -505,29 +518,36 @@ directly:
   has type `.ptr t`, so the typing judgment sees the address type and the
   reads and writes are the existing indexed lvalue at offset 0; `SStmt` needs
   no dereference lvalue and the core relation is unchanged.
-- `externCall name args dest` is a library call statement. Its typing uses the
-  front end's signature table `libSig`, which has five entries: `memcpy` (two
-  object-pointer parameters and a size parameter, returning `void`),
-  `jpeg_read_scanlines` (two object-pointer parameters and a size parameter,
-  returning `int`), `jpeg_destroy_decompress` (one object-pointer
-  parameter, returning `void`), `have_sub_uids` (one object-pointer parameter
-  and two size parameters, returning a one-byte unsigned result) and
-  `seprintf` (three object-pointer parameters and a trailing varargs
-  position, returning a pointer to `u8`). An object-pointer argument must have
-  a pointer type and a size argument an integral type (`LibAssignable`); a
+- `externCall name args dest` is a library call statement. On the legacy path
+  its typing uses the signature table `libSig` over `externSigs`, which has 87
+  entries: the 85 frozen rows of `Sealean.Extern.rows` and the two
+  front-end-only `jpeg_*` entries (`jpeg_read_scanlines` and
+  `jpeg_destroy_decompress`, marked unfrozen), with direct bindings for
+  `memcpy`, `have_sub_uids` and `seprintf` (the direct `memcpy` case keeps the
+  source layer's earlier binding of two object-pointer parameters, a size
+  parameter and a `void` result). An object-pointer argument must have a
+  pointer type and a size argument an integral type (`LibAssignable`); a
   trailing varargs position accepts any number of further arguments, each
   typed at its own type with no declared conversion (`LibVarArgsTyping`); a
-  call to a name outside the table is untyped. Execution evaluates the
-  arguments left to right with those conversions, runs the library transition
-  (`externExec`: byte copy for `memcpy`), binds the result into the destination
-  when the call names one, and resumes. A name in `libSig` with no
-  `externExec` transition — the two JPEG entries and the two newuidmap
-  entries — is typed, but its execution faults `undefinedValue`; the Pillow
-  slice reaches the read and does not execute it, and the newuidmap extern
-  transitions belong to the extern contracts. The step relation has
-  one rule per outcome: success, an argument or transition fault, a destination
-  conversion fault, and a name outside the table (which faults
-  `unboundVariable`).
+  call to a name outside the table is untyped. `externSigs` has 87 entries of
+  which 85 are frozen (`externSigTable_length`,
+  `externSigTable_frozen_length`), `libSig` covers every frozen row and agrees
+  with each frozen signature (`libSig_covers_rows`, `libSig_agrees_signatures`),
+  and the spellings are distinct. `libSig "realloc" = none`: the frozen table
+  carries `reallocarray`, not `realloc`. Legacy execution evaluates the
+  arguments left to right with those conversions (`evalLibArgs`), runs the
+  library transition `externExec`, binds the result into the destination when
+  the call names one (`externBind`), and resumes. `externExec` has only the
+  `memcpy` byte copy (returning `Val.undef`); any other `libSig` name is typed
+  but its execution faults `undefinedValue` — the two JPEG entries and the
+  two newuidmap entries sit in that family, the Pillow slice reaches the read
+  and does not execute it, and the newuidmap extern transitions belong to the
+  World extern contracts. The legacy `SStep` relation has one rule per outcome:
+  success (`externOk`), an argument or transition fault (`externCallFault`), a
+  destination conversion fault (`externDestCastFault`), and a name outside the
+  table (`externUnresolved`, which faults `unboundVariable`). The registry-aware
+  path described below resolves the same statement through an `ExternRegistry`
+  instead of `libSig` alone.
 
 The decoder reader's own lowerings are over the pinned text, not over an untyped
 node:
@@ -616,12 +636,177 @@ Allocation and release are two such kernels (`Sealean/Semantics/Alloc.lean`);
 an allocation or release is an extern statement over their `VerifiedKernel`
 values, so no allocation statement form is added to the syntax.
 
-The relation is syntax-directed: for a state whose statement is `s`, only the
-rules for `s` apply, and the premises are equalities of the computable
-evaluation functions. It is deterministic: `Step_iff_stepFun` identifies the
-relation with the computable step function, and `HaltsTo_deterministic` and
-`run_deterministic` fix the terminal outcome; the contract layer therefore states
-fault-freedom separately rather than inferring it from a returning run.
+### Typed library-call contract registry
+
+The source layer also carries an extensible typed-call contract registry in
+`Sealean/C/Source/ExternContract.lean`. A registry is a plain value, never
+global state, so a downstream module can layer a new primitive over the default
+registry without editing SeaLean source.
+
+An `ExternContract` carries `name : String`, `params : List LibParam`,
+`result : STy`, a computable precondition `pre : List Val → Mem → Bool`, a
+postcondition `post : List Val → Mem → Val → Mem → Prop`, an `ExternEffect`,
+and a `TrustLabel`. `TrustLabel` is `.modeled` for a contract SeaLean proves
+against a transition, or `.assumed id` for an opaque contract with a
+caller-visible assumption id (`AssumptionId := String`). `ExternEffect` has
+fields `reads` and `writes : Footprint`, `bufferWrites : List Nat`, `ownership :
+OwnershipEffect`, and `failure : FailureEffect`. The `reads` and `writes`
+fields are static `Footprint` annotations naming blocks and offsets known
+independently of argument values, not runtime read or write sets: the default
+entries leave them `∅` because their extents are argument-dependent, not
+because the calls read or write no memory. `bufferWrites` lists parameter
+indices whose pointed-to range the call may write. Argument-dependent read and
+write extents are governed by the contract's `pre`/`post` (`memcpyPre` and
+`memcpyPost_footprint`, `reallocPre` and `reallocPost`), not by a dynamic
+footprint field; out-of-precondition faults are likewise outside the declared
+`FailureEffect`. `OwnershipEffect` is
+`.none`, `.acquire` (the result owns a fresh block), `.release arg` (argument
+`arg` names a live base block released), or `.reallocate arg` (the argument is
+released and the result owns a fresh block). `FailureEffect` records whether
+the call may fault (`mayFault`), which faults it may report (`faults`), and
+whether it may return a null failure value (`nullOnFailure`).
+`ExternContract.Realized c` is the assumption predicate
+`∀ args m, c.pre args m = true → ∃ v m', c.post args m v m'`, and
+`ExternContract.assumptionId?` returns `some id` for `.assumed id` and `none`
+for `.modeled`.
+
+An `ExternEntry` is either `.modeled c h exec sound` — a contract whose trust
+label is `.modeled`, a concrete transition `exec : List Val → Mem → Except
+Fault (Mem × Val)`, and a proof `sound` that every precondition-satisfying
+call returns a result and heap satisfying `post` — or `.opaque c id h` — the
+contract and its visible assumption id with no transition and no
+implementation claim. `ExternEntry.exec?` returns the transition only for a
+modeled entry and `none` for an opaque one; `ExternEntry.toKernel` returns
+`some VerifiedKernel` only for a modeled entry (adapting the memory-first
+outcome to `KernelOutcome`); `ExternEntry.assumptionId?` exposes the assumption
+id of an opaque entry and `none` for a modeled entry. The theorem
+`opaque_entry_shape` states that an opaque entry has `exec? = none`,
+`assumptionId? = some id` and `toKernel = none`; `opaque_call_under_assumption`
+uses an opaque contract only under an explicit `c.Realized` hypothesis.
+
+`ExternRegistry` is `List ExternEntry`. `ExternRegistry.lookup reg name`
+returns the first entry whose contract has the exact C spelling `name`, and
+`ExternRegistry.extend base extra` layers `extra` over `base` (`extra ++ base`)
+with the added entries taking precedence (`ExternRegistry.lookup_extend`).
+`ExternRegistry.assumptions reg` lists every opaque entry as `(name, id)`, and
+`ExternRegistry.assumptions_extend` concatenates the added entries' assumptions
+ahead of the base registry's.
+
+`ResolveError` names every resolution failure by symbol: `unregistered`,
+`signatureMismatch`, `argCountMismatch`, `argTypeMismatch` and
+`resultMismatch`; `ResolveError.message` renders each as a diagnostic naming
+the symbol and the fault (`ResolveError.message_names_symbol`).
+`resolveTypedCall R name` looks the name up in `R` and returns
+`.error (.unregistered name)` when no entry exists; when the frozen table
+`libSig name` declares the name, the entry's `(params, result)` must agree
+with it or resolution returns `.error (.signatureMismatch name)`, and when
+`libSig name = none` (as for `realloc` and downstream-only names) the entry's
+own signature is accepted. `resolveTypedCall_sound` records the entry,
+signature and frozen-table agreement. `checkCallTypes R name argTys dest`
+resolves the signature, checks the declared or variadic argument count
+(`argCountMismatch`), checks each argument type with `libAssignable`
+(`argTypeMismatch`), and, when a destination type is present, checks
+`assignable ret dest` (`resultMismatch`); because `assignable` admits `void *`
+conversions, a `malloc` result binds to `.ptr .u8` while a `.u64` destination
+fails with `resultMismatch "malloc" (.ptr .void) .u64`.
+
+`defaultExternRegistry` holds five modeled entries and no opaque assumptions
+(`defaultExternRegistry_assumptions = []`,
+`defaultExternRegistry_all_modeled = true`): `malloc`, `calloc`, `free`,
+`realloc` and `memcpy`. `registry_signatures_agree_frozen` records that its
+signatures agree with the frozen table where it declares the name and that
+`libSig "realloc" = none`. `malloc` (`[.size] → .ptr .void`) uses
+`allocKernel` through `execOfKernel`, with `allocPre`/`allocPost`, ownership
+`.acquire`, and empty reads/writes and `failure := ⟨false, [], false⟩`;
+`calloc` (`[.size, .size] → .ptr .void`) allocates a fresh zeroed block of
+`n * s` bytes with ownership `.acquire`; `free` (`[.objPtr] → .void`) runs
+`freeKernel` with ownership `.release 0`; `realloc` (`[.objPtr, .size] →
+.ptr .void`) requires a live base block at offset 0 and `Mem.nextFresh`,
+releases the old block, allocates a fresh block at `m.next`, copies the prefix
+below both the old size and the requested size, and declares ownership
+`.reallocate 0`;
+`memcpy` (`[.objPtr, .objPtr, .size] → .void`) keeps the `.void` result
+(`memcpyPost_result : memcpyPost ... → v = .undef`), runs the existing
+`externExec "memcpy"` byte copy, declares `bufferWrites := [0]` and ownership
+`.none`, and its footprint post `memcpyPost_footprint` derives
+`agreesOutside m m' (Footprint.range db doff n.toNat)` from
+`Contracts.copyBytes_frame`. Its precondition `memcpyPre` for
+`[.ptr db doff, .ptr sb soff, .int n]` requires `0 ≤ n`, the disjoint-range
+condition `decide (Footprint.Disjoint (Footprint.range db doff n.toNat)
+(Footprint.range sb soff n.toNat))`, and a successful
+`copyBytes m (sb, soff) (db, doff) n.toNat`: overlapping source and
+destination ranges are outside the contract pre-domain and unspecified by the
+contract, while the unguarded `copyBytes`/`externExec` still runs the copy
+sequentially if reached outside the contract. All five declare `reads := ∅`,
+`writes := ∅`, and `failure := ⟨false, [], false⟩`; only `memcpy` declares
+`bufferWrites := [0]`. The empty `reads` and `writes` are static-annotation
+defaults for argument-dependent extents, not claims that the calls read or
+write no memory: the dynamic extents live in each entry's `pre`/`post`. On the
+precondition domain every call succeeds and returns a value, source `Mem.alloc`
+is total and has no out-of-memory arm, and out-of-precondition faults are
+unspecified rather than part of the declared failure effect.
+`realloc` is a default-registry entry only and not a frozen table row; the
+frozen inventory still has 87 entries of which 85 are frozen.
+
+The registry-aware typing judgment `StmtTypingWithExtern L R p rt` (with
+`FuncTypingWithExtern` and `ProgramTypingWithExtern`) mirrors
+`StmtTypingWith` except that its extern-call rules use `resolveTypedCall R`
+for the signature. `checkStmtWithExtern`/`checkProgramWithExtern` decide it
+(`checkStmtWithExtern_sound`, `checkProgramWithExtern_sound`) and
+`inferStmtWithExtern`/`inferFuncWithExtern`/`inferProgramWithExtern` annotate
+the untyped forms through the same registry. Their diagnostic rule is loud and
+by symbol: a resolution failure returns `e.message`, an argument count or type
+failure returns the matching `ResolveError.message`, a bad destination returns
+`ResolveError.resultMismatch name ret t |>.message`, and an undeclared
+destination names the symbol. `Fault` is not extended and carries no symbol;
+execution of a call whose signature does not resolve faults `unboundVariable`
+in `SStepWith.externResolveFault`, so the named failure is guaranteed before
+execution in inference and checking. The legacy
+`libSig`/`StmtTyping`/`checkStmt`/`inferStmt` path and the C frontend remain in
+place and are not registry-parameterized; the registry-aware forms accept the
+registry explicitly, and a downstream-only name is checked through them
+(constructing `SStmt.externCall`/`UStmt.externCall` directly, since no C-text
+route is advertised for registry-only names).
+
+Registry-aware execution defines `externExecWith R name m vs`, which runs a
+modeled entry's transition on evaluated arguments and faults `undefinedValue`
+for an opaque or absent entry, and `externCallExecWith R env m name args`,
+which resolves the signature, faults `unboundVariable` on a resolution
+failure, evaluates arguments with `evalLibArgs`, and runs `externExecWith`.
+`externExecWith_modeled_post` proves that a successful precondition-satisfying
+modeled call satisfies the entry's postcondition. Opaque entries have no
+computable transition: `resolveTypedCall` may resolve an opaque entry,
+`externCallExecWith` evaluates its arguments and `externExecWith` returns
+`.error .undefinedValue` for it, so without an `AssumedCall`/`Realized` witness
+the call takes the `SStepWith.externCallFault` refusal fault rather than
+stepping successfully. An absent entry instead fails resolution and steps
+through `SStepWith.externResolveFault` with `.unboundVariable`. `AssumedCall R
+name args m v m'` is the relation carrying a lookup of an opaque entry, a true
+precondition and an explicit postcondition witness; `SStepWith R` copies
+`SStep` with `externOk`, `externCallFault`, `externDestCastFault`,
+`externResolveFault` and `externOpaque`, and a successful opaque step exists
+only as `externOpaque` from an explicit `AssumedCall` witness
+(`externOpaque_step_under_realized` takes an explicit `c.Realized` hypothesis
+and yields the postcondition witness together with the step from continuation
+`.seq .skip .stop` to state `.step ⟨env, m', p, retTy, .skip, .stop⟩`).
+`SStepWith` is relational and claims no determinism: when a witness exists for
+an opaque call, both derivations remain possible for the same state — the
+`externCallFault` refusal fault because `externExecWith` still returns
+`.error .undefinedValue`, and the `externOpaque` witness step; the core `Step`
+relation and its determinism claims are unchanged. The assumption id is visible
+on the contract, entry and registry (`assumptionId?`, `assumptions`); no
+theorem claims SeaLean implements an opaque entry. The World-oriented
+`ExternStep.lean` layer remains the frozen-inventory projection and trust layer
+and is described separately in section 9.
+
+The core `Step` relation is syntax-directed: for a state whose statement is
+`s`, only the rules for `s` apply, and the premises are equalities of the
+computable evaluation functions. It is deterministic: `Step_iff_stepFun`
+identifies the relation with the computable step function, and
+`HaltsTo_deterministic` and `run_deterministic` fix the terminal outcome; the
+contract layer therefore states fault-freedom separately rather than inferring
+it from a returning run. The registry-aware relation `SStepWith` is relational
+and claims no determinism, as described above.
 
 ## 7. Contracts
 
@@ -885,9 +1070,10 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
+| Assignment conversion | C converts between `void *` and any object pointer in either direction | `Assignable` admits identity, integer-to-integer, array-to-pointer decay and the `void *` object-pointer conversions in both directions (`voidPtr`/`ptrVoid`); `assignable` is widened to match and `assignable_sound` proves it sound; `castVal` passes array decay through and calls `Val.cast` on a pointer-to-pointer conversion, whose pointer branch preserves `.ptr b o`, so a `void *` allocation result binds to an object-pointer destination |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
-| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
-| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`, `have_sub_uids`, `seprintf`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
+| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI; the source registry's modeled entries expose the same verified-kernel shape through `ExternEntry.toKernel`, while `malloc` and `free` reuse `allocKernel`/`freeKernel` through `execOfKernel`, and `calloc` and `realloc` use their own direct modeled transitions `callocExec` and `reallocExec` with `calloc_satisfies`/`realloc_satisfies` |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries requiring an explicit `Realized` hypothesis; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
 | Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/` and `tests/frontend/field-store/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
 | Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
@@ -1020,13 +1206,84 @@ semantics it borrows is the same one a compiler would target.
 - The source layer's library and builtin contracts are its trust ledger: each
   is an assumption about the C library or compiler, recorded here rather than
   proved, and a contract that rests on one inherits it.
-  - `memcpy` (`externCall "memcpy"`, `externExec`): libc copies `n` bytes
+  - Modeled registry entries (`defaultExternRegistry`: `malloc`, `calloc`,
+    `free`, `realloc`, `memcpy`) are proof-carrying transitions: each
+    `ExternEntry.modeled` carries an executable transition and a proof that
+    every precondition-satisfying call returns a postcondition-satisfying
+    result, `externExecWith_modeled_post` states the postcondition from a
+    successful call, and `defaultExternRegistry_assumptions = []` with
+    `defaultExternRegistry_all_modeled = true` records that the registry adds
+    no opaque trust assumption. Their contracts are stated in source `Mem`,
+    whose allocation is total and has no out-of-memory outcome; `malloc` and
+    `free` reuse `allocKernel`/`freeKernel` and their proved pre/post,
+    `calloc`'s direct transition `callocExec` is proved by `calloc_satisfies`,
+    and `realloc`'s direct transition `reallocExec` with its release-and-copy
+    post is proved by `realloc_satisfies` with `reallocPost_ownership`.
+    `memcpy` keeps the
+    `.void`/`.undef` source result (`memcpyPost_result`), declares
+    `bufferWrites := [0]`, and `memcpyPost_footprint` derives its destination
+    footprint from `Contracts.copyBytes_frame`. `memcpyPre` also requires the
+    source and destination ranges to be disjoint
+    (`decide (Footprint.Disjoint (Footprint.range db doff n.toNat)
+    (Footprint.range sb soff n.toNat))`), so overlapping copies lie outside
+    the contract pre-domain and are unspecified by the contract; the unguarded
+    `copyBytes`/`externExec` still runs sequentially if reached outside the
+    contract. The `ExternEffect` `reads`/`writes` fields are static `Footprint`
+    annotations, not runtime sets: these entries declare `∅` because their
+    extents depend on argument values, and argument-dependent read/write
+    extents are governed by `pre`/`post` (`memcpyPre`, `memcpyPost_footprint`,
+    `reallocPre`, `reallocPost`), with `bufferWrites` naming written parameter
+    indices. The trust boundary for `memcpy`'s byte semantics and obligations
+    is the `memcpy` entry below; the modeled registry adds no other
+    assumption.
+  - Assumed (opaque) registry entries carry `TrustLabel.assumed id` with a
+    caller-visible assumption id (`ExternContract.assumptionId?`,
+    `ExternEntry.assumptionId?`, `ExternRegistry.assumptions`). An opaque
+    `ExternEntry` has no executable transition (`exec? = none`) and no
+    `VerifiedKernel` (`toKernel = none`), and no theorem claims SeaLean
+    implements it: a successful opaque call requires an explicit
+    `ExternContract.Realized` hypothesis or postcondition witness
+    (`opaque_call_under_assumption`, `AssumedCall`,
+    `externOpaque_step_under_realized`); without one
+    `externExecWith`/`externCallExecWith` faults `undefinedValue`, which
+    `SStepWith.externCallFault` records as the refusal fault (no implementation
+    is claimed). A successful opaque step exists only through `externOpaque`
+    from an explicit witness, and `externOpaque_step_under_realized` yields the
+    postcondition witness together with the `.seq .skip .stop` step state;
+    because `SStepWith` is relational and claims no determinism, both the
+    refusal `externCallFault` and the `externOpaque` step remain derivable when
+    a witness is supplied. An absent entry faults `.unboundVariable` through
+    `externResolveFault`. Extending a registry with an opaque
+    entry records its assumption id (`ExternRegistry.assumptions_extend`);
+    the entry is a new trust assumption, not a proof. The default registry
+    contains no opaque entry.
+  - The World-oriented contract layer in `ExternStep.lean` over
+    `Sealean.Extern.rows` is a separate frozen-inventory projection and trust
+    layer: it dispatches the frozen rows' contracts through
+    `contractCall`/`ExternOracle` over `Sealean.Extern.World`
+    (`externCallExecC`, `externCallExecO`, `contractCall_faithful`,
+    `externCallExecO_faithful`), and its `Realized` hypotheses concern those
+    external rows. The source `ExternRegistry` is a separate typed-call
+    contract layer; the two layers do not duplicate or replace each other's
+    trust assumptions, and `defaultExternRegistry` adds no assumption copied
+    from the World layer. The reconciliation theorems record where they
+    differ: `memcpyPost_footprint` links the source `memcpy` post to
+    `Contracts.copyBytes_frame`, and `allocPost_not_CallEffect_Holds` proves
+    that the World `CallEffect.Holds` fixes `m'.next = m.next` and therefore
+    cannot express an allocation, which is why the source registry carries
+    its own `ExternEffect` and contract vocabulary.
+  - `memcpy` (`externCall "memcpy"`, `externExec`, and the modeled
+    `memcpyEntry` in `defaultExternRegistry`): libc copies `n` bytes
     byte-wise from the source to the destination. The model's obligation is
     that the source range is initialized and the destination range is in
     bounds and writable; it performs the copy one `u8` load and store at a
     time, in increasing offset order. C leaves overlapping ranges undefined,
     and the model's byte order is the analogue of the libc one-pass copy, so no
-    contract may depend on the overlap behaviour. The guarded write's extent is
+    contract may depend on the overlap behaviour. The modeled registry entry's
+    `memcpyPre` refuses overlapping source and destination ranges, putting them
+    outside the contract pre-domain and unspecified by the contract, while the
+    unguarded `copyBytes`/`externExec` still copies sequentially if reached
+    outside the contract. The guarded write's extent is
     proved inside the destination capacity:
     `Contracts.memcpy_guarded_no_write_outside` states that a checked count
     `n.toNat ≤ capacity` plus a successful call through `guardedWrite` changes
@@ -1168,6 +1425,41 @@ semantics it borrows is the same one a compiler would target.
 8. If a compiler claim is ever wanted, add a translation-validation bridge to
    CompCert's Clight rather than a new code generator. That is a separate
    scope decision, not an extension of this document.
+9. The typed library-call contract registry is delivered (`ExternContract`,
+   `ExternRegistry`, `resolveTypedCall`, `checkCallTypes`,
+   `defaultExternRegistry`, section 6): `malloc`, `calloc`, `free`, `realloc`
+   and `memcpy` are modeled entries with proved transitions and effects, a
+   downstream module can extend the registry with an opaque contract carrying
+   a visible assumption id and check/infer calls through it, and missing or
+   mismatched contracts fail by symbol name in the resolution diagnostics.
+   What remains open is the model boundary around this layer: no
+   out-of-memory, `errno`, or null-return branch is modelled (`Mem.alloc` is
+   total and `Mem` carries no `errno`; `FailureEffect` records the declared
+   failure contract only, and out-of-precondition faults stay unspecified);
+   the C frontend (`translateUnit`/`translateUnitWith`) and admission checker
+   remain on `libSig` and are not parameterized by an `ExternRegistry`, so a
+   downstream-only opaque name is registered and checked through the Lean
+   source API (constructing `SStmt.externCall`/`UStmt.externCall`) and no
+   C-text route is advertised for it; and a successful opaque call requires
+   an explicit `ExternContract.Realized` hypothesis or postcondition witness
+   (`AssumedCall`, `externOpaque`), with no executable transition
+   (`exec? = none`) and no runnable oracle for opaque entries; without such a
+   witness `externExecWith`/`externCallExecWith` faults `undefinedValue`,
+   recorded as the `externCallFault` refusal step (no implementation is
+   claimed), while `SStepWith` is relational and claims no determinism, so a
+   supplied witness leaves both the refusal `externCallFault` and the
+   `externOpaque` step derivable. The model boundary also leaves two
+   vocabulary limits explicit: `memcpyPre` restricts the contract to disjoint
+   source and destination ranges, so overlapping copies are outside the
+   pre-domain and unspecified by the contract (the unguarded
+   `copyBytes`/`externExec` still runs sequentially), and `ExternEffect`'s
+   `reads`/`writes` are static `Footprint` annotations rather than runtime
+   read/write sets, with default `∅` for argument-dependent extents and
+   `bufferWrites` naming written parameter indices while dynamic extents live
+   in `pre`/`post`, since no dynamic footprint field is added. A World-layer
+   `CallEffect` vocabulary
+   that can express allocation also remains open
+   (`allocPost_not_CallEffect_Holds`).
 
 ## References
 

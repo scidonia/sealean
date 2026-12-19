@@ -18,6 +18,13 @@ The result types are the declarations' result types at the LP64 target. The
 one deliberate difference is `memcpy`, whose pinned declaration returns
 `void *` while the source layer binds its result as `void`; the entry keeps
 that earlier binding.
+
+`realloc` is not a frozen-table row (`libSig "realloc" = none`); its contract
+is supplied as a default-registry entry by
+`Sealean/C/Source/ExternContract.lean`. The default registry agrees with the
+frozen rows for `malloc`, `calloc`, `free` and `memcpy`
+(`registry_signatures_agree_frozen`), and the frozen counts remain unchanged
+at 87 entries and 85 frozen.
 -/
 
 import Sealean.C.Source.Typing
@@ -65,6 +72,16 @@ kinds and the `void` result it already had. -/
 theorem libSig_witness_memcpy_unchanged :
     libSig "memcpy" = some ([.objPtr, .objPtr, .size], .void) := by
   rfl
+
+/-- `realloc` is not a row of the frozen signature table. -/
+theorem libSig_realloc_none : libSig "realloc" = none := by
+  unfold libSig
+  decide
+
+/-- The default contract registry agrees with the frozen signature table and
+supplies the two-argument `realloc` signature without changing it. -/
+theorem registry_signatures_agree_frozen : libSig "realloc" = none ∧ resolveTypedCall defaultExternRegistry "malloc" = .ok ([.size], .ptr .void) ∧ resolveTypedCall defaultExternRegistry "calloc" = .ok ([.size, .size], .ptr .void) ∧ resolveTypedCall defaultExternRegistry "free" = .ok ([.objPtr], .void) ∧ resolveTypedCall defaultExternRegistry "realloc" = .ok ([.objPtr, .size], .ptr .void) ∧ resolveTypedCall defaultExternRegistry "memcpy" = .ok ([.objPtr, .objPtr, .size], .void) := by
+  refine ⟨libSig_realloc_none, ?_, ?_, ?_, ?_, ?_⟩ <;> rfl
 
 /-! ## Axiom census -/
 
