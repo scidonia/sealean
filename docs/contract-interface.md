@@ -48,10 +48,12 @@ Only the declarations listed here are stable. Internal helpers (such as
 The reused component types named on these declarations are imported from
 `Sealean.C.Source`: `SliceInputs`, `LayoutRegistry`, `shippedRegistry`,
 `LayoutRegistry.extend`, `ExternContract`, `ExternEntry`, `ExternRegistry`,
-`ExternContract.Realized`, `AssumptionId`, `TrustLabel`, `SourceResult`,
-`CReturns` and `AllMaximalSourceRunsReturn`. `checkProgramWith` is the
-layout-registry program checker, and `checkProgramWithExtern` is the
-registry-aware checker.
+`ExternContract.Realized`, `AssumptionId` and `TrustLabel`. `SourceResult`,
+`CReturns` and `AllMaximalSourceRunsReturn` are defined in the JSON-free
+`Sealean.C.Source.SourceRun` module, which `Sealean.External.Compose` imports
+directly and which `Sealean.C.Source.Theorem` imports so the names remain
+reachable through `Theorem`. `checkProgramWith` is the layout-registry program
+checker, and `checkProgramWithExtern` is the registry-aware checker.
 
 ## 2. Supplying layouts and prelude
 
