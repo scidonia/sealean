@@ -86,21 +86,24 @@ def ReferenceResult (bs : Json.Bytes) (cap : Nat) : Option Json.Observation :=
 def ReturnedStatusAgrees (bs : Json.Bytes) (cap : Nat) (r : SourceResult) : Prop :=
   r.v = .int (Json.Abi.statusCode (Sealean.Examples.refStatus bs cap) : Int)
 
-/-- **The shipped source-entry contract type.** Every source-admitted
+/-- **The public source-entry contract for a program `p`.** Every source-admitted
 `json_parse` call has a return, every maximal run returns the same value and
 heap, no run faults, the written region and the input bytes are preserved, the
 returned word is the policy's status code, and the final heap decodes to the
-reference observation. S5 proves this `Prop` as
-`shipped_json_parse_c_correct`; this module only fixes the type. -/
-def ShippedJsonParseCCorrect : Prop :=
+reference observation. -/
+def PublicContract (p : Program) : Prop :=
   ∀ (args : List Val) (m : Mem) (bs : Json.Bytes) (cap : Nat),
-    SourceAdmittedCall shippedProgram args m bs cap →
+    SourceAdmittedCall p args m bs cap →
       ∃ r : SourceResult,
-        CReturns shippedProgram "json_parse" args m r ∧
-          AllMaximalSourceRunsReturn shippedProgram "json_parse" args m r ∧
+        CReturns p "json_parse" args m r ∧
+          AllMaximalSourceRunsReturn p "json_parse" args m r ∧
           InputAndCallerFramePreserved args m r.mem ∧
           ReturnedStatusAgrees bs cap r ∧
           DecodePublicResult args r = ReferenceResult bs cap
+
+/-- The shipped parser's contract: the generic public contract at the shipped
+program. -/
+def ShippedJsonParseCCorrect : Prop := PublicContract shippedProgram
 
 /-! ## Non-vacuity witnesses -/
 

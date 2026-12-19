@@ -67,12 +67,14 @@ example :
       simpa using hw1
   · simpa [DecodePublicResult, callArgs] using hdec
 
-private theorem source_entry_public_data (cap : Nat) (bs : Bytes)
-    (args : List Val) (m : Mem) (hcall : sourceAdmittedCall cap bs args m) :
+private theorem source_entry_public_data (p : Program)
+    (hentry : EntryCompositionShape p) (hhelp : SourceHelperRuns p)
+    (cap : Nat) (bs : Bytes) (args : List Val) (m : Mem)
+    (hcall : sourceAdmittedCall cap bs args m) :
     ∃ r : SourceResult,
-      CReturns shippedProgram "json_parse" args m r ∧
+      CReturns p "json_parse" args m r ∧
       r.v = .int (Json.Abi.statusCode (refStatus bs cap) : Int) ∧
-      AllMaximalSourceRunsReturn shippedProgram "json_parse" args m r ∧
+      AllMaximalSourceRunsReturn p "json_parse" args m r ∧
       (∃ (db tb : Block) (do' to' : Offset) (n : Nat),
         args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
         n = bs.length ∧
@@ -86,11 +88,11 @@ private theorem source_entry_public_data (cap : Nat) (bs : Bytes)
   obtain ⟨_, _, _, _, n0, _, hn0, h2, _, _, _, hinp, _, _⟩ := hcallKeep
   obtain ⟨h30₀, -, -⟩ := hinp
   have h30 : bs.length < 2 ^ 30 := hn0 ▸ h30₀
-  have hsum : SourceSummarySteps cap bs args m :=
-    Sealean.C.Source.sourceSummarySteps_holds cap bs args m sourceHelperRuns_shipped hcall
+  have hsum : SourceSummarySteps p cap bs args m :=
+    Sealean.C.Source.sourceSummarySteps_holds p cap bs args m hhelp hcall
   obtain ⟨r, hCR, hv, hAll, db, tb, do', to', n, hargs, hn, hframe16, hin, hother,
     hload0, hload1, htape⟩ :=
-    sourceSummarySteps_CReturns cap bs args m hcall hsum
+    sourceSummarySteps_CReturns p cap bs args m hentry hcall hsum
   have hpub : publicWords r.mem tb to' bs cap ∧
       decodePublicResult r.mem tb to' = some (cEntryObservation bs cap) :=
     public_decode_of_summary h30 hload0 hload1 htape
@@ -99,13 +101,19 @@ private theorem source_entry_public_data (cap : Nat) (bs : Bytes)
   · rw [hargs]
     simpa [DecodePublicResult, ReferenceResult] using hpub.2
 
-theorem shipped_json_parse_c_correct : ShippedJsonParseCCorrect := by
-  unfold ShippedJsonParseCCorrect
+theorem publicContract_of_helper_runs (p : Program)
+    (hentry : EntryCompositionShape p) (hhelp : SourceHelperRuns p) :
+    PublicContract p := by
+  unfold PublicContract
   intro args m bs cap hcall
   obtain ⟨r, hCR, hv, hAll, db, tb, do', to', n, hargs, hn, hframe, hin, hwords,
     htape, hdec⟩ :=
-    source_entry_public_data cap bs args m hcall.2
+    source_entry_public_data p hentry hhelp cap bs args m hcall.2
   exact ⟨r, hCR, hAll, ⟨db, tb, do', to', n, cap, hargs, hframe, hin⟩, hv, hdec⟩
+
+theorem shipped_json_parse_c_correct : ShippedJsonParseCCorrect :=
+  publicContract_of_helper_runs shippedProgram entryCompositionShape_shipped
+    sourceHelperRuns_shipped
 
 theorem shipped_json_parse_c_public_decode (cap : Nat) (bs : Bytes)
     (args : List Val) (m : Mem)
@@ -119,7 +127,8 @@ theorem shipped_json_parse_c_public_decode (cap : Nat) (bs : Bytes)
         ((refLex bs).take (refLexCount bs cap)) ∧
       DecodePublicResult args r = ReferenceResult bs cap := by
   obtain ⟨r, hCR, -, -, db, tb, do', to', n, hargs, hn, -, -, hwords, htape, hdec⟩ :=
-    source_entry_public_data cap bs args m hcall.2
+    source_entry_public_data shippedProgram entryCompositionShape_shipped
+      sourceHelperRuns_shipped cap bs args m hcall.2
   exact ⟨r, db, tb, do', to', n, hCR, hargs, hn, hwords, htape, hdec⟩
 
 theorem shipped_json_parse_c_reference_agreement (cap : Nat) (bs : Bytes)
@@ -135,7 +144,9 @@ theorem shipped_json_parse_c_reference_agreement (cap : Nat) (bs : Bytes)
       (refStatus bs cap ≠ .ok →
         (cEntryObservation bs cap).status = refStatus bs cap ∧
           (cEntryObservation bs cap).refusal = some ⟨0, 0, 0, 0⟩) := by
-  obtain ⟨r, -, -, -, hblock⟩ := source_entry_public_data cap bs args m hcall.2
+  obtain ⟨r, -, -, -, hblock⟩ :=
+    source_entry_public_data shippedProgram entryCompositionShape_shipped
+      sourceHelperRuns_shipped cap bs args m hcall.2
   obtain ⟨db, tb, do', to', n, hargs, hn, hframe, hin, hwords, htape, hdec⟩ := hblock
   refine ⟨r, hdec, ?_, ?_⟩
   · intro hst
@@ -181,6 +192,8 @@ theorem shipped_json_parse_c_witness :
 
 /-! ## Axiom census -/
 
+#print axioms Sealean.C.Source.publicContract_of_helper_runs
+#print axioms source_entry_public_data
 #print axioms Sealean.C.Source.shipped_json_parse_c_correct
 #print axioms Sealean.C.Source.shipped_json_parse_c_public_decode
 #print axioms Sealean.C.Source.shipped_json_parse_c_reference_agreement
