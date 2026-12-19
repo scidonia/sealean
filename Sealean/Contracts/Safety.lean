@@ -2,7 +2,7 @@
 Generic safety laws over the C contract layer: a guarded write-extent law, the
 loop/prefix induction over a sequence of byte writes, disjoint-frame
 composition, overflow-checked length arithmetic, the `Verified` no-fault link,
-and the `memcpy` and Pillow `ScanlineRead` instances.
+and the `memcpy` instance.
 
 These are model-level statements under the admissions and trust boundaries of
 `docs/c-semantics.md` section 9: the heap is the abstract block/byte model, and
@@ -18,7 +18,6 @@ import Sealean.Contracts.Frame
 import Sealean.C.Source.Exec
 import Sealean.Proofs.Hoare
 import Sealean.Semantics.Alloc
-import Sealean.Pillow.Jpeg.Contract
 
 namespace Sealean.Contracts
 
@@ -423,70 +422,6 @@ theorem stage1Compose_safety :
         v = .int 53) ∧
       FaultFree stage1ComposeFunc stage1ComposeContract :=
   verified_safety stage1Compose_totalCorrect (fun _ _ _ _ hv => hv.2.1)
-
-/-! ## The Pillow `ScanlineRead` instance -/
-
-theorem scanline_guard_admits (xsize bytes : Nat) (outputWidth : UInt32)
-    (components : Nat) (hc : components ≤ Sealean.Pillow.Jpeg.intMax)
-    (hg : ¬ Sealean.Pillow.Jpeg.guardFires xsize bytes outputWidth components) :
-    writeAdmitted
-      (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written
-      bytes = true :=
-  (writeAdmitted_iff).mpr
-    (Sealean.Pillow.Jpeg.guard_pass_scanline_fits xsize bytes outputWidth components hc hg)
-
-theorem scanline_guarded_no_write_outside
-    (xsize bytes : Nat) (outputWidth : UInt32) (components : Nat)
-    (block : Block) (off : Offset)
-    (hc : components ≤ Sealean.Pillow.Jpeg.intMax)
-    (hg : ¬ Sealean.Pillow.Jpeg.guardFires xsize bytes outputWidth components)
-    {exec : Mem → Except Fault (Mem × Val)} {m m' : Mem} {v : Val}
-    (hexact : ∀ (m₀ m₁ : Mem) (v₁ : Val), exec m₀ = .ok (m₁, v₁) →
-      ExactExtent block off
-        (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written
-        m₀ m₁)
-    (h : guardedWrite
-      ⟨block, off,
-        (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written,
-        bytes⟩ exec m = .ok (m', v)) :
-    agreesOutside m m' (Footprint.range block off bytes) := by
-  have hw : (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written
-      ≤ bytes :=
-    Sealean.Pillow.Jpeg.guard_pass_scanline_fits xsize bytes outputWidth components hc hg
-  have hexec : exec m = .ok (m', v) := by
-    rw [guardedWrite_admits (w := ⟨block, off,
-      (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written,
-      bytes⟩) hw] at h
-    exact h
-  exact guardedWrite_within (w := ⟨block, off,
-    (Sealean.Pillow.Jpeg.ScanlineRead.success outputWidth.toNat components).written,
-    bytes⟩) (hexact m m' v hexec) h
-
-theorem scanline_pass_witness :
-    agreesOutside Mem.empty Mem.empty (Footprint.range 1 0 600) := by
-  refine scanline_guarded_no_write_outside
-    (xsize := 600) (bytes := 600)
-    (outputWidth := Sealean.Pillow.Jpeg.passOutputWidth) (components := 1)
-    (block := 1) (off := 0)
-    (exec := fun m => .ok (m, .undef))
-    (m := Mem.empty) (m' := Mem.empty) (v := .undef)
-    (by decide) Sealean.Pillow.Jpeg.pass_guard_passes ?_ ?_
-  · intro m₀ m₁ v₁ hexec
-    cases hexec
-    intro b o _
-    rfl
-  · rw [guardedWrite_admits (w := ⟨1, 0,
-      (Sealean.Pillow.Jpeg.ScanlineRead.success Sealean.Pillow.Jpeg.passOutputWidth.toNat 1).written,
-      600⟩) (by decide : (Sealean.Pillow.Jpeg.ScanlineRead.success
-        Sealean.Pillow.Jpeg.passOutputWidth.toNat 1).written ≤ 600)]
-
-theorem sof3_scanline_rejected :
-    writeAdmitted
-      (Sealean.Pillow.Jpeg.ScanlineRead.success Sealean.Pillow.Jpeg.sof3OutputWidth.toNat
-        Sealean.Pillow.Jpeg.sof3Components).written Sealean.Pillow.Jpeg.sof3Bytes = false := by
-  unfold writeAdmitted
-  rw [decide_eq_false_iff_not]
-  decide
 
 /-! ## The source `memcpy` instance -/
 
