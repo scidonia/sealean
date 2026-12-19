@@ -121,7 +121,7 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   | `C/Source/HelperRuns.lean` | 4 | `C/Source/HelperRuns.lean:13815` |
   | `C/Source/Theorem.lean` | 3 | `C/Source/Theorem.lean:67` |
   | `Checks.lean` | 2 | `Checks.lean:376` |
-  | `C/Source/Public.lean` | 2 | `C/Source/Public.lean:79` |
+  | `C/Source/Public.lean` | 2 | `C/Source/Public.lean:81` |
   | `Semantics/Call.lean` | 1 | `Semantics/Call.lean:141` |
   | `Contracts/Assertion.lean` | 1 | `Contracts/Assertion.lean:149` |
 
@@ -141,7 +141,7 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   Per file, with the first occurrence (counts sum to 43): `ParserSlice` 12 at
   `784`; `ParserScalars` 11 at `5013`; `Compose` 6 at `1084`; `CBoundary` 4 at
   `1248`; `CallPath` 4 at `805`; `ParserFull` 3 at `9304`; `Checks` 2 at `376`;
-  `Public` 1 at `98`.
+  `Public` 1 at `100`.
 
 - **`inBounds`.** 226 occurrences over 219 lines across 12 files. Per file,
   with the first occurrence (counts sum to 226): `ParserScalars` 58 at `806`;
