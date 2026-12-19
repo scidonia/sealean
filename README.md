@@ -136,6 +136,32 @@ or reachability claim is made.
 - [docs/pinned-slice.md](docs/pinned-slice.md) — the reusable source-pinned slice reader and mutation control.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
 
+## External contract interface
+
+`Sealean.External` is the stable downstream contract interface for external
+proof layers. A downstream Lean library supplies explicit layouts and prelude
+through `ExternalInputs` (converted unchanged to `SliceInputs`), declares an
+opaque primitive with `OpaquePrimitive`, imports a small admitted body through
+the existing pinned-slice or candidate entry points, and consumes and composes
+the body's sequential `SingleThreadTheorem` with `NamedAssumption` values and
+`TrustBoundary` metadata through `composeExternal`. Opaque primitives are
+Lean-level contracts carrying an explicit assumption id and an explicit
+`ExternContract.Realized` hypothesis; the interface records assumptions and
+never discharges them. It adds no new semantics or dependency: the model
+remains single-threaded and sequential only, with no concurrency, thread,
+weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or
+C-source correspondence is claimed; downstream opaque names have no C-text
+route. The full API, trust-boundary statements and non-claims are in
+[docs/contract-interface.md](docs/contract-interface.md). The external check,
+[tests/external/check.sh](tests/external/check.sh), is:
+
+```bash
+nix develop "path:$PWD" -c bash tests/external/check.sh
+```
+
+`tests/external/check.sh --docs` verifies the documented tokens in this
+README and `docs/contract-interface.md`.
+
 ## newuidmap
 
 The newuidmap authorization theory is a model-level Lean development of the UID-map
