@@ -133,15 +133,15 @@ private def candidateErrorReason (e : CandidateError) : String :=
   | .missingEntry => e.detail
   | .wrongSignature => e.detail
 
-private def candidateSigTy : Expr :=
+private def candidateSigTy : Lean.Expr :=
   mkApp2 (mkConst ``Prod [0, 0])
     (mkApp (mkConst ``List [0]) (mkConst ``STy))
     (mkConst ``STy)
 
 /-- Elaborate a term against `ty` in the current term context and evaluate it,
 returning both the elaborated expression and the evaluated value. -/
-private unsafe def candidateEvalTermUnsafe (α : Type) (ty : Expr) (stx : Syntax) :
-    TermElabM (Expr × α) := do
+private unsafe def candidateEvalTermUnsafe (α : Type) (ty : Lean.Expr) (stx : Syntax) :
+    TermElabM (Lean.Expr × α) := do
   let e ← Term.elabTermEnsuringType stx (some ty)
   Term.synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e
@@ -150,8 +150,8 @@ private unsafe def candidateEvalTermUnsafe (α : Type) (ty : Expr) (stx : Syntax
   pure (e, v)
 
 @[implemented_by candidateEvalTermUnsafe]
-private opaque candidateEvalTerm (α : Type) (ty : Expr) (stx : Syntax) :
-    TermElabM (Expr × α) :=
+private opaque candidateEvalTerm (α : Type) (ty : Lean.Expr) (stx : Syntax) :
+    TermElabM (Lean.Expr × α) :=
   throwError "candidateProgram: term evaluation is unavailable"
 
 private def suffixName (n : Name) (suffix : String) : Name :=
@@ -166,7 +166,7 @@ private def runCandidateProgram (nm : Syntax) (entryTerm sigTerm srcTerm : Synta
   let progName := Name.appendCore ns raw
   let checkName := suffixName progName "_check"
   let typedName := suffixName progName "_typed"
-  let eval (α : Type) (ty : Expr) (stx : Syntax) : CommandElabM (Expr × α) := do
+  let eval (α : Type) (ty : Lean.Expr) (stx : Syntax) : CommandElabM (Lean.Expr × α) := do
     try
       liftTermElabM do candidateEvalTerm α ty stx
     catch ex =>
