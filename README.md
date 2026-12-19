@@ -170,11 +170,20 @@ because the consumer census found no consumer requiring it.
 
 ## Build
 
+Every command runs through the flake; no activated shell is needed.
+
 ```bash
-lake build          # Lean 4.35.0 via lean-toolchain
-bash tests/checks/axioms.sh
-bash tools/check_parser_source.sh --gate
+nix develop "path:$PWD" -c lake build
+nix develop "path:$PWD" -c bash tests/checks/axioms.sh
+nix develop "path:$PWD" -c bash tools/check_parser_source.sh --gate
 ```
+
+`path:$PWD` names the flake source explicitly, so an uncommitted tree is
+exercised. The flake builds the official Lean 4.35.0 release that
+`lean-toolchain` names and puts it in a dev shell with a C compiler, `clang`,
+cmake, GNU make, `pkg-config`, and Python with `setuptools` and `pybind11`.
+`nix flake check` checks the flake's outputs; it builds no library and proves
+no behavior. `nix fmt` runs the configured formatters.
 
 `lake build` compiles the semantics, the executable checks in
 `Sealean/Checks.lean`, and the worked contracts. The axiom check re-elaborates

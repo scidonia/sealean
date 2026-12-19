@@ -1,16 +1,27 @@
 # Repository instructions
 
-Pins: Lean `4.35.0` (`lean-toolchain`). There are no Lake dependencies and no
-nix dev shell; `lake build` is the whole build.
+Pins: Lean `4.35.0` (`lean-toolchain`). There are no Lake dependencies. The
+flake builds that exact official release and provides it in the dev shell.
 
 ## Build and checks
 
-- Build: `lake build`. With an elan install, invoke `~/.elan/bin/lake` or put
-  `~/.elan/bin` on `PATH` so `lean-toolchain` selects 4.35.0.
-- Axiom and executable checks: `bash tests/checks/axioms.sh`. It re-elaborates
-  `Sealean/Checks.lean`, runs the `#guard` facts, and requires every
-  `#print axioms` report to name only the allowed set. `LAKE=/path/to/lake` may
-  be set when the pinned `lake` is not on `PATH`.
+- Run every command that needs the toolchain through the flake, never an activated
+  shell: prefix each command below with `nix develop "path:$PWD" -c`, for example
+  `nix develop "path:$PWD" -c lake build` and
+  `nix develop "path:$PWD" -c bash tests/checks/axioms.sh`. The shell provides the
+  pinned Lean release, a C compiler, `clang`, `cmake`, GNU make, `pkg-config`, and a
+  Python with `setuptools` and `pybind11` for the Pillow native check. `path:$PWD`
+  names the flake source explicitly, so an uncommitted tree is exercised. Where the
+  flake cannot be built, run the same commands with the toolchain `lean-toolchain`
+  names and say which of the two ran.
+- Build: `nix develop "path:$PWD" -c lake build`. `lake build` is the whole build:
+  it compiles the semantics, the executable checks in `Sealean/Checks.lean`, and the
+  worked contracts. `nix flake check` checks the flake's outputs; it builds no
+  library and proves no behavior. `nix fmt` runs the configured formatters.
+- Axiom and executable checks: `nix develop "path:$PWD" -c bash tests/checks/axioms.sh`.
+  It re-elaborates `Sealean/Checks.lean`, runs the `#guard` facts, and requires every
+  `#print axioms` report to name only the allowed set. `LAKE=/path/to/lake` may be
+  set when the pinned `lake` is not on `PATH`.
 - ABI harness: `bash tests/checks/abi.sh`. It compiles the pinned parser with a
   stock C compiler and runs the ten smoke cases from `tests/abi/abi_smoke.c`;
   `CC` selects the compiler and defaults to `cc`, and the harness needs a C
