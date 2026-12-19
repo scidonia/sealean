@@ -903,6 +903,7 @@ bash tests/frontend/check.sh --unit     # the seven shipped-unit rows
 bash tests/frontend/check.sh --refusals # the 65 refusal rows and their twins
 bash tests/frontend/check.sh --controls # the three mutation controls
 bash tests/frontend/check.sh --docs     # the page-completeness row
+bash tests/frontend/check.sh --directives # the 23 directive rows and their refusals
 ```
 
 The harness needs only Lean and the staged decoder. It does not need gcc, the
