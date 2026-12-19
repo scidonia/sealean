@@ -20,10 +20,13 @@ the term they produced, so the annotations the reader picked are checked rather
 than trusted.
 
 Assignment is type-based, as C's assignment conversion is: the identity, any
-integer-to-integer conversion, or two identical pointer types. Whether a
-particular conversion preserves the value is a fact about a run, not a typing
-premise; the shipped bodies assign `int` expressions to `uint64_t` locals, and
-that conversion is an integer conversion whatever the value.
+integer-to-integer conversion, two identical pointer types, or the `void *`
+object-pointer conversions in both directions (`Assignable.voidPtr` and
+`Assignable.ptrVoid`). The decision procedure `assignable` admits those pairs
+and `assignable_sound` proves it sound. Whether a particular conversion
+preserves the value is a fact about a run, not a typing premise; the shipped
+bodies assign `int` expressions to `uint64_t` locals, and that conversion is
+an integer conversion whatever the value.
 
 The judgment also types the added forms: a `block` body under its declarations
 with the *enclosing* environment as the conclusion and a freshness side
@@ -35,9 +38,21 @@ array-to-pointer decay in `Assignable` and in `LibAssignable.objArray` for a
 library object-pointer parameter. `constEval` folds the constant fragment and
 `constTrue` decides a static assertion's condition; `constEval_sound` states
 that the constant value is the runtime value.
+
+Library calls can also be resolved through a typed-call contract registry:
+`resolveTypedCall` looks a symbol up in an `ExternRegistry` and requires its
+contract signature to agree with `libSig` where the frozen table declares the
+name, and `checkCallTypes` checks argument count, argument types and
+destination assignability with named `ResolveError` diagnostics. The
+registry-aware forms `StmtTypingWithExtern`/`checkStmtWithExtern`/
+`inferStmtWithExtern` (with `FuncTypingWithExtern`, `ProgramTypingWithExtern`,
+`checkProgramWithExtern`, `inferFuncWithExtern` and
+`inferProgramWithExtern`) use that resolution rule; the shipped `*With` and
+bare forms remain on `libSig`.
 -/
 
 import Sealean.C.Source.Syntax
+import Sealean.C.Source.ExternContract
 
 namespace Sealean.C.Source
 
@@ -111,8 +126,11 @@ inductive UStmt where
   | doWhile (body : UStmt) (c : UExpr)
   | ret (e : Option UExpr)
   | call (f : String) (args : List UExpr) (dest : Option VarName)
-  /-- A library call; the callee is a `libSig` name, so no program function is
-  looked up. -/
+  /-- A library call, so no program function is looked up. Legacy inference
+  (`inferStmt`/`inferProgram`) resolves the callee through `libSig`; registry-
+  aware inference (`inferStmtWithExtern`/`inferProgramWithExtern`) resolves it
+  through the supplied `ExternRegistry`, admitting downstream-only names absent
+  from `libSig`. -/
   | externCall (name : String) (args : List UExpr) (dest : Option VarName)
 deriving Repr
 
@@ -159,9 +177,10 @@ def lookupSig (sigs : List FuncSig) (f : String) : Option (STy × List STy) :=
 
 /-- C's assignment conversion, as a relation: the identity, any
 integer-to-integer conversion, two identical pointer types (`const` having
-been dropped), and array-to-pointer decay of an array to a pointer to its
-element type. Integer/pointer mixing is not assignable; identity is the only
-array-to-array pair, and no admitted lvalue has an array type. -/
+been dropped), array-to-pointer decay of an array to a pointer to its element
+type, and the `void *` object-pointer conversions in both directions.
+Integer/pointer mixing is not assignable; identity is the only array-to-array
+pair, and no admitted lvalue has an array type. -/
 inductive Assignable : STy → STy → Prop where
   /-- A type is assignable to itself. -/
   | refl (t : STy) : Assignable t t
@@ -170,11 +189,16 @@ inductive Assignable : STy → STy → Prop where
       Assignable s d
   /-- An array decays to a pointer to its element type. -/
   | decay {t : STy} {n : Nat} : Assignable (.array t n) (.ptr t)
+  /-- A `void *` value converts to any object-pointer type. -/
+  | voidPtr {t : STy} : Assignable (.ptr .void) (.ptr t)
+  /-- Any object-pointer value converts to `void *`. -/
+  | ptrVoid {t : STy} : Assignable (.ptr t) (.ptr .void)
 
 /-- The decision procedure for `Assignable`. -/
 def assignable (src dst : STy) : Bool :=
   decide (src = dst) || (src.isIntegral && dst.isIntegral) ||
     (match src, dst with
+     | .ptr τ, .ptr σ => decide (τ = σ) || decide (τ = .void) || decide (σ = .void)
      | .array τ _, .ptr σ => decide (τ = σ)
      | _, _ => false)
 
@@ -191,12 +215,36 @@ theorem assignable_sound {src dst : STy} (h : assignable src dst = true) :
       exact Assignable.refl _
     · rw [Bool.and_eq_true] at h
       exact Assignable.integral h.1 h.2
-  · split at h
-    · rename_i τ n σ
-      rw [decide_eq_true_eq] at h
-      cases h
-      exact Assignable.decay
-    · simp at h
+  · cases src with
+    | ptr τ =>
+        cases dst with
+        | ptr σ =>
+            rw [Bool.or_eq_true] at h
+            rcases h with h | h
+            · rw [Bool.or_eq_true] at h
+              rcases h with h | h
+              · rw [decide_eq_true_eq] at h
+                cases h
+                exact Assignable.refl _
+              · rw [decide_eq_true_eq] at h
+                cases h
+                exact Assignable.voidPtr
+            · rw [decide_eq_true_eq] at h
+              cases h
+              exact Assignable.ptrVoid
+        | _ => simp at h
+    | array τ n =>
+        cases dst with
+        | ptr σ =>
+            rw [decide_eq_true_eq] at h
+            cases h
+            exact Assignable.decay
+        | _ => simp at h
+    | _ => simp at h
+
+/-- A `void *` value is assignable to a `uint8_t *` destination. -/
+theorem void_ptr_assignable : assignable (.ptr .void) (.ptr .u8) = true := by
+  decide
 
 /-- C's explicit cast, as a relation: any integral type converts to any
 integral type, and any object pointer converts to any object pointer. The
@@ -372,17 +420,6 @@ example : layoutOK 48 8 passwdFields = true := by decide
 example : layoutOK 24 8 mapRangeFields = true := by decide
 example : structInfo "passwd" = some (48, 8, passwdFields) := by decide
 example : structInfo "map_range" = some (24, 8, mapRangeFields) := by decide
-
-/-- A library parameter's kind: an object pointer (any pointer type), a size
-value (any integral type), or a trailing varargs position (any number of
-further arguments, none subject to a declared parameter conversion). -/
-inductive LibParam where
-  | objPtr
-  | size
-  /-- A trailing varargs position: any number of further arguments, each
-  typed at its own type and subject to no declared parameter conversion. -/
-  | varargs
-deriving Repr, DecidableEq
 
 /-- The declared parameter count of a signature: the parameters before a
 trailing varargs position. -/
@@ -579,6 +616,68 @@ theorem libAssignable_sound {p : LibParam} {t : STy} (h : libAssignable p t = tr
 
 example : libAssignable .size .u64 = true := by decide
 example : libAssignable .varargs .u64 = false := by decide
+
+/-! ## Typed call resolution -/
+
+/-- The signature a call to `name` resolves to through a registry: the
+registered contract's signature, which must agree with `libSig` where the
+frozen table declares the name. A registered entry that disagrees with the
+frozen signature is a mismatch, and a name with no entry is unregistered. -/
+def resolveTypedCall (R : ExternRegistry) (name : String) :
+    Except ResolveError (List LibParam × STy) :=
+  match R.lookup name with
+  | none => .error (.unregistered name)
+  | some e =>
+      let cs := (e.contract.params, e.contract.result)
+      match libSig name with
+      | some s => if s = cs then .ok cs else .error (.signatureMismatch name)
+      | none => .ok cs
+
+/-- A successful resolution names a registry entry with the resolved signature
+and agrees with the frozen signature table where it declares the name. -/
+theorem resolveTypedCall_sound {R : ExternRegistry} {name : String} {ps : List LibParam} {ret : STy} (h : resolveTypedCall R name = .ok (ps, ret)) : ∃ e : ExternEntry, R.lookup name = some e ∧ e.contract.params = ps ∧ e.contract.result = ret ∧ (∀ sig : List LibParam × STy, libSig name = some sig → sig = (ps, ret)) := by
+  unfold resolveTypedCall at h
+  cases hl : R.lookup name with
+  | none => simp [hl] at h
+  | some e =>
+      cases hs : libSig name with
+      | none =>
+          simp only [hl, hs] at h
+          cases h
+          exact ⟨e, rfl, rfl, rfl, fun sig hsig => by cases hsig⟩
+      | some s =>
+          by_cases hEq : s = (e.contract.params, e.contract.result)
+          · simp only [hl, hs, hEq, ite_true] at h
+            cases h
+            refine ⟨e, rfl, rfl, rfl, ?_⟩
+            intro sig hsig
+            have hsig' : s = sig := Option.some.inj hsig
+            exact hsig'.symm.trans hEq
+          · simp only [hl, hs, hEq, ite_false] at h
+            cases h
+
+/-- Check argument and destination types against a call's resolved contract. -/
+def checkCallTypes (R : ExternRegistry) (name : String) (argTys : List STy) (dest : Option STy) : Except ResolveError Unit := do
+  let (ps, ret) ← resolveTypedCall R name
+  let declared := ps.length - (if isVariadic ps then 1 else 0)
+  if argTys.length < declared ||
+      (!isVariadic ps && declared < argTys.length) then
+    .error (.argCountMismatch name declared argTys.length)
+  else
+    let rec go (i : Nat) : List STy → List LibParam → Except ResolveError Unit
+      | [], [] => .ok ()
+      | [], [.varargs] => .ok ()
+      | _ :: ts, [.varargs] => go (i + 1) ts [.varargs]
+      | t :: ts, p :: ps =>
+          if libAssignable p t then go (i + 1) ts ps
+          else .error (.argTypeMismatch name i p t)
+      | ts, ps => .error (.argCountMismatch name ps.length ts.length)
+    go 0 argTys ps
+  match dest with
+  | none => pure ()
+  | some t =>
+      if assignable ret t then pure ()
+      else .error (.resultMismatch name ret t)
 
 /-! ## The typing judgment -/
 
@@ -1101,6 +1200,78 @@ inductive ProgramTypingWith (L : LayoutRegistry) (p : Program) : Prop where
 abbrev ProgramTyping (p : Program) : Prop :=
   ProgramTypingWith shippedRegistry p
 
+/-! ## Registry-aware typing judgments -/
+
+/-- Statement typing under a supplied layout registry and extern contract
+registry: `s` is well typed in `Γ` and leaves the environment `Γ'`. The
+extern-call rules resolve the call's signature through `resolveTypedCall` on
+the supplied contract registry. -/
+inductive StmtTypingWithExtern (L : LayoutRegistry) (R : ExternRegistry) (p : Program) (rt : STy) :
+    EnvT → SStmt → EnvT → Prop where
+  | skip {Γ : EnvT} : StmtTypingWithExtern L R p rt Γ .skip Γ
+  | seq {Γ Γ₁ Γ' : EnvT} {a b : SStmt} (ha : StmtTypingWithExtern L R p rt Γ a Γ₁)
+      (hb : StmtTypingWithExtern L R p rt Γ₁ b Γ') :
+      StmtTypingWithExtern L R p rt Γ (.seq a b) Γ'
+  | decl {Γ : EnvT} {x : VarName} {t : STy} {e : SExpr}
+      (he : ExprTypingWith L Γ e e.ty)
+      (ha : Assignable e.ty t) (hna : t.isArray = false) :
+      StmtTypingWithExtern L R p rt Γ (.decl x t e) ((x, t) :: Γ)
+  | declCell {Γ : EnvT} {x : VarName} {t : STy} (hsz : 0 < STy.sizeOf t) :
+      StmtTypingWithExtern L R p rt Γ (.declCell x t) ((x, .ptr t) :: Γ)
+  | declArray {Γ : EnvT} {x : VarName} {t : STy} {n : Nat}
+      {init : Option (List SExpr)} (hn : 0 < n) (hsz : 0 < STy.sizeOf t)
+      (hi : t.isIntegral = true) (hinit : InitTypingWith L Γ t n init) :
+      StmtTypingWithExtern L R p rt Γ (.declArray x t n init) ((x, .array t n) :: Γ)
+  | block {Γ Γ' : EnvT} {body : SStmt}
+      (hb : StmtTypingWithExtern L R p rt Γ body Γ') (hf : freshDecls Γ body = true) :
+      StmtTypingWithExtern L R p rt Γ (.block body) Γ
+  | assign {Γ : EnvT} {lv : SLValue} {e : SExpr}
+      (hl : LValueTypingWith L Γ lv lv.ty)
+      (he : ExprTypingWith L Γ e e.ty) (ha : Assignable e.ty lv.ty) :
+      StmtTypingWithExtern L R p rt Γ (.assign lv e) Γ
+  | ite {Γ : EnvT} {c : SExpr} {t e : SStmt} (hc : ExprTypingWith L Γ c c.ty)
+      (hs : c.ty.isScalar = true) (ht : StmtTypingWithExtern L R p rt Γ t Γ)
+      (he : StmtTypingWithExtern L R p rt Γ e Γ) :
+      StmtTypingWithExtern L R p rt Γ (.ite c t e) Γ
+  | loop {Γ : EnvT} {c : SExpr} {body : SStmt} (hc : ExprTypingWith L Γ c c.ty)
+      (hs : c.ty.isScalar = true) (hb : StmtTypingWithExtern L R p rt Γ body Γ) :
+      StmtTypingWithExtern L R p rt Γ (.loop c body) Γ
+  | retNone {Γ : EnvT} (h : rt = .void) :
+      StmtTypingWithExtern L R p rt Γ (.ret none) Γ
+  | retSome {Γ : EnvT} {e : SExpr} (he : ExprTypingWith L Γ e e.ty)
+      (ha : Assignable e.ty rt) :
+      StmtTypingWithExtern L R p rt Γ (.ret (some e)) Γ
+  | callNone {Γ : EnvT} {f : String} {args : List SExpr} {fn : SFunc}
+      (hfn : p.lookup f = some fn) (hargs : ArgsTypingWith L Γ args fn.params) :
+      StmtTypingWithExtern L R p rt Γ (.call f args none) Γ
+  | callSome {Γ : EnvT} {f : String} {args : List SExpr} {x : VarName}
+      {fn : SFunc} {t : STy}
+      (hfn : p.lookup f = some fn) (hargs : ArgsTypingWith L Γ args fn.params)
+      (hx : lookupLocal Γ x = some t) (ha : Assignable fn.ret t) :
+      StmtTypingWithExtern L R p rt Γ (.call f args (some (x, t))) Γ
+  | externNone {Γ : EnvT} {name : String} {args : List SExpr}
+      {ps : List LibParam} {ret : STy}
+      (hsig : resolveTypedCall R name = .ok (ps, ret))
+      (hargs : LibArgsTypingWith L Γ args ps) :
+      StmtTypingWithExtern L R p rt Γ (.externCall name args none) Γ
+  | externSome {Γ : EnvT} {name : String} {args : List SExpr}
+      {ps : List LibParam} {ret : STy} {x : VarName} {t : STy}
+      (hsig : resolveTypedCall R name = .ok (ps, ret))
+      (hargs : LibArgsTypingWith L Γ args ps)
+      (hx : lookupLocal Γ x = some t) (ha : Assignable ret t) :
+      StmtTypingWithExtern L R p rt Γ (.externCall name args (some (x, t))) Γ
+
+/-- Function typing under a layout registry and extern contract registry. -/
+inductive FuncTypingWithExtern (L : LayoutRegistry) (R : ExternRegistry) (p : Program) :
+    SFunc → Prop where
+  | mk {f : SFunc} {Γ' : EnvT}
+      (hb : StmtTypingWithExtern L R p f.ret f.params f.body Γ') :
+      FuncTypingWithExtern L R p f
+
+/-- Program typing under a layout registry and extern contract registry. -/
+inductive ProgramTypingWithExtern (L : LayoutRegistry) (R : ExternRegistry) (p : Program) : Prop where
+  | mk (h : ∀ f, f ∈ p.funcs → FuncTypingWithExtern L R p f) : ProgramTypingWithExtern L R p
+
 /-! ## The decision procedure -/
 
 /-- The registry check for a field load under a supplied layout registry: the
@@ -1405,6 +1576,116 @@ def checkProgramWith (L : LayoutRegistry) (p : Program) : Bool :=
 
 /-- The shipped-registry program checker. -/
 def checkProgram (p : Program) : Bool := checkProgramWith shippedRegistry p
+
+/-- Library argument checking with a symbol-naming diagnostic. -/
+private def checkLibArgsDiagWith (L : LayoutRegistry) (Γ : EnvT) (name : String) :
+    Nat → List SExpr → List LibParam → Except String Unit
+  | i, [], [] => .ok ()
+  | i, [], [.varargs] => .ok ()
+  | i, a :: as, [.varargs] =>
+      if checkExprWith L Γ a then
+        checkLibArgsDiagWith L Γ name (i + 1) as [.varargs]
+      else
+        .error s!"library call {name}: argument {i} of {name} is not well typed"
+  | i, a :: as, p :: ps =>
+      if checkExprWith L Γ a then
+        if libAssignable p a.ty then
+          checkLibArgsDiagWith L Γ name (i + 1) as ps
+        else
+          .error (ResolveError.argTypeMismatch name i p a.ty).message
+      else
+        .error s!"library call {name}: argument {i} of {name} is not well typed"
+  | i, [], p :: ps =>
+      .error (ResolveError.argCountMismatch name (declaredCount (p :: ps)) i).message
+  | i, _ :: _, [] =>
+      .error s!"library call {name}: too many arguments for {name}"
+
+/-- Registry-aware statement checking with named diagnostics. -/
+def checkStmtWithExtern (L : LayoutRegistry) (R : ExternRegistry) (p : Program) (rt : STy) (Γ : EnvT) :
+    SStmt → Except String EnvT
+  | .skip => .ok Γ
+  | .seq a b => do
+      let Γ₁ ← checkStmtWithExtern L R p rt Γ a
+      checkStmtWithExtern L R p rt Γ₁ b
+  | .decl x t e =>
+      if (checkExprWith L Γ e && assignable e.ty t) && decide (t.isArray = false) then
+        .ok ((x, t) :: Γ)
+      else .error s!"declaration of {x} is not well typed"
+  | .declCell x t =>
+      if decide (0 < STy.sizeOf t) then .ok ((x, .ptr t) :: Γ)
+      else .error s!"cell declaration {x} has no size"
+  | .declArray x t n init =>
+      if ((decide (0 < n) && decide (0 < STy.sizeOf t)) && t.isIntegral) then
+        if initTypingBWith L Γ t n init then .ok ((x, .array t n) :: Γ)
+        else .error s!"array initializer for {x} is not well typed"
+      else .error s!"array declaration {x} is not well formed"
+  | .block body =>
+      if freshDecls Γ body then
+        match checkStmtWithExtern L R p rt Γ body with
+        | .ok _ => .ok Γ
+        | .error msg => .error msg
+      else .error "a block declaration is not fresh in its enclosing scope"
+  | .assign lv e =>
+      if (checkLValueWith L Γ lv && checkExprWith L Γ e) && assignable e.ty lv.ty then
+        .ok Γ
+      else .error "assignment is not well typed"
+  | .ite c t e => do
+      if checkExprWith L Γ c && c.ty.isScalar then pure ()
+      else .error "if condition is not a scalar"
+      let Γt ← checkStmtWithExtern L R p rt Γ t
+      if Γt = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      let Γe ← checkStmtWithExtern L R p rt Γ e
+      if Γe = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      pure Γ
+  | .loop c body => do
+      if checkExprWith L Γ c && c.ty.isScalar then pure ()
+      else .error "while condition is not a scalar"
+      let Γb ← checkStmtWithExtern L R p rt Γ body
+      if Γb = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      pure Γ
+  | .ret none =>
+      if decide (rt = .void) then .ok Γ
+      else .error "a value-returning function returns without a value"
+  | .ret (some e) =>
+      if checkExprWith L Γ e && assignable e.ty rt then .ok Γ
+      else .error "returned value is not assignable to the return type"
+  | .call f args dest => do
+      let fn ← match p.lookup f with
+        | some fn => pure fn
+        | none => .error s!"call to undefined function {f}"
+      if checkArgsWith L Γ args fn.params then pure ()
+      else .error s!"call to {f}: arguments are not well typed"
+      match dest with
+      | none => pure Γ
+      | some (x, t) =>
+          if decide (lookupLocal Γ x = some t) && assignable fn.ret t then pure Γ
+          else .error s!"call to {f}: result is not assignable to {x}"
+  | .externCall name args dest => do
+      let (ps, ret) ← match resolveTypedCall R name with
+        | .ok sig => pure sig
+        | .error e => .error e.message
+      let declared := ps.length - (if isVariadic ps then 1 else 0)
+      if args.length < declared || (!isVariadic ps && declared < args.length) then
+        .error (ResolveError.argCountMismatch name declared args.length).message
+      else pure ()
+      checkLibArgsDiagWith L Γ name 0 args ps
+      match dest with
+      | none => pure Γ
+      | some (x, t) =>
+          if decide (lookupLocal Γ x = some t) && assignable ret t then pure Γ
+          else .error (ResolveError.resultMismatch name ret t).message
+
+/-- Program checking under a layout registry and extern contract registry. -/
+private def checkFuncsWithExtern (L : LayoutRegistry) (R : ExternRegistry) (p : Program) :
+    List SFunc → Except String Unit
+  | [] => .ok ()
+  | f :: fs => do
+      let _ ← checkStmtWithExtern L R p f.ret f.params f.body
+      checkFuncsWithExtern L R p fs
+
+def checkProgramWithExtern (L : LayoutRegistry) (R : ExternRegistry) (p : Program) :
+    Except String Unit :=
+  checkFuncsWithExtern L R p p.funcs
 
 /-! ## Soundness of the decision procedure -/
 
@@ -1965,6 +2246,303 @@ theorem checkProgramWith_sound (L : LayoutRegistry) (p : Program) (h : checkProg
   obtain ⟨Γ', hΓ'⟩ := hf'
   exact FuncTypingWith.mk (checkStmtWith_sound L p f.ret f.body f.params Γ' hΓ')
 
+/-- The diagnostic library-argument checker accepts only typed arguments. -/
+private theorem checkLibArgsDiagWith_sound (L : LayoutRegistry) (Γ : EnvT) (name : String) :
+    ∀ (i : Nat) (args : List SExpr) (ps : List LibParam),
+      checkLibArgsDiagWith L Γ name i args ps = .ok () →
+      LibArgsTypingWith L Γ args ps := by
+  have bridge : ∀ (as : List SExpr), LibArgsTypingWith L Γ as [.varargs] →
+      LibVarArgsTypingWith L Γ as := by
+    intro as h
+    cases h with
+    | varargs hva => exact hva
+    | cons _ hp _ => cases hp
+  intro i args
+  induction args generalizing i with
+  | nil =>
+      intro ps h
+      cases ps with
+      | nil => exact LibArgsTypingWith.nil
+      | cons p ps =>
+          cases p with
+          | objPtr => simp [checkLibArgsDiagWith] at h
+          | size => simp [checkLibArgsDiagWith] at h
+          | varargs =>
+              cases ps with
+              | nil => exact LibArgsTypingWith.varargs LibVarArgsTypingWith.nil
+              | cons _ _ => simp [checkLibArgsDiagWith] at h
+  | cons a as ih =>
+      intro ps h
+      cases ps with
+      | nil => simp [checkLibArgsDiagWith] at h
+      | cons p ps =>
+          cases p with
+          | objPtr =>
+              simp only [checkLibArgsDiagWith] at h
+              split at h
+              · rename_i ha
+                split at h
+                · rename_i hp
+                  exact LibArgsTypingWith.cons (checkExprWith_sound L Γ a ha)
+                    (libAssignable_sound hp) (ih (i + 1) ps h)
+                · simp at h
+              · simp at h
+          | size =>
+              simp only [checkLibArgsDiagWith] at h
+              split at h
+              · rename_i ha
+                split at h
+                · rename_i hp
+                  exact LibArgsTypingWith.cons (checkExprWith_sound L Γ a ha)
+                    (libAssignable_sound hp) (ih (i + 1) ps h)
+                · simp at h
+              · simp at h
+          | varargs =>
+              cases ps with
+              | nil =>
+                  simp only [checkLibArgsDiagWith] at h
+                  split at h
+                  · rename_i ha
+                    exact LibArgsTypingWith.varargs
+                      (LibVarArgsTypingWith.cons (checkExprWith_sound L Γ a ha)
+                        (bridge as (ih (i + 1) [.varargs] h)))
+                  · simp at h
+              | cons _ _ =>
+                  simp only [checkLibArgsDiagWith, libAssignable] at h
+                  split at h <;> simp at h
+
+/-- Registry-aware statement checking is sound. -/
+theorem checkStmtWithExtern_sound (L : LayoutRegistry) (R : ExternRegistry) (p : Program) (rt : STy) : ∀ (s : SStmt) (Γ Γ' : EnvT), checkStmtWithExtern L R p rt Γ s = .ok Γ' → StmtTypingWithExtern L R p rt Γ s Γ' := by
+  intro s
+  induction s with
+  | skip =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern, Except.ok.injEq] at h
+      cases h
+      exact StmtTypingWithExtern.skip
+  | seq a b iha ihb =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      cases ha : checkStmtWithExtern L R p rt Γ a with
+      | error e => simp [ha, Bind.bind, Except.bind] at h
+      | ok Γ₁ =>
+          simp only [ha, Bind.bind, Except.bind] at h
+          exact StmtTypingWithExtern.seq (iha Γ Γ₁ ha) (ihb Γ₁ Γ' h)
+  | decl x t e =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      split at h
+      · rename_i hc
+        have hc' : ((checkExprWith L Γ e && assignable e.ty t) && decide (t.isArray = false)) = true := hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
+        simp only [Except.ok.injEq] at h
+        cases h
+        exact StmtTypingWithExtern.decl (checkExprWith_sound L Γ e hc'.1.1)
+          (assignable_sound hc'.1.2) hc'.2
+      · simp at h
+  | declCell x t =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      split at h
+      · rename_i hsz
+        simp only [Except.ok.injEq] at h
+        cases h
+        exact StmtTypingWithExtern.declCell (of_decide_eq_true hsz)
+      · simp at h
+  | declArray x t n init =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      split at h
+      · rename_i hc
+        have hc' : ((decide (0 < n) && decide (0 < STy.sizeOf t)) &&
+            t.isIntegral) = true := hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
+        split at h
+        · rename_i hint
+          simp only [Except.ok.injEq] at h
+          cases h
+          exact StmtTypingWithExtern.declArray hc'.1.1 hc'.1.2 hc'.2 (initTypingBWith_sound hint)
+        · simp at h
+      · simp at h
+  | block body ihb =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      split at h
+      · rename_i hf
+        cases hbody : checkStmtWithExtern L R p rt Γ body with
+        | error msg => simp [hbody] at h
+        | ok Γ₁ =>
+            simp only [hbody, Except.ok.injEq] at h
+            cases h
+            exact StmtTypingWithExtern.block (ihb Γ Γ₁ hbody) hf
+      · simp at h
+  | assign lv e =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      split at h
+      · rename_i hc
+        have hc' : ((checkLValueWith L Γ lv && checkExprWith L Γ e) &&
+            assignable e.ty lv.ty) = true := hc
+        simp only [Bool.and_eq_true] at hc'
+        simp only [Except.ok.injEq] at h
+        cases h
+        exact StmtTypingWithExtern.assign (checkLValueWith_sound L Γ lv hc'.1.1)
+          (checkExprWith_sound L Γ e hc'.1.2) (assignable_sound hc'.2)
+      · simp at h
+  | ite c t e iht ihe =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      by_cases hc : (checkExprWith L Γ c && c.ty.isScalar) = true
+      · have hc' := hc
+        simp only [Bool.and_eq_true] at hc'
+        simp [hc, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+        cases ht : checkStmtWithExtern L R p rt Γ t with
+        | error msg => simp [ht, Bind.bind, Except.bind] at h
+        | ok Γt =>
+            simp only [ht, Bind.bind, Except.bind] at h
+            by_cases hteq : Γt = Γ
+            · subst Γt
+              simp [Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+              cases he : checkStmtWithExtern L R p rt Γ e with
+              | error msg => simp [he, Bind.bind, Except.bind] at h
+              | ok Γe =>
+                  simp only [he, Bind.bind, Except.bind] at h
+                  by_cases heeq : Γe = Γ
+                  · subst Γe
+                    simp [Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+                    cases h
+                    exact StmtTypingWithExtern.ite (checkExprWith_sound L Γ c hc'.1)
+                      hc'.2 (iht Γ Γ ht) (ihe Γ Γ he)
+                  · simp [heeq, Bind.bind, Except.bind] at h
+            · simp [hteq, Bind.bind, Except.bind] at h
+      · simp [hc, Bind.bind, Except.bind] at h
+  | loop c body ihb =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      by_cases hc : (checkExprWith L Γ c && c.ty.isScalar) = true
+      · have hc' := hc
+        simp only [Bool.and_eq_true] at hc'
+        simp [hc, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+        cases hb : checkStmtWithExtern L R p rt Γ body with
+        | error msg => simp [hb, Bind.bind, Except.bind] at h
+        | ok Γb =>
+            simp only [hb, Bind.bind, Except.bind] at h
+            by_cases hbeq : Γb = Γ
+            · subst Γb
+              simp [Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+              cases h
+              exact StmtTypingWithExtern.loop (checkExprWith_sound L Γ c hc'.1) hc'.2 (ihb Γ Γ hb)
+            · simp [hbeq, Bind.bind, Except.bind] at h
+      · simp [hc, Bind.bind, Except.bind] at h
+  | ret e =>
+      intro Γ Γ' h
+      cases e with
+      | none =>
+          simp only [checkStmtWithExtern] at h
+          split at h
+          · rename_i hc
+            rw [decide_eq_true_eq] at hc
+            simp only [Except.ok.injEq] at h
+            cases h
+            exact StmtTypingWithExtern.retNone hc
+          · simp at h
+      | some e =>
+          simp only [checkStmtWithExtern] at h
+          split at h
+          · rename_i hc
+            have hc' : (checkExprWith L Γ e && assignable e.ty rt) = true := hc
+            simp only [Bool.and_eq_true] at hc'
+            simp only [Except.ok.injEq] at h
+            cases h
+            exact StmtTypingWithExtern.retSome (checkExprWith_sound L Γ e hc'.1) (assignable_sound hc'.2)
+          · simp at h
+  | call f args dest =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      cases hlookup : p.lookup f with
+      | none => simp [hlookup, Bind.bind, Except.bind] at h
+      | some fn =>
+          simp only [hlookup, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+          by_cases hargs : checkArgsWith L Γ args fn.params = true
+          · simp [hargs, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+            cases dest with
+            | none =>
+                simp only [Except.ok.injEq] at h
+                cases h
+                exact StmtTypingWithExtern.callNone hlookup
+                  (checkArgsWith_sound L Γ args fn.params hargs)
+            | some xt =>
+                obtain ⟨x, t⟩ := xt
+                simp only [Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+                by_cases hd : lookupLocal Γ x = some t ∧ assignable fn.ret t = true
+                · rw [if_pos hd] at h
+                  simp only [Except.ok.injEq] at h
+                  cases h
+                  exact StmtTypingWithExtern.callSome hlookup
+                    (checkArgsWith_sound L Γ args fn.params hargs) hd.1
+                    (assignable_sound hd.2)
+                · rw [if_neg hd] at h
+                  simp at h
+          · simp [hargs, Bind.bind, Except.bind] at h
+  | externCall name args dest =>
+      intro Γ Γ' h
+      simp only [checkStmtWithExtern] at h
+      cases hres : resolveTypedCall R name with
+      | error e => simp [hres, Bind.bind, Except.bind] at h
+      | ok psret =>
+          obtain ⟨ps, ret⟩ := psret
+          simp only [hres, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+          by_cases hcount :
+              (args.length < ps.length - (if isVariadic ps then 1 else 0) ||
+                (!isVariadic ps && ps.length - (if isVariadic ps then 1 else 0) < args.length)) = true
+          · simp [hcount, Bind.bind, Except.bind] at h
+          · simp [hcount, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+            cases hlib : checkLibArgsDiagWith L Γ name 0 args ps with
+            | error msg => simp [hlib, Bind.bind, Except.bind] at h
+            | ok u =>
+                cases u
+                simp only [hlib, Bind.bind, Except.bind] at h
+                cases dest with
+                | none =>
+                    simp only [Except.ok.injEq] at h
+                    cases h
+                    exact StmtTypingWithExtern.externNone hres
+                      (checkLibArgsDiagWith_sound L Γ name 0 args ps hlib)
+                | some xt =>
+                    obtain ⟨x, t⟩ := xt
+                    simp only [Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+                    by_cases hd : lookupLocal Γ x = some t ∧ assignable ret t = true
+                    · rw [if_pos hd] at h
+                      simp only [Except.ok.injEq] at h
+                      cases h
+                      exact StmtTypingWithExtern.externSome hres
+                        (checkLibArgsDiagWith_sound L Γ name 0 args ps hlib) hd.1
+                        (assignable_sound hd.2)
+                    · rw [if_neg hd] at h
+                      simp at h
+
+/-- Registry-aware program checking is sound. -/
+theorem checkProgramWithExtern_sound (L : LayoutRegistry) (R : ExternRegistry) (p : Program) (h : checkProgramWithExtern L R p = .ok ()) : ProgramTypingWithExtern L R p := by
+  have hfs : ∀ (fs : List SFunc), checkFuncsWithExtern L R p fs = .ok () →
+      ∀ f, f ∈ fs → FuncTypingWithExtern L R p f := by
+    intro fs
+    induction fs with
+    | nil => intro _ f hf; cases hf
+    | cons f fs ih =>
+        intro hf g hg
+        simp only [checkFuncsWithExtern] at hf
+        cases hstmt : checkStmtWithExtern L R p f.ret f.params f.body with
+        | error e => simp [hstmt, Bind.bind, Except.bind] at hf
+        | ok Γ' =>
+            simp only [hstmt, Bind.bind, Except.bind] at hf
+            rcases List.mem_cons.mp hg with hgf | hgs
+            · cases hgf
+              exact FuncTypingWithExtern.mk
+                (checkStmtWithExtern_sound L R p f.ret f.body f.params Γ' hstmt)
+            · exact ih hf g hgs
+  unfold checkProgramWithExtern at h
+  exact ProgramTypingWithExtern.mk (fun f hf => hfs p.funcs h f hf)
+
 /-- The expression checker accepts only typed expressions. -/
 theorem checkExpr_sound (Γ : EnvT) : ∀ (e : SExpr), checkExpr Γ e = true →
     ExprTyping Γ e e.ty :=
@@ -2441,6 +3019,180 @@ def inferProgramWith (L : LayoutRegistry) (fs : List UFunc) :
 /-- The shipped-registry program inference. -/
 def inferProgram (fs : List UFunc) : Except String Program :=
   inferProgramWith shippedRegistry fs
+
+/-- Library argument inference with a symbol-naming diagnostic. -/
+private def inferLibArgsDiagWith (L : LayoutRegistry) (Γ : EnvT) (name : String) :
+    Nat → List UExpr → List LibParam → Except String (List SExpr)
+  | i, [], [] => .ok []
+  | i, [], [.varargs] => .ok []
+  | i, a :: as, [.varargs] => do
+      let a' ← inferExprWith L Γ a
+      let rest ← inferLibArgsDiagWith L Γ name (i + 1) as [.varargs]
+      pure (a' :: rest)
+  | i, a :: as, p :: ps => do
+      let a' ← inferExprWith L Γ a
+      if libAssignable p a'.ty then pure () else
+        .error (ResolveError.argTypeMismatch name i p a'.ty).message
+      let rest ← inferLibArgsDiagWith L Γ name (i + 1) as ps
+      pure (a' :: rest)
+  | i, [], p :: ps =>
+      .error (ResolveError.argCountMismatch name (declaredCount (p :: ps)) i).message
+  | i, _ :: _, [] =>
+      .error s!"library call {name}: too many arguments for {name}"
+
+/-- Annotate an untyped statement under a layout registry and extern contract
+registry, threading the local environment. -/
+def inferStmtWithExtern (L : LayoutRegistry) (R : ExternRegistry) (rt : STy)
+    (sigs : List FuncSig) (Γ : EnvT) : UStmt → Except String (SStmt × EnvT)
+  | .skip => .ok (.skip, Γ)
+  | .seq a b => do
+      let (a', Γ₁) ← inferStmtWithExtern L R rt sigs Γ a
+      let (b', Γ') ← inferStmtWithExtern L R rt sigs Γ₁ b
+      pure (.seq a' b', Γ')
+  | .decl x t e => do
+      if t.isArray then .error "an array object is declared with an array declaration"
+      else pure ()
+      let e' ← inferExprWith L Γ e
+      if assignable e'.ty t then pure () else
+        .error s!"initializer of {x} is not assignable to its declared type"
+      pure (.decl x t e', (x, t) :: Γ)
+  | .declUninit x t =>
+      if t.isArray then .error "an array object is declared with an array declaration"
+      else pure (.decl x t (.undef t), (x, t) :: Γ)
+  | .declArray x t n init => do
+      if t.isIntegral then pure () else
+        .error "array element type is not an integer"
+      if 0 < n then pure () else .error "array length is not positive"
+      if 0 < STy.sizeOf t then pure () else .error "array element type has no size"
+      let init' ← match init with
+        | none => pure none
+        | some xs =>
+            if xs.length ≤ n then pure () else .error "too many array initializers"
+            let xs' ← xs.mapM (inferExprWith L Γ)
+            if xs'.all (fun e => assignable e.ty t) then pure (some xs')
+            else .error "array initializer is not assignable to the element type"
+      pure (.declArray x t n init', (x, .array t n) :: Γ)
+  | .block body => do
+      let (body', _) ← inferStmtWithExtern L R rt sigs Γ body
+      if freshDecls Γ body' then pure (.block body', Γ)
+      else .error "a block declaration is not fresh in its enclosing scope"
+  | .assign lv rhs => do
+      let lv' ← inferLValueWith L Γ lv
+      let rhs' ← inferExprWith L Γ rhs
+      if assignable rhs'.ty lv'.ty then pure () else
+        .error "assigned value is not assignable to the target"
+      pure (.assign lv' rhs', Γ)
+  | .assignOp op lv rhs => do
+      let lv' ← inferLValueWith L Γ lv
+      let rhs' ← inferExprWith L Γ rhs
+      match op with
+      | .add =>
+          if lv'.ty.isIntegral then
+            match STy.usualArith lv'.ty rhs'.ty with
+            | some t =>
+                if assignable t lv'.ty then
+                  pure (.assign lv' (.arith .add lv'.toExpr rhs' t), Γ)
+                else .error "compound assignment result is not assignable to the target"
+            | none => .error "compound assignment operands have no common integer type"
+          else
+            match lv', rhs' with
+            | .var p (.ptr τ), .num k .int =>
+                pure (.assign (.var p (.ptr τ))
+                  (.addrOfIndex (.var p (.ptr τ)) (.num k .int) (.ptr τ)), Γ)
+            | _, _ =>
+                .error "compound assignment on a pointer requires a variable and a literal index"
+      | .sub =>
+          if lv'.ty.isIntegral then
+            match STy.usualArith lv'.ty rhs'.ty with
+            | some t =>
+                if assignable t lv'.ty then
+                  pure (.assign lv' (.arith .sub lv'.toExpr rhs' t), Γ)
+                else .error "compound assignment result is not assignable to the target"
+            | none => .error "compound assignment operands have no common integer type"
+          else
+            match lv', rhs' with
+            | .var p (.ptr τ), .num k .int =>
+                pure (.assign (.var p (.ptr τ))
+                  (.addrOfIndex (.var p (.ptr τ)) (.un .neg (.num k .int) .int)
+                    (.ptr τ)), Γ)
+            | _, _ =>
+                .error "compound assignment on a pointer requires a variable and a literal index"
+      | _ => .error "only += and -= are admitted as compound assignments"
+  | .ite c t e => do
+      let c' ← inferExprWith L Γ c
+      if !c'.ty.isScalar then .error "if condition is not a scalar"
+      let (t', Γt) ← inferStmtWithExtern L R rt sigs Γ t
+      if Γt = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      let (e', Γe) ← inferStmtWithExtern L R rt sigs Γ e
+      if Γe = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      pure (.ite c' t' e', Γ)
+  | .loop c body => do
+      let c' ← inferExprWith L Γ c
+      if !c'.ty.isScalar then .error "while condition is not a scalar"
+      let (body', Γb) ← inferStmtWithExtern L R rt sigs Γ body
+      if Γb = Γ then pure () else .error "a declaration in a nested statement is not admitted"
+      pure (.loop c' body', Γ)
+  | .doWhile body c => do
+      let (body', Γb) ← inferStmtWithExtern L R rt sigs Γ body
+      if Γb = Γ then pure () else .error "a declaration in a do/while body is not admitted"
+      let c' ← inferExprWith L Γ c
+      if !c'.ty.isScalar then .error "do/while condition is not a scalar"
+      pure (SStmt.doWhile body' c', Γ)
+  | .ret none =>
+      if rt = .void then .ok (.ret none, Γ)
+      else .error "a value-returning function returns without a value"
+  | .ret (some e) => do
+      let e' ← inferExprWith L Γ e
+      if assignable e'.ty rt then pure () else
+        .error "returned value is not assignable to the return type"
+      pure (.ret (some e'), Γ)
+  | .call f args dest => do
+      let (kr, params) ← match lookupSig sigs f with
+        | some s => pure s
+        | none => .error s!"call to undefined function {f}"
+      let args' ← inferArgsWith L Γ args params
+      match dest with
+      | none => pure (.call f args' none, Γ)
+      | some x =>
+          match lookupLocal Γ x with
+          | none => .error s!"call destination {x} is not declared"
+          | some t =>
+              if assignable kr t then pure () else
+                .error s!"call result is not assignable to {x}"
+              pure (.call f args' (some (x, t)), Γ)
+  | .externCall name args dest => do
+      let (ps, ret) ← match resolveTypedCall R name with
+        | .ok sig => pure sig
+        | .error e => .error e.message
+      let declared := ps.length - (if isVariadic ps then 1 else 0)
+      if args.length < declared || (!isVariadic ps && declared < args.length) then
+        .error (ResolveError.argCountMismatch name declared args.length).message
+      else pure ()
+      let args' ← inferLibArgsDiagWith L Γ name 0 args ps
+      match dest with
+      | none => pure (.externCall name args' none, Γ)
+      | some x =>
+          match lookupLocal Γ x with
+          | none => .error s!"library call {name}: call destination {x} is not declared"
+          | some t =>
+              if assignable ret t then pure () else
+                .error (ResolveError.resultMismatch name ret t).message
+              pure (.externCall name args' (some (x, t)), Γ)
+
+/-- Annotate one function under a layout registry and extern contract
+registry. -/
+def inferFuncWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (sigs : List FuncSig) (f : UFunc) : Except String SFunc := do
+  let (body', _) ← inferStmtWithExtern L R f.ret sigs f.params f.body
+  pure { name := f.name, ret := f.ret, params := f.params, body := body' }
+
+/-- Annotate a whole program under a layout registry and extern contract
+registry. -/
+def inferProgramWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (fs : List UFunc) : Except String Program := do
+  let sigs := sigsOf fs
+  let fs' ← fs.mapM (inferFuncWithExtern L R sigs)
+  pure { funcs := fs' }
 
 /-! ## Inference laws -/
 

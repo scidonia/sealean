@@ -16,14 +16,26 @@ checks that the pair it returns satisfies the post, and a runnable executor
 supplies the witness through an oracle (the whole-program executor's
 `ExternOracle`). Unregistered names do not enter that branch, so their step is
 the same term as `externCallExec`'s.
+
+The World-oriented layer in this module remains the frozen-inventory
+projection and trust layer over `Sealean.Extern.rows`: its `Realized`
+hypotheses concern those external rows and its choice/oracle dispatch is a
+separate layer from the source typed-call registry in `ExternContract.lean`.
+No trust assumption is duplicated between them. The reconciliation theorems
+record where the vocabularies meet: `memcpyPost_footprint` derives the
+`memcpy` destination-range footprint from `Contracts.copyBytes_frame`, and
+`allocPost_not_CallEffect_Holds` proves that the World `CallEffect.Holds`
+fixes `m'.next = m.next` and therefore cannot express allocation.
 -/
 import Sealean.C.Source.Typing
 import Sealean.C.Source.Exec
 import Sealean.Semantics.ExternInventory
+import Sealean.Contracts.Safety
 
 namespace Sealean.C.Source
 
 open Classical
+open Sealean.Contracts
 
 /-- The contract world whose heap is the execution memory and whose process
 fields are the default ones. -/
@@ -348,6 +360,24 @@ theorem contractCall_witness_malloc :
   simp only [contractCall]
   rw [if_pos hpre', dif_pos hex]
   rfl
+
+/-! ## Source registry reconciliation -/
+
+/-- A `memcpy` post-call heap changes no byte outside the destination range
+`[doff, doff + n)`. -/
+theorem memcpyPost_footprint {args : List Val} {m : Mem} {v : Val} {m' : Mem} (h : memcpyPost args m v m') : ∃ (db : Block) (doff : Offset) (sb : Block) (soff : Offset) (n : Int), args = [.ptr db doff, .ptr sb soff, .int n] ∧ agreesOutside m m' (Footprint.range db doff n.toNat) := by
+  obtain ⟨db, doff, sb, soff, n, hargs, hn, hcopy, hv⟩ := h
+  exact ⟨db, doff, sb, soff, n, hargs, copyBytes_frame hcopy⟩
+
+/-- The World `CallEffect.Holds` fixes the next allocation identity, so no
+call effect can hold across an allocation that advances it. -/
+theorem allocPost_not_CallEffect_Holds {args : List Val} {m : Mem} {v : Val} {m' : Mem} (h : allocPost args m v m') (e : CallEffect) : ¬ e.Holds m m' := by
+  intro hh
+  obtain ⟨b, hb, hb0, hblk, hv, hnext, hframe⟩ := allocPost_fresh h
+  have hnext' : m'.next = m.next := hh.1
+  rw [hb] at hnext
+  rw [hnext] at hnext'
+  exact Nat.succ_ne_self m.next hnext'
 
 /-! ## Axiom census -/
 
