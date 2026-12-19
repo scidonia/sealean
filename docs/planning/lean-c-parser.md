@@ -105,9 +105,8 @@ PASS vendor-provenance  the header names both pinned upstream commits
 ```
 
 The digest pin detects edits; it does **not** prove provenance. Provenance rests
-on the recorded regeneration recipe and a reviewer's comparison of a regenerated
-closure against the tracked file, where only the header and hoisted imports may
-differ.
+on the recorded regeneration recipe and a comparison of a regenerated closure
+against the tracked file, where only the header and hoisted imports may differ.
 
 ## 2. Lexer, cpp and position convention
 
@@ -146,17 +145,54 @@ The runtime tree comes from the C2 recipe; `--runtime DIR` takes the directory
 containing `libc/` and `include/`. The same `gcc` and runtime that produced the
 fixtures are the prerequisite.
 
-### 2.2 `#line` markers
+### 2.2 `#line` markers and directives
 
-The lexer consumes a line marker of the form `# <line> "<file>" [tail]` at the
-start of a line and emits **no token**. The marker's number and file apply to
-the **next** line. Trailing text after the closing quote is accepted and
-ignored; it need not be numeric flags. A `# 0 "<built-in>"` or
-`# 0 "<command-line>"` pseudo-file is accepted and does not remap: only a
-positive line number adds a mapping, so the next line continues the last
-positive marker's mapping. Any other `#` directive — `#pragma`, `#ident`, the
-keyword spelling `#line`, or a bare `#` — is a lexical refusal naming the
-directive. The Cerberus magic-comment openers `/*@` and `/*$` are refused as
+The lexer handles a `#` in token position as a directive; a directive line
+begins with optional horizontal whitespace then `#`, and a directive emits
+**no token**. Two line-marker forms are accepted:
+
+- `# <line> "<file>" [tail]` — the numeric form requires horizontal whitespace
+  between `#` and the line number and between the line number and the opening
+  quote. Trailing text after the closing quote is accepted and ignored; it need
+  not be numeric flags.
+- `#line <line> ["file"]` — optional horizontal whitespace is allowed after
+  `#`, between `line` and the line number, and between the line number and an
+  optional quoted filename. Without a quoted filename, only trailing horizontal
+  whitespace up to the newline or end of input is accepted; a tail is consumed
+  and ignored only after a quoted filename.
+
+A marker filename is source spelling with no escape decoding; an empty `""`
+filename is accepted. The marker's number applies to the **next** physical
+line, and later physical lines continue the count. A positive number adds a
+mapping; a line number of zero is accepted and does not remap, so the next line
+continues the last positive marker's mapping, including its file. A `#line`
+without a filename keeps the file of the previous positive marker, or the input
+path when no positive marker exists. A `# 0 "<built-in>"` or
+`# 0 "<command-line>"` pseudo-file is therefore consumed without remapping.
+
+`#pragma` is accepted and inert: after the directive word the lexer consumes
+the rest of the physical line, up to but not including the newline or end of
+input, as raw text and emits no token. A trailing backslash does not splice the
+next line; `//`, `/*`, quotes and other bytes on the pragma line have no
+comment, string or continuation meaning. A pragma line does not change the
+marker mapping and occupies its physical line like any other line.
+
+The directive word is the maximal identifier-continuation run after optional
+horizontal whitespace after `#`. Any other directive word — including macro,
+include, conditional-compilation and diagnostic directives such as `#define`,
+`#undef`, `#include`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
+`#error`, `#warning`, `#ident` and `#sccs` — is a lexical refusal. The refused
+`construct` is `#` followed by that word with whitespace omitted (`# define`
+names `#define`), or `#` alone for a bare `#` (followed by a newline, end of
+input, or a non-word character). A malformed `#line` (missing number, trailing
+text after an unquoted number, or an unclosed filename quote) refuses as
+`#line`; a malformed numeric marker keeps the existing refusal spelling
+(`# 1` names `#1`, `#1 "f"` names `#1`, `# 2` without a filename names `#2`).
+The refusal is reported at the `#` under the current marker mapping, as `kind =
+lexical`. No macro expansion, conditional compilation, `#include` resolution or
+continuation splicing is implemented.
+
+The Cerberus magic-comment openers `/*@` and `/*$` are refused as
 `magic-comment`; plain `/* … */` and `// …` comments, including `-CC`-preserved
 comments, are consumed trivia and emit no token.
 
@@ -165,7 +201,9 @@ comments, are consumed trivia and emit no token.
 For the compared declarations:
 
 - `file` and `line` come from the last positive marker, with the marker's number
-  applying to the next line;
+  applying to the next line; a `#line` without a filename keeps the previous
+  positive marker's file, or the input path when no positive marker exists, and
+  zero markers and `#pragma` lines do not remap;
 - `col` is the 1-based column in the preprocessed line;
 - `lexingFile` is the constant input path argument (`repo/<unit>.c`);
 - `lexingLine` is the 1-based physical line of the preprocessed stream.
@@ -313,8 +351,11 @@ The refused parser constructs, by the outermost Cabs node of the alternative:
   `Q_Atomic`; `SDecl_bitfield`; `Declaration_attribute`; `Struct_assert`;
   `AbsDecl_direct`; `ADeclSize_asterisk`; `Desig_array`; all `EDecl_*CN`
   constructors.
-- Lexical refusals (`kind = lexical`): `#<word>` for any directive other than a
-  line marker (`#pragma`, `#ident`, the keyword `#line`, bare `#`), and
+- Lexical refusals (`kind = lexical`): `#<word>` for any directive word other
+  than a line marker or `#pragma` (the maximal identifier-continuation run
+  after optional horizontal whitespace, whitespace omitted, so `# define` names
+  `#define`), bare `#`, a malformed `#line` as `#line`, malformed numeric line
+  markers with the existing directive spelling (such as `#1`), and
   `magic-comment`.
 - Parser-refused keywords (`kind = unsupportedConstruct`): `switch`, `goto`,
   `enum`, `typeof`, `_Generic`, `_Complex`, `_Atomic`, `asm`,
@@ -480,14 +521,13 @@ bash tests/checks/axioms.sh
 ```
 
 `bash tests/checks/axioms.sh` is unchanged; no theorem depends on the vendored
-file or the parser. On the recorded lane, the assembled tree built 76 jobs and
-the axioms script exited 0.
+file or the parser.
 
 ## 7. Limits and trust boundary
 
 - **The vendor pin detects edits, not provenance.** Provenance rests on the
-  recorded recipe, the 48 module markers, and a reviewer's comparison of a
-  regenerated closure against the tracked file.
+  recorded recipe, the 48 module markers, and a comparison of a regenerated
+  closure against the tracked file.
 - **Locations are normalised.** `col`, end positions, cursors and nested-node
   locations are outside the differential. Only top-level declaration
   `file`/`line`/`lexingLine` are compared by the position rows. The parser's
@@ -503,11 +543,16 @@ the axioms script exited 0.
 - **The admitted set is bounded by six fixtures plus eight focused snippets.**
   Enum-family members that neither side exercises are admitted by family and
   are not claimed as observed. A regenerated fixture with a different header
-  set or unit surface changes the measured set and is a plan/contract revision,
-  not a silent refresh.
+  set or unit surface changes the measured set and is a documented contract
+  change, not a silent refresh.
 - **No preprocessor.** The lexer/parser consumes preprocessed text; the cpp
   vector is an external build step, and its implementation is not modeled or
-  verified.
+  verified. The lexer consumes inert `#pragma` lines and line markers
+  (`# <line> "<file>" [tail]` and `#line <line> ["file"]`) only to maintain
+  source positions and refuses every other directive; it implements no macro
+  expansion, conditional compilation, `#include` resolution, or backslash-newline
+  continuation splicing. Inert `#pragma` and marker handling is a lexer
+  boundary, not a preprocessing-conformance or oracle-parity claim.
 - **No compiler or binary claim.** This route establishes structural agreement
   of the parsed Cabs AST with the pinned oracle on six units and eight focused
   snippets. It does not establish C semantics, executable behavior, ABI

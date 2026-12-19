@@ -1,1 +1,1 @@
-#pragma once
+#define X 1

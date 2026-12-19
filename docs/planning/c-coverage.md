@@ -231,8 +231,13 @@ loudly, with the construct name and a position. The boundary is exact:
   pinned Pillow sources use the statement at `c/pillow/jpegdecode_12.c:59`
   and `jpegdecode_13.c:59`.
 - The preprocessor boundary is the parser's: the lexer and parser consume
-  preprocessed `.i` text, expand no macro and model no `#include`. The adapter
-  and the coverage harness inherit that boundary and change none of it.
+  preprocessed `.i` text, expand no macro and model no `#include`. The lexer
+  accepts inert `#pragma` lines and the line markers `# <line> "<file>" [tail]`
+  and `#line <line> ["file"]`, preserving marker provenance; it refuses every
+  other directive with `kind = lexical` and the exact `#<word>` spelling at the
+  `#` under the current mapping, and implements no conditional compilation or
+  continuation splicing. The adapter and the coverage harness inherit that
+  boundary and change none of it.
 
 A declaration is admitted only as a direct child of a compound statement. That
 includes a compound statement that is the body of an `if`, `while` or `do`,
@@ -347,6 +352,13 @@ The docs row is `docs-coverage`.
   refuses a `for` clause.
 - The rows do not prove C-source fidelity: the adapter is tested, and no
   compiler or ABI claim follows from any row.
+- **Inert directive extent.** The lexer consumes `#pragma` only to the end of
+  its physical line and treats `#pragma` and line markers as inert text; it
+  does not interpret pragma contents, splice backslash-newline continuations,
+  expand macros, select conditional branches, resolve `#include`, or model any
+  preprocessor behavior. Other directives are refused with their `#<word>`
+  spelling and mapped position, so a directive-bearing unit is admitted only
+  when its directives are `#pragma` or line markers.
 - A count row pins the decoded node count for sixteen tags; it does not pin
   every tag in the fixture. The parser's own admitted-set rows cover the
   vocabulary, and the three shape rows cover the arrangements the constructs

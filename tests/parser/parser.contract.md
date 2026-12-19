@@ -13,11 +13,16 @@ A refusal is one `ParseError` value (`kind`, `construct`, `file`, `line`,
 result.
 
 - **Lexical refusals** (`kind = lexical`, produced by the lexer):
-  - a `#` directive that is not a `# <line> "<file>" [tail]` marker:
-    `construct` is `"#"` followed by the directive word exactly as written
-    (`"#pragma"`, `"#ident"`, `"#line"`), or `"#"` for a bare `#`; trailing
-    text after the quoted filename is accepted and ignored; it need not be
-    numeric flags.
+  - accepted directives emit no token: `#pragma` is consumed to the end of its
+    physical line as inert text, and valid line markers
+    `# <line> "<file>" [tail]` and `#line <line> ["file"]` update the source
+    mapping. The numeric marker form requires horizontal whitespace between
+    `#`, the line number, and the filename; trailing text after the marker is
+    accepted and ignored; it need not be numeric flags.
+  - a refused `#<word>` directive: `construct` is `"#"` followed by the
+    directive word exactly as written, e.g. `"#define"`, `"#ident"`,
+    `"#frobnicate"`; a malformed `"#line"` (missing or invalid number, or an
+    unquoted filename) refuses as `"#line"`, and a bare `#` refuses as `"#"`.
   - a Cerberus magic comment opener `/*@` or `/*$`: `"magic-comment"`;
   - the existing names `"comment"`, `"string"`, `"character"`, `"symbol"`.
 
@@ -227,19 +232,7 @@ writes no tracked file and never opens a fixture for writing; the
 `PASS fixtures-readonly` row compares the six fixture sha256 values before and
 after a `--verify` run with `tests/oracle/cabs/manifest.tsv`.
 
-## Pre-change state and non-vacuity
-
-At base revision `d7c0b6e9c97dc0773117253f00bd9acf8f724b3c`, none of
-`Sealean/C/Frontend/Parser.lean`, `tests/parser/CabsDiff.lean`,
-`tests/parser/CabsRun.lean`, `tests/parser/parser.contract.md`,
-`tests/parser/refusal/`, `tests/parser/focused/` exists, and the script has no
-`--verify`/`--refusals` implementation. A run there fails at build/import or at
-usage, before any row's own assertion; that is a prerequisite gap, not a row
-failure. At the lexer commit `fc09ca8`, the `#pragma`, `#ident`, `#line` and
-bare-`#` rows already refuse (regression rows), while the two magic-comment rows
-fail because the lexer consumes `/*@` and `/*$` as ordinary block comments; that
-is the assertion-level pre-change failure the magic-comment detection turns
-green.
+## Non-vacuity
 
 The checks are not vacuous:
 

@@ -7,8 +7,10 @@
   and multi-character punctuators. Each expected token records its kind, text,
   and full position: the source file and line from the marker mapping, the
   1-based column, the physical preprocessed line, and the constant lexing
-  file. A second check asserts that `#pragma` is refused as a lexical error
-  naming `#pragma` at the directive's position.
+  file. A directive check asserts that `#pragma` is consumed as inert text and
+  that `# <line> "<file>"` and `#line` markers remap the following lines. A
+  refusal check asserts that `#define` and a malformed `#line` are refused as
+  lexical errors naming the directive at its position.
 
   Prints `PASS lexer-<name>` for each check and exits 0; prints the first
   mismatch and exits 1 otherwise.
@@ -155,21 +157,21 @@ def report (name : String) (mismatch : Option String) : IO Bool :=
       IO.println s!"FAIL lexer-{name}: {m}"
       pure false
 
-def checkRefusal : IO Bool := do
-  match lex inputPath "#pragma foo\n" with
-  | .ok _ => do
-      IO.println "FAIL lexer-refusal: expected a lexical refusal for #pragma, got tokens"
-      pure false
+def refusalMismatch (src construct : String) : Option String :=
+  match lex inputPath src with
+  | .ok _ => some s!"expected a lexical refusal for {construct}, got tokens"
   | .error e =>
-      if e.kind == ParseErrorKind.lexical && e.construct == "#pragma" &&
-          e.file == inputPath && e.line == 1 && e.col == 1 then do
-        IO.println "PASS lexer-refusal"
-        pure true
-      else do
-        IO.println s!"FAIL lexer-refusal: expected lexical #pragma at {inputPath}:1:1, got \
+      if e.kind == ParseErrorKind.lexical && e.construct == construct &&
+          e.file == inputPath && e.line == 1 && e.col == 1 then none
+      else
+        some s!"expected lexical {construct} at {inputPath}:1:1, got \
           kind={errorKindName e.kind} construct={e.construct} file={e.file} line={e.line} \
           col={e.col}"
-        pure false
+
+def checkRefusal : Option String :=
+  match refusalMismatch "#define X 1\n" "#define" with
+  | some m => some m
+  | none => refusalMismatch "#line\n" "#line"
 
 /-- A magic comment opener must be refused at the `/*`, not consumed as an
 ordinary comment: the snippet is marker, opener, then an identifier that would
@@ -241,6 +243,36 @@ def checkPreMarker : IO Bool := do
       let okPositions <- report "pre-marker-positions" (checkPositions inputPath tokens preExpected 0)
       pure (okTokens && okPositions)
 
+/-- Accepted directives: `#pragma` is inert, a `# <line> "<file>"` marker
+remaps the following line, a `#line <line> "<file>"` marker remaps it to the
+new file, and a `# line <line>` marker changes only the source line while
+keeping the previous file. -/
+def directiveSource : String := joinLines
+  [ "# 1 \"repo/c/demo.c\"",
+    "#pragma once",
+    "#line 5 \"repo/c/directive.c\"",
+    "# line 7",
+    "int a;" ]
+
+def directiveExpected : List Expect :=
+  [ exp .keyword "int" 7 1 5,
+    exp .ident "a" 7 5 5,
+    exp .punct ";" 7 6 5,
+    exp .eof "" 7 7 5 ]
+
+def checkDirectives : IO Bool := do
+  match lex inputPath directiveSource with
+  | .error e => do
+      let m := s!"lexer refused: {e.construct} {e.file}:{e.line}:{e.col}; expected 4 tokens"
+      let _ <- report "directives-tokens" (some m)
+      let _ <- report "directives-positions" (some m)
+      pure false
+  | .ok tokens => do
+      let okTokens <- report "directives-tokens" (checkKindsTexts tokens directiveExpected 0)
+      let okPositions <- report "directives-positions"
+        (checkPositions "repo/c/directive.c" tokens directiveExpected 0)
+      pure (okTokens && okPositions)
+
 end LexerRow
 
 open LexerRow in
@@ -252,8 +284,10 @@ def main : IO UInt32 := do
   | .ok tokens => do
       let okKinds <- report "tokens" (checkKindsTexts tokens expected 0)
       let okPositions <- report "positions" (checkPositions sourceFile tokens expected 0)
-      let okRefusal <- checkRefusal
+      let okRefusal <- report "refusal" checkRefusal
       let okMagic <- report "magic-comment" checkMagicComment
       let okZero <- checkZeroMarker
       let okPre <- checkPreMarker
-      if okKinds && okPositions && okRefusal && okMagic && okZero && okPre then pure 0 else pure 1
+      let okDirectives <- checkDirectives
+      if okKinds && okPositions && okRefusal && okMagic && okZero && okPre &&
+          okDirectives then pure 0 else pure 1

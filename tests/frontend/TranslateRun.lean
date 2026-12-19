@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --directives | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -24,8 +24,13 @@
   C spelling, and every `STy` constructor name the adapter uses; a control
   deletes the first required token in memory and requires the same check to
   report exactly that token missing.
+  `--directives` reads `directive/positive.c.i`, `directive/provenance.c.i`,
+  `directive/provenance-no-file.c.i` and `directive/refusals.tsv`, checks the
+  accepted pragma and line-marker forms through `Parser.parseUnit` and
+  `Translate.translateUnit`, and requires each manifest refusal to carry its
+  manifest kind, construct and mapped position.
 
-  With no argument all five groups run. Rows are `PASS <row>` or
+  With no argument all six groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -36,6 +41,7 @@ import CabsDiff
 
 open Sealean.C.Source
 open Sealean.C.Frontend.Parser
+open Sealean.C.Frontend.Lexer
 open Sealean.C.Frontend.Translate
 open CabsDiff
 
@@ -74,21 +80,23 @@ private inductive Mode where
   | refusals
   | controls
   | docs
+  | directives
 
 private inductive Request where
   | help
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --directives | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .docs])
+  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .docs, .directives])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
   | ["--refusals"] => .ok (.run [.refusals])
   | ["--controls"] => .ok (.run [.controls])
   | ["--docs"] => .ok (.run [.docs])
+  | ["--directives"] => .ok (.run [.directives])
   | ["--help"] => .ok .help
   | _ => .error usage
 
@@ -1196,6 +1204,143 @@ private def runDocs (t0 : Tally) : IO (Except UInt32 Tally) := do
         (docsPageRow (requiredDocsTokens manifest) page)
       pure (.ok t)
 
+/-! ## directive rows
+
+The directive rows cover the accepted inert directives and the refused
+directive forms at the `parseUnit` boundary. The positive fixture checks the
+translated program and its function bindings; the provenance fixtures check
+the mapped file, line and column of a refused construct after accepted
+markers; the manifest rows check the lexical refusal spelling and mapped
+position of each refused directive. -/
+
+private def parseKindName : ParseErrorKind → String
+  | .lexical => "lexical"
+  | .unsupportedConstruct => "unsupportedConstruct"
+
+private def directivePositiveRow (src : String) : Except String Unit := do
+  let tu ←
+    match parseUnit "directive/positive.c" src with
+    | .ok tu => pure tu
+    | .error e =>
+      throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+  let p ←
+    match translateUnit tu with
+    | .ok p => pure p
+    | .error e =>
+      throw s!"translate {errorKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+  if !checkProgram p then
+    throw "checkProgram is false"
+  let names := p.funcs.map (fun f => f.name)
+  if names != ["f", "g"] then
+    throw s!"function names differ: {repr names}"
+  let rets := p.funcs.map (fun f => f.ret)
+  if rets != [.void, .int] then
+    throw s!"return types differ: {repr rets}"
+  let params := p.funcs.map (fun f => f.params)
+  if params != [[], [("x", .int)]] then
+    throw s!"parameter lists differ: {repr params}"
+
+private def directiveProvenanceRow (src inputPath wantFile : String)
+    (wantLine : Nat) : Except String Unit := do
+  match parseUnit inputPath src with
+  | .error e =>
+    throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+  | .ok tu =>
+    match translateUnit tu with
+    | .ok _ => throw "unit translated instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{errorKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"unsupportedConstruct CabsSbreak at {wantFile}:{wantLine}:16"
+      if errorKindName e.kind != "unsupportedConstruct" then
+        throw s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != "CabsSbreak" then
+        throw s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != wantFile || e.line != wantLine || e.col != 16 then
+        throw s!"position: observed {observed}, wanted {wanted}"
+      else pure ()
+
+private structure DirectiveRefusalRow where
+  row : String
+  fixture : String
+  inputPath : String
+  kind : String
+  construct : String
+  file : String
+  line : Nat
+  col : Nat
+
+private def directiveManifestPath : String :=
+  "tests/frontend/directive/refusals.tsv"
+
+private def parseDirectiveRefusalRow (text : String) :
+    Except String DirectiveRefusalRow :=
+  match text.splitOn "\t" with
+  | [row, fixture, inputPath, kind, construct, file, lineNo, colNo] =>
+    match lineNo.toNat?, colNo.toNat? with
+    | some line, some col =>
+      if row.isEmpty || fixture.isEmpty || inputPath.isEmpty || kind.isEmpty ||
+          construct.isEmpty || file.isEmpty || line == 0 || col == 0 then
+        .error s!"malformed directive refusal row {row}"
+      else
+        .ok { row, fixture, inputPath, kind, construct, file, line, col }
+    | _, _ => .error s!"malformed position in row {row}"
+  | _ => .error s!"malformed manifest row: {text}"
+
+private def checkDirectiveRefusal (row : DirectiveRefusalRow) :
+    IO (Except String Unit) := do
+  let fixture := "tests/frontend/directive/" ++ row.fixture
+  match (← readFileOr fixture) with
+  | .error e => pure (.error e)
+  | .ok src =>
+    match parseUnit row.inputPath src with
+    | .ok _ => pure (.error "fixture parsed instead of refusing")
+    | .error e =>
+      let observed :=
+        s!"{parseKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if parseKindName e.kind != row.kind then
+        pure (.error s!"kind: observed {observed}, wanted {wanted}")
+      else if e.construct != row.construct then
+        pure (.error s!"construct: observed {observed}, wanted {wanted}")
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        pure (.error s!"position: observed {observed}, wanted {wanted}")
+      else pure (.ok ())
+
+private def runDirectives (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let posR ← readFileOr "tests/frontend/directive/positive.c.i"
+  let provR ← readFileOr "tests/frontend/directive/provenance.c.i"
+  let noFileR ← readFileOr "tests/frontend/directive/provenance-no-file.c.i"
+  let manR ← readFileOr directiveManifestPath
+  match posR, provR, noFileR, manR with
+  | .ok posSrc, .ok provSrc, .ok noFileSrc, .ok text =>
+    let mut t := t0
+    t ← pureRow t "directive-positive" (directivePositiveRow posSrc)
+    t ← pureRow t "directive-provenance"
+      (directiveProvenanceRow provSrc "directive/provenance.c"
+        "directive/moved.c" 51)
+    t ← pureRow t "directive-provenance-no-file"
+      (directiveProvenanceRow noFileSrc
+        "directive/provenance-no-file.c" "directive/base.c" 8)
+    let data := (text.splitOn "\n").drop 1 |>.filter (fun l => !l.isEmpty)
+    if data.isEmpty then
+      t ← failRow t "directive manifest"
+        "no rows in tests/frontend/directive/refusals.tsv"
+    else
+      for line in data do
+        match parseDirectiveRefusalRow line with
+        | .error e => t ← failRow t "directive manifest" e
+        | .ok row =>
+          t ← pureRow t ("directive-refuse-" ++ row.row)
+            (← checkDirectiveRefusal row)
+    pure (.ok t)
+  | .error e, _, _, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | _, .error e, _, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | _, _, .error e, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | _, _, _, .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+
 end TranslateRun
 
 def main (args : List String) : IO UInt32 := do
@@ -1228,6 +1373,10 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .docs =>
         match (← TranslateRun.runDocs t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .directives =>
+        match (← TranslateRun.runDirectives t) with
         | .ok t' => t := t'
         | .error code => return code
     IO.println s!"{t.passed} passed, {t.failed} failed"

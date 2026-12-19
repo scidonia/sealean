@@ -21,39 +21,6 @@ or check failure, and `2` on a usage or setup error.
 The no-argument mode does not read `docs/candidate-importer.md`. Documentation
 is checked only by the separate `--docs` mode.
 
-## Shared base observation
-
-All behavior rows are new at base revision
-`7b1906b3b8482efa55dded78bbe978c524012fa7`: the candidate importer's intended
-boundary is absent under any name at that revision.
-
-- Absence evidence: `git grep -n 'candidateProgram'
-  7b1906b3b8482efa55dded78bbe978c524012fa7 -- Sealean tests docs` and the
-  same search for `importCandidate` have no matches; in an isolated `git
-  archive` copy of the revision, `Sealean/C/Source/Candidate.lean`,
-  `tests/candidate/`, and `docs/candidate-importer.md` do not exist.
-- Detector-validity control on the same search: `git grep -n 'sourceProgram'
-  7b1906b3b8482efa55dded78bbe978c524012fa7 -- Sealean tests docs` finds
-  `Sealean/C/Source/Program.lean:1008`, and that file exists in the archive.
-- Equivalent exposure: the base reader commands `sourceProgram`
-  (`Sealean/C/Source/Program.lean:1008`), `c_source_gate`
-  (`Sealean/C/Frontend.lean:1142`), `c_source_func`
-  (`Sealean/C/String.lean:43`), `pinnedProgram`
-  (`Sealean/C/Source/Admission/Pinned.lean:989`), `walChecksumProgram`
-  (`Sealean/Sqlite/Wal/Program.lean:659`), `walDecoderProgram`
-  (`Sealean/Sqlite/Wal/Decoder.lean:797`), and `jpegGuardProgram`
-  (`Sealean/Pillow/Jpeg/GuardProof.lean:574`) each emit one fixed unit and do
-  not accept a caller entry and signature. `emitProgram`
-  (`Sealean/C/Source/Program.lean:748`) calls the private reader that pins
-  `entrySymbol := "json_parse"` (`Sealean/C/Source/Syntax.lean:531`), and the
-  `sourceProgram` command (`Sealean/C/Source/Program.lean:1008-1051`) reads
-  pinned source bytes and runs comment-only and mutation controls.
-  `translateUnitWith` (`Sealean/C/Frontend/Translate.lean:1364`) translates and
-  checks a unit but emits no named `Program` definition or verdict theorem.
-
-None of the scenarios is red against `sourceProgram`; the candidate surface is
-absent rather than a changed behavior of the shipped command.
-
 ### S1 — Two named candidates import in one environment without name collision
 
 **Actor.** A Lean module author elaborating `tests/candidate/CandidateFixtures.lean`,
@@ -279,7 +246,7 @@ nix develop "path:$PWD" -c bash tests/candidate/check.sh
 
 **Actor.** A caller invoking `importCandidate` in `CandidateRun.lean`, and a
 module author elaborating `candidateProgram RefuseParse` on
-`parse_refusal.c.i` (source `#pragma once` with no line marker, so the lexer's
+`parse_refusal.c.i` (source `#define X 1` with no line marker, so the lexer's
 directive refusal is at `<candidate>` line 1 column 1).
 
 **External boundary.** The public `importCandidate` API return value
@@ -290,7 +257,7 @@ RefuseParse`.
 
 | path | role |
 | --- | --- |
-| `tests/candidate/fixtures/parse_refusal.c.i` | preprocessed source containing only `#pragma once` and no line marker |
+| `tests/candidate/fixtures/parse_refusal.c.i` | preprocessed source containing only `#define X 1` and no line marker |
 | `tests/candidate/RefusalParse.lean` | negative command fixture expecting elaboration failure |
 | `tests/candidate/CandidateRun.lean` | row `s7-parse-refusal` |
 | `tests/candidate/CandidateFixtures.lean` | positive control: elaboration succeeds in the same run |
@@ -298,12 +265,11 @@ RefuseParse`.
 
 **Observable outcome.** `importCandidate shippedRegistry "entry" ([.u64],
 .u64)` on `parse_refusal.c.i` returns `.error e` with `e.kind = .parseError`,
-`e.entry = "entry"`, `e.construct = "#pragma"`, `e.file = "<candidate>"`,
-`e.line = 1`, `e.col = 1`, and `e.detail = "#pragma at <candidate>:1:1"` (the
+`e.entry = "entry"`, `e.construct = "#define"`, `e.file = "<candidate>"`,
+`e.line = 1`, `e.col = 1`, and `e.detail = "#define at <candidate>:1:1"` (the
 detail equals `<construct> at <file>:<line>:<col>`).
 `RefusalParse.lean` exits nonzero with output containing `candidateProgram
-RefuseParse: parse error: #pragma at <candidate>:1:1`. This row is `new
-surface` under the shared base observation above; no cut is staged.
+RefuseParse: parse error: #define at <candidate>:1:1`.
 
 **Focused command:**
 
@@ -348,8 +314,6 @@ followed by `__cerbty_uint64_t entry(__cerbty_uint64_t n) { return n; }`.
 construct and position). `RefusalTranslate.lean` exits nonzero with output
 containing
 `candidateProgram RefuseTranslate: translate error: unknown typedef __cerbty_uint64_t`.
-This row is `new surface` under the shared base observation above; no cut is
-staged.
 
 **Focused command:**
 
@@ -360,12 +324,10 @@ nix develop "path:$PWD" -c bash tests/candidate/check.sh
 **Mock shape.** None; local admitted-source fixture (translation refusal
 input).
 
-## S5 — Shipped sourceProgram command, gate, and negative tests preserved (no scenario; focused alternative)
+## S5 — Shipped sourceProgram command, gate, and negative tests preserved
 
-No scenario is selected for this preservation outcome: no new pre-fix behavior
-exists for it, and a behavior scenario at base
-`7b1906b3b8482efa55dded78bbe978c524012fa7` would pass vacuously without adding
-discrimination. The focused checks at that revision are:
+The shipped `sourceProgram` command, its gate, its negative controls and the
+axioms gate are exercised by these checks:
 
 ```sh
 nix develop "path:$PWD" -c bash tools/check_parser_source.sh --gate
@@ -377,7 +339,7 @@ The default no-argument mode of `tests/candidate/check.sh` invokes
 `bash tools/check_parser_source.sh --gate` and `bash
 tools/check_parser_source.sh --negative` with `LAKE` exported and requires both
 to pass, pinning the shipped `sourceProgram` command, its controls, its gate,
-and its negative fixtures on the final bytes. `tests/checks/axioms.sh` remains
+and its negative fixtures on the shipped source bytes. `tests/checks/axioms.sh` remains
 the shipped axiom gate and may be run separately.
 
 ## Documentation row (`--docs`)
