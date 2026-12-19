@@ -155,9 +155,9 @@ def hasExtern (name : String) : SStmt → Bool
 
 def jpegReadFits (env : Env) (m : Mem) (ow oc bytesExpr : SExpr) : Prop :=
   ∃ w c b : Nat,
-    evalExpr env m ow = .ok (.int (w : Int)) ∧
-      evalExpr env m oc = .ok (.int (c : Int)) ∧
-      evalExpr env m bytesExpr = .ok (.int (b : Int)) ∧
+    Sealean.C.Source.evalExpr env m ow = .ok (.int (w : Int)) ∧
+      Sealean.C.Source.evalExpr env m oc = .ok (.int (c : Int)) ∧
+      Sealean.C.Source.evalExpr env m bytesExpr = .ok (.int (b : Int)) ∧
       (ScanlineRead.success w c).written ≤ b
 
 def sof3BaseEnv : Env :=
@@ -755,40 +755,40 @@ private theorem jpegPass_load_ctx13 :
 
 /-- The witness environment binds the codec-state pointer. -/
 private theorem jpegWitness_env_state :
-    bindParams jpegPatchedFunc.params [.ptr 2 0] "state" = some (.ptr 2 0) := by
-  simp [jpegPatchedFunc, bindParams]
+    Sealean.C.Source.bindParams jpegPatchedFunc.params [.ptr 2 0] "state" = some (.ptr 2 0) := by
+  simp [jpegPatchedFunc, Sealean.C.Source.bindParams]
 
 /-! ## Expression-evaluation lemmas for the emitted guard -/
 
 /-- A cast's evaluation is the value's conversion. -/
 private theorem jpeg_evalExpr_cast {env : Env} {m : Mem} {a : SExpr} {t : STy} {v : Val}
-    (ha : evalExpr env m a = .ok v) :
-    evalExpr env m (.cast a t) = castVal a.ty t v := by
-  simp [evalExpr, ha]
+    (ha : Sealean.C.Source.evalExpr env m a = .ok v) :
+    Sealean.C.Source.evalExpr env m (.cast a t) = castVal a.ty t v := by
+  simp [Sealean.C.Source.evalExpr, ha]
 
 /-- A comparison's evaluation, at its common operand type. -/
 private theorem jpeg_evalExpr_cmp {env : Env} {m : Mem} {op : SCmpOp}
     {a b : SExpr} {tc : STy} {va vb : Val}
     (hc : STy.usualConversion a.ty b.ty = some tc)
-    (ha : evalExpr env m a = .ok va) (hb : evalExpr env m b = .ok vb) :
-    evalExpr env m (.cmp op a b) =
+    (ha : Sealean.C.Source.evalExpr env m a = .ok va) (hb : Sealean.C.Source.evalExpr env m b = .ok vb) :
+    Sealean.C.Source.evalExpr env m (.cmp op a b) =
       (match castVal a.ty tc va, castVal b.ty tc vb with
        | .ok va', .ok vb' => Val.compare tc.target (cmpOpToVal op) va' vb'
        | .error f, _ => .error f
        | _, .error f => .error f) := by
-  simp [evalExpr, hc, ha, hb]
+  simp [Sealean.C.Source.evalExpr, hc, ha, hb]
   rfl
 
 /-- An arithmetic node's evaluation, at the operation's type. -/
 private theorem jpeg_evalExpr_arith {env : Env} {m : Mem} {op : SArithOp}
     {a b : SExpr} {t : STy} {va vb : Val}
-    (ha : evalExpr env m a = .ok va) (hb : evalExpr env m b = .ok vb) :
-    evalExpr env m (.arith op a b t) =
+    (ha : Sealean.C.Source.evalExpr env m a = .ok va) (hb : Sealean.C.Source.evalExpr env m b = .ok vb) :
+    Sealean.C.Source.evalExpr env m (.arith op a b t) =
       (match castVal a.ty t va, castVal b.ty t vb with
        | .ok va', .ok vb' => Val.arith t.target (arithOpToVal op) va' vb'
        | .error f, _ => .error f
        | _, .error f => .error f) := by
-  simp [evalExpr, ha, hb]
+  simp [Sealean.C.Source.evalExpr, ha, hb]
   rfl
 
 /-- A cast between integer types that both preserve the operand. -/
@@ -803,27 +803,27 @@ private theorem jpeg_eval_output_width (env : Env) (m : Mem) (j : Block)
     (outputWidth : UInt32)
     (hcontext : env "context" = some (.ptr j 0))
     (how : m.load .u32 j 152 = .ok (.int (outputWidth.toNat : Int))) :
-    evalExpr env m jpegOutputWidth = .ok (.int (outputWidth.toNat : Int)) := by
-  simp [jpegOutputWidth, jpegCinfo, evalExpr, hcontext, how, STy.target, Chunk.ofTy?]
+    Sealean.C.Source.evalExpr env m jpegOutputWidth = .ok (.int (outputWidth.toNat : Int)) := by
+  simp [jpegOutputWidth, jpegCinfo, Sealean.C.Source.evalExpr, hcontext, how, STy.target, Chunk.ofTy?]
 
 private theorem jpeg_eval_output_components (env : Env) (m : Mem) (j : Block)
     (components : Nat)
     (hcontext : env "context" = some (.ptr j 0))
     (hoc : m.load .i32 j 164 = .ok (.int (components : Int))) :
-    evalExpr env m jpegOutputComponents = .ok (.int (components : Int)) := by
-  simp [jpegOutputComponents, jpegCinfo, evalExpr, hcontext, hoc, STy.target, Chunk.ofTy?]
+    Sealean.C.Source.evalExpr env m jpegOutputComponents = .ok (.int (components : Int)) := by
+  simp [jpegOutputComponents, jpegCinfo, Sealean.C.Source.evalExpr, hcontext, hoc, STy.target, Chunk.ofTy?]
 
 private theorem jpeg_eval_xsize13 (env : Env) (m : Mem) (st : Block) (xsize : Nat)
     (hstate : env "state" = some (.ptr st 0))
     (hxs : m.load .i32 st 24 = .ok (.int (xsize : Int))) :
-    evalExpr env m jpegXsize13 = .ok (.int (xsize : Int)) := by
-  simp [jpegXsize13, evalExpr, hstate, hxs, STy.target, Chunk.ofTy?]
+    Sealean.C.Source.evalExpr env m jpegXsize13 = .ok (.int (xsize : Int)) := by
+  simp [jpegXsize13, Sealean.C.Source.evalExpr, hstate, hxs, STy.target, Chunk.ofTy?]
 
 private theorem jpeg_eval_bytes13 (env : Env) (m : Mem) (st : Block) (bytes : Nat)
     (hstate : env "state" = some (.ptr st 0))
     (hby : m.load .i32 st 52 = .ok (.int (bytes : Int))) :
-    evalExpr env m jpegBytes13 = .ok (.int (bytes : Int)) := by
-  simp [jpegBytes13, evalExpr, hstate, hby, STy.target, Chunk.ofTy?]
+    Sealean.C.Source.evalExpr env m jpegBytes13 = .ok (.int (bytes : Int)) := by
+  simp [jpegBytes13, Sealean.C.Source.evalExpr, hstate, hby, STy.target, Chunk.ofTy?]
 
 /-- `>` on two canonical `u32` values. -/
 private theorem jpeg_compare_u32_gt (x y : Nat) (hx : x < 2 ^ 32) (hy : y < 2 ^ 32) :
@@ -850,11 +850,11 @@ private theorem jpeg_arith_mul_u64 (x y : Nat) (hx : x < 2 ^ 64) (hy : y < 2 ^ 6
 private theorem jpeg_eval_context13 (env : Env) (m : Mem) (st j : Block)
     (hstate : env "state" = some (.ptr st 0))
     (hload : m.load .ptr st 72 = .ok (.ptr j 0)) :
-    evalExpr env m jpegContextInit13 = .ok (.ptr j 0) := by
-  have hinner : evalExpr env m
+    Sealean.C.Source.evalExpr env m jpegContextInit13 = .ok (.ptr j 0) := by
+  have hinner : Sealean.C.Source.evalExpr env m
       (.fieldLoad (.var "state" jpegCodecTy13) "context" 72 (.ptr .void)) =
       .ok (.ptr j 0) := by
-    simp [evalExpr, hstate, hload, STy.target, Chunk.ofTy?]
+    simp [Sealean.C.Source.evalExpr, hstate, hload, STy.target, Chunk.ofTy?]
   simp only [jpegContextInit13]
   rw [jpeg_evalExpr_cast hinner]
   simp [castVal, Val.cast, jpegContextInit13, SExpr.ty, jpegContextTy, STy.target,
@@ -867,28 +867,28 @@ private theorem jpeg_cast_context13 (j : Block) :
 
 /-- An `int`-valued condition's evaluation is its truth value. -/
 private theorem jpeg_cond_of_eval {env : Env} {m : Mem} {e : SExpr} {b : Bool}
-    (h : evalExpr env m e = .ok (.int (if b then 1 else 0))) :
-    evalCond env m e = .ok b := by
-  unfold evalCond
+    (h : Sealean.C.Source.evalExpr env m e = .ok (.int (if b then 1 else 0))) :
+    Sealean.C.Source.evalCond env m e = .ok b := by
+  unfold Sealean.C.Source.evalCond
   rw [h]
   cases b <;> rfl
 
 /-- The disjunction of two conditions. -/
 private theorem jpeg_cond_or {env : Env} {m : Mem} {a b : SExpr} {x y : Bool}
-    (ha : evalCond env m a = .ok x) (hb : evalCond env m b = .ok y) :
-    evalCond env m (.lor a b) = .ok (x || y) := by
-  obtain ⟨va, hva, htva⟩ : ∃ va, evalExpr env m a = .ok va ∧ Val.truthy va = .ok x := by
-    unfold evalCond at ha
-    cases h : evalExpr env m a with
+    (ha : Sealean.C.Source.evalCond env m a = .ok x) (hb : Sealean.C.Source.evalCond env m b = .ok y) :
+    Sealean.C.Source.evalCond env m (.lor a b) = .ok (x || y) := by
+  obtain ⟨va, hva, htva⟩ : ∃ va, Sealean.C.Source.evalExpr env m a = .ok va ∧ Val.truthy va = .ok x := by
+    unfold Sealean.C.Source.evalCond at ha
+    cases h : Sealean.C.Source.evalExpr env m a with
     | error f => simp [h] at ha
     | ok va => exact ⟨va, rfl, by simpa [h] using ha⟩
-  obtain ⟨vb, hvb, htvb⟩ : ∃ vb, evalExpr env m b = .ok vb ∧ Val.truthy vb = .ok y := by
-    unfold evalCond at hb
-    cases h : evalExpr env m b with
+  obtain ⟨vb, hvb, htvb⟩ : ∃ vb, Sealean.C.Source.evalExpr env m b = .ok vb ∧ Val.truthy vb = .ok y := by
+    unfold Sealean.C.Source.evalCond at hb
+    cases h : Sealean.C.Source.evalExpr env m b with
     | error f => simp [h] at hb
     | ok vb => exact ⟨vb, rfl, by simpa [h] using hb⟩
   cases x <;> cases y <;>
-    simp [evalCond, evalExpr, hva, htva, hvb, htvb] <;> rfl
+    simp [Sealean.C.Source.evalCond, Sealean.C.Source.evalExpr, hva, htva, hvb, htvb] <;> rfl
 
 /-- Two decidable disjuncts, decided one at a time. -/
 private theorem jpeg_decide_or (p q : Prop) [Decidable p] [Decidable q] :
@@ -969,7 +969,7 @@ theorem jpegGuardCond_eval
     (hoc : m.load .i32 j 164 = .ok (.int (components : Int)))
     (hxs : m.load .i32 st 24 = .ok (.int (xsize : Int)))
     (hby : m.load .i32 st 52 = .ok (.int (bytes : Int))) :
-    evalCond env m jpegGuardCond =
+    Sealean.C.Source.evalCond env m jpegGuardCond =
       .ok (decide (guardFires xsize bytes outputWidth components)) := by
   have hw32 : outputWidth.toNat < 2 ^ 32 := outputWidth.toNat_lt_size
   have hw64 : outputWidth.toNat < 2 ^ 64 := by omega
@@ -988,20 +988,20 @@ theorem jpegGuardCond_eval
   have hocE := jpeg_eval_output_components env m j components hcontext hoc
   have hxsE := jpeg_eval_xsize13 env m st xsize hstate hxs
   have hbyE := jpeg_eval_bytes13 env m st bytes hstate hby
-  have hxcastE : evalExpr env m (.cast jpegXsize13 .u32) = .ok (.int (xsize : Int)) := by
+  have hxcastE : Sealean.C.Source.evalExpr env m (.cast jpegXsize13 .u32) = .ok (.int (xsize : Int)) := by
     rw [jpeg_evalExpr_cast hxsE]
     exact jpeg_cast_val_int (by decide) (by decide)
       (jpeg_interpret_i32 xsize hx31) (jpeg_norm 32 xsize hx32)
-  have hcompcastE : evalExpr env m (.cast jpegOutputComponents .u64) =
+  have hcompcastE : Sealean.C.Source.evalExpr env m (.cast jpegOutputComponents .u64) =
       .ok (.int (components : Int)) := by
     rw [jpeg_evalExpr_cast hocE]
     exact jpeg_cast_val_int (by decide) (by decide)
       (jpeg_interpret_i32 components hc31) (jpeg_norm 64 components hc64)
-  have hbycastE : evalExpr env m (.cast jpegBytes13 .u64) = .ok (.int (bytes : Int)) := by
+  have hbycastE : Sealean.C.Source.evalExpr env m (.cast jpegBytes13 .u64) = .ok (.int (bytes : Int)) := by
     rw [jpeg_evalExpr_cast hbyE]
     exact jpeg_cast_val_int (by decide) (by decide)
       (jpeg_interpret_i32 bytes hb31) (jpeg_norm 64 bytes hb64)
-  have hA : evalExpr env m (.cmp .gt jpegOutputWidth (.cast jpegXsize13 .u32)) =
+  have hA : Sealean.C.Source.evalExpr env m (.cmp .gt jpegOutputWidth (.cast jpegXsize13 .u32)) =
       .ok (.int (if decide (outputWidth.toNat > xsize) then 1 else 0)) := by
     have huc : STy.usualConversion jpegOutputWidth.ty (SExpr.cast jpegXsize13 .u32).ty =
         some .u32 := rfl
@@ -1016,7 +1016,7 @@ theorem jpegGuardCond_eval
     rw [jpeg_evalExpr_cmp huc howE hxcastE, hca, hcb]
     simp only [cmpOpToVal, STy.target]
     exact jpeg_compare_u32_gt outputWidth.toNat xsize hw32 hx32
-  have hprodE : evalExpr env m
+  have hprodE : Sealean.C.Source.evalExpr env m
       (.arith .mul (.cast jpegOutputComponents .u64) jpegOutputWidth .u64) =
       .ok (.int (components * outputWidth.toNat : Nat)) := by
     have hca : castVal (SExpr.cast jpegOutputComponents .u64).ty .u64 (.int (components : Int)) =
@@ -1030,7 +1030,7 @@ theorem jpegGuardCond_eval
     rw [jpeg_evalExpr_arith hcompcastE howE, hca, hcb]
     simp only [arithOpToVal, STy.target]
     exact jpeg_arith_mul_u64 components outputWidth.toNat hc64 hw64 hprod
-  have hB : evalExpr env m
+  have hB : Sealean.C.Source.evalExpr env m
       (.cmp .gt (.arith .mul (.cast jpegOutputComponents .u64) jpegOutputWidth .u64)
         (.cast jpegBytes13 .u64)) =
       .ok (.int (if decide (components * outputWidth.toNat > bytes) then 1 else 0)) := by
@@ -1051,13 +1051,13 @@ theorem jpegGuardCond_eval
     rw [jpeg_evalExpr_cmp huc hprodE hbycastE, hca, hcb]
     simp only [cmpOpToVal, STy.target]
     exact jpeg_compare_u64_gt (components * outputWidth.toNat) bytes hprod hb64
-  have hleft : evalCond env m (.cmp .gt jpegOutputWidth (.cast jpegXsize13 .u32)) =
+  have hleft : Sealean.C.Source.evalCond env m (.cmp .gt jpegOutputWidth (.cast jpegXsize13 .u32)) =
       .ok (decide (outputWidth.toNat > xsize)) := jpeg_cond_of_eval hA
-  have hright : evalCond env m
+  have hright : Sealean.C.Source.evalCond env m
       (.cmp .gt (.arith .mul (.cast jpegOutputComponents .u64) jpegOutputWidth .u64)
         (.cast jpegBytes13 .u64)) =
       .ok (decide (components * outputWidth.toNat > bytes)) := jpeg_cond_of_eval hB
-  have hor : evalCond env m jpegGuardCond =
+  have hor : Sealean.C.Source.evalCond env m jpegGuardCond =
       .ok (decide (outputWidth.toNat > xsize) ||
         decide (components * outputWidth.toNat > bytes)) := by
     unfold jpegGuardCond
@@ -1095,10 +1095,10 @@ theorem jpegPatched_guard_fires_returns_error
     simp [env2, env1, Env.update, hstate]
   have hcontext2 : env2 "context" = some (.ptr j 0) := by
     simp [env2, env1, Env.update]
-  have hguardTrue : evalCond env2 m jpegGuardCond = .ok true := by
+  have hguardTrue : Sealean.C.Source.evalCond env2 m jpegGuardCond = .ok true := by
     rw [jpegGuardCond_eval env2 m st j outputWidth components xsize bytes
       hx hb hc hstate2 hcontext2 how hoc hxs hby, decide_eq_true hg]
-  have herr : evalExpr env2 m jpegMinusOne = .ok (.int (Val.normalize 32 (-1))) := by
+  have herr : Sealean.C.Source.evalExpr env2 m jpegMinusOne = .ok (.int (Val.normalize 32 (-1))) := by
     rfl
   have herrCast : castVal jpegMinusOne.ty .int (.int (Val.normalize 32 (-1))) =
       .ok (.int (Val.normalize 32 (-1))) := by
@@ -1142,7 +1142,7 @@ theorem jpegPatched_guard_passes_reaches_read
     simp [env2, env1, Env.update, hstate]
   have hcontext2 : env2 "context" = some (.ptr j 0) := by
     simp [env2, env1, Env.update]
-  have hguardFalse : evalCond env2 m jpegGuardCond = .ok false := by
+  have hguardFalse : Sealean.C.Source.evalCond env2 m jpegGuardCond = .ok false := by
     rw [jpegGuardCond_eval env2 m st j outputWidth components xsize bytes
       hx hb hc hstate2 hcontext2 how hoc hxs hby, decide_eq_false hg]
   refine ⟨?_, guard_pass_scanline_fits xsize bytes outputWidth components hc hg, ?_⟩
@@ -1161,7 +1161,7 @@ theorem sof3_patched_returns_error :
     SHaltsTo (initState jpegPatchedFunc jpegPatchedProg [.ptr 2 0] jpegSof3Mem)
       (.ret (.int (Val.normalize 32 (-1))) jpegSof3Mem) :=
   (jpegPatched_guard_fires_returns_error
-    (env := bindParams jpegPatchedFunc.params [.ptr 2 0])
+    (env := Sealean.C.Source.bindParams jpegPatchedFunc.params [.ptr 2 0])
     (m := jpegSof3Mem) (st := 2) (j := 1)
     (outputWidth := 1200) (components := 1) (xsize := 600) (bytes := 600)
     (by decide) (by decide) (by decide)
@@ -1175,7 +1175,7 @@ theorem pass_patched_reaches_read :
       (ScanlineRead.success passOutputWidth.toNat 1).written ≤ 600 ∧
       (ScanlineRead.success passOutputWidth.toNat 1).written ≤ rowBytes 8 600 :=
   jpegPatched_guard_passes_reaches_read
-    (env := bindParams jpegPatchedFunc.params [.ptr 2 0])
+    (env := Sealean.C.Source.bindParams jpegPatchedFunc.params [.ptr 2 0])
     (m := jpegPassMem) (st := 2) (j := 1)
     (outputWidth := 600) (components := 1) (xsize := 600) (bytes := 600) (bits := 8)
     (by decide) (by decide) (by decide) pass_rowBuffer
@@ -1191,7 +1191,7 @@ theorem sof3_vulnerable_overrun :
       ¬ jpegReadFits sof3VulnEnv jpegSof3Mem jpegOutputWidth jpegOutputComponents
         jpegBytes12 := by
   refine ⟨sof3_rowBuffer, rfl, ?_, ?_⟩
-  · have he0 : evalExpr (bindParams jpegVulnerableFunc.params [.ptr 2 0]) jpegSof3Mem
+  · have he0 : Sealean.C.Source.evalExpr (Sealean.C.Source.bindParams jpegVulnerableFunc.params [.ptr 2 0]) jpegSof3Mem
         jpegContextInit12 = .ok (.ptr 1 0) := by
       rfl
     have hcast0 : castVal jpegContextInit12.ty jpegContextTy (.ptr 1 0) =
@@ -1208,11 +1208,11 @@ theorem sof3_vulnerable_overrun :
     exact SRunN.zero _
   · intro hf
     obtain ⟨w, c, b, how, hoc, hby, hle⟩ := hf
-    have hOW : evalExpr sof3VulnEnv jpegSof3Mem jpegOutputWidth = .ok (.int (1200 : Int)) := by
+    have hOW : Sealean.C.Source.evalExpr sof3VulnEnv jpegSof3Mem jpegOutputWidth = .ok (.int (1200 : Int)) := by
       rfl
-    have hOC : evalExpr sof3VulnEnv jpegSof3Mem jpegOutputComponents = .ok (.int (1 : Int)) := by
+    have hOC : Sealean.C.Source.evalExpr sof3VulnEnv jpegSof3Mem jpegOutputComponents = .ok (.int (1 : Int)) := by
       rfl
-    have hBY : evalExpr sof3VulnEnv jpegSof3Mem jpegBytes12 = .ok (.int (600 : Int)) := by
+    have hBY : Sealean.C.Source.evalExpr sof3VulnEnv jpegSof3Mem jpegBytes12 = .ok (.int (600 : Int)) := by
       rfl
     rw [hOW] at how
     rw [hOC] at hoc

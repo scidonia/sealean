@@ -1263,12 +1263,12 @@ def walCmpEnvCross : Env := fun x =>
   if x = "aData" then some (.ptr 1 0) else if x = "aEnd" then some (.ptr 2 0) else none
 
 theorem walPointerOrder_facts :
-    evalExpr walCmpEnvSame walCmpMem
+    Sealean.C.Source.evalExpr walCmpEnvSame walCmpMem
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok (.int 1) ∧
-      evalExpr walCmpEnvCross walCmpMem
+      Sealean.C.Source.evalExpr walCmpEnvCross walCmpMem
         (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) =
           .error .undefinedValue ∧
-      evalExpr walCmpEnvCross walCmpMem
+      Sealean.C.Source.evalExpr walCmpEnvCross walCmpMem
         (.cmp .eq (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok (.int 0) := by
   exact ⟨rfl, rfl, rfl⟩
 
