@@ -42,8 +42,10 @@ def translateUnit (tu : translation_unit) : Except TranslateError Program
 Every input returns exactly one of two outcomes: `Except.ok p` with a typed
 `Program`, or `Except.error e` with one structured refusal. There is no partial
 tree, no prefix program, no silent skip and no placeholder. Every other
-definition in the module is private; `TranslateErrorKind`, `TranslateError` and
-`translateUnit` are its whole public surface.
+definition in the module is private; `TranslateErrorKind`, `TranslateError`,
+`translateUnit` and `translateUnitWith` are its public surface (`translateUnit`
+uses the shipped layout registry; `translateUnitWith` supplies one explicitly
+and is an implementation parameterization, not a stable downstream interface).
 
 The adapter runs four stages over one unit:
 
