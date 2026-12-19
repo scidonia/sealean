@@ -778,6 +778,9 @@ private def translateExpr (ctx : TransCtx) :
           let b' ← translateExpr ctx b
           let i' ← translateExpr ctx i
           pure (.addrOfIndex b' i')
+        | .CabsExpression _ (.CabsEmemberofptr base id) => do
+          let b' ← translateExpr ctx base
+          pure (.addrOfField b' (idName id))
         | _ => unsupportedAt (unaryConstruct op) loc "address-of operand"
       | _ => unsupportedAt (unaryConstruct op) loc "unary operator"
     | .CabsEcast tn a => do
@@ -824,7 +827,7 @@ private def translateExpr (ctx : TransCtx) :
       pure (.fieldLoad b' (idName id))
     | other => unsupportedAt (refusedExprConstruct other) loc "expression form"
 
-/-- An assignment target: a variable or an indexed element. -/
+/-- An assignment target: a variable, an indexed element, or a field. -/
 private def translateLValue (ctx : TransCtx) :
     cabs_expression → Except TranslateError ULValue
   | .CabsExpression loc e =>
@@ -834,6 +837,9 @@ private def translateLValue (ctx : TransCtx) :
       let a' ← translateExpr ctx a
       let i' ← translateExpr ctx i
       pure (.index a' i')
+    | .CabsEmemberofptr base id => do
+      let b' ← translateExpr ctx base
+      pure (.field b' (idName id))
     | other => unsupportedAt (refusedExprConstruct other) loc "assignment target"
 
 /-- The statements of a list, joined by `seq`. -/

@@ -366,6 +366,14 @@ expression forms it has:
   registry premises hold and the node's type is `.ptr ft` where `(off, ft)` is
   the entry. It evaluates the base and forms the address `.ptr b (o + off)`
   with no load.
+- The untyped surface carries `UExpr.addrOfField` (`&base->f`) and
+  `ULValue.field` (`base->f` store); inference resolves the field through the
+  supplied `LayoutRegistry` with `layoutOK` and emits `SExpr.addrOfField` and
+  the index-0 `SLValue.index` over it. No `SExpr`, `SLValue` or executor
+  constructor changed: a field store is the existing index-0 lvalue over the
+  field address. Refusals name the struct and field or registry entry: a
+  non-struct base, an unregistered struct, a malformed layout, a
+  size/alignment disagreement and an unknown field.
 - `decay base fname off t`, the explicit array-to-pointer decay of a field.
   The registry entry is `(off, .array τ n)` and the node's type is `.ptr τ`; the
   value is the same address as `addrOfField`, so the conversion is visible in
@@ -463,6 +471,15 @@ and the two direct forms that follow them:
   lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
   pre-decrement are refused in statement position and in a `for` clause, and
   value-position inc/dec has no typed expression and is refused.
+- Field stores lower through `translateLValue` to `.field`: plain assignment
+  `base->f = rhs`, integral compound assignment, statement-position
+  post-increment/post-decrement, and the `for`-clause post-increment update are
+  admitted and lower to the index-0 lvalue over `.addrOfField`, and `&base->f`
+  lowers through `translateExpr` to `.addrOfField`; a `for`-clause field
+  post-decrement is refused as `CabsSfor` (not widened). Pointer-typed field
+  compound assignment stays refused by the
+  existing pointer-compound rule, which requires a pointer variable and a
+  literal index.
 - A static assertion is not a statement: `inferExpr`, `checkExpr` and
   `constTrue` decide its condition at translation time, a true assertion emits
   no statement (or `skip` inside a declaration list), and a false or
@@ -968,11 +985,15 @@ semantics it borrows is the same one a compiler would target.
   in `Sealean/C/Source` and checked by `checkProgram`; the Cabs adapter that
   produces them is tested rather than proved (`docs/planning/c-frontend.md`),
   and the core `Stmt` relation and its theorems are unchanged. The adapter's
-  boundary is exact: string expressions and string storage, designators,
-  array parameters, struct definitions, file-scope objects, general member
-  access, pointer depth beyond one, and `break`/`continue`/`switch`/`goto` have
-  no source-layer form and are refused before a term is built. The coverage
-  rows and the full boundary are recorded in `docs/planning/c-coverage.md`.
+  boundary is exact: `&base->f` and field stores are admitted when the field
+  resolves through the layout registry (focused rows in
+  `tests/frontend/field-store/`), while string expressions and string storage,
+  designators, array parameters, struct definitions, file-scope objects,
+  dotted member access, address-of other operands, unregistered
+  fields/structs and size-mismatched layouts, pointer depth beyond one, and
+  `break`/`continue`/`switch`/`goto` have no source-layer form and are refused
+  before a term is built. The coverage rows and the full boundary are recorded
+  in `docs/planning/c-coverage.md`.
 - Pointer order in these theorems is the source layer's `pointerOrder`
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,

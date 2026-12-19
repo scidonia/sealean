@@ -460,10 +460,10 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 
 | C statement | emitted `UStmt` |
 | --- | --- |
-| `x = e;` where `x` is an identifier or a subscript | `.assign lv e` |
-| `x += e;` | `.assignOp .add lv e` |
-| `x -= e;` | `.assignOp .sub lv e` |
-| `x++;` / `x--;` | `.assignOp .add/.sub lv 1` |
+| `x = e;` where `x` is an identifier, a subscript or a field `base->f` | `.assign lv e` |
+| `x += e;` where `x` is an identifier, a subscript or a field `base->f` | `.assignOp .add lv e` |
+| `x -= e;` where `x` is an identifier, a subscript or a field `base->f` | `.assignOp .sub lv e` |
+| `x++;` / `x--;` where `x` is an identifier, a subscript or a field `base->f` | `.assignOp .add/.sub lv 1` |
 | `f(args);` where `f` is an identifier outside `libSig` | `.call f args none` |
 | `x = f(args);` where both are identifiers and `f` is outside `libSig` | `.call f args (some x)` |
 | `f(args);` where `f` is a `libSig` name | `.externCall f args none` |
@@ -491,8 +491,18 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 - A call's attribute list is refused as `Attrs` at the call's `Loc` when
   non-empty; a non-identifier callee is refused as `CabsEcall`.
 - Every assignment operator other than `=`, `+=` and `-=` is refused as
-  `CabsEassign`. An assignment with a non-identifier, non-subscript
-  destination is refused by the destination's own constructor.
+  `CabsEassign`. An assignment with a destination that is not an identifier,
+  a subscript or a field `base->f` is refused by the destination's own
+  constructor.
+- The assignment destination `lv` is translated by `translateLValue`: an
+  identifier, a subscript, or a field `base->f` (`CabsEmemberofptr`) becoming
+  `.field base idName`, so a field is a destination for `=`, `+=`, `-=` and
+  statement `++`/`--`, and for the `for`-clause plain-assignment initializer
+  and post-increment update (§4.1). Inference resolves the field through the
+  layout registry, so an unknown field, unregistered struct, malformed layout
+  or size/alignment disagreement fails at inference. A pointer-typed field
+  compound assignment is refused by the source layer's pointer-compound rule,
+  which requires a pointer variable and a literal index.
 - Post-increment and post-decrement are admitted only in statement position;
   post-increment is also admitted in a `for` clause (§4.1). Pre-increment is
   refused in statement position as `CabsEpreincr` and in a `for` clause by
@@ -520,6 +530,7 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | `CabsEunary CabsMinus a` | `.un .neg a` |
 | `CabsEunary CabsNot a` | `.un .not a` |
 | `CabsEunary CabsAddress a` with `a` a subscript | `.addrOfIndex b i` |
+| `CabsEunary CabsAddress a` with `a = CabsEmemberofptr base id` | `.addrOfField base idName` (inference resolves the registry offset and field type) |
 | `CabsEcast tn a` | `.cast a t` |
 | `CabsEbinary op a b` | `.arith`, `.shift`, `.cmp`, `.land` or `.lor` |
 | `CabsEcond c a b` | `.cond c a b` |
@@ -551,18 +562,24 @@ abstract pointer is refused as `PDecl`; an abstract direct declarator
 (`AbsDecl_direct`) is refused. Because a `type_name` carries no `Loc`, a
 refusal of the type name itself is reported at the enclosing cast's `Loc`.
 
-Arrow member access `base->f` is admitted for a base whose type is a pointer to
-a registered struct: the adapter is type-blind, so it emits the name-only
-`.fieldLoad base f` and inference resolves the offset and field type from
-`structInfo`. Dotted access `base.f` (`CabsEmemberof`), address-of a field
-(`&p->f`, `CabsAddress`), array-field decay and a field of an unregistered
-struct remain refused.
+Arrow member access `base->f` is admitted when the base is a pointer to a
+registered struct and the field is in the registry: the adapter is type-blind,
+so a load emits the name-only `.fieldLoad base f`, a store or field lvalue
+emits `.field base idName`, and `&base->f` (`CabsAddress` over
+`CabsEmemberofptr`) emits `.addrOfField base idName`. Inference resolves the
+field through the supplied layout registry (`structInfo` for the shipped
+entry), its offset and field type, and refuses an unregistered struct, a
+malformed layout, a size/alignment disagreement and an unregistered field.
+Dotted access `base.f` (`CabsEmemberof`), address-of a non-field or
+non-subscript operand, array-field decay and fields outside the registry
+remain refused.
 
 The unary `+` is the identity of its operand, exactly as the source layer's
-own reader treats it. Address-of is admitted only over a subscript, producing
-`.addrOfIndex`; address-of any other operand is refused as `CabsAddress`,
-indirection as `CabsIndirection`, and bitwise negation as `CabsBnot`. A unary
-node's refusal names its operator constructor, not the wrapper constructor.
+own reader treats it. Address-of is admitted over a subscript, producing
+`.addrOfIndex`, and over a field `&base->f`, producing `.addrOfField`;
+address-of any other operand is refused as `CabsAddress`, indirection as
+`CabsIndirection`, and bitwise negation as `CabsBnot`. A unary node's refusal
+names its operator constructor, not the wrapper constructor.
 
 `sizeof` and `_Alignof` resolve their type name like a cast and emit
 `.sizeofType`/`.alignofType`; a `void` operand is refused as
@@ -663,7 +680,7 @@ after the table:
 | `memberof` | `unsupportedConstruct` | `CabsEmemberof` | member access on an object |
 | `indirection` | `unsupportedConstruct` | `CabsIndirection` | pointer indirection |
 | `bitwise-not` | `unsupportedConstruct` | `CabsBnot` | bitwise negation |
-| `address-nonsubscript` | `unsupportedConstruct` | `CabsAddress` | address-of a non-subscript operand |
+| `address-nonsubscript` | `unsupportedConstruct` | `CabsAddress` | address-of a non-subscript, non-field operand |
 | `sizeof-type` | `unsupportedConstruct` | `CabsEsizeof_type` | `sizeof(void)` |
 | `alignof` | `unsupportedConstruct` | `CabsEalignof` | `_Alignof(void)` |
 | `offsetof` | `unsupportedConstruct` | `CabsEoffsetof` | `offsetof` of a non-struct base |
@@ -1120,7 +1137,8 @@ needs the oracle binary, the gcc wrapper and the runtime, and neither
   resolves only through `structInfo`; a tag outside it, a struct definition, an
   anonymous struct, a field outside the accessed projection and a struct-typed
   object are refused. Arrow member access on a pointer to a registered struct
-  is the admitted registry-backed `.fieldLoad`; dotted access, `&p->f`,
+  is the admitted registry-backed `.fieldLoad` for loads, `.field` for field
+  lvalues and stores, and `.addrOfField` for `&p->f`; dotted access,
   array-field decay and struct definitions remain refused. No general layout
   function is added.
 - **Arrays are local objects only.** A local array declarator is one
