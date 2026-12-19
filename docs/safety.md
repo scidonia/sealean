@@ -33,9 +33,11 @@ does not establish that a deployed program is free of exploits.
 
 ## The safety-law catalogue
 
-Every law is a declaration in `Sealean/Contracts/Safety.lean`, which also
-proves the concrete witness theorems named here; `Sealean/Checks.lean` prints
-the computable guard facts and the axiom receipts.
+The generic laws and the concrete witness theorems named here are declarations
+in `Sealean/Contracts/Safety.lean`; the Pillow `ScanlineRead` instance, such as
+`Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside`, lives in
+`Sealean/Pillow/Jpeg/Safety.lean` under namespace `Sealean.Pillow.Jpeg`.
+`Sealean/Checks.lean` prints the computable guard facts and the axiom receipts.
 
 ### Guarded write extent and capacity
 
@@ -98,10 +100,12 @@ instance of that link.
 The libc `memcpy` instance is `externExec_memcpy_frame`, with
 `memcpy_within_capacity` for the unguarded extent and
 `memcpy_guarded_no_write_outside` for the guarded one. The Pillow
-`jpeg_read_scanlines` instance is `scanline_guard_admits`,
-`scanline_guarded_no_write_outside`, `scanline_pass_witness` and
-`sof3_scanline_rejected`: a 600-byte row buffer and the SOF3 witness's
-1200-byte write, refused by the same guard.
+`jpeg_read_scanlines` instance, in `Sealean/Pillow/Jpeg/Safety.lean`, is
+`Sealean.Pillow.Jpeg.scanline_guard_admits`,
+`Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside`,
+`Sealean.Pillow.Jpeg.scanline_pass_witness` and
+`Sealean.Pillow.Jpeg.sof3_scanline_rejected`: a 600-byte row buffer and the
+SOF3 witness's 1200-byte write, refused by the same guard.
 
 ## The btree case
 

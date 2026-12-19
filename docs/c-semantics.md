@@ -1016,11 +1016,12 @@ the one-state form the existing loop proofs use, and it carries the induction:
 
 ### Safety laws
 
-`Sealean/Contracts/Safety.lean` states the safety laws a contract uses over the
-contract layer. They are model-level facts about `Mem`, under the admissions and
-trust boundaries of section 9; none of them is a claim about a compiler, a
-binary, an ABI, or attacker reachability. The full record, with the btree case
-and the claim boundary, is [docs/safety.md](safety.md).
+`Sealean/Contracts/Safety.lean` states the generic safety laws a contract uses
+over the contract layer; the Pillow `ScanlineRead` instance is stated in
+`Sealean/Pillow/Jpeg/Safety.lean`. They are model-level facts about `Mem`, under
+the admissions and trust boundaries of section 9; none of them is a claim about
+a compiler, a binary, an ABI, or attacker reachability. The full record, with
+the btree case and the claim boundary, is [docs/safety.md](safety.md).
 
 A write extent (`WriteExtent`) is a block, an offset, the number of bytes
 actually written, and the buffer capacity; `WriteExtent.Within` is
@@ -1082,7 +1083,9 @@ Two instances close the law over the shipped externs. `memcpy` is
 successful call through `guardedWrite` changes no byte outside
 `Footprint.range db doff capacity`, with `externExec_memcpy_frame` and
 `memcpy_within_capacity` stating the unguarded extent. The Pillow
-`ScanlineRead` instance is `scanline_guarded_no_write_outside`: a passing
+`ScanlineRead` instance lives in `Sealean/Pillow/Jpeg/Safety.lean` under
+namespace `Sealean.Pillow.Jpeg`; its main law is
+`Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside`: a passing
 geometry guard gives `written ≤ bytes` by `guard_pass_scanline_fits`, and given
 the exact-extent write the `jpeg_read_scanlines` call is trusted to perform, a
 successful guarded write changes no byte outside the row-buffer capacity
@@ -1336,7 +1339,7 @@ semantics it borrows is the same one a compiler would target.
     succeeds — a step into it faults, `undefinedValue` once its arguments
     evaluate (section 6). The write extent is P1's `ScanlineRead`; the extent
     itself is the trust assumption recorded here, and
-    `Contracts.scanline_guarded_no_write_outside` is the conditional law that
+    `Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside` is the conditional law that
     consumes it: a passing geometry guard and a successful exact-extent read
     change no byte outside the row-buffer capacity
     `Footprint.range block off bytes`. The law's exact-extent premise is this

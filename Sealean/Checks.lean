@@ -12,6 +12,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 import Sealean
 import Sealean.C.Source.Public
 import Sealean.Pillow.Jpeg.GuardProof
+import Sealean.Pillow.Jpeg.Safety
 import Sealean.Sqlite.Wal.Checksum
 import Sealean.Sqlite.Wal.DecoderProof
 import Sealean.Sqlite.Wal.Prefix
@@ -910,10 +911,10 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Contracts.satisfiesTotal_faultFree
 #print axioms Contracts.verified_safety
 #print axioms Contracts.stage1Compose_safety
-#print axioms Contracts.scanline_guard_admits
-#print axioms Contracts.scanline_guarded_no_write_outside
-#print axioms Contracts.scanline_pass_witness
-#print axioms Contracts.sof3_scanline_rejected
+#print axioms Sealean.Pillow.Jpeg.scanline_guard_admits
+#print axioms Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside
+#print axioms Sealean.Pillow.Jpeg.scanline_pass_witness
+#print axioms Sealean.Pillow.Jpeg.sof3_scanline_rejected
 #print axioms Contracts.externExec_memcpy_frame
 #print axioms Contracts.memcpy_within_capacity
 #print axioms Contracts.memcpy_guarded_no_write_outside
