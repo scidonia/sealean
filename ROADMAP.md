@@ -20,7 +20,9 @@ parser/JSON target rather than the core target.
 
 `Sealean.Contracts.Safety` also imports `Sealean.Pillow.Jpeg.Contract` for the
 Pillow scanline instance; that instance moves to the Pillow project so the
-generic contract layer does not depend on a pilot.
+generic contract layer does not depend on a pilot. PILOT updates
+`docs/safety.md` and `docs/c-semantics.md` where the moved attribution and
+renamed symbols are recorded.
 
 No theorem statements or runtime behavior change. The release metadata item
 records version 0.3.0 and the new core/full build commands after the split.
@@ -28,6 +30,34 @@ records version 0.3.0 and the new core/full build commands after the split.
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "Moving the Pillow scanline safety instance makes docs/safety.md and docs/c-semantics.md inaccurate; PILOT needs the two reader-facing pages for minimal attribution and renamed-symbol updates",
+      "changes": [
+        {
+          "item": "PILOT",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "Sealean/Contracts/Safety.lean",
+            "Sealean/Pillow/Jpeg/Safety.lean",
+            "Sealean/Checks.lean",
+            "docs/planning/pillow-source-pin.md"
+          ],
+          "to": [
+            "Sealean/Contracts/Safety.lean",
+            "Sealean/Pillow/Jpeg/Safety.lean",
+            "Sealean/Checks.lean",
+            "docs/planning/pillow-source-pin.md",
+            "docs/safety.md",
+            "docs/c-semantics.md"
+          ]
+        }
+      ]
+    }
+  ],
   "collector": "dag/0.3.0",
   "base": "4a202c43481a7cae135a27a085847924861aec5b",
   "merge": "merge",
@@ -76,7 +106,9 @@ records version 0.3.0 and the new core/full build commands after the split.
         "Sealean/Contracts/Safety.lean",
         "Sealean/Pillow/Jpeg/Safety.lean",
         "Sealean/Checks.lean",
-        "docs/planning/pillow-source-pin.md"
+        "docs/planning/pillow-source-pin.md",
+        "docs/safety.md",
+        "docs/c-semantics.md"
       ],
       "profile": "Standard",
       "workflow": "build-first",
