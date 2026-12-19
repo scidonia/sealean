@@ -95,6 +95,20 @@ access-level observation, not a claim about a binary or an exploit.
 [docs/safety.md](docs/safety.md) is the full record of the laws, the btree
 result and the claim boundary.
 
+The source-layer progress API in `Sealean/C/Source/Progress.lean` records
+reachability and classification over the sequential source semantics:
+`AdmittedEntryState` is a program-generic admission predicate (`checkProgram`
+plus a named entry lookup), `StateSafe` combines program typing with syntactic
+return safety, and `admittedEntry_progress` / `admittedEntry_not_stuck` prove
+that every state reachable from an admitted entry is terminal or has a
+continuing `SStep` successor, with preservation at call and return boundaries.
+The stuck, faulting, returning and diverging classifications have distinct
+kernel-checked witnesses and mutual-exclusion lemmas. Progress applies only to
+reachable states of admitted entries and means terminal or one continuing
+step, not termination (`spinProg` diverges); the stuck witness is necessarily
+non-admitted because typing admits `.ret none` only at `void`; the
+classification is over legacy `SStep`, not `SStepWith`.
+
 The semantic core is modelled on CompCert's Clight and memory model, the C
 target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
 emits C in). That is the semantic lineage, not a build step: this repository
