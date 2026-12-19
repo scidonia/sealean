@@ -2,11 +2,41 @@
 
 SeaLean 0.2.0 makes the single-thread C source layer usable by candidate translation units and by an external proof layer. It parameterizes the public source contract over a program, classifies progress and stuck states over reachable admitted entries, adds a named candidate importer, admits field-address lvalues and stores through an extensible struct layout registry, gives typed library calls named transition and black-box assumption contracts with an extensible signature registry, exposes a reusable source-pinned slice reader with a mutation control, accepts inert preprocessed directives, and publishes a stable downstream contract interface with a minimal external example. The release metadata item records the version and release boundary after the dependent items land.
 
-The change stays single-thread and sequential. It adds no concurrency, thread-interleaving, weak-memory, OS, libuv or Lean-runtime semantics; external primitives are stated as named contracts with visible assumptions and trust boundaries. The typing, frontend and documentation surfaces are shared and serialize layout, field, extern and directive edits in that order. Candidate and slice imports use their own modules over the existing program reader, and the downstream interface consumes the public contract, layout, field, extern, directive, candidate and slice surfaces and lands after its providers.
+The change stays single-thread and sequential. It adds no concurrency, thread-interleaving, weak-memory, OS, libuv or Lean-runtime semantics; external primitives are stated as named contracts with visible assumptions and trust boundaries. The typing, frontend and documentation surfaces are shared and serialize layout, field, extern and directive edits in that order. P9 also carries the behavior-preserving cases in the WAL program reader required by the new untyped forms and updates the C frontend page for the admitted field forms. Candidate and slice imports use their own modules over the existing program reader, and the downstream interface consumes the public contract, layout, field, extern, directive, candidate and slice surfaces and lands after its providers.
 
 ```json
 {
   "version": 2,
+  "amendments": [
+    {
+      "revision": 2,
+      "source": "#proposal",
+      "reason": "P9's new untyped forms break exhaustive matches in Sealean/Sqlite/Wal/Program.lean and the c-frontend page must record the newly admitted field forms",
+      "changes": [
+        {
+          "item": "P9",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/c-semantics.md",
+            "docs/planning/c-coverage.md",
+            "tests/frontend"
+          ],
+          "to": [
+            "Sealean/C/Source/Typing.lean",
+            "Sealean/C/Frontend/Translate.lean",
+            "docs/c-semantics.md",
+            "docs/planning/c-coverage.md",
+            "tests/frontend",
+            "Sealean/Sqlite/Wal/Program.lean",
+            "docs/planning/c-frontend.md"
+          ]
+        }
+      ]
+    }
+  ],
   "collector": "dag/0.2.0",
   "base": "66002a80460f6010f94344066cd6a5337589dd0c",
   "merge": "merge",
@@ -196,7 +226,9 @@ The change stays single-thread and sequential. It adds no concurrency, thread-in
         "Sealean/C/Frontend/Translate.lean",
         "docs/c-semantics.md",
         "docs/planning/c-coverage.md",
-        "tests/frontend/"
+        "tests/frontend",
+        "Sealean/Sqlite/Wal/Program.lean",
+        "docs/planning/c-frontend.md"
       ],
       "overlap": "serialize",
       "order": 20,
