@@ -132,6 +132,8 @@ or reachability claim is made.
 - [tests/frontend/README.md](tests/frontend/README.md) — the translation fixtures and pins.
 - [docs/planning/lean-c-parser.md](docs/planning/lean-c-parser.md) — the Lean lexer and parser.
 - [docs/planning/c-coverage.md](docs/planning/c-coverage.md) — the admitted-subset coverage.
+- [docs/candidate-importer.md](docs/candidate-importer.md) — the named candidate program importer.
+- [docs/pinned-slice.md](docs/pinned-slice.md) — the reusable source-pinned slice reader and mutation control.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
 
 ## newuidmap

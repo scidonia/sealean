@@ -38,9 +38,11 @@ canonical words and pointers; memory representation is explicit) and drops the
 source-language half, because there is no source language to compile.
 
 That borrow is conceptual: Sealean imports no Clight AST and contains no
-C-to-Clight compiler. The admitted-C reader (`Sealean/C/Frontend.lean`,
-`Sealean/C/Source/Program.lean`) parses the pinned bytes into
-`Sealean.C.Source`; the reader is a named trust boundary.
+C-to-Clight compiler. The admitted-C readers (`Sealean/C/Frontend.lean`,
+`Sealean/C/Source/Program.lean`, and the named candidate and pinned-slice
+readers in `Sealean/C/Source/Candidate.lean` and
+`Sealean/C/Source/PinnedSlice.lean`) parse pinned bytes into
+`Sealean.C.Source`; each reader is a named trust boundary.
 
 | Concept | CompCert origin | Sealean module |
 | --- | --- | --- |
