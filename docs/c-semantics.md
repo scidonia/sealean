@@ -167,7 +167,8 @@ entry is `translateUnit`, which resolves struct tags, `offsetof`, static
 assertions and array-size evaluation at `shippedRegistry`; the
 supplied-registry frontend parameterization (`translateUnitWith` and its
 internal helpers) is an implementation parameterization exercised by
-`tests/layout/`, not a stable downstream contract interface. Each field,
+`tests/layout/` and `tests/frontend/field-store/`, not a stable downstream
+contract interface. Each field,
 address, decay and `offsetof` rule consults the supplied registry entry and
 requires it to pass `layoutOK`. `fieldOf?` is the lookup by struct and field
 name, and `layoutOK` decides the registry's consistency: each field's offset
@@ -888,7 +889,7 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI |
 | Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest` over the front-end signature table `libSig` (`memcpy`, `jpeg_read_scanlines`, `jpeg_destroy_decompress`, `have_sub_uids`, `seprintf`); `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name outside the table is untyped |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
-| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
+| Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/` and `tests/frontend/field-store/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
 | Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
@@ -1133,10 +1134,11 @@ semantics it borrows is the same one a compiler would target.
    the supported frontend entry `translateUnit` resolves the struct-tag,
    `offsetof`, static-assert and array-size paths at `shippedRegistry` (the
    supplied-registry frontend parameterization `translateUnitWith` is an
-   implementation parameterization exercised by `tests/layout/`, not a stable
-   downstream contract interface); every field rule checks its node against the
-   consulted entry and requires `layoutOK`, and `layoutError?` names the struct
-   and the first layout fault. What remains open is a complete layout
+   implementation parameterization exercised by `tests/layout/` and
+   `tests/frontend/field-store/`, not a stable downstream contract interface);
+   every field rule checks its node against the consulted entry and requires
+   `layoutOK`, and `layoutError?` names the struct and the first layout fault.
+   What remains open is a complete layout
    function for arbitrary structs, deriving the full size/offset table from
    declarations instead of holding the accessed projection; the complete
    pinned tables stay in `docs/planning/wal-source-pin.md` §2 and

@@ -497,15 +497,15 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 - The assignment destination `lv` is translated by `translateLValue`: an
   identifier, a subscript, or a field `base->f` (`CabsEmemberofptr`) becoming
   `.field base idName`, so a field is a destination for plain assignment `=`,
-  and an integral field is a destination for `+=`, `-=` and statement
-  `++`/`--`, and for the `for`-clause plain-assignment initializer and
-  post-increment update (§4.1). Inference resolves the field through the
-  layout registry, so an unknown field, unregistered struct, malformed layout
-  or size/alignment disagreement fails at inference. A pointer-typed field
-  update — compound assignment `+=`/`-=`, statement `++`/`--` or the
-  `for`-clause post-increment — is refused by the source layer's
-  pointer-compound rule, which requires a pointer variable and a literal
-  index; a `for`-clause field post-decrement is refused by the `for`
+  including the `for`-clause plain-assignment initializer, and an integral
+  field is a destination for `+=`, `-=`, statement `++`/`--` and the
+  `for`-clause post-increment update (§4.1). Inference resolves the field
+  through the layout registry, so an unknown field, unregistered struct,
+  malformed layout or size/alignment disagreement fails at inference. A
+  pointer-typed field update — compound assignment `+=`/`-=`, statement
+  `++`/`--` or the `for`-clause post-increment — is refused by the source
+  layer's pointer-compound rule, which requires a pointer variable and a
+  literal index; a `for`-clause field post-decrement is refused by the `for`
   statement's constructor.
 - Post-increment and post-decrement are admitted only in statement position;
   post-increment is also admitted in a `for` clause (§4.1). Pre-increment is
