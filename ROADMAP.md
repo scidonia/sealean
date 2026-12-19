@@ -2,7 +2,7 @@
 
 SeaLean 0.2.0 makes the single-thread C source layer usable by candidate translation units and by an external proof layer. It parameterizes the public source contract over a program, classifies progress and stuck states over reachable admitted entries, adds a named candidate importer, admits field-address lvalues and stores through an extensible struct layout registry, gives typed library calls named transition and black-box assumption contracts with an extensible signature registry, exposes a reusable source-pinned slice reader with a mutation control, accepts inert preprocessed directives, and publishes a stable downstream contract interface with a minimal external example. The release metadata item records the version and release boundary after the dependent items land.
 
-The change stays single-thread and sequential. It adds no concurrency, thread-interleaving, weak-memory, OS, libuv or Lean-runtime semantics; external primitives are stated as named contracts with visible assumptions and trust boundaries. The typing, frontend and documentation surfaces are shared and serialize layout, field, extern and directive edits in that order. P9 also carries the behavior-preserving cases in the WAL program reader required by the new untyped forms and updates the C frontend page for the admitted field forms. Candidate and slice imports use their own modules over the existing program reader, and the downstream interface consumes the public contract, layout, field, extern, directive, candidate and slice surfaces and lands after its providers.
+The change stays single-thread and sequential. It adds no concurrency, thread-interleaving, weak-memory, OS, libuv or Lean-runtime semantics; external primitives are stated as named contracts with visible assumptions and trust boundaries. The typing, frontend and documentation surfaces are shared and serialize layout, field, extern and directive edits in that order. P9 also carries the behavior-preserving cases in the WAL program reader required by the new untyped forms and updates the C frontend page for the admitted field forms. P13 also updates the parser and candidate refusal fixtures and documentation that pinned `#pragma`/line directives as lexical refusals and refreshes the coverage page pin. Candidate and slice imports use their own modules over the existing program reader, and the downstream interface consumes the public contract, layout, field, extern, directive, candidate and slice surfaces and lands after its providers.
 
 ```json
 {
@@ -33,6 +33,38 @@ The change stays single-thread and sequential. It adds no concurrency, thread-in
             "Sealean/Sqlite/Wal/Program.lean",
             "docs/planning/c-frontend.md"
           ]
+        }
+      ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "P13's directive acceptance invalidates existing parser and candidate refusal fixtures and docs, and the coverage page pin must track the edited page",
+      "changes": [
+        {
+          "item": "P13",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Frontend/Lexer.lean",
+            "Sealean/C/Frontend/Parser.lean",
+            "docs/planning/c-coverage.md",
+            "tests/frontend"
+          ],
+          "to": [
+            "Sealean/C/Frontend/Lexer.lean",
+            "Sealean/C/Frontend/Parser.lean",
+            "docs/planning/c-coverage.md",
+            "docs/planning/lean-c-parser.md",
+            "tests/frontend",
+            "tests/parser",
+            "tests/candidate/fixtures/parse_refusal.c.i",
+            "tests/candidate/CandidateRun.lean",
+            "tests/candidate/check.sh",
+            "tests/candidate/candidate.contract.md",
+            "tests/coverage-c/coverage.contract.md"
+          ],
+          "basis": "shared-surface"
         }
       ]
     }
@@ -286,11 +318,18 @@ The change stays single-thread and sequential. It adds no concurrency, thread-in
         "Sealean/C/Frontend/Lexer.lean",
         "Sealean/C/Frontend/Parser.lean",
         "docs/planning/c-coverage.md",
-        "tests/frontend/"
+        "docs/planning/lean-c-parser.md",
+        "tests/frontend",
+        "tests/parser",
+        "tests/candidate/fixtures/parse_refusal.c.i",
+        "tests/candidate/CandidateRun.lean",
+        "tests/candidate/check.sh",
+        "tests/candidate/candidate.contract.md",
+        "tests/coverage-c/coverage.contract.md"
       ],
       "overlap": "serialize",
       "order": 40,
-      "overlapNote": "docs/planning/c-coverage.md and tests/frontend/ are shared with P9; the directive boundary edit lands after P9's field fixtures, and the lexer/parser files are this item's alone.",
+      "overlapNote": "docs/planning/c-coverage.md and tests/frontend/ were shared with P9; the directive boundary edit lands after those field fixtures. P13 also owns the parser/candidate refusal fixtures and docs that pinned directives as refusals, plus the coverage page pin; the lexer/parser files are this item's alone.",
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
