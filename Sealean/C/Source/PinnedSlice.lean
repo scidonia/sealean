@@ -732,13 +732,13 @@ def readPinnedSlice (req : PinnedSliceRequest) : Except SliceError PinnedSliceRe
 
 /-! ## The `pinnedSliceProgram` command -/
 
-private def pinnedSliceSigTy : Expr :=
+private def pinnedSliceSigTy : Lean.Expr :=
   mkApp2 (mkConst ``Prod [0, 0])
     (mkApp (mkConst ``List [0]) (mkConst ``STy))
     (mkConst ``STy)
 
-private unsafe def pinnedSliceEvalTermUnsafe (α : Type) (ty : Expr) (stx : Syntax) :
-    TermElabM (Expr × α) := do
+private unsafe def pinnedSliceEvalTermUnsafe (α : Type) (ty : Lean.Expr) (stx : Syntax) :
+    TermElabM (Lean.Expr × α) := do
   let e ← Term.elabTermEnsuringType stx (some ty)
   Term.synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e
@@ -747,8 +747,8 @@ private unsafe def pinnedSliceEvalTermUnsafe (α : Type) (ty : Expr) (stx : Synt
   pure (e, v)
 
 @[implemented_by pinnedSliceEvalTermUnsafe]
-private opaque pinnedSliceEvalTerm (α : Type) (ty : Expr) (stx : Syntax) :
-    TermElabM (Expr × α) :=
+private opaque pinnedSliceEvalTerm (α : Type) (ty : Lean.Expr) (stx : Syntax) :
+    TermElabM (Lean.Expr × α) :=
   throwError "pinnedSliceProgram: term evaluation is unavailable"
 
 private def suffixName (n : Name) (suffix : String) : Name :=
@@ -761,7 +761,7 @@ private def addProgramDef (name : Name) (p : Program) : CommandElabM Unit := do
     { name := name, levelParams := [], type := mkConst ``Program,
       value := emitProgramExpr p, hints := .abbrev, safety := .safe })
 
-private def addCheckedProgram (raw : Name) (layoutExpr : Expr) (name : Name)
+private def addCheckedProgram (raw : Name) (layoutExpr : Lean.Expr) (name : Name)
     (p : Program) : CommandElabM Unit := do
   addProgramDef name p
   let nameConst := mkConst name
@@ -800,7 +800,7 @@ private def runPinnedSliceProgram (nm : Syntax) (entryTerm sigTerm preludeTerm
   let progName := Name.appendCore ns raw
   let mutantName := suffixName progName "_mutant"
   let mutationName := suffixName progName "_mutation"
-  let eval (α : Type) (ty : Expr) (stx : Syntax) : CommandElabM (Expr × α) := do
+  let eval (α : Type) (ty : Lean.Expr) (stx : Syntax) : CommandElabM (Lean.Expr × α) := do
     try
       liftTermElabM do pinnedSliceEvalTerm α ty stx
     catch ex =>
