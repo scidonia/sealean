@@ -1492,26 +1492,81 @@ theorem evalExpr_cmp_zero {env : Env} {m : Mem} {x : Nat}
     simp [evalExpr, hs, hz, STy.usualConversion, STy.usualArith, STy.promote, STy.rank,
       STy.isIntegral, STy.isSigned, hcast1, hcast2, Val.compare, SExpr.ty, cmpOpToVal]
 
+/-- The fixed `json_parse` entry body shape: two `u64` zero initialisers, the
+`json_lex` call bound to `r`, the `r % 16` status assignment, the conditional
+`json_machine` call bound to `s`, the two tape header stores and the return of
+`s`. -/
+def jsonParseBody : SStmt :=
+  SStmt.seq
+    (SStmt.decl "r" STy.u64 (SExpr.num 0 STy.int))
+    (SStmt.seq
+      (SStmt.decl "s" STy.u64 (SExpr.num 0 STy.int))
+      (SStmt.seq
+        (SStmt.call "json_lex"
+          [SExpr.var "data" (STy.ptr STy.u8), SExpr.var "n" STy.u64,
+            SExpr.var "tape" (STy.ptr STy.u64), SExpr.var "cap" STy.u64]
+          (some ("r", STy.u64)))
+        (SStmt.seq
+          (SStmt.assign (SLValue.var "s" STy.u64)
+            (SExpr.arith SArithOp.mod (SExpr.var "r" STy.u64)
+              (SExpr.num 16 STy.int) STy.u64))
+          (SStmt.seq
+            (SStmt.ite
+              (SExpr.cmp SCmpOp.eq (SExpr.var "s" STy.u64) (SExpr.num 0 STy.int))
+              (SStmt.call "json_machine"
+                [SExpr.var "tape" (STy.ptr STy.u64),
+                  SExpr.arith SArithOp.div (SExpr.var "r" STy.u64)
+                    (SExpr.num 16 STy.int) STy.u64]
+                (some ("s", STy.u64)))
+              SStmt.skip)
+            (SStmt.seq
+              (SStmt.assign
+                (SLValue.index (SExpr.var "tape" (STy.ptr STy.u64))
+                  (SExpr.num 0 STy.int) STy.u64)
+                (SExpr.var "s" STy.u64))
+              (SStmt.seq
+                (SStmt.assign
+                  (SLValue.index (SExpr.var "tape" (STy.ptr STy.u64))
+                    (SExpr.num 1 STy.int) STy.u64)
+                  (SExpr.cond
+                    (SExpr.cmp SCmpOp.eq (SExpr.var "s" STy.u64)
+                      (SExpr.num 0 STy.int))
+                    (SExpr.arith SArithOp.div (SExpr.var "r" STy.u64)
+                      (SExpr.num 16 STy.int) STy.u64)
+                    (SExpr.num 0 STy.int) STy.u64))
+                (SStmt.ret (some (SExpr.var "s" STy.u64)))))))))
+
+/-- The entry and summary-helper signature shape the entry composition uses:
+`json_parse` has the four-argument ABI and the fixed `jsonParseBody`, and the
+lexer and machine have the parameter and return types their call sites type. -/
+def EntryCompositionShape (p : Program) : Prop :=
+  (∃ f : SFunc, p.lookup "json_parse" = some f ∧
+    f.params = lexParams ∧ f.ret = .u64 ∧ f.body = jsonParseBody) ∧
+  (∃ f : SFunc, p.lookup "json_lex" = some f ∧
+    f.params = lexParams ∧ f.ret = .u64) ∧
+  (∃ f : SFunc, p.lookup "json_machine" = some f ∧
+    f.params = machineParams ∧ f.ret = .u64)
+
 /-- The entry's summary at the independent source semantics: the lexer's packed
 word and its run, the machine's status word and its run on lexical success, and
 the lexer's tape precondition. -/
-def SourceSummarySteps (cap : Nat) (bs : Bytes) (args : List Val)
-    (m : Mem) : Prop :=
+def SourceSummarySteps (p : Program) (cap : Nat) (bs : Bytes)
+    (args : List Val) (m : Mem) : Prop :=
   ∃ (db tb : Block) (do' to' : Offset) (n : Nat) (vLex : Val) (mLex : Mem),
     args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
     n = bs.length ∧
     vLex = .int (lexCode (refLexStatus bs cap) (refLexCount bs cap) : Int) ∧
     lexCode (refLexStatus bs cap) (refLexCount bs cap) / 16 = refLexCount bs cap ∧
     jsonTapePre mLex tb to' cap ∧
-    (∃ fLex : SFunc, shippedProgram.lookup "json_lex" = some fLex ∧
+    (∃ fLex : SFunc, p.lookup "json_lex" = some fLex ∧
       jsonLexPost args m vLex mLex ∧
-      ∀ k : SCont, BodyRun shippedProgram fLex args m k vLex mLex) ∧
+      ∀ k : SCont, BodyRun p fLex args m k vLex mLex) ∧
     (refLexStatus bs cap = .ok →
       ∃ fM : SFunc,
-        shippedProgram.lookup "json_machine" = some fM ∧
+        p.lookup "json_machine" = some fM ∧
         jsonMachinePost [.ptr tb to', .int (refLexCount bs cap)] mLex
           (.int (Json.Abi.statusCode (machineStatus (refLex bs)) : Int)) mLex ∧
-        ∀ k : SCont, BodyRun shippedProgram fM
+        ∀ k : SCont, BodyRun p fM
           [.ptr tb to', .int (refLexCount bs cap)] mLex k
           (.int (Json.Abi.statusCode (machineStatus (refLex bs)) : Int)) mLex)
 
@@ -2046,9 +2101,47 @@ theorem site_scan_number (env : Env) (rest : SStmt) (k : SCont)
 
 /-! ## The entry composition -/
 
+/-- The shipped program has the fixed entry and helper signature shape. -/
+theorem entryCompositionShape_shipped : EntryCompositionShape shippedProgram := by
+  refine ⟨?_, ?_, ?_⟩
+  · obtain ⟨f, hf⟩ : ∃ g, shippedProgram.lookup "json_parse" = some g := ⟨_, rfl⟩
+    refine ⟨f, hf, ?_, ?_, ?_⟩
+    · have h : (shippedProgram.lookup "json_parse").map (fun f => f.params) =
+          some lexParams := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+    · have h : (shippedProgram.lookup "json_parse").map (fun f => f.ret) =
+          some .u64 := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+    · have h : (shippedProgram.lookup "json_parse").map (fun f => f.body) =
+          some jsonParseBody := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+  · obtain ⟨f, hf⟩ : ∃ g, shippedProgram.lookup "json_lex" = some g := ⟨_, rfl⟩
+    refine ⟨f, hf, ?_, ?_⟩
+    · have h : (shippedProgram.lookup "json_lex").map (fun f => f.params) =
+          some lexParams := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+    · have h : (shippedProgram.lookup "json_lex").map (fun f => f.ret) =
+          some .u64 := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+  · obtain ⟨f, hf⟩ : ∃ g, shippedProgram.lookup "json_machine" = some g := ⟨_, rfl⟩
+    refine ⟨f, hf, ?_, ?_⟩
+    · have h : (shippedProgram.lookup "json_machine").map (fun f => f.params) =
+          some machineParams := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+    · have h : (shippedProgram.lookup "json_machine").map (fun f => f.ret) =
+          some .u64 := by decide
+      rw [hf] at h
+      exact Option.some.inj h
+
 /-- The summary relation is inhabited at the `null` input, capacity three. -/
 theorem sourceSummarySteps_witness :
-    SourceSummarySteps 3 wsNull callArgs callInit := by
+    SourceSummarySteps shippedProgram 3 wsNull callArgs callInit := by
   have hst : refLexStatus wsNull 3 = .ok := wsNull_reference.1
   have hlex : refLex wsNull = [(⟨.null, 2, 6⟩ : Json.Token)] := wsNull_reference.2.1
   have hcnt : refLexCount wsNull 3 = 1 := by
@@ -2129,10 +2222,10 @@ theorem sourceSummarySteps_witness :
     Json.lexCode_div16 _ _, htap, hlexf, hmachf⟩
 
 /-- The eight helper runs yield the summary. -/
-theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val)
-    (m : Mem) (hhelp : SourceHelperRuns shippedProgram)
+theorem sourceSummarySteps_holds (p : Program) (cap : Nat) (bs : Bytes)
+    (args : List Val) (m : Mem) (hhelp : SourceHelperRuns p)
     (hcall : sourceAdmittedCall cap bs args m) :
-    SourceSummarySteps cap bs args m := by
+    SourceSummarySteps p cap bs args m := by
   obtain ⟨db, tb, do', to', n, hargs, hn, h2, hcap64, htape, hrecpre, hinp, hdis,
     hbytes⟩ := hcall
   obtain ⟨h30, -, -⟩ := hinp
@@ -2168,14 +2261,14 @@ theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val)
   have hbsEq : bs' = bs := bytes_unique hnP.symm hn.symm hbytesP hbytes
   rw [hbsEq] at hnP hbytesP hvP hrecP hframeP
   have hvP' : vLex = .int (lexCode (refLexStatus bs cap) (refLexCount bs cap) : Int) := hvP
-  have hbodyAll : ∀ k : SCont, BodyRun shippedProgram fLex args m k vLex mLex := by
+  have hbodyAll : ∀ k : SCont, BodyRun p fLex args m k vLex mLex := by
     intro k
     obtain ⟨n0, e0, env0, kw0, hrun0, hpass0, he0, hcast0⟩ := hbody
     refine ⟨n0, e0, env0, plugK k kw0, ?_, plugK_retpass kw0 hpass0 k, he0, hcast0⟩
     have h1 := SRunN_plug_step k n0
-      ⟨bindParams fLex.params args, m, shippedProgram, fLex.ret, fLex.body, .stop⟩
-      (.step ⟨env0, mLex, shippedProgram, fLex.ret, .ret (some e0), kw0⟩)
-      hrun0 env0 mLex shippedProgram fLex.ret e0 kw0 rfl
+      ⟨bindParams fLex.params args, m, p, fLex.ret, fLex.body, .stop⟩
+      (.step ⟨env0, mLex, p, fLex.ret, .ret (some e0), kw0⟩)
+      hrun0 env0 mLex p fLex.ret e0 kw0 rfl
     simpa [plugK_stop] using h1
   have hpost' : jsonLexPost args m vLex mLex :=
     ⟨db, tb, do', to', n, cap, bs, hargs, hn, hbytes, hvP', hrecP, hframeP⟩
@@ -2222,10 +2315,10 @@ theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val)
   obtain ⟨nM, eM, envM, kwM, hrunM, hpassM, heM, hcastM⟩ := hbodyM
   rw [hmemM] at hrunM
   have hrunM' := SRunN_plug_step k nM
-    ⟨bindParams fM.params [.ptr tb to', .int (refLexCount bs cap)], mLex, shippedProgram,
+    ⟨bindParams fM.params [.ptr tb to', .int (refLexCount bs cap)], mLex, p,
       fM.ret, fM.body, .stop⟩
-    (.step ⟨envM, mLex, shippedProgram, fM.ret, .ret (some eM), kwM⟩)
-    hrunM envM mLex shippedProgram fM.ret eM kwM rfl
+    (.step ⟨envM, mLex, p, fM.ret, .ret (some eM), kwM⟩)
+    hrunM envM mLex p fM.ret eM kwM rfl
   rw [hmemM] at heM
   rw [hvM'] at heM
   rw [hvM'] at hcastM
@@ -2235,14 +2328,14 @@ theorem sourceSummarySteps_holds (cap : Nat) (bs : Bytes) (args : List Val)
 /-- The summary, consumed at the entry, yields a returning run with the policy's
 status, maximal-run uniqueness, fault freedom, non-divergence and the related
 memory. -/
-theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
-    (args : List Val) (m : Mem)
+theorem sourceSummarySteps_CReturns (p : Program) (cap : Nat) (bs : Bytes)
+    (args : List Val) (m : Mem) (hentry : EntryCompositionShape p)
     (hcall : sourceAdmittedCall cap bs args m)
-    (hsum : SourceSummarySteps cap bs args m) :
+    (hsum : SourceSummarySteps p cap bs args m) :
     ∃ r : SourceResult,
-      CReturns shippedProgram "json_parse" args m r ∧
+      CReturns p "json_parse" args m r ∧
       r.v = .int (Json.Abi.statusCode (Sealean.Examples.refStatus bs cap) : Int) ∧
-      AllMaximalSourceRunsReturn shippedProgram "json_parse" args m r ∧
+      AllMaximalSourceRunsReturn p "json_parse" args m r ∧
       (∃ (db tb : Block) (do' to' : Offset) (n : Nat),
         args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
         n = bs.length ∧
@@ -2303,30 +2396,21 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
   have hbsEq : lbs = bs := bytes_unique lhn.symm hn.symm lhbytes hbytes
   rw [hbsEq] at lhn lhbytes lhv lhrec lhframe
   -- the entry's definition
-  obtain ⟨jf, hjf⟩ : ∃ g, shippedProgram.lookup "json_parse" = some g := ⟨_, rfl⟩
-  have hparams : jf.params = lexParams := by
-    have h : (shippedProgram.lookup "json_parse").map (fun f => f.params) = some lexParams := by
-      decide
-    rw [hjf] at h
-    exact Option.some.inj h
-  have hret : jf.ret = .u64 := by
-    have h : (shippedProgram.lookup "json_parse").map (fun f => f.ret) = some .u64 := by decide
-    rw [hjf] at h
-    exact Option.some.inj h
-  have hbody : jf.body = bodyOf shippedProgram "json_parse" := by simp [bodyOf, hjf]
+  obtain ⟨jf, hjf, hparams, hret, hbodyJ⟩ := hentry.1
   have hparamsLex : fLex.params = lexParams := by
-    have h : (shippedProgram.lookup "json_lex").map (fun f => f.params) = some lexParams := by
-      decide
-    rw [hlookupLex] at h
-    exact Option.some.inj h
+    obtain ⟨g, hg, hgp, _⟩ := hentry.2.1
+    have hEq : g = fLex := Option.some.inj (hg.symm.trans hlookupLex)
+    rw [← hEq]
+    exact hgp
   have hretLex : fLex.ret = .u64 := by
-    have h : (shippedProgram.lookup "json_lex").map (fun f => f.ret) = some .u64 := by decide
-    rw [hlookupLex] at h
-    exact Option.some.inj h
-  have hbasics : initState jf shippedProgram args m =
+    obtain ⟨g, hg, _, hgr⟩ := hentry.2.1
+    have hEq : g = fLex := Option.some.inj (hg.symm.trans hlookupLex)
+    rw [← hEq]
+    exact hgr
+  have hbasics : initState jf p args m =
       ⟨bindParams lexParams [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)],
-        m, shippedProgram, .u64, bodyOf shippedProgram "json_parse", .stop⟩ := by
-    simp [initState, hparams, hret, hbody, hargs]
+        m, p, .u64, jsonParseBody, .stop⟩ := by
+    simp [initState, hparams, hret, hbodyJ, hargs]
   -- the abbreviations of the entry's remaining statements
   let restB : SStmt :=
     SStmt.seq
@@ -2408,7 +2492,7 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
     rw [hretLex, hvLex]
     exact hcastU64 _ hlex64
   obtain ⟨nLex', hLexRun'⟩ := sStep_call_body_run_some
-    (p := shippedProgram) (fname := "json_lex") (f := fLex)
+    (p := p) (fname := "json_lex") (f := fLex)
     (argsText := [SExpr.var "data" (STy.ptr STy.u8), SExpr.var "n" STy.u64,
       SExpr.var "tape" (STy.ptr STy.u64), SExpr.var "cap" STy.u64])
     (env := envDecl)
@@ -2436,12 +2520,12 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
     hcastU64 _ hsc
   -- the prefix run
   have hPre : ∃ N, SRunN ⟨bindParams lexParams [.ptr db do', .int (n : Int), .ptr tb to',
-      .int (cap : Int)], m, shippedProgram, STy.u64, bodyOf shippedProgram "json_parse",
+      .int (cap : Int)], m, p, STy.u64, jsonParseBody,
       SCont.stop⟩ N
       (.step ⟨Env.update (Env.update envDecl "r"
           (.int (lexCode (refLexStatus bs cap) (refLexCount bs cap) : Int)))
           "s" (.int (Json.Abi.statusCode (refLexStatus bs cap) : Int)),
-        mLex, shippedProgram, STy.u64, iteS, SCont.seq restB SCont.stop⟩) := by
+        mLex, p, STy.u64, iteS, SCont.seq restB SCont.stop⟩) := by
     apply Exists.intro
     apply SRunN.step
     · exact SStep.seqStep
@@ -2630,7 +2714,7 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
         (SExpr.num 0 STy.int) STy.u64) = .ok (.int (Json.publicCount bs cap : Int)) →
       storeLValue env3 m0 (.index (.var "tape" (.ptr .u64)) (.num 1 .int) .u64) .u64
         (.int (Json.publicCount bs cap : Int)) = .ok m1 →
-      ∃ N, SRunN ⟨env3, mLex, shippedProgram, STy.u64, restB, SCont.stop⟩ N
+      ∃ N, SRunN ⟨env3, mLex, p, STy.u64, restB, SCont.stop⟩ N
         (.ret (.int w0) m1) := by
     intro env3 w0 m0 m1 hs3 ht3 hw0 hw0' hstore0 hcondE hstore1
     have heS : evalExpr env3 mLex (SExpr.var "s" STy.u64) = .ok (.int w0) := by
@@ -2720,11 +2804,11 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
       0 ≤ w0 → w0 < 2 ^ 64 →
       mLex.store .u64 tb to' (.int w0) = .ok m0 →
       m0.store .u64 tb (to' + 8) (.int (Json.publicCount bs cap : Int)) = .ok m1 →
-      SHaltsTo (initState jf shippedProgram args m) (.ret (.int w0) m1) →
+      SHaltsTo (initState jf p args m) (.ret (.int w0) m1) →
       ∃ r : SourceResult,
-        CReturns shippedProgram "json_parse" args m r ∧
+        CReturns p "json_parse" args m r ∧
         r.v = .int (Json.Abi.statusCode (refStatus bs cap) : Int) ∧
-        AllMaximalSourceRunsReturn shippedProgram "json_parse" args m r ∧
+        AllMaximalSourceRunsReturn p "json_parse" args m r ∧
         (∃ (db : Block) (tb : Block) (do' : Offset) (to' : Offset) (n : Nat),
           args = [.ptr db do', .int (n : Int), .ptr tb to', .int (cap : Int)] ∧
           n = bs.length ∧
@@ -2769,15 +2853,15 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
   · -- the lexer succeeded: the machine runs
     obtain ⟨fM, hlookupM, hpostM, hbodyM⟩ := hmach hst
     have hparamsM : fM.params = machineParams := by
-      have h : (shippedProgram.lookup "json_machine").map (fun f => f.params) =
-          some machineParams := by decide
-      rw [hlookupM] at h
-      exact Option.some.inj h
+      obtain ⟨g, hg, hgp, _⟩ := hentry.2.2
+      have hEq : g = fM := Option.some.inj (hg.symm.trans hlookupM)
+      rw [← hEq]
+      exact hgp
     have hretM : fM.ret = .u64 := by
-      have h : (shippedProgram.lookup "json_machine").map (fun f => f.ret) = some .u64 := by
-        decide
-      rw [hlookupM] at h
-      exact Option.some.inj h
+      obtain ⟨g, hg, _, hgr⟩ := hentry.2.2
+      have hEq : g = fM := Option.some.inj (hg.symm.trans hlookupM)
+      rw [← hEq]
+      exact hgr
     have hz0 : Json.Abi.statusCode (refLexStatus bs cap) = 0 := by rw [hst]; rfl
     have hcondTrue : evalCond env2 mLex
         (SExpr.cmp SCmpOp.eq (SExpr.var "s" STy.u64) (SExpr.num 0 STy.int)) = .ok true := by
@@ -2816,7 +2900,7 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
       rw [hretM]
       exact hcastU64 _ hmstat64
     obtain ⟨nMach, hMachRun⟩ := sStep_call_body_run_some
-      (p := shippedProgram) (fname := "json_machine") (f := fM)
+      (p := p) (fname := "json_machine") (f := fM)
       (argsText := [SExpr.var "tape" (STy.ptr STy.u64),
         SExpr.arith SArithOp.div (SExpr.var "r" STy.u64) (SExpr.num 16 STy.int) STy.u64])
       (env := env2) (m := mLex) (retTy := STy.u64) (x := "s") (t := STy.u64)
@@ -2869,9 +2953,9 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
       hs3 hr3
     obtain ⟨nTail, hTailRun⟩ := hTail env3 _ m0 m1 hs3 ht3 hw0 (by exact_mod_cast hmstat64)
       hstore0LV hcondE hstore1LV
-    have hIteRun : ∃ N, SRunN ⟨env2, mLex, shippedProgram, STy.u64, iteS,
+    have hIteRun : ∃ N, SRunN ⟨env2, mLex, p, STy.u64, iteS,
         SCont.seq restB SCont.stop⟩ N
-        (.step ⟨env3, mLex, shippedProgram, STy.u64, restB, SCont.stop⟩) := by
+        (.step ⟨env3, mLex, p, STy.u64, restB, SCont.stop⟩) := by
       apply Exists.intro
       apply SRunN.step
       · exact SStep.iteTrue hcondTrue
@@ -2888,9 +2972,9 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
         (Json.Abi.statusCode (refLexStatus bs cap) : Int) hEs2
         (Int.natCast_nonneg _) (by exact_mod_cast hsc)
       simpa [hne0] using h
-    have hIteRun : ∃ N, SRunN ⟨env2, mLex, shippedProgram, STy.u64, iteS,
+    have hIteRun : ∃ N, SRunN ⟨env2, mLex, p, STy.u64, iteS,
         SCont.seq restB SCont.stop⟩ N
-        (.step ⟨env2, mLex, shippedProgram, STy.u64, restB, SCont.stop⟩) := by
+        (.step ⟨env2, mLex, p, STy.u64, restB, SCont.stop⟩) := by
       apply Exists.intro
       apply SRunN.step
       · exact SStep.iteFalse hcondFalse
@@ -2936,17 +3020,18 @@ theorem sourceSummarySteps_CReturns (cap : Nat) (bs : Bytes)
 
 /-- The entry halts with the policy's status on every admitted call, given the
 eight helper runs. -/
-theorem sourceEntry_halts_of_helper_runs (cap : Nat) (bs : Bytes)
-    (args : List Val) (m : Mem)
-    (hhelp : SourceHelperRuns shippedProgram)
+theorem sourceEntry_halts_of_helper_runs (p : Program) (cap : Nat)
+    (bs : Bytes) (args : List Val) (m : Mem)
+    (hentry : EntryCompositionShape p)
+    (hhelp : SourceHelperRuns p)
     (hcall : sourceAdmittedCall cap bs args m) :
     ∃ r : SourceResult,
-      CReturns shippedProgram "json_parse" args m r ∧
+      CReturns p "json_parse" args m r ∧
       r.v = .int (Json.Abi.statusCode (Sealean.Examples.refStatus bs cap) : Int) ∧
-      AllMaximalSourceRunsReturn shippedProgram "json_parse" args m r := by
+      AllMaximalSourceRunsReturn p "json_parse" args m r := by
   obtain ⟨r, h1, h2, h3, -⟩ :=
-    sourceSummarySteps_CReturns cap bs args m hcall
-      (sourceSummarySteps_holds cap bs args m hhelp hcall)
+    sourceSummarySteps_CReturns p cap bs args m hentry hcall
+      (sourceSummarySteps_holds p cap bs args m hhelp hcall)
   exact ⟨r, h1, h2, h3⟩
 
 /-- The unconditional entry-level result at the `null` witness. -/
@@ -2956,8 +3041,8 @@ theorem sourceEntry_witness :
       AllMaximalSourceRunsReturn shippedProgram "json_parse" callArgs callInit r ∧
       r.v = .int 0 := by
   obtain ⟨r, h1, h2, h3, -⟩ :=
-    sourceSummarySteps_CReturns 3 wsNull callArgs callInit call_admitted.2
-      sourceSummarySteps_witness
+    sourceSummarySteps_CReturns shippedProgram 3 wsNull callArgs callInit
+      entryCompositionShape_shipped call_admitted.2 sourceSummarySteps_witness
   refine ⟨r, h1, h3, ?_⟩
   rw [h2, wsNull_reference.1]
   rfl
@@ -3002,6 +3087,7 @@ theorem sourceEntry_witness :
 #print axioms site_scan_string
 #print axioms site_rfc_number
 #print axioms site_scan_number
+#print axioms entryCompositionShape_shipped
 #print axioms sourceSummarySteps_witness
 #print axioms sourceSummarySteps_holds
 #print axioms sourceSummarySteps_CReturns

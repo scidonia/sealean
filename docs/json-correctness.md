@@ -108,24 +108,39 @@ record contents are all part of that claim.
   reference acceptance against walk acceptance and record agreement at the
   default limits. `nativeParserCorrect_of_sound` (`NativeEntry.lean:1578`) then
   takes `NativeRunRefines Limits.default` as its only premise.
-- `Sealean.C.Source.ShippedJsonParseCCorrect`
-  (`Sealean/C/Source/Theorem.lean`) is the independent source-level contract,
-  and `Sealean.C.Source.shipped_json_parse_c_correct`
-  (`Sealean/C/Source/Public.lean`) proves it for every admitted call. It is a
-  `Prop` over `SourceAdmittedCall` — the four-argument ABI signature plus
-  `sourceAdmittedCall` — concluding existence and terminal uniqueness of a
-  return, fault freedom, absence of divergence, tape-region and input
-  preservation with the source-to-model relation being the identity on
-  `(Val, Mem)`, the returned status code, and the model's public decoder
-  reading the final heap back to `cEntryObservation bs cap`. The proof consumes
-  `sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`), which proves
-  `SourceHelperRuns shippedProgram`: one universal finite body run for each of
-  the eight reachable helper targets (`json_lex`, `json_machine`, `scan_token`,
-  `scan_string`, `literal`, `rfc_number`, `scan_number`, `grammar_step`), and
-  `sourceSummarySteps_holds` with `sourceSummarySteps_CReturns`
-  (`Sealean/C/Source/Compose.lean`), which compose them into the entry
-  execution; the conditional bridge `sourceEntry_halts_of_helper_runs` is
-  therefore unconditional. `shipped_json_parse_c_public_decode` exposes the
+- `Sealean.C.Source.PublicContract (p : Program)`
+  (`Sealean/C/Source/Theorem.lean`) is the independent source-level contract
+  for an arbitrary program `p`, with
+  `Sealean.C.Source.ShippedJsonParseCCorrect := PublicContract shippedProgram`.
+  `Sealean.C.Source.publicContract_of_helper_runs` (`Sealean/C/Source/Public.lean`)
+  proves `PublicContract p` from the fixed entry and helper signature shape
+  `EntryCompositionShape p` — which fixes the entry body `jsonParseBody` and
+  the lexer and machine signatures — and the eight universal helper body runs
+  `SourceHelperRuns p`. It is a `Prop` over `SourceAdmittedCall p` — the
+  four-argument ABI signature plus `sourceAdmittedCall` — concluding existence
+  and terminal uniqueness of a return, fault freedom, absence of divergence,
+  tape-region and input preservation with the source-to-model relation being
+  the identity on `(Val, Mem)`, the returned status code, and the model's
+  public decoder reading the final heap back to `cEntryObservation bs cap`.
+  The generic theorem does not bind `p` to the pinned source. The shipped
+  instance `Sealean.C.Source.shipped_json_parse_c_correct :
+  ShippedJsonParseCCorrect` (`Sealean/C/Source/Public.lean`) is the corollary
+  at `shippedProgram`: it supplies both `entryCompositionShape_shipped`
+  (`Sealean/C/Source/Compose.lean`) and `sourceHelperRuns_shipped`
+  (`Sealean/C/Source/HelperRuns.lean`), where `sourceHelperRuns_shipped`
+  proves `SourceHelperRuns shippedProgram` — one universal finite body run for
+  each of the eight reachable helper targets (`json_lex`, `json_machine`,
+  `scan_token`, `scan_string`, `literal`, `rfc_number`, `scan_number`,
+  `grammar_step`) — and `sourceSummarySteps_holds p` with
+  `sourceSummarySteps_CReturns p` (`Sealean/C/Source/Compose.lean`),
+  parameterized over `p`, compose those runs into the generic entry summary
+  and its execution; `sourceEntry_halts_of_helper_runs` is parameterized over
+  `p` with `EntryCompositionShape p` and `SourceHelperRuns p`, so at
+  `shippedProgram` it is unconditional. The candidate fixture
+  `tests/public-contract/CandidateProgram.lean` changes only the `literal`
+  helper body and reaches `PublicContract candidateProgram` conditionally on
+  `SourceHelperRuns candidateProgram` through the same generic theorem.
+  `shipped_json_parse_c_public_decode` exposes the
   caller-visible tape — the two public header words, the committed record
   prefix, and the decoded observation — and
   `shipped_json_parse_c_reference_agreement` states, for every admitted call,
@@ -159,7 +174,10 @@ record contents are all part of that claim.
   `sourceReachableSteps`, the eight-link bundle of kernel-to-source facts
   (`json_lex`, `json_machine`, `scan_token`, `scan_string`, `literal`,
   `rfc_number`, `scan_number`, and `grammar_step` on its table domain
-  `st < 10 ∧ tag < 11`); `sourceSummarySteps` records the entry's own two steps.
+  `st < 10 ∧ tag < 11`); the model-level `Json.sourceSummarySteps` records the
+  entry's own two steps, while the independent source relation
+  `SourceSummarySteps p` is parameterized over `p` with
+  `sourceSummarySteps_holds p` and `sourceSummarySteps_CReturns p`.
   The statement is about the C source semantics, not about a compiled binary.
 
 ## What is not proved
@@ -172,16 +190,23 @@ record contents are all part of that claim.
   that term; the kernel checks only the equality of the emitted term with the
   proved model, and the digest and canonical-line binding of
   `docs/c-json-parser.md` section 8 is the textual half of that trust.
-  Independently, `Sealean.C.Source.ShippedJsonParseCCorrect` states the same
-  contract over the translation unit's own source semantics and the `Program`
-  term the reader emits from those bytes, and
+  Independently, `Sealean.C.Source.PublicContract p` states the same contract
+  over the translation unit's own source semantics for an arbitrary
+  `Program p`, and `Sealean.C.Source.publicContract_of_helper_runs` proves it
+  from `EntryCompositionShape p` and `SourceHelperRuns p`;
+  `Sealean.C.Source.ShippedJsonParseCCorrect` is the alias
+  `PublicContract shippedProgram`, and
   `Sealean.C.Source.shipped_json_parse_c_correct`
-  (`Sealean/C/Source/Public.lean`) proves it for every admitted call: the
-  source `json_parse` returns on every admitted call, every maximal run
-  returns the same value and heap, no run faults, and no run diverges. What
-  remains unproved is the compiled-artifact correspondence and any Lean-LLVM
-  equality; the theorem is about the independent source semantics over
-  `shippedProgram`, not about a compiled binary. The kernel also checks that
+  (`Sealean/C/Source/Public.lean`) proves it at `shippedProgram` for every
+  admitted call from `entryCompositionShape_shipped` and
+  `sourceHelperRuns_shipped`: the source `json_parse` returns on every
+  admitted call, every maximal run returns the same value and heap, no run
+  faults, and no run diverges. What remains unproved is the compiled-artifact
+  correspondence and any Lean-LLVM equality; the shipped theorem is about the
+  independent source semantics over `shippedProgram`, not about a compiled
+  binary, and the generic theorem makes no claim about an arbitrary program
+  beyond its `EntryCompositionShape p` and `SourceHelperRuns p` hypotheses.
+  The kernel also checks that
   the emitted program is well formed, has the four-argument entry signature,
   carries the census's load-bearing forms, and satisfies the source typing
   judgment (`ProgramTyping shippedProgram`). The reader that produces the term
