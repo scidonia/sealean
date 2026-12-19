@@ -240,6 +240,17 @@ value, memory, type and fault layer with the model: `Sealean.Val` and
   entry/helper signature shape `EntryCompositionShape`, the program-generic
   summary relation `SourceSummarySteps`, and the generic entry composition
   `sourceSummarySteps_holds p` / `sourceSummarySteps_CReturns p`.
+- `Sealean/C/Source/Progress.lean` states the program-generic source-layer
+  progress and classification API: `StmtRetSafe`/`ContRetSafe`, `StateSafe`,
+  `AdmittedEntryState` (`checkProgram` plus named entry lookup, with no
+  `shippedProgram`/`wellFormed`), `Reach`, `admittedEntry_progress`,
+  `admittedEntry_not_stuck`, call/return boundary preservation, and the four
+  classification predicates with distinct witnesses. Progress is over legacy
+  `SStep` and applies only to reachable states of admitted entries; it means
+  terminal or one continuing step, not termination (`spinProg` diverges). The
+  stuck witness is necessarily non-admitted because typing admits `.ret none`
+  only at `void`; `stuckState_not_admitted` and `callStuck_unadmitted` record
+  that boundary.
 
 **The independent source contract.** The contract is stated over the
 translation unit's own source semantics, independently of the model, for an

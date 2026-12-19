@@ -810,6 +810,39 @@ contract layer therefore states fault-freedom separately rather than inferring
 it from a returning run. The registry-aware relation `SStepWith` is relational
 and claims no determinism, as described above.
 
+### Reachability and progress over the source semantics
+
+`Sealean/C/Source/Progress.lean` states the source-layer progress and
+classification results over the legacy `SStep` relation. `StmtRetSafe` and
+`ContRetSafe` are a syntactic return-safety invariant implied by typing
+(`stmtTyping_retSafe`, `programTyping_retSafe`); `StateSafe` bundles program
+typing, statement return safety and continuation return safety.
+`AdmittedEntryState entry s` means `s.prog` passes `checkProgram`, `entry`
+names a function in that program and `s` is `initState` for that function and
+some arguments and memory; the predicate is program-generic and does not use
+`shippedProgram` or `wellFormed`. `Reach s0 s` is the reflexive-transitive
+closure of continuing `SStep` steps.
+
+The kernel-checked results are:
+
+- `SStep_safe`, `call_step_stateSafe` and `return_step_stateSafe`: safety is
+  preserved by continuing steps, call entry and return resumption;
+- `reach_stateSafe` and `reachable_progress`: every reachable state of a safe
+  initial state is terminal or has a continuing `SStep` successor;
+- `admittedEntry_progress` and `admittedEntry_not_stuck`: every state reachable
+  from an admitted entry is terminal or stepping and is not stuck;
+- `StuckState`, `ReturningState`, `FaultingState`, `DivergingState` and
+  `TerminalState` with mutual-exclusion lemmas, plus distinct kernel-checked
+  witnesses for all four verdicts and a call-reached stuck control.
+
+Limits: progress applies only to reachable states of admitted entries and
+means terminal or one continuing step, not termination — the admitted
+`spinProg` diverges. The stuck witness is necessarily non-admitted because
+typing admits `.ret none` only at a `void` return type; `stuckState_not_admitted`
+and `callStuck_unadmitted` prove this, while `callStuck_reachable_stuck` shows
+that reachability alone does not exclude it. The classification is over legacy
+`SStep`, not `SStepWith`.
+
 ## 7. Contracts
 
 A contract (`Contracts/Contract.lean`) is a precondition on the argument list
