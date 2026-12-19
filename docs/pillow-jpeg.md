@@ -122,8 +122,8 @@ the computed row buffer; and the 12.3.0 slice has no guard, and the read it reac
 the C source's meaning and not compiled code.
 
 **Axiom evidence.** The allowed axioms are `propext`, `Classical.choice` and `Quot.sound`;
-`sorryAx` is not allowed (`AGENTS.md:48-50`). The block at `Sealean/Checks.lean:847-868`
-prints `#print axioms` for the 20 `GuardProof.lean` theorems (lines 849-868), and
+`sorryAx` is not allowed (`AGENTS.md:48-50`). The block at `Sealean/Checks.lean:858-879`
+prints `#print axioms` for the 20 `GuardProof.lean` theorems (lines 860-879), and
 `bash tests/checks/axioms.sh` re-elaborates that file and requires every report to name only
 the allowed set. The coverage limit is exact: the print list is the 20 guard theorems, so the
 `Contract.lean` lemmas those theorems depend on are covered transitively by their reports,
