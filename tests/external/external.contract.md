@@ -39,6 +39,66 @@ check passed, `1` on a row or check failure, and `2` on a usage or setup
 error. The no-argument mode does not read `README.md` or
 `docs/contract-interface.md`; documentation is checked only by `--docs`.
 
+Before relying on the absence scans, the script runs same-detector controls
+and prints a named `PASS` row for each; a failing control fails the script:
+
+- `control-sorry-scan`: a synthetic Lean file with
+  `theorem bad : True := by sorry` is detected, while comment-only `-- sorry`
+  and `/- sorry -/` are not detected by the comment-stripping regex detector.
+- `control-forbidden-scan`: a synthetic declaration containing `unsafe` and
+  `IO` is detected, while a clean Lean declaration is not.
+- `control-import-scan`: a synthetic library file with disallowed `import Foo`
+  is detected while `import Sealean.External` and `import Lean` are not; a
+  synthetic fixture with an extra import is detected while an exact single
+  `import Sealean.External` is accepted.
+- `control-lakefile-dependency-scan`: synthetic lakefiles with a
+  `[[require]]` entry or altered `globs` are detected while the real
+  `lakefile.toml` is accepted.
+- `control-axiom-census`: the census report check accepts a clean allowed
+  report and rejects an unexpected axiom, a `sorryAx` report, a missing report
+  and a duplicate report.
+
+In `--docs` mode, the script requires each page's recorded tokens, applies a
+deletion control to the first token of each page, and matches the exact
+documented clauses after whitespace normalization. The required clauses for
+`docs/contract-interface.md` are:
+
+```text
+`Sealean.External` is the stable downstream contract interface for external proof layers.
+`ExternalInputs.toSliceInputs` converts them unchanged to `Sealean.C.Source.SliceInputs` for `readPinnedSlice` and the `pinnedSliceProgram` command.
+`declareOpaque` lowers it to an ordinary opaque `ExternEntry` through the existing `mkOpaque` constructor.
+`composed_single_thread` returns the supplied theorem;
+The evidence requires each named assumption to name an opaque registry entry whose contract, id and trust label agree with the assumption.
+`SingleThreadTheorem` has no concurrency premise and no concurrency conclusion, and this interface adds no thread, weak-memory, atomic, `volatile` or runtime semantics or dependency.
+Opaque primitive contracts remain assumptions: `ExternContract.Realized` is an explicit caller hypothesis, the primitive is neither proved nor executed by SeaLean, and the trust-boundary metadata records the assumption without discharging it.
+No compiler, lowering, LLVM, ABI, machine-code or C-source correspondence is claimed; the admitted-C frontend remains trusted and unchanged.
+No C-text route is provided for downstream opaque names
+No automatic proof of an imported body's `SingleThreadTheorem` is claimed
+```
+
+The required clauses for `README.md` are:
+
+```text
+`Sealean.External` is the stable downstream contract interface for external proof layers.
+through `ExternalInputs` (converted unchanged to `SliceInputs`), declares an opaque primitive with `OpaquePrimitive`, imports a small admitted body through the existing pinned-slice or candidate entry points, and consumes and composes the body's sequential `SingleThreadTheorem` with `NamedAssumption` values and `TrustBoundary` metadata through `composeExternal`.
+Opaque primitives are Lean-level contracts carrying an explicit assumption id and an explicit `ExternContract.Realized` hypothesis; the interface records assumptions and never discharges them.
+It adds no new semantics or dependency: the model remains single-threaded and sequential only, with no concurrency, thread, weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or C-source correspondence is claimed; downstream opaque names have no C-text route.
+```
+
+`README.md` must also contain the exact markdown links
+`[docs/contract-interface.md](docs/contract-interface.md)` and
+`[tests/external/check.sh](tests/external/check.sh)`.
+
+The script also prints `PASS docs-controls` after exercising the same token and
+clause helpers on a token-preserving near-miss for each page: all recorded
+tokens remain present but a non-claim is inverted to its opposite. For
+`docs/contract-interface.md` the inverted clause is the one asserting no
+concurrency premise or conclusion and no thread, weak-memory, atomic or
+runtime semantics; for `README.md` it is the clause asserting no new semantics
+or dependency and no concurrency, thread, weak-memory, atomic or runtime
+semantics. The token check must pass while the clause check rejects in both
+cases; a near-miss that is not rejected fails the script.
+
 ### E1 — A minimal external fixture imports one body, declares an opaque primitive and composes its single-thread theorem
 
 **Actor.** A downstream external Lean library represented by
