@@ -390,14 +390,18 @@ because the closure is not the pin's six units. The load-bearing gaps:
   tables are written; aggregate initializers beyond a flat integral array are refused
   (`:1053`, the `if !elem.isIntegral` guard; a mixed or nested scalar list is
   refused at `:1083`, and a struct-typed object declaration at `:1069`).
-- **Interface.** `Assignable` requires identical pointer types
-  (`Sealean/C/Source/Typing.lean:159`), so the allocator family's `void *`
-  does not assign to a `T *`. `libSig` knows five names
-  (`Typing.lean:473`) against 83 external symbols, `externCallExec` models
-  `memcpy` only (`Sealean/C/Source/Exec.lean:689`), and there is no `errno`
-  channel, no file state and no passwd/group contract. `Program` is one
-  unit's function list (`Translate.lean:1350`), so the eighteen-unit link has
-  no composition layer.
+- **Interface.** `Assignable` admits identity, integral conversions, array
+  decay and `void *` object-pointer conversions in both directions
+  (`Sealean/C/Source/Typing.lean:186-203`). `libSig` resolves `memcpy`,
+  `have_sub_uids` and `seprintf` directly and otherwise through the frozen
+  `externSigs` table (`Typing.lean:554`). The source layer resolves typed
+  library calls through an extensible registry
+  (`Sealean/C/Source/ExternContract.lean`) with modeled allocation/release
+  and `memcpy`; `externCallExec` still models `memcpy` only
+  (`Sealean/C/Source/Exec.lean:681`), and there is no `errno` channel, no
+  file state and no passwd/group contract. `Program` is one unit's function
+  list (`Translate.lean:1350`), so the eighteen-unit link has no composition
+  layer.
 - **Covered.** `restrict` and `const` are dropped, `_Bool` is `u8`, a true
   constant `static_assert` is admitted and emits nothing, and the single
   union, the absent assembly and the absent designated initializer are

@@ -75,12 +75,14 @@ forward direction. The rules the rows pin:
   of a pointer or the element type of an array object; anything else is not
   indexable. The array-to-pointer stride is the element type's size.
 - `Assignable.decay`. The assignment relation admits the identity, any
-  integral-to-integral conversion, and an array to a pointer to its element
-  type; the identity is the only array-to-array pair, and integer/pointer
-  mixing is not assignable. No admitted lvalue has an array type, so that
-  identity case is not observable as an assignment.
-  `assignable_sound` proves the decision procedure only accepts the relation.
-  At runtime `castVal` passes the decayed pointer through.
+  integral-to-integral conversion, an array to a pointer to its element type,
+  and the `void *` object-pointer conversions in both directions (`voidPtr`,
+  `ptrVoid`); the identity is the only array-to-array pair, and
+  integer/pointer mixing other than `void *` object-pointer conversion is not
+  assignable. No admitted lvalue has an array type, so that identity case is
+  not observable as an assignment. `assignable_sound` proves the decision
+  procedure only accepts the relation. At runtime `castVal` passes the decayed
+  or `void *`-converted pointer through.
 - `LibAssignable.objArray`. A library argument with an array type is
   assignable to an object-pointer parameter through `LibAssignable.objArray`;
   `libAssignable_sound` covers the decision procedure. The declared array type

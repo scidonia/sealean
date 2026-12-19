@@ -200,6 +200,7 @@ part of `lake build`: the refinement gates
 `tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the ten bridge harnesses
 `tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned,totality}/run.sh`,
 and the semantics-coverage gate `tests/frontend/semantics-coverage/run.sh`. The
+extern contract gate `tests/extern/check.sh` is also conditional. The
 modes that read the admitted closure need the recorded admission dumps, the
 pinned shadow-utils tree and the configured build.
 
