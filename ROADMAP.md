@@ -67,6 +67,33 @@ The change stays single-thread and sequential. It adds no concurrency, thread-in
           "basis": "shared-surface"
         }
       ]
+    },
+    {
+      "revision": 4,
+      "source": "#proposal",
+      "reason": "P4's generalized theorem requires documenting entryCompositionShape_shipped beside sourceHelperRuns_shipped on the json correctness page",
+      "changes": [
+        {
+          "item": "P4",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/C/Source/Theorem.lean",
+            "Sealean/C/Source/Public.lean",
+            "docs/c-json-parser.md",
+            "tests/public-contract"
+          ],
+          "to": [
+            "Sealean/C/Source/Compose.lean",
+            "Sealean/C/Source/Theorem.lean",
+            "Sealean/C/Source/Public.lean",
+            "docs/c-json-parser.md",
+            "docs/json-correctness.md",
+            "tests/public-contract"
+          ]
+        }
+      ]
     }
   ],
   "collector": "dag/0.2.0",
@@ -155,7 +182,8 @@ The change stays single-thread and sequential. It adds no concurrency, thread-in
         "Sealean/C/Source/Theorem.lean",
         "Sealean/C/Source/Public.lean",
         "docs/c-json-parser.md",
-        "tests/public-contract/"
+        "docs/json-correctness.md",
+        "tests/public-contract"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
