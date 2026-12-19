@@ -75,16 +75,22 @@ forward direction. The rules the rows pin:
   of a pointer or the element type of an array object; anything else is not
   indexable. The array-to-pointer stride is the element type's size.
 - `Assignable.decay`. The assignment relation admits the identity, any
-  integral-to-integral conversion, and an array to a pointer to its element
-  type; the identity is the only array-to-array pair, and integer/pointer
-  mixing is not assignable. No admitted lvalue has an array type, so that
-  identity case is not observable as an assignment.
-  `assignable_sound` proves the decision procedure only accepts the relation.
-  At runtime `castVal` passes the decayed pointer through.
+  integral-to-integral conversion, an array to a pointer to its element type,
+  and the `void *` object-pointer conversions in both directions (`voidPtr`,
+  `ptrVoid`); the identity is the only array-to-array pair, and
+  integer/pointer mixing other than `void *` object-pointer conversion is not
+  assignable. No admitted lvalue has an array type, so that identity case is
+  not observable as an assignment. `assignable_sound` proves the decision
+  procedure only accepts the relation. At runtime `castVal` passes the decayed
+  or `void *`-converted pointer through.
 - `LibAssignable.objArray`. A library argument with an array type is
   assignable to an object-pointer parameter through `LibAssignable.objArray`;
   `libAssignable_sound` covers the decision procedure. The declared array type
   reaches the parameter as a pointer to its element type.
+- Untyped field forms. `UExpr.addrOfField` (`&base->f`) and `ULValue.field`
+  (`base->f`) infer through the supplied layout registry and lower to
+  `SExpr.addrOfField` and the index-0 `SLValue.index` over it; no typed,
+  statement or executor constructor is added.
 
 ## 3. Cabs differential
 
@@ -183,10 +189,21 @@ loudly, with the construct name and a position. The boundary is exact:
 - Dotted member access is refused: `base.f` is a `CabsEmemberof` refusal, and
   the adapter builds no field-access node for it. A pointer member access
   `base->f` on a base whose struct is in the layout registry is admitted: the
-  adapter emits the name-only `fieldLoad`, and inference resolves its registry
-  offset and field type. The registry's accessed-field projection supplies the
-  struct size and alignment and each accessed field's offset; address-of a
-  field, array-field decay and a field outside the projection remain refused.
+  adapter emits the name-only `fieldLoad` for a load, and `&base->f` and
+  `base->f = rhs` are admitted when the field resolves through the layout
+  registry and lower to `SExpr.addrOfField` and the index-0
+  `SLValue.index` over it; on an integral field, compound assignment,
+  statement-position post-increment/post-decrement and the `for`-clause
+  post-increment update are admitted too. Pointer-typed field updates stay
+  refused by the pointer-compound rule, and a `for`-clause field post-decrement
+  is refused as `CabsSfor`. Inference resolves the field's registry offset and
+  field type. The registry's accessed-field projection supplies the struct size
+  and alignment and each accessed field's offset; array-field decay and a field
+  outside the projection remain refused. The focused rows in
+  `tests/frontend/field-store/check.sh` exercise the admitted forms, the
+  integral-field `for`-update, the pointer-field update refusal and the
+  unknown-field refusal; the adapter is tested rather than proved, and the
+  source-layer lowering, checking and soundness results are kernel-checked.
 - Pointer depth is one. A declarator or type name with two or more pointer
   levels is a `PDecl` refusal (`pointer depth two or more`).
 - The four inc/dec tags are admitted by position: an update position is
@@ -216,8 +233,13 @@ loudly, with the construct name and a position. The boundary is exact:
   pinned Pillow sources use the statement at `c/pillow/jpegdecode_12.c:59`
   and `jpegdecode_13.c:59`.
 - The preprocessor boundary is the parser's: the lexer and parser consume
-  preprocessed `.i` text, expand no macro and model no `#include`. The adapter
-  and the coverage harness inherit that boundary and change none of it.
+  preprocessed `.i` text, expand no macro and model no `#include`. The lexer
+  accepts inert `#pragma` lines and the line markers `# <line> "<file>" [tail]`
+  and `#line <line> ["file"]`, preserving marker provenance; it refuses every
+  other directive with `kind = lexical` and the exact `#<word>` spelling at the
+  `#` under the current mapping, and implements no conditional compilation or
+  continuation splicing. The adapter and the coverage harness inherit that
+  boundary and change none of it.
 
 A declaration is admitted only as a direct child of a compound statement. That
 includes a compound statement that is the body of an `if`, `while` or `do`,
@@ -332,6 +354,13 @@ The docs row is `docs-coverage`.
   refuses a `for` clause.
 - The rows do not prove C-source fidelity: the adapter is tested, and no
   compiler or ABI claim follows from any row.
+- **Inert directive extent.** The lexer consumes `#pragma` only to the end of
+  its physical line and treats `#pragma` and line markers as inert text; it
+  does not interpret pragma contents, splice backslash-newline continuations,
+  expand macros, select conditional branches, resolve `#include`, or model any
+  preprocessor behavior. Other directives are refused with their `#<word>`
+  spelling and mapped position, so a directive-bearing unit is admitted only
+  when its directives are `#pragma` or line markers.
 - A count row pins the decoded node count for sixteen tags; it does not pin
   every tag in the fixture. The parser's own admitted-set rows cover the
   vocabulary, and the three shape rows cover the arrangements the constructs

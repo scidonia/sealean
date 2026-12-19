@@ -213,6 +213,7 @@ private def byteswap32 (x : UExpr) : UExpr :=
 private def lvToUExpr : ULValue → UExpr
   | .var x => .var x
   | .index a i => .index a i
+  | .field base fname => .fieldLoad base fname
 
 /-- A right-nested sequence with `skip` for the empty and for the one-element
 case, so every compound body and every emitted loop body has an explicit end. -/
@@ -549,6 +550,7 @@ private partial def hoistExpr (env : List (String × STy)) :
   | .alignofType t => pure ([], .alignofType t, false)
   | .offsetofField base fname off => pure ([], .offsetofField base fname off, false)
   | .fieldLoad base f => do let (s,b',u) ← hoistExpr env base; pure (s, .fieldLoad b' f, u)
+  | .addrOfField base fname => do let (s,b',u) ← hoistExpr env base; pure (s, .addrOfField b' fname, u)
 
 private partial def hoistArgs (env : List (String × STy)) (acc : List UStmt)
     (args' : List UExpr) (u : Bool) :
@@ -1261,12 +1263,12 @@ def walCmpEnvCross : Env := fun x =>
   if x = "aData" then some (.ptr 1 0) else if x = "aEnd" then some (.ptr 2 0) else none
 
 theorem walPointerOrder_facts :
-    evalExpr walCmpEnvSame walCmpMem
+    Sealean.C.Source.evalExpr walCmpEnvSame walCmpMem
       (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok (.int 1) ∧
-      evalExpr walCmpEnvCross walCmpMem
+      Sealean.C.Source.evalExpr walCmpEnvCross walCmpMem
         (.ptrCmp .lt (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) =
           .error .undefinedValue ∧
-      evalExpr walCmpEnvCross walCmpMem
+      Sealean.C.Source.evalExpr walCmpEnvCross walCmpMem
         (.cmp .eq (.var "aData" (.ptr .u32)) (.var "aEnd" (.ptr .u32))) = .ok (.int 0) := by
   exact ⟨rfl, rfl, rfl⟩
 

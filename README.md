@@ -95,6 +95,20 @@ access-level observation, not a claim about a binary or an exploit.
 [docs/safety.md](docs/safety.md) is the full record of the laws, the btree
 result and the claim boundary.
 
+The source-layer progress API in `Sealean/C/Source/Progress.lean` records
+reachability and classification over the sequential source semantics:
+`AdmittedEntryState` is a program-generic admission predicate (`checkProgram`
+plus a named entry lookup), `StateSafe` combines program typing with syntactic
+return safety, and `admittedEntry_progress` / `admittedEntry_not_stuck` prove
+that every state reachable from an admitted entry is terminal or has a
+continuing `SStep` successor, with preservation at call and return boundaries.
+The stuck, faulting, returning and diverging classifications have distinct
+kernel-checked witnesses and mutual-exclusion lemmas. Progress applies only to
+reachable states of admitted entries and means terminal or one continuing
+step, not termination (`spinProg` diverges); the stuck witness is necessarily
+non-admitted because typing admits `.ret none` only at `void`; the
+classification is over legacy `SStep`, not `SStepWith`.
+
 The semantic core is modelled on CompCert's Clight and memory model, the C
 target of verified compilation (what [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/)
 emits C in). That is the semantic lineage, not a build step: this repository
@@ -132,7 +146,38 @@ or reachability claim is made.
 - [tests/frontend/README.md](tests/frontend/README.md) — the translation fixtures and pins.
 - [docs/planning/lean-c-parser.md](docs/planning/lean-c-parser.md) — the Lean lexer and parser.
 - [docs/planning/c-coverage.md](docs/planning/c-coverage.md) — the admitted-subset coverage.
+- [docs/candidate-importer.md](docs/candidate-importer.md) — the named candidate program importer.
+- [docs/pinned-slice.md](docs/pinned-slice.md) — the reusable source-pinned slice reader and mutation control.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
+- [docs/releases/0.2.0.md](docs/releases/0.2.0.md) — the 0.2.0 release record.
+
+## External contract interface
+
+`Sealean.External` is the stable downstream contract interface for external
+proof layers. A downstream Lean library supplies explicit layouts and prelude
+through `ExternalInputs` (converted unchanged to `SliceInputs`), declares an
+opaque primitive with `OpaquePrimitive`, imports a small admitted body through
+the existing pinned-slice or candidate entry points, and consumes and composes
+the body's sequential `SingleThreadTheorem` with `NamedAssumption` values and
+`TrustBoundary` metadata through `composeExternal`. Opaque primitives are
+Lean-level contracts carrying an explicit assumption id and an explicit
+`ExternContract.Realized` hypothesis; the interface records assumptions and
+never discharges them. It adds no new semantics or dependency: the model
+remains single-threaded and sequential only, with no concurrency, thread,
+weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or
+C-source correspondence is claimed; downstream opaque names have no C-text
+route. The full API, trust-boundary statements and non-claims are in
+[docs/contract-interface.md](docs/contract-interface.md). The external check,
+[tests/external/check.sh](tests/external/check.sh), is:
+
+```bash
+nix develop "path:$PWD" -c bash tests/external/check.sh
+```
+
+`tests/external/check.sh --docs` verifies the documented tokens, exact API and
+non-claim clauses and markdown links in this README and
+`docs/contract-interface.md`, with deletion and token-preserving near-miss
+controls.
 
 ## newuidmap
 
@@ -200,6 +245,7 @@ part of `lake build`: the refinement gates
 `tests/newuidmap/refinement/{units,pilot,env}/run.sh`, the ten bridge harnesses
 `tests/newuidmap/bridge/{conversion,authorization,serialization,write,writereq,environment,backend,pilot,pinned,totality}/run.sh`,
 and the semantics-coverage gate `tests/frontend/semantics-coverage/run.sh`. The
+extern contract gate `tests/extern/check.sh` is also conditional. The
 modes that read the admitted closure need the recorded admission dumps, the
 pinned shadow-utils tree and the configured build.
 

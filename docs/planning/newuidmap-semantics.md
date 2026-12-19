@@ -47,7 +47,7 @@ The reasons are mechanical, not stylistic:
 - The facts a bridge needs already exist beside it: `SStep_deterministic`
   (`Sealean/C/Source/Compose.lean:639`), `SHaltsTo_deterministic` (:838),
   `SRunN_iff_sRunFun` (:659), the composition idiom `BodyRun` (:923) /
-  `SourceHelperRuns` (:1535), and the public source-contract shape
+  `SourceHelperRuns` (:1590), and the public source-contract shape
   `AllMaximalSourceRunsReturn` (`Sealean/C/Source/Theorem.lean:55`). The
   interface in §6 is modelled on those, not on a new vocabulary.
 

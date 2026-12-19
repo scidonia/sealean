@@ -87,10 +87,10 @@ modules, 18,906 tracked lines, sha256
 `Sealean/C/Frontend/Lexer.lean` and `Sealean/C/Frontend/Parser.lean` build the
 Lean lexer and parser over those types.
 
-The parser refusal manifest has 43 rows, each with an affirmative twin whose
+The parser refusal manifest has 42 rows, each with an affirmative twin whose
 parse must succeed; a blanket-refusing parser fails the twin and a
 blanket-accepting parser fails the refusal. The recorded integrated
-differential prints 939 passed, 0 failed. The parser consumes preprocessed text:
+differential prints 938 passed, 0 failed. The parser consumes preprocessed text:
 the `cpp` vector and the `#line`/position convention are explicit in the
 parser's record, and no preprocessor is implemented or verified here.
 
@@ -103,10 +103,11 @@ partial tree, prefix program or silent skip. The emitted program is checked by
 the source layer's own `checkProgram`, and a checker failure is a refusal, not a
 returned program.
 
-The delivered adapter refusal manifest has 66 rows. It grew in C6 from the
-earlier 56 rows by twelve additions and two removals (56 - 2 + 12 = 66). The
-frontend harness has 79 rows: 7 shipped-unit rows, 2 admit rows, 66 refusal
-rows, 3 mutation controls and 1 docs row. Its pins are
+The delivered adapter refusal manifest has 65 rows. It grew in C6 from the
+earlier 56 rows by twelve additions and two removals (56 - 2 + 12 = 66), and
+the directive-boundary update left 65 manifest rows. The frontend harness has
+101 rows: 7 shipped-unit rows, 2 admit rows, 65 refusal rows, 23 directive rows,
+3 mutation controls and 1 docs row. Its pins are
 `units/json_parser.c.i` at 11,492 bytes, `units/signature.c.i` at 163 bytes,
 `units/admitted.c.i` at 897 bytes with sha256
 `89063c6aa4653e63d6aeb80d39b2d29eea0993e83e59592cd03233cd3be0ea98`, and the
@@ -171,8 +172,8 @@ proved.
 ## Coverage boundary and residuals
 
 The rows exercise the shipped units, the focused parser snippets and the listed
-constructs; they do not prove C-source fidelity, and the 43 parser refusal rows
-and 66 adapter refusal rows bound what is outside the admitted subset. The
+constructs; they do not prove C-source fidelity, and the 42 parser refusal rows
+and 65 adapter refusal rows bound what is outside the admitted subset. The
 following residuals are stated as part of the record.
 
 - **Pointer `+=` is an open coverage gap.** `p += k` on a pointer variable with
@@ -208,7 +209,7 @@ bash tools/parser_differential.sh --verify --runtime RUNTIME_DIR [--cc gcc]
 
 The frontend and coverage harnesses need Lean only. With no argument each runs
 every group; the frontend groups are `--unit`, `--admit`, `--refusals`,
-`--controls` and `--docs`, and the coverage groups are `--source`,
+`--controls`, `--docs` and `--directives`, and the coverage groups are `--source`,
 `--admit`, `--cabs`, `--controls` and `--docs`.
 
 ```bash

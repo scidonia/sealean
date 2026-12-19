@@ -53,11 +53,32 @@ step, so "no summary is reached" is a syntactic property of this relation.
 Reaching the end of a body without returning faults `Fault.fellOffEnd`, and a
 value-less `return` has a step only in a `void` function.
 
-This module fixes the relation and its vocabulary only. It defines no
-computable step function, no runner, and no determinism or termination
-theorem; the one theorem it adds is the non-emptiness instance
-`source_step_inhabited`.
--/
+The legacy statement relation is fixed here with its vocabulary; it defines no
+computable step function and no determinism or termination theorem, adding the
+non-emptiness instance `source_step_inhabited` to that relation.
+
+The byte-copy and legacy library transition `copyBytes` and `externExec` are
+declared in `Sealean/C/Source/ExternContract.lean` under this same
+`Sealean.C.Source` namespace and imported through `Typing.lean`; their names
+and definitions are unchanged, as is the legacy `externCallExec`/`SStep`
+dispatch over `libSig`. This module adds the registry-aware dispatch:
+`externExecWith` runs a modeled entry's transition and returns
+`.error .undefinedValue` for an opaque or absent entry, while
+`externCallExecWith` resolves the call through `resolveTypedCall` before
+evaluating arguments and running it, so absence faults `unboundVariable`
+there.
+
+`SStepWith` is relational and claims no determinism. A resolved opaque entry
+has no computable transition: `externExecWith` yields `.error .undefinedValue`,
+so without a witness the call takes the `SStepWith.externCallFault` refusal
+fault. A successful opaque step exists only through `externOpaque` from an
+explicit `AssumedCall` witness (with `externOpaque_step_under_realized` under
+an explicit `ExternContract.Realized` hypothesis). When a witness exists both
+derivations remain possible for the same state: the refusal fault through
+`externCallFault` alongside the `externOpaque` witness step. An absent entry is
+a resolution fault instead: `resolveTypedCall` fails and the call steps
+through `externResolveFault`, yielding `.unboundVariable`. The core `Step`
+relation and its determinism claims are unchanged. -/
 
 import Sealean.C.Source.Syntax
 import Sealean.C.Source.Typing
@@ -71,12 +92,14 @@ namespace Sealean.C.Source
 /-- The conversion C applies from one source type to another. An integer-to-
 integer conversion is `Val.cast` at the target type (modulo the target's width
 for an unsigned target, sign-interpreted for a signed one); two identical
-pointer types are the identity; an array decays to a pointer to its element
-type, passing the runtime pointer through; an integer/pointer mixing is the cast
-the model rejects, and the conversion faults. An undefined value stays
-undefined: a declaration with no initializer binds `Val.undef`, and every later
-operation that needs a concrete value faults `undefinedValue` at that
-operation. -/
+pointer types are the identity; an object-pointer-to-object-pointer conversion
+(including `void *` to or from another pointer type) calls `Val.cast` at the
+target type, whose pointer branch returns the same `.ptr b o`; an array decays
+to a pointer to its element type, passing the runtime pointer through; an
+integer/pointer mixing is the cast the model rejects, and the conversion faults.
+An undefined value stays undefined: a declaration with no initializer binds
+`Val.undef`, and every later operation that needs a concrete value faults
+`undefinedValue` at that operation. -/
 def castVal (src dst : STy) (v : Val) : Except Fault Val :=
   match v with
   | .undef => .ok .undef
@@ -107,21 +130,6 @@ def loadBytes (m : Mem) (b : Block) (o : Offset) : Nat → Except Fault (List Va
           | .error f => .error f
           | .ok vs => .ok (v :: vs)
 
-/-- Copy `n` bytes from `src` to `dst`, one `u8` load and store at a time. A
-fault returns only the fault: the heap the copy reached so far is not carried
-out of the function, so a failed copy leaves the caller's heap unchanged and no
-partial copy is observable. -/
-def copyBytes (m : Mem) (src dst : Block × Offset) : Nat → Except Fault Mem
-  | 0 => .ok m
-  | n + 1 =>
-      match m.load .u8 src.1 src.2 with
-      | .error f => .error f
-      | .ok v =>
-          match m.store .u8 dst.1 dst.2 v with
-          | .error f => .error f
-          | .ok m' =>
-              copyBytes m' (src.1, src.2 + 1) (dst.1, dst.2 + 1) n
-
 /-- Whether the two byte ranges are equal, reading all `n` bytes of each. A
 fault on either side is the comparison's fault. -/
 def bytesEqual (m : Mem) (a b : Block × Offset) (n : Nat) : Except Fault Bool :=
@@ -131,22 +139,6 @@ def bytesEqual (m : Mem) (a b : Block × Offset) (n : Nat) : Except Fault Bool :
       match loadBytes m b.1 b.2 n with
       | .error f => .error f
       | .ok ys => .ok (xs = ys)
-
-/-- A library call's abstract transition. `memcpy` copies its third argument's
-byte count from the second argument to the first and returns `void`; a name or
-argument shape outside the table faults. The negative-count branch is
-defensive: a size argument is converted to `u64` before the call, so a
-well-typed call never reaches it, and a malformed term faults rather than
-copying a negative count. -/
-def externExec (name : String) (m : Mem) (vs : List Val) : Except Fault (Mem × Val) :=
-  match name, vs with
-  | "memcpy", [.ptr db doff, .ptr sb soff, .int n] =>
-      if n < 0 then .error .undefinedValue
-      else
-        match copyBytes m (sb, soff) (db, doff) n.toNat with
-        | .error f => .error f
-        | .ok m' => .ok (m', .undef)
-  | _, _ => .error .undefinedValue
 
 /-- Bind a library call's result to its destination, converting to the
 destination's declared type. A call without a destination leaves the
@@ -695,6 +687,29 @@ def externCallExec (env : Env) (m : Mem) (name : String) (args : List SExpr) :
       | .error f => .error f
       | .ok vs => externExec name m vs
 
+/-- A registry-aware library call's heap transition over already-converted
+argument values: a modeled entry runs its transition on the evaluated values;
+an opaque or absent entry has no executable transition and faults
+`undefinedValue`. -/
+def externExecWith (R : ExternRegistry) (name : String) (m : Mem) (vs : List Val) :
+    Except Fault (Mem × Val) :=
+  match R.lookup name with
+  | some (.modeled _ _ exec _) => exec vs m
+  | _ => .error .undefinedValue
+
+/-- A registry-aware library call's heap outcome: resolve the call through
+`resolveTypedCall`, evaluate the arguments against the resolved signature with
+`evalLibArgs`, and run the resulting values through `externExecWith`. A
+resolution failure faults `unboundVariable`. -/
+def externCallExecWith (R : ExternRegistry) (env : Env) (m : Mem) (name : String)
+    (args : List SExpr) : Except Fault (Mem × Val) :=
+  match resolveTypedCall R name with
+  | .error _ => .error .unboundVariable
+  | .ok (ps, _) =>
+      match evalLibArgs env m args ps with
+      | .error f => .error f
+      | .ok vs => externExecWith R name m vs
+
 /-- Evaluate an lvalue to the address it names. A local is a register and has
 no address, so it faults `addressOfLocal`; an index is scaled pointer
 addition. -/
@@ -1067,6 +1082,259 @@ inductive SResumeRet : Env → Mem → Program → STy → SCont → Val → SOu
       SResumeRet env m p retTy (.frame env' none retTy' k) v o
 
 end
+
+/-! ## Registry-aware execution -/
+
+/-- A call to an opaque registry entry: the entry has no transition, so the
+call's heap and result are related only by the contract's postcondition at an
+argument list meeting its precondition. -/
+inductive AssumedCall (R : ExternRegistry) : String → List Val → Mem → Val → Mem → Prop where
+  | mk {name : String} {c : ExternContract} {id : AssumptionId}
+      {h : c.trust = .assumed id} {args : List Val} {m : Mem} {v : Val} {m' : Mem}
+      (hlookup : R.lookup name = some (.opaque c id h))
+      (hpre : c.pre args m = true)
+      (hpost : c.post args m v m') :
+      AssumedCall R name args m v m'
+
+/-- One step over a contract registry. The rules mirror `SStep`, with library
+calls resolved and run through the supplied registry. This relation is
+relational and claims no determinism. A resolved opaque entry has no
+computable transition: `externExecWith` yields `.error .undefinedValue` and
+defeats `externOk`, so without a witness the call takes the `externCallFault`
+refusal fault. A successful opaque step exists only as `externOpaque`, from an
+explicit `AssumedCall` witness; when a witness exists both derivations remain
+possible for the same state, the `externCallFault` refusal and the
+`externOpaque` step. An absent entry fails `resolveTypedCall` and steps
+through `externResolveFault` with `.unboundVariable`. -/
+inductive SStepWith (R : ExternRegistry) : SState → SOutcome → Prop where
+  /-- The empty statement resumes its continuation. -/
+  | skipStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {k : SCont}
+      {o : SOutcome} (h : SResume env m p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .skip, k⟩ o
+  /-- A sequence runs its first statement with the second as its
+  continuation. -/
+  | seqStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {a b : SStmt}
+      {k : SCont} :
+      SStepWith R ⟨env, m, p, retTy, .seq a b, k⟩
+        (.step ⟨env, m, p, retTy, a, .seq b k⟩)
+  /-- A block runs its body at the same continuation. -/
+  | blockStep {env : Env} {m : Mem} {p : Program} {retTy : STy} {body : SStmt}
+      {k : SCont} :
+      SStepWith R ⟨env, m, p, retTy, .block body, k⟩
+        (.step ⟨env, m, p, retTy, body, k⟩)
+  /-- A declaration binds its initializer's value converted to the declared
+  type. -/
+  | declOk {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {e : SExpr} {v v' : Val} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v)
+      (hc : castVal e.ty t v = .ok v')
+      (h : SResume (Env.update env x v') m p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .decl x t e, k⟩ o
+  /-- A declaration's initializer faulted. -/
+  | declFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {e : SExpr} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .decl x t e, k⟩ (.fault f)
+  /-- A declaration's initializer has no conversion to the declared type. -/
+  | declCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .decl x t e, k⟩ (.fault f)
+  /-- An addressable local allocates a cell of its declared type and binds the
+  name to the cell's address, at the pointer type. -/
+  | declCell {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {m' : Mem} {b : Block} {k : SCont} {o : SOutcome}
+      (ha : m.alloc (STy.sizeOf t) = (m', b))
+      (h : SResume (Env.update env x (.ptr b 0)) m' p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .declCell x t, k⟩ o
+  /-- A local array declaration allocates its elements, stores the initializer,
+  zero-fills the rest, and resumes with the name bound to the first element's
+  address. -/
+  | declArrayOk {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {n : Nat} {init : Option (List SExpr)}
+      {env' : Env} {m' : Mem} {k : SCont} {o : SOutcome}
+      (hx : declArrayExec env m x t n init = .ok (env', m'))
+      (h : SResume env' m' p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .declArray x t n init, k⟩ o
+  /-- A local array declaration's allocation, initializer evaluation, store or
+  conversion faulted. -/
+  | declArrayFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {n : Nat} {init : Option (List SExpr)}
+      {f : Fault} {k : SCont}
+      (hx : declArrayExec env m x t n init = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .declArray x t n init, k⟩ (.fault f)
+  /-- A local assignment converts the right-hand side to the local's type and
+  updates the environment. -/
+  | assignLocal {env : Env} {m : Mem} {p : Program} {retTy : STy} {x : VarName}
+      {t : STy} {e : SExpr} {v v' : Val} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v)
+      (hc : castVal e.ty t v = .ok v')
+      (h : SResume (Env.update env x v') m p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ o
+  /-- A local assignment's expression faulted. -/
+  | assignLocalFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {e : SExpr} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ (.fault f)
+  /-- A local assignment's value has no conversion to the local's type. -/
+  | assignLocalCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {x : VarName} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty t v = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .assign (.var x t) e, k⟩ (.fault f)
+  /-- A heap assignment converts the right-hand side to the element type and
+  stores through the lvalue. -/
+  | assignHeap {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {a : SExpr} {i : SExpr} {t : STy}
+      {e : SExpr} {v : Val} {m' : Mem} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v)
+      (hs : storeLValue env m (.index a i t) e.ty v = .ok m')
+      (h : SResume env m' p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .assign (.index a i t) e, k⟩ o
+  /-- A heap assignment's expression faulted. -/
+  | assignHeapEvalFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {a : SExpr} {i : SExpr} {t : STy} {e : SExpr} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .assign (.index a i t) e, k⟩ (.fault f)
+  /-- A heap assignment's conversion or store faulted. -/
+  | assignHeapStoreFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {a : SExpr} {i : SExpr} {t : STy} {e : SExpr} {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v)
+      (hs : storeLValue env m (.index a i t) e.ty v = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .assign (.index a i t) e, k⟩ (.fault f)
+  /-- `if` with a true condition enters the then-branch. -/
+  | iteTrue {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok true) :
+      SStepWith R ⟨env, m, p, retTy, .ite c t e, k⟩ (.step ⟨env, m, p, retTy, t, k⟩)
+  /-- `if` with a false condition enters the else-branch. -/
+  | iteFalse {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {t e : SStmt} {k : SCont} (h : evalCond env m c = .ok false) :
+      SStepWith R ⟨env, m, p, retTy, .ite c t e, k⟩ (.step ⟨env, m, p, retTy, e, k⟩)
+  /-- A condition faulted. -/
+  | iteFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {t e : SStmt} {k : SCont} {f : Fault} (h : evalCond env m c = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .ite c t e, k⟩ (.fault f)
+  /-- A loop tests its condition through the loop continuation. -/
+  | loopEnter {env : Env} {m : Mem} {p : Program} {retTy : STy} {c : SExpr}
+      {body : SStmt} {k : SCont} {o : SOutcome}
+      (h : SResume env m p retTy (.loop c body k) o) :
+      SStepWith R ⟨env, m, p, retTy, .loop c body, k⟩ o
+  /-- A value-less return unwinds to the call frame, in a `void` function. -/
+  | retNone {env : Env} {m : Mem} {p : Program} {retTy : STy} {k : SCont}
+      {o : SOutcome} (hrt : retTy = .void)
+      (h : SResumeRet env m p retTy k .undef o) :
+      SStepWith R ⟨env, m, p, retTy, .ret none, k⟩ o
+  /-- A value return converts to the function's return type. -/
+  | retSome {env : Env} {m : Mem} {p : Program} {retTy : STy} {e : SExpr}
+      {v v' : Val} {k : SCont} {o : SOutcome}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty retTy v = .ok v')
+      (h : SResumeRet env m p retTy k v' o) :
+      SStepWith R ⟨env, m, p, retTy, .ret (some e), k⟩ o
+  /-- A return expression faulted. -/
+  | retFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {e : SExpr}
+      {f : Fault} {k : SCont} (he : evalExpr env m e = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .ret (some e), k⟩ (.fault f)
+  /-- A return value has no conversion to the function's return type. -/
+  | retCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {e : SExpr}
+      {v : Val} {f : Fault} {k : SCont}
+      (he : evalExpr env m e = .ok v) (hc : castVal e.ty retTy v = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .ret (some e), k⟩ (.fault f)
+  /-- A call to a defined function converts its arguments, pushes a frame and
+  enters its body at the callee's return type. -/
+  | call {env : Env} {m : Mem} {p : Program} {retTy : STy} {fname : String}
+      {args : List SExpr} {dest : Option (VarName × STy)} {fn : SFunc}
+      {vs : List Val} {k : SCont}
+      (hfn : p.lookup fname = some fn)
+      (hargs : evalArgs env m args (fn.params.map (·.2)) = .ok vs) :
+      SStepWith R ⟨env, m, p, retTy, .call fname args dest, k⟩
+        (.step ⟨bindParams fn.params vs, m, p, fn.ret, fn.body,
+                .frame env dest retTy k⟩)
+  /-- A call's argument list faulted. -/
+  | callFault {env : Env} {m : Mem} {p : Program} {retTy : STy} {fname : String}
+      {args : List SExpr} {dest : Option (VarName × STy)} {fn : SFunc}
+      {k : SCont} {f : Fault} (hfn : p.lookup fname = some fn)
+      (hargs : evalArgs env m args (fn.params.map (·.2)) = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .call fname args dest, k⟩ (.fault f)
+  /-- A call to a name the program does not define faults. -/
+  | callUnresolved {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {fname : String} {args : List SExpr} {dest : Option (VarName × STy)}
+      {k : SCont} (hfn : p.lookup fname = none) :
+      SStepWith R ⟨env, m, p, retTy, .call fname args dest, k⟩
+        (.fault .unboundVariable)
+  /-- A registry library call whose signature resolves and whose modeled
+  transition succeeds resumes with its destination bound. -/
+  | externOk {env : Env} {m : Mem} {p : Program} {retTy : STy} {name : String}
+      {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {m' : Mem} {r : Val} {env' : Env}
+      {k : SCont} {o : SOutcome}
+      (hsig : resolveTypedCall R name = .ok (ps, ret))
+      (hx : externCallExecWith R env m name args = .ok (m', r))
+      (hb : externBind env dest ret r = .ok env')
+      (h : SResume env' m' p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .externCall name args dest, k⟩ o
+  /-- A registry library call's argument evaluation or transition faulted. A
+resolved opaque entry has no computable transition: without an `AssumedCall`
+witness, `externExecWith` yields `.error .undefinedValue` and the call takes
+this refusal fault (even when a witness exists, this fault remains derivable
+alongside `externOpaque` because `SStepWith` is relational and claims no
+determinism). An absent entry never reaches this rule because `hsig` resolves
+the call; it steps through `externResolveFault` with `.unboundVariable`. -/
+  | externCallFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {k : SCont} {f : Fault}
+      (hsig : resolveTypedCall R name = .ok (ps, ret))
+      (hx : externCallExecWith R env m name args = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .externCall name args dest, k⟩ (.fault f)
+  /-- A registry library call's result has no conversion to the destination's
+  type. -/
+  | externDestCastFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {m' : Mem} {r : Val} {k : SCont} {f : Fault}
+      (hsig : resolveTypedCall R name = .ok (ps, ret))
+      (hx : externCallExecWith R env m name args = .ok (m', r))
+      (hb : externBind env dest ret r = .error f) :
+      SStepWith R ⟨env, m, p, retTy, .externCall name args dest, k⟩ (.fault f)
+  /-- A registry library call whose name does not resolve faults
+  `unboundVariable`; the named diagnostic is produced by inference and
+  checking before execution. -/
+  | externResolveFault {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {dest : Option (VarName × STy)}
+      {k : SCont} {e : ResolveError}
+      (hsig : resolveTypedCall R name = .error e) :
+      SStepWith R ⟨env, m, p, retTy, .externCall name args dest, k⟩
+        (.fault .unboundVariable)
+  /-- An opaque registry call steps from an explicit `AssumedCall` witness,
+  evaluating its arguments against the resolved signature and binding the
+  postcondition-satisfying result. -/
+  | externOpaque {env : Env} {m : Mem} {p : Program} {retTy : STy}
+      {name : String} {args : List SExpr} {ps : List LibParam} {ret : STy}
+      {dest : Option (VarName × STy)} {vs : List Val} {m' : Mem} {r : Val}
+      {env' : Env} {k : SCont} {o : SOutcome}
+      (hsig : resolveTypedCall R name = .ok (ps, ret))
+      (hargs : evalLibArgs env m args ps = .ok vs)
+      (hassumed : AssumedCall R name vs m r m')
+      (hb : externBind env dest ret r = .ok env')
+      (h : SResume env' m' p retTy k o) :
+      SStepWith R ⟨env, m, p, retTy, .externCall name args dest, k⟩ o
+
+/-- A modeled registry call satisfying the contract's precondition and
+returning a result satisfies the contract's postcondition. -/
+theorem externExecWith_modeled_post {R : ExternRegistry} {name : String} {c : ExternContract} {h : c.trust = .modeled} {exec : List Val → Mem → Except Fault (Mem × Val)} {sound : ∀ args m, c.pre args m = true → ∃ v m', exec args m = .ok (m', v) ∧ c.post args m v m'} {vs : List Val} {m m' : Mem} {v : Val} (hlookup : R.lookup name = some (.modeled c h exec sound)) (hpre : c.pre vs m = true) (hexec : externExecWith R name m vs = .ok (m', v)) : c.post vs m v m' := by
+  unfold externExecWith at hexec
+  rw [hlookup] at hexec
+  simp only at hexec
+  obtain ⟨v0, m0, hexec0, hpost0⟩ := sound vs m hpre
+  rw [hexec0] at hexec
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hexec
+  obtain ⟨rfl, rfl⟩ := hexec
+  exact hpost0
+
+/-- An opaque registry call takes a successful step under an explicit
+realization hypothesis of its contract, yielding the postcondition witness and
+the step to the state after the call. -/
+theorem externOpaque_step_under_realized {R : ExternRegistry} {c : ExternContract} {id : AssumptionId} {h : c.trust = .assumed id} {name : String} (hlookup : R.lookup name = some (.opaque c id h)) (hreal : c.Realized) {env : Env} {m : Mem} {p : Program} {retTy : STy} {args : List SExpr} {ps : List LibParam} {ret : STy} {vs : List Val} (hsig : resolveTypedCall R name = .ok (ps, ret)) (hargs : evalLibArgs env m args ps = .ok vs) (hpre : c.pre vs m = true) : ∃ v m', c.post vs m v m' ∧ SStepWith R ⟨env, m, p, retTy, .externCall name args none, .seq .skip .stop⟩ (.step ⟨env, m', p, retTy, .skip, .stop⟩) := by
+  obtain ⟨v, m', hpost⟩ := hreal vs m hpre
+  exact ⟨v, m', hpost,
+    SStepWith.externOpaque hsig hargs (AssumedCall.mk hlookup hpre hpost) rfl SResume.seq⟩
 
 /-! ## Runs -/
 

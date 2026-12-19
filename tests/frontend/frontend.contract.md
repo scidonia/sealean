@@ -36,7 +36,7 @@ function.
 | `tests/frontend/units/signature.c.i` | the checked-in preprocessed input (7 lines: one `# 1 "admitted/signature.c"` marker, the two typedefs, `void f(void) { }`, `uint64_t g(uint8_t *p, uint64_t n) { return n; }`) |
 | `tests/frontend/TranslateRun.lean` | the row: `expectedSignatures` and `checkSignatures` |
 | `tests/frontend/check.sh` | the harness: builds the two modules, then runs the driver |
-| `Sealean/C/Frontend/Translate.lean` | the subject under test (public `TranslateErrorKind`, `TranslateError`, `translateUnit`; everything else private) |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (public `TranslateErrorKind`, `TranslateError`, `translateUnit`, and `translateUnitWith` with an explicit layout registry; everything else private) |
 
 **Observable outcome.** The command exits 0, stdout contains `PASS
 admit-signature`, and the run's failed count is 0. With the current two-row
@@ -77,23 +77,6 @@ or model is involved.
 preprocessed text file, the typing authority is the built library, and the only
 boundaries are `check.sh` invoking `lake` and the driver reading the fixture.
 There is no clock, network, model, service or mutable global to fake.
-
-**Non-vacuity.** The row cannot run at base revision
-`9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
-`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`. The behavior the
-row pins is the one-level pointer mapping: if `pointerType`'s single-`PDecl`,
-no-inner-pointer branch returns `pure base` instead of `pure (.ptr base)`,
-`admit-signature` fails at its sixth assertion (`parameter lists differ`,
-naming `p` at `.u8` against `.ptr .u8`) while its earlier assertions — parse,
-translate, length, names and return types — still pass, so the failure is
-specifically the pointer-typed parameter. `admit-admitted` shares that branch:
-its fixture's `uint64_t *a` then translates as `.u64`, after which `&a[1]` has
-no pointer to index, and the row refuses with a `typeError` constructed
-`inferProgram` at `f`'s definition; it is the selection's other row, not F1's
-assertion. The branch has a caller on the boundary path (`pointerType` ←
-`declaratorBinding` ← `paramsOf` ← `functionShape` ← `translateUnit` ← the
-driver ← `check.sh`), and the failure is deterministic: no clock, thread,
-network or scheduler is involved.
 
 ### F2 — unit rows (`--unit`)
 
@@ -184,28 +167,6 @@ model is involved.
 only boundaries are `check.sh` invoking `lake` and the driver reading the
 fixtures. There is no clock, network, model, service or mutable global to fake.
 
-**Non-vacuity.** The rows cannot run at committed revision `cfd54ce`, which has
-no `--unit` mode, no unit rows and no unit fixtures, so a run there would fail
-at usage or setup rather than at a row. The behavior the rows pin is the
-qualifier handling: if `baseTypeOf` refuses a `Q_const` in a translated
-declaration's type qualifiers with `unsupported loc "const qualifier"` instead
-of dropping it, while `Q_restrict` and `Q_volatile` are still dropped, then
-`unit-translate` fails at its `translate(parser)` step with the generic refusal
-(`unsupportedConstruct`, `construct = "unsupported"`) and detail
-`const qualifier` at the first function definition's `Loc`, before any equality
-comparison. `unit-shipped`, `unit-check`, `unit-signatures` and `unit-census`
-then fail because each needs the translated program that refusal prevents.
-`unit-cabs` still passes because it parses and compares without translating,
-and `fixtures-readonly` still passes because the bytes are unchanged, so the
-failure is not a fixture or build problem. `const` is the isolating construct:
-it appears in the unit's own definitions from the first definition on and in
-neither F1 fixture. The refusal has a caller on the boundary path (`baseTypeOf`
-← `paramsOf`/`functionShape`/`declaratorBinding` ← `translateUnit` ← the
-driver ← `check.sh`), and it is deterministic: no clock, thread, network or
-scheduler is involved. The change leaves the `--admit` selection's outcome
-unchanged, so `unit-cabs` and `fixtures-readonly` are the affirmative controls
-that keep passing.
-
 ### F3 — refusal rows (`--refusals`)
 
 The refusal rows: one checked-in preprocessed snippet per construct the adapter
@@ -262,9 +223,10 @@ and `for-decl` pin the refused `for`-clause forms.
 non-constant one, `array-decl` is an array parameter, the four pre-form inc/dec
 rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
 `char-const` are refused operands, and `init-list` is a two-element scalar
-list. With no mode argument the harness runs every group the driver knows; the
-refusal rows
-contribute the 65 rows above. The driver's assertions for each row, in order:
+list. With no mode argument the harness runs every group the driver knows: the
+two admit rows, the seven unit rows, the 65 refusal rows above, the three
+controls and the docs row, plus the 23 directive rows in F6.
+The driver's assertions for each row, in order:
 
 1. the snippet is readable and `parseUnit <file>` returns `ok`;
 2. `translateUnit` returns an error — a returned program fails the row;
@@ -339,32 +301,6 @@ non-identifier call callee, a non-identifier call destination and a non-empty
 call attribute list are refused under constructs that rows already pin
 (`CabsEbinary` and its family, `CabsEassign`, `CabsEcall`, `Attrs`). They are
 limits of the row set, not separate rows.
-
-**Non-vacuity.** The rows cannot run at base revision
-`9f1930f7cca9a2865242f9c5b15f846cd992b8f5`, which has no
-`Sealean/C/Frontend/Translate.lean` and no `tests/frontend/`. The behavior the
-rows pin is the specific kind, construct and position of each refusal: against
-a translation unit that reports the generic `unsupportedConstruct` with
-`construct = "unsupported"` instead of the pinned constructor, every row except
-the inference controls fails at its own comparison. The three `inferProgram`
-rows, `cast-int-to-pointer`, `assign-pointer-to-int` and `shadow-block`, keep
-passing because they already refuse with `typeError` and
-`construct = inferProgram` at those positions. The construct rows report
-`unsupportedConstruct` `unsupported` instead of the pinned constructor at the
-pinned position — for example
-`CabsSfor` for the `for` statement — `unknown-typedef` and `opaque-typedef`
-report `unsupportedConstruct` instead of `typeError` `TSpec_name`, the two
-static-assert rows report `unsupportedConstruct` instead of `typeError`
-`Declaration_static_assert`, the three
-block-scope rows report `unsupported` instead of `SC_typedef`, `SC_extern` and
-`SC_static`, and `ptr-depth2` reports column `1:20` against the pinned `1:21`.
-No row reports `snippet translated instead of refusing`, so every failure is
-the kind, construct or position comparison the row itself asserts. The generic
-refusal has a caller on the boundary path the selection drives (`translateUnit`
-← the driver ← `check.sh`), the three passing rows are controls rather than this
-selection's outcome, and the failure is deterministic: no clock, thread,
-network or scheduler is involved. The change leaves the `--admit` and `--unit`
-selections' outcomes unchanged.
 
 **Focused command** (from the repository root):
 
@@ -444,38 +380,6 @@ A failing row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 it failed, and the harness exits 1. An unreadable oracle or a build or staging
 failure exits 2 without running a row.
 
-**Non-vacuity.** The rows are already sensitive, so each row's own guard is
-shown by neutralizing its stimulus in `tests/frontend/TranslateRun.lean` alone,
-with the adapter, the checker and the comparator unchanged and no other row's
-outcome affected.
-
-- **Literal stimulus.** If the body of `bumpLastDigit` returns its argument
-  unchanged, `perturbFirstDecimal` produces a unit equal to the decoded oracle
-  and reports the unchanged text, so the literal row fails at its own guard
-  with `the perturbation left the literal unchanged`; the comparator row then
-  fails with `the comparator accepted the perturbed unit`, which is the
-  expected behavior for two equal units. The literal row's own guard and the
-  comparator row's own guard are the two failures.
-- **Annotation stimulus.** If `negativeAnnotationRow`'s body literal is
-  `.num 0 .int` instead of `.num 0 .long`, the annotation `numTy 0` actually
-  gives, the annotation row fails with `checkProgram accepted a literal 0
-  annotated long, though numTy 0 is int`.
-- **Comparator stimulus.** If `negativeComparatorRow` is given the perturbed
-  unit twice (`compareTranslationUnit p.unit p.unit`) instead of the perturbed
-  unit and the originally decoded one, the comparator row fails with `the
-  comparator accepted the perturbed unit`.
-
-Each such change has a caller on the boundary path the selection drives
-(`perturbFirstDecimal`/`negativeAnnotationRow`/`negativeComparatorRow` ←
-`runControls` ← `main` ← `check.sh`); each touches only control-row code; no
-clock, thread, network or scheduler is involved, so each is deterministic; and
-only the driver changes, so the row's assertion is identical in both cases. The
-stimulus changes are not adapter cuts because the two source modules the rows
-exercise — the checker and the comparator — are read-only: the annotation
-stimulus makes the checker's input correct, the comparator stimulus makes the
-comparator's operands equal, and the literal stimulus removes the perturbation,
-so each demonstrates that the row's own verdict depends on the stimulus.
-
 **Focused command** (from the repository root):
 
 ```sh
@@ -522,9 +426,9 @@ internal function.
 | path | role |
 | --- | --- |
 | `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 65 data rows, carrying 48 distinct `construct` values in row order |
-| `docs/planning/c-frontend.md` | the normative page under test: 1,144 lines, 63,857 bytes, sha256 `e4cbf8f3eed44c5724e2c37e8e6bf9049cb20b416895afc789e4205aa08cc3d9` |
-| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `5941983e64e09e67594f141e62b5ddb318896ca13b033308465f8917a60fcc29`) |
-| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `da4d9cba65ac013acb6bb59f57a84aa5b02f62dd295c26ff8b89f731ede6b1df`) |
+| `docs/planning/c-frontend.md` | the normative page under test: 1,181 lines, 66,924 bytes, sha256 `6c30c3a07d46dfdae16a4536bd7314c7cbc232593a33c8ceca01776f5b8d7650` |
+| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `7cf7002a8988ce6e432ec8fa3216d3703d2a66751db5047ce6b84f4d85dde3f1`) |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `e99c6415bdc336a06c203b4d459d479804ba4015fdad2b4b52e696088e435f76`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |
 | `Sealean/C/Frontend/Parser.lean` | read-only; fixes which constructs can reach the adapter |
 
@@ -571,19 +475,6 @@ order, are:
 A failed `docs-page` prints `FAIL docs-page: <detail>` on stderr, the run's
 total reports the row as failed, and the harness exits 1.
 
-**Non-vacuity.** The row cannot fail on the page as written, so its own guard
-is shown by removing one required token: if the page's only `CabsSfor`
-occurrence — the `` `for` `` row of the §5.1 table — is deleted, `docs-page`
-fails at its first missing-token assertion with `page lacks 1 required tokens:
-["CabsSfor"]`, before the in-memory control is reached; the control is
-exercised on the complete page in every passing run. Removing the `for` row
-removes no other required token, because the row contains only `for`,
-`CabsSfor` and the words of its refused-form cell, none of which is another
-required token. The page's text has a caller on the boundary path the
-selection drives (the page ← `runDocs` ← `main` ← `check.sh`), the failure is
-deterministic (no clock, thread, network or scheduler is involved), and the
-other selections' outcomes are unchanged.
-
 **Focused command** (from the repository root):
 
 ```sh
@@ -607,7 +498,88 @@ count or its table membership, so those counts are maintained by review rather
 than asserted by the row. This section is documentation and gates nothing:
 `--docs` never reads this file.
 
+### F6 — directive rows (`--directives`)
+
+The directive rows: the accepted inert `#pragma` and line-marker forms reach
+the next admitted or refused construct, marker provenance positions a
+refused construct at its mapped file, line and column, and refused directive
+spellings report their lexical refusal and mapped position.
+
+**Actor.** A developer running the frontend harness from the repository root.
+
+**External boundary.** The process boundary of `bash tests/frontend/check.sh
+--directives`. The observable is the command's exit status, its stdout rows
+and its stderr failure lines. The harness builds
+`Sealean.C.Frontend.Parser`, `Sealean.C.Frontend.Translate` and
+`Sealean.C.Source.Program`, stages the read-only `tests/parser/CabsDiff.lean`
+olean, and runs `lake env lean --run tests/frontend/TranslateRun.lean
+--directives`; the driver reads the checked-in directive fixtures and
+manifest, calls `Parser.parseUnit` and `Translate.translateUnit`, and prints
+the rows. The rows are never phrased as a call to the lexer's directive
+scanner or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/directive/positive.c.i` | the accepted inert pragma and line-marker fixture: `# 1 "directive/positive.c"`, `#pragma once`, `# pragma GCC diagnostic ignored "-Wunused"`, `#line 20 "directive/renamed.c"`, `#line 30`, `# line 31 "directive/renamed2.c"`, `void f(void) { }`, `int g(int x) { return x; }` |
+| `tests/frontend/directive/provenance.c.i`, `tests/frontend/directive/provenance-no-file.c.i` | the two provenance fixtures: accepted preamble and line markers followed by `void b(void) { break; }` and `void c(void) { break; }` |
+| `tests/frontend/directive/refusal/*.c.i` | the twenty refused-directive fixtures, each with the accepted preamble `# 1 "directive/refusal/<row>.c"`, `#pragma once`, `#line 9 "directive/refusal/<row>-mapped.c"` and the refused form at column 1 of mapped line 9 |
+| `tests/frontend/directive/refusals.tsv` | the refusal table: a header line plus 20 tab-separated data rows, columns `row fixture input_path kind construct file line col` |
+| `tests/frontend/TranslateRun.lean` | `runDirectives`, `directivePositiveRow`, `directiveProvenanceRow`, `parseDirectiveRefusalRow`, `checkDirectiveRefusal`, and the 23 directive rows |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, passes `--directives` to the driver |
+| `tests/frontend/directive.contract.md` | the normative description of the directive rows D1–D5 |
+| `Sealean/C/Frontend/Lexer.lean` | the subject under test for directive acceptance and refusal |
+| `Sealean/C/Frontend/Parser.lean` | the `parseUnit` boundary the rows drive; read-only here |
+| `Sealean/C/Frontend/Translate.lean` | the `translateUnit` boundary for the positive and provenance rows |
+
+**Observable outcome.** The command exits 0, stdout carries 23 `PASS` rows,
+and the total line is `23 passed, 0 failed`. The rows are:
+
+1. `directive-positive` — `parseUnit "directive/positive.c"` returns `ok tu`,
+   `translateUnit tu` returns `ok p`, `checkProgram p = true`, and `p.funcs`
+   binds in order to names `["f", "g"]`, return types `[.void, .int]` and
+   parameter lists `[[], [("x", .int)]]` (D1);
+2. `directive-provenance` — parse succeeds and `translateUnit` returns an
+   error with kind `.unsupportedConstruct`, construct `CabsSbreak`, file
+   `directive/moved.c`, line 51 and column 16 (D2);
+3. `directive-provenance-no-file` — parse succeeds and `translateUnit`
+   returns an error with kind `.unsupportedConstruct`, construct `CabsSbreak`,
+   file `directive/base.c`, line 8 and column 16 (D2);
+4. the twenty manifest rows `directive-refuse-<row>` — `parseUnit` returns an
+   error with kind `.lexical`, the row's exact construct, and mapped file
+   `directive/refusal/<row>-mapped.c`, line 9 and column 1 (D3–D5).
+
+A failed row prints `FAIL <row>: <detail>` on stderr, the run's total reports
+the row as failed, and the harness exits 1; an unreadable fixture, unreadable
+manifest or build failure exits 2. The existing group totals are unchanged:
+`--admit` 2, `--unit` 7, `--refusals` 65, `--controls` 3 and `--docs` 1. With
+no mode argument the harness runs every group the driver knows, including the
+directive group, and the total is `101 passed, 0 failed`.
+
+**Focused command** (from the repository root):
+
+```sh
+bash tests/frontend/check.sh --directives
+```
+
+It needs Lean and the staged decoder only; no gcc, runtime, oracle, network or
+model is involved.
+
+**Mock shape.** None. The inputs are checked-in preprocessed text files, the
+manifest and the built library; the only boundaries are `check.sh` invoking
+`lake` and the driver reading the fixtures and manifest. There is no clock,
+network, model, service or mutable global to fake.
+
+**Scope of this section.** It binds the `--directives` selection, the
+manifest and fixtures it reads, and the 23 directive rows. F1's `--admit`
+rows, F2's `--unit` rows, F3's `--refusals` rows, F4's `--controls` rows and
+F5's `--docs` row keep their own contracts and are unchanged by this section.
+The directive rows are described in detail in `tests/frontend/directive.contract.md`
+under D1–D5. This section is documentation and gates nothing: `--directives`
+never reads this file.
+
 This file is test-only documentation. It gates nothing: neither `--admit`,
-`--unit`, `--refusals`, `--controls` nor `--docs` reads it. It records the
-rows' contracts, including the behavior each row rules out, rather than
-executing them.
+`--unit`, `--refusals`, `--controls`, `--docs` nor `--directives` reads it. It
+records the rows' contracts, including the behavior each row rules out, rather
+than executing them.

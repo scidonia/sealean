@@ -7,26 +7,45 @@ roadmap item, and the trust boundary. It is a status record: the theorems are
 kernel-checked statements about Lean models of the shipped `json_parse` entry,
 not about a compiled program.
 
-The headline result is
+The headline result is the generic source theorem
+`Sealean.C.Source.publicContract_of_helper_runs (p : Program)
+(hentry : EntryCompositionShape p) (hhelp : SourceHelperRuns p) :
+PublicContract p` (`Sealean/C/Source/Public.lean`), proved over the independent
+source semantics in `Sealean/C/Source/` — `Syntax`, `Typing`, `Exec` and
+`Compose` — for any program `p` carrying the fixed entry and helper signature
+shape `EntryCompositionShape p` and the eight universal helper body runs
+`SourceHelperRuns p`. The generic theorem does not bind `p` to the pinned
+source. Its shipped corollary is
 `Sealean.C.Source.shipped_json_parse_c_correct : ShippedJsonParseCCorrect`
-(`Sealean/C/Source/Public.lean`), proved over the independent source semantics
-in `Sealean/C/Source/` — `Syntax`, `Typing`, `Exec`, `Compose`, and the reader
-and emitted program in `Program` — against the source and header digests of
-section 8. Its model-side companion is the call-boundary theorem
-`Sealean.Json.jsonParse_entry_correct_cReference`
+(`Sealean/C/Source/Public.lean`), where `ShippedJsonParseCCorrect :=
+PublicContract shippedProgram`, obtained from `entryCompositionShape_shipped`
+and `sourceHelperRuns_shipped`; its subject is the emitted `Program` term
+`Sealean.C.Source.shippedProgram` that the reader in
+`Sealean/C/Source/Program.lean` produces from the pinned `c/json_parser.c` and
+`c/json_parser.h` bytes, whose digests are pinned in section 8. Its
+model-side companion is the call-boundary
+theorem `Sealean.Json.jsonParse_entry_correct_cReference`
 (`Sealean/Json/CBoundary.lean`), and
 `Sealean.Json.json_parse_c_total_correct` is the reified-model-body theorem.
 All are kernel-checked statements about Lean models of the admitted subset;
 none is a statement about a compiled program.
 
-**Verdict.** The source-level result is complete.
-`Sealean.C.Source.shipped_json_parse_c_correct` proves
-`ShippedJsonParseCCorrect`: for every call admitted by `SourceAdmittedCall`,
-the independent source program has a returning run, every maximal run returns
-the same value and heap with no fault and no divergence, any change is confined
-to the tape's `8*cap`-byte region and every input byte is preserved, the
-returned word is the policy status, and the model's public decoder reads the
-final heap as `cEntryObservation bs cap`. Its subject is the `Program` term
+**Verdict.** The source-level result is complete for the shipped parser as a
+corollary of the generic theorem. `Sealean.C.Source.publicContract_of_helper_runs`
+proves `PublicContract p` for any program `p` that has the fixed entry and
+helper signature shape `EntryCompositionShape p` and the eight universal helper
+body runs `SourceHelperRuns p`; `ShippedJsonParseCCorrect` is
+`PublicContract shippedProgram`, and `shipped_json_parse_c_correct` proves it
+from `entryCompositionShape_shipped` and `sourceHelperRuns_shipped`.
+`publicContract_of_helper_runs` itself is conditional on its shape and helper
+hypotheses and makes no digest claim about `p`; the digest binding belongs to
+the shipped instantiation at `shippedProgram`. For every
+call admitted by `SourceAdmittedCall p`, the independent source program has a
+returning run, every maximal run returns the same value and heap with no fault
+and no divergence, any change is confined to the tape's `8*cap`-byte region and
+every input byte is preserved, the returned word is the policy status, and the
+model's public decoder reads the final heap as `cEntryObservation bs cap`. Its
+subject for the shipped corollary is the `Program` term
 `Sealean.C.Source.shippedProgram` that the reader emits from the pinned bytes,
 not a compiled artifact; the source semantics and its trust boundary are the
 ABI revision 2 section above and section 6.
@@ -135,18 +154,27 @@ input-preservation conjunct and the unrelated-cell conjunct.
 `final.value` is `v` and `final.heap` is `m'`; `DecodePublicResult` is
 `decodePublicResult`. No `CReturn`, `CExec`, `shippedTranslationUnit` or
 `AllMaximalExecutionsReturn` declaration exists for the reified-body theorem.
-The independent source type described below declares its own vocabulary —
+The independent source contract described below declares its own vocabulary —
 `SourceResult`, `CReturns`, `AllMaximalSourceRunsReturn`,
 `InputAndCallerFramePreserved`, `DecodePublicResult`, `ReferenceResult` and
-`ReturnedStatusAgrees` — as the clauses of `ShippedJsonParseCCorrect`, which
+`ReturnedStatusAgrees` — as the clauses of `PublicContract p`, with
+`ShippedJsonParseCCorrect := PublicContract shippedProgram`, which
 `Sealean.C.Source.shipped_json_parse_c_correct`
 (`Sealean/C/Source/Public.lean`) proves for every admitted call.
 
-`sourceSummarySteps` is the definition that records the entry's two replaced
-summary steps: the `json_lex` call and, when the lexer's status is `ok`, the
-`json_machine` call, each as a kernel execution together with the matching
-source-level `HaltsTo` fact. It is a conjunct of the theorem above, and
-`sourceSummarySteps_holds` concludes it at every admitted call.
+`sourceSummarySteps` is the model-level definition that records the entry's two
+replaced summary steps: the `json_lex` call and, when the lexer's status is
+`ok`, the `json_machine` call, each as a kernel execution together with the
+matching source-level `HaltsTo` fact. It is a conjunct of the theorem above,
+and `Json.sourceSummarySteps_holds` concludes it at every admitted call. The
+independent source-level summary is `Sealean.C.Source.SourceSummarySteps p`
+(`Sealean/C/Source/Compose.lean`), stated over an arbitrary `Program p`;
+`sourceSummarySteps_holds p ...` derives it from `SourceHelperRuns p`, and
+`sourceSummarySteps_CReturns p ...` executes the fixed entry body
+`jsonParseBody` under `EntryCompositionShape p` and the summary to a returning
+run with the policy status and the frame. At `p := shippedProgram` the entry
+shape is `entryCompositionShape_shipped` and the helper runs are
+`sourceHelperRuns_shipped`.
 `sourceReachableSteps` is the composition of all eight reachable
 kernel-to-source links: the two summary sites plus `scan_token`,
 `scan_string`, `literal`, `rfc_number`, `scan_number`, and `grammar_step` on
@@ -208,26 +236,50 @@ value, memory, type and fault layer with the model: `Sealean.Val` and
   the agreement facts `SStep_iff_sStepFun` and `SRunN_iff_sRunFun`, the
   determinism facts `SStep_deterministic`, `SRunN_deterministic` and
   `SHaltsTo_deterministic`, the divergence/halting fact `SDiverges_not_halts`,
-  the `SourceHelperRuns` interface, and the entry composition.
+  the `SourceHelperRuns` interface, the fixed entry body `jsonParseBody`, the
+  entry/helper signature shape `EntryCompositionShape`, the program-generic
+  summary relation `SourceSummarySteps`, and the generic entry composition
+  `sourceSummarySteps_holds p` / `sourceSummarySteps_CReturns p`.
+- `Sealean/C/Source/Progress.lean` states the program-generic source-layer
+  progress and classification API: `StmtRetSafe`/`ContRetSafe`, `StateSafe`,
+  `AdmittedEntryState` (`checkProgram` plus named entry lookup, with no
+  `shippedProgram`/`wellFormed`), `Reach`, `admittedEntry_progress`,
+  `admittedEntry_not_stuck`, call/return boundary preservation, and the four
+  classification predicates with distinct witnesses. Progress is over legacy
+  `SStep` and applies only to reachable states of admitted entries; it means
+  terminal or one continuing step, not termination (`spinProg` diverges). The
+  stuck witness is necessarily non-admitted because typing admits `.ret none`
+  only at `void`; `stuckState_not_admitted` and `callStuck_unadmitted` record
+  that boundary.
 
-**The independent source type.** The contract is also stated over the
-translation unit's own source semantics, independently of the model.
-`Sealean.C.Source.ShippedJsonParseCCorrect`
+**The independent source contract.** The contract is stated over the
+translation unit's own source semantics, independently of the model, for an
+arbitrary program `p`. `Sealean.C.Source.PublicContract (p : Program)`
 (`Sealean/C/Source/Theorem.lean`) quantifies over every call admitted by
-`SourceAdmittedCall` — the four-argument ABI signature plus the model's
+`SourceAdmittedCall p` — the four-argument ABI signature plus the model's
 `sourceAdmittedCall` — and concludes, for one `SourceResult` carrying the
-returned value and the final heap. Copied from that file:
+returned value and the final heap. `Sealean.C.Source.ShippedJsonParseCCorrect`
+is the alias `PublicContract shippedProgram`. Copied from that file:
 
 ```lean
-def ShippedJsonParseCCorrect : Prop :=
+/-- **The public source-entry contract for a program `p`.** Every source-admitted
+`json_parse` call has a return, every maximal run returns the same value and
+heap, no run faults, the written region and the input bytes are preserved, the
+returned word is the policy's status code, and the final heap decodes to the
+reference observation. -/
+def PublicContract (p : Program) : Prop :=
   ∀ (args : List Val) (m : Mem) (bs : Json.Bytes) (cap : Nat),
-    SourceAdmittedCall shippedProgram args m bs cap →
+    SourceAdmittedCall p args m bs cap →
       ∃ r : SourceResult,
-        CReturns shippedProgram "json_parse" args m r ∧
-          AllMaximalSourceRunsReturn shippedProgram "json_parse" args m r ∧
+        CReturns p "json_parse" args m r ∧
+          AllMaximalSourceRunsReturn p "json_parse" args m r ∧
           InputAndCallerFramePreserved args m r.mem ∧
           ReturnedStatusAgrees bs cap r ∧
           DecodePublicResult args r = ReferenceResult bs cap
+
+/-- The shipped parser's contract: the generic public contract at the shipped
+program. -/
+def ShippedJsonParseCCorrect : Prop := PublicContract shippedProgram
 ```
 
 Its five conjuncts read as follows:
@@ -247,26 +299,57 @@ Its five conjuncts read as follows:
 - `DecodePublicResult args r = ReferenceResult bs cap`: the model's public
   decoder reads the source run's final heap back to `cEntryObservation bs cap`.
 
-That type is **proved** by `Sealean.C.Source.shipped_json_parse_c_correct`
-(`Sealean/C/Source/Public.lean`) for every admitted call. Its subject is the
-`Program` term `Sealean.C.Source.shippedProgram` that the reader emits from the
-pinned bytes (sections 3, 6 and 8). The proof consumes
-`sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`), which proves
-`SourceHelperRuns shippedProgram` — one universal finite body run for each of
-the eight reachable helper targets: `json_lex`, `json_machine`, `scan_token`,
-`scan_string`, `literal`, `rfc_number`, `scan_number` and `grammar_step` —
-together with `sourceSummarySteps_holds` and `sourceSummarySteps_CReturns`
-(`Sealean/C/Source/Compose.lean`), which compose those runs into the entry
-execution and its frame. The bridge `sourceEntry_halts_of_helper_runs` is
-conditional on `hhelp : SourceHelperRuns shippedProgram`; supplying
-`sourceHelperRuns_shipped` makes it unconditional. `sourceEntry_witness` is
-the unconditional null-input run, and `sourceSummarySteps_holds` /
-`sourceSummarySteps_CReturns` compose the entry. `shippedProgram` has nine
+The generic theorem is `publicContract_of_helper_runs (p : Program)
+(hentry : EntryCompositionShape p) (hhelp : SourceHelperRuns p) :
+PublicContract p`, in `Sealean/C/Source/Public.lean`. It unfolds
+`PublicContract p`, obtains the entry data from
+`source_entry_public_data p hentry hhelp`, and closes the five conjuncts; the
+entry data itself uses `sourceSummarySteps_holds p` and
+`sourceSummarySteps_CReturns p` in `Sealean/C/Source/Compose.lean`. The entry
+body `jsonParseBody` is fixed by `EntryCompositionShape p`, and
+`entryCompositionShape_shipped` proves the shape at `shippedProgram`.
+`sourceEntry_halts_of_helper_runs` is parameterized over `p` with
+`EntryCompositionShape p` and `SourceHelperRuns p`; `sourceEntry_witness` is
+the unconditional null-input run and `sourceSummarySteps_witness` is the
+shipped summary witness, both retaining their `shippedProgram` instantiations.
+
+`Sealean.C.Source.shipped_json_parse_c_correct` is the corollary
+`publicContract_of_helper_runs shippedProgram entryCompositionShape_shipped
+sourceHelperRuns_shipped`. Its subject is the `Program` term
+`Sealean.C.Source.shippedProgram` that the reader emits from the pinned bytes
+(sections 3, 6 and 8). `sourceHelperRuns_shipped`
+(`Sealean/C/Source/HelperRuns.lean`) proves `SourceHelperRuns shippedProgram` —
+one universal finite body run for each of the eight reachable helper targets:
+`json_lex`, `json_machine`, `scan_token`, `scan_string`, `literal`,
+`rfc_number`, `scan_number` and `grammar_step`. `shippedProgram` has nine
 functions: the `json_parse` entry and the eight helper targets the source call
 graph names (eight call targets).
 
-Four theorems are exported from `Sealean/C/Source/Public.lean`:
-`shipped_json_parse_c_correct` (the contract above),
+The candidate fixture `tests/public-contract/CandidateProgram.lean` exercises
+the generic theorem without a second composition proof. Its
+`candidateProgram` changes only the `literal` helper body, wrapping it as
+`SStmt.seq SStmt.skip f.body`; `candidate_entry_shape` proves
+`EntryCompositionShape candidateProgram` and `candidate_changed_helpers` pins
+that `changedBodyNames candidateProgram shippedProgram = ["literal"]`, that
+all function names are unchanged, and that the `literal` lookup body is
+`some (SStmt.seq SStmt.skip (bodyOf shippedProgram "literal"))`.
+`candidate_program_ne_shipped` shows the candidate is distinct from the shipped
+program, and `candidate_entry_changed_not_entry_shape` shows that wrapping the
+`json_parse` entry body in `SStmt.skip` is rejected by
+`EntryCompositionShape`. The theorem
+`candidate_public_contract (hhelp : SourceHelperRuns candidateProgram) :
+PublicContract candidateProgram` is a one-line application of
+`publicContract_of_helper_runs candidateProgram candidate_entry_shape hhelp`.
+`SourceHelperRuns candidateProgram` is a hypothesis there, not proved:
+`HelperRuns.lean` keeps the eight universal run theorems at `shippedProgram`.
+The driver `tests/public-contract/CandidateRun.lean` checks the candidate rows
+at elaboration time and prints them only after every ascription has
+elaborated; `tests/public-contract/check.sh` runs it and the census.
+
+The generic theorem `publicContract_of_helper_runs` and four shipped theorems
+are exported from `Sealean/C/Source/Public.lean`:
+`shipped_json_parse_c_correct` (the contract above, where
+`ShippedJsonParseCCorrect` is the alias of `PublicContract shippedProgram`),
 `shipped_json_parse_c_public_decode` (the caller-visible tape: the two public
 header words, the committed record prefix, and the decoded observation),
 `shipped_json_parse_c_reference_agreement` (for every admitted call, the
@@ -424,12 +507,17 @@ In construction order, with module anchors:
   `publicWords`/`decodePublicResult_public` block the count-word decode,
   `sourceSummarySteps_holds` the two summary sites, and `sourceReachableSteps`
   the transitive dependency on all eight kernel-to-source links.
-- `shipped_json_parse_c_correct` is the independent source-program theorem:
-  `sourceHelperRuns_shipped` supplies the eight universal helper body runs,
-  and `sourceSummarySteps_holds` together with `sourceSummarySteps_CReturns`
-  compose the entry execution, its `8 * cap` frame and its input preservation;
-  `Sealean.C.Source.Theorem` fixes the contract type and
-  `Sealean.C.Source.Public` proves it.
+- `shipped_json_parse_c_correct` is the independent source-program corollary:
+  `publicContract_of_helper_runs` supplies the generic entry summary from
+  `entryCompositionShape_shipped` and `sourceHelperRuns_shipped` (the eight
+  universal helper body runs); `sourceSummarySteps_holds p` and
+  `sourceSummarySteps_CReturns p` compose the entry over `p`, its
+  `16 + 8 * refLexCount bs cap` frame for the summary and its `8 * cap` frame
+  for the contract; `Sealean.C.Source.Theorem` fixes the contract type and
+  `Sealean.C.Source.Public` proves it. The candidate theorem
+  `candidate_public_contract` reuses the same generic chain at
+  `candidateProgram` with `candidate_entry_shape` and its
+  `SourceHelperRuns candidateProgram` hypothesis.
 
 On the reference side, the canonical form is `cReference_specCorrect`
 (`Sealean/Json/CReference.lean:384`), obtained through `cReference_premise`
@@ -647,7 +735,16 @@ The source-ABI report adds `Sealean.C.Source.shipped_json_parse_c_correct`,
 `Sealean.C.Source.shipped_json_parse_c_public_decode`,
 `Sealean.C.Source.shipped_json_parse_c_reference_agreement` and
 `Sealean.C.Source.shipped_json_parse_c_witness`. Read the names from
-`Sealean/Checks.lean` rather than a line number.
+`Sealean/Checks.lean` rather than a line number. `Sealean/C/Source/Public.lean`
+also prints `#print axioms Sealean.C.Source.publicContract_of_helper_runs` and
+the private helper's report `#print axioms source_entry_public_data` alongside
+those four rows, and `Sealean/C/Source/Compose.lean` prints
+`#print axioms entryCompositionShape_shipped` alongside the source composition
+rows. `tests/public-contract/check.sh` requires a census of the generic
+theorems, the four shipped theorems and the candidate theorems, listed in
+`tests/public-contract/AxiomCheck.lean`, using `#print axioms`; every report
+must be within `{propext, Classical.choice, Quot.sound}` and no report may
+name `sorryAx`. No new axiom is introduced.
 
 ## 6. The trusted boundary
 
@@ -693,7 +790,13 @@ below, they are:
    stock compilation of the C remains a separate unclaimed assumption.
 
 The `sourceAdmittedCall` premises are the theorem's caller-visible domain, not
-trusted facts.
+trusted facts. `EntryCompositionShape p` is also a caller-visible hypothesis of
+`publicContract_of_helper_runs`, proved for `shippedProgram` by
+`entryCompositionShape_shipped`; and `SourceHelperRuns candidateProgram` is a
+hypothesis in the candidate test. Neither adds a trust assumption to the
+shipped theorem. The digest-and-line binding of section 8 applies to
+`shippedProgram` through `Sealean/C/Source/Program.lean`, not to an arbitrary
+`p` under the generic theorem.
 
 The trusted items beyond the theorem are:
 
@@ -785,7 +888,9 @@ reference. The unconditional model entry theorem
 `cReference`; it does not identify `cReference` with Lean-LLVM's parser or
 `decodeNativeOut`. The independent source theorem
 `shipped_json_parse_c_correct` assumes no `CReferencePremise`: its
-`ReferenceResult` is the constructed `cEntryObservation` above.
+`ReferenceResult` is the constructed `some (Json.cEntryObservation bs cap)`,
+which `PublicContract p` retains. The generic theorem's hypotheses are
+`EntryCompositionShape p` and `SourceHelperRuns p`, not a reference premise.
 
 ## 8. Source and artifact identity
 
@@ -876,7 +981,8 @@ Status is `proved`, `conditional`, or `delivered` for this page.
 | C4 | The call boundary: entry arguments and heap, decoded tape, reference agreement (revision-1 ghost-count form; the revision-2 count form is `jsonParse_source_entry`) | `jsonParse_entry_correct`, `jsonParse_entry`, `jsonParse_entry_correct_cReference`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber` (`Sealean/Json/CBoundary.lean`); `cReference_premise`, `cReference_specCorrect` (`Sealean/Json/CReference.lean`) | proved; conditional only under a general premise, unconditional at `cReference` |
 | C7 | The unconditional entry composition for every admitted input length: the shipped `json_parse`, with `ok`, `invalid`, capacity and depth policy outcomes (revision-1 ghost-count form; revision 2 is `jsonParse_source_entry`) | `jsonParse_entry_correct_cReference`, `jsonParse_entry_policy_run`, `jsonParse_entry_invalid`, `jsonParse_entry_capacity`, `jsonParse_entry_depth`, `jsonParse_entry_longNumber`, `fullWitnessCall` (`Sealean/Json/CBoundary.lean`); `refLex_longNumber` (`Sealean/Examples/ParserFull.lean`); `bash tests/checks/axioms.sh` | proved |
 | C5 | This report and its gates | this page; `bash tests/checks/axioms.sh`; `bash tools/check_parser_source.sh --gate` (green on this tip) | delivered |
-| E | Public source entry: the independent source program at `sourceAdmittedCall`, with termination, terminal uniqueness, fault freedom, the status word, the frame with input and unrelated-cell preservation, the `decodePublicResult` observation, the committed prefix and the `cReference` policy; the reified-model-body theorem is the companion | `shipped_json_parse_c_correct`, `shipped_json_parse_c_public_decode`, `shipped_json_parse_c_reference_agreement`, `shipped_json_parse_c_witness` (`Sealean/C/Source/Public.lean`), over `ShippedJsonParseCCorrect` (`Sealean/C/Source/Theorem.lean`) and `sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`); `json_parse_c_total_correct` (the reified-model-body companion), `sourceSummarySteps`, `sourceSummarySteps_holds`, `sourceReachableSteps`, `json_parse_c_invalid`, `json_parse_c_capacity`, `json_parse_c_depth`, `json_parse_c_boundary_offset`, `json_parse_c_null_decodes` (`Sealean/Json/CBoundary.lean`); `bash tools/check_parser_source.sh --gate` (green on this tip); `bash tests/checks/axioms.sh` | proved at the source-semantics boundary; no compiled correspondence claimed |
+| E | Public source entry: the independent source program at `sourceAdmittedCall`, with termination, terminal uniqueness, fault freedom, the status word, the frame with input and unrelated-cell preservation, the `decodePublicResult` observation, the committed prefix and the `cReference` policy; the reified-model-body theorem is the companion | `PublicContract`, `publicContract_of_helper_runs`, `shipped_json_parse_c_correct`, `shipped_json_parse_c_public_decode`, `shipped_json_parse_c_reference_agreement`, `shipped_json_parse_c_witness` (`Sealean/C/Source/Public.lean`); `ShippedJsonParseCCorrect` (`Sealean/C/Source/Theorem.lean`); `EntryCompositionShape`, `entryCompositionShape_shipped` (`Sealean/C/Source/Compose.lean`); `sourceHelperRuns_shipped` (`Sealean/C/Source/HelperRuns.lean`); `json_parse_c_total_correct` (the reified-model-body companion), `sourceSummarySteps`, `sourceSummarySteps_holds`, `sourceReachableSteps`, `json_parse_c_invalid`, `json_parse_c_capacity`, `json_parse_c_depth`, `json_parse_c_boundary_offset`, `json_parse_c_null_decodes` (`Sealean/Json/CBoundary.lean`); `tests/public-contract/CandidateProgram.lean`; `tests/public-contract/check.sh` | proved at the source-semantics boundary; no compiled correspondence claimed |
+| P4 | Parameterize the public source contract and helper summary over the program | `SourceSummarySteps`, `PublicContract`, `publicContract_of_helper_runs`, `entryCompositionShape_shipped`, `sourceSummarySteps_holds`, `sourceSummarySteps_CReturns`, `sourceEntry_halts_of_helper_runs`, `shipped_json_parse_c_correct` (`Sealean/C/Source/Compose.lean`, `Sealean/C/Source/Theorem.lean`, `Sealean/C/Source/Public.lean`); `tests/public-contract/CandidateProgram.lean`; `tests/public-contract/CandidateRun.lean`; `tests/public-contract/check.sh`; `bash tests/public-contract/check.sh --docs` | proved at the source-semantics boundary; shipped instance unconditional and candidate instance conditional on `SourceHelperRuns candidateProgram` |
 | V1 | The source gate re-elaborates the independent reader so a cached `Program.olean` cannot stand in for the pinned bytes | `bash tools/check_parser_source.sh --gate` (re-elaborates `Sealean/C/Source/Program.lean`) and the `--negative` reader control | delivered |
 | V2 | The ten-case native harness is tracked with a failing mutation control | `tests/checks/abi.sh`, `tests/abi/abi_smoke.c`, `bash tests/checks/abi.sh` and `bash tests/checks/abi.sh --negative` (green on this tip) | delivered |
 
@@ -916,6 +1022,8 @@ bash tools/check_parser_source.sh --gate
 bash tools/check_parser_source.sh --negative
 bash tests/checks/abi.sh
 bash tests/checks/abi.sh --negative
+bash tests/public-contract/check.sh
+bash tests/public-contract/check.sh --docs
 ```
 
 `lake build` elaborates the semantics, the checks and the source modules;
@@ -933,26 +1041,30 @@ runs ten cases; with `--negative` it cuts the count store to `tape[1] = 0;` in a
 temporary copy and requires
 `abi: negative control rejected the count-store mutation`.
 
-The six commands were observed green at this revision, run from the
-repository root under the pinned toolchain `leanprover/lean4:v4.35.0`
-(`lean-toolchain`) against the source and header digests of section 8; the two
-ABI commands ran as `CC=gcc` under `nix shell nixpkgs#gcc`. `lake build` exited
-0 with `Build completed successfully (59 jobs).`; `bash tests/checks/axioms.sh`
-exited 0, every reported axiom set was within `{propext, Classical.choice,
-Quot.sound}`, and no report named `sorryAx`;
-`bash tools/check_parser_source.sh --gate` printed `source gate OK (C revision
-ca08baf444f2ae191521589d4be899881e9fdd440988ac7685944d6a9daa7b37)`, having
-re-elaborated `Sealean/C/SourceSemantics.lean`,
-`./Sealean/C/Source/Program.lean` and the source-body modules and requiring the
-script's expected 16 axiom reports within `{propext, Classical.choice,
-Quot.sound}`; `bash tools/check_parser_source.sh --negative` exited 0, printing
-`negative gate: control elaborated`, `negative gate: store mutation rejected
-(source gate: json_parse)`, `negative gate: branch mutation rejected (source
-gate: json_machine)` and `negative gate: reader control rejected the mutated
-body (sourceProgram: ...)`; `bash tests/checks/abi.sh` exited 0, printing the
-ten `abi: PASS` cases and `abi: ten cases passed`; and `bash
-tests/checks/abi.sh --negative` exited 0, printing the same ten cases and
-`abi: negative control rejected the count-store mutation`.
+`tests/public-contract/check.sh` builds
+`Sealean.C.Source.Theorem`, `Sealean.C.Source.Compose` and
+`Sealean.C.Source.Public`, scans the owned Lean files for `sorry`, stages and
+elaborates `tests/public-contract/CandidateProgram.lean` into a temporary
+olean directory, runs the `CandidateRun.lean` rows, and requires the
+`AxiomCheck.lean` census (the generic theorems, the four shipped theorems and
+the candidate theorems) within `{propext, Classical.choice, Quot.sound}` with
+no `sorryAx`; `--docs` checks the recorded tokens in this page with a deletion
+control; `--gate` delegates to `bash tools/check_parser_source.sh --gate`.
+`tests/checks/axioms.sh` still covers the four unchanged shipped source rows in
+`Sealean/Checks.lean`.
+
+Observed on the revision carrying this change, run from the repository root
+under the pinned toolchain `leanprover/lean4:v4.35.0` (`lean-toolchain`):
+`bash tests/public-contract/check.sh` exited 0, printing `PASS sorry-scan`,
+`PASS candidate-program`, the five `PASS candidate-...` rows and
+`5 passed, 0 failed`, and `PASS axioms`; `bash tests/public-contract/check.sh
+--docs` exited 0, printing `PASS docs-coverage`. A targeted
+`lake build --verbose Sealean.C.Source.Public` exited 0 with
+`Build completed successfully (54 jobs).` The wider repository commands —
+`lake build`, `bash tests/checks/axioms.sh`, the source gate and the ABI
+harness — are listed above and are run on the revision under test; their
+observed counts on a merged revision are recorded there rather than carried
+over here.
 
 ## 12. What is not claimed
 
@@ -976,6 +1088,11 @@ tests/checks/abi.sh --negative` exited 0, printing the same ten cases and
 - No thread, aliasing, or undefined-behavior claim beyond the modelled memory
   and `jsonFullPre`.
 - No performance claim; the SIMD producer report is a separate page.
+- No unconditional claim for an arbitrary program: `PublicContract p` is
+  conditional on `EntryCompositionShape p` and `SourceHelperRuns p`; only
+  `shippedProgram` is discharged unconditionally here via
+  `sourceHelperRuns_shipped`. No claim is made for arbitrary C programs or for
+  a compiled artifact.
 
 The independent source semantics is a Lean model of the admitted subset, and no
 claim is made that it coincides with ISO C, a C compiler, machine code or

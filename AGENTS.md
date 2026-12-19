@@ -70,7 +70,7 @@ flake builds that exact official release and provides it in the dev shell.
   with Lean only; `bash tools/parser_differential.sh --verify --runtime DIR
   [--cc gcc]` also needs the pinned cpp `gcc` and the C2 runtime tree. The
   frontend harness
-  `bash tests/frontend/check.sh [--admit|--unit|--refusals|--controls|--docs]`
+  `bash tests/frontend/check.sh [--admit|--unit|--refusals|--controls|--docs|--directives]`
   and the coverage harness
   `bash tests/coverage-c/check.sh [--source|--admit|--cabs|--controls|--docs]`
   need Lean only. The Cabs bridge is built with
