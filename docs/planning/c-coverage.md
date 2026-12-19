@@ -85,6 +85,10 @@ forward direction. The rules the rows pin:
   assignable to an object-pointer parameter through `LibAssignable.objArray`;
   `libAssignable_sound` covers the decision procedure. The declared array type
   reaches the parameter as a pointer to its element type.
+- Untyped field forms. `UExpr.addrOfField` (`&base->f`) and `ULValue.field`
+  (`base->f`) infer through the supplied layout registry and lower to
+  `SExpr.addrOfField` and the index-0 `SLValue.index` over it; no typed,
+  statement or executor constructor is added.
 
 ## 3. Cabs differential
 
@@ -183,10 +187,21 @@ loudly, with the construct name and a position. The boundary is exact:
 - Dotted member access is refused: `base.f` is a `CabsEmemberof` refusal, and
   the adapter builds no field-access node for it. A pointer member access
   `base->f` on a base whose struct is in the layout registry is admitted: the
-  adapter emits the name-only `fieldLoad`, and inference resolves its registry
-  offset and field type. The registry's accessed-field projection supplies the
-  struct size and alignment and each accessed field's offset; address-of a
-  field, array-field decay and a field outside the projection remain refused.
+  adapter emits the name-only `fieldLoad` for a load, and `&base->f` and
+  `base->f = rhs` are admitted when the field resolves through the layout
+  registry and lower to `SExpr.addrOfField` and the index-0
+  `SLValue.index` over it; on an integral field, compound assignment,
+  statement-position post-increment/post-decrement and the `for`-clause
+  post-increment update are admitted too. Pointer-typed field updates stay
+  refused by the pointer-compound rule, and a `for`-clause field post-decrement
+  is refused as `CabsSfor`. Inference resolves the field's registry offset and
+  field type. The registry's accessed-field projection supplies the struct size
+  and alignment and each accessed field's offset; array-field decay and a field
+  outside the projection remain refused. The focused rows in
+  `tests/frontend/field-store/check.sh` exercise the admitted forms, the
+  integral-field `for`-update, the pointer-field update refusal and the
+  unknown-field refusal; the adapter is tested rather than proved, and the
+  source-layer lowering, checking and soundness results are kernel-checked.
 - Pointer depth is one. A declarator or type name with two or more pointer
   levels is a `PDecl` refusal (`pointer depth two or more`).
 - The four inc/dec tags are admitted by position: an update position is

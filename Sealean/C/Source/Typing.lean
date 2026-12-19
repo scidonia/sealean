@@ -75,12 +75,18 @@ inductive UExpr where
   /-- A field load named by the field alone; inference resolves the offset and
   the field type from the base's struct type and the layout registry. -/
   | fieldLoad (base : UExpr) (fname : String)
+  /-- A field address `&base->fname`; inference resolves the offset and the
+  field type from the base's struct type and the layout registry. -/
+  | addrOfField (base : UExpr) (fname : String)
 deriving Repr, DecidableEq
 
 /-- An untyped assignment target. -/
 inductive ULValue where
   | var (x : VarName)
   | index (a i : UExpr)
+  /-- A field store target `base->fname`; inference lowers it to the index-0
+  lvalue over the field address. -/
+  | field (base : UExpr) (fname : String)
 deriving Repr, DecidableEq
 
 /-- An untyped source statement. -/
@@ -2052,6 +2058,28 @@ theorem offsetofCheck_sound {base : STy} {fname : String} {off : Nat}
 
 /-! ## The annotation algorithm -/
 
+/-- Resolve a field of a pointer-to-struct base expression through the supplied
+layout registry: the field's byte offset and type. The diagnostics match the
+field-load diagnostics: an unregistered struct, a layout fault, a
+size/alignment disagreement, an unregistered field, or a base that is not a
+pointer to a struct. -/
+private def inferFieldAddrWith (L : LayoutRegistry) (base' : SExpr)
+    (fname : String) : Except String (Nat × STy) :=
+  match base'.ty with
+  | .ptr (.struct sname size align) =>
+      match L sname with
+      | none => .error s!"struct {sname} is outside the layout registry"
+      | some (rsize, ralign, fields) =>
+          match layoutError? sname rsize ralign fields with
+          | some msg => .error msg
+          | none =>
+              if rsize = size && ralign = align then
+                match fieldOf? fields fname with
+                | some (off, t) => .ok (off, t)
+                | none => .error s!"field {fname} is outside the layout registry for struct {sname}"
+              else .error s!"struct {sname} layout size {size} align {align} disagrees with registry size {rsize} align {ralign}"
+  | _ => .error "member access through a pointer to a non-struct"
+
 /-- Annotate an untyped expression under a supplied layout registry: a type
 error is an error, never a guess, and registry refusals name the struct,
 field, offset and size involved. -/
@@ -2176,6 +2204,10 @@ def inferExprWith (L : LayoutRegistry) (Γ : EnvT) : UExpr → Except String SEx
                   else .error s!"struct {sname} layout size {size} align {align} disagrees with registry size {rsize} align {ralign}"
           | none => .error s!"struct {sname} is outside the layout registry"
       | _ => .error "member access through a pointer to a non-struct"
+  | .addrOfField base fname => do
+      let base' ← inferExprWith L Γ base
+      let (off, ft) ← inferFieldAddrWith L base' fname
+      pure (.addrOfField base' fname off (.ptr ft))
   | .postIncDeref _ =>
       .error "post-increment pointer dereference must be lowered by the reader"
 
@@ -2200,6 +2232,10 @@ def inferLValueWith (L : LayoutRegistry) (Γ : EnvT) :
           if i'.ty.isIntegral then .ok (.index a' i' τ)
           else .error "array index is not an integer"
       | none => .error "indexed expression is not a pointer or array"
+  | .field base fname => do
+      let base' ← inferExprWith L Γ base
+      let (off, ft) ← inferFieldAddrWith L base' fname
+      pure (.index (.addrOfField base' fname off (.ptr ft)) (.num 0 .int) ft)
 
 /-- The shipped-registry lvalue inference. -/
 def inferLValue (Γ : EnvT) : ULValue → Except String SLValue :=
@@ -2406,6 +2442,535 @@ def inferProgramWith (L : LayoutRegistry) (fs : List UFunc) :
 def inferProgram (fs : List UFunc) : Except String Program :=
   inferProgramWith shippedRegistry fs
 
+/-! ## Inference laws -/
+
+private theorem usualArith_integral {a b t : STy}
+    (h : STy.usualArith a b = some t) : t.isIntegral = true := by
+  cases a <;> cases b <;>
+    simp [STy.usualArith, STy.promote, STy.isIntegral, STy.isSigned, STy.rank] at h <;>
+    rw [← h] <;> simp [STy.isIntegral]
+
+private theorem usualConversion_pointer {a b tc : STy}
+    (h : STy.usualConversion a b = some tc) (hp : tc.isPointer = true) :
+    a = b ∧ a.isPointer = true := by
+  unfold STy.usualConversion at h
+  split at h
+  · rename_i hi
+    have hint : tc.isIntegral = true := usualArith_integral h
+    cases tc <;> simp [STy.isIntegral, STy.isPointer] at hint hp
+  · split at h
+    · rename_i hcond
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      exact hcond
+    · simp at h
+
+private theorem inferFieldAddrWith_ok {L : LayoutRegistry} {base' : SExpr} {fname : String}
+    {off : Nat} {ft : STy}
+    (h : inferFieldAddrWith L base' fname = .ok (off, ft)) :
+    ∃ (sname : String) (size align : Nat) (fields : List Field),
+      base'.ty = .ptr (.struct sname size align) ∧
+        L sname = some (size, align, fields) ∧
+        layoutOK size align fields = true ∧
+        fieldOf? fields fname = some (off, ft) := by
+  unfold inferFieldAddrWith at h
+  split at h
+  · rename_i xt sname size align heq
+    cases hs : L sname with
+    | none => simp [hs] at h
+    | some info =>
+        obtain ⟨rsize, ralign, fields⟩ := info
+        cases hl : layoutError? sname rsize ralign fields with
+        | some msg => simp [hs, hl] at h
+        | none =>
+            simp only [hs, hl] at h
+            split at h
+            · rename_i hcond
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+              obtain ⟨hrs, hra⟩ := hcond
+              cases hfo : fieldOf? fields fname with
+              | none => simp [hfo] at h
+              | some entry =>
+                  obtain ⟨off', ft'⟩ := entry
+                  simp only [hfo, Except.ok.injEq, Prod.mk.injEq] at h
+                  obtain ⟨ho, ht⟩ := h
+                  cases ho
+                  cases ht
+                  refine ⟨sname, rsize, ralign, fields, ?_, hs, ?_, hfo⟩
+                  · rw [heq, ← hrs, ← hra]
+                  · exact (layoutError?_none_iff sname rsize ralign fields).1 hl
+            · simp at h
+  · simp at h
+
+theorem inferExprWith_addrOfField_lowers {L : LayoutRegistry} {Γ : EnvT}
+    {base : UExpr} {fname : String} {base' : SExpr} {sname : String}
+    {size align off : Nat} {fields : List Field} {ft : STy}
+    (hb : inferExprWith L Γ base = .ok base')
+    (hty : base'.ty = .ptr (.struct sname size align))
+    (hs : L sname = some (size, align, fields))
+    (hl : layoutOK size align fields = true)
+    (hf : fieldOf? fields fname = some (off, ft)) :
+    inferExprWith L Γ (.addrOfField base fname) =
+      .ok (.addrOfField base' fname off (.ptr ft)) := by
+  have hle : layoutError? sname size align fields = none :=
+    (layoutError?_none_iff sname size align fields).2 hl
+  simp [inferExprWith, inferFieldAddrWith, hb, hty, hs, hle, hf,
+    Bind.bind, Except.bind, Except.pure, Pure.pure]
+
+theorem inferLValueWith_field_lowers {L : LayoutRegistry} {Γ : EnvT}
+    {base : UExpr} {fname : String} {base' : SExpr} {sname : String}
+    {size align off : Nat} {fields : List Field} {ft : STy}
+    (hb : inferExprWith L Γ base = .ok base')
+    (hty : base'.ty = .ptr (.struct sname size align))
+    (hs : L sname = some (size, align, fields))
+    (hl : layoutOK size align fields = true)
+    (hf : fieldOf? fields fname = some (off, ft)) :
+    inferLValueWith L Γ (.field base fname) =
+      .ok (.index (.addrOfField base' fname off (.ptr ft)) (.num 0 .int) ft) := by
+  have hle : layoutError? sname size align fields = none :=
+    (layoutError?_none_iff sname size align fields).2 hl
+  simp [inferLValueWith, inferFieldAddrWith, hb, hty, hs, hle, hf,
+    Bind.bind, Except.bind, Except.pure, Pure.pure]
+
+theorem inferExprWith_checks (L : LayoutRegistry) (Γ : EnvT) :
+    ∀ (u : UExpr) (e : SExpr), inferExprWith L Γ u = .ok e → checkExprWith L Γ e = true := by
+  intro u
+  induction u with
+  | num n =>
+      intro e h
+      unfold inferExprWith at h
+      cases ht : STy.numTy n with
+      | none => simp [ht] at h
+      | some t =>
+          simp [ht] at h
+          cases h
+          simp [checkExprWith, ht]
+  | hexNum n =>
+      intro e h
+      unfold inferExprWith at h
+      cases ht : STy.hexNumTy n with
+      | none => simp [ht] at h
+      | some t =>
+          simp [ht] at h
+          cases h
+          simp [checkExprWith, ht]
+  | var x =>
+      intro e h
+      unfold inferExprWith at h
+      cases hl : lookupLocal Γ x with
+      | none => simp [hl] at h
+      | some t =>
+          simp [hl] at h
+          cases h
+          simp [checkExprWith, hl]
+  | index a i iha ihi =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hi : inferExprWith L Γ i with
+          | error msg => simp [ha, hi, Bind.bind, Except.bind] at h
+          | ok i' =>
+              simp only [ha, hi, Bind.bind, Except.bind] at h
+              cases hie : indexElemTy a'.ty with
+              | none => simp [hie] at h
+              | some τ =>
+                  simp [hie] at h
+                  by_cases hk : i'.ty.isIntegral = true
+                  · simp [hk] at h
+                    cases h
+                    have hca := iha a' ha
+                    have hci := ihi i' hi
+                    simp [checkExprWith, hca, hci, hie, hk]
+                  · simp [hk] at h
+  | un op a iha =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          simp only [ha, Bind.bind, Except.bind] at h
+          cases op with
+          | not =>
+              by_cases hs : a'.ty.isScalar = true
+              · simp [hs] at h
+                cases h
+                have hca := iha a' ha
+                simp [checkExprWith, hca, hs]
+              · simp [hs] at h
+          | neg =>
+              by_cases hi : a'.ty.isIntegral = true
+              · simp [hi] at h
+                cases h
+                have hca := iha a' ha
+                simp [checkExprWith, promotionB, hca, hi]
+              · simp [hi] at h
+  | arith op a b iha ihb =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hb : inferExprWith L Γ b with
+          | error msg => simp [ha, hb, Bind.bind, Except.bind] at h
+          | ok b' =>
+              simp only [ha, hb, Bind.bind, Except.bind] at h
+              cases ht : STy.usualArith a'.ty b'.ty with
+              | none => simp [ht] at h
+              | some t =>
+                  simp [ht] at h
+                  cases h
+                  have hca := iha a' ha
+                  have hcb := ihb b' hb
+                  simp [checkExprWith, hca, hcb, ht]
+  | cmp op a b iha ihb =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hb : inferExprWith L Γ b with
+          | error msg => simp [ha, hb, Bind.bind, Except.bind] at h
+          | ok b' =>
+              simp only [ha, hb, Bind.bind, Except.bind] at h
+              cases hc : STy.usualConversion a'.ty b'.ty with
+              | none => simp [hc] at h
+              | some tc =>
+                  simp only [hc] at h
+                  by_cases hp : (tc.isPointer && op.isRelational) = true
+                  · simp [hp] at h
+                    cases h
+                    have hca := iha a' ha
+                    have hcb := ihb b' hb
+                    simp only [Bool.and_eq_true] at hp
+                    obtain ⟨hpis, hprel⟩ := hp
+                    obtain ⟨heq, hpi⟩ := usualConversion_pointer hc hpis
+                    have hpi' : b'.ty.isPointer = true := by
+                      rw [← heq]
+                      exact hpi
+                    simp [checkExprWith, hca, hcb, heq, hpi', hprel]
+                  · simp [hp] at h
+                    cases h
+                    have hca := iha a' ha
+                    have hcb := ihb b' hb
+                    simp [checkExprWith, hca, hcb, hc]
+  | land a b iha ihb =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hb : inferExprWith L Γ b with
+          | error msg => simp [ha, hb, Bind.bind, Except.bind] at h
+          | ok b' =>
+              simp only [ha, hb, Bind.bind, Except.bind] at h
+              by_cases hsc : (a'.ty.isScalar && b'.ty.isScalar) = true
+              · simp [hsc] at h
+                cases h
+                have hca := iha a' ha
+                have hcb := ihb b' hb
+                simp [checkExprWith, hca, hcb, hsc]
+              · simp [hsc] at h
+  | lor a b iha ihb =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hb : inferExprWith L Γ b with
+          | error msg => simp [ha, hb, Bind.bind, Except.bind] at h
+          | ok b' =>
+              simp only [ha, hb, Bind.bind, Except.bind] at h
+              by_cases hsc : (a'.ty.isScalar && b'.ty.isScalar) = true
+              · simp [hsc] at h
+                cases h
+                have hca := iha a' ha
+                have hcb := ihb b' hb
+                simp [checkExprWith, hca, hcb, hsc]
+              · simp [hsc] at h
+  | cond c a b ihc iha ihb =>
+      intro e h
+      unfold inferExprWith at h
+      cases hc' : inferExprWith L Γ c with
+      | error msg => simp [hc', Bind.bind, Except.bind] at h
+      | ok c' =>
+          simp only [hc', Bind.bind, Except.bind] at h
+          cases hcs : c'.ty.isScalar with
+          | false => simp [hcs] at h
+          | true =>
+              simp [hcs] at h
+              cases ha : inferExprWith L Γ a with
+              | error msg => simp [ha] at h
+              | ok a' =>
+                  cases hb : inferExprWith L Γ b with
+                  | error msg => simp [ha, hb] at h
+                  | ok b' =>
+                      simp [ha, hb] at h
+                      cases ht : STy.usualConversion a'.ty b'.ty with
+                      | none => simp [ht] at h
+                      | some t =>
+                          simp [ht] at h
+                          cases h
+                          have hcc := ihc c' hc'
+                          have hca := iha a' ha
+                          have hcb := ihb b' hb
+                          simp [checkExprWith, hcc, hca, hcb, hcs, ht]
+  | shift op a b iha ihb =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hb : inferExprWith L Γ b with
+          | error msg => simp [ha, hb, Bind.bind, Except.bind] at h
+          | ok b' =>
+              simp only [ha, hb, Bind.bind, Except.bind] at h
+              by_cases hsh : (a'.ty.isIntegral && b'.ty.isIntegral) = true
+              · simp [hsh] at h
+                cases h
+                simp only [Bool.and_eq_true] at hsh
+                obtain ⟨hia, hib⟩ := hsh
+                have hca := iha a' ha
+                have hcb := ihb b' hb
+                simp [checkExprWith, promotionB, hca, hcb, hia, hib]
+              · simp [hsh] at h
+  | cast a t iha =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          simp only [ha, Bind.bind, Except.bind] at h
+          by_cases hc : castable a'.ty t = true
+          · simp [hc] at h
+            cases h
+            have hca := iha a' ha
+            simp [checkExprWith, hca, hc]
+          · simp [hc] at h
+  | addrOfIndex a i iha ihi =>
+      intro e h
+      unfold inferExprWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hi : inferExprWith L Γ i with
+          | error msg => simp [ha, hi, Bind.bind, Except.bind] at h
+          | ok i' =>
+              simp only [ha, hi, Bind.bind, Except.bind] at h
+              cases hie : indexElemTy a'.ty with
+              | none => simp [hie] at h
+              | some τ =>
+                  simp [hie] at h
+                  by_cases hk : i'.ty.isIntegral = true
+                  · simp [hk] at h
+                    cases h
+                    have hca := iha a' ha
+                    have hci := ihi i' hi
+                    simp [checkExprWith, hca, hci, hie, hk]
+                  · simp [hk] at h
+  | sizeofType t =>
+      intro e h
+      unfold inferExprWith at h
+      by_cases hv : t = .void
+      · simp [hv] at h
+      · simp [hv] at h
+        cases h
+        simp [checkExprWith, hv]
+  | sizeofExpr e' ihe =>
+      intro e h
+      unfold inferExprWith at h
+      cases he : inferExprWith L Γ e' with
+      | error msg => simp [he, Bind.bind, Except.bind] at h
+      | ok e'' =>
+          simp only [he, Bind.bind, Except.bind] at h
+          by_cases hv : e''.ty = .void
+          · simp [hv] at h
+          · simp [hv] at h
+            cases h
+            have hce := ihe e'' he
+            simp [checkExprWith, hce, hv]
+  | alignofType t =>
+      intro e h
+      unfold inferExprWith at h
+      by_cases hv : t = .void
+      · simp [hv] at h
+      · simp [hv] at h
+        cases h
+        simp [checkExprWith, hv]
+  | offsetofField base fname off =>
+      intro e h
+      unfold inferExprWith at h
+      cases hb : base with
+      | struct sname size align =>
+          simp only [hb] at h
+          cases hs : L sname with
+          | none => simp [hs] at h
+          | some info =>
+              obtain ⟨rsize, ralign, fields⟩ := info
+              cases hl : layoutError? sname rsize ralign fields with
+              | some msg => simp [hs, hl] at h
+              | none =>
+                  simp only [hs, hl] at h
+                  by_cases hsz : (size = rsize && align = ralign) = true
+                  · simp [hsz] at h
+                    cases hfo : fieldOf? fields fname with
+                    | none => simp [hfo] at h
+                    | some entry =>
+                        obtain ⟨roff, t'⟩ := entry
+                        simp only [hfo] at h
+                        by_cases hoff : roff = off
+                        · simp [hoff] at h
+                          cases h
+                          have hle : layoutOK rsize ralign fields = true :=
+                            (layoutError?_none_iff sname rsize ralign fields).1 hl
+                          simp only [Bool.and_eq_true, decide_eq_true_eq] at hsz
+                          obtain ⟨hsz1, hsz2⟩ := hsz
+                          simp [checkExprWith, offsetofCheckWith, hs, hsz1, hsz2, hle, hfo, hoff]
+                        · simp [hoff] at h
+                  · simp [hsz] at h
+      | _ => simp [hb] at h
+  | postIncDeref x =>
+      intro e h
+      unfold inferExprWith at h
+      simp at h
+  | fieldLoad base fname iha =>
+      intro e h
+      unfold inferExprWith at h
+      cases hb : inferExprWith L Γ base with
+      | error msg => simp [hb, Bind.bind, Except.bind] at h
+      | ok base' =>
+          simp only [hb, Bind.bind, Except.bind] at h
+          cases hty : base'.ty with
+          | ptr inner =>
+              simp only [hty] at h
+              cases hinner : inner with
+              | struct sname size align =>
+                  simp only [hinner] at h
+                  cases hs : L sname with
+                  | none => simp [hs] at h
+                  | some info =>
+                      obtain ⟨rsize, ralign, fields⟩ := info
+                      cases hl : layoutError? sname rsize ralign fields with
+                      | some msg => simp [hs, hl] at h
+                      | none =>
+                          simp only [hs, hl] at h
+                          by_cases hsz : (rsize = size && ralign = align) = true
+                          · simp [hsz] at h
+                            cases hfo : fieldOf? fields fname with
+                            | none => simp [hfo] at h
+                            | some entry =>
+                                obtain ⟨off, t⟩ := entry
+                                simp [hfo] at h
+                                cases h
+                                have hle : layoutOK rsize ralign fields = true :=
+                                  (layoutError?_none_iff sname rsize ralign fields).1 hl
+                                simp only [Bool.and_eq_true, decide_eq_true_eq] at hsz
+                                obtain ⟨hsz1, hsz2⟩ := hsz
+                                have hle' : layoutOK size align fields = true := by
+                                  rw [← hsz1, ← hsz2]
+                                  exact hle
+                                have hca := iha base' hb
+                                simp [checkExprWith, fieldCheckWith, hca, hty, hinner, hs,
+                                  hsz1, hsz2, hle', hfo]
+                          · simp [hsz] at h
+              | _ => simp [hinner] at h
+          | _ => simp [hty] at h
+  | addrOfField base fname iha =>
+      intro e h
+      unfold inferExprWith at h
+      cases hb : inferExprWith L Γ base with
+      | error msg =>
+          simp [hb, Bind.bind, Except.bind] at h
+      | ok base' =>
+          simp only [hb, Bind.bind, Except.bind] at h
+          cases hfa : inferFieldAddrWith L base' fname with
+          | error msg =>
+              simp [hfa] at h
+          | ok entry =>
+              obtain ⟨off, ft⟩ := entry
+              simp [hfa, Except.pure, Pure.pure] at h
+              cases h
+              obtain ⟨sname, size, align, fields, hty, hs, hl, hfo⟩ :=
+                inferFieldAddrWith_ok hfa
+              have hca := iha base' hb
+              have hcheck : addrFieldCheckWith L base'.ty fname off (.ptr ft) = true := by
+                simp [addrFieldCheckWith, hty, hs, hl, hfo]
+              simp [checkExprWith, hca, hcheck]
+
+theorem inferLValueWith_checks (L : LayoutRegistry) (Γ : EnvT) :
+    ∀ (lv : ULValue) (s : SLValue), inferLValueWith L Γ lv = .ok s → checkLValueWith L Γ s = true := by
+  intro lv
+  induction lv with
+  | var x =>
+      intro s h
+      unfold inferLValueWith at h
+      cases hl : lookupLocal Γ x with
+      | none => simp [hl] at h
+      | some t =>
+          simp only [hl] at h
+          cases ht : t.isArray with
+          | true => simp [ht] at h
+          | false =>
+              simp [ht] at h
+              cases h
+              simp [checkLValueWith, hl, ht]
+  | index a i =>
+      intro s h
+      unfold inferLValueWith at h
+      cases ha : inferExprWith L Γ a with
+      | error msg => simp [ha, Bind.bind, Except.bind] at h
+      | ok a' =>
+          cases hi : inferExprWith L Γ i with
+          | error msg => simp [ha, hi, Bind.bind, Except.bind] at h
+          | ok i' =>
+              simp only [ha, hi, Bind.bind, Except.bind] at h
+              cases hie : indexElemTy a'.ty with
+              | none => simp [hie] at h
+              | some τ =>
+                  simp [hie] at h
+                  by_cases hk : i'.ty.isIntegral = true
+                  · simp [hk] at h
+                    cases h
+                    have hca := inferExprWith_checks L Γ a a' ha
+                    have hci := inferExprWith_checks L Γ i i' hi
+                    simp [checkLValueWith, hca, hci, hie, hk]
+                  · simp [hk] at h
+  | field base fname =>
+      intro s h
+      unfold inferLValueWith at h
+      cases hb : inferExprWith L Γ base with
+      | error msg => simp [hb, Bind.bind, Except.bind] at h
+      | ok base' =>
+          simp only [hb, Bind.bind, Except.bind] at h
+          cases hfa : inferFieldAddrWith L base' fname with
+          | error msg => simp [hfa] at h
+          | ok entry =>
+              obtain ⟨off, ft⟩ := entry
+              simp [hfa, Except.pure, Pure.pure] at h
+              cases h
+              obtain ⟨sname, size, align, fields, hty, hs, hl, hfo⟩ :=
+                inferFieldAddrWith_ok hfa
+              have h1 : inferExprWith L Γ (.addrOfField base fname) =
+                  .ok (.addrOfField base' fname off (.ptr ft)) :=
+                inferExprWith_addrOfField_lowers hb hty hs hl hfo
+              have hcheckAddr :=
+                inferExprWith_checks L Γ (.addrOfField base fname)
+                  (.addrOfField base' fname off (.ptr ft)) h1
+              have hcheckNum : checkExprWith L Γ (.num 0 .int) = true := by
+                simp [checkExprWith, STy.numTy]
+              simp [checkLValueWith, hcheckAddr, hcheckNum, SExpr.ty, indexElemTy,
+                STy.isIntegral]
+
+theorem inferExprWith_sound (L : LayoutRegistry) (Γ : EnvT) :
+    ∀ (u : UExpr) (e : SExpr), inferExprWith L Γ u = .ok e → ExprTypingWith L Γ e e.ty := by
+  intro u e h
+  exact checkExprWith_sound L Γ e (inferExprWith_checks L Γ u e h)
+
+theorem inferLValueWith_sound (L : LayoutRegistry) (Γ : EnvT) :
+    ∀ (lv : ULValue) (s : SLValue), inferLValueWith L Γ lv = .ok s → LValueTypingWith L Γ s s.ty := by
+  intro lv s h
+  exact checkLValueWith_sound L Γ s (inferLValueWith_checks L Γ lv s h)
+
 /-! ## Constant evaluation -/
 
 /-- Evaluate the constant fragment of an expression: literals, unary `!`/`-`,
@@ -2534,5 +3099,11 @@ def constTrue (e : SExpr) : Bool :=
 #print axioms initTypingBWith_sound
 #print axioms checkStmtWith_sound
 #print axioms checkProgramWith_sound
+#print axioms inferExprWith_addrOfField_lowers
+#print axioms inferLValueWith_field_lowers
+#print axioms inferExprWith_checks
+#print axioms inferLValueWith_checks
+#print axioms inferExprWith_sound
+#print axioms inferLValueWith_sound
 
 end Sealean.C.Source
