@@ -12,7 +12,7 @@ theorem and does not discharge an assumption.
 -/
 import Sealean.External.Inputs
 import Sealean.External.Contract
-import Sealean.C.Source.Theorem
+import Sealean.C.Source.SourceRun
 
 namespace Sealean.External
 

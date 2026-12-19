@@ -24,18 +24,11 @@ own refusals bind that term to `c/json_parser.c` and `c/json_parser.h`. The
 theorem type itself is checked as a definition; S5 supplies the proof.
 -/
 
+import Sealean.C.Source.SourceRun
 import Sealean.C.Source.Program
-import Sealean.C.Source.Exec
 import Sealean.Json.CBoundary
 
 namespace Sealean.C.Source
-
-/-- A source run's result: the returned value and the final heap. The source
-semantics and the model share both layers, so this is also the model's
-`(value, heap)` pair. -/
-structure SourceResult where
-  v : Val
-  mem : Mem
 
 /-- A call admitted at the source entry: the four-argument ABI signature and
 the model's source admission. -/
@@ -43,23 +36,6 @@ def SourceAdmittedCall (p : Program) (args : List Val) (m : Mem)
     (bs : Json.Bytes) (cap : Nat) : Prop :=
   programEntrySig p = some ([.ptr .u8, .u64, .ptr .u64, .u64], .u64) ∧
     Json.sourceAdmittedCall cap bs args m
-
-/-- Some run of the named entry returns `r`. -/
-def CReturns (p : Program) (entry : String) (args : List Val) (m : Mem)
-    (r : SourceResult) : Prop :=
-  ∃ f, Program.lookup p entry = some f ∧
-    SHaltsTo (initState f p args m) (.ret r.v r.mem)
-
-/-- Every maximal run of the named entry returns `r`: existence, terminal
-uniqueness, fault freedom, and no divergence. -/
-def AllMaximalSourceRunsReturn (p : Program) (entry : String) (args : List Val)
-    (m : Mem) (r : SourceResult) : Prop :=
-  ∃ f, Program.lookup p entry = some f ∧
-    SHaltsTo (initState f p args m) (.ret r.v r.mem) ∧
-      (∀ v' m', SHaltsTo (initState f p args m) (.ret v' m') →
-        v' = r.v ∧ m' = r.mem) ∧
-      (∀ fl, ¬ SHaltsTo (initState f p args m) (.fault fl)) ∧
-      ¬ SDiverges (initState f p args m)
 
 /-- The run wrote only inside the caller's tape region, whose length is at
 least `8 * cap` bytes for the committed count it declares, and left every
