@@ -159,8 +159,10 @@ route. The full API, trust-boundary statements and non-claims are in
 nix develop "path:$PWD" -c bash tests/external/check.sh
 ```
 
-`tests/external/check.sh --docs` verifies the documented tokens in this
-README and `docs/contract-interface.md`.
+`tests/external/check.sh --docs` verifies the documented tokens, exact API and
+non-claim clauses and markdown links in this README and
+`docs/contract-interface.md`, with deletion and token-preserving near-miss
+controls.
 
 ## newuidmap
 

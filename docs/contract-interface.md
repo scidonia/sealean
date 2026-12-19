@@ -289,15 +289,15 @@ From the repository root through the flake, the external check is:
 nix develop "path:$PWD" -c bash tests/external/check.sh
 ```
 
-It builds `Sealean.External`, scans the library and fixture Lean sources for
-`sorry` and forbidden runtime/thread tokens and imports, verifies that
-`lakefile.toml` adds no dependency, stages `tests/external/Fixture.lean`,
-elaborates the fixture importing only `Sealean.External`, runs the
-declaration-contract check and the E1/E2 behavior rows, and runs the axiom
-census over the new and fixture theorems. Every axiom report must name only
-`propext`, `Classical.choice` and `Quot.sound`, with no `sorryAx`. The check
-scope is targeted to `Sealean.External` and the external fixture; it does not
-run a full `lake build` or the full repository axiom gate.
+It builds `Sealean.External`, runs the same-detector scan controls, scans the
+library and fixture Lean sources for `sorry` and forbidden runtime/thread
+tokens and imports, verifies that `lakefile.toml` adds no dependency, stages
+`tests/external/Fixture.lean`, elaborates the fixture importing only
+`Sealean.External`, runs the declaration-contract check and the E1/E2 behavior
+rows, and runs the axiom census over the new and fixture theorems. Every axiom
+report must name only `propext`, `Classical.choice` and `Quot.sound`, with no
+`sorryAx`. The check scope is targeted to `Sealean.External` and the external
+fixture; it does not run a full `lake build` or the full repository axiom gate.
 
 The documentation check is:
 
@@ -306,5 +306,7 @@ nix develop "path:$PWD" -c bash tests/external/check.sh --docs
 ```
 
 It requires `README.md` and `docs/contract-interface.md` to contain their
-recorded tokens and applies a deletion control to the first token of each
-page.
+recorded tokens, matches the recorded clauses exactly after whitespace
+normalization (and the recorded markdown links in `README.md`), applies a
+deletion control to the first token of each page, and exercises
+token-preserving near-miss controls that must be rejected by the clause check.
