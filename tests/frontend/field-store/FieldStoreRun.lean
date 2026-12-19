@@ -2,7 +2,7 @@
   Driver for the pinned field-store and field-address rows.
 
   Reads the fixtures under `tests/frontend/field-store/`, parses them, and
-  runs the eight rows: `positive-field-store` and `positive-field-address`
+  runs the ten rows: `positive-field-store` and `positive-field-address`
   translate the shipped-registry fixtures to their pinned programs and check
   them; `sync-slice` translates the `sync_sem_t` slice under `syncSemRegistry`,
   compares the emitted program, checks it, and locates the index-0 field store
@@ -11,8 +11,12 @@
   `unknown-field-address` require the inference refusal to name the field, the
   struct and the layout registry; `mutation-control` changes the first store
   right-hand side in memory and requires a changed, checked, different term;
-  `fixtures-readonly` requires the five fixture files to be unchanged during
-  the run.
+  `integral-field-for-update` translates the integral-field `for`-clause
+  post-increment update under `syncSemRegistry`, checks it, and locates the
+  index-0 field store lvalue and field address node; `pointer-field-inc-refusal`
+  requires the pointer-typed field statement post-increment to be refused at
+  inference by the pointer-compound rule; `fixtures-readonly` requires all
+  seven fixture files to be unchanged during the run.
 
   Rows print `PASS <row>` or `FAIL <row>: <detail>`; the run ends with
   `N passed, M failed`. Exit status: 0 every row passed, 1 a row failure,
@@ -64,9 +68,12 @@ private def addrPath : String := s!"{fixtureDir}/field-address.c.i"
 private def slicePath : String := s!"{fixtureDir}/slice.c.i"
 private def unknownStorePath : String := s!"{fixtureDir}/unknown-field-store.c.i"
 private def unknownAddrPath : String := s!"{fixtureDir}/unknown-field-address.c.i"
+private def forUpdatePath : String := s!"{fixtureDir}/for-update.c.i"
+private def pointerIncPath : String := s!"{fixtureDir}/pointer-field-inc.c.i"
 
 private def fixturePaths : List String :=
-  [storePath, addrPath, slicePath, unknownStorePath, unknownAddrPath]
+  [storePath, addrPath, slicePath, unknownStorePath, unknownAddrPath,
+    forUpdatePath, pointerIncPath]
 
 private def parseFixture (path src : String) :
     Except String translation_unit :=
@@ -229,6 +236,26 @@ private def mutationControlRow (src : String) : Except String Unit := do
   if p == fieldStoreProg then
     throw "mutated program equals the unmutated fieldStoreProg"
 
+private def integralFieldForUpdateRow (tu : translation_unit) : Except String Unit := do
+  let p ← expectTranslateOk "translateUnitWith syncSemRegistry for-update.c.i"
+    (translateUnitWith syncSemRegistry tu)
+  if !checkProgramWith syncSemRegistry p then
+    throw "checkProgramWith syncSemRegistry of the translated for-update program is false"
+  let lv := programHasLValue (fun lv => match lv with
+    | .index (.addrOfField _ "len" 32 (.ptr .u32)) (.num 0 .int) .u32 => true
+    | _ => false) p
+  let addr := programHasExpr (fun e => match e with
+    | .addrOfField _ "len" 32 (.ptr .u32) => true
+    | _ => false) p
+  if !lv then
+    throw "term lacks the index-0 field store lvalue over addrOfField len at offset 32"
+  if !addr then
+    throw "term lacks the addrOfField len node at offset 32 with pointer-to-u32 type"
+
+private def pointerFieldIncRefusalRow (tu : translation_unit) : Except String Unit := do
+  expectTypeErrorInfer "translateUnit pointer-field-inc.c.i" (translateUnit tu)
+    ["compound assignment on a pointer requires a variable and a literal index"]
+
 private def fixturesReadonlyRow (snapshot : List (String × String)) :
     IO (Except String Unit) := do
   for (path, before) in snapshot do
@@ -260,6 +287,8 @@ private def runAll : IO UInt32 := do
   let parsedSlice := parseFixture slicePath (contents slicePath)
   let parsedUnknownStore := parseFixture unknownStorePath (contents unknownStorePath)
   let parsedUnknownAddr := parseFixture unknownAddrPath (contents unknownAddrPath)
+  let parsedForUpdate := parseFixture forUpdatePath (contents forUpdatePath)
+  let parsedPointerInc := parseFixture pointerIncPath (contents pointerIncPath)
   let mut t : Tally := {}
   t ← pureRow t "positive-field-store" (withUnit parsedStore positiveFieldStoreRow)
   t ← pureRow t "positive-field-address" (withUnit parsedAddr positiveFieldAddressRow)
@@ -270,6 +299,8 @@ private def runAll : IO UInt32 := do
   match ← readFileOr slicePath with
   | .ok src => t ← pureRow t "mutation-control" (mutationControlRow src)
   | .error e => t ← pureRow t "mutation-control" (.error e)
+  t ← pureRow t "integral-field-for-update" (withUnit parsedForUpdate integralFieldForUpdateRow)
+  t ← pureRow t "pointer-field-inc-refusal" (withUnit parsedPointerInc pointerFieldIncRefusalRow)
   t ← pureRow t "fixtures-readonly" (← fixturesReadonlyRow snapshot)
   IO.println s!"{t.passed} passed, {t.failed} failed"
   return if t.failed = 0 then 0 else 1

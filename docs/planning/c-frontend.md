@@ -461,9 +461,9 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | C statement | emitted `UStmt` |
 | --- | --- |
 | `x = e;` where `x` is an identifier, a subscript or a field `base->f` | `.assign lv e` |
-| `x += e;` where `x` is an identifier, a subscript or a field `base->f` | `.assignOp .add lv e` |
-| `x -= e;` where `x` is an identifier, a subscript or a field `base->f` | `.assignOp .sub lv e` |
-| `x++;` / `x--;` where `x` is an identifier, a subscript or a field `base->f` | `.assignOp .add/.sub lv 1` |
+| `x += e;` where `x` is an identifier, a subscript or an integral field `base->f` | `.assignOp .add lv e` |
+| `x -= e;` where `x` is an identifier, a subscript or an integral field `base->f` | `.assignOp .sub lv e` |
+| `x++;` / `x--;` where `x` is an identifier, a subscript or an integral field `base->f` | `.assignOp .add/.sub lv 1` |
 | `f(args);` where `f` is an identifier outside `libSig` | `.call f args none` |
 | `x = f(args);` where both are identifiers and `f` is outside `libSig` | `.call f args (some x)` |
 | `f(args);` where `f` is a `libSig` name | `.externCall f args none` |
@@ -496,13 +496,17 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
   constructor.
 - The assignment destination `lv` is translated by `translateLValue`: an
   identifier, a subscript, or a field `base->f` (`CabsEmemberofptr`) becoming
-  `.field base idName`, so a field is a destination for `=`, `+=`, `-=` and
-  statement `++`/`--`, and for the `for`-clause plain-assignment initializer
-  and post-increment update (§4.1). Inference resolves the field through the
+  `.field base idName`, so a field is a destination for plain assignment `=`,
+  and an integral field is a destination for `+=`, `-=` and statement
+  `++`/`--`, and for the `for`-clause plain-assignment initializer and
+  post-increment update (§4.1). Inference resolves the field through the
   layout registry, so an unknown field, unregistered struct, malformed layout
   or size/alignment disagreement fails at inference. A pointer-typed field
-  compound assignment is refused by the source layer's pointer-compound rule,
-  which requires a pointer variable and a literal index.
+  update — compound assignment `+=`/`-=`, statement `++`/`--` or the
+  `for`-clause post-increment — is refused by the source layer's
+  pointer-compound rule, which requires a pointer variable and a literal
+  index; a `for`-clause field post-decrement is refused by the `for`
+  statement's constructor.
 - Post-increment and post-decrement are admitted only in statement position;
   post-increment is also admitted in a `for` clause (§4.1). Pre-increment is
   refused in statement position as `CabsEpreincr` and in a `for` clause by
@@ -572,7 +576,16 @@ entry), its offset and field type, and refuses an unregistered struct, a
 malformed layout, a size/alignment disagreement and an unregistered field.
 Dotted access `base.f` (`CabsEmemberof`), address-of a non-field or
 non-subscript operand, array-field decay and fields outside the registry
-remain refused.
+remain refused. Field stores are admitted for plain assignment on any field,
+and for compound assignment, statement-position post-increment/post-decrement
+and the `for`-clause post-increment update only on an integral field;
+pointer-typed field updates stay refused by the pointer-compound rule. The
+focused harness `tests/frontend/field-store/` exercises the admitted
+field-store and field-address forms, the integral-field `for`-update and the
+pointer-field update refusal; the adapter remains tested rather than proved,
+the source-layer inference, checking and soundness results are kernel-checked,
+and these forms extend the admitted subset recorded on this page rather than a
+newly promised stable downstream route.
 
 The unary `+` is the identity of its operand, exactly as the source layer's
 own reader treats it. Address-of is admitted over a subscript, producing
@@ -1138,9 +1151,13 @@ needs the oracle binary, the gcc wrapper and the runtime, and neither
   anonymous struct, a field outside the accessed projection and a struct-typed
   object are refused. Arrow member access on a pointer to a registered struct
   is the admitted registry-backed `.fieldLoad` for loads, `.field` for field
-  lvalues and stores, and `.addrOfField` for `&p->f`; dotted access,
-  array-field decay and struct definitions remain refused. No general layout
-  function is added.
+  lvalues and stores, and `.addrOfField` for `&p->f`; field compound assignment,
+  statement-position post-increment/post-decrement and the `for`-clause
+  post-increment update are admitted on an integral field only, with
+  pointer-typed field updates refused by the pointer-compound rule. The
+  focused harness `tests/frontend/field-store/` exercises these forms; the
+  adapter remains tested rather than proved. Dotted access, array-field decay
+  and struct definitions remain refused. No general layout function is added.
 - **Arrays are local objects only.** A local array declarator is one
   dimension with a positive constant length; array parameters, file-scope
   arrays, multi-dimensional arrays and qualified, attributed or `static` array
