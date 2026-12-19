@@ -12,8 +12,9 @@
   struct and the layout registry; `mutation-control` changes the first store
   right-hand side in memory and requires a changed, checked, different term;
   `integral-field-for-update` translates the integral-field `for`-clause
-  post-increment update under `syncSemRegistry`, checks it, and locates the
-  index-0 field store lvalue and field address node; `pointer-field-inc-refusal`
+  post-increment update under `syncSemRegistry`, checks it, and requires exact
+  equality with the pinned program binding the field store to the update
+  position; `pointer-field-inc-refusal`
   requires the pointer-typed field statement post-increment to be refused at
   inference by the pointer-compound rule; `fixtures-readonly` requires all
   seven fixture files to be unchanged during the run.
@@ -175,6 +176,23 @@ private def programHasExpr (p : SExpr → Bool) (prog : Program) : Bool :=
 private def programHasLValue (p : SLValue → Bool) (prog : Program) : Bool :=
   prog.funcs.any (fun f => stmtHas (fun _ => false) p f.body)
 
+/-- The typed program of `for-update.c.i`: `count` assigns `i = 0`, loops
+while `sem->len < 1`, and runs the empty body followed by the field store
+update `sem->len++` in the loop's post position. -/
+private def fieldForUpdateProg : Program where
+  funcs :=
+    [ { name := "count", ret := .void,
+        params := [("sem", semTy), ("i", .u32)],
+        body := .seq
+          (.assign (.var "i" .u32) (.num 0 .int))
+          (.loop
+            (.cmp .lt (.fieldLoad (.var "sem" semTy) "len" 32 .u32)
+              (.num 1 .int))
+            (.seq
+              .skip
+              (.assign lenLValue
+                (.arith .add lenLValue.toExpr (.num 1 .int) .u32)))) } ]
+
 /-! ## Rows -/
 
 private def positiveFieldStoreRow (tu : translation_unit) : Except String Unit := do
@@ -241,16 +259,8 @@ private def integralFieldForUpdateRow (tu : translation_unit) : Except String Un
     (translateUnitWith syncSemRegistry tu)
   if !checkProgramWith syncSemRegistry p then
     throw "checkProgramWith syncSemRegistry of the translated for-update program is false"
-  let lv := programHasLValue (fun lv => match lv with
-    | .index (.addrOfField _ "len" 32 (.ptr .u32)) (.num 0 .int) .u32 => true
-    | _ => false) p
-  let addr := programHasExpr (fun e => match e with
-    | .addrOfField _ "len" 32 (.ptr .u32) => true
-    | _ => false) p
-  if !lv then
-    throw "term lacks the index-0 field store lvalue over addrOfField len at offset 32"
-  if !addr then
-    throw "term lacks the addrOfField len node at offset 32 with pointer-to-u32 type"
+  if p != fieldForUpdateProg then
+    throw s!"translated program differs from fieldForUpdateProg: {repr p}"
 
 private def pointerFieldIncRefusalRow (tu : translation_unit) : Except String Unit := do
   expectTypeErrorInfer "translateUnit pointer-field-inc.c.i" (translateUnit tu)
