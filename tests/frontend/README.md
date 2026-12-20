@@ -21,9 +21,10 @@ other groups.
 `subset/` holds the checked-in fixtures for the additive `--subset` mode of
 `tests/frontend/check.sh`, listed in `subset/manifest.tsv` as `admit` and
 `refuse` rows, and described normatively in `tests/frontend/frontend.contract.md`
-under F7. The group drives `Parser.parseUnit` and `Translate.translateUnit`
-through `TranslateRun.lean --subset`; a no-argument run includes it alongside
-the other groups.
+under F7. It includes the value-position post-increment admitted forms and
+their excluded-context refusals. The group drives `Parser.parseUnit` and
+`Translate.translateUnit` through `TranslateRun.lean --subset`; a no-argument
+run includes it alongside the other groups.
 
 ## Pinned values
 

@@ -451,6 +451,36 @@ private def arrayElementRejectRow : Except String Unit := do
   expect (!programOK arrayAssignFunc) "an array lvalue assignment is accepted"
   expect (programOK arrayFullFunc) "the matching integral initializer is refused"
 
+/-- The expression post-increment fixture translates, infers and executes: the
+hoisted prelude binds the old value and increments the operand, so `old_value`
+returns 5 and `new_value` returns the incremented 6. -/
+private def postIncValueRunRow : IO (Except String Unit) := do
+  let path := "tests/coverage-c/units/admit-post-inc-value.c.i"
+  try
+    let src ← IO.FS.readFile path
+    pure <| do
+      let tu ←
+        match parseUnit "units/post-inc-value.c.i" src with
+        | .ok tu => pure tu
+        | .error e =>
+          throw s!"parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+      let p ←
+        match translateUnit tu with
+        | .ok p => pure p
+        | .error e =>
+          throw s!"translate {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+      expect (checkProgram p) "checkProgram is false"
+      let some oldFn := p.funcs.find? (fun f => f.name = "old_value")
+        | throw "the translated program lacks old_value"
+      let some newFn := p.funcs.find? (fun f => f.name = "new_value")
+        | throw "the translated program lacks new_value"
+      expect (returnsInt oldFn 5)
+        "old_value does not return the pre-increment value 5"
+      expect (returnsInt newFn 6)
+        "new_value does not return the incremented value 6"
+  catch e =>
+    pure (.error s!"cannot read {path}: {e}")
+
 private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   let mut t := t0
   t ← pureRow t "source-sizeof-values" sizeofValuesRow
@@ -471,6 +501,7 @@ private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "source-array-uninit-fault" arrayUninitRow
   t ← pureRow t "source-array-decay" arrayDecayRow
   t ← pureRow t "source-array-element-reject" arrayElementRejectRow
+  t ← pureRow t "source-post-inc-value-run" (← postIncValueRunRow)
   pure (.ok t)
 
 /-! ## Cabs differential helpers
@@ -842,6 +873,35 @@ private def pointerSubExpected : Program :=
           (.addrOfIndex (.var "p" (.ptr .u8))
             (.un .neg (.num 1 .int) .int) (.ptr .u8))))
 
+/-- `x = y++` in two functions: the hoisted prelude reads the old value into a
+`@post` temporary before incrementing `y`. -/
+private def postIncValueExpected : Program :=
+  { funcs :=
+    [ { name := "old_value", ret := .int, params := [],
+        body :=
+          .seq (.decl "y" .int (.num 5 .int))
+            (.seq (.decl "x" .int (.undef .int))
+              (.seq
+                (.block (.seq
+                  (.decl "@post:4:8" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.assign (.var "x" .int) (.var "@post:4:8" .int)))))
+                (.ret (some (.var "x" .int))))) },
+      { name := "new_value", ret := .int, params := [],
+        body :=
+          .seq (.decl "y" .int (.num 5 .int))
+            (.seq (.decl "x" .int (.undef .int))
+              (.seq
+                (.block (.seq
+                  (.decl "@post:10:8" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.assign (.var "x" .int) (.var "@post:10:8" .int)))))
+                (.ret (some (.var "y" .int))))) } ] }
+
 private def admitRow (path : String) (expected : Program) (src : String) :
     Except String Unit := do
   let p ← translateSource path src
@@ -883,7 +943,8 @@ private def admitUnits : List AdmitUnit :=
     { row := "admit-file-static", file := "admit-file-static.c.i", expected := fileStaticExpected },
     { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected },
     { row := "admit-update-arms", file := "admit-update-arms.c.i", expected := updateArmsExpected },
-    { row := "admit-pointer-sub", file := "admit-pointer-sub.c.i", expected := pointerSubExpected } ]
+    { row := "admit-pointer-sub", file := "admit-pointer-sub.c.i", expected := pointerSubExpected },
+    { row := "admit-post-inc-value", file := "admit-post-inc-value.c.i", expected := postIncValueExpected } ]
 
 private structure RefusalUnit where
   row : String

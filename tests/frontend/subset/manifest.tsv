@@ -8,3 +8,16 @@ return-call-malloc	subset/return-call-malloc.c	admit	-	-	-	-	-
 return-call-void	subset/return-call-void.c	admit	-	-	-	-	-
 return-call-string	subset/return-call-string.c	admit	-	-	-	-	-
 return-call-undefined	subset/return-call-undefined.c	refuse	unsupportedConstruct	CabsEcall	subset/return-call-undefined.c	1	29
+postincr-assign	subset/postincr-assign.c	admit	-	-	-	-	-
+postincr-decl	subset/postincr-decl.c	admit	-	-	-	-	-
+postincr-if	subset/postincr-if.c	admit	-	-	-	-	-
+postincr-index	subset/postincr-index.c	admit	-	-	-	-	-
+postincr-return	subset/postincr-return.c	admit	-	-	-	-	-
+postincr-pointer	subset/postincr-pointer.c	admit	-	-	-	-	-
+postincr-field	subset/postincr-field.c	admit	-	-	-	-	-
+postincr-loop-cond	subset/postincr-loop-cond.c	refuse	unsupportedConstruct	CabsEpostincr	subset/postincr-loop-cond.c	1	31
+postincr-for-cond	subset/postincr-for-cond.c	refuse	unsupportedConstruct	CabsEpostincr	subset/postincr-for-cond.c	1	36
+postincr-short-circuit	subset/postincr-short-circuit.c	refuse	unsupportedConstruct	CabsEpostincr	subset/postincr-short-circuit.c	1	40
+postincr-conditional-arm	subset/postincr-conditional-arm.c	refuse	unsupportedConstruct	CabsEpostincr	subset/postincr-conditional-arm.c	1	46
+postincr-sizeof	subset/postincr-sizeof.c	refuse	unsupportedConstruct	CabsEpostincr	subset/postincr-sizeof.c	1	50
+postincr-nested-lvalue	subset/postincr-nested-lvalue.c	refuse	unsupportedConstruct	CabsEpostincr	subset/postincr-nested-lvalue.c	1	47

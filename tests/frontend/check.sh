@@ -19,7 +19,7 @@ usage: check.sh [--admit | --unit | --refusals | --controls | --subset | --docs 
   --unit        check units/json_parser.c.i against the oracle fixture
   --refusals    refuse refusal/*.c.i per the manifest and check their twins
   --controls    perturb the decoded oracle Cabs and check the comparator
-  --subset      check subset/manifest.tsv admitted programs and typing refusals
+  --subset      check subset/manifest.tsv admitted programs and refusals
   --docs        require docs/planning/c-frontend.md to state the admitted tokens
   --directives  check directive pragma and line-marker rows and refusals
   (no args)     run every group

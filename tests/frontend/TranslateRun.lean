@@ -1465,6 +1465,113 @@ private def expectedSubsetProgram : String → Option Program
                     (.num 0 .int) (.ptr .u8)]
                   none)
                 (.ret none))) } ] }
+  | "postincr-assign" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq (.decl "x" .int (.undef .int))
+                (.seq (.decl "y" .int (.undef .int))
+                  (.block (.seq
+                    (.decl "@post:1:35" .int (.var "y" .int))
+                    (.seq
+                      (.assign (.var "y" .int)
+                        (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                      (.assign (.var "x" .int)
+                        (.var "@post:1:35" .int)))))) } ] }
+  | "postincr-decl" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq (.decl "y" .int (.undef .int))
+                (.seq
+                  (.seq
+                    (.decl "@post:1:32" .int (.var "y" .int))
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int)))
+                  (.decl "x" .int (.var "@post:1:32" .int))) } ] }
+  | "postincr-if" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [("n", .int)],
+            body :=
+              .seq (.decl "i" .int (.undef .int))
+                (.block (.seq
+                  (.decl "@post:1:29" .int (.var "i" .int))
+                  (.seq
+                    (.assign (.var "i" .int)
+                      (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                    (.ite
+                      (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
+                      (.assign (.var "i" .int) (.num 0 .int))
+                      .skip)))) } ] }
+  | "postincr-index" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq (.declArray "a" .u8 2 none)
+                (.seq (.decl "i" .int (.undef .int))
+                  (.seq (.decl "v" .int (.undef .int))
+                    (.block (.seq
+                      (.decl "@post:1:53" .int (.var "i" .int))
+                      (.seq
+                        (.assign (.var "i" .int)
+                          (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                        (.assign
+                          (.index (.var "a" (.array .u8 2))
+                            (.var "@post:1:53" .int) .u8)
+                          (.var "v" .int))))))) } ] }
+  | "postincr-return" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .int, params := [],
+            body :=
+              .seq (.decl "y" .int (.undef .int))
+                (.block (.seq
+                  (.decl "@post:1:30" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.ret (some (.var "@post:1:30" .int)))))) } ] }
+  | "postincr-pointer" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .ptr .u8, params := [("p", .ptr .u8)],
+            body :=
+              .block (.seq
+                (.decl "@post:1:46" (.ptr .u8) (.var "p" (.ptr .u8)))
+                (.seq
+                  (.assign (.var "p" (.ptr .u8))
+                    (.addrOfIndex (.var "p" (.ptr .u8)) (.num 1 .int)
+                      (.ptr .u8)))
+                  (.ret (some (.var "@post:1:46" (.ptr .u8)))))) } ] }
+  | "postincr-field" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .u64,
+            params := [("m", .ptr (.struct "map_range" 24 8))],
+            body :=
+              .block (.seq
+                (.decl "@post:1:55" .u64
+                  (.fieldLoad (.var "m" (.ptr (.struct "map_range" 24 8)))
+                    "upper" 0 .u64))
+                (.seq
+                  (.assign
+                    (.index
+                      (.addrOfField
+                        (.var "m" (.ptr (.struct "map_range" 24 8)))
+                        "upper" 0 (.ptr .u64))
+                      (.num 0 .int) .u64)
+                    (.arith .add
+                      (.index
+                        (.addrOfField
+                          (.var "m" (.ptr (.struct "map_range" 24 8)))
+                          "upper" 0 (.ptr .u64))
+                        (.num 0 .int) .u64)
+                      (.num 1 .int) .u64))
+                  (.ret (some (.var "@post:1:55" .u64))))) } ] }
   | _ => none
 
 private def subsetAdmitRow (row : SubsetRow) (src : String) :

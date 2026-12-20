@@ -218,14 +218,17 @@ are admitted), `static-assert-nonconst` and `shadow-block` were added,
 `preincr-stmt`, `preincr-for`, `postdecr-for`, `predecr-stmt` and
 `predecr-for` pin the refused statement and `for`-clause update positions, and
 `for-update-assign`, `for-update-add`, `for-update-sub`, `for-init-compound`
-and `for-decl` pin the refused `for`-clause forms.
+and `for-decl` pin the refused `for`-clause forms. The `postincr` row's
+snippet has a value-position post-increment in the right operand of `&&`, an
+excluded context, so the refusal remains `CabsEpostincr` at the post-increment
+node.
 `static-assert` is a false constant assertion and `static-assert-nonconst` a
 non-constant one, `array-decl` is an array parameter, the four pre-form inc/dec
 rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
 `char-const` are refused operands, and `init-list` is a two-element scalar
 list. With no mode argument the harness runs every group the driver knows: the
 two admit rows, the seven unit rows, the 65 refusal rows above, the three
-controls, the nine subset rows in F7 and the docs row, plus the 23 directive
+controls, the 22 subset rows in F7 and the docs row, plus the 23 directive
 rows in F6.
 The driver's assertions for each row, in order:
 
@@ -554,10 +557,10 @@ and the total line is `23 passed, 0 failed`. The rows are:
 A failed row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 the row as failed, and the harness exits 1; an unreadable fixture, unreadable
 manifest or build failure exits 2. The group totals are `--admit` 2, `--unit`
-7, `--refusals` 65, `--controls` 3, `--subset` 9, `--docs` 1 and
+7, `--refusals` 65, `--controls` 3, `--subset` 22, `--docs` 1 and
 `--directives` 23. With no mode argument the harness runs every group the
 driver knows, including the subset and directive groups, and the total is
-`110 passed, 0 failed`.
+`123 passed, 0 failed`.
 
 **Focused command** (from the repository root):
 
@@ -590,8 +593,13 @@ its unsound counterpart and an undefined callee, so the string-argument path
 proves both acceptance and refusal rather than refusing everything; the
 return-call rows pin the direct call, external call, allocator, void-return and
 string-argument forms of `return f(args);`, and an undefined callee returned
-directly. Adapter-refused calls remain `unsupportedConstruct` at the call's
-position.
+directly. The post-increment rows pin the admitted unconditionally evaluated
+expression positions (`x = y++`, a declaration initializer, `a[i++] = v`, an
+`if` condition, a direct return and pointer/field operands) and the excluded
+contexts refused as `unsupportedConstruct CabsEpostincr` (loop conditions,
+short-circuit right operands, conditional arms, `sizeof` operands and nested
+lvalue post-increment subexpressions). Adapter-refused calls remain
+`unsupportedConstruct` at the call's position.
 
 **Actor.** A developer running the frontend harness from the repository root.
 
@@ -609,7 +617,7 @@ or any other internal function.
 
 | path | role |
 | --- | --- |
-| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus nine tab-separated data rows, columns `row fixture expect kind construct file line col` |
+| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus 22 tab-separated data rows, columns `row fixture expect kind construct file line col` |
 | `tests/frontend/subset/string-arg.c.i` | the admitted fixture: `void log_msg(unsigned char *msg) { }` and `void notify(void) { log_msg("hi"); }` |
 | `tests/frontend/subset/string-arg-unsound.c.i` | the unsound-parameter fixture: `void takes(unsigned long n) { }` and `void notify(void) { takes("hi"); }` |
 | `tests/frontend/subset/string-arg-undefined.c.i` | the undefined-callee fixture: `void notify(void) { missing("hi"); }` |
@@ -619,18 +627,31 @@ or any other internal function.
 | `tests/frontend/subset/return-call-void.c.i` | the admitted void return-call fixture: `void log_msg(unsigned char *msg) { }` and `void notify(unsigned char *msg) { return log_msg(msg); }` |
 | `tests/frontend/subset/return-call-string.c.i` | the admitted string-argument return-call fixture: `void log_msg(unsigned char *msg) { }` and `void notify(void) { return log_msg("hi"); }` |
 | `tests/frontend/subset/return-call-undefined.c.i` | the undefined return-callee fixture: `int f(void) { return missing(); }` |
-| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the nine rows |
+| `tests/frontend/subset/postincr-assign.c.i` | the admitted assignment-RHS fixture: `void f(void) { int x; int y; x = y++; }` |
+| `tests/frontend/subset/postincr-decl.c.i` | the admitted declaration-initializer fixture: `void f(void) { int y; int x = y++; }` |
+| `tests/frontend/subset/postincr-if.c.i` | the admitted `if`-condition fixture: `void f(int n) { int i; if (i++ < n) { i = 0; } }` |
+| `tests/frontend/subset/postincr-index.c.i` | the admitted assignment-lvalue index fixture: `void f(void) { unsigned char a[2]; int i; int v; a[i++] = v; }` |
+| `tests/frontend/subset/postincr-return.c.i` | the admitted direct-return fixture: `int f(void) { int y; return y++; }` |
+| `tests/frontend/subset/postincr-pointer.c.i` | the admitted pointer-operand fixture: `unsigned char *f(unsigned char *p) { return p++; }` |
+| `tests/frontend/subset/postincr-field.c.i` | the admitted field-operand fixture: `unsigned long f(struct map_range *m) { return m->upper++; }` |
+| `tests/frontend/subset/postincr-loop-cond.c.i` | the loop-condition refusal fixture: `void f(void) { int i; while (i++) { } }` |
+| `tests/frontend/subset/postincr-for-cond.c.i` | the `for`-condition refusal fixture: `void f(void) { int i; for (i = 0; i++; i++) { } }` |
+| `tests/frontend/subset/postincr-short-circuit.c.i` | the short-circuit-right refusal fixture: `void f(void) { int x; int y; x = y && y++; }` |
+| `tests/frontend/subset/postincr-conditional-arm.c.i` | the conditional-arm refusal fixture: `void f(void) { int x; int c; int y; x = c ? y++ : 0; }` |
+| `tests/frontend/subset/postincr-sizeof.c.i` | the `sizeof`-operand refusal fixture: `void f(void) { int y; unsigned long n; n = sizeof(y++); }` |
+| `tests/frontend/subset/postincr-nested-lvalue.c.i` | the nested-lvalue refusal fixture: `void f(void) { int a[2]; int i; int x; x = a[i++]++; }` |
+| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the 22 rows |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, passes `--subset` to the driver |
-| `Sealean/C/Frontend/Translate.lean` | the subject under test (`translateCallArgs` lowering, `translateReturnExpr` return-call lowering and `translateUnit`) |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (expression and lvalue hoist lowering, `@post` post-increment lowering, `translateCallArgs` string lowering, `translateReturnExpr` return-call lowering and `translateUnit`) |
 | `Sealean/C/Frontend/Parser.lean` | read-only input; fixes which constructs can reach `translateUnit` at all |
 
 **Manifest semantics.** `row` is the row name, printed as `PASS subset-<row>`;
 `fixture` is the path stem read as `tests/frontend/<fixture>.i` and passed to
 `parseUnit`; `expect` is `admit` or `refuse`. An `admit` row carries `-` in
 every refusal column; a `refuse` row carries `kind` (`typeError` or
-`unsupportedConstruct`), `construct` (`inferProgram` or `CabsEcall`) and the
-exact `file`, `line` and `col` the translation error must report. The driver
-drops the header line, ignores blank lines, and treats
+`unsupportedConstruct`), `construct` (`inferProgram`, `CabsEcall` or
+`CabsEpostincr`) and the exact `file`, `line` and `col` the translation error
+must report. The driver drops the header line, ignores blank lines, and treats
 every remaining line as one row; a malformed line prints `FAIL subset manifest:
 <detail>` and fails the run.
 
@@ -638,9 +659,15 @@ every remaining line as one row; a malformed line prints `FAIL subset manifest:
 subset-string-arg`, `PASS subset-string-arg-unsound`, `PASS
 subset-string-arg-undefined`, `PASS subset-return-call`, `PASS
 subset-return-call-extern`, `PASS subset-return-call-malloc`, `PASS
-subset-return-call-void`, `PASS subset-return-call-string` and `PASS
-subset-return-call-undefined`, and the total line is `9 passed, 0 failed`. The
-driver's assertions are:
+subset-return-call-void`, `PASS subset-return-call-string`, `PASS
+subset-return-call-undefined`, `PASS subset-postincr-assign`, `PASS
+subset-postincr-decl`, `PASS subset-postincr-if`, `PASS
+subset-postincr-index`, `PASS subset-postincr-return`, `PASS
+subset-postincr-pointer`, `PASS subset-postincr-field`, `PASS
+subset-postincr-loop-cond`, `PASS subset-postincr-for-cond`, `PASS
+subset-postincr-short-circuit`, `PASS subset-postincr-conditional-arm`, `PASS
+subset-postincr-sizeof` and `PASS subset-postincr-nested-lvalue`, and the
+total line is `22 passed, 0 failed`. The driver's assertions are:
 
 1. **`subset-string-arg`** — `parseUnit "subset/string-arg.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
@@ -705,6 +732,95 @@ driver's assertions are:
    `CabsEcall`, file is `subset/return-call-undefined.c`, line is 1, column is
    29 (the call's position), and detail is non-empty. A returned call to an
    undefined or prototype-only program function remains an adapter refusal.
+10. **`subset-postincr-assign`** — `parseUnit
+    "subset/postincr-assign.c"` returns `ok tu`; `translateUnit tu` returns
+    `ok p`; `checkProgram p` is true; and `p` equals the expected program whose
+    `f` body declares `x` and `y` and then has `.block (.seq (.decl
+    "@post:1:35" .int (.var "y" .int)) (.seq (.assign (.var "y" .int)
+    (.arith .add (.var "y" .int) (.num 1 .int) .int)) (.assign (.var "x" .int)
+    (.var "@post:1:35" .int))))`: the temporary holds the old value and the
+    operand is incremented before the assignment.
+11. **`subset-postincr-decl`** — `parseUnit "subset/postincr-decl.c"` returns
+    `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and
+    `p` equals the expected program whose `f` body declares `y`, then `.seq
+    (.seq (.decl "@post:1:32" .int (.var "y" .int)) (.assign (.var "y" .int)
+    (.arith .add (.var "y" .int) (.num 1 .int) .int))) (.decl "x" .int (.var
+    "@post:1:32" .int))`: the prelude is sequenced before the outward
+    declaration, which stays visible in the enclosing block.
+12. **`subset-postincr-if`** — `parseUnit "subset/postincr-if.c"` returns `ok
+    tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p`
+    equals the expected program whose `f` body declares `i` and then has
+    `.block (.seq (.decl "@post:1:29" .int (.var "i" .int)) (.seq (.assign
+    (.var "i" .int) (.arith .add (.var "i" .int) (.num 1 .int) .int))
+    (.ite (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int)) (.assign (.var
+    "i" .int) (.num 0 .int)) .skip)))`: the `if` condition reads the old value
+    from the hoisted temporary.
+13. **`subset-postincr-index`** — `parseUnit "subset/postincr-index.c"`
+    returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
+    true; and `p` equals the expected program whose `f` body declares the
+    array `a`, `i` and `v`, then has `.block (.seq (.decl "@post:1:53" .int
+    (.var "i" .int)) (.seq (.assign (.var "i" .int) (.arith .add (.var "i"
+    .int) (.num 1 .int) .int)) (.assign (.index (.var "a" (.array .u8 2))
+    (.var "@post:1:53" .int) .u8) (.var "v" .int))))`: the assignment target's
+    index expression hoists left-to-right before the store.
+14. **`subset-postincr-return`** — `parseUnit "subset/postincr-return.c"`
+    returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
+    true; and `p` equals the expected program whose `f` body declares `y` and
+    then has `.block (.seq (.decl "@post:1:30" .int (.var "y" .int)) (.seq
+    (.assign (.var "y" .int) (.arith .add (.var "y" .int) (.num 1 .int)
+    .int)) (.ret (some (.var "@post:1:30" .int)))))`: the direct return returns
+    the old value.
+15. **`subset-postincr-pointer`** — `parseUnit "subset/postincr-pointer.c"`
+    returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
+    true; and `p` equals the expected program whose `f` body is `.block (.seq
+    (.decl "@post:1:46" (.ptr .u8) (.var "p" (.ptr .u8))) (.seq (.assign
+    (.var "p" (.ptr .u8)) (.addrOfIndex (.var "p" (.ptr .u8)) (.num 1 .int)
+    (.ptr .u8))) (.ret (some (.var "@post:1:46" (.ptr .u8))))))`: a pointer
+    operand increments through the existing pointer compound-assignment rule.
+16. **`subset-postincr-field`** — `parseUnit "subset/postincr-field.c"`
+    returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
+    true; and `p` equals the expected program whose `f` body is `.block (.seq
+    (.decl "@post:1:55" .u64 (.fieldLoad (.var "m" (.ptr (.struct "map_range"
+    24 8))) "upper" 0 .u64)) (.seq (.assign (.index (.addrOfField (.var "m"
+    (.ptr (.struct "map_range" 24 8))) "upper" 0 (.ptr .u64)) (.num 0 .int)
+    .u64) (.arith .add (.index (.addrOfField (.var "m" (.ptr (.struct
+    "map_range" 24 8))) "upper" 0 (.ptr .u64)) (.num 0 .int) .u64) (.num 1
+    .int) .u64)) (.ret (some (.var "@post:1:55" .u64)))))`: the field read uses
+    `fieldLoad` and the field lvalue lowers through the registry.
+17. **`subset-postincr-loop-cond`** — `parseUnit
+    "subset/postincr-loop-cond.c"` returns `ok tu`; `translateUnit tu` returns
+    an error whose kind is `.unsupportedConstruct`, construct is
+    `CabsEpostincr`, file is `subset/postincr-loop-cond.c`, line is 1, column
+    is 31, and detail is non-empty (the loop condition is an excluded context).
+18. **`subset-postincr-for-cond`** — `parseUnit
+    "subset/postincr-for-cond.c"` returns `ok tu`; `translateUnit tu` returns
+    an error whose kind is `.unsupportedConstruct`, construct is
+    `CabsEpostincr`, file is `subset/postincr-for-cond.c`, line is 1, column
+    is 36, and detail is non-empty (the `for` condition is an excluded
+    context).
+19. **`subset-postincr-short-circuit`** — `parseUnit
+    "subset/postincr-short-circuit.c"` returns `ok tu`; `translateUnit tu`
+    returns an error whose kind is `.unsupportedConstruct`, construct is
+    `CabsEpostincr`, file is `subset/postincr-short-circuit.c`, line is 1,
+    column is 40, and detail is non-empty (the right operand of `&&` is an
+    excluded context).
+20. **`subset-postincr-conditional-arm`** — `parseUnit
+    "subset/postincr-conditional-arm.c"` returns `ok tu`; `translateUnit tu`
+    returns an error whose kind is `.unsupportedConstruct`, construct is
+    `CabsEpostincr`, file is `subset/postincr-conditional-arm.c`, line is 1,
+    column is 46, and detail is non-empty (a conditional arm is an excluded
+    context).
+21. **`subset-postincr-sizeof`** — `parseUnit "subset/postincr-sizeof.c"`
+    returns `ok tu`; `translateUnit tu` returns an error whose kind is
+    `.unsupportedConstruct`, construct is `CabsEpostincr`, file is
+    `subset/postincr-sizeof.c`, line is 1, column is 50, and detail is
+    non-empty (a `sizeof` operand is an excluded context).
+22. **`subset-postincr-nested-lvalue`** — `parseUnit
+    "subset/postincr-nested-lvalue.c"` returns `ok tu`; `translateUnit tu`
+    returns an error whose kind is `.unsupportedConstruct`, construct is
+    `CabsEpostincr`, file is `subset/postincr-nested-lvalue.c`, line is 1,
+    column is 47, and detail is non-empty (a post-increment nested in the
+    operand lvalue is an excluded context).
 
 A failed row prints `FAIL subset-<row>: <detail>` on stderr, the run's total
 reports the row as failed, and the harness exits 1. A returned program where a
@@ -730,7 +846,7 @@ reading the fixtures and manifest. There is no clock, network, model, service
 or mutable global to fake.
 
 **Scope of this section.** It binds the `--subset` selection, the manifest and
-fixtures it reads, and the nine subset rows. F1's `--admit` rows, F2's
+fixtures it reads, and the 22 subset rows. F1's `--admit` rows, F2's
 `--unit` rows, F3's `--refusals` rows, F4's `--controls` rows, F5's `--docs`
 row and F6's `--directives` rows keep their own contracts. This section is
 documentation and gates nothing: `--subset` never reads this file.

@@ -48,6 +48,7 @@ Boundary: `bash tests/coverage-c/check.sh --source`.
 | `source-array-uninit-fault` | `uint8_t a[2]; return a[0];` faults `uninitializedRead` | `declArrayExec` zero-fills an absent initializer |
 | `source-array-decay` | an array passes to `memcpy` and to a `uint8_t *` local; the decayed read returns 8 | the decision-procedure branch of `Assignable`/`LibAssignable` is deleted with its dead proof branch (deleting the constructor instead breaks `assignable_sound`/`libAssignable_sound`); `castVal` faults the array-to-pointer conversion only as an explicit `.error .invalidCast`, since removing its pass-through is inert because `Val.cast` passes a pointer through |
 | `source-array-element-reject` | a pointer initializer for an integral element and an array lvalue assignment are refused; the matching integral initializer is accepted | `initTypingB` accepts any element type, or the not-array test is dropped at `checkLValue.var` (`Typing.lean:860`) with that rule's premise and proof branch (`LValueTyping.var` dropping the premise alone is judgment-only and inert on `checkProgram`) |
+| `source-post-inc-value-run` | the `x = y++` unit translates, infers and executes: `old_value` returns the pre-increment value 5 and `new_value` returns the incremented value 6, so the hoisted old-value temporary and the increment are both observed | the expression post-increment lowering drops the `.assignOp .add` prelude step or binds the `@post` temporary after incrementing, so the old or new value differs |
 
 ## COV2 — adapter admit rows
 
@@ -76,6 +77,7 @@ fails the whole-literal comparison rather than passing on shape.
 | `admit-combined` | `admit-combined.c.i` | one unit exercises a partial array, a character initializer, a `for` with an inc update, a `sizeof` declaration and a true static assertion, and the whole literal names every step |
 | `admit-update-arms` | `admit-update-arms.c.i` | statement-position `x++`, `x--` and `x -= 2;` become the `.add`, `.sub` and two-subtracted `.sub` steps of the lowering, compared as a whole `Program` literal |
 | `admit-pointer-sub` | `admit-pointer-sub.c.i` | statement-position pointer `p -= 1;` becomes `p = &p[-1]`, compared as a whole `Program` literal |
+| `admit-post-inc-value` | `admit-post-inc-value.c.i` | two functions with `x = y++` lower the prelude `.decl "@post:<line>:<col>"` and `.assignOp .add` before the assignment, compared as a whole `Program` literal |
 
 Each row's expected failure is its own `FAIL <row>` line: a mapped-form mutation
 fails at `translated program differs from the expected literal`, while the
