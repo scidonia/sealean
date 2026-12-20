@@ -666,8 +666,8 @@ private def stringBytes (loc : CerbLocation.Loc) (lit : cabs_string_literal) :
       | none => unsupportedAt "CabsEstring" loc
           "a non-standard character in a string literal")
 
-/-- A string literal in library-call argument position: a hoisted local byte
-array with its terminating NUL, and the address of its first element. -/
+/-- A string literal in call-argument position: a hoisted local byte array with
+its terminating NUL, and the address of its first element. -/
 private def translateStringArg (loc : CerbLocation.Loc)
     (lit : cabs_string_literal) :
     Except TranslateError (List UStmt × UExpr) := do
@@ -861,24 +861,19 @@ private def noAttrs : Option attributes → Bool
   | none => true
   | some a => !(hasAttrs a)
 
-/-- A call's arguments: a string literal in a library call is lowered to a
-hoisted byte array; every other argument is an ordinary expression. -/
-private def translateCallArgs (ctx : TransCtx) (loc : CerbLocation.Loc)
-    (isLib : Bool) : List cabs_expression →
-    Except TranslateError (List UStmt × List UExpr)
+/-- A call's arguments: a string literal is lowered to a hoisted byte array;
+every other argument is an ordinary expression. -/
+private def translateCallArgs (ctx : TransCtx) (loc : CerbLocation.Loc) :
+    List cabs_expression → Except TranslateError (List UStmt × List UExpr)
   | [] => pure ([], [])
   | a :: rest => do
     let (hoists, arg) ←
-      if isLib then
-        match a with
-        | .CabsExpression sloc (.CabsEstring lit) => translateStringArg sloc lit
-        | _ => do
-          let v ← translateExpr ctx a
-          pure ([], v)
-      else do
+      match a with
+      | .CabsExpression sloc (.CabsEstring lit) => translateStringArg sloc lit
+      | _ => do
         let v ← translateExpr ctx a
         pure ([], v)
-    let (hoists', args') ← translateCallArgs ctx loc isLib rest
+    let (hoists', args') ← translateCallArgs ctx loc rest
     pure (hoists ++ hoists', arg :: args')
 
 /-- Whether a call to `name` is lowered to an extern call: a name in the frozen
@@ -900,10 +895,10 @@ private def translateCall (ctx : TransCtx) (loc : CerbLocation.Loc)
   | .CabsExpression _ (.CabsEident id) =>
     let name := idName id
     if isExternCall ctx name then do
-      let (hoists, args') ← translateCallArgs ctx loc true args
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.externCall name args' none])
     else do
-      let (hoists, args') ← translateCallArgs ctx loc false args
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.call name args' none])
   | _ => unsupportedAt "CabsEcall" loc "call callee"
 
@@ -915,10 +910,10 @@ private def translateCallDest (ctx : TransCtx) (loc : CerbLocation.Loc)
   | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) =>
     let name := idName fy
     if isExternCall ctx name then do
-      let (hoists, args') ← translateCallArgs ctx loc true args
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.externCall name args' (some (idName x))])
     else do
-      let (hoists, args') ← translateCallArgs ctx loc false args
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.call name args' (some (idName x))])
   | _, _ => unsupportedAt "CabsEassign" loc "call destination"
 
@@ -935,7 +930,7 @@ private def hoistIfCall (ctx : TransCtx) (c : cabs_expression) :
       let name := idName id
       let hoistScalar (ret : STy) : Except TranslateError (Option (UExpr × List UStmt)) :=
         if noAttrs attrs && ret.isScalar then do
-          let (hoists, args') ← translateCallArgs ctx cloc true args
+          let (hoists, args') ← translateCallArgs ctx cloc args
           let (_, line, col) := posOf cloc
           let tmp := s!"@{name}:{line}:{col}"
           pure (some (.var tmp,
