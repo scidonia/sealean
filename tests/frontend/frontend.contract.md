@@ -36,7 +36,7 @@ function.
 | `tests/frontend/units/signature.c.i` | the checked-in preprocessed input (7 lines: one `# 1 "admitted/signature.c"` marker, the two typedefs, `void f(void) { }`, `uint64_t g(uint8_t *p, uint64_t n) { return n; }`) |
 | `tests/frontend/TranslateRun.lean` | the row: `expectedSignatures` and `checkSignatures` |
 | `tests/frontend/check.sh` | the harness: builds the two modules, then runs the driver |
-| `Sealean/C/Frontend/Translate.lean` | the subject under test (public `TranslateErrorKind`, `TranslateError`, `translateUnit`, and `translateUnitWith` with an explicit layout registry; everything else private) |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (public `TranslateErrorKind`, `TranslateError`, `translateUnit`, `translateUnitWith` with an explicit layout registry, and `translateUnitWithExtern` with explicit layout and extern registries; everything else private) |
 
 **Observable outcome.** The command exits 0, stdout contains `PASS
 admit-signature`, and the run's failed count is 0. With the current two-row

@@ -43,9 +43,12 @@ Every input returns exactly one of two outcomes: `Except.ok p` with a typed
 `Program`, or `Except.error e` with one structured refusal. There is no partial
 tree, no prefix program, no silent skip and no placeholder. Every other
 definition in the module is private; `TranslateErrorKind`, `TranslateError`,
-`translateUnit` and `translateUnitWith` are its public surface (`translateUnit`
-uses the shipped layout registry; `translateUnitWith` supplies one explicitly
-and is an implementation parameterization, not a stable downstream interface).
+`translateUnit`, `translateUnitWith` and `translateUnitWithExtern` are its
+public surface (`translateUnit` uses the shipped layout registry and legacy
+`libSig`; `translateUnitWith` supplies a layout registry explicitly and is an
+implementation parameterization, not a stable downstream interface;
+`translateUnitWithExtern` supplies both a layout registry and an
+`ExternRegistry` and is the public registry-aware C-text route).
 
 The adapter runs four stages over one unit:
 

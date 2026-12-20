@@ -764,11 +764,14 @@ destination names the symbol. `Fault` is not extended and carries no symbol;
 execution of a call whose signature does not resolve faults `unboundVariable`
 in `SStepWith.externResolveFault`, so the named failure is guaranteed before
 execution in inference and checking. The legacy
-`libSig`/`StmtTyping`/`checkStmt`/`inferStmt` path and the C frontend remain in
-place and are not registry-parameterized; the registry-aware forms accept the
-registry explicitly, and a downstream-only name is checked through them
-(constructing `SStmt.externCall`/`UStmt.externCall` directly, since no C-text
-route is advertised for registry-only names).
+`libSig`/`StmtTyping`/`checkStmt`/`inferStmt` path remains in place and is not
+registry-parameterized; the registry-aware forms accept the registry
+explicitly, and a downstream-only name is checked and translated through them.
+The registry-aware C-text route (`translateUnitWithExtern` and the
+registry-aware pinned-slice/candidate commands) lowers a call to a name in
+`libSig` or the registry to `.externCall` without manual
+`SStmt.externCall`/`UStmt.externCall` AST construction, while legacy
+`translateUnit`/`translateUnitWith` still resolve calls through `libSig`.
 
 Registry-aware execution defines `externExecWith R name m vs`, which runs a
 modeled entry's transition on evaluated arguments and faults `undefinedValue`
@@ -1426,11 +1429,12 @@ semantics it borrows is the same one a compiler would target.
    newuidmap (`passwd`, `map_range`) entries and no `sync_sem_t` entry,
    `LayoutRegistry.extend` layers a supplied registry over a base, source
    typing/checking/inference (`*With` forms) consult a supplied registry, and
-   the supported frontend entry `translateUnit` resolves the struct-tag,
-   `offsetof`, static-assert and array-size paths at `shippedRegistry` (the
-   supplied-registry frontend parameterization `translateUnitWith` is an
-   implementation parameterization exercised by `tests/layout/` and
-   `tests/frontend/field-store/`, not a stable downstream contract interface);
+   the legacy frontend entry `translateUnit` resolves the struct-tag,
+   `offsetof`, static-assert and array-size paths at `shippedRegistry`; the
+   registry-aware frontend entry `translateUnitWithExtern` (and its internal
+   `translateUnitWith` parameterization, exercised by `tests/layout/` and
+   `tests/frontend/field-store/`) supplies both the layout registry and an
+   `ExternRegistry`, and is the public C-text route for registry-only calls;
    every field rule checks its node against the consulted entry and requires
    `layoutOK`, and `layoutError?` names the struct and the first layout fault.
    What remains open is a complete layout
@@ -1474,11 +1478,12 @@ semantics it borrows is the same one a compiler would target.
    out-of-memory, `errno`, or null-return branch is modelled (`Mem.alloc` is
    total and `Mem` carries no `errno`; `FailureEffect` records the declared
    failure contract only, and out-of-precondition faults stay unspecified);
-   the C frontend (`translateUnit`/`translateUnitWith`) and admission checker
-   remain on `libSig` and are not parameterized by an `ExternRegistry`, so a
-   downstream-only opaque name is registered and checked through the Lean
-   source API (constructing `SStmt.externCall`/`UStmt.externCall`) and no
-   C-text route is advertised for it; and a successful opaque call requires
+   the legacy C frontend (`translateUnit`/`translateUnitWith`) and admission
+   checker remain on `libSig` and are not parameterized by an `ExternRegistry`;
+   the additive registry-aware C-text route (`translateUnitWithExtern` and the
+   registry-aware pinned-slice/candidate commands) translates registry-only
+   names without manual `SStmt.externCall`/`UStmt.externCall` construction; and
+   a successful opaque call requires
    an explicit `ExternContract.Realized` hypothesis or postcondition witness
    (`AssumedCall`, `externOpaque`), with no executable transition
    (`exec? = none`) and no runnable oracle for opaque entries; without such a
