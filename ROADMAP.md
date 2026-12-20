@@ -100,6 +100,54 @@ records version 0.3.0 and the new core/full build commands after the split.
           ]
         }
       ]
+    },
+    {
+      "revision": 4,
+      "source": "#steering",
+      "reason": "SUBSET needs null-pointer execution cast, the unowned newuidmap grammar consumer/test rows for return-call and void fall-off, and companion docs to meet its outcome",
+      "changes": [
+        {
+          "item": "SUBSET",
+          "field": "ownedPaths",
+          "kind": "ownership",
+          "from": [
+            "Sealean/C/Frontend/Cabs.lean",
+            "Sealean/C/Frontend/Lexer.lean",
+            "Sealean/C/Frontend/Parser.lean",
+            "Sealean/C/Frontend/Translate.lean",
+            "Sealean/C/Source/Typing.lean",
+            "tests/frontend",
+            "tests/parser",
+            "tests/candidate",
+            "tests/coverage-c",
+            "docs/planning/c-frontend.md",
+            "docs/planning/c-coverage.md",
+            "docs/c-work.md"
+          ],
+          "to": [
+            "Sealean/C/Frontend/Cabs.lean",
+            "Sealean/C/Frontend/Lexer.lean",
+            "Sealean/C/Frontend/Parser.lean",
+            "Sealean/C/Frontend/Translate.lean",
+            "Sealean/C/Source/Typing.lean",
+            "tests/frontend",
+            "tests/parser",
+            "tests/candidate",
+            "tests/coverage-c",
+            "docs/planning/c-frontend.md",
+            "docs/planning/c-coverage.md",
+            "docs/c-work.md",
+            "Sealean/C/Source/Exec.lean",
+            "docs/c-semantics.md",
+            "tests/newuidmap/grammar/GrammarRun.lean",
+            "tests/newuidmap/grammar/refusal/manifest.tsv",
+            "tests/newuidmap/grammar/refusal/call-in-return.c.i",
+            "docs/planning/newuidmap-grammar.md",
+            "docs/planning/newuidmap-refinement-importer.md"
+          ],
+          "basis": "shared-surface"
+        }
+      ]
     }
   ],
   "collector": "dag/0.3.0",
@@ -288,13 +336,20 @@ records version 0.3.0 and the new core/full build commands after the split.
         "Sealean/C/Frontend/Parser.lean",
         "Sealean/C/Frontend/Translate.lean",
         "Sealean/C/Source/Typing.lean",
-        "tests/frontend/",
-        "tests/parser/",
-        "tests/candidate/",
-        "tests/coverage-c/",
+        "tests/frontend",
+        "tests/parser",
+        "tests/candidate",
+        "tests/coverage-c",
         "docs/planning/c-frontend.md",
         "docs/planning/c-coverage.md",
-        "docs/c-work.md"
+        "docs/c-work.md",
+        "Sealean/C/Source/Exec.lean",
+        "docs/c-semantics.md",
+        "tests/newuidmap/grammar/GrammarRun.lean",
+        "tests/newuidmap/grammar/refusal/manifest.tsv",
+        "tests/newuidmap/grammar/refusal/call-in-return.c.i",
+        "docs/planning/newuidmap-grammar.md",
+        "docs/planning/newuidmap-refinement-importer.md"
       ],
       "profile": "Standard",
       "workflow": "build-first",
