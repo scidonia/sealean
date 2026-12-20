@@ -484,8 +484,10 @@ private theorem contractHelper_steps (k : Int) (m : Mem) :
       (hassumed := AssumedCall.mk (by rfl)
         (contractOpaqueAddPre_pair (Val.normalize 64 k) 7 m)
         (contractOpaqueAddPost_pair (Val.normalize 64 k) 7 m))
+      (hlookup := by rfl)
+      (hnoab := fun h => h.2)
       (hb := by rfl)
-      (h := SResume.seq)
+      SResume.seq
   · have hret : SStepAssumed contractOpaqueRegistry
         ⟨bindParams contractHelperFunc.params [.int k], m, ContractOpaqueHelper,
           .void, .ret none, .stop⟩ (.ret .undef m) :=
