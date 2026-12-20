@@ -126,4 +126,112 @@ theorem composed_opaque_no_transition (r : ComposedResult p entry Admits)
     e.exec? = none ∧ e.toKernel = none :=
   opaque_entry_no_transition e id h
 
+/-! ## Registry-aware single-thread theorem and composition -/
+
+/-- The consumed registry-aware theorem shape for a source program at a named
+entry: every admitted call has an admissible run returning `r`, and every
+maximal admissible run returns the same result without fault or divergence. -/
+def SingleThreadTheoremWith (R : ExternRegistry) (p : Program) (entry : String)
+    (Admits : List Val → Mem → Prop) : Prop :=
+  ∀ args m, Admits args m →
+    ∃ r : SourceResult,
+      CReturnsWith R p entry args m r ∧
+        AllMaximalSourceRunsReturnWith R p entry args m r
+
+/-- The composed result of a registry-aware single-thread theorem, supplied
+inputs, effective registry, derived trust-boundary metadata and named
+assumptions. The boundary is definitionally `trustBoundary registry`, and
+every carried assumption is proven visible in `boundary.assumptions`. -/
+structure ComposedResultWith (R : ExternRegistry) (p : Program) (entry : String)
+    (Admits : List Val → Mem → Prop) where
+  single_thread : SingleThreadTheoremWith R p entry Admits
+  inputs : ExternalInputs
+  registry : ExternRegistry
+  registry_eq : registry = R
+  boundary : TrustBoundary
+  boundary_eq : boundary = trustBoundary R
+  assumptions : List NamedAssumption
+  assumption_registered : ∀ a, a ∈ assumptions →
+    R.lookup a.name = some (.opaque a.contract a.id a.trust)
+  assumption_visible : ∀ a, a ∈ assumptions → (a.name, a.id) ∈ boundary.assumptions
+
+/-- Compose a caller-supplied registry-aware single-thread theorem with
+explicit inputs, an effective registry and named assumptions. The evidence
+requires every named assumption to name an opaque registry entry whose
+contract, id and trust label agree with the assumption. -/
+def composeExternalWith (R : ExternRegistry) (p : Program) (entry : String)
+    (Admits : List Val → Mem → Prop)
+    (thm : SingleThreadTheoremWith R p entry Admits)
+    (inputs : ExternalInputs)
+    (assumptions : List NamedAssumption)
+    (evidence : ∀ a, a ∈ assumptions →
+      a.contract.name = a.name ∧
+        R.lookup a.name = some (.opaque a.contract a.id a.trust)) :
+    ComposedResultWith R p entry Admits where
+  single_thread := thm
+  inputs := inputs
+  registry := R
+  registry_eq := rfl
+  boundary := trustBoundary R
+  boundary_eq := rfl
+  assumptions := assumptions
+  assumption_registered := fun a ha => (evidence a ha).2
+  assumption_visible := by
+    intro a ha
+    obtain ⟨hname, hlookup⟩ := evidence a ha
+    have hmem := lookup_mem R a.name
+      (.opaque a.contract a.id a.trust) hlookup
+    have hbound := (trustBoundary_opaque_mem R a.contract a.id
+      a.trust hmem).1
+    simpa [hname] using hbound
+
+/-! ## Registry-aware accessors -/
+
+/-- The composed theorem is the supplied registry-aware single-thread
+claim. -/
+theorem composedWith_single_thread (r : ComposedResultWith R p entry Admits) :
+    SingleThreadTheoremWith R p entry Admits :=
+  r.single_thread
+
+/-- Every carried named assumption is visible in the result's trust-boundary
+assumptions. -/
+theorem composedWith_assumption_visible
+    (r : ComposedResultWith R p entry Admits)
+    {a : NamedAssumption} (ha : a ∈ r.assumptions) :
+    (a.name, a.id) ∈ r.boundary.assumptions :=
+  r.assumption_visible a ha
+
+/-- A carried named assumption yields its contract's postcondition for any
+precondition-satisfying call, through its explicit realization hypothesis. -/
+theorem composedWith_assumption_post (r : ComposedResultWith R p entry Admits)
+    {a : NamedAssumption} (_ha : a ∈ r.assumptions) {args : List Val} {m : Mem}
+    (hpre : a.contract.pre args m = true) :
+    ∃ v m', a.contract.post args m v m' :=
+  a.post hpre
+
+/-- A modeled entry in the composed registry carries no assumption id. -/
+theorem composedWith_modeled_no_assumption
+    (r : ComposedResultWith R p entry Admits)
+    (e : ExternEntry) (_hmem : e ∈ r.registry)
+    (h : e.contract.trust = .modeled) :
+    e.assumptionId? = none :=
+  modeled_entry_no_assumption e h
+
+/-- An opaque entry in the composed registry has no executable transition and
+no verified kernel. -/
+theorem composedWith_opaque_no_transition
+    (r : ComposedResultWith R p entry Admits)
+    (e : ExternEntry) (_hmem : e ∈ r.registry) (id : AssumptionId)
+    (h : e.contract.trust = .assumed id) :
+    e.exec? = none ∧ e.toKernel = none :=
+  opaque_entry_no_transition e id h
+
+/-- The composed result's trust-boundary assumptions are exactly its
+effective registry's opaque assumptions. -/
+theorem composedWith_boundary_assumptions
+    (r : ComposedResultWith R p entry Admits) :
+    r.boundary.assumptions = r.registry.assumptions := by
+  rw [r.boundary_eq, r.registry_eq]
+  exact trustBoundary_assumptions R
+
 end Sealean.External

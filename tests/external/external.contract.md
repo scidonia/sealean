@@ -27,6 +27,28 @@ elaboration with `FAIL declaration-contract: <detail>`.
 `e2-composed-accessors`), and ends with `N passed, M failed`. Exit status: 0
 every row passed, 1 a row failure, 2 a usage or setup error.
 
+`tests/external/OpaqueRouteAxiomCheck.lean` prints exactly one `#print axioms`
+report for each of the nine generated E3 theorems (`RoutePinnedHelper_check`,
+`RoutePinnedHelper_mutant_check`, `RouteCandidateHelper_check`,
+`RouteCandidateBound_check`, `RoutePinnedHelper_typed`,
+`RoutePinnedHelper_mutant_typed`, `RouteCandidateHelper_typed`,
+`RouteCandidateBound_typed`, `RoutePinnedHelper_mutation`): every report uses
+only `{propext, Classical.choice, Quot.sound}` and no `sorryAx`.
+
+`tests/external/OpaqueRouteRun.lean` prints `PASS <row>` on stdout or `FAIL
+<row>: <detail>` on stderr for its behavior rows (`e3-pinned-route`,
+`e3-candidate-route`, `e3-api-wrappers`), and ends with `N passed, M failed`.
+`tests/external/check-e3.sh` prints `PASS` or `FAIL` lines for the E3 fixture
+imports (`e3-fixture-imports`), the no-manual-AST scan with its control
+(`e3-control-manual-ast-scan`, `e3-no-manual-externcall-ast`), the fixture
+elaboration (`e3-fixture`), the declaration contract
+(`e3-declaration-contract`), the axiom census with its control
+(`e3-control-axiom-census`, `e3-axioms`), the three behavior rows
+(`e3-pinned-route`, `e3-candidate-route`, `e3-api-wrappers`), the count
+`3 passed, 0 failed`, and the row-coverage check (`e3-rows-coverage`). It
+exits `0` when every check passed, `1` on a row or check failure, and `2` on a
+usage, setup or build error.
+
 `tests/external/AxiomCheck.lean` prints one `#print axioms` report for each
 new theorem and each fixture theorem: every report uses only `{propext,
 Classical.choice, Quot.sound}` and no `sorryAx`.
@@ -72,7 +94,12 @@ The evidence requires each named assumption to name an opaque registry entry who
 `SingleThreadTheorem` has no concurrency premise and no concurrency conclusion, and this interface adds no thread, weak-memory, atomic, `volatile` or runtime semantics or dependency.
 Opaque primitive contracts remain assumptions: `ExternContract.Realized` is an explicit caller hypothesis, the primitive is neither proved nor executed by SeaLean, and the trust-boundary metadata records the assumption without discharging it.
 No compiler, lowering, LLVM, ABI, machine-code or C-source correspondence is claimed; the admitted-C frontend remains trusted and unchanged.
-No C-text route is provided for downstream opaque names
+Source-pinned and candidate C helpers calling declared opaque primitive names translate through the registry-aware C-text route (`translateUnitWithExtern`, `pinnedSliceProgramWithExtern`/`readPinnedSliceWithExtern`, `candidateProgramWithExtern`/`importCandidateWithExtern`, exposed downstream as `readExternalPinnedSlice` and `importExternalCandidate`) with no manually constructed `.externCall` AST.
+`SStepAssumed R s o` is `SStepWith R s o ∧ CallStepAdmissible R s o`.
+`CReturnsWith` and `AllMaximalSourceRunsReturnWith` carry the same existence, terminal-uniqueness, fault-freedom and non-divergence conjuncts as `CReturns` and `AllMaximalSourceRunsReturn`, over `SHaltsToWith`/`SRunWith`/`SDivergesWith`; the relation itself claims no determinism.
+The `registry_eq`, `boundary_eq`, `assumption_registered` and `assumption_visible` fields are type-level invariants of the public structure: every public `ComposedResultWith R` construction binds `registry = R`, `boundary = trustBoundary R`, and every carried assumption to a matching opaque entry in `R`, so a structure literal cannot pair a theorem over `R` with a different registry or boundary or with an assumption absent from `R`.
+The evidence requires each named assumption to name an opaque entry in `R` whose contract, id and trust label agree with the assumption.
+Legacy `translateUnitWith`/`translateUnit` still resolve calls through `libSig` alone.
 No automatic proof of an imported body's `SingleThreadTheorem` is claimed
 ```
 
@@ -82,7 +109,8 @@ The required clauses for `README.md` are:
 `Sealean.External` is the stable downstream contract interface for external proof layers.
 through `ExternalInputs` (converted unchanged to `SliceInputs`), declares an opaque primitive with `OpaquePrimitive`, imports a small admitted body through the existing pinned-slice or candidate entry points, and consumes and composes the body's sequential `SingleThreadTheorem` with `NamedAssumption` values and `TrustBoundary` metadata through `composeExternal`.
 Opaque primitives are Lean-level contracts carrying an explicit assumption id and an explicit `ExternContract.Realized` hypothesis; the interface records assumptions and never discharges them.
-It adds no new semantics or dependency: the model remains single-threaded and sequential only, with no concurrency, thread, weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or C-source correspondence is claimed; downstream opaque names have no C-text route.
+It adds no new semantics or dependency: the model remains single-threaded and sequential only, with no concurrency, thread, weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or C-source correspondence is claimed.
+Source-pinned or candidate C helpers calling declared opaque primitives translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) with no manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) consumes that semantics while keeping named assumptions visible in the trust boundary.
 ```
 
 `README.md` must also contain the exact markdown links
@@ -91,13 +119,11 @@ It adds no new semantics or dependency: the model remains single-threaded and se
 
 The script also prints `PASS docs-controls` after exercising the same token and
 clause helpers on a token-preserving near-miss for each page: all recorded
-tokens remain present but a non-claim is inverted to its opposite. For
-`docs/contract-interface.md` the inverted clause is the one asserting no
-concurrency premise or conclusion and no thread, weak-memory, atomic or
-runtime semantics; for `README.md` it is the clause asserting no new semantics
-or dependency and no concurrency, thread, weak-memory, atomic or runtime
-semantics. The token check must pass while the clause check rejects in both
-cases; a near-miss that is not rejected fails the script.
+tokens remain present but the C-text route claim is inverted to require a
+manually constructed `.externCall` AST. For both `docs/contract-interface.md`
+and `README.md` the inverted clause is the registry-aware C-text route clause.
+The token check must pass while the clause check rejects in both cases; a
+near-miss that is not rejected fails the script.
 
 ### E1 — A minimal external fixture imports one body, declares an opaque primitive and composes its single-thread theorem
 
@@ -210,3 +236,172 @@ nix develop "path:$PWD" -c bash tests/external/check.sh
 **Mock shape.** Pure Lean values: a concrete `Realized` witness for the
 opaque contract; modeled entries are the shipped `defaultExternRegistry`
 entries. No external system or runtime transition is invented.
+
+### E3 — C-text route translates helpers calling a declared opaque primitive
+
+**Actor.** A downstream external Lean library/fixture represented by
+`tests/external/OpaqueRouteFixture.lean`, importing only `Sealean.External`,
+supplying its own layout registry, typedef, opaque primitive contract and local
+C helper bytes, invoking the public registry-aware C-text commands and API
+wrappers, and inspecting the emitted `Program` declarations.
+
+**External boundary.** The public `Sealean.External` facade elaboration and
+API: commands `pinnedSliceProgramWithExtern` and `candidateProgramWithExtern`,
+and wrappers `readExternalPinnedSlice` and `importExternalCandidate`, backed by
+`Sealean.C.Source.readPinnedSliceWithExtern`, `pinnedSliceProgramWithExtern`,
+`importCandidateWithExtern`, `candidateProgramWithExtern` and
+`Sealean.C.Frontend.Translate.translateUnitWithExtern`; plus `ExternalInputs`,
+`SliceType`, `PinnedSliceRequest`, `OpaquePrimitive`, `addOpaque` and
+`defaultExternRegistry`; the emitted `<Name>` program definitions and the
+generated `<Name>_check`, `<Name>_typed` and `<Name>_mutation` theorems. No
+external network, clock, model or runtime is touched.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/external/fixtures/opaque_helper.c.i` | pinned helper calling `external_opaque_add(x, 7)` |
+| `tests/external/fixtures/opaque_candidate.c.i` | candidate `helper` and destination-result `bound` calling `external_opaque_add(x, 7)` |
+| `tests/external/OpaqueRouteFixture.lean` | external-only fixture declaring `routeLayout`, `routeTypes`, `routeInputs`, `routeOpaqueAdd`, `routeRegistry`, the commands `pinnedSliceProgramWithExtern RoutePinnedHelper` and `candidateProgramWithExtern RouteCandidateHelper`/`RouteCandidateBound`, and the API wrappers `routePinnedRead`, `routeCandidateImport` and `routeCandidateBoundImport` |
+| `tests/external/OpaqueRouteDeclarationCheck.lean` | environment inspection of the public route declarations, generated program definitions and nine generated theorems |
+| `tests/external/OpaqueRouteAxiomCheck.lean` | `#print axioms` reports for the nine generated theorems |
+| `tests/external/OpaqueRouteRun.lean` | rows `e3-pinned-route`, `e3-candidate-route`, `e3-api-wrappers` |
+| `tests/external/check-e3.sh` | standalone build, import/scan controls, staging, axiom census and row driver |
+| `Sealean/External/`, `Sealean/C/Source/PinnedSlice.lean`, `Sealean/C/Source/Candidate.lean`, `Sealean/C/Frontend/Translate.lean` | the subject under test |
+
+**Observable outcome.** `OpaqueRouteFixture.lean` elaborates with only
+`import Sealean.External`. It declares the opaque primitive
+`external_opaque_add` (`params := [.size, .size]`, `result := .u64`, pure
+`pre`/`post`, assumption id `external.assumption.opaque_add`) in
+`routeRegistry = addOpaque defaultExternRegistry routeOpaqueAdd`. The pinned
+command imports `void helper(uint64_t x) { external_opaque_add(x, 7); return; }`
+with mutation `external_opaque_add(x, 7)` -> `external_opaque_add(x, 8)` as
+`RoutePinnedHelper` and `RoutePinnedHelper_mutant`; the candidate command
+imports the candidate unit as `RouteCandidateHelper` (`entry := "helper"`) and
+`RouteCandidateBound` (`entry := "bound"`). Each emitted `Program` has function
+`helper` (and `bound`) whose body contains `.externCall "external_opaque_add"`
+with two arguments and, for `bound`, destination `y`, never `.call` to that
+name. `RoutePinnedHelper ≠ RoutePinnedHelper_mutant`, and the mutant also
+carries `.externCall`. The generated declarations have the promised types:
+`<Name>_check : checkProgramWithExtern routeLayout routeRegistry <Name> = .ok ()`,
+`<Name>_typed : ProgramTypingWithExtern routeLayout routeRegistry <Name>`,
+and `RoutePinnedHelper_mutation : Not (RoutePinnedHelper = RoutePinnedHelper_mutant)`,
+with no level parameters. `routeRegistry.lookup "external_opaque_add"` is an
+opaque entry (`assumptionId? = some "external.assumption.opaque_add"`,
+`exec? = none`, `toKernel = none`). `routePinnedRead` returns `.ok r` with
+`r.program = RoutePinnedHelper` and `r.mutant = RoutePinnedHelper_mutant`;
+`routeCandidateImport` and `routeCandidateBoundImport` return `.ok` equal to
+`RouteCandidateHelper` and `RouteCandidateBound`, and those programs carry
+`.externCall`. The fixture constructs no `Program`/`SFunc`/`.SStmt` AST or
+`.externCall` manually (scanned with same-detector controls). The nine
+generated theorems have an axiom census in `OpaqueRouteAxiomCheck.lean`:
+exactly one `#print axioms` report per name, every report listing only
+`{propext, Classical.choice, Quot.sound}` and no `sorryAx`.
+
+**Rows.** `OpaqueRouteRun.lean` prints `PASS e3-pinned-route`,
+`PASS e3-candidate-route`, `PASS e3-api-wrappers`, and `3 passed, 0 failed`;
+a row failure prints `FAIL e3-...: <detail>` on stderr and exits 1; usage sets
+exit 2. `check-e3.sh` prints, in order, `PASS e3-fixture-imports`,
+`PASS e3-control-manual-ast-scan`, `PASS e3-no-manual-externcall-ast`,
+`PASS e3-fixture`, `PASS e3-declaration-contract`,
+`PASS e3-control-axiom-census`, `PASS e3-axioms`, `PASS e3-pinned-route`,
+`PASS e3-candidate-route`, `PASS e3-api-wrappers`, `3 passed, 0 failed` and
+`PASS e3-rows-coverage`.
+
+**Focused command** (from the repository root):
+
+```sh
+nix develop "path:$PWD" -c bash tests/external/check-e3.sh
+```
+
+**Mock shape.** Pure Lean `ExternalInputs`, `LayoutRegistry`,
+`OpaquePrimitive`/`ExternRegistry` values and local C bytes read by `include_str`;
+no executed opaque implementation (pure `pre`/`post` values only), no external
+system, model, network, clock or real runtime. `OpaqueRouteFixture.lean`
+performs no IO; row printing in `OpaqueRouteRun.lean`, environment inspection
+in `OpaqueRouteDeclarationCheck.lean` and `#print axioms` reporting in
+`OpaqueRouteAxiomCheck.lean` are harness-only; no `native_decide`, no `sorry`.
+
+### E4 — Registry-aware theorem consumption and composition preserve the named assumption in the trust boundary
+
+**Actor.** A downstream external Lean proof layer/fixture represented by
+`tests/external/OpaqueFixture.lean`, importing only `Sealean.External`,
+supplying its own layout registry, typedef entry, opaque primitive contract,
+explicit realization witness and named assumption, importing the frozen local
+C helper bytes through the public registry-aware pinned C-text command, proving
+the registry-aware single-thread theorem for the emitted helper, composing it
+through `composeExternalWith`, and inspecting the trust boundary and named
+assumption accessors.
+
+**External boundary.** Public `Sealean.External` facade elaboration and API:
+`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`,
+`composedWith_single_thread`, `composedWith_assumption_visible`,
+`composedWith_assumption_post`, `composedWith_modeled_no_assumption`,
+`composedWith_opaque_no_transition`, `composedWith_boundary_assumptions`;
+`Sealean.C.Source.CReturnsWith` and `AllMaximalSourceRunsReturnWith` consumed
+through the external surface; `pinnedSliceProgramWithExtern` with
+`ExternalInputs`, `LayoutRegistry`, `OpaquePrimitive`, `declareOpaque`,
+`addOpaque`, `defaultExternRegistry`, `ExternContract.Realized`,
+`NamedAssumption`, `TrustBoundary`/`trustBoundary`; and the emitted
+`ExternalOpaqueBody` program with its generated `_check`, `_typed` and
+`_mutation` theorems. No external network, clock, model or runtime is touched.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/external/fixtures/opaque_helper.c.i` | reused frozen E3 helper bytes read-only by `include_str` |
+| `tests/external/OpaqueFixture.lean` | external-only fixture declaring `opaqueLayout`, `opaqueTypes`, `opaqueInputs`, `opaqueAdd`, `opaqueAddEntry`, `opaqueAddContract`, `opaqueRegistry`, `opaqueAdd_realized`, `opaqueNamedAssumption`, the pinned command `pinnedSliceProgramWithExtern ExternalOpaqueBody`, the registry-aware run proof and composition `opaqueComposedResult` |
+| `tests/external/Run.lean` | existing E1/E2 rows plus rows `e4-opaque-body-route`, `e4-single-thread-theorem`, `e4-trust-boundary-visibility`, `e4-composed-accessors` |
+| `tests/external/DeclarationCheck.lean` | environment inspection of the public registry-aware declarations, fixture theorems, and generated program/theorem types |
+| `tests/external/AxiomCheck.lean`, `tests/external/check.sh` | axiom census, scans and staging/summoning driver |
+| `Sealean/C/Source/SourceRun.lean`, `Sealean/External/Compose.lean`, `Sealean/C/Source/PinnedSlice.lean` | the subject under test |
+
+**Observable outcome.** `OpaqueFixture.lean` elaborates with only
+`import Sealean.External` and no manual `Program`/`SFunc`/`.externCall` AST in
+code (comments stripped by the same-detector scan). It declares the opaque
+primitive `external_opaque_add` (`params := [.size, .size]`, `result := .u64`,
+two-integer precondition, deterministic-sum-on-unchanged-heap postcondition,
+`effect := {}`, `assumptionId := "external.assumption.opaque_add"`), the
+explicit `opaqueAdd_realized : opaqueAddContract.Realized` witness,
+`opaqueRegistry = addOpaque defaultExternRegistry opaqueAdd`, and
+`opaqueNamedAssumption`. The command emits `ExternalOpaqueBody` and its mutant
+from the frozen E3 helper bytes with mutation
+`external_opaque_add(x, 7)` -> `external_opaque_add(x, 8)`. The emitted helper
+has function `helper` carrying `.externCall "external_opaque_add"` with two
+arguments and no `.call` to that name; the mutant differs and also carries the
+extern call. The fixture proves
+`ExternalOpaqueBody_returns_undef_heap` and `ExternalOpaqueBody_single_thread`
+with `opaqueAdmits args _ := ∃ k, args = [.int k]`, composes through
+`composeExternalWith`, and exposes the named-assumption pair
+`("external_opaque_add", "external.assumption.opaque_add")` in
+`opaqueComposedResult.boundary.assumptions = opaqueRegistry.assumptions`, the
+postcondition witness yielding `.int 7` with `Mem.empty` unchanged for
+`[.int 3, .int 4]`, modeled entries with `assumptionId? = none`, opaque entries
+with no `exec?` and no `toKernel`, and every composed accessor theorem. Every
+new/fixture theorem reports only `{propext, Classical.choice, Quot.sound}` with
+no `sorryAx`, no `sorry` and no `native_decide`.
+
+**Rows.** `Run.lean` prints the nine existing E1/E2 rows unchanged plus
+`PASS e4-opaque-body-route`, `PASS e4-single-thread-theorem`,
+`PASS e4-trust-boundary-visibility`, `PASS e4-composed-accessors` and
+`13 passed, 0 failed`; a row failure prints `FAIL e4-...: <detail>` on stderr
+and exits 1; usage sets exit 2. `check.sh` default mode also prints
+`PASS control-e4-manual-ast-scan`, `PASS e4-no-manual-externcall-ast`,
+`PASS e4-fixture`, the existing declaration/axiom checks and `PASS e3-check`
+after summoning `check-e3.sh` unchanged.
+
+**Focused command** (from the repository root):
+
+```sh
+nix develop "path:$PWD" -c bash tests/external/check.sh
+```
+
+**Mock shape.** Pure Lean `ExternalInputs`, `LayoutRegistry`,
+`OpaquePrimitive`/`ExternRegistry` values, an explicit `opaqueAdd_realized`
+`Realized` witness, modeled shipped entries from `defaultExternRegistry`, and
+local C bytes read by `include_str` from the frozen E3 fixture; no executed
+opaque implementation, no external system, model, network, clock or runtime.
+`OpaqueFixture.lean` performs no IO; row printing in `Run.lean` and environment
+inspection in `DeclarationCheck.lean` are harness-only; no `native_decide`, no
+`sorry`.

@@ -12,6 +12,7 @@ mismatch.
 import Lean
 import Sealean.External
 import Fixture
+import OpaqueFixture
 
 open Lean Elab Command Meta
 
@@ -31,7 +32,17 @@ private def publicConstants : List Name :=
    ``Sealean.External.NamedAssumption,
    ``Sealean.External.SingleThreadTheorem,
    ``Sealean.External.ComposedResult,
-   ``Sealean.External.composeExternal]
+   ``Sealean.External.composeExternal,
+   ``Sealean.External.SingleThreadTheoremWith,
+   ``Sealean.External.ComposedResultWith,
+   ``Sealean.External.composeExternalWith,
+   ``Sealean.C.Source.CallStepAdmissible,
+   ``Sealean.C.Source.SStepAssumed,
+   ``Sealean.C.Source.SRunWith,
+   ``Sealean.C.Source.SHaltsToWith,
+   ``Sealean.C.Source.SDivergesWith,
+   ``Sealean.C.Source.CReturnsWith,
+   ``Sealean.C.Source.AllMaximalSourceRunsReturnWith]
 
 private def publicTheorems : List Name :=
   [``Sealean.External.declareOpaque_shape,
@@ -49,7 +60,20 @@ private def publicTheorems : List Name :=
    ``Sealean.External.composed_assumption_visible,
    ``Sealean.External.composed_assumption_post,
    ``Sealean.External.composed_modeled_no_assumption,
-   ``Sealean.External.composed_opaque_no_transition]
+   ``Sealean.External.composed_opaque_no_transition,
+   ``Sealean.C.Source.ssStepAssumed_of_step,
+   ``Sealean.C.Source.ssStepAssumed_admissible,
+   ``Sealean.C.Source.ssStepAssumed_iff_sStepWith_of_not_externCall,
+   ``Sealean.C.Source.callStepAdmissible_opaque_iff,
+   ``Sealean.C.Source.callStepAdmissible_opaque_witness,
+   ``Sealean.C.Source.no_fault_ssStepAssumed_of_opaque_witness,
+   ``Sealean.C.Source.ssStepAssumed_of_externOpaque,
+   ``Sealean.External.composedWith_single_thread,
+   ``Sealean.External.composedWith_assumption_visible,
+   ``Sealean.External.composedWith_assumption_post,
+   ``Sealean.External.composedWith_modeled_no_assumption,
+   ``Sealean.External.composedWith_opaque_no_transition,
+   ``Sealean.External.composedWith_boundary_assumptions]
 
 private def fixtureTheorems : List Name :=
   [Name.mkSimple "ExternalBody_check",
@@ -71,7 +95,23 @@ private def fixtureTheorems : List Name :=
    Name.mkSimple "externalNamedAssumptionFacts",
    Name.mkSimple "externalNamedAssumptionPost",
    Name.mkSimple "externalComposedPostWitness",
-   Name.mkSimple "externalAccessorFacts"]
+   Name.mkSimple "externalAccessorFacts",
+   Name.mkSimple "opaqueAdd_trust",
+   Name.mkSimple "opaqueAdd_realized",
+   Name.mkSimple "opaqueRegistry_assumptions_eq",
+   Name.mkSimple "ExternalOpaqueBody_returns_undef_heap",
+   Name.mkSimple "ExternalOpaqueBody_single_thread",
+   Name.mkSimple "opaqueComposed_boundary_eq",
+   Name.mkSimple "opaqueComposed_assumptions_eq",
+   Name.mkSimple "opaqueComposed_registry_eq",
+   Name.mkSimple "opaqueComposed_single_thread_eq",
+   Name.mkSimple "opaqueComposed_single_thread_claim",
+   Name.mkSimple "opaqueComposed_assumption_visible",
+   Name.mkSimple "opaqueComposed_named_assumption_in_boundary",
+   Name.mkSimple "opaqueComposed_boundary_assumptions",
+   Name.mkSimple "opaqueComposed_assumption_post",
+   Name.mkSimple "opaqueComposed_modeled_no_assumption",
+   Name.mkSimple "opaqueComposed_opaque_no_transition"]
 
 private def suffixName (n : Name) (suffix : String) : Name :=
   Name.mkSimple (n.toString ++ suffix)
@@ -91,6 +131,17 @@ private def expectDefn (env : Environment) (name : Name) : CommandElabM Unit := 
         fail s!"{name} is not a reducible `.abbrev` definition"
       unless d.safety == .safe do
         fail s!"{name} is not a safe definition"
+  | some _ => fail s!"{name} is not a definition"
+
+private def expectDefnTyped (env : Environment) (name : Name) (tyName : Name) :
+    CommandElabM Unit := do
+  match env.find? name with
+  | none => fail s!"{name} is missing"
+  | some (.defnInfo d) =>
+      let ok ← liftTermElabM do
+        withTransparency .all <| isDefEq d.type (mkConst tyName)
+      unless ok do
+        fail s!"{name} type is not definitionally equal to {tyName}"
   | some _ => fail s!"{name} is not a definition"
 
 private def expectThm (env : Environment) (name : Name) :
@@ -124,6 +175,40 @@ private def expectType (env : Environment) (name : Name)
   unless ok do
     fail s!"{name} type is not the promised type"
 
+private def verdictExprWithExtern (progName layoutName registryName : Name) : Expr :=
+  mkApp3 (mkConst ``Sealean.C.Source.checkProgramWithExtern)
+    (mkConst layoutName) (mkConst registryName) (mkConst progName)
+
+private def okUnitExpr : Expr :=
+  mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) (mkConst ``Unit)
+    (mkConst ``Unit.unit)
+
+private def typingExprWithExtern (progName layoutName registryName : Name) : Expr :=
+  mkApp3 (mkConst ``Sealean.C.Source.ProgramTypingWithExtern)
+    (mkConst layoutName) (mkConst registryName) (mkConst progName)
+
+private def checkGeneratedOpaque (env : Environment) : CommandElabM Unit := do
+  let body := Name.mkSimple "ExternalOpaqueBody"
+  let mutant := suffixName body "_mutant"
+  let layout := Name.mkSimple "opaqueLayout"
+  let registry := Name.mkSimple "opaqueRegistry"
+  expectDefn env body
+  expectDefn env mutant
+  expectType env (suffixName body "_check") do
+    mkEq (verdictExprWithExtern body layout registry) okUnitExpr
+  expectType env (suffixName mutant "_check") do
+    mkEq (verdictExprWithExtern mutant layout registry) okUnitExpr
+  expectType env (suffixName body "_typed") do
+    pure (typingExprWithExtern body layout registry)
+  expectType env (suffixName mutant "_typed") do
+    pure (typingExprWithExtern mutant layout registry)
+  expectType env (suffixName body "_mutation")
+    (mutationExpr body mutant)
+  expectType env (Name.mkSimple "ExternalOpaqueBody_single_thread") do
+    pure (mkApp4 (mkConst ``Sealean.External.SingleThreadTheoremWith)
+      (mkConst registry) (mkConst body) (mkStrLit "helper")
+      (mkConst (Name.mkSimple "opaqueAdmits")))
+
 private def checkGenerated (env : Environment) : CommandElabM Unit := do
   let mutantName := suffixName externalBody "_mutant"
   expectDefn env externalBody
@@ -148,7 +233,12 @@ elab "checkExternalDeclarations" : command => do
     discard <| expectThm env name
   for name in fixtureTheorems do
     discard <| expectThm env name
+  expectDefnTyped env (Name.mkSimple "opaqueLayout")
+    ``Sealean.C.Source.LayoutRegistry
+  expectDefnTyped env (Name.mkSimple "opaqueRegistry")
+    ``Sealean.C.Source.ExternRegistry
   checkGenerated env
+  checkGeneratedOpaque env
   liftIO <| IO.println "PASS declaration-contract"
 
 end DeclarationCheck

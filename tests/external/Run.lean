@@ -8,6 +8,7 @@
 -/
 import Sealean.External
 import Fixture
+import OpaqueFixture
 
 open Sealean
 open Sealean.External
@@ -357,6 +358,144 @@ private def e2ComposedAccessorsRow : Except String Unit := do
       expectTrue "composed modeled entry has no transition" (optIsSome e.exec?)
       expectTrue "composed modeled entry has no kernel" (optIsSome e.toKernel)
 
+/-! ## E4 rows -/
+
+private def externCallsOfStmt :
+    SStmt → List (String × List SExpr × Option (String × STy))
+  | .externCall name args dest => [(name, args, dest)]
+  | .seq a b => externCallsOfStmt a ++ externCallsOfStmt b
+  | .block body => externCallsOfStmt body
+  | .ite _ t e => externCallsOfStmt t ++ externCallsOfStmt e
+  | .loop _ body => externCallsOfStmt body
+  | _ => []
+
+private def hasExternCall (name : String) (argCount : Nat) (body : SStmt) : Bool :=
+  (externCallsOfStmt body).any fun (n, args, _) =>
+    n == name && args.length == argCount
+
+private def hasCallTo (name : String) (body : SStmt) : Bool :=
+  (body.callSites.map (·.1)).contains name
+
+private def bodyOf? (p : Program) (fn : String) : Option SStmt :=
+  (p.lookup fn).map (·.body)
+
+private def externCallIn (p : Program) (fn name : String) (argCount : Nat) : Bool :=
+  match bodyOf? p fn with
+  | none => false
+  | some body => hasExternCall name argCount body
+
+private def noSourceCallIn (p : Program) (fn name : String) : Bool :=
+  match bodyOf? p fn with
+  | none => false
+  | some body => !hasCallTo name body
+
+private def e4OpaqueBodyRouteRow : Except String Unit := do
+  let _ : Not (ExternalOpaqueBody = ExternalOpaqueBody_mutant) :=
+    ExternalOpaqueBody_mutation
+  let _ : checkProgramWithExtern opaqueLayout opaqueRegistry ExternalOpaqueBody =
+      .ok () := ExternalOpaqueBody_check
+  let _ : ProgramTypingWithExtern opaqueLayout opaqueRegistry ExternalOpaqueBody :=
+    ExternalOpaqueBody_typed
+  let _ : checkProgramWithExtern opaqueLayout opaqueRegistry ExternalOpaqueBody_mutant =
+      .ok () := ExternalOpaqueBody_mutant_check
+  let _ : ProgramTypingWithExtern opaqueLayout opaqueRegistry ExternalOpaqueBody_mutant :=
+    ExternalOpaqueBody_mutant_typed
+  expectTrue "opaque helper function names differ"
+    (ExternalOpaqueBody.funcs.map (·.name) == ["helper"])
+  expectTrue "opaque helper body lacks external_opaque_add extern call with two args"
+    (externCallIn ExternalOpaqueBody "helper" "external_opaque_add" 2)
+  expectTrue "opaque helper body contains a source call to external_opaque_add"
+    (noSourceCallIn ExternalOpaqueBody "helper" "external_opaque_add")
+  expectTrue "opaque helper mutant function names differ"
+    (ExternalOpaqueBody_mutant.funcs.map (·.name) == ["helper"])
+  expectTrue "opaque helper mutant body lacks external_opaque_add extern call with two args"
+    (externCallIn ExternalOpaqueBody_mutant "helper" "external_opaque_add" 2)
+  expectTrue "opaque helper mutant body contains a source call to external_opaque_add"
+    (noSourceCallIn ExternalOpaqueBody_mutant "helper" "external_opaque_add")
+  expectTrue "opaque helper mutant equals program"
+    (decide (ExternalOpaqueBody ≠ ExternalOpaqueBody_mutant))
+
+private def e4SingleThreadRow : Except String Unit := do
+  let _ : opaqueAdmits [.int 5] Mem.empty := ⟨5, rfl⟩
+  let _ := ExternalOpaqueBody_returns_undef_heap
+  let _ := ExternalOpaqueBody_single_thread
+  let _ := opaqueComposed_single_thread_claim
+  expectTrue "opaque helper lookup differs"
+    (match ExternalOpaqueBody.lookup "helper" with
+     | none => false
+     | some f => f.name == "helper")
+  match opaqueRegistry.lookup "external_opaque_add" with
+  | none => throw "external_opaque_add missing from opaque registry"
+  | some e =>
+      expectTrue "opaque entry assumption id differs"
+        (decide (e.assumptionId? = some "external.assumption.opaque_add"))
+      expectTrue "opaque entry has an executable transition" (optIsNone e.exec?)
+      expectTrue "opaque entry has a verified kernel" (optIsNone e.toKernel)
+
+private def e4TrustBoundaryRow : Except String Unit := do
+  let r := opaqueComposedResult
+  let _ := opaqueComposed_boundary_eq
+  let _ := opaqueComposed_assumptions_eq
+  let _ := opaqueComposed_assumption_visible
+  let _ := opaqueComposed_named_assumption_in_boundary
+  let _ := opaqueComposed_boundary_assumptions
+  expectTrue "composed boundary assumptions differ from trustBoundary"
+    (decide (r.boundary.assumptions = (trustBoundary opaqueRegistry).assumptions))
+  expectTrue "composed boundary assumptions differ from registry assumptions"
+    (decide (r.boundary.assumptions = opaqueRegistry.assumptions))
+  expectTrue "composed boundary assumptions differ from expected pair list"
+    (decide (r.boundary.assumptions =
+      [("external_opaque_add", "external.assumption.opaque_add")]))
+  expectTrue "composed boundary lacks the named opaque pair"
+    (decide (("external_opaque_add", "external.assumption.opaque_add") ∈
+      r.boundary.assumptions))
+  expectTrue "composed boundary modeled differs from trustBoundary"
+    (decide (r.boundary.modeled = (trustBoundary opaqueRegistry).modeled))
+
+private def modeledNoAssumptionOk (e : ExternEntry) : Bool :=
+  match e.contract.trust with
+  | .modeled => optIsNone e.assumptionId?
+  | .assumed _ => true
+
+private def e4ComposedAccessorsRow : Except String Unit := do
+  let r := opaqueComposedResult
+  let _ : SingleThreadTheoremWith opaqueRegistry ExternalOpaqueBody "helper"
+      opaqueAdmits := opaqueComposed_single_thread_claim
+  let _ : (opaqueNamedAssumption.name, opaqueNamedAssumption.id) ∈
+      r.boundary.assumptions := opaqueComposed_assumption_visible
+  let _ : ∃ v m',
+      opaqueNamedAssumption.contract.post [.int 3, .int 4] Mem.empty v m' ∧
+        v = .int 7 ∧ m' = Mem.empty := opaqueComposed_assumption_post
+  let _ : ∀ e ∈ opaqueRegistry, e.contract.trust = .modeled →
+      e.assumptionId? = none := opaqueComposed_modeled_no_assumption
+  let _ : ∀ e ∈ opaqueRegistry, ∀ id, e.contract.trust = .assumed id →
+      e.exec? = none ∧ e.toKernel = none := opaqueComposed_opaque_no_transition
+  let _ : r.boundary.assumptions = opaqueRegistry.assumptions :=
+    opaqueComposed_boundary_assumptions
+  expectTrue "modeled entry in composed registry carries an assumption id"
+    (r.registry.all modeledNoAssumptionOk)
+  match r.assumptions with
+  | [a] =>
+      expectTrue "carried assumption name differs"
+        (decide (a.name = "external_opaque_add"))
+      expectTrue "carried assumption id differs"
+        (decide (a.id = "external.assumption.opaque_add"))
+      expectTrue "carried assumption contract name differs"
+        (decide (a.contract.name = a.name))
+      expectTrue "carried assumption trust differs"
+        (decide (a.contract.trust = .assumed a.id))
+  | _ => throw s!"expected one carried named assumption, got {r.assumptions.length}"
+  let _ : ∃ v m',
+      opaqueNamedAssumption.contract.post [.int 3, .int 4] Mem.empty v m' ∧
+        v = .int 7 ∧ m' = Mem.empty := opaqueComposed_assumption_post
+  expectTrue "named assumption precondition false"
+    (opaqueNamedAssumption.contract.pre [.int 3, .int 4] Mem.empty)
+  match r.registry.lookup "external_opaque_add" with
+  | none => throw "composed registry lost the opaque entry"
+  | some e =>
+      expectTrue "composed opaque entry has a transition" (optIsNone e.exec?)
+      expectTrue "composed opaque entry has a kernel" (optIsNone e.toKernel)
+
 /-! ## Entry point -/
 
 private def usage : String := "usage: Run.lean [--help]"
@@ -378,6 +517,10 @@ private def runAll : IO UInt32 := do
   t ← pureRow t "e2-addOpaque-precedence" e2PrecedenceRow
   t ← pureRow t "e2-named-assumption-and-post" e2NamedAssumptionRow
   t ← pureRow t "e2-composed-accessors" e2ComposedAccessorsRow
+  t ← pureRow t "e4-opaque-body-route" e4OpaqueBodyRouteRow
+  t ← pureRow t "e4-single-thread-theorem" e4SingleThreadRow
+  t ← pureRow t "e4-trust-boundary-visibility" e4TrustBoundaryRow
+  t ← pureRow t "e4-composed-accessors" e4ComposedAccessorsRow
   IO.println s!"{t.passed} passed, {t.failed} failed"
   return if t.failed = 0 then 0 else 1
 

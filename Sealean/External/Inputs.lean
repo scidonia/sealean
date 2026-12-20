@@ -10,6 +10,7 @@ existing `Sealean.C.Source.SliceInputs` shape for `readPinnedSlice` and the
 expansion is added: those remain the pinned-slice reader's explicit inputs.
 -/
 import Sealean.C.Source.PinnedSlice
+import Sealean.C.Source.Candidate
 
 namespace Sealean.External
 
@@ -31,5 +32,17 @@ def ExternalInputs.toSliceInputs (inputs : ExternalInputs) : SliceInputs :=
     types := inputs.types
     macros := inputs.macros
     layout := inputs.layout }
+
+/-- Read a source-pinned slice under the supplied extern contract registry. -/
+def readExternalPinnedSlice (registry : ExternRegistry) (req : PinnedSliceRequest) :
+    Except SliceError PinnedSliceResult :=
+  readPinnedSliceWithExtern registry req
+
+/-- Parse, translate and type-check a candidate translation unit under the
+supplied layout and extern contract registries. -/
+def importExternalCandidate (registry : ExternRegistry) (layout : LayoutRegistry)
+    (entry : String) (sig : List STy × STy) (src : String) :
+    Except CandidateError Program :=
+  importCandidateWithExtern layout registry entry sig src
 
 end Sealean.External

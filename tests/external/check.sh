@@ -113,6 +113,35 @@ if [ "$mode" = docs ]; then
     ComposedResult
     composeExternal
     checkProgramWith
+    checkProgramWithExtern
+    ProgramTypingWithExtern
+    inferProgramWithExtern
+    translateUnitWithExtern
+    pinnedSliceProgramWithExtern
+    readPinnedSliceWithExtern
+    candidateProgramWithExtern
+    importCandidateWithExtern
+    readExternalPinnedSlice
+    importExternalCandidate
+    CallStepAdmissible
+    SStepAssumed
+    SRunWith
+    SHaltsToWith
+    SDivergesWith
+    CReturnsWith
+    AllMaximalSourceRunsReturnWith
+    SingleThreadTheoremWith
+    ComposedResultWith
+    composeExternalWith
+    composedWith_single_thread
+    composedWith_assumption_visible
+    composedWith_assumption_post
+    composedWith_modeled_no_assumption
+    composedWith_opaque_no_transition
+    composedWith_boundary_assumptions
+    registry_eq
+    boundary_eq
+    assumption_registered
     README.md
     docs/contract-interface.md
     tests/external/check.sh
@@ -153,14 +182,20 @@ if [ "$mode" = docs ]; then
     '`SingleThreadTheorem` has no concurrency premise and no concurrency conclusion, and this interface adds no thread, weak-memory, atomic, `volatile` or runtime semantics or dependency.'
     'Opaque primitive contracts remain assumptions: `ExternContract.Realized` is an explicit caller hypothesis, the primitive is neither proved nor executed by SeaLean, and the trust-boundary metadata records the assumption without discharging it.'
     'No compiler, lowering, LLVM, ABI, machine-code or C-source correspondence is claimed; the admitted-C frontend remains trusted and unchanged.'
-    'No C-text route is provided for downstream opaque names'
+    'Source-pinned and candidate C helpers calling declared opaque primitive names translate through the registry-aware C-text route (`translateUnitWithExtern`, `pinnedSliceProgramWithExtern`/`readPinnedSliceWithExtern`, `candidateProgramWithExtern`/`importCandidateWithExtern`, exposed downstream as `readExternalPinnedSlice` and `importExternalCandidate`) with no manually constructed `.externCall` AST.'
+    '`SStepAssumed R s o` is `SStepWith R s o ∧ CallStepAdmissible R s o`.'
+    '`CReturnsWith` and `AllMaximalSourceRunsReturnWith` carry the same existence, terminal-uniqueness, fault-freedom and non-divergence conjuncts as `CReturns` and `AllMaximalSourceRunsReturn`, over `SHaltsToWith`/`SRunWith`/`SDivergesWith`; the relation itself claims no determinism.'
+    'The `registry_eq`, `boundary_eq`, `assumption_registered` and `assumption_visible` fields are type-level invariants of the public structure: every public `ComposedResultWith R` construction binds `registry = R`, `boundary = trustBoundary R`, and every carried assumption to a matching opaque entry in `R`, so a structure literal cannot pair a theorem over `R` with a different registry or boundary or with an assumption absent from `R`.'
+    'The evidence requires each named assumption to name an opaque entry in `R` whose contract, id and trust label agree with the assumption.'
+    'Legacy `translateUnitWith`/`translateUnit` still resolve calls through `libSig` alone.'
     "No automatic proof of an imported body's \`SingleThreadTheorem\` is claimed"
   )
   readme_clauses=(
     '`Sealean.External` is the stable downstream contract interface for external proof layers.'
     'through `ExternalInputs` (converted unchanged to `SliceInputs`), declares an opaque primitive with `OpaquePrimitive`, imports a small admitted body through the existing pinned-slice or candidate entry points, and consumes and composes the body'\''s sequential `SingleThreadTheorem` with `NamedAssumption` values and `TrustBoundary` metadata through `composeExternal`.'
     'Opaque primitives are Lean-level contracts carrying an explicit assumption id and an explicit `ExternContract.Realized` hypothesis; the interface records assumptions and never discharges them.'
-    'It adds no new semantics or dependency: the model remains single-threaded and sequential only, with no concurrency, thread, weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or C-source correspondence is claimed; downstream opaque names have no C-text route.'
+    'It adds no new semantics or dependency: the model remains single-threaded and sequential only, with no concurrency, thread, weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or C-source correspondence is claimed.'
+    'Source-pinned or candidate C helpers calling declared opaque primitives translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) with no manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) consumes that semantics while keeping named assumptions visible in the trust boundary.'
   )
   readme_links=(
     '[docs/contract-interface.md](docs/contract-interface.md)'
@@ -230,13 +265,13 @@ if [ "$mode" = docs ]; then
     if [ "$page" = docs/contract-interface.md ]; then
       page_tokens=("${docs_tokens[@]}")
       page_clauses=("${docs_clauses[@]}")
-      needle='`SingleThreadTheorem` has no concurrency premise and no concurrency conclusion, and this interface adds no thread, weak-memory, atomic, `volatile` or runtime semantics or dependency.'
-      replacement='`SingleThreadTheorem` has a concurrency premise and a concurrency conclusion, and this interface adds thread, weak-memory, atomic, `volatile` or runtime semantics or dependency.'
+      needle='Source-pinned and candidate C helpers calling declared opaque primitive names translate through the registry-aware C-text route (`translateUnitWithExtern`, `pinnedSliceProgramWithExtern`/`readPinnedSliceWithExtern`, `candidateProgramWithExtern`/`importCandidateWithExtern`, exposed downstream as `readExternalPinnedSlice` and `importExternalCandidate`) with no manually constructed `.externCall` AST.'
+      replacement='Source-pinned and candidate C helpers calling declared opaque primitive names require manually constructed `.externCall` AST instead of the registry-aware C-text route (`translateUnitWithExtern`, `pinnedSliceProgramWithExtern`/`readPinnedSliceWithExtern`, `candidateProgramWithExtern`/`importCandidateWithExtern`, exposed downstream as `readExternalPinnedSlice` and `importExternalCandidate`).'
     else
       page_tokens=("${readme_tokens[@]}")
       page_clauses=("${readme_clauses[@]}")
-      needle='It adds no new semantics or dependency: the model remains single-threaded and sequential only, with no concurrency, thread, weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or C-source correspondence is claimed; downstream opaque names have no C-text route.'
-      replacement='It adds new semantics or dependency: the model remains single-threaded and sequential only, with concurrency, thread, weak-memory, atomic or runtime semantics, and a compiler, lowering, ABI or C-source correspondence is claimed; downstream opaque names have a C-text route.'
+      needle='Source-pinned or candidate C helpers calling declared opaque primitives translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) with no manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) consumes that semantics while keeping named assumptions visible in the trust boundary.'
+      replacement='Source-pinned or candidate C helpers calling declared opaque primitives do not translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) and require manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) does not consume that semantics and drops named assumptions from the trust boundary.'
     fi
     if [ ! -f "$page" ]; then
       echo "FAIL docs-controls: cannot read $page" >&2
@@ -312,6 +347,7 @@ library_lean=(
 owned_lean=(
   "${library_lean[@]}"
   tests/external/Fixture.lean
+  tests/external/OpaqueFixture.lean
   tests/external/DeclarationCheck.lean
   tests/external/Run.lean
   tests/external/AxiomCheck.lean
@@ -355,6 +391,12 @@ sorry_scan_file() {
 forbidden_scan_file() {
   code_only "$1" | grep -nE \
     '(^|[^A-Za-z0-9_])(IO|ST|Task|Thread|unsafe|native_decide|thread|atomic|volatile|concurrency|concurrent|runtime|mutex|race|Mutex|Atomic|Volatile|Concurrency|Concurrent|Runtime|Race)([^A-Za-z0-9_]|$)' || true
+}
+
+manual_ast_scan_file() {
+  code_only "$1" | grep -nE \
+    '(^|[^A-Za-z0-9_])(externCall|funcs[[:space:]]*:=|Program[[:space:]]*\.[[:space:]]*mk)([^A-Za-z0-9_]|$)' \
+    || true
 }
 
 library_import_hits() {
@@ -415,6 +457,40 @@ census=(
   externalNamedAssumptionPost
   externalComposedPostWitness
   externalAccessorFacts
+  Sealean.C.Source.ssStepAssumed_of_step
+  Sealean.C.Source.ssStepAssumed_admissible
+  Sealean.C.Source.ssStepAssumed_iff_sStepWith_of_not_externCall
+  Sealean.C.Source.callStepAdmissible_opaque_iff
+  Sealean.C.Source.callStepAdmissible_opaque_witness
+  Sealean.C.Source.no_fault_ssStepAssumed_of_opaque_witness
+  Sealean.C.Source.ssStepAssumed_of_externOpaque
+  Sealean.External.composedWith_single_thread
+  Sealean.External.composedWith_assumption_visible
+  Sealean.External.composedWith_assumption_post
+  Sealean.External.composedWith_modeled_no_assumption
+  Sealean.External.composedWith_opaque_no_transition
+  Sealean.External.composedWith_boundary_assumptions
+  ExternalOpaqueBody_check
+  ExternalOpaqueBody_typed
+  ExternalOpaqueBody_mutant_check
+  ExternalOpaqueBody_mutant_typed
+  ExternalOpaqueBody_mutation
+  opaqueAdd_trust
+  opaqueAdd_realized
+  opaqueRegistry_assumptions_eq
+  ExternalOpaqueBody_returns_undef_heap
+  ExternalOpaqueBody_single_thread
+  opaqueComposed_boundary_eq
+  opaqueComposed_assumptions_eq
+  opaqueComposed_registry_eq
+  opaqueComposed_single_thread_eq
+  opaqueComposed_single_thread_claim
+  opaqueComposed_assumption_visible
+  opaqueComposed_named_assumption_in_boundary
+  opaqueComposed_boundary_assumptions
+  opaqueComposed_assumption_post
+  opaqueComposed_modeled_no_assumption
+  opaqueComposed_opaque_no_transition
 )
 
 # Check one axiom census report against the expected declaration names.
@@ -472,6 +548,19 @@ if [ -n "$(forbidden_scan_file "$stage/controls/forbidden_hit.lean")" ] \
   echo "PASS control-forbidden-scan"
 else
   echo "FAIL control-forbidden-scan: synthetic forbidden token or clean declaration behaved unexpectedly" >&2
+  status=1
+fi
+
+printf '%s\n' 'def bad : Program := { funcs := [{ name := "helper", ret := .void, params := [], body := SStmt.externCall "external_opaque_add" [] none }] }' \
+  > "$stage/controls/e4_manual_hit.lean"
+printf '%s\n' 'def clean : Nat := 1' > "$stage/controls/e4_manual_clean.lean"
+printf '%s\n' '-- externCall' '/- externCall -/' > "$stage/controls/e4_manual_comment.lean"
+if [ -n "$(manual_ast_scan_file "$stage/controls/e4_manual_hit.lean")" ] \
+    && [ -z "$(manual_ast_scan_file "$stage/controls/e4_manual_clean.lean")" ] \
+    && [ -z "$(manual_ast_scan_file "$stage/controls/e4_manual_comment.lean")" ]; then
+  echo "PASS control-e4-manual-ast-scan"
+else
+  echo "FAIL control-e4-manual-ast-scan: synthetic manual-AST hit or clean/comment controls behaved unexpectedly" >&2
   status=1
 fi
 
@@ -540,7 +629,7 @@ else
   status=1
 fi
 
-scan_lean=("${library_lean[@]}" tests/external/Fixture.lean)
+scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean)
 forbidden_hits=0
 for f in "${scan_lean[@]}"; do
   hits=$(forbidden_scan_file "$f")
@@ -565,9 +654,23 @@ if [ "$fixture_imports" != "import Sealean.External" ]; then
   echo "FAIL import-scan: Fixture.lean must import only Sealean.External (got: ${fixture_imports:-none})" >&2
   import_hits=1
 fi
+opaque_fixture_imports=$(fixture_imports_of tests/external/OpaqueFixture.lean)
+if [ "$opaque_fixture_imports" != "import Sealean.External" ]; then
+  echo "FAIL import-scan: OpaqueFixture.lean must import only Sealean.External (got: ${opaque_fixture_imports:-none})" >&2
+  import_hits=1
+fi
 if [ "$forbidden_hits" -eq 0 ] && [ "$import_hits" -eq 0 ]; then
   echo "PASS forbidden-scan"
 else
+  status=1
+fi
+
+e4_ast_hits=$(manual_ast_scan_file tests/external/OpaqueFixture.lean)
+if [ -z "$e4_ast_hits" ]; then
+  echo "PASS e4-no-manual-externcall-ast"
+else
+  echo "FAIL e4-no-manual-externcall-ast: manual AST construction in tests/external/OpaqueFixture.lean" >&2
+  printf '%s\n' "$e4_ast_hits" | sed "s|^|tests/external/OpaqueFixture.lean:|" >&2
   status=1
 fi
 
@@ -590,9 +693,26 @@ else
   echo "PASS fixture"
 fi
 
+e4_fixture_ok=1
+if ! "$LAKE" env lean -R tests/external \
+    -o "$stage/leanlib/OpaqueFixture.olean" \
+    -i "$stage/leanlib/OpaqueFixture.ilean" \
+    tests/external/OpaqueFixture.lean; then
+  echo "FAIL e4-fixture: OpaqueFixture.lean failed to elaborate" >&2
+  e4_fixture_ok=0
+  status=1
+else
+  echo "PASS e4-fixture"
+fi
+
+fixtures_ok=1
+if [ "$fixture_ok" -eq 0 ] || [ "$e4_fixture_ok" -eq 0 ]; then
+  fixtures_ok=0
+fi
+
 lean_path="$stage/leanlib:$("$LAKE" env printenv LEAN_PATH)"
 
-if [ "$fixture_ok" -eq 1 ]; then
+if [ "$fixtures_ok" -eq 1 ]; then
   if ! decl_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/external/DeclarationCheck.lean 2>&1); then
     printf '%s\n' "$decl_out"
@@ -607,7 +727,7 @@ if [ "$fixture_ok" -eq 1 ]; then
   fi
 fi
 
-if [ "$fixture_ok" -eq 1 ]; then
+if [ "$fixtures_ok" -eq 1 ]; then
   rows_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean --run tests/external/Run.lean 2>&1)
   rows_rc=$?
   printf '%s\n' "$rows_out"
@@ -624,9 +744,21 @@ if [ "$fixture_ok" -eq 1 ]; then
     echo "FAIL rows-coverage: expected at least one PASS e2- row" >&2
     status=1
   fi
+  e4_rows_ok=1
+  for row in e4-opaque-body-route e4-single-thread-theorem \
+      e4-trust-boundary-visibility e4-composed-accessors; do
+    if ! printf '%s' "$rows_out" | grep -qx "PASS ${row}"; then
+      e4_rows_ok=0
+    fi
+  done
+  if [ "$e4_rows_ok" -eq 0 ] \
+      || ! printf '%s' "$rows_out" | grep -qx "13 passed, 0 failed"; then
+    echo "FAIL rows-coverage: expected PASS e4-opaque-body-route, PASS e4-single-thread-theorem, PASS e4-trust-boundary-visibility, PASS e4-composed-accessors and 13 passed, 0 failed" >&2
+    status=1
+  fi
 fi
 
-if [ "$fixture_ok" -eq 1 ]; then
+if [ "$fixtures_ok" -eq 1 ]; then
   if ! ax_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/external/AxiomCheck.lean 2>&1); then
     printf '%s\n' "$ax_out"
@@ -640,6 +772,18 @@ if [ "$fixture_ok" -eq 1 ]; then
       status=1
     fi
   fi
+fi
+
+e3_out=$(bash tests/external/check-e3.sh 2>&1)
+e3_rc=$?
+printf '%s\n' "$e3_out"
+if [ "$e3_rc" -eq 2 ]; then
+  exit 2
+elif [ "$e3_rc" -ne 0 ]; then
+  echo "FAIL e3-check: check-e3.sh exited $e3_rc" >&2
+  status=1
+else
+  echo "PASS e3-check"
 fi
 
 exit "$status"
