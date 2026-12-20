@@ -779,99 +779,122 @@ private def updateSub2 (x : String) : SStmt :=
 
 private def forExprExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "s" .int (.num 0 .int))
-      (.seq (.decl "i" .int (.undef .int))
-        (.seq (.assign (.var "i" .int) (.num 0 .int))
-          (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
-            (.seq
-              (.assign (.var "s" .int)
-                (.arith .add (.var "s" .int) (.var "i" .int) .int))
-              (updateAdd "i")))))
+    .seq
+      (.seq (.decl "s" .int (.num 0 .int))
+        (.seq (.decl "i" .int (.undef .int))
+          (.seq (.assign (.var "i" .int) (.num 0 .int))
+            (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
+              (.seq
+                (.assign (.var "s" .int)
+                  (.arith .add (.var "s" .int) (.var "i" .int) .int))
+                (updateAdd "i"))))))
+      (.ret none)
 
 private def blockDeclExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "y" .int (.num 0 .int))
-      (.block (.seq (.decl "x" .int (.num 5 .int))
-        (.assign (.var "y" .int) (.var "x" .int))))
+    .seq
+      (.seq (.decl "y" .int (.num 0 .int))
+        (.block (.seq (.decl "x" .int (.num 5 .int))
+          (.assign (.var "y" .int) (.var "x" .int)))))
+      (.ret none)
 
 private def nestedBlockDeclExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "y" .int (.num 0 .int))
-      (.seq
-        (.ite (.cmp .eq (.var "y" .int) (.num 0 .int))
-          (.block (.seq (.decl "a" .int (.num 1 .int))
-                        (.assign (.var "y" .int) (.var "a" .int))))
-          .skip)
+    .seq
+      (.seq (.decl "y" .int (.num 0 .int))
         (.seq
-          (.loop (.cmp .eq (.var "y" .int) (.num 1 .int))
-            (.block (.seq (.decl "b" .int (.num 2 .int))
-                          (.assign (.var "y" .int) (.var "b" .int)))))
+          (.ite (.cmp .eq (.var "y" .int) (.num 0 .int))
+            (.block (.seq (.decl "a" .int (.num 1 .int))
+                          (.assign (.var "y" .int) (.var "a" .int))))
+            .skip)
           (.seq
-            (.block (.seq (.decl "c" .int (.num 3 .int))
-                          (.assign (.var "y" .int) (.var "c" .int))))
-            (.loop (.cmp .eq (.var "y" .int) (.num 3 .int))
+            (.loop (.cmp .eq (.var "y" .int) (.num 1 .int))
+              (.block (.seq (.decl "b" .int (.num 2 .int))
+                            (.assign (.var "y" .int) (.var "b" .int)))))
+            (.seq
               (.block (.seq (.decl "c" .int (.num 3 .int))
-                            (.assign (.var "y" .int) (.var "c" .int))))))))
+                            (.assign (.var "y" .int) (.var "c" .int))))
+              (.loop (.cmp .eq (.var "y" .int) (.num 3 .int))
+                (.block (.seq (.decl "c" .int (.num 3 .int))
+                              (.assign (.var "y" .int) (.var "c" .int)))))))))
+      (.ret none)
 
 private def arrayFullExpected : Program :=
   funcProgram "f" .void [] <|
-    .declArray "a" .u8 4
-      (some [.num 1 .int, .num 2 .int, .num 3 .int, .num 4 .int])
+    .seq
+      (.declArray "a" .u8 4
+        (some [.num 1 .int, .num 2 .int, .num 3 .int, .num 4 .int]))
+      (.ret none)
 
 private def arrayPartialExpected : Program :=
   funcProgram "f" .void [] <|
-    .declArray "a" .u8 4 (some [.num 1 .int])
+    .seq
+      (.declArray "a" .u8 4 (some [.num 1 .int]))
+      (.ret none)
 
 private def arrayUninitExpected : Program :=
-  funcProgram "f" .void [] <| .declArray "a" .u8 4 none
+  funcProgram "f" .void [] <|
+    .seq (.declArray "a" .u8 4 none) (.ret none)
 
 private def sizeofExpected : Program :=
-  funcProgram "f" .void [] <| .decl "x" .u64 (.sizeofType .u32)
+  funcProgram "f" .void [] <|
+    .seq (.decl "x" .u64 (.sizeofType .u32)) (.ret none)
 
 private def alignofExpected : Program :=
-  funcProgram "f" .void [] <| .decl "x" .u64 (.alignofType .u32)
+  funcProgram "f" .void [] <|
+    .seq (.decl "x" .u64 (.alignofType .u32)) (.ret none)
 
 private def offsetofExpected : Program :=
   funcProgram "f" .void [] <|
-    .decl "x" .u64 (.offsetofField (.struct "Wal" 144 8) "hdr" 72)
+    .seq
+      (.decl "x" .u64 (.offsetofField (.struct "Wal" 144 8) "hdr" 72))
+      (.ret none)
 
 private def charExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "a" .int (.num 65 .int)) (.decl "b" .int (.num 10 .int))
+    .seq
+      (.seq (.decl "a" .int (.num 65 .int)) (.decl "b" .int (.num 10 .int)))
+      (.ret none)
 
 private def staticAcceptExpected : Program :=
-  funcProgram "f" .void [] .skip
+  funcProgram "f" .void [] (.ret none)
 
 private def fileStaticExpected : Program :=
-  funcProgram "f" .void [] .skip
+  funcProgram "f" .void [] (.ret none)
 
 private def combinedExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.declArray "a" .u8 2 (some [.num 1 .int]))
-      (.seq (.decl "i" .int (.num 65 .int))
-        (.seq
-          (.seq (.assign (.var "i" .int) (.num 0 .int))
-            (.loop (.cmp .lt (.var "i" .int) (.num 2 .int))
-              (.seq
-                (.assign (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
-                  (.arith .add
-                    (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
-                    (.num 1 .int) .int))
-                (updateAdd "i"))))
-          (.seq (.decl "n" .u64 (.sizeofType .u32)) .skip)))
+    .seq
+      (.seq (.declArray "a" .u8 2 (some [.num 1 .int]))
+        (.seq (.decl "i" .int (.num 65 .int))
+          (.seq
+            (.seq (.assign (.var "i" .int) (.num 0 .int))
+              (.loop (.cmp .lt (.var "i" .int) (.num 2 .int))
+                (.seq
+                  (.assign (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
+                    (.arith .add
+                      (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
+                      (.num 1 .int) .int))
+                  (updateAdd "i"))))
+            (.seq (.decl "n" .u64 (.sizeofType .u32)) .skip))))
+      (.ret none)
 
 private def updateArmsExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "x" .int (.undef .int))
-      (.seq (updateAdd "x") (.seq (updateSub "x") (updateSub2 "x")))
+    .seq
+      (.seq (.decl "x" .int (.undef .int))
+        (.seq (updateAdd "x") (.seq (updateSub "x") (updateSub2 "x"))))
+      (.ret none)
 
 private def pointerSubExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.declArray "a" .u8 2 (some [.num 1 .int, .num 2 .int]))
-      (.seq (.decl "p" (.ptr .u8) (.var "a" (.array .u8 2)))
-        (.assign (.var "p" (.ptr .u8))
-          (.addrOfIndex (.var "p" (.ptr .u8))
-            (.un .neg (.num 1 .int) .int) (.ptr .u8))))
+    .seq
+      (.seq (.declArray "a" .u8 2 (some [.num 1 .int, .num 2 .int]))
+        (.seq (.decl "p" (.ptr .u8) (.var "a" (.array .u8 2)))
+          (.assign (.var "p" (.ptr .u8))
+            (.addrOfIndex (.var "p" (.ptr .u8))
+              (.un .neg (.num 1 .int) .int) (.ptr .u8)))))
+      (.ret none)
 
 /-- `x = y++` in two functions: the hoisted prelude reads the old value into a
 `@post` temporary before incrementing `y`. -/

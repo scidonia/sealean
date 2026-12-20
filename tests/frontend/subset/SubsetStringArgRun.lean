@@ -71,15 +71,15 @@ private def expectedProgram : Program :=
   { funcs :=
     [ { name := "log_msg", ret := .void,
         params := [("msg", .ptr .u8)],
-        body := .skip },
+        body := .ret none },
       { name := "notify", ret := .void, params := [],
-        body := .block (.seq
+        body := .seq (.block (.seq
           (.declArray "@str:2:29" .u8 3
             (some [.num 104 .int, .num 105 .int, .num 0 .int]))
           (.call "log_msg"
             [.addrOfIndex (.var "@str:2:29" (.array .u8 3))
               (.num 0 .int) (.ptr .u8)]
-            none)) } ] }
+            none))) (.ret none) } ] }
 
 private def admitRow (inputPath : String) (src : String) :
     Except String Unit := do

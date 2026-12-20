@@ -40,11 +40,17 @@ line is `4 passed, 0 failed`. The driver's assertions are:
 1. **`subset-string-arg`** — `parseUnit "subset/string-arg.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
    the expected program with two functions in order:
-   - `log_msg : void → [(msg, .ptr .u8)]` with body `.skip`;
-   - `notify : void → []` with body `.block (.seq (.declArray "@str:2:29"
-     .u8 3 (some [.num 104 .int, .num 105 .int, .num 0 .int])) (.call
-     "log_msg" [.addrOfIndex (.var "@str:2:29" (.array .u8 3)) (.num 0 .int)
-     (.ptr .u8)] none))`.
+   - `log_msg : void → [(msg, .ptr .u8)]` with body `.ret none`;
+   - `notify : void → []` with body `.seq (.block (.seq (.declArray
+     "@str:2:29" .u8 3 (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+     (.call "log_msg" [.addrOfIndex (.var "@str:2:29" (.array .u8 3)) (.num 0
+     .int) (.ptr .u8)] none))) (.ret none)`.
+
+   A `void` body whose right spine is not already `.ret none` is normalized by
+   the adapter: an empty/`.skip` body is emitted as `.ret none`, and a
+   non-empty body as `.seq body (.ret none)`. Thus `log_msg`'s empty body is
+   `.ret none` and `notify`'s `.block` body is wrapped in `.seq ... (.ret
+   none)`.
 
    The declared parameter `msg` is the pointer that receives the call
    argument; the hoisted byte array holds the bytes of `"hi"` followed by the
@@ -113,12 +119,12 @@ by row `string-literal-nonarg`, the existing
 `tests/newuidmap/grammar/refusal/string-position.c.i` row and manifest. Library
 and extern-registry string argument lowering is unchanged: the grammar admit
 row for `write_mapping` keeps the `@str:6:30` declaration and the `seprintf`
-`.externCall`. Existing translation behavior for units without program-call
-string arguments is unchanged, including the frontend harness rows `--admit`,
-`--unit`, `--refusals`, `--controls`, `--docs` and `--directives`: no new
-Cabs, expression or statement constructor, no change to the hoisted string
-declaration's shape, and no change to refusal kind, construct or position
-conventions.
+`.externCall`. Existing translation behavior outside the void fall-off
+normalization for units without program-call string arguments is unchanged,
+including the frontend harness rows `--admit`, `--unit`, `--refusals`,
+`--controls`, `--docs` and `--directives`: no new Cabs, expression or statement
+constructor, no change to the hoisted string declaration's shape, and no
+change to refusal kind, construct or position conventions.
 
 **Scope of this section.** It binds the string-argument scenario harness, its
 four rows and the fixtures they read. This file is documentation and gates

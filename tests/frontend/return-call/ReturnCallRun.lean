@@ -134,7 +134,7 @@ private def expectedRegistry : Program :=
 private def expectedVoid : Program :=
   { funcs :=
     [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
-        body := .skip },
+        body := .ret none },
       { name := "notify", ret := .void, params := [("msg", .ptr .u8)],
         body := .block (.seq
           (.call "log_msg" [.var "msg" (.ptr .u8)] none)
@@ -144,7 +144,7 @@ private def expectedVoid : Program :=
 private def expectedString : Program :=
   { funcs :=
     [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
-        body := .skip },
+        body := .ret none },
       { name := "notify", ret := .void, params := [],
         body := .block (.seq
           (.declArray "@str:2:36" .u8 3

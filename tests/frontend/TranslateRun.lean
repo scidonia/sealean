@@ -187,7 +187,7 @@ typed term each admitted form denotes. -/
 private def expectedAdmitted : Program where
   funcs :=
     [ { name := "sink", ret := .void, params := [("n", .u64)],
-        body := .skip },
+        body := .ret none },
       { name := "id", ret := .u64, params := [("n", .u64)],
         body := .ret (some (.var "n" .u64)) },
       { name := "f", ret := .u64, params := [("a", .ptr .u64), ("n", .u64)],
@@ -1398,15 +1398,17 @@ private def expectedSubsetProgram : String → Option Program
       { funcs :=
         [ { name := "log_msg", ret := .void,
             params := [("msg", .ptr .u8)],
-            body := .skip },
+            body := .ret none },
           { name := "notify", ret := .void, params := [],
-            body := .block (.seq
-              (.declArray "@str:2:29" .u8 3
-                (some [.num 104 .int, .num 105 .int, .num 0 .int]))
-              (.call "log_msg"
-                [.addrOfIndex (.var "@str:2:29" (.array .u8 3))
-                  (.num 0 .int) (.ptr .u8)]
-                none)) } ] }
+            body := .seq
+              (.block (.seq
+                (.declArray "@str:2:29" .u8 3
+                  (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+                (.call "log_msg"
+                  [.addrOfIndex (.var "@str:2:29" (.array .u8 3))
+                    (.num 0 .int) (.ptr .u8)]
+                  none)))
+              (.ret none) } ] }
   | "return-call" =>
     some
       { funcs :=
@@ -1445,7 +1447,7 @@ private def expectedSubsetProgram : String → Option Program
     some
       { funcs :=
         [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
-            body := .skip },
+            body := .ret none },
           { name := "notify", ret := .void, params := [("msg", .ptr .u8)],
             body := .block (.seq
               (.call "log_msg" [.var "msg" (.ptr .u8)] none)
@@ -1454,7 +1456,7 @@ private def expectedSubsetProgram : String → Option Program
     some
       { funcs :=
         [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
-            body := .skip },
+            body := .ret none },
           { name := "notify", ret := .void, params := [],
             body := .block (.seq
               (.declArray "@str:2:36" .u8 3
@@ -1470,59 +1472,67 @@ private def expectedSubsetProgram : String → Option Program
       { funcs :=
         [ { name := "f", ret := .void, params := [],
             body :=
-              .seq (.decl "x" .int (.undef .int))
-                (.seq (.decl "y" .int (.undef .int))
-                  (.block (.seq
-                    (.decl "@post:1:35" .int (.var "y" .int))
-                    (.seq
-                      (.assign (.var "y" .int)
-                        (.arith .add (.var "y" .int) (.num 1 .int) .int))
-                      (.assign (.var "x" .int)
-                        (.var "@post:1:35" .int)))))) } ] }
+              .seq
+                (.seq (.decl "x" .int (.undef .int))
+                  (.seq (.decl "y" .int (.undef .int))
+                    (.block (.seq
+                      (.decl "@post:1:35" .int (.var "y" .int))
+                      (.seq
+                        (.assign (.var "y" .int)
+                          (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                        (.assign (.var "x" .int)
+                          (.var "@post:1:35" .int)))))))
+                (.ret none) } ] }
   | "postincr-decl" =>
     some
       { funcs :=
         [ { name := "f", ret := .void, params := [],
             body :=
-              .seq (.decl "y" .int (.undef .int))
-                (.seq
+              .seq
+                (.seq (.decl "y" .int (.undef .int))
                   (.seq
-                    (.decl "@post:1:32" .int (.var "y" .int))
-                    (.assign (.var "y" .int)
-                      (.arith .add (.var "y" .int) (.num 1 .int) .int)))
-                  (.decl "x" .int (.var "@post:1:32" .int))) } ] }
+                    (.seq
+                      (.decl "@post:1:32" .int (.var "y" .int))
+                      (.assign (.var "y" .int)
+                        (.arith .add (.var "y" .int) (.num 1 .int) .int)))
+                    (.decl "x" .int (.var "@post:1:32" .int))))
+                (.ret none) } ] }
   | "postincr-if" =>
     some
       { funcs :=
         [ { name := "f", ret := .void, params := [("n", .int)],
             body :=
-              .seq (.decl "i" .int (.undef .int))
-                (.block (.seq
-                  (.decl "@post:1:29" .int (.var "i" .int))
-                  (.seq
-                    (.assign (.var "i" .int)
-                      (.arith .add (.var "i" .int) (.num 1 .int) .int))
-                    (.ite
-                      (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
-                      (.assign (.var "i" .int) (.num 0 .int))
-                      .skip)))) } ] }
+              .seq
+                (.seq (.decl "i" .int (.undef .int))
+                  (.block (.seq
+                    (.decl "@post:1:29" .int (.var "i" .int))
+                    (.seq
+                      (.assign (.var "i" .int)
+                        (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                      (.ite
+                        (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
+                        (.assign (.var "i" .int) (.num 0 .int))
+                        .skip)))))
+                (.ret none) } ] }
   | "postincr-index" =>
     some
       { funcs :=
         [ { name := "f", ret := .void, params := [],
             body :=
-              .seq (.declArray "a" .u8 2 none)
-                (.seq (.decl "i" .int (.undef .int))
-                  (.seq (.decl "v" .int (.undef .int))
-                    (.block (.seq
-                      (.decl "@post:1:53" .int (.var "i" .int))
-                      (.seq
-                        (.assign (.var "i" .int)
-                          (.arith .add (.var "i" .int) (.num 1 .int) .int))
-                        (.assign
-                          (.index (.var "a" (.array .u8 2))
-                            (.var "@post:1:53" .int) .u8)
-                          (.var "v" .int))))))) } ] }
+              .seq
+                (.seq (.declArray "a" .u8 2 none)
+                  (.seq (.decl "i" .int (.undef .int))
+                    (.seq (.decl "v" .int (.undef .int))
+                      (.block (.seq
+                        (.decl "@post:1:53" .int (.var "i" .int))
+                        (.seq
+                          (.assign (.var "i" .int)
+                            (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                          (.assign
+                            (.index (.var "a" (.array .u8 2))
+                              (.var "@post:1:53" .int) .u8)
+                            (.var "v" .int))))))))
+                (.ret none) } ] }
   | "postincr-return" =>
     some
       { funcs :=

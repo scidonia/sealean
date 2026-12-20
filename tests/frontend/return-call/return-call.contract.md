@@ -99,13 +99,17 @@ non-empty detail. The driver's assertions are:
 6. **`return-call-void`** — `parseUnit "return-call/void.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
    the expected program with `log_msg : void → [msg: ptr u8]` and body
-   `.skip`, and `notify : void → [msg: ptr u8]` with body `.block (.seq (.call
-   "log_msg" [.var "msg" (.ptr .u8)] none) (.ret none))`. No result temporary
-   is declared for the void call.
+   `.ret none`, and `notify : void → [msg: ptr u8]` with body `.block (.seq
+   (.call "log_msg" [.var "msg" (.ptr .u8)] none) (.ret none))`. No result
+   temporary is declared for the void call. A `void` body whose right spine is
+   not already `.ret none` is normalized by the adapter (`empty/`.skip` ->
+   `.ret none`; non-empty -> `.seq body (.ret none)`), so `log_msg`'s empty
+   body is `.ret none` while the explicit-return `notify` body is unchanged.
 7. **`return-call-string`** — `parseUnit "return-call/string.c"` returns `ok
    tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p`
-   equals the expected program with `log_msg` as in row 6 and `notify : void →
-   []` with body `.block (.seq (.declArray "@str:2:36" .u8 3 (some [.num 104
+   equals the expected program with `log_msg` as in row 6 (body `.ret none`)
+   and `notify : void → []` with body `.block (.seq (.declArray "@str:2:36"
+   .u8 3 (some [.num 104
    .int, .num 105 .int, .num 0 .int])) (.seq (.call "log_msg"
    [.addrOfIndex (.var "@str:2:36" (.array .u8 3)) (.num 0 .int) (.ptr .u8)]
    none) (.ret none)))`. The string argument is hoisted through the shared
@@ -182,7 +186,9 @@ Existing parser, translator and checker APIs and
 the existing `tests/frontend` refusal, unit and oracle fixtures are unchanged;
 no new Cabs, expression or statement constructor is introduced, and no
 statement or expression lowering outside a return-position call changes its
-shape.
+shape, apart from the void fall-off normalization: a `void` body whose right
+spine does not already end in `.ret none` is emitted as `.ret none` when empty
+and as `.seq body (.ret none)` otherwise.
 
 **Scope of this section.** It binds the return-call scenario harness, its
 eleven rows and the fixtures they read. This file is documentation and gates

@@ -87,32 +87,37 @@ assertions are:
    { funcs :=
      [ { name := "f", ret := .void, params := [],
          body :=
-           .seq (.decl "x" .int (.undef .int))
-             (.seq (.decl "y" .int (.undef .int))
-               (.block (.seq
-                 (.decl "@post:1:35" .int (.var "y" .int))
-                 (.seq
-                   (.assign (.var "y" .int)
-                     (.arith .add (.var "y" .int) (.num 1 .int) .int))
-                   (.assign (.var "x" .int)
-                     (.var "@post:1:35" .int)))))) } ] }
+           .seq
+             (.seq (.decl "x" .int (.undef .int))
+               (.seq (.decl "y" .int (.undef .int))
+                 (.block (.seq
+                   (.decl "@post:1:35" .int (.var "y" .int))
+                   (.seq
+                     (.assign (.var "y" .int)
+                       (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                     (.assign (.var "x" .int)
+                       (.var "@post:1:35" .int)))))))
+             (.ret none) } ] }
    ```
    The temporary `@post:1:35` is declared from the pre-increment read `y` at
    the `++` position column 35, the increment runs once, and the assignment
-   stores the old value from the temporary.
+   stores the old value from the temporary. The void body's right spine is not
+   already `.ret none`, so the adapter wraps it as `.seq body (.ret none)`.
 2. **`post-incr-decl`** — `parseUnit "post-incr/decl.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals:
    ```lean
    { funcs :=
      [ { name := "f", ret := .void, params := [],
          body :=
-           .seq (.decl "y" .int (.undef .int))
-             (.seq
+           .seq
+             (.seq (.decl "y" .int (.undef .int))
                (.seq
-                 (.decl "@post:1:32" .int (.var "y" .int))
-                 (.assign (.var "y" .int)
-                   (.arith .add (.var "y" .int) (.num 1 .int) .int)))
-               (.decl "x" .int (.var "@post:1:32" .int))) } ] }
+                 (.seq
+                   (.decl "@post:1:32" .int (.var "y" .int))
+                   (.assign (.var "y" .int)
+                     (.arith .add (.var "y" .int) (.num 1 .int) .int)))
+                 (.decl "x" .int (.var "@post:1:32" .int))))
+             (.ret none) } ] }
    ```
 3. **`post-incr-if`** — `parseUnit "post-incr/if.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals:
@@ -120,16 +125,18 @@ assertions are:
    { funcs :=
      [ { name := "f", ret := .void, params := [("n", .int)],
          body :=
-           .seq (.decl "i" .int (.undef .int))
-             (.block (.seq
-               (.decl "@post:1:29" .int (.var "i" .int))
-               (.seq
-                 (.assign (.var "i" .int)
-                   (.arith .add (.var "i" .int) (.num 1 .int) .int))
-                 (.ite
-                   (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
-                   (.assign (.var "i" .int) (.num 0 .int))
-                   .skip)))) } ] }
+           .seq
+             (.seq (.decl "i" .int (.undef .int))
+               (.block (.seq
+                 (.decl "@post:1:29" .int (.var "i" .int))
+                 (.seq
+                   (.assign (.var "i" .int)
+                     (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                   (.ite
+                     (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
+                     (.assign (.var "i" .int) (.num 0 .int))
+                     .skip)))))
+             (.ret none) } ] }
    ```
 4. **`post-incr-index`** — `parseUnit "post-incr/index.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals:
@@ -137,18 +144,20 @@ assertions are:
    { funcs :=
      [ { name := "f", ret := .void, params := [],
          body :=
-           .seq (.declArray "a" .u8 2 none)
-             (.seq (.decl "i" .int (.undef .int))
-               (.seq (.decl "v" .int (.undef .int))
-                 (.block (.seq
-                   (.decl "@post:1:53" .int (.var "i" .int))
-                   (.seq
-                     (.assign (.var "i" .int)
-                       (.arith .add (.var "i" .int) (.num 1 .int) .int))
-                     (.assign
-                       (.index (.var "a" (.array .u8 2))
-                         (.var "@post:1:53" .int) .u8)
-                       (.var "v" .int))))))) } ] }
+           .seq
+             (.seq (.declArray "a" .u8 2 none)
+               (.seq (.decl "i" .int (.undef .int))
+                 (.seq (.decl "v" .int (.undef .int))
+                   (.block (.seq
+                     (.decl "@post:1:53" .int (.var "i" .int))
+                     (.seq
+                       (.assign (.var "i" .int)
+                         (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                       (.assign
+                         (.index (.var "a" (.array .u8 2))
+                           (.var "@post:1:53" .int) .u8)
+                         (.var "v" .int))))))))
+             (.ret none) } ] }
    ```
 5. **`post-incr-return`** — `parseUnit "post-incr/return.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals:
@@ -249,9 +258,11 @@ assertions are:
     { funcs :=
       [ { name := "f", ret := .void, params := [],
           body :=
-            .seq (.decl "i" .int (.undef .int))
-              (.assign (.var "i" .int)
-                (.arith .add (.var "i" .int) (.num 1 .int) .int)) } ] }
+            .seq
+              (.seq (.decl "i" .int (.undef .int))
+                (.assign (.var "i" .int)
+                  (.arith .add (.var "i" .int) (.num 1 .int) .int)))
+              (.ret none) } ] }
     ```
 15. **`post-incr-for-update`** — `parseUnit "post-incr/for-postincr.c"`
     returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
@@ -260,14 +271,16 @@ assertions are:
     { funcs :=
       [ { name := "f", ret := .void, params := [],
           body :=
-            .seq (.decl "i" .int (.undef .int))
-              (.seq
-                (.assign (.var "i" .int) (.num 0 .int))
-                (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
-                  (.seq
-                    (.assign (.var "i" .int) (.num 1 .int))
-                    (.assign (.var "i" .int)
-                      (.arith .add (.var "i" .int) (.num 1 .int) .int))))) } ] }
+            .seq
+              (.seq (.decl "i" .int (.undef .int))
+                (.seq
+                  (.assign (.var "i" .int) (.num 0 .int))
+                  (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
+                    (.seq
+                      (.assign (.var "i" .int) (.num 1 .int))
+                      (.assign (.var "i" .int)
+                        (.arith .add (.var "i" .int) (.num 1 .int) .int))))))
+              (.ret none) } ] }
     ```
 16. **`post-incr-value-postdecr`** — `parseUnit
     "post-incr/value-postdecr.c"` returns `ok tu`; `translateUnit tu` refuses
@@ -281,23 +294,25 @@ assertions are:
     { funcs :=
       [ { name := "f", ret := .void, params := [],
           body :=
-            .seq (.decl "i" .int (.undef .int))
-              (.seq (.decl "y" .int (.undef .int))
-                (.seq
-                  (.block
-                    (.seq
-                      (.decl "@post:1:40" .int (.var "y" .int))
+            .seq
+              (.seq (.decl "i" .int (.undef .int))
+                (.seq (.decl "y" .int (.undef .int))
+                  (.seq
+                    (.block
                       (.seq
-                        (.assign (.var "y" .int)
-                          (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                        (.decl "@post:1:40" .int (.var "y" .int))
+                        (.seq
+                          (.assign (.var "y" .int)
+                            (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                          (.assign (.var "i" .int)
+                            (.var "@post:1:40" .int)))))
+                    (.loop
+                      (.cmp .lt (.var "i" .int) (.num 3 .int))
+                      (.seq
+                        (.assign (.var "i" .int) (.num 1 .int))
                         (.assign (.var "i" .int)
-                          (.var "@post:1:40" .int)))))
-                  (.loop
-                    (.cmp .lt (.var "i" .int) (.num 3 .int))
-                    (.seq
-                      (.assign (.var "i" .int) (.num 1 .int))
-                      (.assign (.var "i" .int)
-                        (.arith .add (.var "i" .int) (.num 1 .int) .int)))))) } ] }
+                          (.arith .add (.var "i" .int) (.num 1 .int) .int)))))))
+              (.ret none) } ] }
     ```
     The temporary `@post:1:40` reads `y` before the single increment, the
     `for`-initializer assignment stores the old value into `i`, and the
@@ -314,20 +329,21 @@ prints the translated program; an unreadable fixture or build failure exits 2.
 
 **Expected failure before the change.** At revision
 `7ccb9c595073db94f23940898d07d34e4387758e` there is no value-position
-post-increment lowering: translation refuses every value-position
-`CabsEpostincr` at the expression's position as `unsupportedConstruct
-CabsEpostincr` with the generic detail `expression form`. Rows 1–7 and 17 fail
-their own expected-program assertions at `post-incr/<name>.c:1:<col>` (assign
-35, decl 32, if 29, index 53, return 30, pointer 46, field 55, for-init 40);
+post-increment lowering and no void fall-off normalization: translation
+refuses every value-position `CabsEpostincr` at the expression's position as
+`unsupportedConstruct CabsEpostincr` with the generic detail `expression form`,
+and void bodies are emitted without a terminal `.ret none`. Rows 1–7 and 17
+fail their positive assertions at `post-incr/<name>.c:1:<col>` (assign 35,
+decl 32, if 29, index 53, return 30, pointer 46, field 55, for-init 40);
 excluded-context rows 8–13 fail their stable-detail assertions with the
 generic detail (loop condition `loop-cond.c:1:31`, `for-cond.c:1:36`; short
 circuit `short-circuit.c:1:40`; conditional arm `conditional-arm.c:1:46`;
 `sizeof` `sizeof.c:1:50`), except `nested-lvalue` which refuses the outer
-post-increment at `1:50` instead of the inner one at `1:47`; and preservation
-rows 14–16 pass at the base, because statement and `for`-update post-increment
-already lower and value-position post-decrement already refuses as
-`unsupportedConstruct CabsEpostdecr` at `1:35`. The harness reaches the rows
-and exits 1 with `3 passed, 14 failed`.
+post-increment at `1:50` instead of the inner one at `1:47`; rows 14–15 fail
+their expected-program assertions because that revision predates the void
+fall-off normalization; and row 16 passes, because value-position
+post-decrement already refuses as `unsupportedConstruct CabsEpostdecr` at
+`1:35`. The harness reaches the rows and exits 1 with `1 passed, 16 failed`.
 
 **Focused command** (from the repository root):
 
@@ -349,9 +365,12 @@ i; i++; }`) keeps its existing lowering with no new temporary, pinned by row
 keeps its existing lowering, pinned by row `post-incr-for-update`;
 value-position post-decrement (`x = y--;`) stays refused as
 `unsupportedConstruct CabsEpostdecr` at `post-incr/value-postdecr.c:1:35`,
-pinned by row `post-incr-value-postdecr`. No new `Cabs`, `SExpr`, `SStmt`,
-`UExpr`, `UStmt` or typing-rule constructor is introduced, and existing parser,
-translator and checker APIs are unchanged.
+pinned by row `post-incr-value-postdecr`. Void bodies whose right spine is not
+already `.ret none` are normalized by the adapter (`empty/`.skip` -> `.ret
+none`; non-empty -> `.seq body (.ret none)`), pinned by the terminal `.ret
+none` wrapper in the void expected programs; non-void bodies are unchanged. No
+new `Cabs`, `SExpr`, `SStmt`, `UExpr`, `UStmt` or typing-rule constructor is
+introduced, and existing parser, translator and checker APIs are unchanged.
 
 **Scope of this section.** It binds the expression-position post-increment
 scenario harness, its seventeen rows and the fixtures they read. This file is

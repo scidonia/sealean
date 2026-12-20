@@ -184,14 +184,16 @@ private def fieldForUpdateProg : Program where
     [ { name := "count", ret := .void,
         params := [("sem", semTy), ("i", .u32)],
         body := .seq
-          (.assign (.var "i" .u32) (.num 0 .int))
-          (.loop
-            (.cmp .lt (.fieldLoad (.var "sem" semTy) "len" 32 .u32)
-              (.num 1 .int))
-            (.seq
-              .skip
-              (.assign lenLValue
-                (.arith .add lenLValue.toExpr (.num 1 .int) .u32)))) } ]
+          (.seq
+            (.assign (.var "i" .u32) (.num 0 .int))
+            (.loop
+              (.cmp .lt (.fieldLoad (.var "sem" semTy) "len" 32 .u32)
+                (.num 1 .int))
+              (.seq
+                .skip
+                (.assign lenLValue
+                  (.arith .add lenLValue.toExpr (.num 1 .int) .u32)))))
+          (.ret none) } ]
 
 /-! ## Rows -/
 

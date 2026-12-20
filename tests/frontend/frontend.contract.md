@@ -672,14 +672,18 @@ total line is `22 passed, 0 failed`. The driver's assertions are:
 1. **`subset-string-arg`** — `parseUnit "subset/string-arg.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
    the expected program:
-   - `log_msg : void → [(msg, .ptr .u8)]` with body `.skip`;
+   - `log_msg : void → [(msg, .ptr .u8)]` with body `.ret none`;
    - `notify : void → []` with body
-     `.block (.seq (.declArray "@str:2:29" .u8 3 (some [.num 104 .int,
+     `.seq (.block (.seq (.declArray "@str:2:29" .u8 3 (some [.num 104 .int,
      .num 105 .int, .num 0 .int])) (.call "log_msg" [.addrOfIndex
-     (.var "@str:2:29" (.array .u8 3)) (.num 0 .int) (.ptr .u8)] none))`.
-   The hoisted byte array is the character bytes of `"hi"` plus the terminating
-   NUL, and the argument is the address of its first element; the callee's
-   pointer parameter accepts it and `checkProgram` confirms the emitted term.
+     (.var "@str:2:29" (.array .u8 3)) (.num 0 .int) (.ptr .u8)] none)))
+     (.ret none)`.
+   Void function bodies whose right spine does not already end in `.ret none`
+   are normalized by the adapter: an empty body becomes `.ret none` and a
+   non-empty body is wrapped as `.seq body (.ret none)`. The hoisted byte array
+   is the character bytes of `"hi"` plus the terminating NUL, and the argument
+   is the address of its first element; the callee's pointer parameter accepts
+   it and `checkProgram` confirms the emitted term.
 2. **`subset-string-arg-unsound`** — `parseUnit "subset/string-arg-unsound.c"`
    returns `ok tu`; `translateUnit tu` returns an error whose kind is
    `.typeError`, construct is `inferProgram`, file is
@@ -715,14 +719,17 @@ total line is `22 passed, 0 failed`. The driver's assertions are:
    `void *` result is assignable to the declared `unsigned char *` return.
 7. **`subset-return-call-void`** — `parseUnit "subset/return-call-void.c"`
    returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
-   true; and `p` equals the expected program whose `notify` body is `.block
-   (.seq (.call "log_msg" [.var "msg" (.ptr .u8)] none) (.ret none))`: a void
-   result is discarded and followed by a value-less return, with no temporary.
+   true; and `p` equals the expected program whose `log_msg` body is `.ret
+   none` (empty void body normalized by fall-off) and whose `notify` body is
+   `.block (.seq (.call "log_msg" [.var "msg" (.ptr .u8)] none) (.ret none))`:
+   a void result is discarded and followed by a value-less return, with no
+   temporary.
 8. **`subset-return-call-string`** — `parseUnit
    "subset/return-call-string.c"` returns `ok tu`; `translateUnit tu` returns
    `ok p`; `checkProgram p` is true; and `p` equals the expected program whose
-   `notify` body is `.block (.seq (.declArray "@str:2:36" .u8 3 (some [.num
-   104 .int, .num 105 .int, .num 0 .int])) (.seq (.call "log_msg"
+   `log_msg` body is `.ret none` (empty void body normalized by fall-off) and
+   whose `notify` body is `.block (.seq (.declArray "@str:2:36" .u8 3 (some
+   [.num 104 .int, .num 105 .int, .num 0 .int])) (.seq (.call "log_msg"
    [.addrOfIndex (.var "@str:2:36" (.array .u8 3)) (.num 0 .int) (.ptr .u8)]
    none) (.ret none)))`. The string argument is hoisted through the shared
    call-argument path and the return-call lowering discards the void result.
@@ -735,34 +742,42 @@ total line is `22 passed, 0 failed`. The driver's assertions are:
 10. **`subset-postincr-assign`** — `parseUnit
     "subset/postincr-assign.c"` returns `ok tu`; `translateUnit tu` returns
     `ok p`; `checkProgram p` is true; and `p` equals the expected program whose
-    `f` body declares `x` and `y` and then has `.block (.seq (.decl
-    "@post:1:35" .int (.var "y" .int)) (.seq (.assign (.var "y" .int)
-    (.arith .add (.var "y" .int) (.num 1 .int) .int)) (.assign (.var "x" .int)
-    (.var "@post:1:35" .int))))`: the temporary holds the old value and the
-    operand is incremented before the assignment.
+    `f` body is `.seq (existing body) (.ret none)` where the existing body
+    declares `x` and `y` and then has `.block (.seq (.decl "@post:1:35" .int
+    (.var "y" .int)) (.seq (.assign (.var "y" .int) (.arith .add (.var "y"
+    .int) (.num 1 .int) .int)) (.assign (.var "x" .int) (.var "@post:1:35"
+    .int))))`: the temporary holds the old value, the operand is incremented
+    before the assignment, and the void fall-off normalization appends the
+    terminal `.ret none`.
 11. **`subset-postincr-decl`** — `parseUnit "subset/postincr-decl.c"` returns
     `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and
-    `p` equals the expected program whose `f` body declares `y`, then `.seq
-    (.seq (.decl "@post:1:32" .int (.var "y" .int)) (.assign (.var "y" .int)
+    `p` equals the expected program whose `f` body is `.seq (existing body)
+    (.ret none)` where the existing body declares `y`, then `.seq (.seq
+    (.decl "@post:1:32" .int (.var "y" .int)) (.assign (.var "y" .int)
     (.arith .add (.var "y" .int) (.num 1 .int) .int))) (.decl "x" .int (.var
     "@post:1:32" .int))`: the prelude is sequenced before the outward
-    declaration, which stays visible in the enclosing block.
+    declaration, which stays visible in the enclosing block, and the void
+    fall-off normalization appends the terminal `.ret none`.
 12. **`subset-postincr-if`** — `parseUnit "subset/postincr-if.c"` returns `ok
     tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p`
-    equals the expected program whose `f` body declares `i` and then has
-    `.block (.seq (.decl "@post:1:29" .int (.var "i" .int)) (.seq (.assign
-    (.var "i" .int) (.arith .add (.var "i" .int) (.num 1 .int) .int))
-    (.ite (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int)) (.assign (.var
-    "i" .int) (.num 0 .int)) .skip)))`: the `if` condition reads the old value
-    from the hoisted temporary.
+    equals the expected program whose `f` body is `.seq (existing body)
+    (.ret none)` where the existing body declares `i` and then has `.block
+    (.seq (.decl "@post:1:29" .int (.var "i" .int)) (.seq (.assign (.var "i"
+    .int) (.arith .add (.var "i" .int) (.num 1 .int) .int)) (.ite (.cmp .lt
+    (.var "@post:1:29" .int) (.var "n" .int)) (.assign (.var "i" .int) (.num
+    0 .int)) .skip)))`: the `if` condition reads the old value from the
+    hoisted temporary, and the void fall-off normalization appends the
+    terminal `.ret none`.
 13. **`subset-postincr-index`** — `parseUnit "subset/postincr-index.c"`
     returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
-    true; and `p` equals the expected program whose `f` body declares the
-    array `a`, `i` and `v`, then has `.block (.seq (.decl "@post:1:53" .int
-    (.var "i" .int)) (.seq (.assign (.var "i" .int) (.arith .add (.var "i"
-    .int) (.num 1 .int) .int)) (.assign (.index (.var "a" (.array .u8 2))
-    (.var "@post:1:53" .int) .u8) (.var "v" .int))))`: the assignment target's
-    index expression hoists left-to-right before the store.
+    true; and `p` equals the expected program whose `f` body is `.seq
+    (existing body) (.ret none)` where the existing body declares the array
+    `a`, `i` and `v`, then has `.block (.seq (.decl "@post:1:53" .int (.var
+    "i" .int)) (.seq (.assign (.var "i" .int) (.arith .add (.var "i" .int)
+    (.num 1 .int) .int)) (.assign (.index (.var "a" (.array .u8 2)) (.var
+    "@post:1:53" .int) .u8) (.var "v" .int))))`: the assignment target's index
+    expression hoists left-to-right before the store, and the void fall-off
+    normalization appends the terminal `.ret none`.
 14. **`subset-postincr-return`** — `parseUnit "subset/postincr-return.c"`
     returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
     true; and `p` equals the expected program whose `f` body declares `y` and

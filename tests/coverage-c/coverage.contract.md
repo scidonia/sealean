@@ -58,7 +58,10 @@ focused preprocessed unit from `tests/coverage-c/units/`, parses it with
 `Sealean.C.Frontend.Translate.translateUnit`, requires `checkProgram` true, and
 compares the whole emitted `Program` with a literal in
 `tests/coverage-c/CoverageRun.lean`. A mapping that silently narrows a form
-fails the whole-literal comparison rather than passing on shape.
+fails the whole-literal comparison rather than passing on shape. Every void
+function expected literal carries the adapter's normalized terminal `.ret none`:
+an empty body becomes `.ret none`, and a non-empty body whose right spine does
+not already end in `.ret none` is wrapped as `.seq body (.ret none)`.
 
 | row | unit | observable |
 | --- | --- | --- |
@@ -72,7 +75,7 @@ fails the whole-literal comparison rather than passing on shape.
 | `admit-alignof` | `admit-alignof.c.i` | `_Alignof(unsigned int)` becomes `.alignofType .u32` |
 | `admit-offsetof` | `admit-offsetof.c.i` | `offsetof(struct Wal, hdr)` becomes `.offsetofField (.struct "Wal" 144 8) "hdr" 72` |
 | `admit-char` | `admit-char.c.i` | `'A'` and `'\n'` become `.num 65 .int` and `.num 10 .int` |
-| `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement: the body is `.skip` |
+| `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement, and the void body normalizes to `.ret none` |
 | `admit-file-static` | `admit-file-static.c.i` | a true file-scope static assertion emits no program object: the emitted program is the following function alone |
 | `admit-combined` | `admit-combined.c.i` | one unit exercises a partial array, a character initializer, a `for` with an inc update, a `sizeof` declaration and a true static assertion, and the whole literal names every step |
 | `admit-update-arms` | `admit-update-arms.c.i` | statement-position `x++`, `x--` and `x -= 2;` become the `.add`, `.sub` and two-subtracted `.sub` steps of the lowering, compared as a whole `Program` literal |

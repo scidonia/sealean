@@ -75,62 +75,70 @@ private def expectedAssign : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [],
         body :=
-          .seq (.decl "x" .int (.undef .int))
-            (.seq (.decl "y" .int (.undef .int))
-              (.block (.seq
-                (.decl "@post:1:35" .int (.var "y" .int))
-                (.seq
-                  (.assign (.var "y" .int)
-                    (.arith .add (.var "y" .int) (.num 1 .int) .int))
-                  (.assign (.var "x" .int)
-                    (.var "@post:1:35" .int)))))) } ] }
+          .seq
+            (.seq (.decl "x" .int (.undef .int))
+              (.seq (.decl "y" .int (.undef .int))
+                (.block (.seq
+                  (.decl "@post:1:35" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.assign (.var "x" .int)
+                      (.var "@post:1:35" .int)))))))
+            (.ret none) } ] }
 
 /-- The expected program of `post-incr/decl.c.i`. -/
 private def expectedDecl : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [],
         body :=
-          .seq (.decl "y" .int (.undef .int))
-            (.seq
+          .seq
+            (.seq (.decl "y" .int (.undef .int))
               (.seq
-                (.decl "@post:1:32" .int (.var "y" .int))
-                (.assign (.var "y" .int)
-                  (.arith .add (.var "y" .int) (.num 1 .int) .int)))
-              (.decl "x" .int (.var "@post:1:32" .int))) } ] }
+                (.seq
+                  (.decl "@post:1:32" .int (.var "y" .int))
+                  (.assign (.var "y" .int)
+                    (.arith .add (.var "y" .int) (.num 1 .int) .int)))
+                (.decl "x" .int (.var "@post:1:32" .int))))
+            (.ret none) } ] }
 
 /-- The expected program of `post-incr/if.c.i`. -/
 private def expectedIf : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [("n", .int)],
         body :=
-          .seq (.decl "i" .int (.undef .int))
-            (.block (.seq
-              (.decl "@post:1:29" .int (.var "i" .int))
-              (.seq
-                (.assign (.var "i" .int)
-                  (.arith .add (.var "i" .int) (.num 1 .int) .int))
-                (.ite
-                  (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
-                  (.assign (.var "i" .int) (.num 0 .int))
-                  .skip)))) } ] }
+          .seq
+            (.seq (.decl "i" .int (.undef .int))
+              (.block (.seq
+                (.decl "@post:1:29" .int (.var "i" .int))
+                (.seq
+                  (.assign (.var "i" .int)
+                    (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                  (.ite
+                    (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
+                    (.assign (.var "i" .int) (.num 0 .int))
+                    .skip)))))
+            (.ret none) } ] }
 
 /-- The expected program of `post-incr/index.c.i`. -/
 private def expectedIndex : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [],
         body :=
-          .seq (.declArray "a" .u8 2 none)
-            (.seq (.decl "i" .int (.undef .int))
-              (.seq (.decl "v" .int (.undef .int))
-                (.block (.seq
-                  (.decl "@post:1:53" .int (.var "i" .int))
-                  (.seq
-                    (.assign (.var "i" .int)
-                      (.arith .add (.var "i" .int) (.num 1 .int) .int))
-                    (.assign
-                      (.index (.var "a" (.array .u8 2))
-                        (.var "@post:1:53" .int) .u8)
-                      (.var "v" .int))))))) } ] }
+          .seq
+            (.seq (.declArray "a" .u8 2 none)
+              (.seq (.decl "i" .int (.undef .int))
+                (.seq (.decl "v" .int (.undef .int))
+                  (.block (.seq
+                    (.decl "@post:1:53" .int (.var "i" .int))
+                    (.seq
+                      (.assign (.var "i" .int)
+                        (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                      (.assign
+                        (.index (.var "a" (.array .u8 2))
+                          (.var "@post:1:53" .int) .u8)
+                        (.var "v" .int))))))))
+            (.ret none) } ] }
 
 /-- The expected program of `post-incr/return.c.i`. -/
 private def expectedReturn : Program :=
@@ -189,46 +197,52 @@ private def expectedStmt : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [],
         body :=
-          .seq (.decl "i" .int (.undef .int))
-            (.assign (.var "i" .int)
-              (.arith .add (.var "i" .int) (.num 1 .int) .int)) } ] }
+          .seq
+            (.seq (.decl "i" .int (.undef .int))
+              (.assign (.var "i" .int)
+                (.arith .add (.var "i" .int) (.num 1 .int) .int)))
+            (.ret none) } ] }
 
 /-- The expected program of `post-incr/for-postincr.c.i`. -/
 private def expectedForUpdate : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [],
         body :=
-          .seq (.decl "i" .int (.undef .int))
-            (.seq
-              (.assign (.var "i" .int) (.num 0 .int))
-              (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
-                (.seq
-                  (.assign (.var "i" .int) (.num 1 .int))
-                  (.assign (.var "i" .int)
-                    (.arith .add (.var "i" .int) (.num 1 .int) .int))))) } ] }
+          .seq
+            (.seq (.decl "i" .int (.undef .int))
+              (.seq
+                (.assign (.var "i" .int) (.num 0 .int))
+                (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
+                  (.seq
+                    (.assign (.var "i" .int) (.num 1 .int))
+                    (.assign (.var "i" .int)
+                      (.arith .add (.var "i" .int) (.num 1 .int) .int))))))
+            (.ret none) } ] }
 
 /-- The expected program of `post-incr/for-init.c.i`. -/
 private def expectedForInit : Program :=
   { funcs :=
     [ { name := "f", ret := .void, params := [],
         body :=
-          .seq (.decl "i" .int (.undef .int))
-            (.seq (.decl "y" .int (.undef .int))
-              (.seq
-                (.block
-                  (.seq
-                    (.decl "@post:1:40" .int (.var "y" .int))
+          .seq
+            (.seq (.decl "i" .int (.undef .int))
+              (.seq (.decl "y" .int (.undef .int))
+                (.seq
+                  (.block
                     (.seq
-                      (.assign (.var "y" .int)
-                        (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                      (.decl "@post:1:40" .int (.var "y" .int))
+                      (.seq
+                        (.assign (.var "y" .int)
+                          (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                        (.assign (.var "i" .int)
+                          (.var "@post:1:40" .int)))))
+                  (.loop
+                    (.cmp .lt (.var "i" .int) (.num 3 .int))
+                    (.seq
+                      (.assign (.var "i" .int) (.num 1 .int))
                       (.assign (.var "i" .int)
-                        (.var "@post:1:40" .int)))))
-                (.loop
-                  (.cmp .lt (.var "i" .int) (.num 3 .int))
-                  (.seq
-                    (.assign (.var "i" .int) (.num 1 .int))
-                    (.assign (.var "i" .int)
-                      (.arith .add (.var "i" .int) (.num 1 .int) .int)))))) } ] }
+                        (.arith .add (.var "i" .int) (.num 1 .int) .int)))))))
+            (.ret none) } ] }
 
 /-! ## Rows -/
 
