@@ -28,7 +28,9 @@ post-increment update, and `pos = seprintf(pos, end, "%lu %lu %lu\n",
 mapping->upper, mapping->lower, mapping->count);`.
 
 Both units are compared as whole emitted `Program` values, and both are
-required to pass `checkProgram`.
+required to pass `checkProgram`. The `write_mapping` `void` body falls off its
+end and is emitted with the normalized terminal `.ret none`: its expected
+`Program` body is `.seq (chain [...]) (.ret none)`.
 
 ## Parser
 
@@ -53,27 +55,55 @@ types. The admissions are:
   first conflicting specifier, with `_Bool` itself as the fallback position.
   `TSpec_unsigned` is the conflict `_Bool unsigned x;` names.
 - `CabsEmemberofptr` (`base->f`) lowers to the name-only `fieldLoad`; inference
-  resolves the registry offset and the field type. `CabsEmemberof` (`base.f`)
-  stays refused, as do `&p->f` (`CabsAddress`), array-field decay and any field
-  of a struct outside the registry (`TSpec_struct` for the tag reference).
+  resolves the registry offset and the field type. `&p->f` in an admitted
+  expression position lowers to `.addrOfField`, and a field store lowers to
+  `.field base idName`. `CabsEmemberof` (`base.f`) stays refused with the
+  stable detail `dot member access is outside the admitted source subset`
+  (including a dot call destination such as `x.y = g()`); a standalone
+  expression statement `&p->pw_name;` is refused as `CabsAddress` because an
+  expression statement must be an assignment, call or inc/dec shape. Array-field
+  decay and any field of a struct outside the registry (`TSpec_struct` for the
+  tag reference) stay refused.
 - A call whose callee is a `libSig` name is a library call: the statement is
   `externCall`, with the destination variable name supplied by the adapter and
   the destination type by the source typing. Any other identifier keeps the
-  program call (`call`). A library call's string-literal argument is lowered to
-  a fresh local byte array plus `&arr[0]`; a string literal in any other
-  position, or as a non-library call's argument, stays `CabsEstring`. A call
-  that is the whole condition of an `if` and returns a scalar is hoisted to a
-  fresh local; a call in any other expression position (an operand of `&&` or
-  `||`, a `?:` arm, a loop condition, a call argument, a `return`) stays
-  `CabsEcall`.
+  program call (`call`). A string-literal argument of any call (program,
+  library, extern-registry, call destination, hoisted condition call or direct
+  return call) is lowered to a fresh local byte array plus `&arr[0]`; source
+  typing admits it only when the parameter is an assignable pointer/varargs
+  position and refuses an integer parameter as `typeError` (`inferProgram`) at
+  the caller's definition. A string literal in any other position stays
+  `CabsEstring`. A call that is the whole condition of an `if` and returns a
+  scalar is hoisted to a fresh local; a call in any other expression position
+  (an operand of `&&` or `||`, a `?:` arm, a loop condition, a call argument
+  other than the direct return form) stays `CabsEcall`.
+- A direct `return f(args);` to a defined function, a `libSig` call or a
+  registered extern call is lowered to existing `UStmt` forms: a fresh
+  `@ret:<callee>:<line>:<col>` temporary with `.declUninit`, the
+  `.call`/`.externCall` storing into it and `.ret` for a non-void result, or
+  call + `.ret none` for a void result, with argument hoists wrapped in
+  `.block`. An undefined or prototype-only program callee, a non-identifier
+  callee, a nested non-direct call and non-empty call attributes stay
+  `CabsEcall`/`Attrs` refusals.
 - A comma-separated `for` update whose operands are post-increments lowers to a
   sequence of post-increment statements (`CabsEcomma`); a non-post-increment
-  operand, and every other update form, stays the `CabsSfor` refusal.
+  operand, and every other update form, stays the `CabsSfor` refusal. A
+  `for`-initializer assignment admits value-position post-increment in its
+  right-hand side or lvalue index/base (hoisted into the initializer before the
+  loop condition), while a post-increment in a loop condition is refused
+  `CabsEpostincr` with the loop-condition detail.
+- A `void` function body whose right spine does not already end in `.ret none`
+  is normalized to `.ret none` (empty/`.skip`) or `.seq body (.ret none)`;
+  explicit `return;` bodies and non-void bodies are unchanged. In C source,
+  append `return;` or accept the adapter's implicit `.ret none`. The execution
+  relation still faults `fellOffEnd` at a body boundary without such a return.
 
 Synthesized locals carry the callee (or `str`) and a source position with a
 leading `@`, a character no translated C identifier can contain: a hoisted
 condition call's temp carries the call expression's line and column (the
-call's `(`), and a string argument's temp carries the literal's.
+call's `(`), a string argument's temp carries the literal's, a return-call
+temp is `@ret:<callee>:<line>:<col>`, and a value-position post-increment temp
+is `@post:<line>:<col>`.
 
 ## The layout registry
 
@@ -109,7 +139,8 @@ Until those contracts land, an executed `externCall` of either name faults
 
 `tests/newuidmap/grammar/refusal/manifest.tsv` carries one row per refused
 form, with the exact kind, construct and position, and a twin that parses,
-translates, passes `checkProgram` and defines its named function. The rows are:
+translates, passes `checkProgram` and defines its named function. The 13 rows
+are:
 
 | row | kind | construct | refused form |
 | --- | --- | --- | --- |
@@ -123,7 +154,6 @@ translates, passes `checkProgram` and defines its named function. The rows are:
 | `call-in-cond` | `unsupportedConstruct` | `CabsEcall` | a call in a `?:` arm |
 | `call-in-loop` | `unsupportedConstruct` | `CabsEcall` | a call as a loop condition |
 | `call-in-arg` | `unsupportedConstruct` | `CabsEcall` | a call as another call's argument |
-| `call-in-return` | `unsupportedConstruct` | `CabsEcall` | `return f(...);` |
 | `lib-arg-type` | `typeError` | `inferProgram` | a library argument not assignable to its kind |
 | `lib-arg-count` | `typeError` | `inferProgram` | a library argument count disagreement |
 | `for-update-comma-nonincr` | `unsupportedConstruct` | `CabsSfor` | a non-post-increment comma operand |
@@ -140,18 +170,23 @@ The parse path itself is not part of this admission: `get_map_ranges` and
 `_Generic`, `typeof`, the elvis operator,
 `__builtin_types_compatible_p`), stay outside. Struct definitions, dotted
 member access, array-field decay, `offsetof` on the new tags, and a `_Bool`
-lvalue store are outside too. Plain `char` and `signed char` are refused as
-`TSpec_char`, which is why the format unit spells its two byte pointers
-`unsigned char *`. The two extern functions are admitted as signatures; their
-transitions belong to the extern contracts, not here.
+lvalue store are outside too; the subset-wide structural exclusions keep the
+stable named diagnostics and mechanical normalization rules recorded in
+[`c-frontend.md`](c-frontend.md) §5.4 (named/anonymous struct definitions as
+`TSpec_struct`, `_Atomic` as parser `Q_Atomic`/`TSpec_Atomic`, pointer depth
+two as `PDecl` `pointer depth two or more`, dot member access as
+`CabsEmemberof`). Plain `char` and `signed char` are refused as `TSpec_char`,
+which is why the format unit spells its two byte pointers `unsigned char *`.
+The two extern functions are admitted as signatures; their transitions belong
+to the extern contracts, not here.
 
 ## Checks
 
 ```sh
-bash tests/newuidmap/grammar/check.sh            # 22 rows over the four groups
-bash tests/newuidmap/grammar/check.sh --admit    # the two whole-program rows
-bash tests/newuidmap/grammar/check.sh --refusals # the manifest rows and twins
+bash tests/newuidmap/grammar/check.sh            # 20 rows over the four groups
+bash tests/newuidmap/grammar/check.sh --admit    # the four program/type rows
+bash tests/newuidmap/grammar/check.sh --refusals # the 13 manifest rows and twins
 bash tests/newuidmap/grammar/check.sh --exec     # varargs evaluation
-bash tests/newuidmap/grammar/check.sh --docs     # this page's tokens
+bash tests/newuidmap/grammar/check.sh --docs     # this page's two token rows
 bash tests/newuidmap/grammar/check.sh --axioms   # the typing theorems' axioms
 ```

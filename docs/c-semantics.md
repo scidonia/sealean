@@ -501,8 +501,13 @@ and the two direct forms that follow them:
   mirrors this with `p = &p[-k]`. Every other compound operator is refused.
 - A post-increment or post-decrement in statement position (`x++;`, `x--;`)
   lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
-  pre-decrement are refused in statement position and in a `for` clause, and
-  value-position inc/dec has no typed expression and is refused.
+  pre-decrement are refused in statement position and in a `for` clause. The
+  source expression layer has no typed value-position inc/dec node; the adapter
+  lowers an admitted value-position post-increment to a hoisted `@post`
+  temporary declaration and `.assignOp .add` prelude and replaces the
+  expression with the temporary, while value-position post-decrement,
+  pre-increment, pre-decrement and the excluded post-increment contexts remain
+  refused (see `docs/planning/c-frontend.md` §4.3/§5.4).
 - Field stores lower through `translateLValue` to `.field`: a plain assignment
   `base->f = rhs` is admitted when the value is assignable to the field type,
   and on an integral field compound assignment (`+=`/`-=`), statement-position
@@ -606,9 +611,9 @@ node:
 
 A `void` function whose body falls off its end is a `return;` in C, but the
 statement relation's body boundary faults `fellOffEnd`; the relation is not
-changed to admit fall-off. The reader therefore emits the implicit
-`return;` as an explicit `ret none` on the emitted body's right spine, which
-is what `walChecksumBody` ends in. This is a reader lowering over the pinned
+changed to admit fall-off. The reader (and the Cabs adapter for a `void`
+function body) emits the implicit `return;` as an explicit `ret none` on the
+emitted body's right spine, which is what `walChecksumBody` ends in. This is a reader lowering over the pinned
 body, not a change to the model's `stop` semantics: a body that reaches `stop`
 without such a return still faults, and the emitted term's terminal statement
 is kernel-visible (`walChecksum_retNone : endsWithRetNone walChecksumBody =
@@ -1187,7 +1192,7 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries carrying an explicit `Realized`, `PartialRealized`, or `NonReturning` predicate/proof; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
 | Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/` and `tests/frontend/field-store/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
-| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
+| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader and the Cabs adapter emit the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
@@ -1299,13 +1304,21 @@ semantics it borrows is the same one a compiler would target.
   `tests/frontend/field-store/` exercises these forms, the source-layer
   lowering, checking and inferred-term soundness results are kernel-checked,
   and the forms extend the admitted subset recorded here rather than a newly
-  promised stable downstream route. String expressions and string storage,
+  promised stable downstream route. The Cabs adapter's other lowerings —
+  value-position post-increment to a hoisted `.decl`/`.assignOp` prelude and
+  `@post` temporary, return of a call to existing `declUninit`/call/`ret`
+  statements, string call arguments to a local `declArray` and `&name[0]`,
+  void body fall-off to a terminal `.ret none`, and null-pointer coercion and
+  equality/inequality lowering — emit only existing `SExpr`/`SStmt` nodes.
+  String expressions outside call arguments (no string scalar type exists),
   designators, array parameters, struct definitions, file-scope objects,
   dotted member access, address-of other operands, unregistered fields/structs
-  and size-mismatched layouts, pointer depth beyond one, and
+  and size-mismatched layouts, pointer depth beyond one, `_Atomic`, and
   `break`/`continue`/`switch`/`goto` have no source-layer form and are refused
-  before a term is built. The coverage rows and the full boundary are recorded
-  in `docs/planning/c-coverage.md`.
+  before a term is built; the excluded structural forms keep the stable
+  diagnostics and mechanical normalization rules in
+  `docs/planning/c-frontend.md` §5.4. The coverage rows and the full boundary
+  are recorded in `docs/planning/c-coverage.md`.
 - Pointer order in these theorems is the source layer's `pointerOrder`
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,

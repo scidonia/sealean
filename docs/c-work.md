@@ -103,11 +103,13 @@ partial tree, prefix program or silent skip. The emitted program is checked by
 the source layer's own `checkProgram`, and a checker failure is a refusal, not a
 returned program.
 
-The delivered adapter refusal manifest has 65 rows. It grew in C6 from the
-earlier 56 rows by twelve additions and two removals (56 - 2 + 12 = 66), and
-the directive-boundary update left 65 manifest rows. The frontend harness has
-101 rows: 7 shipped-unit rows, 2 admit rows, 65 refusal rows, 23 directive rows,
-3 mutation controls and 1 docs row. Its pins are
+The delivered adapter refusal manifest has 67 rows: the earlier C6 and
+directive-boundary work left 65, and the explicit-layout subset extension added
+the two `TSpec_struct` rows `struct-definition` and `anonymous-struct` whose
+exact details are asserted by the `--structural` group. The frontend harness has
+143 rows: 7 shipped-unit rows, 2 admit rows, 67 refusal rows, 28 subset rows
+(19 admitted whole-`Program` rows and 9 refused rows), 12 structural rows, 23
+directive rows, 3 mutation controls and 1 docs row. Its pins are
 `units/json_parser.c.i` at 11,492 bytes, `units/signature.c.i` at 163 bytes,
 `units/admitted.c.i` at 897 bytes with sha256
 `89063c6aa4653e63d6aeb80d39b2d29eea0993e83e59592cd03233cd3be0ea98`, and the
@@ -115,9 +117,22 @@ oracle fixture `oracle/json_parser.cabs.json` at 1,155,455 bytes. The
 admitted-unit pin is carried both by `tests/frontend/README.md` and by the
 §8.7 table of `docs/planning/c-frontend.md`.
 
+The explicit-layout subset extension adds null-pointer constants and
+assignment/casts/comparisons, void fall-off normalization, value-position
+post-increment in unconditionally evaluated contexts, direct return of a call,
+string arguments to any call where source typing accepts them, and the existing
+allocator extern route; excluded structural forms keep stable named diagnostics
+and mechanical normalization rules. The mapping, lowerings, exact diagnostics
+and normalization table are [planning/c-frontend.md](planning/c-frontend.md)
+§4.3/§4.4/§5.4 and [planning/c-coverage.md](planning/c-coverage.md) §2/§4/§6.
+The lowerings use existing `UExpr`/`UStmt` constructors except the source
+typing's `CastableExpr` relation and `Exec.castVal`'s zero-to-null branch.
+
 The adapter is tested, not proved: its trust boundary is that the translation
 maps the exercised Cabs forms into source terms, and no theorem states
-translation preservation.
+translation preservation. The new source-typing soundness lemma
+`castableExpr_sound` is a theorem about the emitted term's typing, not about C
+source correspondence.
 
 ## C5: differential oracle
 
@@ -139,8 +154,8 @@ control is the AddressSanitizer read described under C1, with attempted extent
 
 ## C6: coverage expansion
 
-The coverage harness `tests/coverage-c/check.sh` has 69 rows: 18 `--source`
-rows, 30 `--admit` rows (15 admitted units and 15 refusals), 9 `--cabs` rows
+The coverage harness `tests/coverage-c/check.sh` has 74 rows: 20 `--source`
+rows, 33 `--admit` rows (18 admitted units and 15 refusals), 9 `--cabs` rows
 (six decoded fixtures and three structural shapes), 11 `--controls` rows and 1
 `--docs` row. The Cabs differential decodes the six checked-in oracle fixtures
 through the vendored `CabsImport` path; the admitted rows translate focused
@@ -148,11 +163,15 @@ units and compare the whole emitted `Program`.
 
 The constructs exercised are the layout forms `sizeof`/`alignof`/`offsetof`,
 character literals, block scope, local arrays with braced initializers, `for`
-(with the decrement update), static assertions, and post-increment/post-decrement
-in the admitted positions. The kernel's part is carried by the named soundness
-theorems `checkProgram_sound`, `checkStmt_sound`, `checkExpr_sound`,
-`constEval_sound`, `offsetofCheck_sound`, `assignable_sound`,
-`libAssignable_sound` and `SStep_iff_sStepFun`. The adapter remains tested, not
+(with the decrement update), static assertions, post-increment/post-decrement
+in the admitted positions, null-pointer constants/assignment/casts/comparisons
+and their runtime conversion, value-position post-increment execution,
+void-falloff normalization, direct return of a call, string arguments to a
+program call, a registered member address/store and the allocator extern route.
+The kernel's part is carried by the named soundness theorems
+`checkProgram_sound`, `checkStmt_sound`, `checkExpr_sound`, `constEval_sound`,
+`offsetofCheck_sound`, `assignable_sound`, `libAssignable_sound`,
+`castableExpr_sound` and `SStep_iff_sStepFun`. The adapter remains tested, not
 proved.
 
 ## Trust boundaries
@@ -173,16 +192,16 @@ proved.
 
 The rows exercise the shipped units, the focused parser snippets and the listed
 constructs; they do not prove C-source fidelity, and the 42 parser refusal rows
-and 65 adapter refusal rows bound what is outside the admitted subset. The
+and 67 adapter refusal rows bound what is outside the admitted subset. The
 following residuals are stated as part of the record.
 
 - **Pointer `+=` is an open coverage gap.** `p += k` on a pointer variable with
   a literal index is admitted by the source typing at
-  `Sealean/C/Source/Typing.lean:1494-1499` (the `.add` pointer arm; `.sub`
-  mirrors it at `1508-1516`), translated by the adapter at
-  `Sealean/C/Frontend/Translate.lean:831-834`, and stated at
-  `docs/c-semantics.md:432-434`. Only `-=` is pinned, by `admit-pointer-sub` in
-  `tests/coverage-c/CoverageRun.lean:886`; the `+=` form has no row.
+  `Sealean/C/Source/Typing.lean:2982-3016` (the `.add` pointer arm; `.sub`
+  mirrors it there and in `inferStmtWithExtern` at `3167-3201`), translated by
+  the adapter at `Sealean/C/Frontend/Translate.lean:1105-1112`, and stated at
+  `docs/c-semantics.md:496-501`. Only `-=` is pinned, by `admit-pointer-sub` in
+  `tests/coverage-c/CoverageRun.lean:1095`; the `+=` form has no row.
 - **C3 parenthetical.** The C3 outcome in
   [planning/ROADMAP.c-work.md](planning/ROADMAP.c-work.md) says "initializers
   and literals". The Lean parser admits initializers, while the adapter refuses
@@ -208,9 +227,9 @@ bash tools/parser_differential.sh --verify --runtime RUNTIME_DIR [--cc gcc]
 ```
 
 The frontend and coverage harnesses need Lean only. With no argument each runs
-every group; the frontend groups are `--unit`, `--admit`, `--refusals`,
-`--controls`, `--docs` and `--directives`, and the coverage groups are `--source`,
-`--admit`, `--cabs`, `--controls` and `--docs`.
+every group; the frontend groups are `--admit`, `--unit`, `--refusals`,
+`--controls`, `--subset`, `--structural`, `--docs` and `--directives`, and the
+coverage groups are `--source`, `--admit`, `--cabs`, `--controls` and `--docs`.
 
 ```bash
 bash tests/frontend/check.sh

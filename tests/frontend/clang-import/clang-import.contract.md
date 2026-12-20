@@ -957,8 +957,8 @@ driver it takes the seven mode flags (`--read`, `--decls`, `--exprs`,
 node kinds `RecoveryExpr`, `AtomicExpr`, `OffsetOfExpr`, `GCCAsmStmt` and
 `DesignatedInitExpr`; the disposition words `drop` and `refuse`; the R4
 literals `CabsEgeneric`, `TSpec_typeof_expr`, `TSpec_typeof_type` and `R2/R4`;
-the anchors `Sealean/C/Frontend/Translate.lean:366` and
-`Sealean/C/Frontend/Translate.lean:812`; and the figure phrases `55 project
+the anchors `Sealean/C/Frontend/Translate.lean:392` and
+`Sealean/C/Frontend/Translate.lean:944`; and the figure phrases `55 project
 kinds`, `92 kinds`, `990`, `28,725 project nodes`, `18 units`, `17 ok` and
 `1 refused`. Every token must occur as a substring of the page text.
 
@@ -1026,13 +1026,15 @@ read against these ten sections, each for the claim it must carry:
    bound-checked, `RecoveryExpr` refused rather than mapped), and one
    printed-type convention: `(void)` is one abstract `void` parameter against
    `()` as an unprototyped list. Separately, a `union` definition maps to
-   `TSpec_union` and is refused downstream at `Translate.lean:364`, unexercised
+   `TSpec_union` and is refused downstream at `Translate.lean:390`, unexercised
    because no pinned unit has a union definition.
 7. **The refusal list and the interfaces** — `RecoveryExpr` 4 nodes and
    `AtomicExpr` 1 node, both only in `nss`, the type refusals, `malformedDump`,
-   the interface table with its `Translate` anchors, both R4 interface
-   statements, and the 17 ok / 1 refused distribution stated as not an
-   importability claim.
+   the interface table with its `Translate` anchors (including the stable
+   struct-definition/anonymous-struct details, the pointer-depth detail, and
+   the R4 admission of direct return calls and string call arguments), both R4
+   interface statements, and the 17 ok / 1 refused distribution stated as not
+   an importability claim.
 8. **Tests** — the seven modes and their rows, the fixtures, the 56-row corpus,
    the derived expectation, the three independent instruments, the frozen
    `census.tsv`, and the 86-row union.
@@ -1040,7 +1042,9 @@ read against these ten sections, each for the claim it must carry:
    two-invocation gate, `gen-dumps.sh` and `extract-excerpts.sh`.
 10. **Limits** — no admission or typing claim, one Clang version (21.1.8), one
     profile (`gnu2x`), one recording host, the reviewed equivalence snapshots,
-    the decimal-spelling limit, and that `--docs` checks presence only.
+    the decimal-spelling limit, that `--docs` checks presence only, and the
+    note that the R1→R2 interface table tracks current `Translate` sites and
+    names the R4 direct-return-call and string-call-argument admissions.
 
 A token in the wrong section passes the row and fails this reading; that is why
 the row is not offered as evidence of placement.

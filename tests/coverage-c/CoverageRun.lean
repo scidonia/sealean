@@ -1245,7 +1245,9 @@ private def docTokens : List String :=
     "Assignable.decay", "LibAssignable.objArray", "declArrayExec",
     "break", "continue", "switch", "goto", "string", "designator",
     "array parameter", "struct definition", "file-scope object",
-    "member access", "pointer depth" ]
+    "member access", "pointer depth", "null pointer constant",
+    "value-position post-increment", "void fall-off", "return of a call",
+    "_Atomic", "dot member access", "pointer depth two or more" ]
 
 private def containsToken (src token : String) : Bool :=
   (src.splitOn token).length > 1

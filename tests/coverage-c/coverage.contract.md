@@ -181,10 +181,12 @@ Boundary: `bash tests/coverage-c/check.sh --docs`. The row reads
 `docs/planning/c-coverage.md` and requires every recorded token: the rule names
 `SStmt.block`, `SStmt.declArray`, `SExpr.sizeofType`, `SExpr.sizeofExpr`,
 `SExpr.alignofType`, `SExpr.offsetofField`, `constEval`, `SStmt.forLoop`,
-`Assignable.decay`, `LibAssignable.objArray` and `declArrayExec`, and the
+`Assignable.decay`, `LibAssignable.objArray` and `declArrayExec`, the
 boundary words `break`, `continue`, `switch`, `goto`, `string`, `designator`,
 `array parameter`, `struct definition`, `file-scope object`, `member access`
-and `pointer depth`.
+and `pointer depth`, and the extension boundary phrases `null pointer
+constant`, `value-position post-increment`, `void fall-off`, `return of a
+call`, `_Atomic`, `dot member access` and `pointer depth two or more`.
 
 The row's control deletes the first token from the same text in memory and
 requires the checker to report exactly that token missing, so a matcher that
@@ -194,9 +196,9 @@ that cannot be read, including an absent one, is the separate failure `FAIL
 docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
 
 The page's own measurement is pinned beside the row:
-`wc -l -c docs/planning/c-coverage.md` gives **367 lines, 22718 bytes** and
+`wc -l -c docs/planning/c-coverage.md` gives **499 lines, 32830 bytes** and
 `sha256sum` gives
-**`b8c37a12b37fcc762bec89cfb5efed3e5b967de5a1ea4271b77d16ac9789192a`**; the
-token list has **22** entries (11 rule names and 11 boundary words). A page
-edit that changes any of these is a pin update in this section and in the
-evidence recorded here.
+**`a6be3db080f9406523ade388dc04a1172e4bab2221b5c56b45e893e30b7253af`**; the
+token list has **29** entries (11 rule names, 11 boundary words and 7 extension
+boundary phrases). A page edit that changes any of these is a pin update in
+this section and in the evidence recorded here.
