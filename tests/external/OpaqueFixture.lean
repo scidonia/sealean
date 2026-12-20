@@ -335,8 +335,10 @@ private theorem opaqueHelper_steps (k : Int) (m : Mem) :
       (hassumed := AssumedCall.mk (by rfl)
         (opaqueAddPre_pair (Val.normalize 64 k) 7 m)
         (opaqueAddPost_pair (Val.normalize 64 k) 7 m))
+      (hlookup := by rfl)
+      (hnoab := fun h => h.2)
       (hb := by rfl)
-      (h := SResume.seq)
+      SResume.seq
   · have hret : SStepAssumed opaqueRegistry
         ⟨bindParams opaqueHelperFunc.params [.int k], m, ExternalOpaqueBody,
           .void, .ret none, .stop⟩ (.ret .undef m) :=

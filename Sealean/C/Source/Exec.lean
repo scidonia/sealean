@@ -62,8 +62,10 @@ declared in `Sealean/C/Source/ExternContract.lean` under this same
 `Sealean.C.Source` namespace and imported through `Typing.lean`; their names
 and definitions are unchanged, as is the legacy `externCallExec`/`SStep`
 dispatch over `libSig`. This module adds the registry-aware dispatch:
-`externExecWith` runs a modeled entry's transition and returns
-`.error .undefinedValue` for an opaque or absent entry, while
+`externExecWith` runs a modeled entry's transition, maps a modeled-partial
+entry's returning transition to its result and its declared abort to
+`.error .undefinedValue`, and returns `.error .undefinedValue` for an opaque or
+absent entry, while
 `externCallExecWith` resolves the call through `resolveTypedCall` before
 evaluating arguments and running it, so absence faults `unboundVariable`
 there.
@@ -689,12 +691,18 @@ def externCallExec (env : Env) (m : Mem) (name : String) (args : List SExpr) :
 
 /-- A registry-aware library call's heap transition over already-converted
 argument values: a modeled entry runs its transition on the evaluated values;
-an opaque or absent entry has no executable transition and faults
-`undefinedValue`. -/
+a modeled-partial entry returns its returning branch or maps its declared
+abort to `undefinedValue`; an opaque or absent entry has no executable
+transition and faults `undefinedValue`. -/
 def externExecWith (R : ExternRegistry) (name : String) (m : Mem) (vs : List Val) :
     Except Fault (Mem × Val) :=
   match R.lookup name with
   | some (.modeled _ _ exec _) => exec vs m
+  | some (.modeledPartial _ _ exec _) =>
+      match exec vs m with
+      | .ok (.returns m' v) => .ok (m', v)
+      | .ok .aborts => .error .undefinedValue
+      | .error f => .error f
   | _ => .error .undefinedValue
 
 /-- A registry-aware library call's heap outcome: resolve the call through
@@ -1327,6 +1335,22 @@ theorem externExecWith_modeled_post {R : ExternRegistry} {name : String} {c : Ex
   simp only [Except.ok.injEq, Prod.mk.injEq] at hexec
   obtain ⟨rfl, rfl⟩ := hexec
   exact hpost0
+
+/-- A modeled-partial registry call satisfying the contract's precondition and
+returning a result is not a declared abort and satisfies the contract's
+postcondition. -/
+theorem externExecWith_modeledPartial_post {R : ExternRegistry} {name : String} {c : ExternContract} {h : c.trust = .modeled} {exec : List Val → Mem → Except Fault ExternRun} {sound : ∀ args m, c.pre args m = true → (exec args m = .ok .aborts ∧ c.aborts args m ∧ ¬ ∃ v m', c.post args m v m') ∨ (∃ v m', exec args m = .ok (.returns m' v) ∧ ¬ c.aborts args m ∧ c.post args m v m')} {vs : List Val} {m m' : Mem} {v : Val} (hlookup : R.lookup name = some (.modeledPartial c h exec sound)) (hpre : c.pre vs m = true) (hexec : externExecWith R name m vs = .ok (m', v)) : ¬ c.aborts vs m ∧ c.post vs m v m' := by
+  unfold externExecWith at hexec
+  rw [hlookup] at hexec
+  simp only at hexec
+  rcases sound vs m hpre with ⟨hab, _, _⟩ | ⟨v0, m0, hret0, hnoab, hpost⟩
+  · rw [hab] at hexec
+    simp only at hexec
+    cases hexec
+  · rw [hret0] at hexec
+    simp only [Except.ok.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨rfl, rfl⟩ := hexec
+    exact ⟨hnoab, hpost⟩
 
 /-- An opaque registry call takes a successful step under an explicit
 realization hypothesis of its contract, yielding the postcondition witness and

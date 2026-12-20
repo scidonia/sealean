@@ -1,14 +1,15 @@
 /-
 The axiom census for the external contract interface and its fixture.
-`check.sh` stages `Fixture.lean`, `OpaqueFixture.lean` and
-`ContractFixture.lean`, elaborates this file, and requires exactly one
-`#print axioms` report per listed theorem
+`check.sh` stages `Fixture.lean`, `OpaqueFixture.lean`,
+`ContractFixture.lean` and `PartialFixture.lean`, elaborates this file, and
+requires exactly one `#print axioms` report per listed theorem
 within `{propext, Classical.choice, Quot.sound}` with no `sorryAx`.
 -/
 import Sealean.External
 import Fixture
 import OpaqueFixture
 import ContractFixture
+import PartialFixture
 
 #print axioms Sealean.External.declareOpaque_shape
 #print axioms Sealean.External.addOpaque_assumptions
@@ -117,3 +118,61 @@ import ContractFixture
 #print axioms contractRegistrySupplied_retention
 #print axioms contractLegacyDefault_compatibility
 #print axioms contractRegistryDefault_compatibility
+#print axioms Sealean.C.Source.not_realized_of_post_false
+#print axioms Sealean.C.Source.nonReturning_not_realized
+#print axioms Sealean.C.Source.partialRealized_of_nonReturning
+#print axioms Sealean.C.Source.modeledPartial_shape
+#print axioms Sealean.C.Source.modeledPartial_partialRealized
+#print axioms Sealean.C.Source.mkNonReturningOpaque_nonReturning
+#print axioms Sealean.C.Source.mkNonReturningOpaque_not_realized
+#print axioms Sealean.C.Source.mkPartialOpaque_partialRealized
+#print axioms Sealean.C.Source.mkPartialModeled_partialRealized
+#print axioms Sealean.C.Source.mkNonReturningModeled_partialRealized
+#print axioms Sealean.C.Source.mkNonReturningModeled_not_realized
+#print axioms Sealean.External.trustBoundary_modeledPartial_mem
+#print axioms Sealean.C.Source.externExecWith_modeledPartial_post
+#print axioms Sealean.C.Source.ssStepAssumed_of_externModeledPartial
+#print axioms Sealean.C.Source.no_ssStepAssumed_of_nonReturningCall
+#print axioms Sealean.External.declareNonReturning_shape
+#print axioms Sealean.External.declareNonReturning_nonReturning
+#print axioms Sealean.External.declareNonReturning_not_realized
+#print axioms Sealean.External.declareNonReturning_trustBoundary_mem
+#print axioms Sealean.External.addNonReturning_assumptions
+#print axioms Sealean.External.declarePartial_shape
+#print axioms Sealean.External.declarePartial_partialRealized
+#print axioms Sealean.External.declarePartial_trustBoundary_mem
+#print axioms Sealean.External.addPartial_assumptions
+#print axioms Sealean.External.PartialNamedAssumption.trust_label
+#print axioms Sealean.External.PartialNamedAssumption.assumption_id?
+#print axioms Sealean.External.PartialNamedAssumption.outcome
+#print axioms Sealean.External.PartialSequentialContract.toPartialSingleThreadTheorem
+#print axioms Sealean.External.PartialSequentialContract.toPartialSingleThreadTheoremWith
+#print axioms Sealean.External.composedPartialWith_single_thread
+#print axioms Sealean.External.composedPartialWith_assumption_visible
+#print axioms Sealean.External.composedPartialWith_assumption_outcome
+#print axioms Sealean.External.composedPartialWith_boundary_assumptions
+#print axioms partialPanic_nonReturning
+#print axioms partialPanic_not_realized
+#print axioms partialRegistry_assumptions_eq
+#print axioms PartialPanicHelper_check
+#print axioms PartialPanicHelper_typed
+#print axioms PartialPanicHelper_mutant_check
+#print axioms PartialPanicHelper_mutant_typed
+#print axioms PartialPanicHelper_mutation
+#print axioms PartialPanicHelper_guard_unreachable
+#print axioms PartialPanicHelper_guarded_returns
+#print axioms PartialPanicHelper_partial_satisfies
+#print axioms PartialPanicHelper_partial_outcome
+#print axioms PartialModeledEntry_partialRealized
+#print axioms PartialModeledEntry_not_realized
+#print axioms PartialModeledEntry_returns_ok
+#print axioms partialOpaqueEntry_partialRealized
+#print axioms partialOpaqueEntry_not_realized
+#print axioms partialOpaqueEntry_shape
+#print axioms partialOpaqueRegistry_assumptions_eq
+#print axioms partialOpaqueEntry_assumption_visible
+#print axioms partialOpaqueAssumption_returning_input
+#print axioms partialOpaqueAssumption_abort_input
+#print axioms partialComposed_boundary_assumptions
+#print axioms partialComposed_assumption_visible
+#print axioms partialComposed_assumption_outcome

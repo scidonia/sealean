@@ -2,8 +2,9 @@
 # Build Sealean.External, scan the external library and fixture Lean sources,
 # stage Fixture.lean, run the declaration-contract check, the E1/E2 behavior
 # rows, the axiom census, the E5 source-run fixture elaboration, the E6/E7
-# contract fixture rows, and the token/import/lakefile scans with same-detector
-# controls. The --docs mode
+# contract fixture rows, the E8 partial/non-returning fixture elaboration and
+# rows, and the token/import/lakefile scans with same-detector controls. The
+# --docs mode
 # checks README.md and
 # docs/contract-interface.md tokens, exact clauses, links and deletion
 # controls, with token-preserving near-miss controls.
@@ -22,10 +23,11 @@ usage() {
 usage: check.sh [--docs | --help]
   (no args)  build Sealean.External, run same-detector scan controls, scan for
              sorry and forbidden tokens and imports, stage Fixture.lean,
-             ContractFixture.lean and SourceRunFixture.lean, run
-             DeclarationCheck.lean contracts, ExternalRun.lean,
-             ContractRun.lean and RetentionRun.lean rows, the axiom census,
-             and the E5 source-run fixture elaboration
+             ContractFixture.lean, SourceRunFixture.lean and
+             PartialFixture.lean, run DeclarationCheck.lean contracts,
+             ExternalRun.lean, ContractRun.lean, RetentionRun.lean and
+             PartialRun.lean rows, the axiom census, and the E5 source-run
+             fixture elaboration
   --docs     require README.md and docs/contract-interface.md to state the
              recorded tokens, clauses and links with deletion controls and
              token-preserving near-miss controls
@@ -187,6 +189,36 @@ if [ "$mode" = docs ]; then
     SequentialContract.SatisfiesWith
     SequentialContract.toSingleThreadTheorem
     SequentialContract.toSingleThreadTheoremWith
+    NonReturningPrimitive
+    PartialPrimitive
+    declareNonReturning
+    declarePartial
+    addNonReturning
+    addPartial
+    PartialNamedAssumption
+    PartialSequentialContract
+    PartialSequentialContract.Satisfies
+    PartialSequentialContract.SatisfiesWith
+    PartialSingleThreadTheoremWith
+    PartialComposedResultWith
+    composeExternalPartialWith
+    NonReturningCall
+    SReachesNonReturningWith
+    AbortsWith
+    PartialRealized
+    NonReturning
+    modeledPartial
+    externExecWith_modeledPartial_post
+    no_ssStepAssumed_of_nonReturningCall
+    trustBoundary_modeledPartial_mem
+    PartialFixture.lean
+    PartialRun.lean
+    e8-panic-declaration
+    e8-guard-unreachable
+    e8-partial-outcome
+    e8-modeled-partial
+    e8-opaque-partial
+    e8-trust-boundary
     Footprint
     agreesOutside
     composed_contract?
@@ -248,6 +280,15 @@ if [ "$mode" = docs ]; then
     '`ComposedResult` and `ComposedResultWith` carry an optional `contract : Option SequentialContract := none` field, `composeExternal` and `composeExternalWith` accept an optional trailing `(contract : Option SequentialContract := none)` argument, and the accessors `composed_contract?`, `composed_contract_post?`, `composed_contract_footprint?`, `composedWith_contract?`, `composedWith_contract_post?` and `composedWith_contract_footprint?` expose the supplied contract and its `post` and `footprint` metadata; omitting the argument yields `none`, a supplied contract retains its postcondition and footprint, and existing positional calls and existing accessors remain unchanged.'
     'The external checks include `tests/external/SourceRunFixture.lean` (`e5-source-run-lemmas`), `ContractFixture.lean`/`ContractRun.lean` (`e6-contract-clauses`, `e6-f1-legacy-normalization`, `e6-f2-registry-normalization`, `3 passed, 0 failed`), `RetentionRun.lean` (`e7-legacy-retention`, `e7-registry-retention`, `e7-default-compatibility`, `3 passed, 0 failed`), the declaration and axiom census over the contract theorems, and the unchanged E1-E4 `13 passed, 0 failed`, E5, E3 `3 passed, 0 failed`/`e3-check` and `--docs` rows.'
     'The sequential contract records permitted faults and required assumptions as metadata only: it does not prove or discharge a fault clause beyond the stated `Satisfies`/`SatisfiesWith` predicates, and it makes no registry-aware determinism claim beyond the relational `AllMaximalSourceRunsReturnWith` clause.'
+    '`ExternContract` carries a defaulted non-returning predicate `aborts : List Val → Mem → Prop := fun _ _ => False`; the default declares no aborting input, so every existing contract literal and the unchanged `ExternContract.Realized` statement keep their meaning.'
+    '`ExternEntry.modeledPartial` carries a contract with trust label `.modeled`, a transition `exec : List Val → Mem → Except Fault ExternRun`, and a `sound` proof partitioning every precondition-satisfying call into `exec args m = .ok .aborts` with `c.aborts args m` and no returning post witness, or a returning post witness with `¬ c.aborts args m`.'
+    '`modeledPartial_shape` states that a modeled-partial entry has `exec? = none`, `assumptionId? = none` and `toKernel = none`, and `modeledPartial_partialRealized` derives the contract'"'"'s `PartialRealized` predicate from its soundness premise'
+    '`NonReturningCall R s` records such a state for an opaque or modeled-partial entry, `no_ssStepAssumed_of_nonReturningCall` proves `¬ SStepAssumed R s o` for every outcome, `SReachesNonReturningWith R` inductively records an admissible run ending at a `NonReturningCall`, and `AbortsWith R p entry args m` states that some run of the named entry reaches it.'
+    '`PartialSequentialContract.Satisfies` requires, for every precondition-satisfying call, either a returning run with `CReturns`, the contract postcondition, heap agreement outside the footprint via `agreesOutside`, every `CFaults` outcome among `c.faults`, and every contract assumption visible in `(trustBoundary R).assumptions`, or `AbortsWith R p entry args m` with every `CFaultsWith` outcome among `c.faults` and the same assumption visibility.'
+    '`PartialComposedResultWith R p entry Admits post` has fields `single_thread : PartialSingleThreadTheoremWith R p entry Admits post`, `inputs : ExternalInputs`, `registry : ExternRegistry` with `registry_eq : registry = R`, `boundary : TrustBoundary` with `boundary_eq : boundary = trustBoundary R`, `assumptions : List PartialNamedAssumption`, `assumption_registered`, and `assumption_visible`, plus an optional `contract : Option PartialSequentialContract := none`.'
+    'A `PartialNamedAssumption` carries `name : String`, `id : AssumptionId`, `contract : ExternContract`, `partialRealized : contract.PartialRealized` and `trust : contract.trust = .assumed id`'
+    'No runtime, OS, signal, exception, longjmp or abort semantics is added.'
+    'runs `PartialRun.lean` for the six E8 rows (`e8-panic-declaration`, `e8-guard-unreachable`, `e8-partial-outcome`, `e8-modeled-partial`, `e8-opaque-partial`, `e8-trust-boundary`) requiring `6 passed, 0 failed`'
   )
   readme_clauses=(
     '`Sealean.External` is the stable downstream contract interface for external proof layers.'
@@ -452,12 +493,16 @@ owned_lean=(
   tests/external/ContractFixture.lean
   tests/external/ContractRun.lean
   tests/external/RetentionRun.lean
+  tests/external/PartialFixture.lean
+  tests/external/PartialRun.lean
   tests/external/DeclarationCheck.lean
   tests/external/Run.lean
   tests/external/AxiomCheck.lean
 )
 for f in "${owned_lean[@]}" tests/external/fixtures/body.c.i \
-    tests/external/external.contract.md tests/external/check.sh; do
+    tests/external/fixtures/panic_helper.c.i \
+    tests/external/external.contract.md tests/external/partial.contract.md \
+    tests/external/check.sh; do
   if [ ! -f "$f" ]; then
     echo "setup: missing $f" >&2
     exit 2
@@ -632,6 +677,64 @@ census=(
   contractRegistrySupplied_retention
   contractLegacyDefault_compatibility
   contractRegistryDefault_compatibility
+  Sealean.C.Source.not_realized_of_post_false
+  Sealean.C.Source.nonReturning_not_realized
+  Sealean.C.Source.partialRealized_of_nonReturning
+  Sealean.C.Source.modeledPartial_shape
+  Sealean.C.Source.modeledPartial_partialRealized
+  Sealean.C.Source.mkNonReturningOpaque_nonReturning
+  Sealean.C.Source.mkNonReturningOpaque_not_realized
+  Sealean.C.Source.mkPartialOpaque_partialRealized
+  Sealean.C.Source.mkPartialModeled_partialRealized
+  Sealean.C.Source.mkNonReturningModeled_partialRealized
+  Sealean.C.Source.mkNonReturningModeled_not_realized
+  Sealean.External.trustBoundary_modeledPartial_mem
+  Sealean.C.Source.externExecWith_modeledPartial_post
+  Sealean.C.Source.ssStepAssumed_of_externModeledPartial
+  Sealean.C.Source.no_ssStepAssumed_of_nonReturningCall
+  Sealean.External.declareNonReturning_shape
+  Sealean.External.declareNonReturning_nonReturning
+  Sealean.External.declareNonReturning_not_realized
+  Sealean.External.declareNonReturning_trustBoundary_mem
+  Sealean.External.addNonReturning_assumptions
+  Sealean.External.declarePartial_shape
+  Sealean.External.declarePartial_partialRealized
+  Sealean.External.declarePartial_trustBoundary_mem
+  Sealean.External.addPartial_assumptions
+  Sealean.External.PartialNamedAssumption.trust_label
+  Sealean.External.PartialNamedAssumption.assumption_id?
+  Sealean.External.PartialNamedAssumption.outcome
+  Sealean.External.PartialSequentialContract.toPartialSingleThreadTheorem
+  Sealean.External.PartialSequentialContract.toPartialSingleThreadTheoremWith
+  Sealean.External.composedPartialWith_single_thread
+  Sealean.External.composedPartialWith_assumption_visible
+  Sealean.External.composedPartialWith_assumption_outcome
+  Sealean.External.composedPartialWith_boundary_assumptions
+  partialPanic_nonReturning
+  partialPanic_not_realized
+  partialRegistry_assumptions_eq
+  PartialPanicHelper_check
+  PartialPanicHelper_typed
+  PartialPanicHelper_mutant_check
+  PartialPanicHelper_mutant_typed
+  PartialPanicHelper_mutation
+  PartialPanicHelper_guard_unreachable
+  PartialPanicHelper_guarded_returns
+  PartialPanicHelper_partial_satisfies
+  PartialPanicHelper_partial_outcome
+  PartialModeledEntry_partialRealized
+  PartialModeledEntry_not_realized
+  PartialModeledEntry_returns_ok
+  partialOpaqueEntry_partialRealized
+  partialOpaqueEntry_not_realized
+  partialOpaqueEntry_shape
+  partialOpaqueRegistry_assumptions_eq
+  partialOpaqueEntry_assumption_visible
+  partialOpaqueAssumption_returning_input
+  partialOpaqueAssumption_abort_input
+  partialComposed_boundary_assumptions
+  partialComposed_assumption_visible
+  partialComposed_assumption_outcome
 )
 
 # Check one axiom census report against the expected declaration names.
@@ -771,7 +874,8 @@ else
 fi
 
 scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean \
-  tests/external/SourceRunFixture.lean tests/external/ContractFixture.lean)
+  tests/external/SourceRunFixture.lean tests/external/ContractFixture.lean \
+  tests/external/PartialFixture.lean)
 forbidden_hits=0
 for f in "${scan_lean[@]}"; do
   hits=$(forbidden_scan_file "$f")
@@ -811,6 +915,11 @@ if [ "$contract_fixture_imports" != "import Sealean.External" ]; then
   echo "FAIL import-scan: ContractFixture.lean must import only Sealean.External (got: ${contract_fixture_imports:-none})" >&2
   import_hits=1
 fi
+partial_fixture_imports=$(fixture_imports_of tests/external/PartialFixture.lean)
+if [ "$partial_fixture_imports" != "import Sealean.External" ]; then
+  echo "FAIL import-scan: PartialFixture.lean must import only Sealean.External (got: ${partial_fixture_imports:-none})" >&2
+  import_hits=1
+fi
 if [ "$forbidden_hits" -eq 0 ] && [ "$import_hits" -eq 0 ]; then
   echo "PASS forbidden-scan"
 else
@@ -823,6 +932,15 @@ if [ -z "$e4_ast_hits" ]; then
 else
   echo "FAIL e4-no-manual-externcall-ast: manual AST construction in tests/external/OpaqueFixture.lean" >&2
   printf '%s\n' "$e4_ast_hits" | sed "s|^|tests/external/OpaqueFixture.lean:|" >&2
+  status=1
+fi
+
+e8_ast_hits=$(manual_ast_scan_file tests/external/PartialFixture.lean)
+if [ -z "$e8_ast_hits" ]; then
+  echo "PASS e8-no-manual-externcall-ast"
+else
+  echo "FAIL e8-no-manual-externcall-ast: manual AST construction in tests/external/PartialFixture.lean" >&2
+  printf '%s\n' "$e8_ast_hits" | sed "s|^|tests/external/PartialFixture.lean:|" >&2
   status=1
 fi
 
@@ -879,12 +997,25 @@ else
   echo "PASS e6-fixture"
 fi
 
+e8_fixture_ok=1
+if ! "$LAKE" env lean -R tests/external \
+    -o "$stage/leanlib/PartialFixture.olean" \
+    -i "$stage/leanlib/PartialFixture.ilean" \
+    tests/external/PartialFixture.lean; then
+  echo "FAIL e8-fixture: PartialFixture.lean failed to elaborate" >&2
+  e8_fixture_ok=0
+  status=1
+else
+  echo "PASS e8-fixture"
+fi
+
 fixtures_ok=1
 if [ "$fixture_ok" -eq 0 ] || [ "$e4_fixture_ok" -eq 0 ]; then
   fixtures_ok=0
 fi
 all_fixtures_ok=1
-if [ "$fixtures_ok" -eq 0 ] || [ "$e6_fixture_ok" -eq 0 ]; then
+if [ "$fixtures_ok" -eq 0 ] || [ "$e6_fixture_ok" -eq 0 ] \
+    || [ "$e8_fixture_ok" -eq 0 ]; then
   all_fixtures_ok=0
 fi
 
@@ -980,6 +1111,30 @@ if [ "$e6_fixture_ok" -eq 1 ]; then
   if [ "$e7_rows_ok" -eq 0 ] \
       || ! printf '%s' "$e7_rows_out" | grep -qx "3 passed, 0 failed"; then
     echo "FAIL e7-rows-coverage: expected PASS e7-legacy-retention, PASS e7-registry-retention, PASS e7-default-compatibility and 3 passed, 0 failed" >&2
+    status=1
+  fi
+fi
+
+if [ "$e8_fixture_ok" -eq 1 ]; then
+  e8_rows_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean --run \
+    tests/external/PartialRun.lean 2>&1)
+  e8_rows_rc=$?
+  printf '%s\n' "$e8_rows_out"
+  if [ "$e8_rows_rc" -eq 2 ]; then
+    exit 2
+  elif [ "$e8_rows_rc" -ne 0 ]; then
+    status=1
+  fi
+  e8_rows_ok=1
+  for row in e8-panic-declaration e8-guard-unreachable e8-partial-outcome \
+      e8-modeled-partial e8-opaque-partial e8-trust-boundary; do
+    if ! printf '%s' "$e8_rows_out" | grep -qx "PASS ${row}"; then
+      e8_rows_ok=0
+    fi
+  done
+  if [ "$e8_rows_ok" -eq 0 ] \
+      || ! printf '%s' "$e8_rows_out" | grep -qx "6 passed, 0 failed"; then
+    echo "FAIL e8-rows-coverage: expected PASS e8-panic-declaration, PASS e8-guard-unreachable, PASS e8-partial-outcome, PASS e8-modeled-partial, PASS e8-opaque-partial, PASS e8-trust-boundary and 6 passed, 0 failed" >&2
     status=1
   fi
 fi

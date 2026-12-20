@@ -53,12 +53,18 @@ witness, both the witness step and the refusal fault derivable. The
 admissible-step predicate `CallStepAdmissible` excludes that refusal only
 where a concrete bindable witness exists, so a helper that calls an opaque
 primitive has a fault-free run vocabulary while legacy states and failing-bind
-or precondition-false states keep the registry-aware steps unchanged. -/
+or precondition-false states keep the registry-aware steps unchanged. A call
+whose contract declares the non-returning outcome on its evaluated,
+precondition-satisfying arguments admits no outcome at all, for both opaque and
+modeled-partial entries; a modeled-partial returning transition remains
+admissible. -/
 
-/-- At a resolved opaque `.externCall` state whose arguments evaluate, an
-outcome is admissible exactly when either a bindable postcondition witness
-resumes to it, or no bindable witness exists at all. Other states impose no
-restriction. -/
+/-- At a resolved `.externCall` state whose arguments evaluate: an opaque call
+whose contract declares the current arguments non-returning admits no outcome;
+otherwise it admits an outcome exactly when either a bindable postcondition
+witness resumes to it or no bindable witness exists. A modeled-partial call
+whose contract declares the current arguments non-returning admits no outcome;
+otherwise it imposes no restriction. Other states impose no restriction. -/
 def CallStepAdmissible (R : ExternRegistry) (s : SState) (o : SOutcome) : Prop :=
   match s.stmt with
   | .externCall name args dest =>
@@ -70,18 +76,46 @@ def CallStepAdmissible (R : ExternRegistry) (s : SState) (o : SOutcome) : Prop :
               | .opaque c _ _ =>
                   match evalLibArgs s.env s.mem args ps with
                   | .ok vs =>
-                      (∃ v m' env', c.pre vs s.mem = true ∧
-                          c.post vs s.mem v m' ∧
-                          externBind s.env dest ret v = .ok env' ∧
-                          SResume env' m' s.prog s.retTy s.k o) ∨
-                        (¬ ∃ v m' env', c.pre vs s.mem = true ∧
-                          c.post vs s.mem v m' ∧
-                          externBind s.env dest ret v = .ok env')
+                      ¬ (c.pre vs s.mem = true ∧ c.aborts vs s.mem) ∧
+                        ((∃ v m' env', c.pre vs s.mem = true ∧
+                            c.post vs s.mem v m' ∧
+                            externBind s.env dest ret v = .ok env' ∧
+                            SResume env' m' s.prog s.retTy s.k o) ∨
+                          (¬ ∃ v m' env', c.pre vs s.mem = true ∧
+                            c.post vs s.mem v m' ∧
+                            externBind s.env dest ret v = .ok env'))
+                  | .error _ => True
+              | .modeledPartial c _ _ _ =>
+                  match evalLibArgs s.env s.mem args ps with
+                  | .ok vs => ¬ (c.pre vs s.mem = true ∧ c.aborts vs s.mem)
                   | .error _ => True
               | .modeled _ _ _ _ => True
           | none => True
       | .error _ => True
   | _ => True
+
+/-- A state at a resolved opaque or modeled-partial extern call whose contract
+declares its non-returning outcome on precondition-satisfying evaluated args. -/
+def NonReturningCall (R : ExternRegistry) (s : SState) : Prop :=
+  match s.stmt with
+  | .externCall name args _ =>
+      match resolveTypedCall R name with
+      | .ok (ps, _) =>
+          match R.lookup name with
+          | some e =>
+              match e with
+              | .opaque c _ _ =>
+                  match evalLibArgs s.env s.mem args ps with
+                  | .ok vs => c.pre vs s.mem = true ∧ c.aborts vs s.mem
+                  | .error _ => False
+              | .modeledPartial c _ _ _ =>
+                  match evalLibArgs s.env s.mem args ps with
+                  | .ok vs => c.pre vs s.mem = true ∧ c.aborts vs s.mem
+                  | .error _ => False
+              | .modeled _ _ _ _ => False
+          | none => False
+      | .error _ => False
+  | _ => False
 
 /-- One admissible registry-aware step: a `SStepWith` step whose outcome
 respects `CallStepAdmissible`. -/
@@ -115,9 +149,22 @@ theorem ssStepAssumed_iff_sStepWith_of_not_externCall {R : ExternRegistry}
     | externCall name args dest => exact False.elim (h name args dest rfl)
     | _ => trivial
 
+/-- Some admissible run reaches a declared non-returning call state. -/
+inductive SReachesNonReturningWith (R : ExternRegistry) : SState → Prop where
+  | here {s : SState} (h : NonReturningCall R s) : SReachesNonReturningWith R s
+  | step {s s' : SState} (h : SStepAssumed R s (.step s'))
+      (ht : SReachesNonReturningWith R s') : SReachesNonReturningWith R s
+
+/-- Some admissible run of the named entry reaches a declared non-returning call. -/
+def AbortsWith (R : ExternRegistry) (p : Program) (entry : String)
+    (args : List Val) (m : Mem) : Prop :=
+  ∃ f, Program.lookup p entry = some f ∧
+    SReachesNonReturningWith R (initState f p args m)
+
 /-- At a resolved opaque `.externCall` state whose arguments evaluate, an
-outcome is admissible exactly when a bindable postcondition witness resumes
-to it or no bindable witness exists. -/
+outcome is admissible exactly when the contract does not declare the current
+arguments non-returning and either a bindable postcondition witness resumes to
+it or no bindable witness exists. -/
 theorem callStepAdmissible_opaque_iff {R : ExternRegistry} {env : Env}
     {m : Mem} {p : Program} {retTy : STy} {name : String} {args : List SExpr}
     {dest : Option (VarName × STy)} {ps : List LibParam} {ret : STy}
@@ -127,11 +174,12 @@ theorem callStepAdmissible_opaque_iff {R : ExternRegistry} {env : Env}
     (hlookup : R.lookup name = some (.opaque c id h))
     (hargs : evalLibArgs env m args ps = .ok vs) :
     CallStepAdmissible R ⟨env, m, p, retTy, .externCall name args dest, k⟩ o ↔
-      (∃ v m' env', c.pre vs m = true ∧ c.post vs m v m' ∧
-          externBind env dest ret v = .ok env' ∧
-          SResume env' m' p retTy k o) ∨
-        (¬ ∃ v m' env', c.pre vs m = true ∧ c.post vs m v m' ∧
-          externBind env dest ret v = .ok env') := by
+      ¬ (c.pre vs m = true ∧ c.aborts vs m) ∧
+        ((∃ v m' env', c.pre vs m = true ∧ c.post vs m v m' ∧
+            externBind env dest ret v = .ok env' ∧
+            SResume env' m' p retTy k o) ∨
+          (¬ ∃ v m' env', c.pre vs m = true ∧ c.post vs m v m' ∧
+            externBind env dest ret v = .ok env')) := by
   simp [CallStepAdmissible, hsig, hlookup, hargs]
 
 /-- When a resolved opaque call has a bindable postcondition witness, any
@@ -151,7 +199,8 @@ theorem callStepAdmissible_opaque_witness {R : ExternRegistry} {env : Env}
     ∃ v m' env', c.pre vs m = true ∧ c.post vs m v m' ∧
       externBind env dest ret v = .ok env' ∧
       SResume env' m' p retTy k o := by
-  rcases (callStepAdmissible_opaque_iff hsig hlookup hargs (o := o)).1 ho with hw | hno
+  rcases (callStepAdmissible_opaque_iff hsig hlookup hargs (o := o)).1 ho with ⟨_, h⟩
+  rcases h with hw | hno
   · exact hw
   · exact False.elim (hno hbind)
 
@@ -179,23 +228,96 @@ theorem no_fault_ssStepAssumed_of_opaque_witness {R : ExternRegistry}
   exact hres v m' env' hpre hpost hb hr
 
 /-- An explicit opaque witness step with a successful bind and resumption is
-an admissible step. -/
+an admissible step only when the contract does not declare that input
+aborting. -/
 theorem ssStepAssumed_of_externOpaque {R : ExternRegistry} {env : Env}
     {m : Mem} {p : Program} {retTy : STy} {name : String} {args : List SExpr}
     {ps : List LibParam} {ret : STy} {dest : Option (VarName × STy)}
     {vs : List Val} {m' : Mem} {r : Val} {env' : Env} {k : SCont}
-    {o : SOutcome}
+    {o : SOutcome} {c : ExternContract} {id : AssumptionId}
+    {h : c.trust = .assumed id}
     (hsig : resolveTypedCall R name = .ok (ps, ret))
     (hargs : evalLibArgs env m args ps = .ok vs)
     (hassumed : AssumedCall R name vs m r m')
+    (hlookup : R.lookup name = some (.opaque c id h))
+    (hnoab : ¬ (c.pre vs m = true ∧ c.aborts vs m))
     (hb : externBind env dest ret r = .ok env')
     (h : SResume env' m' p retTy k o) :
     SStepAssumed R ⟨env, m, p, retTy, .externCall name args dest, k⟩ o := by
   refine ⟨SStepWith.externOpaque hsig hargs hassumed hb h, ?_⟩
   cases hassumed with
-  | mk hlookup hpre hpost =>
+  | mk hlookup' hpre hpost =>
+      have hentry := Option.some.inj (hlookup.symm.trans hlookup')
+      cases hentry
       rw [callStepAdmissible_opaque_iff hsig hlookup hargs (o := o)]
-      exact Or.inl ⟨r, m', env', hpre, hpost, hb, h⟩
+      exact ⟨hnoab, Or.inl ⟨r, m', env', hpre, hpost, hb, h⟩⟩
+
+/-- A returning modeled-partial transition steps through the ordinary
+`externOk` path and is admissible because the soundness proof certifies no
+declared abort on the returning branch. -/
+theorem ssStepAssumed_of_externModeledPartial {R : ExternRegistry} {env : Env} {m : Mem} {p : Program} {retTy : STy} {name : String} {args : List SExpr} {ps : List LibParam} {ret : STy} {dest : Option (VarName × STy)} {c : ExternContract} {h : c.trust = .modeled} {exec : List Val → Mem → Except Fault ExternRun} {sound : ∀ args m, c.pre args m = true → (exec args m = .ok .aborts ∧ c.aborts args m ∧ ¬ ∃ v m', c.post args m v m') ∨ (∃ v m', exec args m = .ok (.returns m' v) ∧ ¬ c.aborts args m ∧ c.post args m v m')} {vs : List Val} {m' : Mem} {r : Val} {env' : Env} {k : SCont} {o : SOutcome} (hsig : resolveTypedCall R name = .ok (ps, ret)) (hlookup : R.lookup name = some (.modeledPartial c h exec sound)) (hargs : evalLibArgs env m args ps = .ok vs) (hpre : c.pre vs m = true) (hret : exec vs m = .ok (.returns m' r)) (hb : externBind env dest ret r = .ok env') (h : SResume env' m' p retTy k o) : SStepAssumed R ⟨env, m, p, retTy, .externCall name args dest, k⟩ o := by
+  have hnoab : ¬ c.aborts vs m := by
+    rcases sound vs m hpre with ⟨hab, _, _⟩ | ⟨v0, m0, hret0, hno, _⟩
+    · rw [hret] at hab
+      cases hab
+    · rw [hret] at hret0
+      cases hret0
+      exact hno
+  have hno : ¬ (c.pre vs m = true ∧ c.aborts vs m) :=
+    fun hp => hnoab hp.2
+  have hx : externCallExecWith R env m name args = .ok (m', r) := by
+    simp only [externCallExecWith, hsig, hargs, externExecWith, hlookup, hret]
+  refine ⟨SStepWith.externOk hsig hx hb h, ?_⟩
+  simp only [CallStepAdmissible, hsig, hlookup, hargs]
+  exact hno
+
+/-- A declared non-returning extern call state has no admissible outcome of any
+kind. -/
+theorem no_ssStepAssumed_of_nonReturningCall {R : ExternRegistry} {s : SState}
+    {o : SOutcome} (h : NonReturningCall R s) : ¬ SStepAssumed R s o := by
+  intro hstep
+  have hadm : CallStepAdmissible R s o := ssStepAssumed_admissible hstep
+  rcases s with ⟨env, mem, prog, retTy, stmt, k⟩
+  cases stmt with
+  | externCall name args dest =>
+      simp only [NonReturningCall] at h
+      simp only [CallStepAdmissible] at hadm
+      cases hsig : resolveTypedCall R name with
+      | error e =>
+          simp only [hsig] at h
+      | ok sig =>
+          obtain ⟨ps, ret⟩ := sig
+          cases hlook : R.lookup name with
+          | none =>
+              simp only [hsig, hlook] at h
+          | some e =>
+              cases e with
+              | modeled c ht exec sound =>
+                  simp only [hsig, hlook] at h
+              | modeledPartial c ht exec sound =>
+                  cases harg : evalLibArgs env mem args ps with
+                  | error f =>
+                      simp only [hsig, hlook, harg] at h
+                  | ok vs =>
+                      have hfab : c.pre vs mem = true ∧ c.aborts vs mem := by
+                        simpa only [hsig, hlook, harg] using h
+                      have hnot : ¬ (c.pre vs mem = true ∧ c.aborts vs mem) := by
+                        simpa only [hsig, hlook, harg] using hadm
+                      exact hnot hfab
+              | «opaque» c id ht =>
+                  cases harg : evalLibArgs env mem args ps with
+                  | error f =>
+                      simp only [hsig, hlook, harg] at h
+                  | ok vs =>
+                      have hfab : c.pre vs mem = true ∧ c.aborts vs mem := by
+                        simpa only [hsig, hlook, harg] using h
+                      have hnot : ¬ (c.pre vs mem = true ∧ c.aborts vs mem) := by
+                        have hadm' := hadm
+                        simp only [hsig, hlook, harg] at hadm'
+                        exact hadm'.1
+                      exact hnot hfab
+  | _ =>
+      simp only [NonReturningCall] at h
 
 /-- `n` admissible steps from `s` reach `o`, mirroring `SRunN` over
 `SStepAssumed`. -/

@@ -648,7 +648,10 @@ registry without editing SeaLean source.
 An `ExternContract` carries `name : String`, `params : List LibParam`,
 `result : STy`, a computable precondition `pre : List Val → Mem → Bool`, a
 postcondition `post : List Val → Mem → Val → Mem → Prop`, an `ExternEffect`,
-and a `TrustLabel`. `TrustLabel` is `.modeled` for a contract SeaLean proves
+a `TrustLabel`, and a defaulted non-returning predicate
+`aborts : List Val → Mem → Prop := fun _ _ => False`. The default declares no
+aborting input, so existing contract literals keep their meaning and name no
+non-returning call. `TrustLabel` is `.modeled` for a contract SeaLean proves
 against a transition, or `.assumed id` for an opaque contract with a
 caller-visible assumption id (`AssumptionId := String`). `ExternEffect` has
 fields `reads` and `writes : Footprint`, `bufferWrites : List Nat`, `ownership :
@@ -670,18 +673,47 @@ whether it may return a null failure value (`nullOnFailure`).
 `ExternContract.Realized c` is the assumption predicate
 `∀ args m, c.pre args m = true → ∃ v m', c.post args m v m'`, and
 `ExternContract.assumptionId?` returns `some id` for `.assumed id` and `none`
-for `.modeled`.
+for `.modeled`. The predicate statement is unchanged: a contract with an
+always-false `post` or a `NonReturning` contract on a satisfiable precondition
+has no returning `Realized` witness (`not_realized_of_post_false`,
+`nonReturning_not_realized`). Alongside it,
+`ExternContract.PartialRealized c` states that every precondition-satisfying
+call either has `¬ c.aborts args m` and a returning post witness or has
+`c.aborts args m` and no returning post witness, and
+`ExternContract.NonReturning c` states that every precondition-satisfying call
+has `c.aborts args m` and no returning post witness;
+`partialRealized_of_nonReturning` derives `PartialRealized` from `NonReturning`.
 
-An `ExternEntry` is either `.modeled c h exec sound` — a contract whose trust
+An `ExternEntry` is `.modeled c h exec sound` — a contract whose trust
 label is `.modeled`, a concrete transition `exec : List Val → Mem → Except
 Fault (Mem × Val)`, and a proof `sound` that every precondition-satisfying
-call returns a result and heap satisfying `post` — or `.opaque c id h` — the
+call returns a result and heap satisfying `post` — or
+`.modeledPartial c h exec sound` — a contract whose trust label is `.modeled`,
+a transition `exec : List Val → Mem → Except Fault ExternRun` over `ExternRun`
+(`.returns (m : Mem) (v : Val)` or `.aborts`), and a proof `sound` that every
+precondition-satisfying call either takes `.aborts` with `c.aborts args m` and
+no returning post witness or returns a postcondition-satisfying result with
+`¬ c.aborts args m` — or `.opaque c id h` — the
 contract and its visible assumption id with no transition and no
 implementation claim. `ExternEntry.exec?` returns the transition only for a
-modeled entry and `none` for an opaque one; `ExternEntry.toKernel` returns
-`some VerifiedKernel` only for a modeled entry (adapting the memory-first
-outcome to `KernelOutcome`); `ExternEntry.assumptionId?` exposes the assumption
-id of an opaque entry and `none` for a modeled entry. The theorem
+`.modeled` entry and `none` for a `.modeledPartial` or opaque one;
+`ExternEntry.toKernel` returns
+`some VerifiedKernel` only for a `.modeled` entry (adapting the memory-first
+outcome to `KernelOutcome`) and `none` for a `.modeledPartial` or opaque one;
+`ExternEntry.assumptionId?` exposes the assumption
+id of an opaque entry and `none` for a `.modeled` or `.modeledPartial` entry.
+`modeledPartial_shape` states that a `.modeledPartial` entry has
+`exec? = none`, `assumptionId? = none` and `toKernel = none`, and
+`modeledPartial_partialRealized` derives its contract's `PartialRealized`
+from the soundness premise. The contract constructors `mkNonReturningOpaque`
+and `mkPartialOpaque` build opaque entries whose contracts carry `post := False`
+and `aborts := pre` (non-returning) or the caller's exclusive partition
+(partial), with `mkNonReturningOpaque_nonReturning`,
+`mkNonReturningOpaque_not_realized` and `mkPartialOpaque_partialRealized`;
+`mkNonReturningModeled` and `mkPartialModeled` build modeled-partial entries,
+with `mkNonReturningModeled_partialRealized`,
+`mkNonReturningModeled_not_realized` and `mkPartialModeled_partialRealized`.
+`mkOpaque`, `mkModeled` and `Realized` remain unchanged. The theorem
 `opaque_entry_shape` states that an opaque entry has `exec? = none`,
 `assumptionId? = some id` and `toKernel = none`; `opaque_call_under_assumption`
 uses an opaque contract only under an explicit `c.Realized` hypothesis.
@@ -774,12 +806,34 @@ registry-aware pinned-slice/candidate commands) lowers a call to a name in
 `translateUnit`/`translateUnitWith` still resolve calls through `libSig`.
 
 Registry-aware execution defines `externExecWith R name m vs`, which runs a
-modeled entry's transition on evaluated arguments and faults `undefinedValue`
-for an opaque or absent entry, and `externCallExecWith R env m name args`,
+modeled entry's transition on evaluated arguments, maps a modeled-partial
+entry's `.ok (.returns m' v)` to `.ok (m', v)` and its `.ok .aborts` to
+`.error .undefinedValue` (passing an `.error f` through), and faults
+`undefinedValue` for an opaque or absent entry, and
+`externCallExecWith R env m name args`,
 which resolves the signature, faults `unboundVariable` on a resolution
 failure, evaluates arguments with `evalLibArgs`, and runs `externExecWith`.
 `externExecWith_modeled_post` proves that a successful precondition-satisfying
-modeled call satisfies the entry's postcondition. Opaque entries have no
+modeled call satisfies the entry's postcondition;
+`externExecWith_modeledPartial_post` proves that a successful
+precondition-satisfying modeled-partial call has `¬ c.aborts vs m` and
+satisfies the entry's postcondition. A modeled-partial entry remains in
+`boundary.modeled` and contributes no assumption
+(`trustBoundary_modeledPartial_mem`). Registry-aware admissibility is
+`CallStepAdmissible R s o` and `SStepAssumed R s o = SStepWith R s o ∧
+CallStepAdmissible R s o` in `Sealean/C/Source/SourceRun.lean`: at a resolved
+opaque or modeled-partial `.externCall` state whose evaluated arguments
+satisfy `c.pre` and `c.aborts`, no outcome is admissible, `NonReturningCall R s`
+records the state and `no_ssStepAssumed_of_nonReturningCall` proves no
+`SStepAssumed` step exists from it; an opaque call without a declared abort
+keeps the witness-or-refusal branches, and a modeled-partial call without a
+declared abort imposes no restriction, so a returning transition steps through
+the ordinary `SStepWith.externOk` path
+(`ssStepAssumed_of_externModeledPartial`). `SReachesNonReturningWith R s`
+inductively records an admissible run ending at a `NonReturningCall`, and
+`AbortsWith R p entry args m` states that some run of the named entry reaches
+it. `callStepAdmissible_opaque_iff`, `callStepAdmissible_opaque_witness` and
+`ssStepAssumed_of_externOpaque` carry the declared-abort exclusion. Opaque entries have no
 computable transition: `resolveTypedCall` may resolve an opaque entry,
 `externCallExecWith` evaluates its arguments and `externExecWith` returns
 `.error .undefinedValue` for it, so without an `AssumedCall`/`Realized` witness
@@ -1113,8 +1167,8 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
 | Assignment conversion | C converts between `void *` and any object pointer in either direction | `Assignable` admits identity, integer-to-integer, array-to-pointer decay and the `void *` object-pointer conversions in both directions (`voidPtr`/`ptrVoid`); `assignable` is widened to match and `assignable_sound` proves it sound; `castVal` passes array decay through and calls `Val.cast` on a pointer-to-pointer conversion, whose pointer branch preserves `.ptr b o`, so a `void *` allocation result binds to an object-pointer destination |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
-| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI; the source registry's modeled entries expose the same verified-kernel shape through `ExternEntry.toKernel`, while `malloc` and `free` reuse `allocKernel`/`freeKernel` through `execOfKernel`, and `calloc` and `realloc` use their own direct modeled transitions `callocExec` and `reallocExec` with `calloc_satisfies`/`realloc_satisfies` |
-| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries requiring an explicit `Realized` hypothesis; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
+| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI; the source registry's total modeled entries (`ExternEntry.modeled`) expose the same verified-kernel shape through `ExternEntry.toKernel`, while modeled partial entries (`ExternEntry.modeledPartial`) record `toKernel = none` (`modeledPartial_shape`); `malloc` and `free` reuse `allocKernel`/`freeKernel` through `execOfKernel`, and `calloc` and `realloc` use their own direct modeled transitions `callocExec` and `reallocExec` with `calloc_satisfies`/`realloc_satisfies` |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries carrying an explicit `Realized`, `PartialRealized`, or `NonReturning` predicate/proof; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
 | Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/` and `tests/frontend/field-store/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
 | Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
@@ -1276,7 +1330,16 @@ semantics it borrows is the same one a compiler would target.
     `reallocPre`, `reallocPost`), with `bufferWrites` naming written parameter
     indices. The trust boundary for `memcpy`'s byte semantics and obligations
     is the `memcpy` entry below; the modeled registry adds no other
-    assumption.
+    assumption. Modeled partial entries (`ExternEntry.modeledPartial`, built by
+    `mkPartialModeled` or `mkNonReturningModeled`) are likewise modeled
+    entries with a proved transition, `modeledPartial_partialRealized` deriving
+    their contract's `PartialRealized` and `modeledPartial_shape` recording
+    `exec? = none`, `assumptionId? = none` and `toKernel = none`;
+    `trustBoundary_modeledPartial_mem` places them in `boundary.modeled` with
+    no assumption. Their declared abort maps to `.error .undefinedValue` in
+    `externExecWith`, has no `SStepAssumed` outcome
+    (`no_ssStepAssumed_of_nonReturningCall`), and is not a returning post
+    witness.
   - Assumed (opaque) registry entries carry `TrustLabel.assumed id` with a
     caller-visible assumption id (`ExternContract.assumptionId?`,
     `ExternEntry.assumptionId?`, `ExternRegistry.assumptions`). An opaque
@@ -1297,7 +1360,23 @@ semantics it borrows is the same one a compiler would target.
     `externResolveFault`. Extending a registry with an opaque
     entry records its assumption id (`ExternRegistry.assumptions_extend`);
     the entry is a new trust assumption, not a proof. The default registry
-    contains no opaque entry.
+    contains no opaque entry. Non-returning and partial opaque declarations
+    (`NonReturningPrimitive`, `declareNonReturning`, `addNonReturning`,
+    `PartialPrimitive`, `declarePartial`, `addPartial`) lower through
+    `mkNonReturningOpaque`/`mkPartialOpaque` to opaque entries carrying their
+    `(name, assumptionId)` pair into `ExternRegistry.assumptions` and
+    `trustBoundary.assumptions`, with `exec? = none` and `toKernel = none`
+    (`declareNonReturning_trustBoundary_mem`, `declarePartial_trustBoundary_mem`,
+    `addNonReturning_assumptions`, `addPartial_assumptions`). Their contracts
+    carry an explicit `NonReturning` or `PartialRealized` predicate proof:
+    `declareNonReturning_nonReturning` and `declareNonReturning_not_realized`
+    show a non-returning primitive has no returning realization on a satisfiable
+    precondition, `declarePartial_partialRealized` carries the caller's
+    exclusive returning-or-abort partition, and
+    `PartialNamedAssumption.partialRealized` exposes the same explicit
+    hypothesis for composition. No implementation, runtime abort, OS, signal
+    or exception semantics, and no `Fault` or `SOutcome` constructor, is
+    claimed; `aborts` is a contract-level predicate.
   - The World-oriented contract layer in `ExternStep.lean` over
     `Sealean.Extern.rows` is a separate frozen-inventory projection and trust
     layer: it dispatches the frozen rows' contracts through
@@ -1474,7 +1553,19 @@ semantics it borrows is the same one a compiler would target.
    downstream module can extend the registry with an opaque contract carrying
    a visible assumption id and check/infer calls through it, and missing or
    mismatched contracts fail by symbol name in the resolution diagnostics.
-   What remains open is the model boundary around this layer: no
+   Declared non-returning and partial outcomes are also delivered:
+   `ExternContract.aborts` defaults to no aborting input, `Realized` and the
+   returning `OpaquePrimitive`/`NamedAssumption` API are unchanged,
+   `ExternEntry.modeledPartial` and `mkPartialModeled`/`mkNonReturningModeled`
+   carry proved `ExternRun` transitions and explicit `PartialRealized`
+   evidence, `mkNonReturningOpaque`/`mkPartialOpaque` and the
+   `NonReturningPrimitive`/`PartialPrimitive` declarations keep non-returning
+   and partial opaque contracts as visible assumptions with explicit
+   `NonReturning`/`PartialRealized` proofs, and `CallStepAdmissible`,
+   `SStepAssumed`, `NonReturningCall`, `SReachesNonReturningWith` and
+   `AbortsWith` exclude every outcome at a declared-aborting call and record
+   reachability of the declared non-returning outcome. What remains open is the
+   model boundary around this layer: no
    out-of-memory, `errno`, or null-return branch is modelled (`Mem.alloc` is
    total and `Mem` carries no `errno`; `FailureEffect` records the declared
    failure contract only, and out-of-precondition faults stay unspecified);
