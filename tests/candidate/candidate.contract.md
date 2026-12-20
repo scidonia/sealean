@@ -6,10 +6,11 @@ describes the importer's observable outcomes, not how the importer is built.
 The file is test-only and is not part of `lake build`.
 
 `tests/candidate/CandidateRun.lean` prints `PASS <row>` on stdout or `FAIL
-<row>: <detail>` on stderr for each of its seven behavior rows
+<row>: <detail>` on stderr for each of its eight behavior rows
 (`s1-two-named-candidates`, `s2-pinned-line-edit`, `s3-missing-entry`,
 `s4-wrong-signature`, `s6-supplied-layout`, `s7-parse-refusal`,
-`s8-translate-refusal`), and ends with `N passed, M failed`.
+`s8-translate-refusal`, `s9-explicit-helper`), and ends with `N passed, M
+failed`.
 `tests/candidate/DeclarationCheck.lean` inspects the generated declarations in
 the Lean environment and prints `PASS declaration-contract`, or fails
 elaboration with `FAIL declaration-contract: <detail>`. `check.sh` also prints
@@ -324,7 +325,68 @@ nix develop "path:$PWD" -c bash tests/candidate/check.sh
 **Mock shape.** None; local admitted-source fixture (translation refusal
 input).
 
-## S5 — Shipped sourceProgram command, gate, and negative tests preserved
+### S9 — Explicit-layout helper candidate imports and checks under both registries
+
+**Actor.** A Lean module author elaborating `candidateProgramWithExtern
+ExplicitHelper` with `layout := syncSemRegistry` and `extern :=
+defaultExternRegistry`, and a caller invoking `importCandidateWithExtern` on
+the same fixture.
+
+**External boundary.** Lean module elaboration of the explicit-layout,
+extern-registry candidate command and the public `importCandidateWithExtern`
+API; the observable result is the named `ExplicitHelper` definition, its
+`checkProgramWithExtern syncSemRegistry defaultExternRegistry` verdict
+theorem, the `ProgramTypingWithExtern` theorem, and the row's shape assertions
+over the emitted program.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/candidate/fixtures/explicit_helper.c.i` | the admitted helper fixture: `log_msg` with a string argument, `sync_addr` with a null check and `return 0` returning `&s->len`, `sync_set` storing `s->len = n` and returning `s->len`, `alloc_zero` returning `malloc(n)`, `grow` returning `realloc(p, n)`, `release` calling `free(p)`, `notify` calling `log_msg("hi")`, and `sync_release` with explicit returns |
+| `tests/candidate/CandidateFixtures.lean` | the `candidateProgramWithExtern ExplicitHelper` declaration with entry `"sync_set"`, signature `([.ptr (.struct "sync_sem_t" 40 8), .u32], .u32)`, `syncSemRegistry` and `defaultExternRegistry` |
+| `tests/candidate/DeclarationCheck.lean` | environment inspection of `ExplicitHelper` and its `checkProgramWithExtern`/`ProgramTypingWithExtern` theorems |
+| `tests/candidate/CandidateRun.lean` | row `s9-explicit-helper` and the compiled copy `ExplicitHelperValue` |
+| `tests/candidate/AxiomCheck.lean` | axiom reports for `ExplicitHelper_check` and `ExplicitHelper_typed` |
+| `tests/candidate/check.sh` | harness staging and the eighteen-name axiom census including `ExplicitHelper_check` and `ExplicitHelper_typed` |
+| `Sealean/C/Source/Candidate.lean` | the subject under test (`candidateProgramWithExtern` and `importCandidateWithExtern`) |
+
+**Observable outcome.** `ExplicitHelper` is emitted with entry signature
+`([.ptr (.struct "sync_sem_t" 40 8), .u32], .u32)`; `ExplicitHelper_check :
+checkProgramWithExtern syncSemRegistry defaultExternRegistry ExplicitHelper =
+.ok ()` and `ExplicitHelper_typed : ProgramTypingWithExtern syncSemRegistry
+defaultExternRegistry ExplicitHelper` kernel-check. Row `s9-explicit-helper`
+requires `importCandidateWithExtern syncSemRegistry defaultExternRegistry
+"sync_set" ([.ptr (.struct "sync_sem_t" 40 8), .u32], .u32)` on the fixture to
+return the same program as `ExplicitHelper`, `checkProgramWithExtern` to
+accept it, `checkProgramWith syncSemRegistry` and `checkProgram` to reject it
+(the registry-only `realloc` call and `sync_sem_t` require the supplied
+registries), the exact entry signature and function-name list, and the
+program shapes: `&s->len` at offset 32 with type `.ptr .u32` and the `!s` null
+check and `.cast (.num 0 .int) (.ptr .u32)` return in `sync_addr`; the
+member store `s->len = n` through the offset-32 field address in `sync_set`;
+the `malloc` and `realloc` return-call temporaries and the `free` call plus
+normalized `.ret none` in `alloc_zero`, `grow`, `release` and `log_msg`; and
+`notify`'s hoisted three-byte `"hi"` array whose address is passed to the
+`log_msg` program call before the normalized return. `DeclarationCheck.lean`
+requires `ExplicitHelper` to be a `.defnInfo` definition of type `Program`
+with `hints = .abbrev` and `safety = .safe`, `ExplicitHelper_check` to be a
+level-parameter-free theorem of the `checkProgramWithExtern ... = .ok ()`
+equality type, and `ExplicitHelper_typed` to have type `ProgramTypingWithExtern
+syncSemRegistry defaultExternRegistry ExplicitHelper`. The axiom census
+requires exactly one report for each of the eighteen theorems within
+`{propext, Classical.choice, Quot.sound}` with no `sorryAx`.
+
+**Focused command:**
+
+```sh
+nix develop "path:$PWD" -c bash tests/candidate/check.sh
+```
+
+**Mock shape.** None; a local admitted C fixture plus the fixture-defined
+layout registry and the library's `defaultExternRegistry`.
+
+### S5 — Shipped sourceProgram command, gate, and negative tests preserved
 
 The shipped `sourceProgram` command, its gate, its negative controls and the
 axioms gate are exercised by these checks:

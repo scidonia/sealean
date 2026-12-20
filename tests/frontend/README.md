@@ -18,6 +18,34 @@ group drives `Parser.parseUnit` and `Translate.translateUnit` through
 `TranslateRun.lean --directives`; a no-argument run includes it alongside the
 other groups.
 
+`subset/` holds the checked-in fixtures for the additive `--subset` mode of
+`tests/frontend/check.sh`, listed in `subset/manifest.tsv` as `admit` and
+`refuse` rows, and described normatively in `tests/frontend/frontend.contract.md`
+under F7. It includes the value-position post-increment admitted forms and
+their excluded-context refusals, the null-pointer initializer, assignment,
+explicit-cast, comparison, conditional-arm, call-argument and return forms,
+and a registered-field helper with an allocation route. The group drives
+`Parser.parseUnit` and `Translate.translateUnit` through
+`TranslateRun.lean --subset`; a no-argument run includes it alongside the
+other groups.
+
+`structural/` holds the checked-in fixtures for the additive `--structural`
+mode of `tests/frontend/check.sh`, described normatively in
+`tests/frontend/frontend.contract.md` under F7b. The mode pins the exact
+detail strings of the excluded structural diagnostics: the field-list struct
+definition and anonymous struct `TSpec_struct` details (from
+`refusal/struct-definition.c.i` and `refusal/anonymous-struct.c.i`, also
+manifest rows), the `CabsEmemberof` dot-member detail for an expression
+statement, an address-of member and a statement post-increment lvalue, the
+`PDecl` pointer-depth detail, the preserved unknown-tag and by-value struct
+details, the parser's `_Atomic` qualifier and type refusals (from
+`tests/parser/refusal/atomic-qual.c.i` and `atomic-type.c.i`), and the
+`Q_Atomic`/`TSpec_Atomic` translation refusals reached by injecting the
+qualifier or specifier into a parsed empty function. The group drives
+`Parser.parseUnit` and `Translate.translateUnit` through
+`TranslateRun.lean --structural`; a no-argument run includes it alongside the
+other groups.
+
 ## Pinned values
 
 `units/json_parser.c.i`, `units/signature.c.i` and

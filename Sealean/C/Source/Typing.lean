@@ -273,6 +273,37 @@ theorem castable_sound {src dst : STy} (h : castable src dst = true) :
   · rw [Bool.and_eq_true] at h
     exact Castable.ptr h.1 h.2
 
+/-- A syntactically null pointer constant: the integer constant zero in its
+`int` type, or a cast of a null pointer constant to a pointer type. -/
+def isNullConst : SExpr → Bool
+  | .num 0 .int => true
+  | .hexNum 0 .int => true
+  | .cast a t => isNullConst a && t.isPointer
+  | _ => false
+
+/-- The explicit-cast relation the typing rule uses: a castable pair of types,
+or a syntactically null pointer constant converted to a pointer type. -/
+inductive CastableExpr (a : SExpr) (t : STy) : Prop where
+  /-- An integral-to-integral or object-pointer-to-object-pointer cast. -/
+  | ofCastable (hc : Castable a.ty t)
+  /-- The integer constant zero, or a cast of it to pointers, as a pointer
+  value. -/
+  | nullCast (h : isNullConst a = true) (hp : t.isPointer = true)
+
+/-- The decision procedure for `CastableExpr`. -/
+def castableExprBool (a : SExpr) (t : STy) : Bool :=
+  castable a.ty t || (isNullConst a && t.isPointer)
+
+/-- The decision procedure accepts only `CastableExpr` pairs. -/
+theorem castableExpr_sound {a : SExpr} {t : STy}
+    (h : castableExprBool a t = true) : CastableExpr a t := by
+  unfold castableExprBool at h
+  rw [Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact CastableExpr.ofCastable (castable_sound h)
+  · rw [Bool.and_eq_true] at h
+    exact CastableExpr.nullCast h.1 h.2
+
 /-- The integer promotion as a relation: a type below `int`'s rank becomes
 `int`, every other type is its own promotion. -/
 inductive Promote : STy → STy → Prop where
@@ -746,7 +777,7 @@ inductive ExprTypingWith (L : LayoutRegistry) (Γ : EnvT) : SExpr → STy → Pr
       ExprTypingWith L Γ (.shift op a b t) t
   /-- An explicit cast between integral types or between object pointers. -/
   | cast {a : SExpr} {t : STy} (ha : ExprTypingWith L Γ a a.ty)
-      (hc : Castable a.ty t) :
+      (hc : CastableExpr a t) :
       ExprTypingWith L Γ (.cast a t) t
   /-- Address-of an indexed lvalue: a pointer to the element type. -/
   | addrOfIndex {a i : SExpr} {τ : STy} (ha : ExprTypingWith L Γ a a.ty)
@@ -918,7 +949,7 @@ abbrev shift {Γ : EnvT} {op : SShiftOp} {a b : SExpr} {t : STy}
 
 /-- Compatibility alias for the shipped-registry cast rule. -/
 abbrev cast {Γ : EnvT} {a : SExpr} {t : STy}
-    (ha : ExprTypingWith shippedRegistry Γ a a.ty) (hc : Castable a.ty t) :
+    (ha : ExprTypingWith shippedRegistry Γ a a.ty) (hc : CastableExpr a t) :
     ExprTypingWith shippedRegistry Γ (.cast a t) t :=
   ExprTypingWith.cast ha hc
 
@@ -1411,7 +1442,7 @@ def checkExprWith (L : LayoutRegistry) (Γ : EnvT) : SExpr → Bool
   | .shift _ a b t =>
       checkExprWith L Γ a && (checkExprWith L Γ b && (a.ty.isIntegral &&
         (b.ty.isIntegral && promotionB a.ty t)))
-  | .cast a t => checkExprWith L Γ a && castable a.ty t
+  | .cast a t => checkExprWith L Γ a && castableExprBool a t
   | .addrOfIndex a i t =>
       checkExprWith L Γ a && (checkExprWith L Γ i &&
         (match indexElemTy a.ty with
@@ -1900,7 +1931,7 @@ theorem checkExprWith_sound (L : LayoutRegistry) (Γ : EnvT) : ∀ (e : SExpr), 
   | .cast a t, h => by
       simp only [checkExprWith, Bool.and_eq_true] at h
       obtain ⟨ha, hc⟩ := h
-      exact ExprTypingWith.cast (checkExprWith_sound L Γ a ha) (castable_sound hc)
+      exact ExprTypingWith.cast (checkExprWith_sound L Γ a ha) (castableExpr_sound hc)
   | .addrOfIndex a i t, h => by
       simp only [checkExprWith, Bool.and_eq_true] at h
       obtain ⟨ha, hi, hm⟩ := h
@@ -2658,6 +2689,47 @@ private def inferFieldAddrWith (L : LayoutRegistry) (base' : SExpr)
               else .error s!"struct {sname} layout size {size} align {align} disagrees with registry size {rsize} align {ralign}"
   | _ => .error "member access through a pointer to a non-struct"
 
+/-- Wrap a null pointer constant in an explicit cast to a pointer target when
+plain assignability does not already accept it. -/
+private def coerceNullAssign (e : SExpr) (t : STy) : SExpr :=
+  if !assignable e.ty t && isNullConst e && t.isPointer then .cast e t else e
+
+/-- Wrap a null pointer constant library argument in a cast to `void *` when
+an object-pointer parameter kind would otherwise not see a pointer. -/
+private def coerceNullLib (p : LibParam) (e : SExpr) : SExpr :=
+  match p with
+  | .objPtr =>
+      if !libAssignable p e.ty && isNullConst e then .cast e (.ptr .void) else e
+  | _ => e
+
+/-- A null-pointer equality or inequality comparison lowered to pointer
+truthiness: `p == 0` is `!p` and `p != 0` is `!!p`. Relational comparisons are
+not lowered here. -/
+private def nullCmpExpr (op : SCmpOp) (p : SExpr) : SExpr :=
+  match op with
+  | .ne => .un .not (.un .not p .int) .int
+  | _ => .un .not p .int
+
+/-- Coerce the left arm of a conditional: a null pointer constant becomes an
+explicit cast to the other arm's pointer type. -/
+private def condLeft (a b : SExpr) : SExpr :=
+  if isNullConst a && b.ty.isPointer then .cast a b.ty else a
+
+/-- Coerce the right arm of a conditional: a null pointer constant becomes an
+explicit cast to the already-coerced left arm's pointer type. -/
+private def condRight (a b : SExpr) : SExpr :=
+  if isNullConst b && a.ty.isPointer then .cast b a.ty else b
+
+/-- Annotate a conditional expression once its condition and arms are
+annotated: null arms are cast to the other arm's pointer type, then the arms
+must share a sequence type. -/
+private def condExprOf (c' a b : SExpr) : Except String SExpr :=
+  let a' := condLeft a b
+  let b' := condRight a' b
+  match STy.usualConversion a'.ty b'.ty with
+  | some t => .ok (.cond c' a' b' t)
+  | none => .error "conditional arms have no common type"
+
 /-- Annotate an untyped expression under a supplied layout registry: a type
 error is an error, never a guess, and registry refusals name the struct,
 field, offset and size involved. -/
@@ -2704,7 +2776,11 @@ def inferExprWith (L : LayoutRegistry) (Γ : EnvT) : UExpr → Except String SEx
       | some tc =>
           if tc.isPointer && op.isRelational then .ok (.ptrCmp op a' b')
           else .ok (.cmp op a' b')
-      | none => .error "comparison operands have no common type"
+      | none =>
+          if op.isRelational then .error "comparison operands have no common type"
+          else if a'.ty.isPointer && isNullConst b' then .ok (nullCmpExpr op a')
+          else if b'.ty.isPointer && isNullConst a' then .ok (nullCmpExpr op b')
+          else .error "comparison operands have no common type"
   | .land a b => do
       let a' ← inferExprWith L Γ a
       let b' ← inferExprWith L Γ b
@@ -2718,11 +2794,9 @@ def inferExprWith (L : LayoutRegistry) (Γ : EnvT) : UExpr → Except String SEx
   | .cond c a b => do
       let c' ← inferExprWith L Γ c
       if !c'.ty.isScalar then .error "condition of a conditional expression is not a scalar"
-      let a' ← inferExprWith L Γ a
-      let b' ← inferExprWith L Γ b
-      match STy.usualConversion a'.ty b'.ty with
-      | some t => .ok (.cond c' a' b' t)
-      | none => .error "conditional arms have no common type"
+      let a0 ← inferExprWith L Γ a
+      let b0 ← inferExprWith L Γ b
+      condExprOf c' a0 b0
   | .shift op a b => do
       let a' ← inferExprWith L Γ a
       let b' ← inferExprWith L Γ b
@@ -2731,7 +2805,7 @@ def inferExprWith (L : LayoutRegistry) (Γ : EnvT) : UExpr → Except String SEx
       else .error "shift operands are not integers"
   | .cast a t => do
       let a' ← inferExprWith L Γ a
-      if castable a'.ty t then .ok (.cast a' t)
+      if castableExprBool a' t then .ok (.cast a' t)
       else .error "cast is not an integer or pointer conversion"
   | .addrOfIndex a i => do
       let a' ← inferExprWith L Γ a
@@ -2825,7 +2899,8 @@ def inferArgsWith (L : LayoutRegistry) (Γ : EnvT) :
     List UExpr → List STy → Except String (List SExpr)
   | [], [] => .ok []
   | a :: as, p :: ps => do
-      let a' ← inferExprWith L Γ a
+      let a0 ← inferExprWith L Γ a
+      let a' := coerceNullAssign a0 p
       if assignable a'.ty p then pure ()
       else .error "call argument is not assignable to its parameter type"
       let rest ← inferArgsWith L Γ as ps
@@ -2848,7 +2923,8 @@ def inferLibArgsWith (L : LayoutRegistry) (Γ : EnvT) :
       let rest ← inferLibArgsWith L Γ as [.varargs]
       pure (a' :: rest)
   | a :: as, p :: ps => do
-      let a' ← inferExprWith L Γ a
+      let a0 ← inferExprWith L Γ a
+      let a' := coerceNullLib p a0
       if libAssignable p a'.ty then pure () else
         .error "library call argument is not assignable to its parameter kind"
       let rest ← inferLibArgsWith L Γ as ps
@@ -2871,7 +2947,8 @@ def inferStmtWith (L : LayoutRegistry) (rt : STy) (sigs : List FuncSig)
   | .decl x t e => do
       if t.isArray then .error "an array object is declared with an array declaration"
       else pure ()
-      let e' ← inferExprWith L Γ e
+      let e0 ← inferExprWith L Γ e
+      let e' := coerceNullAssign e0 t
       if assignable e'.ty t then pure () else
         .error s!"initializer of {x} is not assignable to its declared type"
       pure (.decl x t e', (x, t) :: Γ)
@@ -2897,7 +2974,8 @@ def inferStmtWith (L : LayoutRegistry) (rt : STy) (sigs : List FuncSig)
       else .error "a block declaration is not fresh in its enclosing scope"
   | .assign lv rhs => do
       let lv' ← inferLValueWith L Γ lv
-      let rhs' ← inferExprWith L Γ rhs
+      let rhs0 ← inferExprWith L Γ rhs
+      let rhs' := coerceNullAssign rhs0 lv'.ty
       if assignable rhs'.ty lv'.ty then pure () else
         .error "assigned value is not assignable to the target"
       pure (.assign lv' rhs', Γ)
@@ -2961,7 +3039,8 @@ def inferStmtWith (L : LayoutRegistry) (rt : STy) (sigs : List FuncSig)
       if rt = .void then .ok (.ret none, Γ)
       else .error "a value-returning function returns without a value"
   | .ret (some e) => do
-      let e' ← inferExprWith L Γ e
+      let e0 ← inferExprWith L Γ e
+      let e' := coerceNullAssign e0 rt
       if assignable e'.ty rt then pure () else
         .error "returned value is not assignable to the return type"
       pure (.ret (some e'), Γ)
@@ -3030,7 +3109,8 @@ private def inferLibArgsDiagWith (L : LayoutRegistry) (Γ : EnvT) (name : String
       let rest ← inferLibArgsDiagWith L Γ name (i + 1) as [.varargs]
       pure (a' :: rest)
   | i, a :: as, p :: ps => do
-      let a' ← inferExprWith L Γ a
+      let a0 ← inferExprWith L Γ a
+      let a' := coerceNullLib p a0
       if libAssignable p a'.ty then pure () else
         .error (ResolveError.argTypeMismatch name i p a'.ty).message
       let rest ← inferLibArgsDiagWith L Γ name (i + 1) as ps
@@ -3052,7 +3132,8 @@ def inferStmtWithExtern (L : LayoutRegistry) (R : ExternRegistry) (rt : STy)
   | .decl x t e => do
       if t.isArray then .error "an array object is declared with an array declaration"
       else pure ()
-      let e' ← inferExprWith L Γ e
+      let e0 ← inferExprWith L Γ e
+      let e' := coerceNullAssign e0 t
       if assignable e'.ty t then pure () else
         .error s!"initializer of {x} is not assignable to its declared type"
       pure (.decl x t e', (x, t) :: Γ)
@@ -3078,7 +3159,8 @@ def inferStmtWithExtern (L : LayoutRegistry) (R : ExternRegistry) (rt : STy)
       else .error "a block declaration is not fresh in its enclosing scope"
   | .assign lv rhs => do
       let lv' ← inferLValueWith L Γ lv
-      let rhs' ← inferExprWith L Γ rhs
+      let rhs0 ← inferExprWith L Γ rhs
+      let rhs' := coerceNullAssign rhs0 lv'.ty
       if assignable rhs'.ty lv'.ty then pure () else
         .error "assigned value is not assignable to the target"
       pure (.assign lv' rhs', Γ)
@@ -3142,7 +3224,8 @@ def inferStmtWithExtern (L : LayoutRegistry) (R : ExternRegistry) (rt : STy)
       if rt = .void then .ok (.ret none, Γ)
       else .error "a value-returning function returns without a value"
   | .ret (some e) => do
-      let e' ← inferExprWith L Γ e
+      let e0 ← inferExprWith L Γ e
+      let e' := coerceNullAssign e0 rt
       if assignable e'.ty rt then pure () else
         .error "returned value is not assignable to the return type"
       pure (.ret (some e'), Γ)
@@ -3283,6 +3366,71 @@ theorem inferLValueWith_field_lowers {L : LayoutRegistry} {Γ : EnvT}
   simp [inferLValueWith, inferFieldAddrWith, hb, hty, hs, hle, hf,
     Bind.bind, Except.bind, Except.pure, Pure.pure]
 
+private theorem checkExprWith_cast_null {L : LayoutRegistry} {Γ : EnvT}
+    {a : SExpr} {t : STy}
+    (ha : checkExprWith L Γ a = true) (h : isNullConst a = true)
+    (hp : t.isPointer = true) :
+    checkExprWith L Γ (.cast a t) = true := by
+  simp [checkExprWith, castableExprBool, ha, h, hp]
+
+private theorem condLeft_checks {L : LayoutRegistry} {Γ : EnvT}
+    {a b : SExpr} (ha : checkExprWith L Γ a = true) :
+    checkExprWith L Γ (condLeft a b) = true := by
+  unfold condLeft
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true] at h
+    exact checkExprWith_cast_null ha h.1 h.2
+  · exact ha
+
+private theorem condRight_checks {L : LayoutRegistry} {Γ : EnvT}
+    {a b : SExpr} (hb : checkExprWith L Γ b = true) :
+    checkExprWith L Γ (condRight a b) = true := by
+  unfold condRight
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true] at h
+    exact checkExprWith_cast_null hb h.1 h.2
+  · exact hb
+
+private theorem condExprOf_checks {L : LayoutRegistry} {Γ : EnvT}
+    {c' a b e : SExpr}
+    (hc : checkExprWith L Γ c' = true) (hsc : c'.ty.isScalar = true)
+    (ha : checkExprWith L Γ a = true) (hb : checkExprWith L Γ b = true)
+    (h : condExprOf c' a b = .ok e) :
+    checkExprWith L Γ e = true := by
+  have ha' : checkExprWith L Γ (condLeft a b) = true := condLeft_checks ha
+  have hb' : checkExprWith L Γ (condRight (condLeft a b) b) = true :=
+    condRight_checks hb
+  unfold condExprOf at h
+  dsimp only at h
+  cases ht : STy.usualConversion (condLeft a b).ty (condRight (condLeft a b) b).ty with
+  | none => simp [ht] at h
+  | some t =>
+      simp only [ht, Except.ok.injEq] at h
+      cases h
+      simp [checkExprWith, hc, hsc, ha', hb', ht]
+
+private theorem checkExprWith_unNot {L : LayoutRegistry} {Γ : EnvT}
+    {a : SExpr}
+    (ha : checkExprWith L Γ a = true) (hs : a.ty.isScalar = true) :
+    checkExprWith L Γ (.un .not a .int) = true := by
+  simp [checkExprWith, ha, hs]
+
+private theorem checkExprWith_nullCmp {L : LayoutRegistry} {Γ : EnvT}
+    {op : SCmpOp} {p : SExpr}
+    (hp : checkExprWith L Γ p = true) (hs : p.ty.isScalar = true)
+    (hr : op.isRelational = false) :
+    checkExprWith L Γ (nullCmpExpr op p) = true := by
+  cases op with
+  | eq =>
+      simp [SCmpOp.isRelational] at hr
+      exact checkExprWith_unNot hp hs
+  | ne =>
+      simp [SCmpOp.isRelational] at hr
+      exact checkExprWith_unNot (checkExprWith_unNot hp hs) (by rfl)
+  | lt | le | gt | ge => simp [SCmpOp.isRelational] at hr
+
 theorem inferExprWith_checks (L : LayoutRegistry) (Γ : EnvT) :
     ∀ (u : UExpr) (e : SExpr), inferExprWith L Γ u = .ok e → checkExprWith L Γ e = true := by
   intro u
@@ -3386,7 +3534,34 @@ theorem inferExprWith_checks (L : LayoutRegistry) (Γ : EnvT) :
           | ok b' =>
               simp only [ha, hb, Bind.bind, Except.bind] at h
               cases hc : STy.usualConversion a'.ty b'.ty with
-              | none => simp [hc] at h
+              | none =>
+                  simp only [hc] at h
+                  by_cases hrel : op.isRelational = true
+                  · simp [hrel] at h
+                  · have hrel' : op.isRelational = false := by
+                      cases hop : op.isRelational <;> simp_all
+                    rw [ite_eq_right hrel] at h
+                    by_cases hA : (a'.ty.isPointer && isNullConst b') = true
+                    · have hA' := hA
+                      simp only [Bool.and_eq_true] at hA'
+                      rw [ite_eq_left hA] at h
+                      cases h
+                      have hca := iha a' ha
+                      have hscalar : a'.ty.isScalar = true := by
+                        simp [STy.isScalar, hA'.1]
+                      exact checkExprWith_nullCmp hca hscalar hrel'
+                    · rw [ite_eq_right hA] at h
+                      by_cases hB : (b'.ty.isPointer && isNullConst a') = true
+                      · have hB' := hB
+                        simp only [Bool.and_eq_true] at hB'
+                        rw [ite_eq_left hB] at h
+                        cases h
+                        have hcb := ihb b' hb
+                        have hscalar : b'.ty.isScalar = true := by
+                          simp [STy.isScalar, hB'.1]
+                        exact checkExprWith_nullCmp hcb hscalar hrel'
+                      · rw [ite_eq_right hB] at h
+                        simp at h
               | some tc =>
                   simp only [hc] at h
                   by_cases hp : (tc.isPointer && op.isRelational) = true
@@ -3458,15 +3633,9 @@ theorem inferExprWith_checks (L : LayoutRegistry) (Γ : EnvT) :
                   | error msg => simp [ha, hb] at h
                   | ok b' =>
                       simp [ha, hb] at h
-                      cases ht : STy.usualConversion a'.ty b'.ty with
-                      | none => simp [ht] at h
-                      | some t =>
-                          simp [ht] at h
-                          cases h
-                          have hcc := ihc c' hc'
-                          have hca := iha a' ha
-                          have hcb := ihb b' hb
-                          simp [checkExprWith, hcc, hca, hcb, hcs, ht]
+                      have hcond : condExprOf c' a' b' = .ok e := by
+                        simpa [Bind.bind, Except.bind] using h
+                      exact condExprOf_checks (ihc c' hc') hcs (iha a' ha) (ihb b' hb) hcond
   | shift op a b iha ihb =>
       intro e h
       unfold inferExprWith at h
@@ -3493,7 +3662,7 @@ theorem inferExprWith_checks (L : LayoutRegistry) (Γ : EnvT) :
       | error msg => simp [ha, Bind.bind, Except.bind] at h
       | ok a' =>
           simp only [ha, Bind.bind, Except.bind] at h
-          by_cases hc : castable a'.ty t = true
+          by_cases hc : castableExprBool a' t = true
           · simp [hc] at h
             cases h
             have hca := iha a' ha
@@ -3825,6 +3994,7 @@ def constTrue (e : SExpr) : Bool :=
 
 #print axioms assignable_sound
 #print axioms castable_sound
+#print axioms castableExpr_sound
 #print axioms promotionB_sound
 #print axioms libAssignable_sound
 #print axioms fieldCheck_sound

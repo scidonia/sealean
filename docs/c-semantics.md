@@ -296,7 +296,7 @@ The fault vocabulary is the observable "this C program is undefined here" set:
 | `divisionByZero` | `/` or `%` by zero | division by zero |
 | `signedOverflow` | signed arithmetic left the range | signed overflow |
 | `invalidShift` | shift count outside `[0, width)` | invalid shift |
-| `invalidCast` | integer/pointer punning, which the model excludes | implementation-defined conversion |
+| `invalidCast` | a nonzero integer-to-pointer or pointer-to-integer conversion, which the model excludes | implementation-defined conversion |
 | `unboundVariable` | a local was read before binding | ill-formed core, not source C |
 | `fellOffEnd` | the body ended without a return | missing return |
 | `breakOutsideLoop` | `break` with no enclosing loop | constraint violation |
@@ -322,12 +322,18 @@ The source layer's `SExpr` is the annotated form its checker and evaluator
 consume (`Sealean/C/Source/Typing.lean`, `Exec.lean`). On top of the core
 expression forms it has:
 
-- `cast e t`, an explicit cast. Only integral-to-integral and
-  object-pointer-to-object-pointer conversions are admitted (`Castable`);
-  integer/pointer punning is rejected at typing and faults `invalidCast` at the
-  value layer. `castVal` passes `Val.undef` through unchanged, so a conversion
-  of an uninitialised value stays undefined rather than faulting at the
-  conversion.
+- `cast e t`, an explicit cast. Integral-to-integral and object-pointer-to-
+  object-pointer conversions are admitted (`Castable`), and a null pointer
+  constant (the integer constant zero of type `int`, or a cast of a null
+  pointer constant to a pointer type) converts explicitly to any pointer type
+  (`CastableExpr.nullCast`); inference also wraps a null pointer constant in a
+  pointer initializer, assignment, return, call argument or conditional arm in
+  such an explicit cast. Pointer-to-integer and nonzero integer-to-pointer
+  conversions are rejected at typing, and a nonzero integer-to-pointer cast
+  faults `invalidCast` at the value layer; `castVal` converts `.int 0` to the
+  null pointer `.ptr 0 0` when the destination is a pointer type and passes
+  `Val.undef` through unchanged, so a conversion of an uninitialised value
+  stays undefined rather than faulting at the conversion.
 - `addrOfIndex a i t`, the address `&a[i]` at the pointer type `t = .ptr τ`. It
   evaluates the pointer and the index and forms the scaled address
   `a + i * sizeof τ` without a load.
@@ -343,7 +349,12 @@ expression forms it has:
   the same live block, with both offsets in `[0, size]` (one past the end
   included). It compares their offsets; a dead block, an offset outside the
   allocation's extent, or a different block faults `undefinedValue`. Equality
-  and inequality of pointers stay in `cmp` and use `Val.compare`.
+  and inequality of pointers stay in `cmp` and use `Val.compare`. Equality and
+  inequality of a pointer with a null pointer constant are lowered by
+  inference to pointer truthiness (`p == 0` and `0 == p`, including the
+  `(void *)0` spelling, become `.un .not p .int`, and `p != 0` becomes
+  `.un .not (.un .not p .int) .int`); relational pointer/null comparisons and
+  nonzero integer/pointer comparisons remain refused.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
 - An array object is an assignable source: `Assignable.decay` admits the
@@ -358,12 +369,17 @@ expression forms it has:
   `.ptr .void`). The decision procedure `assignable` is widened to match the
   pointer clauses `decide (τ = σ) || decide (τ = .void) || decide (σ = .void)`,
   and `assignable_sound` proves that every accepted pair is `Assignable`.
-  Runtime conversion is `castVal`: array-to-pointer decay passes the pointer
-  through, while a pointer-to-pointer conversion calls `Val.cast`, whose
-  pointer-to-pointer branch returns the same `.ptr b o` without changing the
-  offset, so a `void *` allocation result binds to an object-pointer
-  destination such as `.ptr .u8`; an undefined value stays `.undef`.
-  Integer/pointer mixing remains excluded.
+  A syntactically null pointer constant is admitted as an explicit cast to the
+  pointer destination type (the checker admits the cast through
+  `CastableExpr`); `Assignable` itself is unchanged. Runtime conversion is
+  `castVal`: array-to-pointer decay passes the pointer through, while a
+  pointer-to-pointer conversion calls `Val.cast`, whose pointer-to-pointer
+  branch returns the same `.ptr b o` without changing the offset, so a
+  `void *` allocation result binds to an object-pointer destination such as
+  `.ptr .u8`; an integer constant zero converted to a pointer destination
+  yields the null pointer `.ptr 0 0`, a nonzero integer-to-pointer conversion
+  faults `.invalidCast`, and an undefined value stays `.undef`. Integer/pointer
+  mixing is otherwise excluded.
 - `sizeofType t`, `sizeofExpr e`, `alignofType t` and
   `offsetofField base f off`, the layout forms. The first three are `u64` and
   evaluate through `STy.sizeOf`/`STy.alignOf`; `sizeofExpr` uses its operand's
@@ -485,8 +501,13 @@ and the two direct forms that follow them:
   mirrors this with `p = &p[-k]`. Every other compound operator is refused.
 - A post-increment or post-decrement in statement position (`x++;`, `x--;`)
   lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
-  pre-decrement are refused in statement position and in a `for` clause, and
-  value-position inc/dec has no typed expression and is refused.
+  pre-decrement are refused in statement position and in a `for` clause. The
+  source expression layer has no typed value-position inc/dec node; the adapter
+  lowers an admitted value-position post-increment to a hoisted `@post`
+  temporary declaration and `.assignOp .add` prelude and replaces the
+  expression with the temporary, while value-position post-decrement,
+  pre-increment, pre-decrement and the excluded post-increment contexts remain
+  refused (see `docs/planning/c-frontend.md` §4.3/§5.4).
 - Field stores lower through `translateLValue` to `.field`: a plain assignment
   `base->f = rhs` is admitted when the value is assignable to the field type,
   and on an integral field compound assignment (`+=`/`-=`), statement-position
@@ -590,9 +611,9 @@ node:
 
 A `void` function whose body falls off its end is a `return;` in C, but the
 statement relation's body boundary faults `fellOffEnd`; the relation is not
-changed to admit fall-off. The reader therefore emits the implicit
-`return;` as an explicit `ret none` on the emitted body's right spine, which
-is what `walChecksumBody` ends in. This is a reader lowering over the pinned
+changed to admit fall-off. The reader (and the Cabs adapter for a `void`
+function body) emits the implicit `return;` as an explicit `ret none` on the
+emitted body's right spine, which is what `walChecksumBody` ends in. This is a reader lowering over the pinned
 body, not a change to the model's `stop` semantics: a body that reaches `stop`
 without such a return still faults, and the emitted term's terminal statement
 is kernel-visible (`walChecksum_retNone : endsWithRetNone walChecksumBody =
@@ -1161,17 +1182,17 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
 | Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one live block only when both offsets lie in the allocation's extent (`[0, size]`, one past included), and a dead block, an out-of-extent offset, or a cross-block pair faults; the block is the model's object unit, an approximation of C's same-array-object rule |
-| Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
+| Integer/pointer casts | implementation-defined in C | integer zero converts to a pointer destination as the null pointer `.ptr 0 0`; nonzero integer-to-pointer and pointer-to-integer casts are excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
-| Assignment conversion | C converts between `void *` and any object pointer in either direction | `Assignable` admits identity, integer-to-integer, array-to-pointer decay and the `void *` object-pointer conversions in both directions (`voidPtr`/`ptrVoid`); `assignable` is widened to match and `assignable_sound` proves it sound; `castVal` passes array decay through and calls `Val.cast` on a pointer-to-pointer conversion, whose pointer branch preserves `.ptr b o`, so a `void *` allocation result binds to an object-pointer destination |
+| Assignment conversion | C converts between `void *` and any object pointer in either direction | `Assignable` admits identity, integer-to-integer, array-to-pointer decay and the `void *` object-pointer conversions in both directions (`voidPtr`/`ptrVoid`); `assignable` is widened to match and `assignable_sound` proves it sound; a null pointer constant is wrapped by inference in an explicit cast to the pointer destination (`CastableExpr.nullCast`), and `castVal` converts `.int 0` to `.ptr 0 0`; `castVal` passes array decay through and calls `Val.cast` on a pointer-to-pointer conversion, whose pointer branch preserves `.ptr b o`, so a `void *` allocation result binds to an object-pointer destination |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
 | Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI; the source registry's total modeled entries (`ExternEntry.modeled`) expose the same verified-kernel shape through `ExternEntry.toKernel`, while modeled partial entries (`ExternEntry.modeledPartial`) record `toKernel = none` (`modeledPartial_shape`); `malloc` and `free` reuse `allocKernel`/`freeKernel` through `execOfKernel`, and `calloc` and `realloc` use their own direct modeled transitions `callocExec` and `reallocExec` with `calloc_satisfies`/`realloc_satisfies` |
 | Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries carrying an explicit `Realized`, `PartialRealized`, or `NonReturning` predicate/proof; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
 | Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/` and `tests/frontend/field-store/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
-| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
+| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader and the Cabs adapter emit the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
@@ -1197,10 +1218,16 @@ semantics it borrows is the same one a compiler would target.
   Source-layer forms beyond the JSON unit's (`u32` and hexadecimal literals,
   casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
   declarations, `do`/`while`, `+=`, the reader's `*p++` lowering, the aggregate
-  types with their field-load, field-address and array-decay nodes, and the
-  library statement `externCall` with the `memcmp` and `bswap32` expressions)
-  extend the checked subset; a translation unit that uses them is read by its
-  own trusted reader. The kernel checks the emitted term's typing and shape
+  types with their field-load, field-address and array-decay nodes, the
+  null-pointer constant forms (the integer constant zero, or `(T *)0` and
+  `(void *)0`, as pointer initializers, assignments, returns, call arguments,
+  explicit casts and `==`/`!=` comparisons lowered to pointer truthiness), and
+  the library statement `externCall` with the `memcmp` and `bswap32`
+  expressions) extend the checked subset; a translation unit that uses them is
+  read by its own trusted reader. Nonzero integer-to-pointer conversions,
+  pointer-to-integer conversions, relational pointer/null comparisons and
+  pointer arithmetic on null remain excluded and outside the normalization
+  rules. The kernel checks the emitted term's typing and shape
   controls, and for the WAL units it also checks execution theorems over the
   term — `walChecksum_correct`, `walDecodeFrame_correct`, and the decoder rows
   `scan_accept_row` and `scan_reject_row` over the prefix scan in
@@ -1277,13 +1304,21 @@ semantics it borrows is the same one a compiler would target.
   `tests/frontend/field-store/` exercises these forms, the source-layer
   lowering, checking and inferred-term soundness results are kernel-checked,
   and the forms extend the admitted subset recorded here rather than a newly
-  promised stable downstream route. String expressions and string storage,
+  promised stable downstream route. The Cabs adapter's other lowerings —
+  value-position post-increment to a hoisted `.decl`/`.assignOp` prelude and
+  `@post` temporary, return of a call to existing `declUninit`/call/`ret`
+  statements, string call arguments to a local `declArray` and `&name[0]`,
+  void body fall-off to a terminal `.ret none`, and null-pointer coercion and
+  equality/inequality lowering — emit only existing `SExpr`/`SStmt` nodes.
+  String expressions outside call arguments (no string scalar type exists),
   designators, array parameters, struct definitions, file-scope objects,
   dotted member access, address-of other operands, unregistered fields/structs
-  and size-mismatched layouts, pointer depth beyond one, and
+  and size-mismatched layouts, pointer depth beyond one, `_Atomic`, and
   `break`/`continue`/`switch`/`goto` have no source-layer form and are refused
-  before a term is built. The coverage rows and the full boundary are recorded
-  in `docs/planning/c-coverage.md`.
+  before a term is built; the excluded structural forms keep the stable
+  diagnostics and mechanical normalization rules in
+  `docs/planning/c-frontend.md` §5.4. The coverage rows and the full boundary
+  are recorded in `docs/planning/c-coverage.md`.
 - Pointer order in these theorems is the source layer's `pointerOrder`
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,

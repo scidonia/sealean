@@ -24,6 +24,9 @@ private def defaultNames : List Name :=
 private def explicitNames : List (Name × Name) :=
   [(Name.mkSimple "SyncRead", Name.mkSimple "syncSemRegistry")]
 
+private def explicitExternNames : List (Name × Name) :=
+  [(Name.mkSimple "ExplicitHelper", Name.mkSimple "syncSemRegistry")]
+
 private def suffixName (n : Name) (suffix : String) : Name :=
   Name.mkSimple (n.toString ++ suffix)
 
@@ -67,26 +70,45 @@ private def typingExpr (progName : Name) (layoutName? : Option Name) : Expr :=
       mkApp2 (mkConst ``Sealean.C.Source.ProgramTypingWith)
         (mkConst layoutName) (mkConst progName)
 
-private def checkOne (env : Environment) (progName : Name)
-    (layoutName? : Option Name) : CommandElabM Unit := do
+private def checkOneWith (env : Environment) (progName : Name)
+    (expectedCheck expectedTyped : CommandElabM Expr) : CommandElabM Unit := do
   expectDefn env progName
   let checkName := suffixName progName "_check"
   let typedName := suffixName progName "_typed"
   let checkThm ← expectThm env checkName
   unless checkThm.levelParams.isEmpty do
     fail s!"{checkName} has level parameters {repr checkThm.levelParams}"
-  let expectedCheck ← liftTermElabM do
-    mkEq (verdictExpr progName layoutName?) (mkConst ``true)
+  let checkExpectedExpr ← expectedCheck
   let checkTypeOk ← liftTermElabM do
-    withTransparency .all <| isDefEq checkThm.type expectedCheck
+    withTransparency .all <| isDefEq checkThm.type checkExpectedExpr
   unless checkTypeOk do
     fail s!"{checkName} type is not the promised verdict equality type"
   let typedThm ← expectThm env typedName
-  let expectedTyped := typingExpr progName layoutName?
+  let typedExpectedExpr ← expectedTyped
   let typedTypeOk ← liftTermElabM do
-    withTransparency .all <| isDefEq typedThm.type expectedTyped
+    withTransparency .all <| isDefEq typedThm.type typedExpectedExpr
   unless typedTypeOk do
     fail s!"{typedName} type is not the promised typing type"
+
+private def checkOne (env : Environment) (progName : Name)
+    (layoutName? : Option Name) : CommandElabM Unit :=
+  checkOneWith env progName
+    (liftTermElabM do mkEq (verdictExpr progName layoutName?) (mkConst ``true))
+    (pure (typingExpr progName layoutName?))
+
+private def checkOneExtern (env : Environment) (progName layoutName : Name) :
+    CommandElabM Unit :=
+  checkOneWith env progName
+    (liftTermElabM do
+      let okUnit :=
+        mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) (mkConst ``Unit)
+          (mkConst ``Unit.unit)
+      mkEq (mkApp3 (mkConst ``Sealean.C.Source.checkProgramWithExtern)
+        (mkConst layoutName) (mkConst ``Sealean.C.Source.defaultExternRegistry)
+        (mkConst progName)) okUnit)
+    (pure (mkApp3 (mkConst ``Sealean.C.Source.ProgramTypingWithExtern)
+      (mkConst layoutName) (mkConst ``Sealean.C.Source.defaultExternRegistry)
+      (mkConst progName)))
 
 elab "checkCandidateDeclarations" : command => do
   let env ← getEnv
@@ -94,6 +116,8 @@ elab "checkCandidateDeclarations" : command => do
     checkOne env name none
   for pair in explicitNames do
     checkOne env pair.1 (some pair.2)
+  for pair in explicitExternNames do
+    checkOneExtern env pair.1 pair.2
   liftIO <| IO.println "PASS declaration-contract"
 
 end DeclarationCheck

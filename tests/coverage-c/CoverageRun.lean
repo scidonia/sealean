@@ -132,6 +132,19 @@ private def faults (f : SFunc) (flt : Sealean.Fault) : Bool :=
     | some (.fault g) => g = flt
     | _ => false
 
+/-- Some fuel reaches a return of the null pointer `.ptr 0 0`. -/
+private def returnsNullPtr (f : SFunc) : Bool :=
+  (List.range runFuel).any fun k =>
+    match runFunc f (k + 1) with
+    | some (.ret (.ptr 0 0) _) => true
+    | _ => false
+
+/-- The expression evaluates to the null pointer `.ptr 0 0`. -/
+private def evalsNullPtr (e : SExpr) : Bool :=
+  match evalExpr (fun _ => none) Sealean.Mem.empty e with
+  | .ok (.ptr 0 0) => true
+  | _ => false
+
 /-- The checker accepts the single-function program. -/
 private def programOK (f : SFunc) : Bool := checkProgram (oneFunc f)
 
@@ -451,6 +464,80 @@ private def arrayElementRejectRow : Except String Unit := do
   expect (!programOK arrayAssignFunc) "an array lvalue assignment is accepted"
   expect (programOK arrayFullFunc) "the matching integral initializer is refused"
 
+/-- The expression post-increment fixture translates, infers and executes: the
+hoisted prelude binds the old value and increments the operand, so `old_value`
+returns 5 and `new_value` returns the incremented 6. -/
+private def postIncValueRunRow : IO (Except String Unit) := do
+  let path := "tests/coverage-c/units/admit-post-inc-value.c.i"
+  try
+    let src ← IO.FS.readFile path
+    pure <| do
+      let tu ←
+        match parseUnit "units/post-inc-value.c.i" src with
+        | .ok tu => pure tu
+        | .error e =>
+          throw s!"parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+      let p ←
+        match translateUnit tu with
+        | .ok p => pure p
+        | .error e =>
+          throw s!"translate {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+      expect (checkProgram p) "checkProgram is false"
+      let some oldFn := p.funcs.find? (fun f => f.name = "old_value")
+        | throw "the translated program lacks old_value"
+      let some newFn := p.funcs.find? (fun f => f.name = "new_value")
+        | throw "the translated program lacks new_value"
+      expect (returnsInt oldFn 5)
+        "old_value does not return the pre-increment value 5"
+      expect (returnsInt newFn 6)
+        "new_value does not return the incremented value 6"
+  catch e =>
+    pure (.error s!"cannot read {path}: {e}")
+
+/-- Null-pointer constants convert to `.ptr 0 0` and are falsy, a nonzero
+integer-to-pointer cast is refused, and the translated null fixture assigns and
+compares them as expected. -/
+private def nullPointerRunRow : IO (Except String Unit) := do
+  let direct : Except String Unit := do
+    expect (typed (.cast (.num 0 .int) (.ptr .u8)))
+      "cast of zero to a pointer is not typed"
+    expect (evalsNullPtr (.cast (.num 0 .int) (.ptr .u8)))
+      "cast of zero to a pointer does not evaluate to .ptr 0 0"
+    expect (!typed (.cast (.num 1 .int) (.ptr .u8)))
+      "nonzero integer-to-pointer cast is accepted"
+    expect (evalInt (.un .not (.cast (.num 0 .int) (.ptr .u8)) .int) 1)
+      "the null pointer is not false under logical not"
+  match direct with
+  | .error e => pure (.error e)
+  | .ok () =>
+    let path := "tests/coverage-c/units/admit-null-pointer-run.c.i"
+    try
+      let src ← IO.FS.readFile path
+      pure <| do
+        let tu ←
+          match parseUnit "units/null-pointer-run.c" src with
+          | .ok tu => pure tu
+          | .error e =>
+            throw s!"parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+        let p ←
+          match translateUnit tu with
+          | .ok p => pure p
+          | .error e =>
+            throw s!"translate {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+        expect (checkProgram p) "checkProgram is false"
+        let some pv := p.funcs.find? (fun f => f.name = "p_value")
+          | throw "the translated program lacks p_value"
+        let some pn := p.funcs.find? (fun f => f.name = "p_is_null")
+          | throw "the translated program lacks p_is_null"
+        let some pnn := p.funcs.find? (fun f => f.name = "p_not_null")
+          | throw "the translated program lacks p_not_null"
+        expect (returnsNullPtr pv)
+          "p_value does not return the null pointer .ptr 0 0"
+        expect (returnsInt pn 1) "p_is_null does not return 1"
+        expect (returnsInt pnn 0) "p_not_null does not return 0"
+    catch e =>
+      pure (.error s!"cannot read {path}: {e}")
+
 private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   let mut t := t0
   t ← pureRow t "source-sizeof-values" sizeofValuesRow
@@ -471,6 +558,8 @@ private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "source-array-uninit-fault" arrayUninitRow
   t ← pureRow t "source-array-decay" arrayDecayRow
   t ← pureRow t "source-array-element-reject" arrayElementRejectRow
+  t ← pureRow t "source-post-inc-value-run" (← postIncValueRunRow)
+  t ← pureRow t "source-null-pointer-run" (← nullPointerRunRow)
   pure (.ok t)
 
 /-! ## Cabs differential helpers
@@ -748,99 +837,219 @@ private def updateSub2 (x : String) : SStmt :=
 
 private def forExprExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "s" .int (.num 0 .int))
-      (.seq (.decl "i" .int (.undef .int))
-        (.seq (.assign (.var "i" .int) (.num 0 .int))
-          (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
-            (.seq
-              (.assign (.var "s" .int)
-                (.arith .add (.var "s" .int) (.var "i" .int) .int))
-              (updateAdd "i")))))
+    .seq
+      (.seq (.decl "s" .int (.num 0 .int))
+        (.seq (.decl "i" .int (.undef .int))
+          (.seq (.assign (.var "i" .int) (.num 0 .int))
+            (.loop (.cmp .lt (.var "i" .int) (.num 3 .int))
+              (.seq
+                (.assign (.var "s" .int)
+                  (.arith .add (.var "s" .int) (.var "i" .int) .int))
+                (updateAdd "i"))))))
+      (.ret none)
 
 private def blockDeclExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "y" .int (.num 0 .int))
-      (.block (.seq (.decl "x" .int (.num 5 .int))
-        (.assign (.var "y" .int) (.var "x" .int))))
+    .seq
+      (.seq (.decl "y" .int (.num 0 .int))
+        (.block (.seq (.decl "x" .int (.num 5 .int))
+          (.assign (.var "y" .int) (.var "x" .int)))))
+      (.ret none)
 
 private def nestedBlockDeclExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "y" .int (.num 0 .int))
-      (.seq
-        (.ite (.cmp .eq (.var "y" .int) (.num 0 .int))
-          (.block (.seq (.decl "a" .int (.num 1 .int))
-                        (.assign (.var "y" .int) (.var "a" .int))))
-          .skip)
+    .seq
+      (.seq (.decl "y" .int (.num 0 .int))
         (.seq
-          (.loop (.cmp .eq (.var "y" .int) (.num 1 .int))
-            (.block (.seq (.decl "b" .int (.num 2 .int))
-                          (.assign (.var "y" .int) (.var "b" .int)))))
+          (.ite (.cmp .eq (.var "y" .int) (.num 0 .int))
+            (.block (.seq (.decl "a" .int (.num 1 .int))
+                          (.assign (.var "y" .int) (.var "a" .int))))
+            .skip)
           (.seq
-            (.block (.seq (.decl "c" .int (.num 3 .int))
-                          (.assign (.var "y" .int) (.var "c" .int))))
-            (.loop (.cmp .eq (.var "y" .int) (.num 3 .int))
+            (.loop (.cmp .eq (.var "y" .int) (.num 1 .int))
+              (.block (.seq (.decl "b" .int (.num 2 .int))
+                            (.assign (.var "y" .int) (.var "b" .int)))))
+            (.seq
               (.block (.seq (.decl "c" .int (.num 3 .int))
-                            (.assign (.var "y" .int) (.var "c" .int))))))))
+                            (.assign (.var "y" .int) (.var "c" .int))))
+              (.loop (.cmp .eq (.var "y" .int) (.num 3 .int))
+                (.block (.seq (.decl "c" .int (.num 3 .int))
+                              (.assign (.var "y" .int) (.var "c" .int)))))))))
+      (.ret none)
 
 private def arrayFullExpected : Program :=
   funcProgram "f" .void [] <|
-    .declArray "a" .u8 4
-      (some [.num 1 .int, .num 2 .int, .num 3 .int, .num 4 .int])
+    .seq
+      (.declArray "a" .u8 4
+        (some [.num 1 .int, .num 2 .int, .num 3 .int, .num 4 .int]))
+      (.ret none)
 
 private def arrayPartialExpected : Program :=
   funcProgram "f" .void [] <|
-    .declArray "a" .u8 4 (some [.num 1 .int])
+    .seq
+      (.declArray "a" .u8 4 (some [.num 1 .int]))
+      (.ret none)
 
 private def arrayUninitExpected : Program :=
-  funcProgram "f" .void [] <| .declArray "a" .u8 4 none
+  funcProgram "f" .void [] <|
+    .seq (.declArray "a" .u8 4 none) (.ret none)
 
 private def sizeofExpected : Program :=
-  funcProgram "f" .void [] <| .decl "x" .u64 (.sizeofType .u32)
+  funcProgram "f" .void [] <|
+    .seq (.decl "x" .u64 (.sizeofType .u32)) (.ret none)
 
 private def alignofExpected : Program :=
-  funcProgram "f" .void [] <| .decl "x" .u64 (.alignofType .u32)
+  funcProgram "f" .void [] <|
+    .seq (.decl "x" .u64 (.alignofType .u32)) (.ret none)
 
 private def offsetofExpected : Program :=
   funcProgram "f" .void [] <|
-    .decl "x" .u64 (.offsetofField (.struct "Wal" 144 8) "hdr" 72)
+    .seq
+      (.decl "x" .u64 (.offsetofField (.struct "Wal" 144 8) "hdr" 72))
+      (.ret none)
 
 private def charExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "a" .int (.num 65 .int)) (.decl "b" .int (.num 10 .int))
+    .seq
+      (.seq (.decl "a" .int (.num 65 .int)) (.decl "b" .int (.num 10 .int)))
+      (.ret none)
 
 private def staticAcceptExpected : Program :=
-  funcProgram "f" .void [] .skip
+  funcProgram "f" .void [] (.ret none)
 
 private def fileStaticExpected : Program :=
-  funcProgram "f" .void [] .skip
+  funcProgram "f" .void [] (.ret none)
 
 private def combinedExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.declArray "a" .u8 2 (some [.num 1 .int]))
-      (.seq (.decl "i" .int (.num 65 .int))
-        (.seq
-          (.seq (.assign (.var "i" .int) (.num 0 .int))
-            (.loop (.cmp .lt (.var "i" .int) (.num 2 .int))
-              (.seq
-                (.assign (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
-                  (.arith .add
-                    (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
-                    (.num 1 .int) .int))
-                (updateAdd "i"))))
-          (.seq (.decl "n" .u64 (.sizeofType .u32)) .skip)))
+    .seq
+      (.seq (.declArray "a" .u8 2 (some [.num 1 .int]))
+        (.seq (.decl "i" .int (.num 65 .int))
+          (.seq
+            (.seq (.assign (.var "i" .int) (.num 0 .int))
+              (.loop (.cmp .lt (.var "i" .int) (.num 2 .int))
+                (.seq
+                  (.assign (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
+                    (.arith .add
+                      (.index (.var "a" (.array .u8 2)) (.num 0 .int) .u8)
+                      (.num 1 .int) .int))
+                  (updateAdd "i"))))
+            (.seq (.decl "n" .u64 (.sizeofType .u32)) .skip))))
+      (.ret none)
 
 private def updateArmsExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.decl "x" .int (.undef .int))
-      (.seq (updateAdd "x") (.seq (updateSub "x") (updateSub2 "x")))
+    .seq
+      (.seq (.decl "x" .int (.undef .int))
+        (.seq (updateAdd "x") (.seq (updateSub "x") (updateSub2 "x"))))
+      (.ret none)
 
 private def pointerSubExpected : Program :=
   funcProgram "f" .void [] <|
-    .seq (.declArray "a" .u8 2 (some [.num 1 .int, .num 2 .int]))
-      (.seq (.decl "p" (.ptr .u8) (.var "a" (.array .u8 2)))
-        (.assign (.var "p" (.ptr .u8))
-          (.addrOfIndex (.var "p" (.ptr .u8))
-            (.un .neg (.num 1 .int) .int) (.ptr .u8))))
+    .seq
+      (.seq (.declArray "a" .u8 2 (some [.num 1 .int, .num 2 .int]))
+        (.seq (.decl "p" (.ptr .u8) (.var "a" (.array .u8 2)))
+          (.assign (.var "p" (.ptr .u8))
+            (.addrOfIndex (.var "p" (.ptr .u8))
+              (.un .neg (.num 1 .int) .int) (.ptr .u8)))))
+      (.ret none)
+
+/-- `x = y++` in two functions: the hoisted prelude reads the old value into a
+`@post` temporary before incrementing `y`. -/
+private def postIncValueExpected : Program :=
+  { funcs :=
+    [ { name := "old_value", ret := .int, params := [],
+        body :=
+          .seq (.decl "y" .int (.num 5 .int))
+            (.seq (.decl "x" .int (.undef .int))
+              (.seq
+                (.block (.seq
+                  (.decl "@post:4:8" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.assign (.var "x" .int) (.var "@post:4:8" .int)))))
+                (.ret (some (.var "x" .int))))) },
+      { name := "new_value", ret := .int, params := [],
+        body :=
+          .seq (.decl "y" .int (.num 5 .int))
+            (.seq (.decl "x" .int (.undef .int))
+              (.seq
+                (.block (.seq
+                  (.decl "@post:10:8" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.assign (.var "x" .int) (.var "@post:10:8" .int)))))
+                (.ret (some (.var "y" .int))))) } ] }
+
+/-- Null pointer forms: a conditional null arm, a return of zero, pointer
+initializers, assignment and a null argument to `free`. -/
+private def nullPointerExpected : Program :=
+  { funcs :=
+    [ { name := "pick", ret := .ptr .u8,
+        params := [("c", .int), ("p", .ptr .u8)],
+        body := .ret (some
+          (.cond (.var "c" .int) (.var "p" (.ptr .u8))
+            (.cast (.num 0 .int) (.ptr .u8)) (.ptr .u8))) },
+      { name := "ret_zero", ret := .ptr .u8, params := [],
+        body := .ret (some (.cast (.num 0 .int) (.ptr .u8))) },
+      { name := "store", ret := .void, params := [],
+        body :=
+          .seq
+            (.seq
+              (.decl "p" (.ptr .u64)
+                (.cast (.num 0 .int) (.ptr .u64)))
+              (.seq
+                (.decl "v" (.ptr .void)
+                  (.cast (.num 0 .int) (.ptr .void)))
+                (.seq
+                  (.assign (.var "p" (.ptr .u64))
+                    (.cast (.num 0 .int) (.ptr .u64)))
+                  (.externCall "free"
+                    [.cast (.num 0 .int) (.ptr .void)] none))))
+            (.ret none) } ] }
+
+/-- The explicit-layout helper: null check and return, member store and
+address under `map_range`, an allocation return-call and release. -/
+private def helperExpected : Program :=
+  { funcs :=
+    [ { name := "store_upper", ret := .ptr .u64,
+        params := [("m", .ptr (.struct "map_range" 24 8)), ("n", .u64)],
+        body :=
+          .seq
+            (.ite
+              (.un .not
+                (.var "m" (.ptr (.struct "map_range" 24 8))) .int)
+              (.ret (some (.cast (.num 0 .int) (.ptr .u64))))
+              .skip)
+            (.seq
+              (.assign
+                (.index
+                  (.addrOfField
+                    (.var "m" (.ptr (.struct "map_range" 24 8)))
+                    "upper" 0 (.ptr .u64))
+                  (.num 0 .int) .u64)
+                (.var "n" .u64))
+              (.ret (some
+                (.addrOfField
+                  (.var "m" (.ptr (.struct "map_range" 24 8)))
+                  "upper" 0 (.ptr .u64))))) },
+      { name := "alloc_range", ret := .ptr .u64, params := [("n", .u64)],
+        body := .block (.seq
+          (.decl "@ret:malloc:8:60" (.ptr .void) (.undef (.ptr .void)))
+          (.seq
+            (.externCall "malloc"
+              [.arith .mul (.var "n" .u64) (.num 24 .int) .u64]
+              (some ("@ret:malloc:8:60", .ptr .void)))
+            (.ret (some
+              (.var "@ret:malloc:8:60" (.ptr .void)))))) },
+      { name := "release", ret := .void,
+        params := [("p", .ptr .u64)],
+        body :=
+          .seq
+            (.externCall "free" [.var "p" (.ptr .u64)] none)
+            (.ret none) } ] }
 
 private def admitRow (path : String) (expected : Program) (src : String) :
     Except String Unit := do
@@ -883,7 +1092,10 @@ private def admitUnits : List AdmitUnit :=
     { row := "admit-file-static", file := "admit-file-static.c.i", expected := fileStaticExpected },
     { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected },
     { row := "admit-update-arms", file := "admit-update-arms.c.i", expected := updateArmsExpected },
-    { row := "admit-pointer-sub", file := "admit-pointer-sub.c.i", expected := pointerSubExpected } ]
+    { row := "admit-pointer-sub", file := "admit-pointer-sub.c.i", expected := pointerSubExpected },
+    { row := "admit-post-inc-value", file := "admit-post-inc-value.c.i", expected := postIncValueExpected },
+    { row := "admit-null-pointer", file := "admit-null-pointer.c.i", expected := nullPointerExpected },
+    { row := "admit-helper", file := "admit-helper.c.i", expected := helperExpected } ]
 
 private structure RefusalUnit where
   row : String
@@ -1033,7 +1245,9 @@ private def docTokens : List String :=
     "Assignable.decay", "LibAssignable.objArray", "declArrayExec",
     "break", "continue", "switch", "goto", "string", "designator",
     "array parameter", "struct definition", "file-scope object",
-    "member access", "pointer depth" ]
+    "member access", "pointer depth", "null pointer constant",
+    "value-position post-increment", "void fall-off", "return of a call",
+    "_Atomic", "dot member access", "pointer depth two or more" ]
 
 private def containsToken (src token : String) : Bool :=
   (src.splitOn token).length > 1

@@ -127,13 +127,19 @@ their own specifier. A specifier list with no type specifier is refused as
 A `struct` type specifier is admitted only as a **tag reference** with no field
 list (`TSpec_struct attrs (some tag) none`). The tag is resolved through the
 front-end layout registry `structInfo`: its size, alignment and accessed fields
-are the registry's. A struct definition (a field list), an anonymous struct and
-a tag outside the registry are each refused as `TSpec_struct` at the
-specifier's own position. A declaration whose object type is a struct (rather
-than a pointer to one) is refused as `Declaration_base`; the registry exists so
-`sizeof`, `_Alignof`, `offsetof` and a typedef such as
+are the registry's. A named field-list definition (`struct S { ... }`) is refused
+as `TSpec_struct` at the specifier's own position with detail
+`struct definition is outside the admitted source subset`; an anonymous struct
+(`struct { ... }`) is refused with detail
+`anonymous struct is outside the admitted source subset`; a tag outside the
+registry is refused with detail `struct tag S is outside the layout registry`,
+and a registry layout inconsistency keeps its exact layout detail. A declaration
+whose object type is a struct (rather than a pointer to one) is refused as
+`Declaration_base` with detail `a struct-typed object declaration`; the registry
+exists so `sizeof`, `_Alignof`, `offsetof` and a typedef such as
 `typedef struct Wal Wal;` can name the registered types, not so the adapter
-allocates struct objects.
+allocates struct objects. The mechanical normalization for each excluded
+structural form is in §5.4.
 
 The reference list of admitted C spellings is therefore:
 
@@ -229,9 +235,10 @@ outside the typedef path.
 ### 2.5 Pointers, qualifiers and declarators
 
 One `PDecl` maps to exactly one `.ptr` around the base type. Two or more nested
-`PDecl`s are refused with construct `PDecl` and detail naming the depth. A
-pointer's own qualifiers are dropped except `Q_Atomic`, which is refused; a
-pointer's attribute list is refused as `Attrs`.
+`PDecl`s are refused with construct `PDecl` and the stable detail
+`pointer depth two or more`. A pointer's own qualifiers are dropped except
+`Q_Atomic`, which is refused by the adapter; a pointer's attribute list is
+refused as `Attrs`.
 
 - `DDecl_array` is admitted for a **local object declaration** only: one
   dimension, a plain identifier, no pointer prefix, no array or declarator
@@ -250,8 +257,10 @@ pointer's attribute list is refused as `Attrs`.
   most one pointer level applies.
 
 Type qualifiers `Q_const`, `Q_restrict` and `Q_volatile` are dropped wherever
-they appear on a translated declaration or type name. `Q_Atomic` is refused.
-Function specifiers `FS_inline` and `FS_Noreturn` are refused, and any
+they appear on a translated declaration or type name. `Q_Atomic` is refused by
+the adapter, and `_Atomic` is also refused earlier by the parser with
+`Q_Atomic`/`TSpec_Atomic` (§5.4). Function specifiers `FS_inline` and
+`FS_Noreturn` are refused, and any
 alignment specifier `AS_type`/`AS_expr` is refused, on a translated
 declaration. A non-empty attribute list (`Attrs`) on a translated declaration
 or its declarators is refused at that declaration's `Loc`, which is the only
@@ -384,7 +393,7 @@ statement shapes map as follows.
 | `CabsSdo c b` | `.doWhile b c` |
 | `for` statement with a condition | `UStmt.forLoop init c post b` |
 | `CabsSreturn none` | `.ret none` |
-| `CabsSreturn (some e)` | `.ret (some e)` |
+| `CabsSreturn (some e)` | `.ret (some e)`, or the return-call lowering of §4.3 when `e` is a direct identifier call |
 | `CabsSdecl d` at a block's top level | the declarations of `d`, as a right-nested sequence |
 | `CabsSexpr e` in the assignment, call or inc/dec statement shape | `.assign`, `.assignOp`, `.call` |
 | anything else | refused by the statement's constructor name |
@@ -403,13 +412,28 @@ empty block, or one holding only static assertions, statements or nested
 blocks) is flattened to its right-nested sequence; its nested blocks keep their
 own wrappers. A function body that is not a compound statement is refused.
 
+A `void` function body whose right spine does not already end in `.ret none` is
+normalized to end in an implicit `.ret none`: an empty or `.skip` body becomes
+`.ret none`, and any other body becomes `.seq body (.ret none)`. An explicit
+`return;` body (including one reached through `.seq` or `.block`) is left
+unchanged, and non-void bodies are left unchanged. This matches the source
+semantics' body boundary, which still faults `fellOffEnd` for a body that
+reaches `stop` without a return (`docs/c-semantics.md` §6); the normalization
+uses existing `UStmt` constructors and changes no `Exec` or `Progress` theorem.
+The mechanical normalization in C source is to append an explicit `return;`, or
+to accept the adapter's implicit `.ret none`.
+
 The source layer's `freshDecls` refuses a block declaration that shadows a
 visible name, so a re-declaration in a nested block is a `typeError` with
 construct `inferProgram` at the enclosing function's `Loc`.
 
 A `for` statement is admitted only with a condition: `for (;;)` is refused
 by the statement's constructor name. A `for` initializer admits only a plain
-assignment of an lvalue; an update admits a post-increment of an lvalue or a
+assignment of an lvalue; a value-position post-increment in that assignment's
+right-hand side or in its lvalue index/base is admitted and hoisted into the
+initializer sequence so the prelude runs once before the loop condition, while
+a post-increment in the `for` condition is refused with the loop-condition
+detail (§4.3). An update admits a post-increment of an lvalue or a
 comma-separated list of them, joined in source order with `UStmt.seq`. A
 non-post-increment operand of a comma update is refused at that operand's `Loc`
 by the `for` statement's constructor name. A compound assignment, a plain
@@ -438,7 +462,10 @@ One `CabsSdecl` of kind `Declaration_base` is translated as follows:
   one pointer level, no parenthesised declarator) or, for a local array, via
   the one-dimension array rule of §2.5;
 - `InitDecl _ d none` becomes `.declUninit d`; `InitDecl _ d
-  (some (Init_expr e))` becomes `.decl d e`;
+  (some (Init_expr e))` becomes `.decl d e`, and inference wraps a null pointer
+  constant initializer in `.cast e t` when the declared type is a pointer
+  (§4.4). A value-position post-increment in an initializer expression is
+  admitted and its hoists are emitted before the declaration (§4.3);
 - a **scalar** `Init_list` is admitted only with exactly one non-designated
   expression, which becomes `.decl d e`; an empty, multi-element, designated
   or nested list is refused as `Init_list` at the initializer's `Loc`;
@@ -473,21 +500,53 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | `x = f(args);` where `f` is a `libSig` name | `.externCall f args (some x)` |
 
 - The destination and the callee must be identifiers; any other call callee or
-  destination is refused as `CabsEcall` or `CabsEassign` respectively.
+  destination is refused as `CabsEcall` or `CabsEassign` respectively, and a
+  dot-member destination `x.y = g();` is refused as `CabsEmemberof` with detail
+  `dot member access is outside the admitted source subset` (§5.4).
 - A callee in `libSig` is a library call; any other identifier is a program
   call. A library call's destination is the variable name, and the source
-  typing looks its type up and requires the result assignable to it.
-- A string literal argument of a library call is lowered to a fresh local byte
-  array, `declArray name .u8 (len + 1) (some (bytes ++ [0]))`, and the argument
-  is `&name[0]` (`addrOfIndex`); a prefixed literal or an unrecognised escape
-  is refused as `CabsEstring`. The hoisted declaration makes the statement a
-  `.block` around the declaration sequence and the call. A string literal
-  argument of a non-library call is refused as `CabsEstring`.
-- An `if` whose condition is wholly a call to a `libSig` name with a scalar
-  result is hoisted: a fresh uninitialized local of the result type, the call
-  storing into it, and the `ite` on that local, wrapped in a `.block` when the
-  call also hoists declarations. A call in any other condition position — an
-  operand of `&&`/`||`/`?:`, or a loop condition — is refused as `CabsEcall`.
+  typing looks its type up and requires the result assignable to it. Under
+  `translateUnitWithExtern`, a name in `libSig` or in the supplied
+  `ExternRegistry` is an `.externCall`; the default registry supplies modeled
+  `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries (with `libSig "realloc" =
+  none`), so the registry-only `realloc` route works through the same
+  `.externCall` shape. No new allocator transition, signature or API is added.
+- A string literal argument of any call — program, library, extern-registry,
+  call-destination, hoisted `if`-condition call or direct return call — is
+  lowered to a fresh local byte array,
+  `declArray name .u8 (len + 1) (some (bytes ++ [0]))`, and the argument is
+  `&name[0]` (`addrOfIndex`); a prefixed literal or an unrecognised escape is
+  refused as `CabsEstring`. The hoisted declaration makes the statement a
+  `.block` around the declaration sequence and the call. A string literal in
+  any other expression position is refused as `CabsEstring` (§4.5). Soundness is
+  enforced by existing source typing: the hoisted `&name[0] : .ptr .u8` must be
+  assignable to the callee parameter (or accepted by `LibAssignable.objPtr` for
+  a library/extern argument), so an integer parameter is a `typeError`
+  (`inferProgram`) at the caller's definition and an undefined callee remains a
+  `typeError`; no string scalar type or string object is added.
+- A direct `return f(args);` whose callee is a plain identifier and whose call
+  attributes are empty is lowered in `translateReturnExpr` using existing
+  `UStmt` forms: a pre-pass over the external declarations (maintaining the
+  typedef environment in order and ignoring prepass errors so the main walk
+  keeps its error order) records each defined function's return type in
+  `funcReturns`; an extern/library call resolves its result through `libSig` or
+  the supplied registry entry, and a program call resolves through
+  `funcReturns`. The argument list is translated through the normal
+  call-argument path, including string-literal hoists. A non-void result emits
+  a fresh scoped temporary `@ret:<callee>:<line>:<col>` with `.declUninit tmp
+  ret`, a `.call`/`.externCall` storing into `tmp`, and `.ret (some (.var
+  tmp))`; a void result emits the call with no destination followed by `.ret
+  none`. Hoists wrap the sequence in `.block` (`wrapHoists`). An undefined or
+  prototype-only program callee, a non-identifier callee, a nested non-direct
+  call and non-empty call attributes remain refused as `CabsEcall` or `Attrs`
+  at the call's `Loc`; calls in every other expression position remain refused
+  by the expression rules below. No `UStmt` or `UExpr` constructor is added.
+- An `if` whose condition is wholly a call to a `libSig` name (or a registered
+  extern name when a registry is supplied) with a scalar result is hoisted: a
+  fresh uninitialized local of the result type, the call storing into it, and
+  the `ite` on that local, wrapped in a `.block` when the call also hoists
+  declarations. A call in any other condition position — an operand of
+  `&&`/`||`/`?:`, or a loop condition — is refused as `CabsEcall`.
 - The destination of `.call` is the variable name together with the type the
   source layer infers for it; the adapter supplies the name and the source
   typing supplies the type.
@@ -510,16 +569,53 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
   layer's pointer-compound rule, which requires a pointer variable and a
   literal index; a `for`-clause field post-decrement is refused by the `for`
   statement's constructor.
-- Post-increment and post-decrement are admitted only in statement position;
-  post-increment is also admitted in a `for` clause (§4.1). Pre-increment is
-  refused in statement position as `CabsEpreincr` and in a `for` clause by
-  the `for` statement's constructor name; pre-decrement is refused in
-  statement position as `CabsEpredecr` and in a `for` clause by the same
-  constructor; post-decrement is refused in a `for` clause by that
-  constructor. All four are refused in value position by their own
-  constructor (`CabsEpostincr`, `CabsEpostdecr`, `CabsEpreincr`,
-  `CabsEpredecr`). `+=`/`-=` lower through `inferStmt.assignOp`; the pointer
-  case of `-=` forms `&p[-k]`.
+- Statement position admits `x++` and `x--` on an identifier, subscript or
+  integral field (`.assignOp .add/.sub lv 1`); `for`-update post-increment and
+  comma lists are admitted in §4.1. Pre-increment and pre-decrement are
+  refused in statement position as `CabsEpreincr`/`CabsEpredecr` and in a
+  `for` clause by the `for` statement's constructor name; post-decrement is
+  refused in a `for` clause by that constructor. `+=`/`-=` lower through
+  `inferStmt.assignOp`; the pointer case of `-=` forms `&p[-k]`.
+- Value-position post-increment is admitted in unconditionally evaluated
+  expression positions and lowered to existing untyped statement forms with a
+  fresh deterministic temporary `@post:<line>:<col>` derived from the
+  post-increment node's `Loc`: translate the lvalue (a variable, subscript or
+  field `base->f`) with its hoists, resolve its type through `inferLValueWith`
+  using the local type environment carried by `TransCtx`, emit a prelude
+  `.decl tmp lvTy readExpr` followed by `.assignOp .add lv (.num 1)` (where
+  `readExpr` is the variable, index or `.fieldLoad` read of the lvalue), and
+  replace the expression with `.var tmp`. Hoists propagate left-to-right
+  through expression forms; non-declaration statements with hoists are wrapped
+  in `.block`, and declaration initializers place the prelude before the
+  outward declaration. The old value is read into the temporary before the
+  increment, so the expression yields the pre-increment value exactly once.
+  The source layer's existing inference lowers `.decl`/`.assignOp`, including
+  the pointer variable-and-literal-index rule (`p = &p[1]`). Admitted contexts
+  are statement-expression assignment right-hand sides and initializers, `for`
+  initializer assignment right-hand sides and assignment lvalue index/base,
+  statement call arguments, direct return expressions, `if` conditions, array
+  initializer elements, and operands of unconditionally evaluated arithmetic,
+  comparison, shift, unary, cast, index and address-of expressions, with a
+  pointer operand admitted by the pointer rule and an integral field admitted
+  by the field rule. A failed operand inference is a `typeError` with construct
+  `CabsEpostincr` and detail `post-increment operand: <message>`, and a
+  pointer-typed field update remains refused by the source layer's
+  pointer-compound rule.
+- Value-position post-increment is refused with `unsupportedConstruct`
+  `CabsEpostincr` and a stable excluded-context detail in loop conditions
+  (`while`/`do`/`for`), the right operand of a short-circuit `&&`/`||`,
+  conditional arms (`?:`), `sizeof` operands, nested lvalue subexpressions,
+  static assertion conditions and array size expressions (§5.4). Value-position
+  post-decrement, pre-increment and pre-decrement remain refused by their own
+  constructors (`CabsEpostdecr`, `CabsEpreincr`, `CabsEpredecr`). The source
+  expression layer has no value-position inc/dec node; the adapter lowering
+  uses only existing constructors.
+- The explicit-layout helper fixtures use this mapping without source edits:
+  `subset/helper.c.i`, `tests/coverage-c/units/admit-helper.c.i` and
+  `tests/candidate/fixtures/explicit_helper.c.i` combine a registered member
+  address and store, null checks and `return 0`, a `void` fall-off or explicit
+  return, a string argument, a direct return call, and the
+  `malloc`/`realloc`/`free` allocation route.
 - `x[f(...)] = e;` is refused because the index operand's call is an
   expression call (`CabsEcall`), not a statement shape.
 - A call in any other position, or an assignment used as an expression, is
@@ -546,6 +642,8 @@ construct `Declaration_static_assert` at the declaration statement's `Loc`.
 | `CabsEalignof tn` | `.alignofType t` (`void` refused) |
 | `CabsEoffsetof tn id` | `.offsetofField t f off` (registry resolved) |
 | `CabsEmemberofptr base id` | `.fieldLoad base idName` (inference resolves the registry offset and field type) |
+| `CabsEpostincr lv` in an admitted value-position context | hoisted `.decl tmp lvTy readExpr` / `.assignOp .add lv 1` prelude, expression `.var tmp` (§4.3) |
+| `CabsEmemberof base id` | refused as `CabsEmemberof` with detail `dot member access is outside the admitted source subset` |
 | anything else | refused by its outermost constructor (a unary's operator constructor, a constant's payload constructor) |
 
 The binary operators are:
@@ -577,9 +675,10 @@ emits `.field base idName`, and `&base->f` (`CabsAddress` over
 field through the supplied layout registry (`structInfo` for the shipped
 entry), its offset and field type, and refuses an unregistered struct, a
 malformed layout, a size/alignment disagreement and an unregistered field.
-Dotted access `base.f` (`CabsEmemberof`), address-of a non-field or
-non-subscript operand, array-field decay and fields outside the registry
-remain refused. Field stores are admitted for plain assignment on any field,
+Dotted access `base.f` (`CabsEmemberof`) is refused at the member expression
+with detail `dot member access is outside the admitted source subset` (§5.4),
+as are address-of a non-field or non-subscript operand, array-field decay and
+fields outside the registry. Field stores are admitted for plain assignment on any field,
 and for compound assignment, statement-position post-increment/post-decrement
 and the `for`-clause post-increment update only on an integral field;
 pointer-typed field updates stay refused by the pointer-compound rule. The
@@ -589,6 +688,24 @@ pointer-field update refusal; the adapter remains tested rather than proved,
 the source-layer inference, checking and soundness results are kernel-checked,
 and these forms extend the admitted subset recorded on this page rather than a
 newly promised stable downstream route.
+
+Null pointer constants introduce no Cabs node and no new `UExpr`/`UStmt`
+constructor. A syntactically null pointer constant (`isNullConst`) is the
+integer constant zero in its `.int` type (`.num 0 .int` or `.hexNum 0 .int`)
+or a cast of one to a pointer type, so the `NULL` spelling `((void *)0)`
+reduces to the same form. Inference wraps a null constant in an explicit
+`.cast` to a pointer destination for a declaration initializer, assignment,
+return, program call argument, conditional arm (`.cond`) and library/extern
+`.objPtr` argument (cast to `.ptr .void`); the checker admits the cast through
+`CastableExpr` (a castable pair or a null constant to a pointer type). Equality
+and inequality with zero (`p == 0`, `0 == p`, `p == (void *)0`, `p != 0` and
+the reversed/cast spellings) lower in inference to pointer truthiness (`!p`
+and `!!p`); relational pointer/null comparisons such as `p < 0` remain
+refused. A nonzero integer-to-pointer cast, a pointer-to-integer conversion,
+arithmetic on null and any other integer/pointer mixing remain refused. At
+execution, `castVal` converts `.int 0` to the null pointer `.ptr 0 0` for a
+pointer destination and faults `invalidCast` for a nonzero integer-to-pointer
+conversion. The full admitted and excluded null-pointer list is in §9.
 
 The unary `+` is the identity of its operand, exactly as the source layer's
 own reader treats it. Address-of is admitted over a subscript, producing
@@ -633,10 +750,11 @@ decimal digits or `0x`/`0X` hexadecimal digits:
 - any suffix is refused as `CabsEconst`;
 - a malformed hexadecimal or decimal spelling is refused as `CabsEconst`;
 - a floating constant is refused as `CabsFloating_const`.
-- a string literal is admitted only as a library-call argument, where §4.3
-  lowers it to a fresh local byte array; in every other expression position it
-  is refused as `CabsEstring`. A static assertion's message is not translated
-  (§3.1), so it is not a refusal.
+- a string literal is admitted only as a call argument (program, library,
+  extern-registry, call-destination, hoisted `if`-condition call or return
+  call), where §4.3 lowers it to a fresh local byte array and `&name[0]`; in
+  every other expression position it is refused as `CabsEstring`. A static
+  assertion's message is not translated (§3.1), so it is not a refusal.
 
 The untyped literal's annotation is fixed by `numTy`/`hexNumTy` during
 inference, and `checkProgram` verifies the annotation. A value with no
@@ -648,7 +766,7 @@ representable type has no annotation and is an inference failure
 ### 5.1 The refusal manifest
 
 `tests/frontend/refusal/manifest.tsv` carries one row per parser-reachable
-refused form, **65 rows**. Columns:
+refused form, **67 rows**. Columns:
 
 ```text
 row  kind  construct  file  line  col  twin  twin_tag
@@ -689,11 +807,11 @@ after the table:
 | `variadic` | `unsupportedConstruct` | `Params` | variadic parameter list |
 | `unprototyped` | `unsupportedConstruct` | `Params` | unprototyped parameter list |
 | `file-object` | `unsupportedConstruct` | `Declaration_base` | file-scope object definition |
-| `postincr` | `unsupportedConstruct` | `CabsEpostincr` | post-increment in value position |
+| `postincr` | `unsupportedConstruct` | `CabsEpostincr` | post-increment in an excluded value-position context (`y && y++`) |
 | `postdecr` | `unsupportedConstruct` | `CabsEpostdecr` | post-decrement in value position |
 | `preincr` | `unsupportedConstruct` | `CabsEpreincr` | pre-increment in value position |
 | `predecr` | `unsupportedConstruct` | `CabsEpredecr` | pre-decrement in value position |
-| `memberof` | `unsupportedConstruct` | `CabsEmemberof` | member access on an object |
+| `memberof` | `unsupportedConstruct` | `CabsEmemberof` | dot member access on an object |
 | `indirection` | `unsupportedConstruct` | `CabsIndirection` | pointer indirection |
 | `bitwise-not` | `unsupportedConstruct` | `CabsBnot` | bitwise negation |
 | `address-nonsubscript` | `unsupportedConstruct` | `CabsAddress` | address-of a non-subscript, non-field operand |
@@ -709,7 +827,7 @@ after the table:
 | `call-expr` | `unsupportedConstruct` | `CabsEcall` | call outside a statement shape |
 | `unknown-typedef` | `typeError` | `TSpec_name` | use of an undeclared typedef name |
 | `opaque-typedef` | `typeError` | `TSpec_name` | use of an opaque typedef name |
-| `cast-int-to-pointer` | `typeError` | `inferProgram` | integer-to-pointer cast |
+| `cast-int-to-pointer` | `typeError` | `inferProgram` | nonzero integer-to-pointer cast |
 | `assign-pointer-to-int` | `typeError` | `inferProgram` | pointer-to-integer assignment |
 | `char-type` | `unsupportedConstruct` | `TSpec_char` | plain `char` |
 | `sc-auto` | `unsupportedConstruct` | `SC_auto` | `auto` storage class |
@@ -722,6 +840,8 @@ after the table:
 | `block-typedef` | `unsupportedConstruct` | `SC_typedef` | block-scope `typedef` declaration |
 | `block-extern` | `unsupportedConstruct` | `SC_extern` | block-scope `extern` declaration |
 | `block-static` | `unsupportedConstruct` | `SC_static` | block-scope `static` declaration |
+| `struct-definition` | `unsupportedConstruct` | `TSpec_struct` | named field-list struct definition |
+| `anonymous-struct` | `unsupportedConstruct` | `TSpec_struct` | anonymous struct definition |
 
 Ten further rows, `preincr-stmt`, `preincr-for`, `postdecr-for`,
 `predecr-stmt`, `predecr-for`, `for-update-assign`, `for-update-add`,
@@ -732,12 +852,12 @@ reports the increment or decrement constructor; a `for` clause reports the
 above.
 
 The three `inferProgram` rows are failures of the source typing rather than of
-the mapping: an integer-to-pointer cast, a pointer-to-integer assignment and a
-shadowing block declaration are all outside the source subset's conversions or
-freshness discipline, so they reach the checker and are reported as inference
-failures at the enclosing function's `Loc`, with the inference message as
-detail. The `TSpec_name` rows are type-resolution failures reported at the type
-specifier's own `Loc`; the two `Declaration_static_assert` rows are
+the mapping: a nonzero integer-to-pointer cast, a pointer-to-integer assignment
+and a shadowing block declaration are all outside the source subset's
+conversions or freshness discipline, so they reach the checker and are reported
+as inference failures at the enclosing function's `Loc`, with the inference
+message as detail. The `TSpec_name` rows are type-resolution failures reported
+at the type specifier's own `Loc`; the two `Declaration_static_assert` rows are
 translation-time constant checks at the declaration statement's `Loc`.
 
 ### 5.2 Constructs the C3 parser cannot produce
@@ -786,6 +906,42 @@ A refusal never carries a partial tree: the recursive translation returns
 `Except.error` from the point of refusal, and the caller propagates it
 unchanged. There is no fallback that drops a statement, substitutes a default,
 or truncates a block.
+
+### 5.4 Excluded structural forms: stable diagnostics and normalization
+
+The excluded structural forms have one stable named diagnostic each and one
+mechanical normalization rule. The translation-detail strings below are exact
+and are asserted by the `--structural` rows and the subset rows; the parser
+`_Atomic` rows assert kind, construct and position.
+
+| excluded form | stable named diagnostic | mechanical normalization |
+| --- | --- | --- |
+| named struct definition `struct S { ... }` | `unsupportedConstruct` / `TSpec_struct` at the `struct` specifier; detail `struct definition is outside the admitted source subset` | delete the field-list definition from the imported source; supply `(size, align, accessed fields)` as a `LayoutRegistry` entry (`translateUnitWith`/`candidateProgram(s)`/`candidateProgramWithExtern`) and spell every use as a tag reference `struct S *` (a by-value struct object is refused as `Declaration_base` with detail `a struct-typed object declaration`) |
+| anonymous struct `struct { ... }` | `unsupportedConstruct` / `TSpec_struct` at the `struct` specifier; detail `anonymous struct is outside the admitted source subset` | give the record a tag and register it as above, or rewrite the helper to use a registered tag pointer; no anonymous field-list definition is admitted |
+| `_Atomic` qualifier or `_Atomic(T)` type | parser `ParseError` kind `unsupportedConstruct` / `Q_Atomic` (qualifier) or `TSpec_Atomic` (type `_Atomic(T)`); `Translate` also refuses a directly constructed `Q_Atomic`/`TSpec_Atomic` with the same construct names | drop `_Atomic` in single-thread helpers (`_Atomic T` → `T`, `_Atomic(T)` → `T`); atomicity and concurrency are not modelled and no atomic operation is admitted |
+| pointer depth two or more (`T **p`, nested `PDecl`) | `unsupportedConstruct` / `PDecl` at the inner pointer; detail `pointer depth two or more` | flatten to one pointer level: use `T *p` with explicit address/index/offset operations or split into one-level pointer parameters; keep registry field types at depth ≤ 1 |
+| dot member access (`base.f`, `&base.f`, `base.f++`, `base.f = ...`) | `unsupportedConstruct` / `CabsEmemberof` at the member expression; detail `dot member access is outside the admitted source subset` | rewrite to a pointer-to-registered-struct arrow form: declare or obtain `struct S *p` (pass the address of a local object at the call boundary), rewrite `p.f` → `p->f` and `&p.f` → `&p->f`; the registry supplies the field offset and type |
+
+Existing retained exclusions keep their base names and positions: `break`,
+`continue`, `switch`, `goto`, non-argument `CabsEstring`, designators, array
+parameters, file-scope objects, general member forms, unregistered fields or
+structs, size-mismatched layouts and the pre-form inc/dec positions. For a
+value-position post-increment the excluded contexts and their exact details are
+in §4.3: loop condition `post-increment in a loop condition (while/do/for) is
+outside the admitted expression subset`; short-circuit right operand
+`post-increment in a short-circuit right operand (&&/||) is outside the admitted
+expression subset`; conditional arm `post-increment in a conditional arm (?:) is
+outside the admitted expression subset`; `sizeof` operand `post-increment in a
+sizeof operand is outside the admitted expression subset`; nested lvalue
+`post-increment nested in an lvalue subexpression is outside the admitted
+expression subset`; static assertion condition `post-increment in a static
+assertion condition is outside the admitted expression subset`; array size
+`post-increment in an array size expression is outside the admitted expression
+subset`. Their mechanical normalizations are to hoist the increment into an
+explicit statement or temporary before the condition/expression, rewrite a
+loop condition such as `while (i++ < n)` to an explicit old-value temporary and
+update, replace `sizeof(i++)` by the type's size without the side effect, and
+hoist the increment out of an lvalue subexpression into explicit statements.
 
 ## 6. Positions and the error taxonomy
 
@@ -903,8 +1059,10 @@ temporary stage and `.lake`; it opens no tracked file for writing.
 bash tests/frontend/check.sh            # every group
 bash tests/frontend/check.sh --admit    # signature and admitted rows
 bash tests/frontend/check.sh --unit     # the seven shipped-unit rows
-bash tests/frontend/check.sh --refusals # the 65 refusal rows and their twins
+bash tests/frontend/check.sh --refusals # the 67 refusal rows and their twins
 bash tests/frontend/check.sh --controls # the three mutation controls
+bash tests/frontend/check.sh --subset   # the 28 subset admitted/refused rows
+bash tests/frontend/check.sh --structural # the 12 structural-diagnostic rows
 bash tests/frontend/check.sh --docs     # the page-completeness row
 bash tests/frontend/check.sh --directives # the 23 directive rows and their refusals
 ```
@@ -933,7 +1091,8 @@ is relative to `tests/frontend/`; a path beginning with `tests/`, `c/`, `docs/`,
   conditional, shifts, logical not and unary minus, `do`/`while`, `if`/`else`,
   call-with-destination, and a declaration without an initializer. Because
   locations are not part of `Program`, the expected literal is location-free. A
-  mapping that silently narrows the set fails this row.
+  mapping that silently narrows the set fails this row. The `void sink` body in
+  the expected literal is the normalized `.ret none`.
 
 ### 8.3 The shipped-unit rows
 
@@ -982,22 +1141,27 @@ decoded oracle Cabs is `oracle/json_parser.cabs.json`. Seven rows:
 
 ### 8.4 The refusal rows and the twin rule
 
-There are 65 refusal rows. The row set grew by nine while the admitted boundary
-moved: `memberofptr`, `nested-decl` and `sizeof-expr` are removed (a block declaration and
-`sizeof` of an expression are now admitted); `static-assert-nonconst` and
-`shadow-block` are added; `preincr-stmt`, `preincr-for`, `postdecr-for`,
-`predecr-stmt` and `predecr-for` pin the refused statement and `for`-clause
-update positions; and `for-update-assign`, `for-update-add`, `for-update-sub`,
-`for-init-compound` and `for-decl` pin the refused `for`-clause forms: a plain
-assignment in the update slot, compound assignments in the initializer and
-update slots, and a declaration initializer. That is twelve additions and three
-removals: 56 − 3 + 12 = 65. `for` keeps the condition-less snippet;
-`static-assert` is a false constant assertion and `static-assert-nonconst` a
-non-constant one; `array-decl` is an array parameter; the four pre-form inc/dec
-rows pin the statement and `for`-clause positions; `sizeof-type`, `alignof` and
-`char-const` are refused operands; and `init-list` is a scalar list with
-several elements (the parser refuses an array designator before the adapter).
-Each row
+There are 67 refusal rows. The row set grew by two in the subset extension:
+`struct-definition` (`struct S { int x; } v;`) and `anonymous-struct`
+(`struct { int x; } v;`) pin the named and anonymous field-list definitions as
+`TSpec_struct` at the `struct` specifier, with their exact details asserted by
+the `--structural` group and the structural-diagnostics contract F13. The
+earlier growth from 56 rows kept the rejected statement and `for`-clause
+positions (`preincr-stmt`, `preincr-for`, `postdecr-for`, `predecr-stmt`,
+`predecr-for`, `for-update-assign`, `for-update-add`, `for-update-sub`,
+`for-init-compound`, `for-decl`), `static-assert-nonconst`, `shadow-block`, the
+removed `memberofptr`/`nested-decl`/`sizeof-expr` rows, and the twelve
+additions and three removals of that boundary move. `for` keeps the
+condition-less snippet; `static-assert` is a false constant assertion and
+`static-assert-nonconst` a non-constant one; `array-decl` is an array parameter;
+the post-increment row's snippet is now the excluded short-circuit right operand
+`x = y && y++;` (still construct `CabsEpostincr`), and the post-decrement row
+stays a value-position refusal; the four pre-form inc/dec rows pin the statement
+and `for`-clause positions; `sizeof-type`, `alignof` and `char-const` are refused
+operands; `init-list` is a scalar list with several elements (the parser refuses
+an array designator before the adapter); and `cast-int-to-pointer` is a nonzero
+cast `p = (unsigned long *)1;` that stays a `typeError` while the zero null cast
+is admitted. Each row
 requires, in order:
 
 1. the snippet parses;
@@ -1099,6 +1263,45 @@ refers to `docs/planning/lean-c-parser.md` §2.1 and
 needs the oracle binary, the gcc wrapper and the runtime, and neither
 `lake build` nor `check.sh` runs it.
 
+### 8.8 The subset rows
+
+`--subset` reads `tests/frontend/subset/manifest.tsv` and runs its 28 rows:
+19 admit rows comparing the whole emitted `Program` and 9 refusal rows
+checking the kind, construct, file, line and column. The admit rows are
+`string-arg`, `return-call`, `return-call-extern`, `return-call-malloc`,
+`return-call-void`, `return-call-string`, `postincr-assign`, `postincr-decl`,
+`postincr-if`, `postincr-index`, `postincr-return`, `postincr-pointer`,
+`postincr-field`, `null-ptr`, `null-cmp`, `null-cond`, `null-arg`,
+`null-return` and `helper` (their fixtures are under `tests/frontend/subset/`;
+`postincr-field` and `helper` exercise a registered `struct map_range` field,
+and `helper` also lowers `malloc`/`free` calls). The refusal rows are
+`string-arg-unsound`, `string-arg-undefined`, `return-call-undefined`,
+`postincr-loop-cond`, `postincr-for-cond`, `postincr-short-circuit`,
+`postincr-conditional-arm`, `postincr-sizeof` and `postincr-nested-lvalue`.
+The type-error rows pin `inferProgram` at the caller's definition, and the
+post-increment exclusion rows pin `unsupportedConstruct CabsEpostincr` with the
+exact context detail of §4.3/§5.4. F7 in
+`tests/frontend/frontend.contract.md` is the row-level contract.
+
+### 8.9 The structural rows
+
+`--structural` runs 12 rows over the exact-detail diagnostics of §5.4 and the
+preserved registry details. The translation rows are `struct-definition`
+(`TSpec_struct`, `struct definition is outside the admitted source subset`),
+`anonymous-struct` (`TSpec_struct`, `anonymous struct is outside the admitted
+source subset`), `memberof-statement`, `memberof-address` and
+`memberof-postincr` (`CabsEmemberof`, `dot member access is outside the admitted
+source subset`), `pointer-depth` (`PDecl`, `pointer depth two or more`),
+`struct-tag-unknown` (`TSpec_struct`, `struct tag S is outside the layout
+registry`), `struct-object` (`Declaration_base`, `a struct-typed object
+declaration`), and `atomic-qual-translate`/`atomic-type-translate` (directly
+constructed `Q_Atomic`/`TSpec_Atomic` with non-empty detail). The two parser
+rows `atomic-qual-parse` and `atomic-type-parse` pin `ParseError` kind
+`unsupportedConstruct` with construct `Q_Atomic`/`TSpec_Atomic` on the existing
+`tests/parser/refusal/atomic-qual.c.i` and `atomic-type.c.i` fixtures. F7b of
+`tests/frontend/frontend.contract.md` records the rows; the pinned F13 contract
+is `tests/frontend/structural-diagnostics/structural-diagnostics.contract.md`.
+
 ## 9. Limits
 
 - **Inference positions are function-wide.** A `typeError` with construct
@@ -1167,11 +1370,51 @@ needs the oracle binary, the gcc wrapper and the runtime, and neither
   arrays, multi-dimensional arrays and qualified, attributed or `static` array
   declarators remain refused, and the initializer rules are the scalar and
   integral-element lists of §4.2.
-- **String storage is the library-call argument only.** A string literal is
-  lowered to a fresh local byte array only as a library-call argument (§4.3);
+- **String storage is the call-argument storage.** A string literal is lowered
+  to a fresh local byte array only as an argument of a call (program, library,
+  extern-registry, call-destination, hoisted `if`-condition or return call, §4.3);
   in every other expression position it is refused as `CabsEstring`, and the
-  only position the adapter ignores is a static assertion's message
-  (§3.1, §4.5).
+  only position the adapter ignores is a static assertion's message (§3.1,
+  §4.5). Soundness is enforced by the source typing: a pointer parameter or
+  `LibAssignable.objPtr` accepts the `&name[0]` argument, while an integer or
+  non-pointer parameter is a `typeError` (`inferProgram`) at the caller's
+  definition.
+- **Null-pointer constants are zero-only.** A null pointer constant is the
+  integer constant zero in `.int` type or a cast of one to a pointer type
+  (`isNullConst`), admitted as a pointer initializer, assignment, return,
+  program/library call argument, explicit `(T *)0`/`(void *)0` cast, conditional
+  arm and `==`/`!=` comparison with a pointer (lowered to pointer truthiness).
+  Nonzero integer-to-pointer casts, pointer-to-integer conversions, relational
+  pointer/null comparisons and pointer arithmetic on null remain refused; the
+  source typing's `Castable`/`Assignable` relations are unchanged and
+  `CastableExpr` admits the syntactic null cast. `castVal` converts `.int 0` to
+  `.ptr 0 0` for a pointer destination and faults `invalidCast` for a nonzero
+  integer-to-pointer conversion.
+- **Value-position post-increment is admitted only in unconditionally evaluated
+  contexts.** It is refused in loop conditions, short-circuit right operands,
+  conditional arms, `sizeof` operands, nested lvalue subexpressions, static
+  assertion conditions and array size expressions with the exact
+  `CabsEpostincr` details of §4.3/§5.4; value-position post-decrement and the pre
+  forms remain refused. The lowering uses the existing `@post` declaration and
+  `.assignOp` forms and adds no typed expression or statement constructor.
+- **Return of a call is direct only.** Only a direct `return f(args);` to an
+  identifier with empty call attributes is lowered; undefined or prototype-only
+  program callees, non-identifier callees, nested calls and non-empty attributes
+  remain refused (`CabsEcall` or `Attrs`), and calls in every other expression
+  position stay refused. The emitted sequence uses existing `declUninit`,
+  `call`/`externCall` and `ret` constructors with the `@ret:<callee>:<line>:<col>`
+  temporary for a non-void result or call + `.ret none` for a void result.
+- **Void fall-off is normalized, not modelled.** The adapter appends `.ret none`
+  to a `void` body whose right spine does not already end in it; explicit
+  `return;` bodies and non-void bodies are unchanged, and `Exec`/`Progress` keep
+  faulting `fellOffEnd` at the body boundary. In C source, append `return;` or
+  accept the implicit `.ret none`.
+- **Excluded structural forms have exact diagnostics and mechanical
+  normalizations.** Struct definitions/anonymous structs (`TSpec_struct`),
+  `_Atomic` (`Q_Atomic`/`TSpec_Atomic`), pointer depth two (`PDecl`) and dot
+  member access (`CabsEmemberof`) are refused with the stable details and
+  normalization rules of §5.4; no general layout, atomic or concurrency model,
+  or multi-level pointer form is added.
 - **The shipped unit exercises less than the mapping.** `units/admitted.c.i`
   is the affirmative evidence for the admitted spellings and statement and
   expression forms the shipped unit does not use, and it is compared as a whole
