@@ -1023,6 +1023,8 @@ private def translateCallDest (ctx : TransCtx) (loc : CerbLocation.Loc)
     (lhs f : cabs_expression) (args : List cabs_expression) :
     Except TranslateError (List UStmt) :=
   match lhs, f with
+  | .CabsExpression mloc (.CabsEmemberof _ _), _ =>
+    unsupportedAt "CabsEmemberof" mloc dotMemberDetail
   | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) =>
     let name := idName fy
     if isExternCall ctx name then do
