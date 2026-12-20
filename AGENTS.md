@@ -14,10 +14,17 @@ flake builds that exact official release and provides it in the dev shell.
   names the flake source explicitly, so an uncommitted tree is exercised. Where the
   flake cannot be built, run the same commands with the toolchain `lean-toolchain`
   names and say which of the two ran.
-- Build: `nix develop "path:$PWD" -c lake build`. `lake build` is the whole build:
-  it compiles the semantics, the executable checks in `Sealean/Checks.lean`, and the
-  worked contracts. `nix flake check` checks the flake's outputs; it builds no
-  library and proves no behavior. `nix fmt` runs the configured formatters.
+- Build: `nix develop "path:$PWD" -c lake build SealeanCore` builds the core
+  library target and no parser/JSON, pilot, example or check module.
+  `nix develop "path:$PWD" -c lake build SealeanAll` builds the full tree:
+  the semantics, the parser/JSON proof layer, the Newuidmap, SQLite and Pillow
+  pilots, the worked contracts, and the executable checks in `Sealean/Checks.lean`.
+  Bare `lake build` is the default and builds `SealeanAll`. The component
+  targets are `SealeanCore`, `SealeanParserJson`, `SealeanNewuidmap`,
+  `SealeanSqlite`, `SealeanPillow`, `SealeanExamples` and `SealeanChecks`, with
+  `SealeanAll` as the aggregate. `nix flake check` checks the flake's outputs; it
+  builds no library and proves no behavior. `nix fmt` runs the configured
+  formatters.
 - Axiom and executable checks: `nix develop "path:$PWD" -c bash tests/checks/axioms.sh`.
   It re-elaborates `Sealean/Checks.lean`, runs the `#guard` facts, and requires every
   `#print axioms` report to name only the allowed set. `LAKE=/path/to/lake` may be

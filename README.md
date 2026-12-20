@@ -218,7 +218,8 @@ because the consumer census found no consumer requiring it.
 Every command runs through the flake; no activated shell is needed.
 
 ```bash
-nix develop "path:$PWD" -c lake build
+nix develop "path:$PWD" -c lake build SealeanCore
+nix develop "path:$PWD" -c lake build SealeanAll
 nix develop "path:$PWD" -c bash tests/checks/axioms.sh
 nix develop "path:$PWD" -c bash tools/check_parser_source.sh --gate
 ```
@@ -230,8 +231,14 @@ cmake, GNU make, `pkg-config`, and Python with `setuptools` and `pybind11`.
 `nix flake check` checks the flake's outputs; it builds no library and proves
 no behavior. `nix fmt` runs the configured formatters.
 
-`lake build` compiles the semantics, the executable checks in
-`Sealean/Checks.lean`, and the worked contracts. The axiom check re-elaborates
+`nix develop "path:$PWD" -c lake build SealeanCore` builds the core library
+target. `nix develop "path:$PWD" -c lake build SealeanAll` builds the full
+tree: the semantics, the parser/JSON proof layer, the Newuidmap, SQLite and
+Pillow pilots, the worked contracts, and the executable checks in
+`Sealean/Checks.lean`. Bare `lake build` is the default `SealeanAll` build.
+The component targets are `SealeanCore`, `SealeanParserJson`,
+`SealeanNewuidmap`, `SealeanSqlite`, `SealeanPillow`, `SealeanExamples` and
+`SealeanChecks`, with `SealeanAll` as the aggregate. The axiom check re-elaborates
 `Sealean/Checks.lean` and requires every `#print axioms` report to name only
 `propext`, `Classical.choice` and `Quot.sound`. The source gate pins the sha256
 of `c/json_parser.c` and `c/json_parser.h` and the canonical body lines, then
