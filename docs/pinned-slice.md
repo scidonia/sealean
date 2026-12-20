@@ -4,22 +4,27 @@
 C projection with explicit inputs and a mandatory one-line mutation control.
 It offers a Lean API (`readPinnedSlice`), an elaborator command
 (`pinnedSliceProgram`) that emits named original and mutant `Program`
-definitions with kernel-checked verdicts and typing theorems, and the shared
-shell helpers in `tools/source_pin_common.sh`. It reuses the existing C
-frontend, checking, and emission surfaces unchanged and makes no compiler or
-source-correspondence claim; the trust boundary and non-claims are stated
-below.
+definitions with kernel-checked verdicts and typing theorems, additive
+registry-aware forms (`readPinnedSliceWithExtern`,
+`pinnedSliceProgramWithExtern`) that accept an explicit `ExternRegistry`, and
+the shared shell helpers in `tools/source_pin_common.sh`. It reuses the
+existing C frontend, checking, and emission surfaces and adds the
+registry-aware translation and checking entry points
+(`translateUnitWithExtern`, `checkProgramWithExtern`) while legacy behavior is
+unchanged. It makes no compiler or source-correspondence claim; the trust
+boundary and non-claims are stated below.
 
 All public Lean declarations are in module
 `Sealean/C/Source/PinnedSlice.lean` and namespace `Sealean.C.Source`. A
 consumer imports `Sealean.C.Source.PinnedSlice`.
 
 The module does not import `Sealean.C.Source.Candidate`; its signature
-diagnostics reproduce the candidate spelling locally. Importing Candidate in
-the same module reserves the identifiers `entry`, `sig`, `src`, and `layout`
-through Candidate's literal command atoms, so a module that needs those words
-as bare identifiers should import only `Sealean.C.Source.PinnedSlice` (or
-escape them).
+diagnostics reproduce the candidate spelling locally. Candidate's command
+arguments are identifier positions checked against the expected key names
+rather than literal keyword atoms, so importing `Sealean.C.Source.Candidate`
+alongside this module does not reserve `entry`, `sig`, `src`, `layout` or
+`extern` as identifiers; `Sealean.External.Inputs` imports both modules
+together.
 
 ## 1. Public Lean surface
 
@@ -87,6 +92,9 @@ deriving Repr, BEq
 
 def readPinnedSlice (req : PinnedSliceRequest) :
     Except SliceError PinnedSliceResult
+
+def readPinnedSliceWithExtern (R : ExternRegistry) (req : PinnedSliceRequest) :
+    Except SliceError PinnedSliceResult
 ```
 
 `readPinnedSlice` uses the existing `Sealean.C.Frontend.Parser.parseUnit` and
@@ -94,6 +102,16 @@ def readPinnedSlice (req : PinnedSliceRequest) :
 `LayoutRegistry`. It returns a `PinnedSliceResult` only after both the original
 and mutated programs pass the frontend's checker under that registry and differ
 from each other.
+
+`readPinnedSliceWithExtern` takes an explicit `ExternRegistry` and reads the
+same request through `Sealean.C.Frontend.Translate.translateUnitWithExtern`.
+With a supplied registry, a call to a name declared by `libSig` or the registry
+lowers to `.externCall` (defined-function calls remain `.call`), and the
+translated unit is checked by `checkProgramWithExtern`; callers write no manual
+`.externCall` AST. Both original and mutant share the same assembly, macro
+expansion, mutation, signature and refusal pipeline as `readPinnedSlice`.
+`readPinnedSlice` and `pinnedSliceProgram` remain unchanged and use
+`translateUnitWith`.
 
 ### The `pinnedSliceProgram` command
 
@@ -143,6 +161,51 @@ described in section 3. An input term that fails elaboration, or an input slot
 outside the canonical names and order above, is reported with the same prefix as
 a setup error.
 
+### The `pinnedSliceProgramWithExtern` command
+
+The registry-aware command has all nine inputs required and explicit, in this
+canonical order:
+
+```lean
+pinnedSliceProgramWithExtern <Name>
+  (entry := <String>)
+  (sig := <List STy × STy>)
+  (prelude := <String>)
+  (types := <List SliceType>)
+  (macros := <List SliceMacro>)
+  (layout := <LayoutRegistry>)
+  (extern := <ExternRegistry>)
+  (mutation := <SliceMutation>)
+  (src := <String>)
+```
+
+Each argument key is an identifier position whose name is checked against the
+canonical key; a wrong key or ordering is reported as
+`pinnedSliceProgramWithExtern <Name>: expected input '<want>', got '<k>'`. The
+terms are evaluated at elaboration time and passed to
+`readPinnedSliceWithExtern` with the default file name `"<slice>"`.
+
+On success the command adds, in the current namespace:
+
+| declaration | kind | meaning |
+| --- | --- | --- |
+| `<Name>` | reducible safe `.abbrev` definition of type `Program` | `emitProgramExpr result.program` |
+| `<Name>_check` | kernel theorem | `checkProgramWithExtern <layout> <extern> <Name> = .ok ()` |
+| `<Name>_typed` | kernel theorem | `ProgramTypingWithExtern <layout> <extern> <Name>` |
+| `<Name>_mutant` | reducible safe `.abbrev` definition of type `Program` | `emitProgramExpr result.mutant` |
+| `<Name>_mutant_check` | kernel theorem | `checkProgramWithExtern <layout> <extern> <Name>_mutant = .ok ()` |
+| `<Name>_mutant_typed` | kernel theorem | `ProgramTypingWithExtern <layout> <extern> <Name>_mutant` |
+| `<Name>_mutation` | kernel theorem | `<Name> ≠ <Name>_mutant` |
+
+The verdict theorems are kernel-checked by reducing `checkProgramWithExtern`
+to `.ok ()` with equality reflexivity (no `native_decide`). Each typing theorem
+applies `checkProgramWithExtern_sound` to the corresponding verdict theorem,
+and the mutation theorem is the kernel-checked inequality of the two emitted
+terms. A refusal is reported as an elaboration error prefixed
+`pinnedSliceProgramWithExtern <Name>: ` with the same `SliceError.detail` text
+described in section 3; an input term that fails elaboration is reported with
+the same prefix as a setup error.
+
 ## 2. Explicit inputs and source assembly
 
 - `prelude` is verbatim admitted C text (typedefs, prototypes, static
@@ -163,9 +226,10 @@ a setup error.
   frontend still refuses `#define` and other directives; the reader's explicit
   macro table is the only macro handling.
 - `layout` is the supplied `LayoutRegistry` passed unchanged to
-  `translateUnitWith`. No layout is computed from C declarations; an explicit
-  registry (possibly `LayoutRegistry.extend shippedRegistry extra`) is always
-  supplied.
+  `translateUnitWith`, or to `translateUnitWithExtern` with the supplied
+  `ExternRegistry` for the registry-aware route. No layout is computed from C
+  declarations; an explicit registry (possibly `LayoutRegistry.extend
+  shippedRegistry extra`) is always supplied.
 - The source assembly order is a `#line 1 "<prelude>"` marker, the expanded
   prelude, a `#line 1 "<types>"` marker, the generated typedef lines, a
   `#line 1 "<file>"` marker (using the request's `file`, default `"<slice>"`),
@@ -183,11 +247,11 @@ a setup error.
 the front-end `construct`/`file`/`line`/`col` when one exists, and a `detail`
 string. The stable texts are:
 
-| Situation | `SliceErrorKind` | `detail` (command suffix after `pinnedSliceProgram <Name>: `) |
+| Situation | `SliceErrorKind` | `detail` (command suffix after `pinnedSliceProgram <Name>: ` or `pinnedSliceProgramWithExtern <Name>: `) |
 | --- | --- | --- |
-| requested entry absent from the translated program, or a call-like name not matching the uppercase convention | `missingFunction` | `missing function '<name>'` |
+| requested entry absent from the translated program, or a call-like name not matching the uppercase convention and not known to the supplied registry | `missingFunction` | `missing function '<name>'` |
 | type/typedef name unknown to the frontend after explicit types and prelude | `missingType` | `missing type '<name>'` |
-| call-like identifier not supplied as a macro and not a defined or library function (uppercase spelling: at least one `A-Z`, no lowercase) | `missingMacro` | `missing macro '<name>'` |
+| call-like identifier not supplied as a macro and not a defined, library or supplied-registry function (uppercase spelling: at least one `A-Z`, no lowercase) | `missingMacro` | `missing macro '<name>'` |
 | struct tag needing a layout entry absent from the supplied registry | `missingLayout` | `missing layout for struct '<name>'` |
 | entry exists with a different `(params, return)` signature | `wrongSignature` | `wrong signature for entry '<entry>': got <got>, expected <expected>` in the module's local signature spelling (the same format as `candidateSigText`) |
 | supplied macro called with the wrong argument count | `macroArity` | `macro '<name>' expects <n> arguments, got <m>` |
@@ -198,6 +262,14 @@ string. The stable texts are:
 | mutation applies and both programs check, but the emitted programs are equal | `mutationNoChange` | `mutation did not change the emitted program` |
 | parser refusal | `parseError` | `parse error: <construct> at <file>:<line>:<col>` with fields copied |
 | other frontend translation refusal | `translateError` | `translate error: <detail>` with fields copied |
+
+Under `readPinnedSliceWithExtern` and `pinnedSliceProgramWithExtern`, a name
+known to the supplied `ExternRegistry` (`R.lookup name` is `some`) is
+classified as known alongside `libSig` and defined functions: a typing or
+inference failure on it remains `translateError` with the frontend's structured
+position and detail, never `missingFunction` or `missingMacro`. Names unknown
+to `libSig`, the unit and the registry keep the macro/function classification
+above; the legacy API and command classify exactly as before.
 
 For an undefined call-like name, the reader uses `missingMacro` when the
 spelling follows the uppercase C macro convention (at least one `A-Z`, only
@@ -289,18 +361,25 @@ The trusted components are:
 - `Sealean.C.Frontend.Parser.parseUnit` parses the assembled source;
 - `Sealean.C.Frontend.Translate.translateUnitWith` translates, type-checks, and
   checks the unit under the supplied `LayoutRegistry`;
+- `Sealean.C.Frontend.Translate.translateUnitWithExtern` translates,
+  type-checks, and checks the unit under the supplied `LayoutRegistry` and
+  `ExternRegistry` for the registry-aware route;
 - `emitProgramExpr` (`Sealean/C/Source/Program.lean`) builds each emitted
   `Program` term from the translated program;
 - `checkProgramWith` / `checkProgramWith_sound` (`Sealean/C/Source/Typing.lean`)
-  supply the checker and its soundness theorem.
+  supply the checker and its soundness theorem;
+- `checkProgramWithExtern` / `checkProgramWithExtern_sound`
+  (`Sealean/C/Source/Typing.lean`) supply the registry-aware checker and its
+  soundness theorem.
 
 The slice reader additionally trusts its own source assembly (prelude, typedef
 markers, file marker, and projection order), its macro expansion, its
 single-line mutation application, and its refusal classification. The kernel
-checks the emitted original and mutant terms, their `checkProgramWith` verdicts,
-their typing theorems, and their inequality. It does not verify the C-to-term
-translation, macro semantics, source-map equivalence to a C compiler, or any
-compiler, preprocessing, ABI, or machine correspondence.
+checks the emitted original and mutant terms, their `checkProgramWith` (or
+`checkProgramWithExtern`) verdicts, their `ProgramTypingWith` (or
+`ProgramTypingWithExtern`) theorems, and their inequality. It does not verify
+the C-to-term translation, macro semantics, source-map equivalence to a C
+compiler, or any compiler, preprocessing, ABI, or machine correspondence.
 
 Non-claims:
 
@@ -322,9 +401,13 @@ The reader is additive and leaves the existing source interfaces unchanged:
 - `Sealean/C/Source/Program.lean` still defines the shipped `sourceProgram`
   command, `shippedProgram`, `shippedMacros`, `emitProgramExpr`, the shipped
   controls and theorems, and `checkProgram shippedProgram = true`.
-- `Sealean/C/Source/Candidate.lean`, the frontend parser/lexer/translator, the
-  typing module, `Sealean/Sqlite/Wal/Program.lean`, the existing pin scripts,
-  and the tracked `c/*` projections and source maps are not modified.
+- `Sealean/C/Source/Candidate.lean` and the frontend parser/lexer/translator
+  carry only the additive registry-aware entry points
+  (`importCandidateWithExtern`, `candidateProgramWithExtern`,
+  `translateUnitWithExtern`) and the candidate argument-key normalization;
+  legacy signatures and behavior are unchanged. The typing module,
+  `Sealean/Sqlite/Wal/Program.lean`, the existing pin scripts, and the tracked
+  `c/*` projections and source maps are not modified.
 - `tools/check_parser_source.sh` remains unchanged; its default digest and line
   pin passes, and its `--gate`/`--negative` modes remain the shipped gate.
 - The existing `tests/frontend/field-store/`, `tests/layout/`, and

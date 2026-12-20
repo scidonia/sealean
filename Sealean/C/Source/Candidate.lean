@@ -91,10 +91,8 @@ def candidateEntrySig (p : Program) (entry : String) : Option (List STy × STy) 
 
 /-! ## The importer -/
 
-/-- Parse, translate and type-check an admitted candidate translation unit
-under `L`, requiring `entry` to be defined with signature `sig`. The returned
-program has already passed `checkProgramWith L` inside `translateUnitWith`. -/
-def importCandidate (L : LayoutRegistry) (entry : String)
+private def importCandidateCore (L : LayoutRegistry)
+    (extern? : Option ExternRegistry) (entry : String)
     (sig : List STy × STy) (src : String) : Except CandidateError Program := do
   let tu ← match Sealean.C.Frontend.Parser.parseUnit "<candidate>" src with
     | .ok tu => pure tu
@@ -103,12 +101,22 @@ def importCandidate (L : LayoutRegistry) (entry : String)
           { kind := .parseError, entry := entry, construct := e.construct,
             file := e.file, line := e.line, col := e.col,
             detail := s!"{e.construct} at {e.file}:{e.line}:{e.col}" }
-  let p ← match Sealean.C.Frontend.Translate.translateUnitWith L tu with
-    | .ok p => pure p
-    | .error e =>
-        .error
-          { kind := .translateError, entry := entry, construct := e.construct,
-            file := e.file, line := e.line, col := e.col, detail := e.detail }
+  let p ←
+    match extern? with
+    | none =>
+        match Sealean.C.Frontend.Translate.translateUnitWith L tu with
+        | .ok p => pure p
+        | .error e =>
+            .error
+              { kind := .translateError, entry := entry, construct := e.construct,
+                file := e.file, line := e.line, col := e.col, detail := e.detail }
+    | some R =>
+        match Sealean.C.Frontend.Translate.translateUnitWithExtern L R tu with
+        | .ok p => pure p
+        | .error e =>
+            .error
+              { kind := .translateError, entry := entry, construct := e.construct,
+                file := e.file, line := e.line, col := e.col, detail := e.detail }
   match p.lookup entry with
   | none =>
       .error
@@ -123,6 +131,22 @@ def importCandidate (L : LayoutRegistry) (entry : String)
           { kind := .wrongSignature, entry := entry,
             detail :=
               s!"wrong signature for entry '{entry}': got {candidateSigText actual}, expected {candidateSigText sig}" }
+
+/-- Parse, translate and type-check an admitted candidate translation unit
+under `L`, requiring `entry` to be defined with signature `sig`. The returned
+program has already passed `checkProgramWith L` inside `translateUnitWith`. -/
+def importCandidate (L : LayoutRegistry) (entry : String)
+    (sig : List STy × STy) (src : String) : Except CandidateError Program :=
+  importCandidateCore L none entry sig src
+
+/-- Parse, translate and type-check an admitted candidate translation unit
+under a layout registry and extern contract registry, requiring `entry` to be
+defined with signature `sig`. Calls to names the extern registry declares
+translate as extern calls and are checked under that registry. -/
+def importCandidateWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (entry : String) (sig : List STy × STy) (src : String) :
+    Except CandidateError Program :=
+  importCandidateCore L (some R) entry sig src
 
 /-! ## The `candidateProgram` command -/
 
@@ -215,17 +239,88 @@ private def runCandidateProgram (nm : Syntax) (entryTerm sigTerm srcTerm : Synta
         { name := typedName, levelParams := [], type := typedType,
           value := typedProof })
 
+private def runCandidateProgramWithExtern (nm : Syntax) (entryTerm sigTerm
+    layoutTerm externTerm srcTerm : Syntax) : CommandElabM Unit := do
+  let raw := nm.getId
+  let ns ← getCurrNamespace
+  let progName := Name.appendCore ns raw
+  let checkName := suffixName progName "_check"
+  let typedName := suffixName progName "_typed"
+  let eval (α : Type) (ty : Lean.Expr) (stx : Syntax) : CommandElabM (Lean.Expr × α) := do
+    try
+      liftTermElabM do candidateEvalTerm α ty stx
+    catch ex =>
+      throwError "candidateProgramWithExtern {raw}: {ex.toMessageData}"
+  let (_, entry) ← eval String (mkConst ``String) entryTerm
+  let (_, sig) ← eval (List STy × STy) candidateSigTy sigTerm
+  let (layoutExpr, layout) ← eval LayoutRegistry (mkConst ``LayoutRegistry) layoutTerm
+  let (externExpr, extern) ←
+    eval ExternRegistry (mkConst ``ExternRegistry) externTerm
+  let (_, src) ← eval String (mkConst ``String) srcTerm
+  let prog ← match importCandidateWithExtern layout extern entry sig src with
+    | .ok p => pure p
+    | .error e => throwError "candidateProgramWithExtern {raw}: {candidateErrorReason e}"
+  liftCoreM <| addDecl (.defnDecl
+    { name := progName, levelParams := [], type := mkConst ``Program,
+      value := emitProgramExpr prog, hints := .abbrev, safety := .safe })
+  let nameConst := mkConst progName
+  let verdict :=
+    mkApp3 (mkConst ``checkProgramWithExtern) layoutExpr externExpr nameConst
+  let okUnit :=
+    mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) (mkConst ``Unit)
+      (mkConst ``Unit.unit)
+  let reduces ← liftTermElabM do
+    withTransparency .all (isDefEq verdict okUnit)
+  unless reduces do
+    throwError "candidateProgramWithExtern {raw}: checkProgramWithExtern verdict does not reduce to .ok ()"
+  let checkType ← liftTermElabM (mkEq verdict okUnit)
+  let checkProof ← liftTermElabM (mkEqRefl okUnit)
+  liftCoreM <| addDecl (.thmDecl
+    { name := checkName, levelParams := [], type := checkType, value := checkProof })
+  let typedType :=
+    mkApp3 (mkConst ``ProgramTypingWithExtern) layoutExpr externExpr nameConst
+  let typedProof :=
+    mkApp4 (mkConst ``checkProgramWithExtern_sound) layoutExpr externExpr nameConst
+      checkProof
+  liftCoreM <| addDecl (.thmDecl
+    { name := typedName, levelParams := [], type := typedType,
+      value := typedProof })
+
+private def checkCandidateKeys (command : String) (nm : Syntax) :
+    List (Syntax × String) → CommandElabM Unit
+  | [] => pure ()
+  | (k, want) :: rest => do
+    unless k.getId.toString == want do
+      throwError "{command} {nm.getId}: expected input '{want}', got '{k.getId}'"
+    checkCandidateKeys command nm rest
+
+elab "candidateProgramWithExtern " nm:ident
+    "(" entryKey:ident " := " entryTerm:term ")"
+    "(" sigKey:ident " := " sigTerm:term ")"
+    "(" layoutKey:ident " := " layoutTerm:term ")"
+    "(" externKey:ident " := " externTerm:term ")"
+    "(" srcKey:ident " := " srcTerm:term ")" : command => do
+  checkCandidateKeys "candidateProgramWithExtern" nm
+    [(entryKey, "entry"), (sigKey, "sig"), (layoutKey, "layout"),
+     (externKey, "extern"), (srcKey, "src")]
+  runCandidateProgramWithExtern nm entryTerm sigTerm layoutTerm externTerm srcTerm
+
 elab "candidateProgram " nm:ident
-    "(" "entry" " := " entryTerm:term ")"
-    "(" "sig" " := " sigTerm:term ")"
-    "(" "layout" " := " layoutTerm:term ")"
-    "(" "src" " := " srcTerm:term ")" : command => do
+    "(" entryKey:ident " := " entryTerm:term ")"
+    "(" sigKey:ident " := " sigTerm:term ")"
+    "(" layoutKey:ident " := " layoutTerm:term ")"
+    "(" srcKey:ident " := " srcTerm:term ")" : command => do
+  checkCandidateKeys "candidateProgram" nm
+    [(entryKey, "entry"), (sigKey, "sig"), (layoutKey, "layout"),
+     (srcKey, "src")]
   runCandidateProgram nm entryTerm sigTerm srcTerm (some layoutTerm)
 
 elab "candidateProgram " nm:ident
-    "(" "entry" " := " entryTerm:term ")"
-    "(" "sig" " := " sigTerm:term ")"
-    "(" "src" " := " srcTerm:term ")" : command => do
+    "(" entryKey:ident " := " entryTerm:term ")"
+    "(" sigKey:ident " := " sigTerm:term ")"
+    "(" srcKey:ident " := " srcTerm:term ")" : command => do
+  checkCandidateKeys "candidateProgram" nm
+    [(entryKey, "entry"), (sigKey, "sig"), (srcKey, "src")]
   runCandidateProgram nm entryTerm sigTerm srcTerm none
 
 end Sealean.C.Source

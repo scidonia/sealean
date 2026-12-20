@@ -10,10 +10,13 @@ The facade is `Sealean/External.lean`; the implementation is split across
 `Sealean/External/Inputs.lean`, `Sealean/External/Contract.lean` and
 `Sealean/External/Compose.lean`, all in namespace `Sealean.External`. It reuses
 the existing source typing, pinned-slice, candidate-importer, extern-contract
-and theorem surfaces unchanged. It adds no new semantics, no Lake dependency
-and no compiler or C-source correspondence claim. The overview in `README.md`
-links to this page, and `tests/external/check.sh` verifies the documented
-surface.
+and theorem surfaces, and adds an additive registry-aware C-text import route
+and registry-aware run, theorem and composition surface over the existing
+sequential single-threaded model. Legacy entry points remain behaviorally
+unchanged. It adds no concurrency, weak-memory or runtime semantics, no Lake
+dependency and no compiler or C-source correspondence claim. The overview in
+`README.md` links to this page, and `tests/external/check.sh` verifies the
+documented surface.
 
 ## 1. Stable surface
 
@@ -25,7 +28,14 @@ Only the declarations listed here are stable. Internal helpers (such as
 
 - `ExternalInputs` with fields `layout : LayoutRegistry`, `prelude : String`,
   `types : List SliceType` and `macros : List SliceMacro`;
-- `ExternalInputs.toSliceInputs : ExternalInputs → SliceInputs`.
+- `ExternalInputs.toSliceInputs : ExternalInputs → SliceInputs`;
+- `readExternalPinnedSlice (registry : ExternRegistry)
+  (req : PinnedSliceRequest) : Except SliceError PinnedSliceResult`, wrapping
+  `Sealean.C.Source.readPinnedSliceWithExtern`;
+- `importExternalCandidate (registry : ExternRegistry) (layout : LayoutRegistry)
+  (entry : String) (sig : List STy × STy) (src : String)
+  : Except CandidateError Program`, wrapping
+  `Sealean.C.Source.importCandidateWithExtern`.
 
 `Sealean.External.Contract` (re-exported through `Sealean.External`):
 
@@ -43,7 +53,40 @@ Only the declarations listed here are stable. Internal helpers (such as
 - `SingleThreadTheorem`, `ComposedResult`, `composeExternal`;
 - the accessors `composed_single_thread`, `composed_assumption_visible`,
   `composed_assumption_post`, `composed_modeled_no_assumption` and
-  `composed_opaque_no_transition`.
+  `composed_opaque_no_transition`;
+- `SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`;
+- the registry-aware accessors `composedWith_single_thread`,
+  `composedWith_assumption_visible`, `composedWith_assumption_post`,
+  `composedWith_modeled_no_assumption`,
+  `composedWith_opaque_no_transition` and
+  `composedWith_boundary_assumptions`.
+
+The additive registry-aware C-text route is exposed through the following
+public declarations (commands and APIs in `Sealean.C.Source`, reachable from
+`Sealean.External` through its pinned-slice and candidate imports):
+
+- `Sealean.C.Frontend.Translate.translateUnitWithExtern
+  (L : LayoutRegistry) (R : ExternRegistry) (tu : translation_unit)
+  : Except TranslateError Program`;
+- `Sealean.C.Source.readPinnedSliceWithExtern` and the
+  `pinnedSliceProgramWithExtern` command (nine required explicit inputs:
+  `entry`, `sig`, `prelude`, `types`, `macros`, `layout`, `extern`, `mutation`
+  and `src`);
+- `Sealean.C.Source.importCandidateWithExtern` and the
+  `candidateProgramWithExtern` command (required explicit inputs `entry`, `sig`,
+  `layout`, `extern` and `src`);
+- the `Sealean.External` wrappers `readExternalPinnedSlice` and
+  `importExternalCandidate`.
+
+The registry-aware sequential run vocabulary is defined in
+`Sealean.C.Source.SourceRun` (re-exported through `Sealean.C.Source`):
+`CallStepAdmissible`, `SStepAssumed`, `SRunWith`, `SHaltsToWith`,
+`SDivergesWith`, `CReturnsWith` and `AllMaximalSourceRunsReturnWith`, with the
+supporting lemmas `ssStepAssumed_of_step`, `ssStepAssumed_admissible`,
+`ssStepAssumed_iff_sStepWith_of_not_externCall`,
+`callStepAdmissible_opaque_iff`, `callStepAdmissible_opaque_witness`,
+`no_fault_ssStepAssumed_of_opaque_witness` and
+`ssStepAssumed_of_externOpaque`.
 
 The reused component types named on these declarations are imported from
 `Sealean.C.Source`: `SliceInputs`, `LayoutRegistry`, `shippedRegistry`,
@@ -53,7 +96,11 @@ The reused component types named on these declarations are imported from
 `Sealean.C.Source.SourceRun` module, which `Sealean.External.Compose` imports
 directly and which `Sealean.C.Source.Theorem` imports so the names remain
 reachable through `Theorem`. `checkProgramWith` is the layout-registry program
-checker, and `checkProgramWithExtern` is the registry-aware checker.
+checker, and `checkProgramWithExtern` is the registry-aware checker;
+`inferProgramWithExtern` and `checkProgramWithExtern` are the registry-aware
+inference and checking entry points used by `translateUnitWithExtern`, and
+`ProgramTypingWithExtern` is the registry-aware typing judgment with
+soundness theorem `checkProgramWithExtern_sound`.
 
 ## 2. Supplying layouts and prelude
 
@@ -101,7 +148,30 @@ Importing a small admitted body uses one of the two existing entry points:
   mutation control is part of the import.
 
 Both entry points retain their existing refusal behavior and trusted frontend
-components; the interface adds no new parser, translator or layout system.
+components; the interface adds no new parser, layout system or compiler.
+
+Source-pinned and candidate C helpers calling declared opaque primitive names
+translate through the registry-aware C-text route (`translateUnitWithExtern`,
+`pinnedSliceProgramWithExtern`/`readPinnedSliceWithExtern`,
+`candidateProgramWithExtern`/`importCandidateWithExtern`, exposed downstream as
+`readExternalPinnedSlice` and `importExternalCandidate`) with no manually
+constructed `.externCall` AST. With a supplied `ExternRegistry`, a call to a
+name in `libSig` or the registry lowers to `.externCall` (defined-function calls
+remain `.call`), the unit is inferred and checked by `inferProgramWithExtern`
+and `checkProgramWithExtern`, and the caller writes no manual `Program` or
+`.externCall` AST. A scalar-returning registry-only call in a condition is
+hoisted through `resolveTypedCall R`; resolution failure is a `typeError` with
+construct `"resolveTypedCall"` at the call position. Inference failure maps to
+`typeError` construct `"inferProgram"`, and a checker failure to `malformedUnit`
+construct `"checkProgram"` with detail `"inferred program does not pass
+checkProgramWithExtern"`; only the existing `TranslateErrorKind` values are
+used. The registry-aware commands emit `<Name>_check :
+checkProgramWithExtern <layout> <extern> <Name> = .ok ()` and `<Name>_typed :
+ProgramTypingWithExtern <layout> <extern> <Name>` (plus mutant counterparts and
+`<Name>_mutation` for the pinned command), kernel-checked by reduction to
+`.ok ()` without `native_decide`. `docs/pinned-slice.md` and
+`docs/candidate-importer.md` document the exact command inputs and refusal
+texts.
 
 ## 3. Declaring an opaque primitive
 
@@ -218,6 +288,96 @@ the result's registry carry no assumption id; and
 `composed_opaque_no_transition` states that opaque entries have no executable
 transition and no verified kernel.
 
+### Registry-aware theorem and composition
+
+`SingleThreadTheoremWith` is the additive consumed statement over the
+registry-aware sequential semantics:
+
+```lean
+def SingleThreadTheoremWith (R : ExternRegistry) (p : Program) (entry : String)
+    (Admits : List Val → Mem → Prop) : Prop :=
+  ∀ args m, Admits args m →
+    ∃ r : SourceResult,
+      CReturnsWith R p entry args m r ∧
+        AllMaximalSourceRunsReturnWith R p entry args m r
+```
+
+`CallStepAdmissible R s o` restricts states whose statement is a resolved opaque
+`.externCall` with evaluated arguments: an outcome is admissible when a
+bindable postcondition witness `(v, m')` with `c.pre vs s.mem = true`,
+`c.post vs s.mem v m'`, a successful `externBind s.env dest ret v = .ok env'`
+and the matching `SResume env' m' ... o` exists, or when no such bindable
+witness exists; every other state imposes no restriction. `SStepAssumed R s o`
+is `SStepWith R s o ∧ CallStepAdmissible R s o`. This excludes the always
+derivable opaque refusal fault only when a concrete bindable witness step
+exists; failing-bind, no-witness, precondition-false or absent-entry states
+keep their `SStepWith` steps and are never made stuck. `SRunWith`,
+`SHaltsToWith` and `SDivergesWith` mirror `SRunN`, `SHaltsTo` and `SDiverges`
+over admissible steps. `CReturnsWith` and `AllMaximalSourceRunsReturnWith`
+carry the same existence, terminal-uniqueness, fault-freedom and non-divergence
+conjuncts as `CReturns` and `AllMaximalSourceRunsReturn`, over
+`SHaltsToWith`/`SRunWith`/`SDivergesWith`; the relation itself claims no
+determinism. `ssStepAssumed_of_step` projects to `SStepWith`,
+`ssStepAssumed_of_externOpaque` constructs an admissible witness step, and the
+public call-admissibility lemmas relate admissible outcomes to their bindable
+witnesses.
+
+`composeExternalWith` packages a caller-supplied `SingleThreadTheoremWith`,
+explicit inputs, the effective registry and named assumptions:
+
+```lean
+def composeExternalWith (R : ExternRegistry) (p : Program) (entry : String)
+    (Admits : List Val → Mem → Prop)
+    (thm : SingleThreadTheoremWith R p entry Admits)
+    (inputs : ExternalInputs)
+    (assumptions : List NamedAssumption)
+    (evidence : ∀ a, a ∈ assumptions →
+      a.contract.name = a.name ∧
+        R.lookup a.name = some (.opaque a.contract a.id a.trust)) :
+    ComposedResultWith R p entry Admits
+```
+
+The evidence requires each named assumption to name an opaque entry in `R`
+whose contract, id and trust label agree with the assumption.
+
+`ComposedResultWith R p entry Admits` has fields:
+
+- `single_thread : SingleThreadTheoremWith R p entry Admits`;
+- `inputs : ExternalInputs`;
+- `registry : ExternRegistry` with `registry_eq : registry = R`;
+- `boundary : TrustBoundary` with `boundary_eq : boundary = trustBoundary R`;
+- `assumptions : List NamedAssumption`;
+- `assumption_registered : ∀ a, a ∈ assumptions → R.lookup a.name = some
+  (.opaque a.contract a.id a.trust)`;
+- `assumption_visible : ∀ a, a ∈ assumptions → (a.name, a.id) ∈
+  boundary.assumptions`.
+
+The `registry_eq`, `boundary_eq`, `assumption_registered` and
+`assumption_visible` fields are type-level invariants of the public structure:
+every public `ComposedResultWith R` construction binds `registry = R`,
+`boundary = trustBoundary R`, and every carried assumption to a matching opaque
+entry in `R`, so a structure literal cannot pair a theorem over `R` with a
+different registry or boundary or with an assumption absent from `R`.
+`composeExternalWith` fills `registry := R`, `registry_eq := rfl`, `boundary :=
+trustBoundary R`, `boundary_eq := rfl`, `assumption_registered` from its
+evidence, and `assumption_visible` through `trustBoundary_opaque_mem`.
+
+The registry-aware accessors expose these fields without changing them:
+`composedWith_single_thread` returns the supplied registry-aware theorem;
+`composedWith_assumption_visible` places every carried assumption in the
+result's trust-boundary assumptions; `composedWith_assumption_post` yields the
+postcondition witness for a precondition-satisfying call of a carried
+assumption; `composedWith_modeled_no_assumption` states that modeled entries
+in the result's registry carry no assumption id;
+`composedWith_opaque_no_transition` states that opaque entries have no
+executable transition and no verified kernel; and
+`composedWith_boundary_assumptions` states that
+`r.boundary.assumptions = r.registry.assumptions`, proved through
+`boundary_eq`, `registry_eq` and `trustBoundary_assumptions R`. The legacy
+`SingleThreadTheorem`, `ComposedResult`, `composeExternal` and their accessors
+remain usable for legacy #11/#14 consumers; the legacy theorem is over
+`SStep`/`SHaltsTo` and does not consume registry-aware runs.
+
 ## 5. Trust boundary and assumptions
 
 `TrustBoundary` records the observable distinction between modeled and opaque
@@ -252,6 +412,14 @@ trust boundary and in the composed result; it never discharges an assumption.
 Every carried `NamedAssumption` remains visible with its name, id, contract
 and explicit `Realized` hypothesis.
 
+For the registry-aware `ComposedResultWith`, the stored registry and boundary
+are tied to the type parameter `R` by `registry_eq` and
+`boundary_eq : boundary = trustBoundary R`, each carried assumption is proven
+to resolve to a matching opaque entry in `R` by `assumption_registered`, and
+`assumption_visible` proves every carried assumption appears in
+`boundary.assumptions`; `composedWith_boundary_assumptions` proves
+`r.boundary.assumptions = r.registry.assumptions`.
+
 The shipped `defaultExternRegistry` is unchanged and stays modeled; layering
 `addOpaque defaultExternRegistry primitive` yields the shipped modeled entries
 plus the caller's opaque assumption.
@@ -261,7 +429,9 @@ plus the caller's opaque assumption.
 - The semantics are the sequential, single-threaded `SState`/`Mem` source
   semantics only. `SingleThreadTheorem` has no concurrency premise and no
   concurrency conclusion, and this interface adds no thread, weak-memory,
-  atomic, `volatile` or runtime semantics or dependency.
+  atomic, `volatile` or runtime semantics or dependency. `SingleThreadTheoremWith`,
+  `CReturnsWith` and `AllMaximalSourceRunsReturnWith` are over the same
+  single-threaded source states and add no concurrency premise or conclusion.
 - Opaque primitive contracts remain assumptions: `ExternContract.Realized` is
   an explicit caller hypothesis, the primitive is neither proved nor executed
   by SeaLean, and the trust-boundary metadata records the assumption without
@@ -269,19 +439,26 @@ plus the caller's opaque assumption.
   transition.
 - No compiler, lowering, LLVM, ABI, machine-code or C-source correspondence is
   claimed; the admitted-C frontend remains trusted and unchanged.
-- No C-text route is provided for downstream opaque names: the frontend still
-  resolves calls through its existing `libSig`, while downstream opaque
-  primitives are Lean-level registry entries and terms (checked through
-  `checkProgramWithExtern` where applicable).
+- The registry-aware C-text route (`translateUnitWithExtern` and the
+  registry-aware pinned-slice and candidate commands) translates calls to
+  declared opaque names to `.externCall` with no manually constructed
+  `.externCall` AST nodes and no manual `Program` construction. Legacy
+  `translateUnitWith`/`translateUnit` still resolve calls through `libSig`
+  alone. The route adds no compiler, lowering, LLVM, ABI, machine-code or
+  C-source correspondence claim.
 - No automatic proof of an imported body's `SingleThreadTheorem` is claimed;
   the external proof layer supplies the theorem and `composeExternal` packages
-  it.
+  it. The registry-aware surface is the same: SeaLean does not prove
+  `SingleThreadTheoremWith` for an imported body; the external proof layer
+  supplies it and `composeExternalWith` packages it.
 - Layouts, prelude, typedef entries and macros are explicit inputs only: the
   interface performs no layout derivation and no hidden preprocessing or macro
   expansion beyond the existing pinned-slice reader's explicit table.
-- Raw `Sealean.C.Frontend.Translate.translateUnitWith` remains an
-  implementation parameterization; `Sealean.External` is the documented stable
-  interface, and no new Lake dependency is added.
+- Raw `Sealean.C.Frontend.Translate.translateUnitWith` remains the legacy
+  implementation parameterization, while `translateUnitWithExtern` is the
+  registry-aware translation entry point used by the route commands;
+  `Sealean.External` remains the documented downstream stable interface, and
+  no new Lake dependency is added.
 
 ## 7. Checking
 
@@ -294,12 +471,16 @@ nix develop "path:$PWD" -c bash tests/external/check.sh
 It builds `Sealean.External`, runs the same-detector scan controls, scans the
 library and fixture Lean sources for `sorry` and forbidden runtime/thread
 tokens and imports, verifies that `lakefile.toml` adds no dependency, stages
-`tests/external/Fixture.lean`, elaborates the fixture importing only
-`Sealean.External`, runs the declaration-contract check and the E1/E2 behavior
-rows, and runs the axiom census over the new and fixture theorems. Every axiom
-report must name only `propext`, `Classical.choice` and `Quot.sound`, with no
-`sorryAx`. The check scope is targeted to `Sealean.External` and the external
-fixture; it does not run a full `lake build` or the full repository axiom gate.
+and elaborates `tests/external/Fixture.lean` and
+`tests/external/OpaqueFixture.lean` (each importing only `Sealean.External`),
+runs the declaration-contract check and the 13 E1/E2/E4 behavior rows, runs
+the axiom census over the new and fixture theorems, and summons
+`tests/external/check-e3.sh` unchanged for the registry-aware C-text route
+fixtures, declaration check, nine-theorem axiom census and three E3 behavior
+rows. Every axiom report must name only `propext`, `Classical.choice` and
+`Quot.sound`, with no `sorryAx`. The check scope is targeted to
+`Sealean.External` and the external fixtures; it does not run a full `lake
+build` or the full repository axiom gate.
 
 The documentation check is:
 

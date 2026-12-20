@@ -284,11 +284,12 @@ private def lookupTypedef (env : List TypedefEntry) (name : String) :
 private def reasonOf (e : TranslateError) : String :=
   if e.detail.isEmpty then e.construct else e.detail
 
-/-- The translation context: the supplied layout registry and the unit's
-typedef environment. -/
+/-- The translation context: the supplied layout registry, the unit's typedef
+environment, and the optional extern contract registry. -/
 private structure TransCtx where
   layout : LayoutRegistry
   env : List TypedefEntry
+  extern : Option ExternRegistry := none
 
 /-! ## Type specifiers -/
 
@@ -880,19 +881,28 @@ private def translateCallArgs (ctx : TransCtx) (loc : CerbLocation.Loc)
     let (hoists', args') ← translateCallArgs ctx loc isLib rest
     pure (hoists ++ hoists', arg :: args')
 
+/-- Whether a call to `name` is lowered to an extern call: a name in the frozen
+library table, or a name registered in the supplied extern registry when one
+is present. -/
+private def isExternCall (ctx : TransCtx) (name : String) : Bool :=
+  (libSig name).isSome ||
+    match ctx.extern with
+    | some R => (R.lookup name).isSome
+    | none => false
+
 /-- A call statement whose result is discarded: the hoisted declarations of its
-arguments followed by the call, dispatched on the library table. -/
+arguments followed by the call, dispatched on the library table and the
+optional extern registry. -/
 private def translateCall (ctx : TransCtx) (loc : CerbLocation.Loc)
     (f : cabs_expression) (args : List cabs_expression) :
     Except TranslateError (List UStmt) :=
   match f with
   | .CabsExpression _ (.CabsEident id) =>
     let name := idName id
-    match libSig name with
-    | some _ => do
+    if isExternCall ctx name then do
       let (hoists, args') ← translateCallArgs ctx loc true args
       pure (hoists ++ [.externCall name args' none])
-    | none => do
+    else do
       let (hoists, args') ← translateCallArgs ctx loc false args
       pure (hoists ++ [.call name args' none])
   | _ => unsupportedAt "CabsEcall" loc "call callee"
@@ -904,18 +914,18 @@ private def translateCallDest (ctx : TransCtx) (loc : CerbLocation.Loc)
   match lhs, f with
   | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) =>
     let name := idName fy
-    match libSig name with
-    | some _ => do
+    if isExternCall ctx name then do
       let (hoists, args') ← translateCallArgs ctx loc true args
       pure (hoists ++ [.externCall name args' (some (idName x))])
-    | none => do
+    else do
       let (hoists, args') ← translateCallArgs ctx loc false args
       pure (hoists ++ [.call name args' (some (idName x))])
   | _, _ => unsupportedAt "CabsEassign" loc "call destination"
 
 /-- A condition that is wholly a library call with a scalar result, hoisted to a
 fresh local: the argument declarations, the destination's uninitialized local,
-and the call storing into it. -/
+and the call storing into it. Under a registry, a registry-only name resolves
+through `resolveTypedCall`; resolution failure is a type error at the call. -/
 private def hoistIfCall (ctx : TransCtx) (c : cabs_expression) :
     Except TranslateError (Option (UExpr × List UStmt)) :=
   match c with
@@ -923,8 +933,7 @@ private def hoistIfCall (ctx : TransCtx) (c : cabs_expression) :
     match f with
     | .CabsExpression _ (.CabsEident id) =>
       let name := idName id
-      match libSig name with
-      | some (_, ret) =>
+      let hoistScalar (ret : STy) : Except TranslateError (Option (UExpr × List UStmt)) :=
         if noAttrs attrs && ret.isScalar then do
           let (hoists, args') ← translateCallArgs ctx cloc true args
           let (_, line, col) := posOf cloc
@@ -933,7 +942,19 @@ private def hoistIfCall (ctx : TransCtx) (c : cabs_expression) :
             hoists ++ [.declUninit tmp ret,
               .externCall name args' (some tmp)]))
         else pure none
-      | none => pure none
+      match libSig name with
+      | some (_, ret) => hoistScalar ret
+      | none =>
+        match ctx.extern with
+        | none => pure none
+        | some R =>
+          match R.lookup name with
+          | none => pure none
+          | some _ =>
+            match resolveTypedCall R name with
+            | .ok (_, ret) => hoistScalar ret
+            | .error e =>
+              .error (errorAt .typeError "resolveTypedCall" cloc e.message)
     | _ => pure none
   | _ => pure none
 
@@ -1309,6 +1330,16 @@ private def firstInferErrorWith (L : LayoutRegistry) (sigs : List FuncSig) :
     | .error msg => some (f.loc, msg)
     | .ok _ => firstInferErrorWith L sigs rest
 
+/-- The first function whose inference fails under the supplied layout and
+extern contract registries, with its definition position. -/
+private def firstInferErrorWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (sigs : List FuncSig) : List FuncAt → Option (CerbLocation.Loc × String)
+  | [] => none
+  | f :: rest =>
+    match inferFuncWithExtern L R sigs f.fn with
+    | .error msg => some (f.loc, msg)
+    | .ok _ => firstInferErrorWithExtern L R sigs rest
+
 private def translateExternal (ctx : TransCtx) :
     List external_declaration →
       Except TranslateError (TransCtx × List FuncAt)
@@ -1364,31 +1395,60 @@ private def translateExternal (ctx : TransCtx) :
 
 /-! ## Entry point -/
 
+/-- Translate one Cabs translation unit under an optional extern registry,
+sharing every path with the legacy entry points when no registry is supplied. -/
+private def translateUnitCore (L : LayoutRegistry) (extern? : Option ExternRegistry)
+    (tu : translation_unit) : Except TranslateError Program := do
+  let ds ←
+    match tu with
+    | .TUnit ds => pure ds
+  let (_, fs) ← translateExternal { layout := L, env := [], extern := extern? } ds
+  let us := fs.map (fun f => f.fn)
+  let loc := match fs with
+    | f :: _ => f.loc
+    | [] => .unknown
+  match extern? with
+  | none =>
+    match inferProgramWith L us with
+    | .ok p =>
+      if checkProgramWith L p then
+        pure p
+      else
+        .error (errorAt .malformedUnit "checkProgram" loc
+          "inferred program does not pass checkProgram")
+    | .error msg =>
+      let sigs := sigsOf us
+      match firstInferErrorWith L sigs fs with
+      | some (loc, m) => .error (errorAt .typeError "inferProgram" loc m)
+      | none => .error (errorAt .typeError "inferProgram" .unknown msg)
+  | some R =>
+    match inferProgramWithExtern L R us with
+    | .ok p =>
+      match checkProgramWithExtern L R p with
+      | .ok () => pure p
+      | .error _ =>
+        .error (errorAt .malformedUnit "checkProgram" loc
+          "inferred program does not pass checkProgramWithExtern")
+    | .error msg =>
+      let sigs := sigsOf us
+      match firstInferErrorWithExtern L R sigs fs with
+      | some (loc, m) => .error (errorAt .typeError "inferProgram" loc m)
+      | none => .error (errorAt .typeError "inferProgram" .unknown msg)
+
 /-- Translate one Cabs translation unit to the typed source program of the
 admitted subset under a supplied layout registry. The result is returned only
 when the source checker accepts it at that registry. -/
 def translateUnitWith (L : LayoutRegistry) (tu : translation_unit) :
-    Except TranslateError Program := do
-  let ds ←
-    match tu with
-    | .TUnit ds => pure ds
-  let (_, fs) ← translateExternal { layout := L, env := [] } ds
-  let us := fs.map (fun f => f.fn)
-  match inferProgramWith L us with
-  | .ok p =>
-    if checkProgramWith L p then
-      pure p
-    else
-      let loc := match fs with
-        | f :: _ => f.loc
-        | [] => .unknown
-      .error (errorAt .malformedUnit "checkProgram" loc
-        "inferred program does not pass checkProgram")
-  | .error msg =>
-    let sigs := sigsOf us
-    match firstInferErrorWith L sigs fs with
-    | some (loc, m) => .error (errorAt .typeError "inferProgram" loc m)
-    | none => .error (errorAt .typeError "inferProgram" .unknown msg)
+    Except TranslateError Program :=
+  translateUnitCore L none tu
+
+/-- Translate one Cabs translation unit under a supplied layout registry and
+extern contract registry. A call to a name the registry declares is lowered to
+an `.externCall` and the result is returned only when the registry-aware source
+checker accepts it. -/
+def translateUnitWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (tu : translation_unit) : Except TranslateError Program :=
+  translateUnitCore L (some R) tu
 
 /-- Translate one Cabs translation unit to the typed source program of the
 admitted subset at the shipped layout registry. The result is returned only

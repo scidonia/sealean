@@ -599,8 +599,13 @@ private def calleeAt (lineText : String) (col : Nat) : Option String :=
       let name := trailingIdentOf cs
       if name.isEmpty then none else some name
 
-private def classifyCallError (tu : translation_unit) (assembled : String)
-    (e : TranslateError) : SliceError :=
+private def registryKnows (extern? : Option ExternRegistry) (name : String) : Bool :=
+  match extern? with
+  | some R => (R.lookup name).isSome
+  | none => false
+
+private def classifyCallError (extern? : Option ExternRegistry) (tu : translation_unit)
+    (assembled : String) (e : TranslateError) : SliceError :=
   match resolveLineText assembled e.file e.line with
   | none => translateFailure e
   | some lineText =>
@@ -609,7 +614,8 @@ private def classifyCallError (tu : translation_unit) (assembled : String)
       | some name =>
           let isKnown :=
             (match libSig name with | some _ => true | none => false) ||
-              (definedFuncNames (match tu with | .TUnit ds => ds)).any (fun n => n = name)
+              (definedFuncNames (match tu with | .TUnit ds => ds)).any (fun n => n = name) ||
+              registryKnows extern? name
           if isKnown then
             translateFailure e
           else if isMacroUpperName name then
@@ -617,8 +623,8 @@ private def classifyCallError (tu : translation_unit) (assembled : String)
           else
             missingFuncError e name
 
-private def classifyTranslateError (tu : translation_unit) (assembled : String)
-    (e : TranslateError) : SliceError :=
+private def classifyTranslateError (extern? : Option ExternRegistry)
+    (tu : translation_unit) (assembled : String) (e : TranslateError) : SliceError :=
   match e.kind with
   | .typeError =>
       if e.construct = "TSpec_name" then
@@ -628,7 +634,9 @@ private def classifyTranslateError (tu : translation_unit) (assembled : String)
       else if e.construct = "inferProgram" then
         match undefinedFunctionName? e.detail with
         | some name =>
-            if isMacroUpperName name then missingMacroError e name
+            if registryKnows extern? name then
+              translateFailure e
+            else if isMacroUpperName name then missingMacroError e name
             else missingFuncError e name
         | none =>
             match structOutside? e.detail with
@@ -642,7 +650,7 @@ private def classifyTranslateError (tu : translation_unit) (assembled : String)
         | some name => missingLayoutError e name
         | none => translateFailure e
       else if e.construct = "CabsEcall" then
-        classifyCallError tu assembled e
+        classifyCallError extern? tu assembled e
       else
         translateFailure e
   | .malformedUnit => translateFailure e
@@ -665,8 +673,8 @@ private def assembleSource (req : PinnedSliceRequest) (raw : String) :
     "#line 1 \"<types>\"\n" ++ typesPart ++
     "#line 1 \"" ++ req.file ++ "\"\n" ++ projectionExpanded
 
-private def processOnce (req : PinnedSliceRequest) (raw : String) :
-    Except SliceError Program := do
+private def processOnce (extern? : Option ExternRegistry) (req : PinnedSliceRequest)
+    (raw : String) : Except SliceError Program := do
   let assembled ← assembleSource req raw
   let tu ←
     match Sealean.C.Frontend.Parser.parseUnit req.file assembled with
@@ -677,9 +685,15 @@ private def processOnce (req : PinnedSliceRequest) (raw : String) :
             line := e.line, col := e.col,
             detail := s!"parse error: {e.construct} at {e.file}:{e.line}:{e.col}" }
   let p ←
-    match Sealean.C.Frontend.Translate.translateUnitWith req.inputs.layout tu with
-    | .ok p => pure p
-    | .error e => .error (classifyTranslateError tu assembled e)
+    match extern? with
+    | none =>
+        match Sealean.C.Frontend.Translate.translateUnitWith req.inputs.layout tu with
+        | .ok p => pure p
+        | .error e => .error (classifyTranslateError none tu assembled e)
+    | some R =>
+        match Sealean.C.Frontend.Translate.translateUnitWithExtern req.inputs.layout R tu with
+        | .ok p => pure p
+        | .error e => .error (classifyTranslateError (some R) tu assembled e)
   match p.lookup req.entry with
   | none =>
       .error
@@ -712,23 +726,35 @@ private def applyMutationOnce (src : String) (old replacement : String) :
       | none =>
           pure (String.ofList before ++ replacement ++ String.ofList after)
 
-/-- Read the original projection and its required one-line mutation through the
-existing frontend under the supplied layout registry. Both the original and
-mutated sources are assembled with the explicit prelude and typedefs, macro
-expanded, parsed, translated, and checked; refusals are classified by kind with
-deterministic text. -/
-def readPinnedSlice (req : PinnedSliceRequest) : Except SliceError PinnedSliceResult := do
+private def readPinnedSliceCore (extern? : Option ExternRegistry)
+    (req : PinnedSliceRequest) : Except SliceError PinnedSliceResult := do
   validateInputs req
   let mutatedRaw ←
     applyMutationOnce req.src req.mutation.original req.mutation.replacement
-  let program ← processOnce req req.src
-  let mutant ← processOnce req mutatedRaw
+  let program ← processOnce extern? req req.src
+  let mutant ← processOnce extern? req mutatedRaw
   if program = mutant then
     .error
       { kind := .mutationNoChange,
         detail := "mutation did not change the emitted program" }
   else
     pure { program := program, mutant := mutant }
+
+/-- Read the original projection and its required one-line mutation through the
+existing frontend under the supplied layout registry. Both the original and
+mutated sources are assembled with the explicit prelude and typedefs, macro
+expanded, parsed, translated, and checked; refusals are classified by kind with
+deterministic text. -/
+def readPinnedSlice (req : PinnedSliceRequest) : Except SliceError PinnedSliceResult :=
+  readPinnedSliceCore none req
+
+/-- Read the original projection and its required one-line mutation through the
+frontend under the supplied layout registry and extern contract registry.
+Calls to names the registry declares translate as extern calls and are checked
+under that registry; refusals keep the same classification. -/
+def readPinnedSliceWithExtern (R : ExternRegistry) (req : PinnedSliceRequest) :
+    Except SliceError PinnedSliceResult :=
+  readPinnedSliceCore (some R) req
 
 /-! ## The `pinnedSliceProgram` command -/
 
@@ -781,6 +807,33 @@ private def addCheckedProgram (raw : Name) (layoutExpr : Lean.Expr) (name : Name
     { name := suffixName name "_typed", levelParams := [], type := typedType,
       value := typedProof })
 
+private def addCheckedProgramWithExtern (raw : Name) (layoutExpr externExpr : Lean.Expr)
+    (name : Name) (p : Program) : CommandElabM Unit := do
+  addProgramDef name p
+  let nameConst := mkConst name
+  let verdict :=
+    mkApp3 (mkConst ``checkProgramWithExtern) layoutExpr externExpr nameConst
+  let okUnit :=
+    mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) (mkConst ``Unit)
+      (mkConst ``Unit.unit)
+  let reduces ← liftTermElabM do
+    withTransparency .all (isDefEq verdict okUnit)
+  unless reduces do
+    throwError "pinnedSliceProgramWithExtern {raw}: checkProgramWithExtern verdict does not reduce to .ok ()"
+  let checkType ← liftTermElabM (mkEq verdict okUnit)
+  let checkProof ← liftTermElabM (mkEqRefl okUnit)
+  liftCoreM <| addDecl (.thmDecl
+    { name := suffixName name "_check", levelParams := [], type := checkType,
+      value := checkProof })
+  let typedType :=
+    mkApp3 (mkConst ``ProgramTypingWithExtern) layoutExpr externExpr nameConst
+  let typedProof :=
+    mkApp4 (mkConst ``checkProgramWithExtern_sound) layoutExpr externExpr nameConst
+      checkProof
+  liftCoreM <| addDecl (.thmDecl
+    { name := suffixName name "_typed", levelParams := [], type := typedType,
+      value := typedProof })
+
 private def addMutationTheorem (progName mutantName mutationName : Name) :
     CommandElabM Unit := do
   let eqExpr ← liftTermElabM (mkEq (mkConst progName) (mkConst mutantName))
@@ -826,6 +879,68 @@ private def runPinnedSliceProgram (nm : Syntax) (entryTerm sigTerm preludeTerm
   addCheckedProgram raw layoutExpr progName result.program
   addCheckedProgram raw layoutExpr mutantName result.mutant
   addMutationTheorem progName mutantName mutationName
+
+private def runPinnedSliceProgramWithExtern (nm : Syntax) (entryTerm sigTerm preludeTerm
+    typesTerm macrosTerm layoutTerm externTerm mutationTerm srcTerm : Syntax) :
+    CommandElabM Unit := do
+  let raw := nm.getId
+  let ns ← getCurrNamespace
+  let progName := Name.appendCore ns raw
+  let mutantName := suffixName progName "_mutant"
+  let mutationName := suffixName progName "_mutation"
+  let eval (α : Type) (ty : Lean.Expr) (stx : Syntax) : CommandElabM (Lean.Expr × α) := do
+    try
+      liftTermElabM do pinnedSliceEvalTerm α ty stx
+    catch ex =>
+      throwError "pinnedSliceProgramWithExtern {raw}: {ex.toMessageData}"
+  let (_, entry) ← eval String (mkConst ``String) entryTerm
+  let (_, sig) ← eval (List STy × STy) pinnedSliceSigTy sigTerm
+  let (_, prelude) ← eval String (mkConst ``String) preludeTerm
+  let (_, types) ←
+    eval (List SliceType) (mkApp (mkConst ``List [0]) (mkConst ``SliceType)) typesTerm
+  let (_, macros) ←
+    eval (List SliceMacro) (mkApp (mkConst ``List [0]) (mkConst ``SliceMacro)) macrosTerm
+  let (layoutExpr, layout) ← eval LayoutRegistry (mkConst ``LayoutRegistry) layoutTerm
+  let (externExpr, extern) ←
+    eval ExternRegistry (mkConst ``ExternRegistry) externTerm
+  let (_, mutation) ← eval SliceMutation (mkConst ``SliceMutation) mutationTerm
+  let (_, src) ← eval String (mkConst ``String) srcTerm
+  let req : PinnedSliceRequest :=
+    { entry := entry, sig := sig,
+      inputs := SliceInputs.mk prelude types macros layout,
+      mutation := mutation, file := "<slice>", src := src }
+  let result ←
+    match readPinnedSliceWithExtern extern req with
+    | .ok r => pure r
+    | .error e => throwError "pinnedSliceProgramWithExtern {raw}: {e.detail}"
+  addCheckedProgramWithExtern raw layoutExpr externExpr progName result.program
+  addCheckedProgramWithExtern raw layoutExpr externExpr mutantName result.mutant
+  addMutationTheorem progName mutantName mutationName
+
+elab "pinnedSliceProgramWithExtern " nm:ident
+    "(" entryKey:ident " := " entryTerm:term ")"
+    "(" sigKey:ident " := " sigTerm:term ")"
+    "(" preludeKey:ident " := " preludeTerm:term ")"
+    "(" typesKey:ident " := " typesTerm:term ")"
+    "(" macrosKey:ident " := " macrosTerm:term ")"
+    "(" layoutKey:ident " := " layoutTerm:term ")"
+    "(" externKey:ident " := " externTerm:term ")"
+    "(" mutationKey:ident " := " mutationTerm:term ")"
+    "(" srcKey:ident " := " srcTerm:term ")" : command => do
+  let checkKey (k : Syntax) (want : String) : CommandElabM Unit := do
+    unless k.getId.toString == want do
+      throwError "pinnedSliceProgramWithExtern {nm.getId}: expected input '{want}', got '{k.getId}'"
+  checkKey entryKey "entry"
+  checkKey sigKey "sig"
+  checkKey preludeKey "prelude"
+  checkKey typesKey "types"
+  checkKey macrosKey "macros"
+  checkKey layoutKey "layout"
+  checkKey externKey "extern"
+  checkKey mutationKey "mutation"
+  checkKey srcKey "src"
+  runPinnedSliceProgramWithExtern nm entryTerm sigTerm preludeTerm typesTerm macrosTerm
+    layoutTerm externTerm mutationTerm srcTerm
 
 elab "pinnedSliceProgram " nm:ident
     "(" entryKey:ident " := " entryTerm:term ")"

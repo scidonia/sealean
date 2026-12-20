@@ -7,7 +7,11 @@ a `LayoutRegistry`. The importer parses, translates and type-checks the unit
 through the existing admitted-C front end, requires the named entry to exist
 with the expected signature, and offers both a Lean API (`importCandidate`) and
 an elaborator command (`candidateProgram`) that emits a named `Program`
-definition with kernel-checked verdict and typing theorems.
+definition with kernel-checked verdict and typing theorems. An additive
+registry-aware form (`importCandidateWithExtern`,
+`candidateProgramWithExtern`) also accepts an explicit `ExternRegistry`,
+translates calls to declared opaque names to `.externCall`, and emits
+registry-aware verdict and typing theorems.
 
 The importer is not the shipped `sourceProgram` reader and shares none of that
 reader's pinned inputs: it has no `json_parse` prototype or header requirement,
@@ -39,6 +43,13 @@ candidateProgram <Name> (entry := <entry>) (sig := <sig>)
 - `<src>` is expected to be preprocessed admitted C, as accepted by the
   existing front end (`Sealean/C/Frontend/Parser.lean`); preprocessing and
   line markers are the caller's responsibility.
+- The argument keys `entry`, `sig`, `layout` and `src` are identifier positions
+  checked against the expected names by an internal key-check helper
+  (`checkCandidateKeys`), not literal keyword atoms; a wrong key or ordering is
+  reported as `candidateProgram <Name>: expected input '<want>', got '<k>'`.
+  The canonical accepted forms above, the emitted declarations and the success
+  behavior are unchanged, and importing `Sealean.C.Source.Candidate` therefore
+  does not reserve those words as identifiers.
 
 The command evaluates the terms at elaboration time and calls the same importer
 as `importCandidate` (section 2). On success it emits three declarations in the
@@ -61,6 +72,36 @@ placed in the current namespace, two named candidates coexist in one Lean
 environment without collision even when both translation units define a function
 with the same name, such as `entry`. No other declarations, macro sets, or
 controls are emitted.
+
+### The `candidateProgramWithExtern` command
+
+The registry-aware command form is:
+
+```lean
+candidateProgramWithExtern <Name> (entry := <entry>) (sig := <sig>)
+    (layout := <layout>) (extern := <extern>) (src := <src>)
+```
+
+All five inputs are required and explicit, in that canonical order; there is no
+default layout form, so a caller writes `layout := shippedRegistry` when the
+shipped registry is wanted. The argument keys are identifier positions checked
+by the same key check (`candidateProgramWithExtern <Name>: expected input
+'<want>', got '<k>'` on a wrong key). The command evaluates the terms and calls
+`importCandidateWithExtern`. On success it emits three declarations in the
+**current namespace**:
+
+| declaration | kind | meaning |
+| --- | --- | --- |
+| `<Name>` | reducible `Program` definition (`hints := .abbrev`, `safety := .safe`) | the program term `emitProgramExpr p` for the imported `Program` |
+| `<Name>_check` | kernel-checked theorem | `checkProgramWithExtern <layout> <extern> <Name> = .ok ()` |
+| `<Name>_typed` | kernel-checked theorem | `ProgramTypingWithExtern <layout> <extern> <Name>` |
+
+The verdict theorem is checked by the kernel by reducing to `.ok ()` with
+equality reflexivity (no `native_decide`), and the typing theorem applies
+`checkProgramWithExtern_sound` to the verdict theorem. Each emitted theorem is
+in the allowed axiom set `{propext, Classical.choice, Quot.sound}` with no
+`sorryAx`. Refusals use the prefix `candidateProgramWithExtern <Name>: ` and the
+same refusal kinds and texts as `candidateProgram`.
 
 ## 2. The `importCandidate` API
 
@@ -94,6 +135,10 @@ def candidateEntrySig (p : Program) (entry : String) :
 def importCandidate (L : LayoutRegistry) (entry : String)
     (sig : List STy × STy) (src : String) :
     Except CandidateError Program
+
+def importCandidateWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (entry : String) (sig : List STy × STy) (src : String) :
+    Except CandidateError Program
 ```
 
 - `STy.render` is the deterministic type spelling used in diagnostics:
@@ -116,6 +161,17 @@ def importCandidate (L : LayoutRegistry) (entry : String)
      `.missingEntry`; a present function whose
      `(params.map (·.2), ret)` differs from `sig` becomes `.wrongSignature`;
      otherwise the program is returned as `.ok p`.
+
+`importCandidateWithExtern L R entry sig src` performs the same parse, entry
+and signature checks in the same order, but translates the unit with
+`Sealean.C.Frontend.Translate.translateUnitWithExtern L R tu`. Calls to names
+declared by `R` lower to `.externCall`, defined-function calls remain `.call`,
+and the translated program is checked by `checkProgramWithExtern`. Its refusals
+keep the same `CandidateErrorKind` values (`parseError`, `translateError`,
+`missingEntry`, `wrongSignature`) and deterministic detail texts.
+`importCandidate` remains the legacy `translateUnitWith`/`checkProgramWith`
+route and is behaviorally unchanged. `Sealean.External` exposes
+`importCandidateWithExtern` downstream as `importExternalCandidate`.
 
 `LayoutRegistry` is the plain value type from `Sealean/C/Source/Typing.lean`:
 `String → Option (Nat × Nat × List (String × Nat × STy))`, mapping struct names
@@ -158,7 +214,10 @@ a parse failure reports `candidateProgram <Name>: parse error: <detail>`, and a
 translation failure reports `candidateProgram <Name>: translate error: <detail>`.
 Failure to elaborate or evaluate the supplied `sig`, `layout`, or string terms
 is reported with the same `candidateProgram <Name>: ` prefix as a setup error,
-not as a candidate refusal.
+not as a candidate refusal. The registry-aware `candidateProgramWithExtern`
+command reports the same refusal texts with the prefix
+`candidateProgramWithExtern <Name>: `; a wrong argument key is reported as
+`expected input '<want>', got '<k>'` under either command prefix.
 
 A successful import is the positive control: when the named entry exists with
 the expected signature and the unit checks under the supplied layout, the API
@@ -186,20 +245,27 @@ The importer's reader and emitter are trusted components:
 - `Sealean.C.Frontend.Parser.parseUnit` parses the source string;
 - `Sealean.C.Frontend.Translate.translateUnitWith` translates, type-checks and
   checks the unit under the supplied registry;
+- `Sealean.C.Frontend.Translate.translateUnitWithExtern` translates,
+  type-checks and checks the unit under the supplied layout and extern
+  registries for the registry-aware route;
 - `emitProgramExpr` (`Sealean/C/Source/Program.lean`) builds the `Program` term
   from the translated unit;
 - `checkProgramWith` / `checkProgram` (and `checkProgramWith_sound` /
   `checkProgram_sound`) from `Sealean/C/Source/Typing.lean` supply the checker
-  and its soundness theorem.
+  and its soundness theorem;
+- `checkProgramWithExtern` / `checkProgramWithExtern_sound`
+  (`Sealean/C/Source/Typing.lean`) supply the registry-aware checker and its
+  soundness theorem.
 
 The kernel checks the emitted term's verdict `checkProgramWith L <Name> = true`
-(or `checkProgram <Name> = true` under `shippedRegistry`) and its typing
-theorem `ProgramTypingWith L <Name>` (or `ProgramTyping <Name>`). It does not
-check any correspondence between the emitted term and the C source text, a C
-compiler, or a machine, and does not attach source spans or adjacent Lean
-contracts to the emitted definitions. The type spelling in a refusal is a
-deterministic function of the recorded `STy` values, not a re-parse of the C
-source.
+(or `checkProgram <Name> = true` under `shippedRegistry`, or
+`checkProgramWithExtern L R <Name> = .ok ()` for the registry-aware route) and
+its typing theorem `ProgramTypingWith L <Name>` (or `ProgramTyping <Name>`, or
+`ProgramTypingWithExtern L R <Name>`). It does not check any correspondence
+between the emitted term and the C source text, a C compiler, or a machine, and
+does not attach source spans or adjacent Lean contracts to the emitted
+definitions. The type spelling in a refusal is a deterministic function of the
+recorded `STy` values, not a re-parse of the C source.
 
 ## 6. Non-claims
 
@@ -234,6 +300,11 @@ evidence unchanged:
 - The candidate importer does not call `wellFormed` or `entrySymbol` and
   imposes no `json_parse` entry requirement; its entry and signature are
   parameters of the command or API call.
+- The legacy `candidateProgram` command keeps its canonical accepted forms and
+  emitted declarations; its argument keys are parsed as checked identifier
+  positions and wrong-key diagnostics name the expected input, without
+  reserving `entry`, `sig`, `layout` or `src` as identifiers for importing
+  modules.
 
 ## 8. Verification
 
