@@ -107,7 +107,7 @@ records version 0.3.0 and the new core/full build commands after the split.
   "merge": "merge",
   "delivery": "branch",
   "ci": "advisory",
-  "gate": "nix develop \"path:$PWD\" -c bash -c 'lake build SealeanAll && bash tests/checks/axioms.sh && bash tools/check_parser_source.sh --gate'",
+  "gate": "nix develop \"path:$PWD\" -c bash -c 'for t in SealeanCore SealeanParserJson SealeanNewuidmap SealeanSqlite SealeanPillow SealeanExamples SealeanChecks; do echo \"=== build $t ===\"; lake build \"$t\" || exit 1; done; echo \"=== axioms ===\"; bash tests/checks/axioms.sh && echo \"=== parser gate ===\"; bash tools/check_parser_source.sh --gate'",
   "interfaces": [
     {
       "id": "RUN",
