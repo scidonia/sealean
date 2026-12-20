@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build Sealean.External, scan the external library and fixture Lean sources,
 # stage Fixture.lean, run the declaration-contract check, the E1/E2 behavior
-# rows, the axiom census, and the token/import/lakefile scans with
-# same-detector controls. The --docs mode checks README.md and
+# rows, the axiom census, the E5 source-run fixture elaboration, and the
+# token/import/lakefile scans with same-detector controls. The --docs mode
+# checks README.md and
 # docs/contract-interface.md tokens, exact clauses, links and deletion
 # controls, with token-preserving near-miss controls.
 #
@@ -19,9 +20,10 @@ usage() {
   cat <<'EOF'
 usage: check.sh [--docs | --help]
   (no args)  build Sealean.External, run same-detector scan controls, scan for
-             sorry and forbidden tokens and imports, stage Fixture.lean, run
-             DeclarationCheck.lean contracts, ExternalRun.lean rows, and the
-             axiom census
+             sorry and forbidden tokens and imports, stage Fixture.lean and
+             SourceRunFixture.lean, run DeclarationCheck.lean contracts,
+             ExternalRun.lean rows, the axiom census, and the E5 source-run
+             fixture elaboration
   --docs     require README.md and docs/contract-interface.md to state the
              recorded tokens, clauses and links with deletion controls and
              token-preserving near-miss controls
@@ -348,6 +350,7 @@ owned_lean=(
   "${library_lean[@]}"
   tests/external/Fixture.lean
   tests/external/OpaqueFixture.lean
+  tests/external/SourceRunFixture.lean
   tests/external/DeclarationCheck.lean
   tests/external/Run.lean
   tests/external/AxiomCheck.lean
@@ -629,7 +632,8 @@ else
   status=1
 fi
 
-scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean)
+scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean \
+  tests/external/SourceRunFixture.lean)
 forbidden_hits=0
 for f in "${scan_lean[@]}"; do
   hits=$(forbidden_scan_file "$f")
@@ -657,6 +661,11 @@ fi
 opaque_fixture_imports=$(fixture_imports_of tests/external/OpaqueFixture.lean)
 if [ "$opaque_fixture_imports" != "import Sealean.External" ]; then
   echo "FAIL import-scan: OpaqueFixture.lean must import only Sealean.External (got: ${opaque_fixture_imports:-none})" >&2
+  import_hits=1
+fi
+source_run_fixture_imports=$(fixture_imports_of tests/external/SourceRunFixture.lean)
+if [ "$source_run_fixture_imports" != "import Sealean.External" ]; then
+  echo "FAIL import-scan: SourceRunFixture.lean must import only Sealean.External (got: ${source_run_fixture_imports:-none})" >&2
   import_hits=1
 fi
 if [ "$forbidden_hits" -eq 0 ] && [ "$import_hits" -eq 0 ]; then
@@ -703,6 +712,16 @@ if ! "$LAKE" env lean -R tests/external \
   status=1
 else
   echo "PASS e4-fixture"
+fi
+
+if ! "$LAKE" env lean -R tests/external \
+    -o "$stage/leanlib/SourceRunFixture.olean" \
+    -i "$stage/leanlib/SourceRunFixture.ilean" \
+    tests/external/SourceRunFixture.lean; then
+  echo "FAIL e5-source-run-lemmas: SourceRunFixture.lean failed to elaborate" >&2
+  status=1
+else
+  echo "PASS e5-source-run-lemmas"
 fi
 
 fixtures_ok=1

@@ -405,3 +405,80 @@ opaque implementation, no external system, model, network, clock or runtime.
 `OpaqueFixture.lean` performs no IO; row printing in `Run.lean` and environment
 inspection in `DeclarationCheck.lean` are harness-only; no `native_decide`, no
 `sorry`.
+
+### E5 — JSON-free source-run and determinism lemmas are exposed through `Sealean.External`
+
+**Actor.** A downstream external Lean proof layer/fixture represented by
+`tests/external/SourceRunFixture.lean`, importing only `Sealean.External` and
+deriving concrete normalization facts from the public JSON-free source-run and
+determinism vocabulary over the existing witness programs.
+
+**External boundary.** The public `Sealean.External` closure exposing the
+JSON-free source-run and determinism lemmas reachable through
+`Sealean.External` without importing the internal `Sealean.C.Source.Compose`:
+`sResumeFun`, `sStepFun`, `SStep_iff_sStepFun`, `SStep_deterministic`,
+`sRunFun`, `SRunN_iff_sRunFun`, `SRunN_deterministic`,
+`SHaltsTo_deterministic`, `SDiverges_not_halts`, `sRunFun_none_succ`,
+`sRunFun_terminal_succ`, `sRunFun_terminal_no_later`, `spinFunc`, `spinProg`,
+`spin_diverges`, `spin_not_halts`, `CFaults` and `CFaultsWith`, together with
+the existing witness programs `twoStmtFunc`/`twoStmtProg`,
+`unresolvedFunc`/`unresolvedProg`, `source_step_inhabited` and the `SState`,
+`SOutcome`, `SStep`, `SRunN`, `SHaltsTo` and `SDiverges` source-run
+vocabulary. No external network, clock, model or runtime is touched.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/external/SourceRunFixture.lean` | external-only fixture declaring `twoStmtInitial`, `twoStmtAfterSeq`, `spinInitial` and `voidReturnInitial`, and proving `twoStmt_halting_outcome_exact`, `twoStmt_halting_outcomes_agree`, `twoStmt_stepFun_exact`, `twoStmt_first_step_agreement`, `twoStmt_first_step`, `twoStmt_runFun_one_exact`, `twoStmt_runN_one_exact`, `twoStmt_runN_one_deterministic`, `stopResume_faults`, `twoStmt_step_deterministic`, `spin_divergence_no_halting`, `spin_halts_impossible`, `voidReturn_runFun_one_exact`, `voidReturn_runFun_two_none`, `voidReturn_runFun_three_none`, `voidReturn_runFun_no_later`, `unresolved_faults_unbound` and `unresolved_faults_unbound_with` |
+| `tests/external/Fixture.lean` | existing external-only fixture whose elaboration remains the detector control for the `Sealean.External` closure |
+| `tests/external/check.sh` | import, sorry and forbidden-token scans, staged elaboration and `PASS e5-source-run-lemmas` row |
+| `Sealean/C/Source/SourceRun.lean`, `Sealean/External/Compose.lean`, `Sealean/External.lean` | the subject under test |
+
+**Observable outcome.** `SourceRunFixture.lean` elaborates with only
+`import Sealean.External`, no `sorry`, no `native_decide`, no IO and no
+forbidden scan token. Every halting outcome `o` of `twoStmtInitial` equals the
+exact `.ret (.int 1) Mem.empty` through `SHaltsTo_deterministic` and
+`source_step_inhabited`, and any two halting outcomes of the same initial state
+agree and both equal that exact outcome. The computable step function yields
+`some (.step twoStmtAfterSeq)` at `twoStmtInitial`; `SStep_iff_sStepFun`
+relates the first step to that computed value and yields the first relational
+step. The computable runner yields the same `.step` outcome at fuel one;
+`SRunN_iff_sRunFun` binds every fuel-one relational run of `twoStmtInitial` to
+that exact outcome, and `SRunN_deterministic` agrees any two same-fuel runs.
+`SStep_deterministic` agrees any two steps from the same initial state, and
+`sResumeFun` faults `fellOffEnd` at a stopped continuation. For
+`voidReturnInitial`, `sRunFun 1` yields `.ret .undef Mem.empty`, and
+`sRunFun_terminal_succ`, `sRunFun_none_succ` and `sRunFun_terminal_no_later`
+yield `none` at fuel two, fuel three and every later fuel. The divergent
+witness's `spin_diverges` denies every halting outcome both through
+`SDiverges_not_halts` and through `spin_not_halts`. The unresolved callee's
+exact fault is exposed through `CFaults` and the registry-aware `CFaultsWith`
+under any registry.
+
+**Rows.** `check.sh` default mode prints `PASS e5-source-run-lemmas` on
+successful elaboration of `SourceRunFixture.lean` or
+`FAIL e5-source-run-lemmas: SourceRunFixture.lean failed to elaborate` on
+stderr with exit status 1; its import scan requires the exact single
+`import Sealean.External`, and its sorry and forbidden-token scans cover the
+fixture. All existing E1-E4 rows, the E3 check and `13 passed, 0 failed` remain
+unchanged.
+
+**Focused command** (from the repository root):
+
+```sh
+nix develop "path:$PWD" -c lake env lean -R tests/external tests/external/SourceRunFixture.lean
+```
+
+and the full external contract check:
+
+```sh
+nix develop "path:$PWD" -c bash tests/external/check.sh
+```
+
+**Mock shape.** Pure Lean source-run vocabulary and the existing witness
+programs (`twoStmtFunc`/`twoStmtProg`/`source_step_inhabited` and
+`spinFunc`/`spinProg`/`spin_diverges`/`spin_not_halts`), reachable through
+`Sealean.External`; no network, clock, model, executed opaque implementation or
+IO in the fixture. `SourceRunFixture.lean` performs no IO; no `native_decide`,
+no `sorry`.
