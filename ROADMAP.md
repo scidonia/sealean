@@ -25,6 +25,9 @@ generic contract layer does not depend on a pilot. PILOT updates
 `docs/safety.md` and `docs/c-semantics.md` where the moved attribution and
 renamed symbols are recorded.
 
+SPLIT owns the build-route contract fixture under `tests/build/` for the
+documented `SealeanCore` and `SealeanAll` commands.
+
 No theorem statements or runtime behavior change. The release metadata item
 records version 0.3.0 and the new core/full build commands after the split.
 
@@ -54,6 +57,34 @@ records version 0.3.0 and the new core/full build commands after the split.
             "docs/planning/pillow-source-pin.md",
             "docs/safety.md",
             "docs/c-semantics.md"
+          ]
+        }
+      ]
+    },
+    {
+      "revision": 3,
+      "source": "#proposal",
+      "reason": "SPLIT review E1 requires advertised-route contracts for the documented SealeanCore and SealeanAll builds; SPLIT needs tests/build/targets.contract.md and tests/build/check.sh",
+      "changes": [
+        {
+          "item": "SPLIT",
+          "field": "ownedPaths",
+          "kind": "scope",
+          "from": [
+            "lakefile.toml",
+            "AGENTS.md",
+            "README.md",
+            "tests/checks/axioms.sh",
+            "tools/check_parser_source.sh"
+          ],
+          "to": [
+            "lakefile.toml",
+            "AGENTS.md",
+            "README.md",
+            "tests/checks/axioms.sh",
+            "tools/check_parser_source.sh",
+            "tests/build/targets.contract.md",
+            "tests/build/check.sh"
           ]
         }
       ]
@@ -137,7 +168,9 @@ records version 0.3.0 and the new core/full build commands after the split.
         "AGENTS.md",
         "README.md",
         "tests/checks/axioms.sh",
-        "tools/check_parser_source.sh"
+        "tools/check_parser_source.sh",
+        "tests/build/targets.contract.md",
+        "tests/build/check.sh"
       ],
       "overlap": "serialize",
       "order": 10,
