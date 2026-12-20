@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Build Sealean.External, scan the external library and fixture Lean sources,
 # stage Fixture.lean, run the declaration-contract check, the E1/E2 behavior
-# rows, the axiom census, and the token/import/lakefile scans with
-# same-detector controls. The --docs mode checks README.md and
+# rows, the axiom census, the E5 source-run fixture elaboration, the E6/E7
+# contract fixture rows, and the token/import/lakefile scans with same-detector
+# controls. The --docs mode
+# checks README.md and
 # docs/contract-interface.md tokens, exact clauses, links and deletion
 # controls, with token-preserving near-miss controls.
 #
@@ -19,9 +21,11 @@ usage() {
   cat <<'EOF'
 usage: check.sh [--docs | --help]
   (no args)  build Sealean.External, run same-detector scan controls, scan for
-             sorry and forbidden tokens and imports, stage Fixture.lean, run
-             DeclarationCheck.lean contracts, ExternalRun.lean rows, and the
-             axiom census
+             sorry and forbidden tokens and imports, stage Fixture.lean,
+             ContractFixture.lean and SourceRunFixture.lean, run
+             DeclarationCheck.lean contracts, ExternalRun.lean,
+             ContractRun.lean and RetentionRun.lean rows, the axiom census,
+             and the E5 source-run fixture elaboration
   --docs     require README.md and docs/contract-interface.md to state the
              recorded tokens, clauses and links with deletion controls and
              token-preserving near-miss controls
@@ -155,6 +159,53 @@ if [ "$mode" = docs ]; then
     runtime
     assumption
     compiler
+    Sealean.C.Source.SourceRun
+    sResumeFun
+    sResumeRetFun
+    SResume_iff_sResumeFun
+    SResumeRet_iff_sResumeRetFun
+    sStepFun
+    SStep_iff_sStepFun
+    sStepFun_none_iff
+    SStep_deterministic
+    sRunFun
+    SRunN_iff_sRunFun
+    SRunN_deterministic
+    sRunFun_none_succ
+    sRunFun_terminal_succ
+    sRunFun_terminal_no_later
+    SHaltsTo_deterministic
+    SDiverges_not_halts
+    spinFunc
+    spinProg
+    spin_diverges
+    spin_not_halts
+    CFaults
+    CFaultsWith
+    SequentialContract
+    SequentialContract.Satisfies
+    SequentialContract.SatisfiesWith
+    SequentialContract.toSingleThreadTheorem
+    SequentialContract.toSingleThreadTheoremWith
+    Footprint
+    agreesOutside
+    composed_contract?
+    composed_contract_post?
+    composed_contract_footprint?
+    composedWith_contract?
+    composedWith_contract_post?
+    composedWith_contract_footprint?
+    SourceRunFixture.lean
+    ContractFixture.lean
+    ContractRun.lean
+    RetentionRun.lean
+    e5-source-run-lemmas
+    e6-contract-clauses
+    e6-f1-legacy-normalization
+    e6-f2-registry-normalization
+    e7-legacy-retention
+    e7-registry-retention
+    e7-default-compatibility
   )
   readme_tokens=(
     Sealean.External
@@ -189,6 +240,14 @@ if [ "$mode" = docs ]; then
     'The evidence requires each named assumption to name an opaque entry in `R` whose contract, id and trust label agree with the assumption.'
     'Legacy `translateUnitWith`/`translateUnit` still resolve calls through `libSig` alone.'
     "No automatic proof of an imported body's \`SingleThreadTheorem\` is claimed"
+    'The JSON-free source-run and determinism vocabulary in `Sealean.C.Source.SourceRun` is reachable through `Sealean.External` without importing the internal Compose module, with unchanged names and statements for `sResumeFun`, `sResumeRetFun`, `SResume_iff_sResumeFun`, `SResumeRet_iff_sResumeRetFun`, `sStepFun`, `SStep_iff_sStepFun`, `sStepFun_none_iff`, `SStep_deterministic`, `sRunFun`, `SRunN_iff_sRunFun`, `SRunN_deterministic`, `sRunFun_none_succ`, `sRunFun_terminal_succ`, `sRunFun_terminal_no_later`, `SHaltsTo_deterministic`, `SDiverges_not_halts`, `spinFunc`, `spinProg`, `spin_diverges` and `spin_not_halts`, and new source-fault predicates `CFaults` and `CFaultsWith`.'
+    '`SequentialContract` carries `pre : List Val → Mem → Prop`, `post : List Val → Mem → Val → Mem → Prop`, `footprint : Sealean.Contracts.Footprint`, `faults : List Fault` and `assumptions : List (String × AssumptionId)`: `faults` lists the permitted fault outcomes with an empty list meaning fault-free, and every assumption pair is required visible in `(trustBoundary R).assumptions`.'
+    '`SequentialContract.Satisfies` requires, for every precondition-satisfying call, a returning run with `CReturns`, the contract postcondition, heap agreement outside the footprint via `agreesOutside`, every `CFaults` outcome among `c.faults`, and every contract assumption visible in `(trustBoundary R).assumptions`; `SequentialContract.SatisfiesWith` is the registry-aware analogue over `AllMaximalSourceRunsReturnWith` and `CFaultsWith` with the same postcondition, footprint, fault and assumption clauses.'
+    '`SequentialContract.toSingleThreadTheorem` has signature `(hs : c.Satisfies R p entry) (hf : c.faults = []) : SingleThreadTheorem p entry c.pre` and derives the legacy theorem using `SHaltsTo_deterministic` and `SDiverges_not_halts` with the empty fault list discharging fault freedom.'
+    '`SequentialContract.toSingleThreadTheoremWith` has signature `(hs : c.SatisfiesWith R p entry) : SingleThreadTheoremWith R p entry c.pre`; the registry-aware relation remains relational without a determinism claim, and its total return/fault-uniqueness clause is carried by `AllMaximalSourceRunsReturnWith`.'
+    '`ComposedResult` and `ComposedResultWith` carry an optional `contract : Option SequentialContract := none` field, `composeExternal` and `composeExternalWith` accept an optional trailing `(contract : Option SequentialContract := none)` argument, and the accessors `composed_contract?`, `composed_contract_post?`, `composed_contract_footprint?`, `composedWith_contract?`, `composedWith_contract_post?` and `composedWith_contract_footprint?` expose the supplied contract and its `post` and `footprint` metadata; omitting the argument yields `none`, a supplied contract retains its postcondition and footprint, and existing positional calls and existing accessors remain unchanged.'
+    'The external checks include `tests/external/SourceRunFixture.lean` (`e5-source-run-lemmas`), `ContractFixture.lean`/`ContractRun.lean` (`e6-contract-clauses`, `e6-f1-legacy-normalization`, `e6-f2-registry-normalization`, `3 passed, 0 failed`), `RetentionRun.lean` (`e7-legacy-retention`, `e7-registry-retention`, `e7-default-compatibility`, `3 passed, 0 failed`), the declaration and axiom census over the contract theorems, and the unchanged E1-E4 `13 passed, 0 failed`, E5, E3 `3 passed, 0 failed`/`e3-check` and `--docs` rows.'
+    'The sequential contract records permitted faults and required assumptions as metadata only: it does not prove or discharge a fault clause beyond the stated `Satisfies`/`SatisfiesWith` predicates, and it makes no registry-aware determinism claim beyond the relational `AllMaximalSourceRunsReturnWith` clause.'
   )
   readme_clauses=(
     '`Sealean.External` is the stable downstream contract interface for external proof layers.'
@@ -310,6 +369,47 @@ if [ "$mode" = docs ]; then
       docs_controls_ok=0
     fi
   done
+  page='docs/contract-interface.md'
+  needle='`SequentialContract.Satisfies` requires, for every precondition-satisfying call, a returning run with `CReturns`, the contract postcondition, heap agreement outside the footprint via `agreesOutside`, every `CFaults` outcome among `c.faults`, and every contract assumption visible in `(trustBoundary R).assumptions`; `SequentialContract.SatisfiesWith` is the registry-aware analogue over `AllMaximalSourceRunsReturnWith` and `CFaultsWith` with the same postcondition, footprint, fault and assumption clauses.'
+  replacement='`SequentialContract.Satisfies` does not require a returning run with `CReturns`, the contract postcondition, heap agreement outside the footprint via `agreesOutside`, or every `CFaults` outcome among `c.faults`, and ignores every contract assumption outside `(trustBoundary R).assumptions`; `SequentialContract.SatisfiesWith` is not the registry-aware analogue over `AllMaximalSourceRunsReturnWith` and `CFaultsWith` with the same postcondition, footprint, fault and assumption clauses.'
+  if [ ! -f "$page" ]; then
+    echo "FAIL docs-controls: cannot read $page" >&2
+    docs_controls_ok=0
+  else
+    page_text=$(cat "$page") || {
+      echo "FAIL docs-controls: cannot read $page" >&2
+      docs_controls_ok=0
+      page_text=
+    }
+    if [ -n "$page_text" ]; then
+      norm_page=$(normalize_ws "$page_text")
+      norm_needle=$(normalize_ws "$needle")
+      near_miss=$(PAGE_TEXT="$norm_page" NEEDLE="$norm_needle" REPLACEMENT="$replacement" awk '
+        BEGIN {
+          p = ENVIRON["PAGE_TEXT"]
+          n = ENVIRON["NEEDLE"]
+          r = ENVIRON["REPLACEMENT"]
+          i = index(p, n)
+          if (i == 0) { print "__NEEDLE_NOT_FOUND__"; exit 0 }
+          printf "%s", substr(p, 1, i - 1) r substr(p, i + length(n))
+        }')
+      if [ "$near_miss" = "__NEEDLE_NOT_FOUND__" ]; then
+        echo "FAIL docs-controls: near-miss anchor not found in $page" >&2
+        docs_controls_ok=0
+      else
+        near_miss_missing=$(missing_tokens "$near_miss" "${docs_tokens[@]}")
+        if [ -n "$near_miss_missing" ]; then
+          echo "FAIL docs-controls: sequential-contract near-miss for $page dropped required tokens: $near_miss_missing" >&2
+          docs_controls_ok=0
+        fi
+        near_miss_clauses_missing=$(missing_literals "$(normalize_ws "$near_miss")" "${docs_clauses[@]}")
+        if [ -z "$near_miss_clauses_missing" ]; then
+          echo "FAIL docs-controls: sequential-contract near-miss for $page passed the clause check" >&2
+          docs_controls_ok=0
+        fi
+      fi
+    fi
+  fi
   if [ "$docs_controls_ok" -eq 1 ]; then
     echo "PASS docs-controls"
   else
@@ -348,6 +448,10 @@ owned_lean=(
   "${library_lean[@]}"
   tests/external/Fixture.lean
   tests/external/OpaqueFixture.lean
+  tests/external/SourceRunFixture.lean
+  tests/external/ContractFixture.lean
+  tests/external/ContractRun.lean
+  tests/external/RetentionRun.lean
   tests/external/DeclarationCheck.lean
   tests/external/Run.lean
   tests/external/AxiomCheck.lean
@@ -491,6 +595,43 @@ census=(
   opaqueComposed_assumption_post
   opaqueComposed_modeled_no_assumption
   opaqueComposed_opaque_no_transition
+  Sealean.External.SequentialContract.toSingleThreadTheorem
+  Sealean.External.SequentialContract.toSingleThreadTheoremWith
+  contractOpaqueAdd_trust
+  contractOpaqueRegistry_assumptions_eq
+  ContractBody_returns_undef_heap
+  ContractBody_no_faults
+  ContractBody_frame
+  contractBodyFaults_empty
+  contractBodyAssumptions_visible
+  contractBodyAssumptions_pair
+  contractBodyAssumptions_nonempty
+  contractBodySatisfies
+  contractBodySingleThread
+  ContractOpaqueHelper_returns_undef_heap
+  ContractOpaqueHelper_no_faults
+  ContractOpaqueHelper_frame
+  contractHelperFaults_empty
+  contractHelperAssumptions_visible
+  contractHelperAssumptions_pair
+  contractHelperAssumptions_nonempty
+  contractHelperSatisfiesWith
+  contractHelperSingleThreadWith
+  ContractBody_check
+  ContractBody_typed
+  ContractBody_mutant_check
+  ContractBody_mutant_typed
+  ContractBody_mutation
+  ContractOpaqueHelper_check
+  ContractOpaqueHelper_typed
+  ContractOpaqueHelper_mutant_check
+  ContractOpaqueHelper_mutant_typed
+  ContractOpaqueHelper_mutation
+  contractOpaqueAdd_realized
+  contractLegacySupplied_retention
+  contractRegistrySupplied_retention
+  contractLegacyDefault_compatibility
+  contractRegistryDefault_compatibility
 )
 
 # Check one axiom census report against the expected declaration names.
@@ -629,7 +770,8 @@ else
   status=1
 fi
 
-scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean)
+scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean \
+  tests/external/SourceRunFixture.lean tests/external/ContractFixture.lean)
 forbidden_hits=0
 for f in "${scan_lean[@]}"; do
   hits=$(forbidden_scan_file "$f")
@@ -657,6 +799,16 @@ fi
 opaque_fixture_imports=$(fixture_imports_of tests/external/OpaqueFixture.lean)
 if [ "$opaque_fixture_imports" != "import Sealean.External" ]; then
   echo "FAIL import-scan: OpaqueFixture.lean must import only Sealean.External (got: ${opaque_fixture_imports:-none})" >&2
+  import_hits=1
+fi
+source_run_fixture_imports=$(fixture_imports_of tests/external/SourceRunFixture.lean)
+if [ "$source_run_fixture_imports" != "import Sealean.External" ]; then
+  echo "FAIL import-scan: SourceRunFixture.lean must import only Sealean.External (got: ${source_run_fixture_imports:-none})" >&2
+  import_hits=1
+fi
+contract_fixture_imports=$(fixture_imports_of tests/external/ContractFixture.lean)
+if [ "$contract_fixture_imports" != "import Sealean.External" ]; then
+  echo "FAIL import-scan: ContractFixture.lean must import only Sealean.External (got: ${contract_fixture_imports:-none})" >&2
   import_hits=1
 fi
 if [ "$forbidden_hits" -eq 0 ] && [ "$import_hits" -eq 0 ]; then
@@ -705,14 +857,40 @@ else
   echo "PASS e4-fixture"
 fi
 
+if ! "$LAKE" env lean -R tests/external \
+    -o "$stage/leanlib/SourceRunFixture.olean" \
+    -i "$stage/leanlib/SourceRunFixture.ilean" \
+    tests/external/SourceRunFixture.lean; then
+  echo "FAIL e5-source-run-lemmas: SourceRunFixture.lean failed to elaborate" >&2
+  status=1
+else
+  echo "PASS e5-source-run-lemmas"
+fi
+
+e6_fixture_ok=1
+if ! "$LAKE" env lean -R tests/external \
+    -o "$stage/leanlib/ContractFixture.olean" \
+    -i "$stage/leanlib/ContractFixture.ilean" \
+    tests/external/ContractFixture.lean; then
+  echo "FAIL e6-fixture: ContractFixture.lean failed to elaborate" >&2
+  e6_fixture_ok=0
+  status=1
+else
+  echo "PASS e6-fixture"
+fi
+
 fixtures_ok=1
 if [ "$fixture_ok" -eq 0 ] || [ "$e4_fixture_ok" -eq 0 ]; then
   fixtures_ok=0
 fi
+all_fixtures_ok=1
+if [ "$fixtures_ok" -eq 0 ] || [ "$e6_fixture_ok" -eq 0 ]; then
+  all_fixtures_ok=0
+fi
 
 lean_path="$stage/leanlib:$("$LAKE" env printenv LEAN_PATH)"
 
-if [ "$fixtures_ok" -eq 1 ]; then
+if [ "$all_fixtures_ok" -eq 1 ]; then
   if ! decl_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/external/DeclarationCheck.lean 2>&1); then
     printf '%s\n' "$decl_out"
@@ -758,7 +936,55 @@ if [ "$fixtures_ok" -eq 1 ]; then
   fi
 fi
 
-if [ "$fixtures_ok" -eq 1 ]; then
+if [ "$e6_fixture_ok" -eq 1 ]; then
+  e6_rows_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean --run \
+    tests/external/ContractRun.lean 2>&1)
+  e6_rows_rc=$?
+  printf '%s\n' "$e6_rows_out"
+  if [ "$e6_rows_rc" -eq 2 ]; then
+    exit 2
+  elif [ "$e6_rows_rc" -ne 0 ]; then
+    status=1
+  fi
+  e6_rows_ok=1
+  for row in e6-contract-clauses e6-f1-legacy-normalization \
+      e6-f2-registry-normalization; do
+    if ! printf '%s' "$e6_rows_out" | grep -qx "PASS ${row}"; then
+      e6_rows_ok=0
+    fi
+  done
+  if [ "$e6_rows_ok" -eq 0 ] \
+      || ! printf '%s' "$e6_rows_out" | grep -qx "3 passed, 0 failed"; then
+    echo "FAIL e6-rows-coverage: expected PASS e6-contract-clauses, PASS e6-f1-legacy-normalization, PASS e6-f2-registry-normalization and 3 passed, 0 failed" >&2
+    status=1
+  fi
+fi
+
+if [ "$e6_fixture_ok" -eq 1 ]; then
+  e7_rows_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean --run \
+    tests/external/RetentionRun.lean 2>&1)
+  e7_rows_rc=$?
+  printf '%s\n' "$e7_rows_out"
+  if [ "$e7_rows_rc" -eq 2 ]; then
+    exit 2
+  elif [ "$e7_rows_rc" -ne 0 ]; then
+    status=1
+  fi
+  e7_rows_ok=1
+  for row in e7-legacy-retention e7-registry-retention \
+      e7-default-compatibility; do
+    if ! printf '%s' "$e7_rows_out" | grep -qx "PASS ${row}"; then
+      e7_rows_ok=0
+    fi
+  done
+  if [ "$e7_rows_ok" -eq 0 ] \
+      || ! printf '%s' "$e7_rows_out" | grep -qx "3 passed, 0 failed"; then
+    echo "FAIL e7-rows-coverage: expected PASS e7-legacy-retention, PASS e7-registry-retention, PASS e7-default-compatibility and 3 passed, 0 failed" >&2
+    status=1
+  fi
+fi
+
+if [ "$all_fixtures_ok" -eq 1 ]; then
   if ! ax_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/external/AxiomCheck.lean 2>&1); then
     printf '%s\n' "$ax_out"
