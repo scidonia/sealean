@@ -1,12 +1,17 @@
 /-
 The typed-call contract registry for the concrete C source layer.
 
-A registry entry separates two kinds of library call. A modeled entry pairs a
-contract with a concrete transition over `Mem` and a proof that every
-precondition-satisfying call returns a postcondition-satisfying result. An
+A registry entry separates three kinds of library call. A modeled entry pairs a
+contract with a concrete returning transition over `Mem` and a proof that every
+precondition-satisfying call returns a postcondition-satisfying result. A
+modeled-partial entry pairs a contract with a concrete transition returning
+either a value or taking the declared non-returning outcome, and a proof
+partitioning every precondition-satisfying call into those two outcomes. An
 opaque entry carries a contract and a caller-visible assumption id with a trust
 label, and no transition; a caller consumes it only under an explicit
-`ExternContract.Realized` hypothesis. The registry is a plain value, so a
+`ExternContract.Realized` hypothesis for returning contracts, or
+`ExternContract.PartialRealized` / `ExternContract.NonReturning` evidence for
+partial or non-returning contracts. The registry is a plain value, so a
 downstream module extends the default registry without editing SeaLean source.
 -/
 import Sealean.C.Source.Syntax
@@ -98,12 +103,42 @@ structure ExternContract where
   post : List Val → Mem → Val → Mem → Prop
   effect : ExternEffect
   trust : TrustLabel
+  /-- The declared non-returning outcome: a precondition-satisfying call for
+  which `aborts args m` holds does not return a result. The default declares
+  no aborting input. -/
+  aborts : List Val → Mem → Prop := fun _ _ => False
 
 /-- The assumption predicate for an opaque contract: every call meeting the
 precondition has some result and heap satisfying the postcondition. This is a
 predicate a caller assumes; SeaLean does not prove it for an opaque entry. -/
 def ExternContract.Realized (c : ExternContract) : Prop :=
   ∀ args m, c.pre args m = true → ∃ v m', c.post args m v m'
+
+/-- A modeled transition's observable outcome: either the result value and
+final heap, or the declared non-returning outcome. -/
+inductive ExternRun where
+  | returns (m : Mem) (v : Val)
+  | aborts
+
+/-! ## Sound partial-realization and fail-stop predicates -/
+
+namespace ExternContract
+
+/-- Every precondition-satisfying call either returns a postcondition-satisfying
+result without aborting, or declares the non-returning outcome and admits no
+returning post witness. -/
+def PartialRealized (c : ExternContract) : Prop :=
+  ∀ args m, c.pre args m = true →
+    (¬ c.aborts args m ∧ ∃ v m', c.post args m v m') ∨
+    (c.aborts args m ∧ ¬ ∃ v m', c.post args m v m')
+
+/-- Every precondition-satisfying call declares the non-returning outcome and
+admits no returning post witness. -/
+def NonReturning (c : ExternContract) : Prop :=
+  ∀ args m, c.pre args m = true →
+    c.aborts args m ∧ ¬ ∃ v m', c.post args m v m'
+
+end ExternContract
 
 /-- The caller-visible assumption id of a contract, if it is an assumption. -/
 def ExternContract.assumptionId? (c : ExternContract) : Option AssumptionId :=
@@ -113,25 +148,37 @@ def ExternContract.assumptionId? (c : ExternContract) : Option AssumptionId :=
 
 /-! ## Registry entries -/
 
-/-- A contract registry entry. A modeled entry pairs a contract with a
-concrete source transition and a proof it meets the contract. An opaque entry
+/-- A contract registry entry. A `.modeled` entry pairs a contract with a
+concrete returning transition and a proof it meets the contract. A
+`.modeledPartial` entry pairs a contract with a concrete transition returning
+a value or taking the declared non-returning outcome, and a proof partitioning
+every precondition-satisfying call into those two outcomes. An `.opaque` entry
 carries only the contract and its assumption id; it has no transition. -/
 inductive ExternEntry where
   | modeled (c : ExternContract) (h : c.trust = .modeled)
       (exec : List Val → Mem → Except Fault (Mem × Val))
       (sound : ∀ args m, c.pre args m = true →
         ∃ v m', exec args m = .ok (m', v) ∧ c.post args m v m')
+  | modeledPartial (c : ExternContract) (h : c.trust = .modeled)
+      (exec : List Val → Mem → Except Fault ExternRun)
+      (sound : ∀ args m, c.pre args m = true →
+        (exec args m = .ok .aborts ∧ c.aborts args m ∧
+          ¬ ∃ v m', c.post args m v m') ∨
+        (∃ v m', exec args m = .ok (.returns m' v) ∧
+          ¬ c.aborts args m ∧ c.post args m v m'))
   | opaque (c : ExternContract) (id : AssumptionId) (h : c.trust = .assumed id)
 
 /-- The contract attached to an entry. -/
 def ExternEntry.contract : ExternEntry → ExternContract
   | .modeled c _ _ _ => c
+  | .modeledPartial c _ _ _ => c
   | .opaque c _ _ => c
 
-/-- The concrete transition of an entry, if it has one; an opaque entry has
-none. -/
+/-- The concrete transition of an entry, if it has one; an opaque or partial
+entry has none in the returning transition shape. -/
 def ExternEntry.exec? : ExternEntry → Option (List Val → Mem → Except Fault (Mem × Val))
   | .modeled _ _ exec _ => some exec
+  | .modeledPartial _ _ _ _ => none
   | .opaque _ _ _ => none
 
 /-- The caller-visible assumption id of an entry, if it is opaque. -/
@@ -159,6 +206,66 @@ def mkOpaque (name : String) (params : List LibParam) (result : STy)
   .opaque { name := name, params := params, result := result,
             pre := pre, post := post, effect := effect, trust := .assumed id }
     id rfl
+
+/-- Build a non-returning opaque entry: the contract declares every
+precondition-satisfying call non-returning and has no returning post. -/
+def mkNonReturningOpaque (name : String) (params : List LibParam) (result : STy)
+    (pre : List Val → Mem → Bool) (effect : ExternEffect)
+    (id : AssumptionId) : ExternEntry :=
+  ExternEntry.opaque
+    { name := name, params := params, result := result, pre := pre,
+      post := fun _ _ _ _ => False, effect := effect,
+      trust := .assumed id, aborts := fun args m => pre args m = true }
+    id rfl
+
+/-- Build a partial opaque entry from an exclusive returning-or-abort
+partition proof. -/
+def mkPartialOpaque (name : String) (params : List LibParam) (result : STy)
+    (pre : List Val → Mem → Bool)
+    (post : List Val → Mem → Val → Mem → Prop)
+    (aborts : List Val → Mem → Prop)
+    (effect : ExternEffect) (id : AssumptionId)
+    (_hpartial : ∀ args m, pre args m = true →
+      (¬ aborts args m ∧ ∃ v m', post args m v m') ∨
+      (aborts args m ∧ ¬ ∃ v m', post args m v m')) :
+    ExternEntry :=
+  ExternEntry.opaque
+    { name := name, params := params, result := result, pre := pre,
+      post := post, effect := effect, trust := .assumed id, aborts := aborts }
+    id rfl
+
+/-- Build a modeled partial entry from a transition whose soundness proof
+partitions each precondition-satisfying call into a returning post witness or
+the declared non-returning outcome. -/
+def mkPartialModeled (name : String) (params : List LibParam) (result : STy)
+    (pre : List Val → Mem → Bool)
+    (post : List Val → Mem → Val → Mem → Prop)
+    (aborts : List Val → Mem → Prop)
+    (effect : ExternEffect)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (sound : ∀ args m, pre args m = true →
+      (exec args m = .ok .aborts ∧ aborts args m ∧
+        ¬ ∃ v m', post args m v m') ∨
+      (∃ v m', exec args m = .ok (.returns m' v) ∧
+        ¬ aborts args m ∧ post args m v m')) :
+    ExternEntry :=
+  ExternEntry.modeledPartial
+    { name := name, params := params, result := result, pre := pre,
+      post := post, effect := effect, trust := .modeled, aborts := aborts }
+    rfl exec sound
+
+/-- Build a non-returning modeled entry from a transition that aborts on every
+precondition-satisfying call; the contract has no returning post. -/
+def mkNonReturningModeled (name : String) (params : List LibParam) (result : STy)
+    (pre : List Val → Mem → Bool) (effect : ExternEffect)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (haborts : ∀ args m, pre args m = true → exec args m = .ok .aborts) :
+    ExternEntry :=
+  mkPartialModeled name params result pre (fun _ _ _ _ => False)
+    (fun args m => pre args m = true) effect exec
+    (by
+      intro args m hpre
+      exact Or.inl ⟨haborts args m hpre, hpre, fun ⟨v, m', h⟩ => h⟩)
 
 /-! ## Reuse of the `Sealean.Semantics.Extern` kernel shape -/
 
@@ -194,6 +301,7 @@ def ExternEntry.toKernel : ExternEntry → Option VerifiedKernel
         refine ⟨v, m', ?_, hpost⟩
         dsimp only [kd]
         rw [hexec]⟩
+  | .modeledPartial _ _ _ _ => none
   | .opaque _ _ _ => none
 
 /-- An opaque entry exposes its assumption id and has neither an executable
@@ -202,6 +310,289 @@ theorem opaque_entry_shape (c : ExternContract) (id : AssumptionId) (h : c.trust
   refine ⟨rfl, ?_, rfl⟩
   simp only [ExternEntry.assumptionId?, ExternContract.assumptionId?,
     ExternEntry.contract, h]
+
+/-! ## Partial and non-returning contract theorems -/
+
+/-- A contract with an always-false returning postcondition admits no
+returning realization on any satisfiable precondition. -/
+theorem not_realized_of_post_false {c : ExternContract}
+    (hpost : ∀ args m v m', ¬ c.post args m v m')
+    {args : List Val} {m : Mem} (hpre : c.pre args m = true) :
+    ¬ c.Realized := by
+  intro hreal
+  obtain ⟨v, m', hp⟩ := hreal args m hpre
+  exact hpost args m v m' hp
+
+/-- A contract whose precondition-satisfying calls declare the non-returning
+outcome has no returning realization. -/
+theorem nonReturning_not_realized {c : ExternContract} (hnr : c.NonReturning)
+    {args : List Val} {m : Mem} (hpre : c.pre args m = true) :
+    ¬ c.Realized := by
+  intro hreal
+  obtain ⟨_, hno⟩ := hnr args m hpre
+  obtain ⟨v, m', hp⟩ := hreal args m hpre
+  exact hno ⟨v, m', hp⟩
+
+/-- Every non-returning contract is partial-realized through its abort branch. -/
+theorem partialRealized_of_nonReturning {c : ExternContract}
+    (hnr : c.NonReturning) : c.PartialRealized := by
+  intro args m hpre
+  obtain ⟨hab, hno⟩ := hnr args m hpre
+  exact Or.inr ⟨hab, hno⟩
+
+/-- A modeled partial entry has no returning transition, no assumption id and
+no verified returning kernel, while remaining a modeled entry. -/
+theorem modeledPartial_shape (c : ExternContract) (h : c.trust = .modeled)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (sound : ∀ args m, c.pre args m = true →
+      (exec args m = .ok .aborts ∧ c.aborts args m ∧
+        ¬ ∃ v m', c.post args m v m') ∨
+      (∃ v m', exec args m = .ok (.returns m' v) ∧
+        ¬ c.aborts args m ∧ c.post args m v m')) :
+    (ExternEntry.modeledPartial c h exec sound).exec? = none ∧
+      (ExternEntry.modeledPartial c h exec sound).assumptionId? = none ∧
+      (ExternEntry.modeledPartial c h exec sound).toKernel = none := by
+  refine ⟨rfl, ?_, rfl⟩
+  simp [ExternEntry.assumptionId?, ExternContract.assumptionId?,
+    ExternEntry.contract, h]
+
+/-- The soundness premise of a modeled partial transition is exactly a partial
+realization of its contract. -/
+theorem modeledPartial_partialRealized (c : ExternContract)
+    (h : c.trust = .modeled)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (sound : ∀ args m, c.pre args m = true →
+      (exec args m = .ok .aborts ∧ c.aborts args m ∧
+        ¬ ∃ v m', c.post args m v m') ∨
+      (∃ v m', exec args m = .ok (.returns m' v) ∧
+        ¬ c.aborts args m ∧ c.post args m v m')) :
+    c.PartialRealized := by
+  intro args m hpre
+  rcases sound args m hpre with ⟨_, hab, hno⟩ | ⟨v, m', _, hna, hp⟩
+  · exact Or.inr ⟨hab, hno⟩
+  · exact Or.inl ⟨hna, ⟨v, m', hp⟩⟩
+
+/-- The non-returning opaque constructor declares every precondition-satisfying
+call non-returning with no returning post. -/
+theorem mkNonReturningOpaque_nonReturning (name : String) (params : List LibParam)
+    (result : STy) (pre : List Val → Mem → Bool) (effect : ExternEffect)
+    (id : AssumptionId) :
+    (mkNonReturningOpaque name params result pre effect id).contract.NonReturning := by
+  intro args m hpre
+  exact ⟨hpre, fun ⟨v, m', h⟩ => h⟩
+
+/-- A non-returning opaque entry with a satisfiable precondition is not
+return-realizable. -/
+theorem mkNonReturningOpaque_not_realized (name : String)
+    (params : List LibParam) (result : STy) (pre : List Val → Mem → Bool)
+    (effect : ExternEffect) (id : AssumptionId) {args : List Val} {m : Mem}
+    (hpre : pre args m = true) :
+    ¬ (mkNonReturningOpaque name params result pre effect id).contract.Realized :=
+  nonReturning_not_realized
+    (mkNonReturningOpaque_nonReturning name params result pre effect id) hpre
+
+/-- The partial opaque constructor's contract is partial-realized from its
+partition proof. -/
+theorem mkPartialOpaque_partialRealized (name : String)
+    (params : List LibParam) (result : STy) (pre : List Val → Mem → Bool)
+    (post : List Val → Mem → Val → Mem → Prop)
+    (aborts : List Val → Mem → Prop) (effect : ExternEffect)
+    (id : AssumptionId)
+    (hpartial : ∀ args m, pre args m = true →
+      (¬ aborts args m ∧ ∃ v m', post args m v m') ∨
+      (aborts args m ∧ ¬ ∃ v m', post args m v m')) :
+    (mkPartialOpaque name params result pre post aborts effect id hpartial).contract.PartialRealized := by
+  intro args m hpre
+  exact hpartial args m hpre
+
+/-- The partial modeled constructor's contract is partial-realized from its
+transition soundness proof. -/
+theorem mkPartialModeled_partialRealized (name : String)
+    (params : List LibParam) (result : STy) (pre : List Val → Mem → Bool)
+    (post : List Val → Mem → Val → Mem → Prop)
+    (aborts : List Val → Mem → Prop) (effect : ExternEffect)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (sound : ∀ args m, pre args m = true →
+      (exec args m = .ok .aborts ∧ aborts args m ∧
+        ¬ ∃ v m', post args m v m') ∨
+      (∃ v m', exec args m = .ok (.returns m' v) ∧
+        ¬ aborts args m ∧ post args m v m')) :
+    (mkPartialModeled name params result pre post aborts effect exec sound).contract.PartialRealized := by
+  intro args m hpre
+  rcases sound args m hpre with ⟨_, hab, hno⟩ | ⟨v, m', _, hna, hp⟩
+  · exact Or.inr ⟨hab, hno⟩
+  · exact Or.inl ⟨hna, ⟨v, m', hp⟩⟩
+
+/-- The non-returning modeled constructor's contract is partial-realized. -/
+theorem mkNonReturningModeled_partialRealized (name : String)
+    (params : List LibParam) (result : STy) (pre : List Val → Mem → Bool)
+    (effect : ExternEffect)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (haborts : ∀ args m, pre args m = true → exec args m = .ok .aborts) :
+    (mkNonReturningModeled name params result pre effect exec haborts).contract.PartialRealized := by
+  intro args m hpre
+  exact Or.inr ⟨hpre, fun ⟨v, _, h⟩ => h⟩
+
+/-- The non-returning modeled constructor's contract has no returning
+realization on a satisfiable precondition. -/
+theorem mkNonReturningModeled_not_realized (name : String)
+    (params : List LibParam) (result : STy) (pre : List Val → Mem → Bool)
+    (effect : ExternEffect)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (haborts : ∀ args m, pre args m = true → exec args m = .ok .aborts)
+    {args : List Val} {m : Mem} (hpre : pre args m = true) :
+    ¬ (mkNonReturningModeled name params result pre effect exec haborts).contract.Realized := by
+  intro hreal
+  obtain ⟨v, m', hp⟩ := hreal args m hpre
+  exact hp
+
+/-! ## Non-triviality witnesses -/
+
+private def postFalseContract : ExternContract where
+  name := "witness_post_false"
+  params := []
+  result := .void
+  pre := fun _ _ => true
+  post := fun _ _ _ _ => False
+  effect := {}
+  trust := .modeled
+
+example : ¬ postFalseContract.Realized :=
+  not_realized_of_post_false (fun _ _ _ _ h => h)
+    (args := []) (m := Mem.empty) rfl
+
+private def mixedPartialContract : ExternContract where
+  name := "witness_partial"
+  params := []
+  result := .void
+  pre := fun args _ => decide (args = [] ∨ args = [.int 0])
+  post := fun args _ v m' => args = [] ∧ v = .undef ∧ m' = Mem.empty
+  effect := {}
+  trust := .modeled
+  aborts := fun args _ => args = [.int 0]
+
+private theorem mixedPartialContract_partialRealized :
+    mixedPartialContract.PartialRealized := by
+  intro args m hpre
+  simp only [mixedPartialContract, decide_eq_true_eq] at hpre
+  rcases hpre with h | h
+  · subst h
+    exact Or.inl ⟨by simp [mixedPartialContract],
+      ⟨.undef, Mem.empty, by simp [mixedPartialContract]⟩⟩
+  · subst h
+    exact Or.inr ⟨by simp [mixedPartialContract], by
+      rintro ⟨v, m', hp⟩
+      simp [mixedPartialContract] at hp⟩
+
+example : mixedPartialContract.PartialRealized :=
+  mixedPartialContract_partialRealized
+
+example :
+    (mkNonReturningOpaque "witness_panic" [] .void (fun _ _ => true) {}
+      "witness.panic").contract.NonReturning :=
+  mkNonReturningOpaque_nonReturning "witness_panic" [] .void
+    (fun _ _ => true) {} "witness.panic"
+
+example :
+    ¬ (mkNonReturningOpaque "witness_panic" [] .void (fun _ _ => true) {}
+      "witness.panic").contract.Realized :=
+  nonReturning_not_realized
+    (mkNonReturningOpaque_nonReturning "witness_panic" [] .void
+      (fun _ _ => true) {} "witness.panic")
+    (args := []) (m := Mem.empty) rfl
+
+example :
+    (mkNonReturningOpaque "witness_panic" [] .void (fun _ _ => true) {}
+      "witness.panic").contract.PartialRealized :=
+  partialRealized_of_nonReturning
+    (mkNonReturningOpaque_nonReturning "witness_panic" [] .void
+      (fun _ _ => true) {} "witness.panic")
+
+example :
+    ¬ (mkNonReturningOpaque "witness_panic" [] .void (fun _ _ => true) {}
+      "witness.panic").contract.Realized :=
+  mkNonReturningOpaque_not_realized "witness_panic" [] .void
+    (fun _ _ => true) {} "witness.panic" (args := []) (m := Mem.empty) rfl
+
+example :
+    (mkPartialOpaque "witness_partial" [] .void
+      mixedPartialContract.pre mixedPartialContract.post
+      mixedPartialContract.aborts {} "witness.partial"
+      mixedPartialContract_partialRealized).contract.PartialRealized :=
+  mkPartialOpaque_partialRealized "witness_partial" [] .void
+    mixedPartialContract.pre mixedPartialContract.post
+    mixedPartialContract.aborts {} "witness.partial"
+    mixedPartialContract_partialRealized
+
+private def mixedModeledPartialExec : List Val → Mem → Except Fault ExternRun :=
+  fun args _ => if args = [] then .ok (.returns Mem.empty .undef) else .ok .aborts
+
+private theorem mixedModeledPartialSound :
+    ∀ args m, mixedPartialContract.pre args m = true →
+      (mixedModeledPartialExec args m = .ok .aborts ∧
+          mixedPartialContract.aborts args m ∧
+          ¬ ∃ v m', mixedPartialContract.post args m v m') ∨
+        (∃ v m', mixedModeledPartialExec args m = .ok (.returns m' v) ∧
+          ¬ mixedPartialContract.aborts args m ∧
+          mixedPartialContract.post args m v m') := by
+  intro args m hpre
+  simp only [mixedPartialContract, decide_eq_true_eq] at hpre
+  rcases hpre with h | h
+  · subst h
+    refine Or.inr ⟨.undef, Mem.empty, ?_, ?_, ?_⟩
+    · simp [mixedModeledPartialExec]
+    · simp [mixedPartialContract]
+    · simp [mixedPartialContract]
+  · subst h
+    refine Or.inl ⟨?_, ?_, ?_⟩
+    · simp [mixedModeledPartialExec]
+    · simp [mixedPartialContract]
+    · rintro ⟨v, m', hp⟩
+      simp [mixedPartialContract] at hp
+
+example : mixedPartialContract.PartialRealized :=
+  modeledPartial_partialRealized mixedPartialContract rfl
+    mixedModeledPartialExec mixedModeledPartialSound
+
+private def modeledPartialReturningWitness : ExternEntry :=
+  ExternEntry.modeledPartial
+    { name := "witness_mp", params := [], result := .void,
+      pre := fun _ _ => true, post := fun _ _ v _ => v = .undef,
+      effect := {}, trust := .modeled, aborts := fun _ _ => False }
+    rfl (fun _ m => .ok (.returns m .undef))
+    (by intro args m _; exact Or.inr ⟨.undef, m, rfl, fun h => h, rfl⟩)
+
+example :
+    modeledPartialReturningWitness.exec? = none ∧
+      modeledPartialReturningWitness.assumptionId? = none ∧
+      modeledPartialReturningWitness.toKernel = none := by
+  unfold modeledPartialReturningWitness
+  exact modeledPartial_shape _ rfl _ _
+
+example :
+    (mkPartialModeled "witness_mp_partial" [] .void
+      mixedPartialContract.pre mixedPartialContract.post
+      mixedPartialContract.aborts {} mixedModeledPartialExec
+      mixedModeledPartialSound).contract.PartialRealized :=
+  mkPartialModeled_partialRealized "witness_mp_partial" [] .void
+    mixedPartialContract.pre mixedPartialContract.post
+    mixedPartialContract.aborts {} mixedModeledPartialExec
+    mixedModeledPartialSound
+
+private def witnessPanicModeledEntry : ExternEntry :=
+  mkNonReturningModeled "witness_panic_modeled" [] .void (fun _ _ => true) {}
+    (fun _ _ => .ok .aborts) (fun _ _ _ => rfl)
+
+example : witnessPanicModeledEntry.contract.PartialRealized := by
+  unfold witnessPanicModeledEntry
+  exact mkNonReturningModeled_partialRealized "witness_panic_modeled" [] .void
+    (fun _ _ => true) {} (fun _ _ => .ok .aborts) (fun _ _ _ => rfl)
+
+example : ¬ witnessPanicModeledEntry.contract.Realized := by
+  unfold witnessPanicModeledEntry
+  exact mkNonReturningModeled_not_realized "witness_panic_modeled" [] .void
+    (fun _ _ => true) {} (fun _ _ => .ok .aborts) (fun _ _ _ => rfl)
+    (args := []) (m := Mem.empty) rfl
 
 /-! ## The registry -/
 

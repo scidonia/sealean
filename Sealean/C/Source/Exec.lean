@@ -62,8 +62,10 @@ declared in `Sealean/C/Source/ExternContract.lean` under this same
 `Sealean.C.Source` namespace and imported through `Typing.lean`; their names
 and definitions are unchanged, as is the legacy `externCallExec`/`SStep`
 dispatch over `libSig`. This module adds the registry-aware dispatch:
-`externExecWith` runs a modeled entry's transition and returns
-`.error .undefinedValue` for an opaque or absent entry, while
+`externExecWith` runs a modeled entry's transition, maps a modeled-partial
+entry's returning transition to its result and its declared abort to
+`.error .undefinedValue`, and returns `.error .undefinedValue` for an opaque or
+absent entry, while
 `externCallExecWith` resolves the call through `resolveTypedCall` before
 evaluating arguments and running it, so absence faults `unboundVariable`
 there.
@@ -95,11 +97,12 @@ for an unsigned target, sign-interpreted for a signed one); two identical
 pointer types are the identity; an object-pointer-to-object-pointer conversion
 (including `void *` to or from another pointer type) calls `Val.cast` at the
 target type, whose pointer branch returns the same `.ptr b o`; an array decays
-to a pointer to its element type, passing the runtime pointer through; an
-integer/pointer mixing is the cast the model rejects, and the conversion faults.
-An undefined value stays undefined: a declaration with no initializer binds
-`Val.undef`, and every later operation that needs a concrete value faults
-`undefinedValue` at that operation. -/
+to a pointer to its element type, passing the runtime pointer through; the
+integer constant zero converts to a pointer destination as the null pointer
+`.ptr 0 0`, while a nonzero integer-to-pointer conversion is the cast the model
+rejects and faults `invalidCast`. An undefined value stays undefined: a
+declaration with no initializer binds `Val.undef`, and every later operation
+that needs a concrete value faults `undefinedValue` at that operation. -/
 def castVal (src dst : STy) (v : Val) : Except Fault Val :=
   match v with
   | .undef => .ok .undef
@@ -107,7 +110,26 @@ def castVal (src dst : STy) (v : Val) : Except Fault Val :=
       match src, dst with
       | .array _ _, .ptr _ => .ok v
       | _, _ => Val.cast src.target dst.target v
-  | .int _ => Val.cast src.target dst.target v
+  | .int x =>
+      match dst with
+      | .ptr _ =>
+          if x = 0 then .ok (.ptr 0 0) else .error .invalidCast
+      | _ => Val.cast src.target dst.target v
+
+/-- An integer source value reaching an integer result through `Val.cast` has a
+non-pointer destination type. -/
+private theorem val_cast_int_ok_notPointer {src dst : STy} {x v : Int}
+    (h : Val.cast src.target dst.target (.int x) = .ok (.int v)) :
+    dst.isPointer = false := by
+  cases dst <;> simp [STy.isPointer, STy.target, Ty.isPointer, Val.cast,
+    Ty.isInteger] at h ⊢
+
+/-- On a non-pointer destination, an integer conversion through `castVal` is
+the `Val.cast` conversion. -/
+private theorem castVal_int_notPointer {src dst : STy} {x : Int}
+    (hp : dst.isPointer = false) :
+    castVal src dst (.int x) = Val.cast src.target dst.target (.int x) := by
+  cases dst <;> simp [STy.isPointer, castVal] at hp ⊢
 
 /-! ## Byte-level library operations -/
 
@@ -498,7 +520,11 @@ theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
               · rename_i r hr
                 simp only [Option.some.injEq] at h
                 subst h
-                simp [evalExpr, iha av hav env m, castVal, hv, hr]
+                have hnp : t.isPointer = false := val_cast_int_ok_notPointer hv
+                have hcast : castVal a.ty t (.int av) = .ok (.int v) := by
+                  rw [castVal_int_notPointer hnp]
+                  exact hv
+                simp [evalExpr, iha av hav env m, hcast, hr]
               · simp at h
             · simp at h
   | arith op a b t iha ihb =>
@@ -512,7 +538,14 @@ theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
           · rename_i r hr
             simp only [Option.some.injEq] at h
             subst h
-            simp [evalExpr, iha av hav env m, ihb bv hbv env m, castVal, hv, hv', hr]
+            have hnp : t.isPointer = false := val_cast_int_ok_notPointer hv
+            have hcastA : castVal a.ty t (.int av) = .ok (.int av') := by
+              rw [castVal_int_notPointer hnp]
+              exact hv
+            have hcastB : castVal b.ty t (.int bv) = .ok (.int bv') := by
+              rw [castVal_int_notPointer hnp]
+              exact hv'
+            simp [evalExpr, iha av hav env m, ihb bv hbv env m, hcastA, hcastB, hr]
           · simp at h
         · simp at h
       · simp at h
@@ -530,8 +563,15 @@ theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
             · rename_i r hr
               simp only [Option.some.injEq] at h
               subst h
-              simp [evalExpr, htc, iha av hav env m, ihb bv hbv env m, castVal,
-                hv, hv', hr]
+              have hnp : tc.isPointer = false := val_cast_int_ok_notPointer hv
+              have hcastA : castVal a.ty tc (.int av) = .ok (.int av') := by
+                rw [castVal_int_notPointer hnp]
+                exact hv
+              have hcastB : castVal b.ty tc (.int bv) = .ok (.int bv') := by
+                rw [castVal_int_notPointer hnp]
+                exact hv'
+              simp [evalExpr, htc, iha av hav env m, ihb bv hbv env m,
+                hcastA, hcastB, hr]
             · simp at h
           · simp at h
         · simp at h
@@ -592,7 +632,16 @@ theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
           · rename_i r hr
             simp only [Option.some.injEq] at h
             subst h
-            simp [evalExpr, iha av hav env m, ihb bv hbv env m, castVal, hv, hv', hr]
+            have hnpt : t.isPointer = false := val_cast_int_ok_notPointer hv
+            have hnpb : b.ty.promote.isPointer = false :=
+              val_cast_int_ok_notPointer hv'
+            have hcastA : castVal a.ty t (.int av) = .ok (.int av') := by
+              rw [castVal_int_notPointer hnpt]
+              exact hv
+            have hcastB : castVal b.ty b.ty.promote (.int bv) = .ok (.int bv') := by
+              rw [castVal_int_notPointer hnpb]
+              exact hv'
+            simp [evalExpr, iha av hav env m, ihb bv hbv env m, hcastA, hcastB, hr]
           · simp at h
         · simp at h
       · simp at h
@@ -606,7 +655,11 @@ theorem constEval_sound : ∀ (e : SExpr) (n : Int), constEval e = some n →
         · rename_i r hr
           simp only [Option.some.injEq] at h
           subst h
-          simp [evalExpr, iha av hav env m, castVal, hr]
+          have hnp : t.isPointer = false := val_cast_int_ok_notPointer hr
+          have hcast : castVal a.ty t (.int av) = .ok (.int r) := by
+            rw [castVal_int_notPointer hnp]
+            exact hr
+          simp [evalExpr, iha av hav env m, hcast]
         · simp at h
   | addrOfIndex a i t iha ihi =>
       intro n h env m
@@ -689,12 +742,18 @@ def externCallExec (env : Env) (m : Mem) (name : String) (args : List SExpr) :
 
 /-- A registry-aware library call's heap transition over already-converted
 argument values: a modeled entry runs its transition on the evaluated values;
-an opaque or absent entry has no executable transition and faults
-`undefinedValue`. -/
+a modeled-partial entry returns its returning branch or maps its declared
+abort to `undefinedValue`; an opaque or absent entry has no executable
+transition and faults `undefinedValue`. -/
 def externExecWith (R : ExternRegistry) (name : String) (m : Mem) (vs : List Val) :
     Except Fault (Mem × Val) :=
   match R.lookup name with
   | some (.modeled _ _ exec _) => exec vs m
+  | some (.modeledPartial _ _ exec _) =>
+      match exec vs m with
+      | .ok (.returns m' v) => .ok (m', v)
+      | .ok .aborts => .error .undefinedValue
+      | .error f => .error f
   | _ => .error .undefinedValue
 
 /-- A registry-aware library call's heap outcome: resolve the call through
@@ -1327,6 +1386,22 @@ theorem externExecWith_modeled_post {R : ExternRegistry} {name : String} {c : Ex
   simp only [Except.ok.injEq, Prod.mk.injEq] at hexec
   obtain ⟨rfl, rfl⟩ := hexec
   exact hpost0
+
+/-- A modeled-partial registry call satisfying the contract's precondition and
+returning a result is not a declared abort and satisfies the contract's
+postcondition. -/
+theorem externExecWith_modeledPartial_post {R : ExternRegistry} {name : String} {c : ExternContract} {h : c.trust = .modeled} {exec : List Val → Mem → Except Fault ExternRun} {sound : ∀ args m, c.pre args m = true → (exec args m = .ok .aborts ∧ c.aborts args m ∧ ¬ ∃ v m', c.post args m v m') ∨ (∃ v m', exec args m = .ok (.returns m' v) ∧ ¬ c.aborts args m ∧ c.post args m v m')} {vs : List Val} {m m' : Mem} {v : Val} (hlookup : R.lookup name = some (.modeledPartial c h exec sound)) (hpre : c.pre vs m = true) (hexec : externExecWith R name m vs = .ok (m', v)) : ¬ c.aborts vs m ∧ c.post vs m v m' := by
+  unfold externExecWith at hexec
+  rw [hlookup] at hexec
+  simp only at hexec
+  rcases sound vs m hpre with ⟨hab, _, _⟩ | ⟨v0, m0, hret0, hnoab, hpost⟩
+  · rw [hab] at hexec
+    simp only at hexec
+    cases hexec
+  · rw [hret0] at hexec
+    simp only [Except.ok.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨rfl, rfl⟩ := hexec
+    exact ⟨hnoab, hpost⟩
 
 /-- An opaque registry call takes a successful step under an explicit
 realization hypothesis of its contract, yielding the postcondition witness and

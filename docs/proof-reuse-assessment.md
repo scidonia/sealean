@@ -119,7 +119,7 @@ Paths are relative to `Sealean/`; anchors are on the final tree.
   | `Proofs/Hoare.lean` | 6 | `Proofs/Hoare.lean:15` |
   | `Contracts/Frame.lean` | 4 | `Contracts/Frame.lean:21` |
   | `C/Source/HelperRuns.lean` | 4 | `C/Source/HelperRuns.lean:13815` |
-  | `C/Source/Theorem.lean` | 3 | `C/Source/Theorem.lean:67` |
+  | `C/Source/Theorem.lean` | 3 | `C/Source/Theorem.lean:43` |
   | `Checks.lean` | 2 | `Checks.lean:376` |
   | `C/Source/Public.lean` | 2 | `C/Source/Public.lean:81` |
   | `Semantics/Call.lean` | 1 | `Semantics/Call.lean:141` |

@@ -172,29 +172,31 @@ private def expectedFormat : Program where
     [ { name := "write_mapping", ret := .void,
         params := [("pos", .ptr .u8), ("end", .ptr .u8),
                    ("mappings", mapRangePtr), ("ranges", .u64)],
-        body := chain
-          [ .decl "idx" .u64 (.undef .u64),
-            .decl "mapping" mapRangePtr (.undef mapRangePtr),
-            .assign (.var "mapping" mapRangePtr) (.var "mappings" mapRangePtr),
-            .seq (.assign (.var "idx" .u64) (.num 0 .int))
-              (.loop (.cmp .lt (.var "idx" .u64) (.var "ranges" .u64))
-                (.seq
-                  (.block (.seq
-                    (.declArray formatLocal .u8 13 (some formatBytes))
-                    (.externCall "seprintf"
-                      [ .var "pos" (.ptr .u8), .var "end" (.ptr .u8),
-                        .addrOfIndex (.var formatLocal (.array .u8 13))
-                          (.num 0 .int) (.ptr .u8),
-                        .fieldLoad (.var "mapping" mapRangePtr) "upper" 0 .u64,
-                        .fieldLoad (.var "mapping" mapRangePtr) "lower" 8 .u64,
-                        .fieldLoad (.var "mapping" mapRangePtr) "count" 16 .u64 ]
-                      (some ("pos", .ptr .u8)))))
+        body := .seq
+          (chain
+            [ .decl "idx" .u64 (.undef .u64),
+              .decl "mapping" mapRangePtr (.undef mapRangePtr),
+              .assign (.var "mapping" mapRangePtr) (.var "mappings" mapRangePtr),
+              .seq (.assign (.var "idx" .u64) (.num 0 .int))
+                (.loop (.cmp .lt (.var "idx" .u64) (.var "ranges" .u64))
                   (.seq
-                    (.assign (.var "idx" .u64)
-                      (.arith .add (.var "idx" .u64) (.num 1 .int) .u64))
-                    (.assign (.var "mapping" mapRangePtr)
-                      (.addrOfIndex (.var "mapping" mapRangePtr)
-                        (.num 1 .int) mapRangePtr))))) ] } ]
+                    (.block (.seq
+                      (.declArray formatLocal .u8 13 (some formatBytes))
+                      (.externCall "seprintf"
+                        [ .var "pos" (.ptr .u8), .var "end" (.ptr .u8),
+                          .addrOfIndex (.var formatLocal (.array .u8 13))
+                            (.num 0 .int) (.ptr .u8),
+                          .fieldLoad (.var "mapping" mapRangePtr) "upper" 0 .u64,
+                          .fieldLoad (.var "mapping" mapRangePtr) "lower" 8 .u64,
+                          .fieldLoad (.var "mapping" mapRangePtr) "count" 16 .u64 ]
+                        (some ("pos", .ptr .u8)))))
+                    (.seq
+                      (.assign (.var "idx" .u64)
+                        (.arith .add (.var "idx" .u64) (.num 1 .int) .u64))
+                      (.assign (.var "mapping" mapRangePtr)
+                        (.addrOfIndex (.var "mapping" mapRangePtr)
+                          (.num 1 .int) mapRangePtr))))) ])
+          (.ret none) } ]
 
 private def admitProgramRow (path src : String) (expected : Program) :
     Except String Unit := do
@@ -318,7 +320,7 @@ private def checkRefusal (row : RefusalRow) : IO (Except String Unit) := do
 private def manifestData (text : String) : List String :=
   ((text.splitOn "\n").drop 1).filter (fun l => !l.isEmpty)
 
-private def expectedRefusalRows : Nat := 14
+private def expectedRefusalRows : Nat := 13
 
 private def runRefusals (t0 : Tally) : IO (Except UInt32 Tally) := do
   match (← readFileOr refusalManifestPath) with

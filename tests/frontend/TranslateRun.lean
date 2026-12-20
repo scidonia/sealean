@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --directives | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --structural | --docs | --directives | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -19,6 +19,15 @@
   that the source checker accepts, requires the program checker to refuse a
   literal annotated with the wrong type, and requires the structural
   comparator to reject the perturbed unit.
+  `--subset` reads `subset/manifest.tsv` and runs each listed fixture: an
+  admitted fixture parses, translates to its expected program and passes the
+  source checker, and a refused fixture parses and has its translation refused
+  at the manifest's kind, constructor and position.
+  `--structural` checks the stable named diagnostics of the excluded
+  structural forms: the exact detail of the struct-definition, anonymous-struct,
+  dot-member and pointer-depth refusals, the preserved unknown-tag and
+  by-value struct details, the parser's `_Atomic` qualifier and type refusals,
+  and the direct-construction `Q_Atomic`/`TSpec_Atomic` translation refusals.
   `--docs` reads `refusal/manifest.tsv` and `docs/planning/c-frontend.md` and
   requires the page to state every distinct manifest construct, every admitted
   C spelling, and every `STy` constructor name the adapter uses; a control
@@ -30,7 +39,7 @@
   `Translate.translateUnit`, and requires each manifest refusal to carry its
   manifest kind, construct and mapped position.
 
-  With no argument all six groups run. Rows are `PASS <row>` or
+  With no argument all eight groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -79,6 +88,8 @@ private inductive Mode where
   | unit
   | refusals
   | controls
+  | subset
+  | structural
   | docs
   | directives
 
@@ -87,14 +98,16 @@ private inductive Request where
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --directives | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --structural | --docs | --directives | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .docs, .directives])
+  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .subset, .structural, .docs, .directives])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
   | ["--refusals"] => .ok (.run [.refusals])
   | ["--controls"] => .ok (.run [.controls])
+  | ["--subset"] => .ok (.run [.subset])
+  | ["--structural"] => .ok (.run [.structural])
   | ["--docs"] => .ok (.run [.docs])
   | ["--directives"] => .ok (.run [.directives])
   | ["--help"] => .ok .help
@@ -181,7 +194,7 @@ typed term each admitted form denotes. -/
 private def expectedAdmitted : Program where
   funcs :=
     [ { name := "sink", ret := .void, params := [("n", .u64)],
-        body := .skip },
+        body := .ret none },
       { name := "id", ret := .u64, params := [("n", .u64)],
         body := .ret (some (.var "n" .u64)) },
       { name := "f", ret := .u64, params := [("a", .ptr .u64), ("n", .u64)],
@@ -1341,6 +1354,601 @@ private def runDirectives (t0 : Tally) : IO (Except UInt32 Tally) := do
   | _, _, .error e, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
   | _, _, _, .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
 
+/-! ## subset rows
+
+The subset fixtures exercise the admitted forms and the typing-enforced
+refusals the adapter's source subset promises. Each row is named in
+`subset/manifest.tsv`: an `admit` row must parse, translate to its expected
+program and pass the source checker; a `refuse` row must parse and have its
+translation refused at the manifest's kind, constructor and position. -/
+
+private structure SubsetRow where
+  row : String
+  fixture : String
+  expect : String
+  kind : String
+  construct : String
+  file : String
+  line : Nat
+  col : Nat
+
+private def subsetManifestPath : String :=
+  "tests/frontend/subset/manifest.tsv"
+
+private def parseSubsetRow (text : String) : Except String SubsetRow :=
+  match text.splitOn "\t" with
+  | [row, fixture, expect, kind, construct, file, lineNo, colNo] =>
+    if expect == "admit" then
+      if kind == "-" && construct == "-" && file == "-" &&
+          lineNo == "-" && colNo == "-" then
+        .ok { row, fixture, expect, kind := "", construct := "",
+              file := "", line := 0, col := 0 }
+      else
+        .error s!"admit row {row} has non-placeholder refusal fields"
+    else if expect == "refuse" then
+      match lineNo.toNat?, colNo.toNat? with
+      | some line, some col =>
+        if row.isEmpty || fixture.isEmpty || kind.isEmpty ||
+            construct.isEmpty || file.isEmpty || line == 0 || col == 0 then
+          .error s!"malformed subset row {row}"
+        else
+          .ok { row, fixture, expect, kind, construct, file, line, col }
+      | _, _ => .error s!"malformed position in subset row {row}"
+    else
+      .error s!"unknown subset expectation {expect} in row {row}"
+  | _ => .error s!"malformed subset row: {text}"
+
+/-- The expected program of the admitted subset fixtures, by row name. -/
+private def expectedSubsetProgram : String → Option Program
+  | "string-arg" =>
+    some
+      { funcs :=
+        [ { name := "log_msg", ret := .void,
+            params := [("msg", .ptr .u8)],
+            body := .ret none },
+          { name := "notify", ret := .void, params := [],
+            body := .seq
+              (.block (.seq
+                (.declArray "@str:2:29" .u8 3
+                  (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+                (.call "log_msg"
+                  [.addrOfIndex (.var "@str:2:29" (.array .u8 3))
+                    (.num 0 .int) (.ptr .u8)]
+                  none)))
+              (.ret none) } ] }
+  | "return-call" =>
+    some
+      { funcs :=
+        [ { name := "id", ret := .int, params := [("x", .int)],
+            body := .ret (some (.var "x" .int)) },
+          { name := "f", ret := .int, params := [("x", .int)],
+            body := .block (.seq
+              (.decl "@ret:id:2:25" .int (.undef .int))
+              (.seq
+                (.call "id" [.var "x" .int] (some ("@ret:id:2:25", .int)))
+                (.ret (some (.var "@ret:id:2:25" .int))))) } ] }
+  | "return-call-extern" =>
+    some
+      { funcs :=
+        [ { name := "check", ret := .u8,
+            params := [("p", .ptr .u8), ("lo", .u64), ("count", .u64)],
+            body := .block (.seq
+              (.decl "@ret:have_sub_uids:1:92" .u8 (.undef .u8))
+              (.seq
+                (.externCall "have_sub_uids"
+                  [.var "p" (.ptr .u8), .var "lo" .u64, .var "count" .u64]
+                  (some ("@ret:have_sub_uids:1:92", .u8)))
+                (.ret (some (.var "@ret:have_sub_uids:1:92" .u8))))) } ] }
+  | "return-call-malloc" =>
+    some
+      { funcs :=
+        [ { name := "alloc", ret := .ptr .u8,
+            params := [("n", .u64)],
+            body := .block (.seq
+              (.decl "@ret:malloc:1:54" (.ptr .void) (.undef (.ptr .void)))
+              (.seq
+                (.externCall "malloc" [.var "n" .u64]
+                  (some ("@ret:malloc:1:54", .ptr .void)))
+                (.ret (some (.var "@ret:malloc:1:54" (.ptr .void)))))) } ] }
+  | "return-call-void" =>
+    some
+      { funcs :=
+        [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
+            body := .ret none },
+          { name := "notify", ret := .void, params := [("msg", .ptr .u8)],
+            body := .block (.seq
+              (.call "log_msg" [.var "msg" (.ptr .u8)] none)
+              (.ret none)) } ] }
+  | "return-call-string" =>
+    some
+      { funcs :=
+        [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
+            body := .ret none },
+          { name := "notify", ret := .void, params := [],
+            body := .block (.seq
+              (.declArray "@str:2:36" .u8 3
+                (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+              (.seq
+                (.call "log_msg"
+                  [.addrOfIndex (.var "@str:2:36" (.array .u8 3))
+                    (.num 0 .int) (.ptr .u8)]
+                  none)
+                (.ret none))) } ] }
+  | "postincr-assign" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq
+                (.seq (.decl "x" .int (.undef .int))
+                  (.seq (.decl "y" .int (.undef .int))
+                    (.block (.seq
+                      (.decl "@post:1:35" .int (.var "y" .int))
+                      (.seq
+                        (.assign (.var "y" .int)
+                          (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                        (.assign (.var "x" .int)
+                          (.var "@post:1:35" .int)))))))
+                (.ret none) } ] }
+  | "postincr-decl" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq
+                (.seq (.decl "y" .int (.undef .int))
+                  (.seq
+                    (.seq
+                      (.decl "@post:1:32" .int (.var "y" .int))
+                      (.assign (.var "y" .int)
+                        (.arith .add (.var "y" .int) (.num 1 .int) .int)))
+                    (.decl "x" .int (.var "@post:1:32" .int))))
+                (.ret none) } ] }
+  | "postincr-if" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [("n", .int)],
+            body :=
+              .seq
+                (.seq (.decl "i" .int (.undef .int))
+                  (.block (.seq
+                    (.decl "@post:1:29" .int (.var "i" .int))
+                    (.seq
+                      (.assign (.var "i" .int)
+                        (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                      (.ite
+                        (.cmp .lt (.var "@post:1:29" .int) (.var "n" .int))
+                        (.assign (.var "i" .int) (.num 0 .int))
+                        .skip)))))
+                (.ret none) } ] }
+  | "postincr-index" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq
+                (.seq (.declArray "a" .u8 2 none)
+                  (.seq (.decl "i" .int (.undef .int))
+                    (.seq (.decl "v" .int (.undef .int))
+                      (.block (.seq
+                        (.decl "@post:1:53" .int (.var "i" .int))
+                        (.seq
+                          (.assign (.var "i" .int)
+                            (.arith .add (.var "i" .int) (.num 1 .int) .int))
+                          (.assign
+                            (.index (.var "a" (.array .u8 2))
+                              (.var "@post:1:53" .int) .u8)
+                            (.var "v" .int))))))))
+                (.ret none) } ] }
+  | "postincr-return" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .int, params := [],
+            body :=
+              .seq (.decl "y" .int (.undef .int))
+                (.block (.seq
+                  (.decl "@post:1:30" .int (.var "y" .int))
+                  (.seq
+                    (.assign (.var "y" .int)
+                      (.arith .add (.var "y" .int) (.num 1 .int) .int))
+                    (.ret (some (.var "@post:1:30" .int)))))) } ] }
+  | "postincr-pointer" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .ptr .u8, params := [("p", .ptr .u8)],
+            body :=
+              .block (.seq
+                (.decl "@post:1:46" (.ptr .u8) (.var "p" (.ptr .u8)))
+                (.seq
+                  (.assign (.var "p" (.ptr .u8))
+                    (.addrOfIndex (.var "p" (.ptr .u8)) (.num 1 .int)
+                      (.ptr .u8)))
+                  (.ret (some (.var "@post:1:46" (.ptr .u8)))))) } ] }
+  | "postincr-field" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .u64,
+            params := [("m", .ptr (.struct "map_range" 24 8))],
+            body :=
+              .block (.seq
+                (.decl "@post:1:55" .u64
+                  (.fieldLoad (.var "m" (.ptr (.struct "map_range" 24 8)))
+                    "upper" 0 .u64))
+                (.seq
+                  (.assign
+                    (.index
+                      (.addrOfField
+                        (.var "m" (.ptr (.struct "map_range" 24 8)))
+                        "upper" 0 (.ptr .u64))
+                      (.num 0 .int) .u64)
+                    (.arith .add
+                      (.index
+                        (.addrOfField
+                          (.var "m" (.ptr (.struct "map_range" 24 8)))
+                          "upper" 0 (.ptr .u64))
+                        (.num 0 .int) .u64)
+                      (.num 1 .int) .u64))
+                  (.ret (some (.var "@post:1:55" .u64))))) } ] }
+  | "null-ptr" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq
+                (.seq
+                  (.decl "p" (.ptr .u64)
+                    (.cast (.num 0 .int) (.ptr .u64)))
+                  (.seq
+                    (.decl "q" (.ptr .u8)
+                      (.cast (.num 0 .int) (.ptr .u8)))
+                    (.seq
+                      (.decl "v" (.ptr .void)
+                        (.cast (.num 0 .int) (.ptr .void)))
+                      (.seq
+                        (.assign (.var "p" (.ptr .u64))
+                          (.cast (.num 0 .int) (.ptr .u64)))
+                        (.assign (.var "v" (.ptr .void))
+                          (.cast (.num 0 .int) (.ptr .void)))))))
+                (.ret none) } ] }
+  | "null-cmp" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .int, params := [("p", .ptr .u64)],
+            body :=
+              .seq
+                (.decl "a" .int
+                  (.un .not (.var "p" (.ptr .u64)) .int))
+                (.seq
+                  (.decl "b" .int
+                    (.un .not (.un .not (.var "p" (.ptr .u64)) .int) .int))
+                  (.seq
+                    (.decl "c" .int
+                      (.un .not (.var "p" (.ptr .u64)) .int))
+                    (.ret (some
+                      (.arith .add
+                        (.arith .add (.var "a" .int) (.var "b" .int) .int)
+                        (.var "c" .int) .int))))) } ] }
+  | "null-cond" =>
+    some
+      { funcs :=
+        [ { name := "pickA", ret := .ptr .u8,
+            params := [("c", .int), ("p", .ptr .u8)],
+            body := .ret (some
+              (.cond (.var "c" .int) (.var "p" (.ptr .u8))
+                (.cast (.num 0 .int) (.ptr .u8)) (.ptr .u8))) },
+          { name := "pickB", ret := .ptr .u8,
+            params := [("c", .int), ("p", .ptr .u8)],
+            body := .ret (some
+              (.cond (.var "c" .int) (.cast (.num 0 .int) (.ptr .u8))
+                (.var "p" (.ptr .u8)) (.ptr .u8))) } ] }
+  | "null-arg" =>
+    some
+      { funcs :=
+        [ { name := "id", ret := .ptr .u64, params := [("p", .ptr .u64)],
+            body := .ret (some (.var "p" (.ptr .u64))) },
+          { name := "call_zero", ret := .ptr .u64, params := [],
+            body := .block (.seq
+              (.decl "@ret:id:2:43" (.ptr .u64) (.undef (.ptr .u64)))
+              (.seq
+                (.call "id" [.cast (.num 0 .int) (.ptr .u64)]
+                  (some ("@ret:id:2:43", .ptr .u64)))
+                (.ret (some (.var "@ret:id:2:43" (.ptr .u64)))))) },
+          { name := "release_zero", ret := .void, params := [],
+            body :=
+              .seq
+                (.externCall "free"
+                  [.cast (.num 0 .int) (.ptr .void)] none)
+                (.ret none) } ] }
+  | "null-return" =>
+    some
+      { funcs :=
+        [ { name := "empty", ret := .ptr .u8, params := [],
+            body := .ret (some
+              (.cast (.num 0 .int) (.ptr .u8))) } ] }
+  | "helper" =>
+    some
+      { funcs :=
+        [ { name := "store_upper", ret := .ptr .u64,
+            params := [("m", .ptr (.struct "map_range" 24 8)), ("n", .u64)],
+            body :=
+              .seq
+                (.ite
+                  (.un .not
+                    (.var "m" (.ptr (.struct "map_range" 24 8))) .int)
+                  (.ret (some (.cast (.num 0 .int) (.ptr .u64))))
+                  .skip)
+                (.seq
+                  (.assign
+                    (.index
+                      (.addrOfField
+                        (.var "m" (.ptr (.struct "map_range" 24 8)))
+                        "upper" 0 (.ptr .u64))
+                      (.num 0 .int) .u64)
+                    (.var "n" .u64))
+                  (.ret (some
+                    (.addrOfField
+                      (.var "m" (.ptr (.struct "map_range" 24 8)))
+                      "upper" 0 (.ptr .u64))))) },
+          { name := "alloc_range", ret := .ptr .u64, params := [("n", .u64)],
+            body := .block (.seq
+              (.decl "@ret:malloc:8:60" (.ptr .void) (.undef (.ptr .void)))
+              (.seq
+                (.externCall "malloc"
+                  [.arith .mul (.var "n" .u64) (.num 24 .int) .u64]
+                  (some ("@ret:malloc:8:60", .ptr .void)))
+                (.ret (some
+                  (.var "@ret:malloc:8:60" (.ptr .void)))))) },
+          { name := "release", ret := .void,
+            params := [("p", .ptr .u64)],
+            body :=
+              .seq
+                (.externCall "free" [.var "p" (.ptr .u64)] none)
+                (.ret none) } ] }
+  | _ => none
+
+private def subsetAdmitRow (row : SubsetRow) (src : String) :
+    Except String Unit := do
+  let tu ←
+    match parseUnit row.fixture src with
+    | .ok tu => pure tu
+    | .error e =>
+      throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+  let p ←
+    match translateUnit tu with
+    | .ok p => pure p
+    | .error e =>
+      throw s!"translate {errorKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+  if !checkProgram p then
+    throw "checkProgram is false"
+  match expectedSubsetProgram row.row with
+  | some expected =>
+    if p != expected then
+      throw s!"translated program differs from the expected program: {repr p}"
+    else pure ()
+  | none => throw s!"no expected program defined for subset row {row.row}"
+
+private def subsetRefuseRow (row : SubsetRow) (src : String) :
+    Except String Unit := do
+  match parseUnit row.fixture src with
+  | .error e =>
+    throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+  | .ok tu =>
+    match translateUnit tu with
+    | .ok _ => throw "snippet translated instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{errorKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if errorKindName e.kind != row.kind then
+        throw s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != row.construct then
+        throw s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        throw s!"position: observed {observed}, wanted {wanted}"
+      else if e.detail.isEmpty then
+        throw "refusal detail is empty"
+      else pure ()
+
+private def checkSubsetRow (row : SubsetRow) : IO (Except String Unit) := do
+  let path := "tests/frontend/" ++ row.fixture ++ ".i"
+  match (← readFileOr path) with
+  | .error e => pure (.error e)
+  | .ok src =>
+    pure (if row.expect == "admit" then subsetAdmitRow row src
+          else subsetRefuseRow row src)
+
+private def runSubset (t0 : Tally) : IO (Except UInt32 Tally) := do
+  match (← readFileOr subsetManifestPath) with
+  | .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | .ok text =>
+    let data := (text.splitOn "\n").drop 1 |>.filter (fun l => !l.isEmpty)
+    if data.isEmpty then
+      let t ← failRow t0 "subset manifest"
+        "no rows in tests/frontend/subset/manifest.tsv"
+      pure (.ok t)
+    else do
+      let mut t := t0
+      for line in data do
+        match parseSubsetRow line with
+        | .error e => t ← failRow t "subset manifest" e
+        | .ok row =>
+          t ← pureRow t ("subset-" ++ row.row) (← checkSubsetRow row)
+      pure (.ok t)
+
+/-! ## structural rows
+
+The structural rows pin the stable named diagnostics of the excluded
+structural forms: the exact detail strings for the struct-definition,
+anonymous-struct, dot-member and pointer-depth refusals, the preserved
+unknown-tag and by-value struct details, the parser's `_Atomic` qualifier and
+type refusals, and the `Q_Atomic`/`TSpec_Atomic` translation refusals reached by
+injecting the qualifier or specifier into a parsed empty function. -/
+
+private structure StructuralRow where
+  row : String
+  path : String
+  inputPath : String
+  /-- `"parse"` for a parser refusal, `"translate"` for a translation refusal. -/
+  stage : String
+  kind : String
+  construct : String
+  file : String
+  line : Nat
+  col : Nat
+  /-- The exact translation detail, or `none` to require a non-empty detail. -/
+  detail : Option String
+  /-- The `_Atomic` form injected into the parsed unit, if any. -/
+  inject : String := ""
+
+private def structuralRows : List StructuralRow :=
+  [ { row := "struct-definition",
+      path := "tests/frontend/refusal/struct-definition.c.i",
+      inputPath := "refusal/struct-definition.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_struct",
+      file := "refusal/struct-definition.c", line := 1, col := 16,
+      detail := some "struct definition is outside the admitted source subset" },
+    { row := "anonymous-struct",
+      path := "tests/frontend/refusal/anonymous-struct.c.i",
+      inputPath := "refusal/anonymous-struct.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_struct",
+      file := "refusal/anonymous-struct.c", line := 1, col := 16,
+      detail := some "anonymous struct is outside the admitted source subset" },
+    { row := "memberof-statement",
+      path := "tests/frontend/refusal/memberof.c.i",
+      inputPath := "refusal/memberof.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "CabsEmemberof",
+      file := "refusal/memberof.c", line := 1, col := 24,
+      detail := some "dot member access is outside the admitted source subset" },
+    { row := "memberof-address",
+      path := "tests/frontend/structural/dot-member-address.c.i",
+      inputPath := "structural/dot-member-address.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "CabsEmemberof",
+      file := "structural/dot-member-address.c", line := 1, col := 25,
+      detail := some "dot member access is outside the admitted source subset" },
+    { row := "memberof-postincr",
+      path := "tests/frontend/structural/dot-member-postincr.c.i",
+      inputPath := "structural/dot-member-postincr.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "CabsEmemberof",
+      file := "structural/dot-member-postincr.c", line := 1, col := 24,
+      detail := some "dot member access is outside the admitted source subset" },
+    { row := "pointer-depth",
+      path := "tests/frontend/refusal/ptr-depth2.c.i",
+      inputPath := "refusal/ptr-depth2.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "PDecl",
+      file := "refusal/ptr-depth2.c", line := 1, col := 21,
+      detail := some "pointer depth two or more" },
+    { row := "struct-tag-unknown",
+      path := "tests/frontend/refusal/struct-type.c.i",
+      inputPath := "refusal/struct-type.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_struct",
+      file := "refusal/struct-type.c", line := 1, col := 16,
+      detail := some "struct tag S is outside the layout registry" },
+    { row := "struct-object",
+      path := "tests/frontend/structural/struct-object.c.i",
+      inputPath := "structural/struct-object.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "Declaration_base",
+      file := "structural/struct-object.c", line := 1, col := 27,
+      detail := some "a struct-typed object declaration" },
+    { row := "atomic-qual-parse",
+      path := "tests/parser/refusal/atomic-qual.c.i",
+      inputPath := "refusal/atomic-qual.c", stage := "parse",
+      kind := "unsupportedConstruct", construct := "Q_Atomic",
+      file := "refusal/atomic-qual.c", line := 1, col := 1, detail := none },
+    { row := "atomic-type-parse",
+      path := "tests/parser/refusal/atomic-type.c.i",
+      inputPath := "refusal/atomic-type.c", stage := "parse",
+      kind := "unsupportedConstruct", construct := "TSpec_Atomic",
+      file := "refusal/atomic-type.c", line := 1, col := 1, detail := none },
+    { row := "atomic-qual-translate",
+      path := "tests/frontend/structural/atomic-base.c.i",
+      inputPath := "structural/atomic-base.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "Q_Atomic",
+      file := "structural/atomic-base.c", line := 1, col := 1,
+      detail := none, inject := "qual" },
+    { row := "atomic-type-translate",
+      path := "tests/frontend/structural/atomic-base.c.i",
+      inputPath := "structural/atomic-base.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_Atomic",
+      file := "structural/atomic-base.c", line := 1, col := 1,
+      detail := none, inject := "type" } ]
+
+/-- Inject an `_Atomic` qualifier or specifier into the parsed empty function's
+declaration specifiers, so the translation refusal path for a directly
+constructed Cabs node is exercised. -/
+private def injectAtomic (which : String) : translation_unit → translation_unit
+  | .TUnit [.EDecl_func (.FunDef loc attrs specs dcl body)] =>
+    match which with
+    | "qual" =>
+      .TUnit [.EDecl_func (.FunDef loc attrs
+        { specs with type_qualifiers := specs.type_qualifiers ++ [.Q_Atomic] }
+        dcl body)]
+    | "type" =>
+      let tn : type_name := .Type_name (.Attrs []) [] [] [] none
+      .TUnit [.EDecl_func (.FunDef loc attrs
+        { specs with type_specifiers :=
+            specs.type_specifiers ++ [.TSpec loc (.TSpec_Atomic tn)] }
+        dcl body)]
+    | _ =>
+      .TUnit [.EDecl_func (.FunDef loc attrs specs dcl body)]
+  | tu => tu
+
+private def checkStructuralRow (row : StructuralRow) (src : String) :
+    Except String Unit :=
+  if row.stage == "parse" then
+    match parseUnit row.inputPath src with
+    | .ok _ => .error "snippet parsed instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{parseKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if parseKindName e.kind != row.kind then
+        .error s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != row.construct then
+        .error s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        .error s!"position: observed {observed}, wanted {wanted}"
+      else .ok ()
+  else do
+    let tu ←
+      match parseUnit row.inputPath src with
+      | .ok tu => pure tu
+      | .error e =>
+        throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+    match translateUnit (injectAtomic row.inject tu) with
+    | .ok _ => throw "snippet translated instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{errorKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if errorKindName e.kind != row.kind then
+        throw s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != row.construct then
+        throw s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        throw s!"position: observed {observed}, wanted {wanted}"
+      else
+        match row.detail with
+        | some detail =>
+          if e.detail != detail then
+            throw s!"detail: observed {repr e.detail}, wanted {repr detail}"
+          else pure ()
+        | none =>
+          if e.detail.isEmpty then
+            throw "refusal detail is empty"
+          else pure ()
+
+private def runStructural (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let mut t := t0
+  let mut setupError := false
+  for row in structuralRows do
+    match (← readFileOr row.path) with
+    | .error e => IO.eprintln s!"setup: {e}"; setupError := true
+    | .ok src => t ← pureRow t ("structural-" ++ row.row) (checkStructuralRow row src)
+  if setupError then pure (.error 2) else pure (.ok t)
+
 end TranslateRun
 
 def main (args : List String) : IO UInt32 := do
@@ -1369,6 +1977,14 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .controls =>
         match (← TranslateRun.runControls t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .subset =>
+        match (← TranslateRun.runSubset t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .structural =>
+        match (← TranslateRun.runStructural t) with
         | .ok t' => t := t'
         | .error code => return code
       | .docs =>

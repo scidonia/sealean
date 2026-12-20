@@ -48,6 +48,8 @@ Boundary: `bash tests/coverage-c/check.sh --source`.
 | `source-array-uninit-fault` | `uint8_t a[2]; return a[0];` faults `uninitializedRead` | `declArrayExec` zero-fills an absent initializer |
 | `source-array-decay` | an array passes to `memcpy` and to a `uint8_t *` local; the decayed read returns 8 | the decision-procedure branch of `Assignable`/`LibAssignable` is deleted with its dead proof branch (deleting the constructor instead breaks `assignable_sound`/`libAssignable_sound`); `castVal` faults the array-to-pointer conversion only as an explicit `.error .invalidCast`, since removing its pass-through is inert because `Val.cast` passes a pointer through |
 | `source-array-element-reject` | a pointer initializer for an integral element and an array lvalue assignment are refused; the matching integral initializer is accepted | `initTypingB` accepts any element type, or the not-array test is dropped at `checkLValue.var` (`Typing.lean:860`) with that rule's premise and proof branch (`LValueTyping.var` dropping the premise alone is judgment-only and inert on `checkProgram`) |
+| `source-post-inc-value-run` | the `x = y++` unit translates, infers and executes: `old_value` returns the pre-increment value 5 and `new_value` returns the incremented value 6, so the hoisted old-value temporary and the increment are both observed | the expression post-increment lowering drops the `.assignOp .add` prelude step or binds the `@post` temporary after incrementing, so the old or new value differs |
+| `source-null-pointer-run` | `(.cast (.num 0 .int) (.ptr .u8))` is typed, evaluates to `.ptr 0 0`, is false under `!` and a nonzero integer-to-pointer cast is refused; the translated null fixture executes: `p_value` returns `.ptr 0 0`, `p_is_null` returns 1 and `p_not_null` returns 0 | `castVal` converts `.int 0` to `.int 0` instead of `.ptr 0 0` for a pointer destination, or `castableExprBool` accepts a nonzero integer-to-pointer cast, or the comparison lowering drops a `!` so the truth value differs |
 
 ## COV2 — adapter admit rows
 
@@ -57,7 +59,10 @@ focused preprocessed unit from `tests/coverage-c/units/`, parses it with
 `Sealean.C.Frontend.Translate.translateUnit`, requires `checkProgram` true, and
 compares the whole emitted `Program` with a literal in
 `tests/coverage-c/CoverageRun.lean`. A mapping that silently narrows a form
-fails the whole-literal comparison rather than passing on shape.
+fails the whole-literal comparison rather than passing on shape. Every void
+function expected literal carries the adapter's normalized terminal `.ret none`:
+an empty body becomes `.ret none`, and a non-empty body whose right spine does
+not already end in `.ret none` is wrapped as `.seq body (.ret none)`.
 
 | row | unit | observable |
 | --- | --- | --- |
@@ -71,11 +76,14 @@ fails the whole-literal comparison rather than passing on shape.
 | `admit-alignof` | `admit-alignof.c.i` | `_Alignof(unsigned int)` becomes `.alignofType .u32` |
 | `admit-offsetof` | `admit-offsetof.c.i` | `offsetof(struct Wal, hdr)` becomes `.offsetofField (.struct "Wal" 144 8) "hdr" 72` |
 | `admit-char` | `admit-char.c.i` | `'A'` and `'\n'` become `.num 65 .int` and `.num 10 .int` |
-| `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement: the body is `.skip` |
+| `admit-static-accept` | `admit-static-accept.c.i` | a true static assertion emits no statement, and the void body normalizes to `.ret none` |
 | `admit-file-static` | `admit-file-static.c.i` | a true file-scope static assertion emits no program object: the emitted program is the following function alone |
 | `admit-combined` | `admit-combined.c.i` | one unit exercises a partial array, a character initializer, a `for` with an inc update, a `sizeof` declaration and a true static assertion, and the whole literal names every step |
 | `admit-update-arms` | `admit-update-arms.c.i` | statement-position `x++`, `x--` and `x -= 2;` become the `.add`, `.sub` and two-subtracted `.sub` steps of the lowering, compared as a whole `Program` literal |
 | `admit-pointer-sub` | `admit-pointer-sub.c.i` | statement-position pointer `p -= 1;` becomes `p = &p[-1]`, compared as a whole `Program` literal |
+| `admit-post-inc-value` | `admit-post-inc-value.c.i` | two functions with `x = y++` lower the prelude `.decl "@post:<line>:<col>"` and `.assignOp .add` before the assignment, compared as a whole `Program` literal |
+| `admit-null-pointer` | `admit-null-pointer.c.i` | a conditional null arm is cast to the pointer arm type, `return 0` in a pointer function becomes `.cast (.num 0 .int) (.ptr .u8)`, and pointer initializers, assignments and a `free(0)` argument are wrapped in explicit casts to their pointer destinations, compared as a whole `Program` literal |
+| `admit-helper` | `admit-helper.c.i` | an explicit-layout helper checks `m == 0` as `!m`, returns a cast zero, stores through `m->upper` at offset 0 and returns its field address, and lowers `return malloc(n * 24)` and `free(p)` to `.externCall`s with the normalized void return, compared as a whole `Program` literal |
 
 Each row's expected failure is its own `FAIL <row>` line: a mapped-form mutation
 fails at `translated program differs from the expected literal`, while the
@@ -173,10 +181,12 @@ Boundary: `bash tests/coverage-c/check.sh --docs`. The row reads
 `docs/planning/c-coverage.md` and requires every recorded token: the rule names
 `SStmt.block`, `SStmt.declArray`, `SExpr.sizeofType`, `SExpr.sizeofExpr`,
 `SExpr.alignofType`, `SExpr.offsetofField`, `constEval`, `SStmt.forLoop`,
-`Assignable.decay`, `LibAssignable.objArray` and `declArrayExec`, and the
+`Assignable.decay`, `LibAssignable.objArray` and `declArrayExec`, the
 boundary words `break`, `continue`, `switch`, `goto`, `string`, `designator`,
 `array parameter`, `struct definition`, `file-scope object`, `member access`
-and `pointer depth`.
+and `pointer depth`, and the extension boundary phrases `null pointer
+constant`, `value-position post-increment`, `void fall-off`, `return of a
+call`, `_Atomic`, `dot member access` and `pointer depth two or more`.
 
 The row's control deletes the first token from the same text in memory and
 requires the checker to report exactly that token missing, so a matcher that
@@ -186,9 +196,9 @@ that cannot be read, including an absent one, is the separate failure `FAIL
 docs-coverage: cannot read docs/planning/c-coverage.md: ...`.
 
 The page's own measurement is pinned beside the row:
-`wc -l -c docs/planning/c-coverage.md` gives **367 lines, 22718 bytes** and
+`wc -l -c docs/planning/c-coverage.md` gives **499 lines, 32830 bytes** and
 `sha256sum` gives
-**`b8c37a12b37fcc762bec89cfb5efed3e5b967de5a1ea4271b77d16ac9789192a`**; the
-token list has **22** entries (11 rule names and 11 boundary words). A page
-edit that changes any of these is a pin update in this section and in the
-evidence recorded here.
+**`a6be3db080f9406523ade388dc04a1172e4bab2221b5c56b45e893e30b7253af`**; the
+token list has **29** entries (11 rule names, 11 boundary words and 7 extension
+boundary phrases). A page edit that changes any of these is a pin update in
+this section and in the evidence recorded here.

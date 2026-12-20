@@ -358,38 +358,37 @@ The blocking surface is larger than the pin's grammar inventory suggested,
 because the closure is not the pin's six units. The load-bearing gaps:
 
 - **`char` and `short`.** `Translate` admits `unsigned char` as `u8` and
-  refuses plain or signed `char` and `short`
-  (`Sealean/C/Frontend/Translate.lean:406,409`). Every path, buffer and
-  message in the closure is `char *`.
+  refuses plain or signed `char` and `short` (`Translate.lean:432-435`). Every
+  path, buffer and message in the closure is `char *`.
 - **Enums, records with fields, bitfields.** `STy` has no enum and carries a
   struct only as `(name, size, align)` (`Sealean/C/Source/Syntax.lean:73-84`);
   the layout registry has eight entries, and of the closure's nine records
   only `map_range` is registered (`Sealean/C/Source/Typing.lean:300`);
-  `Translate` refuses a struct with
-  fields and an enum specifier
-  (`Sealean/C/Frontend/Translate.lean:363,365`). Bitfields have no storage
-  rule at all.
+  `Translate` refuses a struct with fields and an enum specifier
+  (`Translate.lean:376-391`). Bitfields have no storage rule at all.
 - **Function pointers, variadics, `va_list`.** A function declarator in object
-  position is refused (`Translate.lean:522`), so the two operations tables
-  have no type; a variadic definition is refused (`:544`), and `va_start`,
+  position is refused (`Translate.lean:552`), so the two operations tables
+  have no type; a variadic definition is refused (`:574`), and `va_start`,
   `va_arg` and `va_end` have no term (`:120-123`).
 - **Statement forms.** `switch`, `goto`, labels, `break` and `continue` all
-  fall through one refusal (`Translate.lean:1217`); the file backend and the
+  fall through one refusal (`Translate.lean:1464`); the file backend and the
   subid lookup use them, and the cleanup paths are built on `goto`.
-- **Expressions.** A prefixed string literal (`:651`) is refused, and a plain
-  literal has a form only in a library-call argument position
-  (`translateStringArg`); compound literals, statement expressions and
-  `_Generic` (`:812`), and `typeof` (`:366`) are refused. Calls exist only as
-  statements with a destination
-  (`Sealean/C/Source/Syntax.lean:413`), so a call in a condition, an argument
-  or a nested expression has no form.
+- **Expressions.** A prefixed string literal (`:681`) is refused; plain
+  string literals are hoisted to a local byte array as arguments of any call
+  (`translateStringArg` / `translateCallArgs:984-992`), while a non-call
+  string position is refused (`:686`). Compound literals, statement
+  expressions and `_Generic` (`:951`), and `typeof` (`:392`) are refused.
+  Calls exist as statements, call destinations and direct returns
+  (`return f(...)`), but a call in a condition, an argument or another nested
+  expression still has no form (`Sealean/C/Source/Syntax.lean:413`).
 - **Types and objects.** Pointer depth two or more is refused
-  (`Translate.lean:504`) although `argv` and several parameters are
-  `T **`; a file-scope object definition is refused (`:1334`), which is how
-  the `static struct commonio_ops` table in `subordinateio.c` and the string
-  tables are written; aggregate initializers beyond a flat integral array are refused
-  (`:1053`, the `if !elem.isIntegral` guard; a mixed or nested scalar list is
-  refused at `:1083`, and a struct-typed object declaration at `:1069`).
+  (`Translate.lean:534`) although `argv` and several parameters are `T **`;
+  a file-scope object definition is refused (`:1614`), which is how the
+  `static struct commonio_ops` table in `subordinateio.c` and the string
+  tables are written; aggregate initializers beyond a flat integral array are
+  refused (`:1219`, the `if !elem.isIntegral` guard; a mixed or nested scalar
+  list is refused at `:1229`, and a struct-typed object declaration at
+  `:1238`).
 - **Interface.** `Assignable` admits identity, integral conversions, array
   decay and `void *` object-pointer conversions in both directions
   (`Sealean/C/Source/Typing.lean:186-203`). `libSig` resolves `memcpy`,
@@ -400,8 +399,8 @@ because the closure is not the pin's six units. The load-bearing gaps:
   and `memcpy`; `externCallExec` still models `memcpy` only
   (`Sealean/C/Source/Exec.lean:681`), and there is no `errno` channel, no
   file state and no passwd/group contract. `Program` is one unit's function
-  list (`Translate.lean:1350`), so the eighteen-unit link has no composition
-  layer.
+  list (`Translate.lean:1657-1716`), so the eighteen-unit link has no
+  composition layer.
 - **Covered.** `restrict` and `const` are dropped, `_Bool` is `u8`, a true
   constant `static_assert` is admitted and emits nothing, and the single
   union, the absent assembly and the absent designated initializer are
@@ -453,16 +452,16 @@ checked against the rule that decides them:
 
 | Pinned node | Cabs target | SeaLean rule | Verdict |
 |---|---|---|---|
-| `struct commonio_entry` definition (`lib/commonio.h:22`) | `TSpec_struct` with fields | `Translate.lean:363` refuses fields | rejected, R2 adds the record |
+| `struct commonio_entry` definition (`lib/commonio.h:22`) | `TSpec_struct` with fields | `Translate.lean:376-391` refuses fields | rejected, R2 adds the record |
 | `commonio_db.changed` bitfield (`lib/commonio.h:111`) | `SDecl_bitfield` | `Syntax.lean:84` has no bit storage | rejected, R2 |
-| `cio_free` function-pointer member (`lib/commonio.h:33-61`) | `DDecl_function` in object position | `Translate.lean:522` refuses it | rejected, R2 |
-| `a2i` statement expression (`lib/atoi/a2i.h:22-44`, expanded at `lib/idmapping.c:59`) | `CabsEgcc_statement` | `Translate.lean:812` has no term | rejected, R2 |
-| `sizeof (typeof T)` through `malloc_T_` (`lib/alloc/malloc.h:22`, expanded in `lib/subordinateio.c`) | `TSpec_typeof_expr` | `Translate.lean:366` refuses it | rejected, R1 desugars |
-| `subordinate_ops` initializer (`lib/subordinateio.c:150`) | file-scope `Init_list` | `Translate.lean:1334` refuses file-scope objects | rejected, R2 |
-| `va_start` in `seprintf` (`lib/string/sprintf/seprintf.h:37`) | `CabsEva_start`/`CabsEva_arg` | `Translate.lean:967` refuses the statement (`:812` in expression position) | rejected, R2 |
-| `switch` in `list_owner_ranges` (`lib/subordinateio.c:903`) | `CabsSswitch` | `Translate.lean:1217` refuses statement forms | rejected, R2 |
-| `"/etc/subuid"` macro literal (`lib/defines.h:95`) | `CabsEstring` | `Translate.lean:812` has no general string expression (a prefixed literal is refused at `:651`) | rejected, R2 |
-| call in a `while` condition (`lib/commonio.c:601`) | `CabsEcall` in expression position | `Syntax.lean:413` has no call expression | rejected, R2 |
+| `cio_free` function-pointer member (`lib/commonio.h:33-61`) | `DDecl_function` in object position | `Translate.lean:552` refuses it | rejected, R2 |
+| `a2i` statement expression (`lib/atoi/a2i.h:22-44`, expanded at `lib/idmapping.c:59`) | `CabsEgcc_statement` | `Translate.lean:951` has no term | rejected, R2 |
+| `sizeof (typeof T)` through `malloc_T_` (`lib/alloc/malloc.h:22`, expanded in `lib/subordinateio.c`) | `TSpec_typeof_expr` | `Translate.lean:392` refuses it | rejected, R1 desugars |
+| `subordinate_ops` initializer (`lib/subordinateio.c:150`) | file-scope `Init_list` | `Translate.lean:1614` refuses file-scope objects | rejected, R2 |
+| `va_start` in `seprintf` (`lib/string/sprintf/seprintf.h:37`) | `CabsEva_start`/`CabsEva_arg` | `Translate.lean:1464` refuses the statement (`:951` in expression position) | rejected, R2 |
+| `switch` in `list_owner_ranges` (`lib/subordinateio.c:903`) | `CabsSswitch` | `Translate.lean:1464` refuses statement forms | rejected, R2 |
+| `"/etc/subuid"` macro literal (`lib/defines.h:95`) | `CabsEstring` | string arguments are admitted as call arguments (`translateStringArg`); `Translate.lean:951` has no general string expression (a prefixed literal is refused at `:681`) | rejected, R2 |
+| call in a `while` condition (`lib/commonio.c:601`) | `CabsEcall` in expression position | `Syntax.lean:413` has no general call expression | rejected, R2 |
 
 Every probe row is rejected today, which is the expected result: the study's
 job is to name the rule, not to pass it. The probe did establish that the

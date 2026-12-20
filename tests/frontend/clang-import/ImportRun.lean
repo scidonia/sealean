@@ -2639,8 +2639,8 @@ private def docsFixedTokens : List String :=
     "RecoveryExpr", "AtomicExpr",
     "drop", "refuse",
     "CabsEgeneric", "TSpec_typeof_expr", "TSpec_typeof_type", "R2/R4",
-    "Sealean/C/Frontend/Translate.lean:366",
-    "Sealean/C/Frontend/Translate.lean:812",
+    "Sealean/C/Frontend/Translate.lean:392",
+    "Sealean/C/Frontend/Translate.lean:944",
     "55 project kinds", "92 kinds", "990", "28,725 project nodes",
     "18 units", "17 ok", "1 refused" ]
 

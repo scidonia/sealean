@@ -1,11 +1,15 @@
 /-
 The axiom census for the external contract interface and its fixture.
-`check.sh` stages `Fixture.lean`, elaborates this file, and requires exactly
-one `#print axioms` report per listed theorem within
-`{propext, Classical.choice, Quot.sound}` with no `sorryAx`.
+`check.sh` stages `Fixture.lean`, `OpaqueFixture.lean`,
+`ContractFixture.lean` and `PartialFixture.lean`, elaborates this file, and
+requires exactly one `#print axioms` report per listed theorem
+within `{propext, Classical.choice, Quot.sound}` with no `sorryAx`.
 -/
 import Sealean.External
 import Fixture
+import OpaqueFixture
+import ContractFixture
+import PartialFixture
 
 #print axioms Sealean.External.declareOpaque_shape
 #print axioms Sealean.External.addOpaque_assumptions
@@ -43,3 +47,132 @@ import Fixture
 #print axioms externalNamedAssumptionPost
 #print axioms externalComposedPostWitness
 #print axioms externalAccessorFacts
+#print axioms Sealean.C.Source.ssStepAssumed_of_step
+#print axioms Sealean.C.Source.ssStepAssumed_admissible
+#print axioms Sealean.C.Source.ssStepAssumed_iff_sStepWith_of_not_externCall
+#print axioms Sealean.C.Source.callStepAdmissible_opaque_iff
+#print axioms Sealean.C.Source.callStepAdmissible_opaque_witness
+#print axioms Sealean.C.Source.no_fault_ssStepAssumed_of_opaque_witness
+#print axioms Sealean.C.Source.ssStepAssumed_of_externOpaque
+#print axioms Sealean.External.composedWith_single_thread
+#print axioms Sealean.External.composedWith_assumption_visible
+#print axioms Sealean.External.composedWith_assumption_post
+#print axioms Sealean.External.composedWith_modeled_no_assumption
+#print axioms Sealean.External.composedWith_opaque_no_transition
+#print axioms Sealean.External.composedWith_boundary_assumptions
+#print axioms ExternalOpaqueBody_check
+#print axioms ExternalOpaqueBody_typed
+#print axioms ExternalOpaqueBody_mutant_check
+#print axioms ExternalOpaqueBody_mutant_typed
+#print axioms ExternalOpaqueBody_mutation
+#print axioms opaqueAdd_trust
+#print axioms opaqueAdd_realized
+#print axioms opaqueRegistry_assumptions_eq
+#print axioms ExternalOpaqueBody_returns_undef_heap
+#print axioms ExternalOpaqueBody_single_thread
+#print axioms opaqueComposed_boundary_eq
+#print axioms opaqueComposed_assumptions_eq
+#print axioms opaqueComposed_registry_eq
+#print axioms opaqueComposed_single_thread_eq
+#print axioms opaqueComposed_single_thread_claim
+#print axioms opaqueComposed_assumption_visible
+#print axioms opaqueComposed_named_assumption_in_boundary
+#print axioms opaqueComposed_boundary_assumptions
+#print axioms opaqueComposed_assumption_post
+#print axioms opaqueComposed_modeled_no_assumption
+#print axioms opaqueComposed_opaque_no_transition
+#print axioms Sealean.External.SequentialContract.toSingleThreadTheorem
+#print axioms Sealean.External.SequentialContract.toSingleThreadTheoremWith
+#print axioms contractOpaqueAdd_trust
+#print axioms contractOpaqueRegistry_assumptions_eq
+#print axioms ContractBody_returns_undef_heap
+#print axioms ContractBody_no_faults
+#print axioms ContractBody_frame
+#print axioms contractBodyFaults_empty
+#print axioms contractBodyAssumptions_visible
+#print axioms contractBodyAssumptions_pair
+#print axioms contractBodyAssumptions_nonempty
+#print axioms contractBodySatisfies
+#print axioms contractBodySingleThread
+#print axioms ContractOpaqueHelper_returns_undef_heap
+#print axioms ContractOpaqueHelper_no_faults
+#print axioms ContractOpaqueHelper_frame
+#print axioms contractHelperFaults_empty
+#print axioms contractHelperAssumptions_visible
+#print axioms contractHelperAssumptions_pair
+#print axioms contractHelperAssumptions_nonempty
+#print axioms contractHelperSatisfiesWith
+#print axioms contractHelperSingleThreadWith
+#print axioms ContractBody_check
+#print axioms ContractBody_typed
+#print axioms ContractBody_mutant_check
+#print axioms ContractBody_mutant_typed
+#print axioms ContractBody_mutation
+#print axioms ContractOpaqueHelper_check
+#print axioms ContractOpaqueHelper_typed
+#print axioms ContractOpaqueHelper_mutant_check
+#print axioms ContractOpaqueHelper_mutant_typed
+#print axioms ContractOpaqueHelper_mutation
+#print axioms contractOpaqueAdd_realized
+#print axioms contractLegacySupplied_retention
+#print axioms contractRegistrySupplied_retention
+#print axioms contractLegacyDefault_compatibility
+#print axioms contractRegistryDefault_compatibility
+#print axioms Sealean.C.Source.not_realized_of_post_false
+#print axioms Sealean.C.Source.nonReturning_not_realized
+#print axioms Sealean.C.Source.partialRealized_of_nonReturning
+#print axioms Sealean.C.Source.modeledPartial_shape
+#print axioms Sealean.C.Source.modeledPartial_partialRealized
+#print axioms Sealean.C.Source.mkNonReturningOpaque_nonReturning
+#print axioms Sealean.C.Source.mkNonReturningOpaque_not_realized
+#print axioms Sealean.C.Source.mkPartialOpaque_partialRealized
+#print axioms Sealean.C.Source.mkPartialModeled_partialRealized
+#print axioms Sealean.C.Source.mkNonReturningModeled_partialRealized
+#print axioms Sealean.C.Source.mkNonReturningModeled_not_realized
+#print axioms Sealean.External.trustBoundary_modeledPartial_mem
+#print axioms Sealean.C.Source.externExecWith_modeledPartial_post
+#print axioms Sealean.C.Source.ssStepAssumed_of_externModeledPartial
+#print axioms Sealean.C.Source.no_ssStepAssumed_of_nonReturningCall
+#print axioms Sealean.External.declareNonReturning_shape
+#print axioms Sealean.External.declareNonReturning_nonReturning
+#print axioms Sealean.External.declareNonReturning_not_realized
+#print axioms Sealean.External.declareNonReturning_trustBoundary_mem
+#print axioms Sealean.External.addNonReturning_assumptions
+#print axioms Sealean.External.declarePartial_shape
+#print axioms Sealean.External.declarePartial_partialRealized
+#print axioms Sealean.External.declarePartial_trustBoundary_mem
+#print axioms Sealean.External.addPartial_assumptions
+#print axioms Sealean.External.PartialNamedAssumption.trust_label
+#print axioms Sealean.External.PartialNamedAssumption.assumption_id?
+#print axioms Sealean.External.PartialNamedAssumption.outcome
+#print axioms Sealean.External.PartialSequentialContract.toPartialSingleThreadTheorem
+#print axioms Sealean.External.PartialSequentialContract.toPartialSingleThreadTheoremWith
+#print axioms Sealean.External.composedPartialWith_single_thread
+#print axioms Sealean.External.composedPartialWith_assumption_visible
+#print axioms Sealean.External.composedPartialWith_assumption_outcome
+#print axioms Sealean.External.composedPartialWith_boundary_assumptions
+#print axioms partialPanic_nonReturning
+#print axioms partialPanic_not_realized
+#print axioms partialRegistry_assumptions_eq
+#print axioms PartialPanicHelper_check
+#print axioms PartialPanicHelper_typed
+#print axioms PartialPanicHelper_mutant_check
+#print axioms PartialPanicHelper_mutant_typed
+#print axioms PartialPanicHelper_mutation
+#print axioms PartialPanicHelper_guard_unreachable
+#print axioms PartialPanicHelper_guarded_returns
+#print axioms PartialPanicHelper_partial_satisfies
+#print axioms PartialPanicHelper_partial_outcome
+#print axioms PartialModeledEntry_partialRealized
+#print axioms PartialModeledEntry_not_realized
+#print axioms PartialModeledEntry_returns_ok
+#print axioms partialOpaqueEntry_partialRealized
+#print axioms partialOpaqueEntry_not_realized
+#print axioms partialOpaqueEntry_shape
+#print axioms partialOpaqueRegistry_assumptions_eq
+#print axioms partialOpaqueEntry_assumption_visible
+#print axioms partialOpaqueAssumption_returning_input
+#print axioms partialOpaqueAssumption_abort_input
+#print axioms partialComposed_boundary_assumptions
+#print axioms partialComposed_assumption_visible
+#print axioms partialComposed_assumption_outcome

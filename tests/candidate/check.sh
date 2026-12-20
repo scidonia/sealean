@@ -247,11 +247,13 @@ if [ "$fixtures_ok" -eq 1 ]; then
     PinnedOriginal_check
     PinnedEdited_check
     SyncRead_check
+    ExplicitHelper_check
     CandidateA_typed
     CandidateB_typed
     PinnedOriginal_typed
     PinnedEdited_typed
     SyncRead_typed
+    ExplicitHelper_typed
   )
   if ! ax_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/candidate/AxiomCheck.lean 2>&1); then

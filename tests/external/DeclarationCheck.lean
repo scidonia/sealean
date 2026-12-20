@@ -12,8 +12,12 @@ mismatch.
 import Lean
 import Sealean.External
 import Fixture
+import OpaqueFixture
+import ContractFixture
+import PartialFixture
 
 open Lean Elab Command Meta
+open Sealean.External Sealean.C.Source
 
 namespace DeclarationCheck
 
@@ -31,7 +35,51 @@ private def publicConstants : List Name :=
    ``Sealean.External.NamedAssumption,
    ``Sealean.External.SingleThreadTheorem,
    ``Sealean.External.ComposedResult,
-   ``Sealean.External.composeExternal]
+   ``Sealean.External.composeExternal,
+   ``Sealean.External.SingleThreadTheoremWith,
+   ``Sealean.External.ComposedResultWith,
+   ``Sealean.External.composeExternalWith,
+   ``Sealean.External.composed_contract?,
+   ``Sealean.External.composed_contract_post?,
+   ``Sealean.External.composed_contract_footprint?,
+   ``Sealean.External.composedWith_contract?,
+   ``Sealean.External.composedWith_contract_post?,
+   ``Sealean.External.composedWith_contract_footprint?,
+   ``Sealean.External.SequentialContract,
+   ``Sealean.External.SequentialContract.Satisfies,
+   ``Sealean.External.SequentialContract.SatisfiesWith,
+   ``Sealean.C.Source.CallStepAdmissible,
+   ``Sealean.C.Source.SStepAssumed,
+   ``Sealean.C.Source.SRunWith,
+   ``Sealean.C.Source.SHaltsToWith,
+   ``Sealean.C.Source.SDivergesWith,
+   ``Sealean.C.Source.CReturnsWith,
+   ``Sealean.C.Source.AllMaximalSourceRunsReturnWith,
+   ``Sealean.C.Source.ExternRun,
+   ``Sealean.C.Source.ExternContract.PartialRealized,
+   ``Sealean.C.Source.ExternContract.NonReturning,
+   ``Sealean.C.Source.mkNonReturningOpaque,
+   ``Sealean.C.Source.mkPartialOpaque,
+   ``Sealean.C.Source.mkPartialModeled,
+   ``Sealean.C.Source.mkNonReturningModeled,
+   ``Sealean.C.Source.NonReturningCall,
+   ``Sealean.C.Source.SReachesNonReturningWith,
+   ``Sealean.C.Source.AbortsWith,
+   ``Sealean.External.trustBoundary_modeledPartial_mem,
+   ``Sealean.External.NonReturningPrimitive,
+   ``Sealean.External.PartialPrimitive,
+   ``Sealean.External.declareNonReturning,
+   ``Sealean.External.addNonReturning,
+   ``Sealean.External.declarePartial,
+   ``Sealean.External.addPartial,
+   ``Sealean.External.PartialNamedAssumption,
+   ``Sealean.External.PartialSequentialContract,
+   ``Sealean.External.PartialSequentialContract.Satisfies,
+   ``Sealean.External.PartialSequentialContract.SatisfiesWith,
+   ``Sealean.External.PartialSingleThreadTheorem,
+   ``Sealean.External.PartialSingleThreadTheoremWith,
+   ``Sealean.External.PartialComposedResultWith,
+   ``Sealean.External.composeExternalPartialWith]
 
 private def publicTheorems : List Name :=
   [``Sealean.External.declareOpaque_shape,
@@ -49,7 +97,55 @@ private def publicTheorems : List Name :=
    ``Sealean.External.composed_assumption_visible,
    ``Sealean.External.composed_assumption_post,
    ``Sealean.External.composed_modeled_no_assumption,
-   ``Sealean.External.composed_opaque_no_transition]
+   ``Sealean.External.composed_opaque_no_transition,
+   ``Sealean.C.Source.ssStepAssumed_of_step,
+   ``Sealean.C.Source.ssStepAssumed_admissible,
+   ``Sealean.C.Source.ssStepAssumed_iff_sStepWith_of_not_externCall,
+   ``Sealean.C.Source.callStepAdmissible_opaque_iff,
+   ``Sealean.C.Source.callStepAdmissible_opaque_witness,
+   ``Sealean.C.Source.no_fault_ssStepAssumed_of_opaque_witness,
+   ``Sealean.C.Source.ssStepAssumed_of_externOpaque,
+   ``Sealean.External.composedWith_single_thread,
+   ``Sealean.External.composedWith_assumption_visible,
+   ``Sealean.External.composedWith_assumption_post,
+   ``Sealean.External.composedWith_modeled_no_assumption,
+   ``Sealean.External.composedWith_opaque_no_transition,
+   ``Sealean.External.composedWith_boundary_assumptions,
+   ``Sealean.External.SequentialContract.toSingleThreadTheorem,
+   ``Sealean.External.SequentialContract.toSingleThreadTheoremWith,
+   ``Sealean.C.Source.not_realized_of_post_false,
+   ``Sealean.C.Source.nonReturning_not_realized,
+   ``Sealean.C.Source.partialRealized_of_nonReturning,
+   ``Sealean.C.Source.modeledPartial_shape,
+   ``Sealean.C.Source.modeledPartial_partialRealized,
+   ``Sealean.C.Source.mkNonReturningOpaque_nonReturning,
+   ``Sealean.C.Source.mkNonReturningOpaque_not_realized,
+   ``Sealean.C.Source.mkPartialOpaque_partialRealized,
+   ``Sealean.C.Source.mkPartialModeled_partialRealized,
+   ``Sealean.C.Source.mkNonReturningModeled_partialRealized,
+   ``Sealean.C.Source.mkNonReturningModeled_not_realized,
+   ``Sealean.External.trustBoundary_modeledPartial_mem,
+   ``Sealean.C.Source.externExecWith_modeledPartial_post,
+   ``Sealean.C.Source.ssStepAssumed_of_externModeledPartial,
+   ``Sealean.C.Source.no_ssStepAssumed_of_nonReturningCall,
+   ``Sealean.External.declareNonReturning_shape,
+   ``Sealean.External.declareNonReturning_nonReturning,
+   ``Sealean.External.declareNonReturning_not_realized,
+   ``Sealean.External.declareNonReturning_trustBoundary_mem,
+   ``Sealean.External.addNonReturning_assumptions,
+   ``Sealean.External.declarePartial_shape,
+   ``Sealean.External.declarePartial_partialRealized,
+   ``Sealean.External.declarePartial_trustBoundary_mem,
+   ``Sealean.External.addPartial_assumptions,
+   ``Sealean.External.PartialNamedAssumption.trust_label,
+   ``Sealean.External.PartialNamedAssumption.assumption_id?,
+   ``Sealean.External.PartialNamedAssumption.outcome,
+   ``Sealean.External.PartialSequentialContract.toPartialSingleThreadTheorem,
+   ``Sealean.External.PartialSequentialContract.toPartialSingleThreadTheoremWith,
+   ``Sealean.External.composedPartialWith_single_thread,
+   ``Sealean.External.composedPartialWith_assumption_visible,
+   ``Sealean.External.composedPartialWith_assumption_outcome,
+   ``Sealean.External.composedPartialWith_boundary_assumptions]
 
 private def fixtureTheorems : List Name :=
   [Name.mkSimple "ExternalBody_check",
@@ -71,7 +167,87 @@ private def fixtureTheorems : List Name :=
    Name.mkSimple "externalNamedAssumptionFacts",
    Name.mkSimple "externalNamedAssumptionPost",
    Name.mkSimple "externalComposedPostWitness",
-   Name.mkSimple "externalAccessorFacts"]
+   Name.mkSimple "externalAccessorFacts",
+   Name.mkSimple "opaqueAdd_trust",
+   Name.mkSimple "opaqueAdd_realized",
+   Name.mkSimple "opaqueRegistry_assumptions_eq",
+   Name.mkSimple "ExternalOpaqueBody_returns_undef_heap",
+   Name.mkSimple "ExternalOpaqueBody_single_thread",
+   Name.mkSimple "opaqueComposed_boundary_eq",
+   Name.mkSimple "opaqueComposed_assumptions_eq",
+   Name.mkSimple "opaqueComposed_registry_eq",
+   Name.mkSimple "opaqueComposed_single_thread_eq",
+   Name.mkSimple "opaqueComposed_single_thread_claim",
+   Name.mkSimple "opaqueComposed_assumption_visible",
+   Name.mkSimple "opaqueComposed_named_assumption_in_boundary",
+   Name.mkSimple "opaqueComposed_boundary_assumptions",
+   Name.mkSimple "opaqueComposed_assumption_post",
+   Name.mkSimple "opaqueComposed_modeled_no_assumption",
+   Name.mkSimple "opaqueComposed_opaque_no_transition"]
+
+private def contractFixtureTheorems : List Name :=
+  [Name.mkSimple "contractOpaqueAdd_trust",
+   Name.mkSimple "contractOpaqueRegistry_assumptions_eq",
+   Name.mkSimple "ContractBody_returns_undef_heap",
+   Name.mkSimple "ContractBody_no_faults",
+   Name.mkSimple "ContractBody_frame",
+   Name.mkSimple "contractBodyFaults_empty",
+   Name.mkSimple "contractBodyAssumptions_visible",
+   Name.mkSimple "contractBodyAssumptions_pair",
+   Name.mkSimple "contractBodyAssumptions_nonempty",
+   Name.mkSimple "contractBodySatisfies",
+   Name.mkSimple "contractBodySingleThread",
+   Name.mkSimple "ContractOpaqueHelper_returns_undef_heap",
+   Name.mkSimple "ContractOpaqueHelper_no_faults",
+   Name.mkSimple "ContractOpaqueHelper_frame",
+   Name.mkSimple "contractHelperFaults_empty",
+   Name.mkSimple "contractHelperAssumptions_visible",
+   Name.mkSimple "contractHelperAssumptions_pair",
+   Name.mkSimple "contractHelperAssumptions_nonempty",
+   Name.mkSimple "contractHelperSatisfiesWith",
+   Name.mkSimple "contractHelperSingleThreadWith",
+   Name.mkSimple "ContractBody_check",
+   Name.mkSimple "ContractBody_typed",
+   Name.mkSimple "ContractBody_mutant_check",
+   Name.mkSimple "ContractBody_mutant_typed",
+   Name.mkSimple "ContractBody_mutation",
+   Name.mkSimple "ContractOpaqueHelper_check",
+   Name.mkSimple "ContractOpaqueHelper_typed",
+   Name.mkSimple "ContractOpaqueHelper_mutant_check",
+   Name.mkSimple "ContractOpaqueHelper_mutant_typed",
+   Name.mkSimple "ContractOpaqueHelper_mutation",
+   Name.mkSimple "contractOpaqueAdd_realized",
+   Name.mkSimple "contractLegacySupplied_retention",
+   Name.mkSimple "contractRegistrySupplied_retention",
+   Name.mkSimple "contractLegacyDefault_compatibility",
+   Name.mkSimple "contractRegistryDefault_compatibility"]
+
+private def partialFixtureTheorems : List Name :=
+  [Name.mkSimple "partialPanic_nonReturning",
+   Name.mkSimple "partialPanic_not_realized",
+   Name.mkSimple "partialRegistry_assumptions_eq",
+   Name.mkSimple "partialOpaqueEntry_partialRealized",
+   Name.mkSimple "partialOpaqueEntry_not_realized",
+   Name.mkSimple "partialOpaqueEntry_shape",
+   Name.mkSimple "partialOpaqueRegistry_assumptions_eq",
+   Name.mkSimple "partialOpaqueEntry_assumption_visible",
+   Name.mkSimple "partialOpaqueAssumption_returning_input",
+   Name.mkSimple "partialOpaqueAssumption_abort_input",
+   Name.mkSimple "PartialPanicHelper_check",
+   Name.mkSimple "PartialPanicHelper_typed",
+   Name.mkSimple "PartialPanicHelper_mutant_check",
+   Name.mkSimple "PartialPanicHelper_mutant_typed",
+   Name.mkSimple "PartialPanicHelper_mutation",
+   Name.mkSimple "PartialPanicHelper_guard_unreachable",
+   Name.mkSimple "PartialPanicHelper_guarded_returns",
+   Name.mkSimple "PartialPanicHelper_partial_satisfies",
+   Name.mkSimple "PartialPanicHelper_partial_outcome",
+   Name.mkSimple "PartialModeledEntry_partialRealized",
+   Name.mkSimple "PartialModeledEntry_not_realized",
+   Name.mkSimple "PartialModeledEntry_returns_ok",
+   Name.mkSimple "partialComposed_boundary_assumptions",
+   Name.mkSimple "partialComposed_assumption_visible",
+   Name.mkSimple "partialComposed_assumption_outcome"]
 
 private def suffixName (n : Name) (suffix : String) : Name :=
   Name.mkSimple (n.toString ++ suffix)
@@ -91,6 +267,52 @@ private def expectDefn (env : Environment) (name : Name) : CommandElabM Unit := 
         fail s!"{name} is not a reducible `.abbrev` definition"
       unless d.safety == .safe do
         fail s!"{name} is not a safe definition"
+  | some _ => fail s!"{name} is not a definition"
+
+private def expectDefnType (env : Environment) (name : Name)
+    (expected : Expr) : CommandElabM Unit := do
+  match env.find? name with
+  | none => fail s!"{name} is missing"
+  | some (.defnInfo d) =>
+      let ok ← liftTermElabM do
+        withTransparency .all <| isDefEq d.type expected
+      unless ok do
+        fail s!"{name} type is not the expected fixture type"
+  | some _ => fail s!"{name} is not a definition"
+
+private def sequentialContractPre (contractName : Name) : Expr :=
+  mkApp (mkConst ``Sealean.External.SequentialContract.pre)
+    (mkConst contractName)
+
+private def checkContractFixtureDefs (env : Environment) : CommandElabM Unit := do
+  expectDefnType env (Name.mkSimple "contractHelperInputs")
+    (mkConst ``Sealean.External.ExternalInputs)
+  expectDefnType env (Name.mkSimple "contractNamedAssumption")
+    (mkConst ``Sealean.External.NamedAssumption)
+  let legacyType := mkApp3 (mkConst ``Sealean.External.ComposedResult)
+    (mkConst (Name.mkSimple "ContractBody")) (mkStrLit "entry")
+    (sequentialContractPre (Name.mkSimple "contractBodySequential"))
+  expectDefnType env (Name.mkSimple "contractLegacyComposedDefault") legacyType
+  expectDefnType env (Name.mkSimple "contractLegacyComposedSupplied") legacyType
+  let registryType := mkApp4 (mkConst ``Sealean.External.ComposedResultWith)
+    (mkConst (Name.mkSimple "contractOpaqueRegistry"))
+    (mkConst (Name.mkSimple "ContractOpaqueHelper"))
+    (mkStrLit "helper")
+    (sequentialContractPre (Name.mkSimple "contractHelperSequential"))
+  expectDefnType env (Name.mkSimple "contractRegistryComposedDefault")
+    registryType
+  expectDefnType env (Name.mkSimple "contractRegistryComposedSupplied")
+    registryType
+
+private def expectDefnTyped (env : Environment) (name : Name) (tyName : Name) :
+    CommandElabM Unit := do
+  match env.find? name with
+  | none => fail s!"{name} is missing"
+  | some (.defnInfo d) =>
+      let ok ← liftTermElabM do
+        withTransparency .all <| isDefEq d.type (mkConst tyName)
+      unless ok do
+        fail s!"{name} type is not definitionally equal to {tyName}"
   | some _ => fail s!"{name} is not a definition"
 
 private def expectThm (env : Environment) (name : Name) :
@@ -124,6 +346,40 @@ private def expectType (env : Environment) (name : Name)
   unless ok do
     fail s!"{name} type is not the promised type"
 
+private def verdictExprWithExtern (progName layoutName registryName : Name) : Expr :=
+  mkApp3 (mkConst ``Sealean.C.Source.checkProgramWithExtern)
+    (mkConst layoutName) (mkConst registryName) (mkConst progName)
+
+private def okUnitExpr : Expr :=
+  mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) (mkConst ``Unit)
+    (mkConst ``Unit.unit)
+
+private def typingExprWithExtern (progName layoutName registryName : Name) : Expr :=
+  mkApp3 (mkConst ``Sealean.C.Source.ProgramTypingWithExtern)
+    (mkConst layoutName) (mkConst registryName) (mkConst progName)
+
+private def checkGeneratedOpaque (env : Environment) : CommandElabM Unit := do
+  let body := Name.mkSimple "ExternalOpaqueBody"
+  let mutant := suffixName body "_mutant"
+  let layout := Name.mkSimple "opaqueLayout"
+  let registry := Name.mkSimple "opaqueRegistry"
+  expectDefn env body
+  expectDefn env mutant
+  expectType env (suffixName body "_check") do
+    mkEq (verdictExprWithExtern body layout registry) okUnitExpr
+  expectType env (suffixName mutant "_check") do
+    mkEq (verdictExprWithExtern mutant layout registry) okUnitExpr
+  expectType env (suffixName body "_typed") do
+    pure (typingExprWithExtern body layout registry)
+  expectType env (suffixName mutant "_typed") do
+    pure (typingExprWithExtern mutant layout registry)
+  expectType env (suffixName body "_mutation")
+    (mutationExpr body mutant)
+  expectType env (Name.mkSimple "ExternalOpaqueBody_single_thread") do
+    pure (mkApp4 (mkConst ``Sealean.External.SingleThreadTheoremWith)
+      (mkConst registry) (mkConst body) (mkStrLit "helper")
+      (mkConst (Name.mkSimple "opaqueAdmits")))
+
 private def checkGenerated (env : Environment) : CommandElabM Unit := do
   let mutantName := suffixName externalBody "_mutant"
   expectDefn env externalBody
@@ -139,6 +395,77 @@ private def checkGenerated (env : Environment) : CommandElabM Unit := do
   expectType env (suffixName externalBody "_mutation")
     (mutationExpr externalBody mutantName)
 
+private def externEntryContract (entry : Name) : Expr :=
+  mkApp (mkConst ``Sealean.C.Source.ExternEntry.contract) (mkConst entry)
+
+private def partialSequentialField (field : Name) : Expr :=
+  mkApp (mkConst field) (mkConst (Name.mkSimple "partialHelperSequential"))
+
+private def checkPartialFixtureDefs (env : Environment) : CommandElabM Unit := do
+  let helper := Name.mkSimple "PartialPanicHelper"
+  let mutant := Name.mkSimple "PartialPanicHelper_mutant"
+  let layout := Name.mkSimple "partialLayout"
+  let registry := Name.mkSimple "partialRegistry"
+  expectDefn env helper
+  expectDefn env mutant
+  expectDefnTyped env (Name.mkSimple "partialPanicEntry")
+    ``Sealean.C.Source.ExternEntry
+  expectDefnTyped env (Name.mkSimple "partialRegistry")
+    ``Sealean.C.Source.ExternRegistry
+  expectDefnTyped env (Name.mkSimple "partialLayout")
+    ``Sealean.C.Source.LayoutRegistry
+  expectDefnTyped env (Name.mkSimple "partialInputs")
+    ``Sealean.External.ExternalInputs
+  expectDefnTyped env (Name.mkSimple "partialHelperSequential")
+    ``Sealean.External.PartialSequentialContract
+  expectDefnTyped env (Name.mkSimple "partialModeledEntry")
+    ``Sealean.C.Source.ExternEntry
+  expectDefnTyped env (Name.mkSimple "partialOpaqueEntry")
+    ``Sealean.C.Source.ExternEntry
+  expectDefnTyped env (Name.mkSimple "partialOpaqueRegistry")
+    ``Sealean.C.Source.ExternRegistry
+  expectDefnTyped env (Name.mkSimple "partialOpaqueAssumption")
+    ``Sealean.External.PartialNamedAssumption
+  expectDefnTyped env (Name.mkSimple "partialPanicAssumption")
+    ``Sealean.External.PartialNamedAssumption
+  expectDefnType env (Name.mkSimple "partialComposedResult")
+    (mkApp (mkApp (mkApp (mkApp (mkApp
+      (mkConst ``Sealean.External.PartialComposedResultWith)
+      (mkConst registry)) (mkConst helper)) (mkStrLit "guard"))
+      (partialSequentialField ``Sealean.External.PartialSequentialContract.pre))
+      (partialSequentialField ``Sealean.External.PartialSequentialContract.post))
+  expectType env (suffixName helper "_check") do
+    mkEq (verdictExprWithExtern helper layout registry) okUnitExpr
+  expectType env (suffixName mutant "_check") do
+    mkEq (verdictExprWithExtern mutant layout registry) okUnitExpr
+  expectType env (suffixName helper "_typed") do
+    pure (typingExprWithExtern helper layout registry)
+  expectType env (suffixName mutant "_typed") do
+    pure (typingExprWithExtern mutant layout registry)
+  expectType env (suffixName helper "_mutation")
+    (mutationExpr helper mutant)
+  expectType env (Name.mkSimple "partialPanic_nonReturning") do
+    pure (mkApp (mkConst ``Sealean.C.Source.ExternContract.NonReturning)
+      (externEntryContract (Name.mkSimple "partialPanicEntry")))
+  expectType env (Name.mkSimple "partialPanic_not_realized") do
+    pure (mkApp (mkConst ``Not)
+      (mkApp (mkConst ``Sealean.C.Source.ExternContract.Realized)
+        (externEntryContract (Name.mkSimple "partialPanicEntry"))))
+  expectType env (Name.mkSimple "PartialModeledEntry_partialRealized") do
+    pure (mkApp (mkConst ``Sealean.C.Source.ExternContract.PartialRealized)
+      (externEntryContract (Name.mkSimple "partialModeledEntry")))
+  expectType env (Name.mkSimple "PartialModeledEntry_not_realized") do
+    pure (mkApp (mkConst ``Not)
+      (mkApp (mkConst ``Sealean.C.Source.ExternContract.Realized)
+        (externEntryContract (Name.mkSimple "partialModeledEntry"))))
+  expectType env (Name.mkSimple "partialOpaqueEntry_partialRealized") do
+    pure (mkApp (mkConst ``Sealean.C.Source.ExternContract.PartialRealized)
+      (externEntryContract (Name.mkSimple "partialOpaqueEntry")))
+  expectType env (Name.mkSimple "partialOpaqueEntry_not_realized") do
+    pure (mkApp (mkConst ``Not)
+      (mkApp (mkConst ``Sealean.C.Source.ExternContract.Realized)
+        (externEntryContract (Name.mkSimple "partialOpaqueEntry"))))
+
 elab "checkExternalDeclarations" : command => do
   let env ← getEnv
   for name in publicConstants do
@@ -148,9 +475,79 @@ elab "checkExternalDeclarations" : command => do
     discard <| expectThm env name
   for name in fixtureTheorems do
     discard <| expectThm env name
+  for name in contractFixtureTheorems do
+    discard <| expectThm env name
+  for name in partialFixtureTheorems do
+    discard <| expectThm env name
+  checkContractFixtureDefs env
+  expectDefnTyped env (Name.mkSimple "opaqueLayout")
+    ``Sealean.C.Source.LayoutRegistry
+  expectDefnTyped env (Name.mkSimple "opaqueRegistry")
+    ``Sealean.C.Source.ExternRegistry
   checkGenerated env
+  checkGeneratedOpaque env
+  checkPartialFixtureDefs env
   liftIO <| IO.println "PASS declaration-contract"
 
 end DeclarationCheck
 
 checkExternalDeclarations
+
+/- The fixture theorem types pin the partial and non-returning statements
+against the environment. -/
+example : partialPanicEntry.contract.NonReturning := partialPanic_nonReturning
+example : ¬ partialPanicEntry.contract.Realized := partialPanic_not_realized
+example : partialRegistry.assumptions =
+    [("external_panic", "external.assumption.external_panic")] :=
+  partialRegistry_assumptions_eq
+example : ∀ args m, partialGuardAdmits args m →
+    ¬ AbortsWith partialRegistry PartialPanicHelper "guard" args m :=
+  PartialPanicHelper_guard_unreachable
+example : SingleThreadTheoremWith partialRegistry PartialPanicHelper "guard"
+    partialGuardAdmits := PartialPanicHelper_guarded_returns
+example : partialHelperSequential.SatisfiesWith partialRegistry
+    PartialPanicHelper "guard" := PartialPanicHelper_partial_satisfies
+example : PartialSingleThreadTheoremWith partialRegistry PartialPanicHelper
+    "guard" partialHelperSequential.pre partialHelperSequential.post :=
+  PartialPanicHelper_partial_outcome
+example : partialModeledEntry.contract.PartialRealized :=
+  PartialModeledEntry_partialRealized
+example : ¬ partialModeledEntry.contract.Realized :=
+  PartialModeledEntry_not_realized
+example : externExecWith [partialModeledEntry] "external_partial_modeled"
+    Sealean.Mem.empty [] = .ok (Sealean.Mem.empty, .undef) ∧
+  ¬ partialModeledEntry.contract.aborts [] Sealean.Mem.empty ∧
+  partialModeledEntry.contract.post [] Sealean.Mem.empty .undef Sealean.Mem.empty :=
+  PartialModeledEntry_returns_ok
+example : partialComposedResult.boundary.assumptions =
+    partialRegistry.assumptions := partialComposed_boundary_assumptions
+example : (partialPanicAssumption.name, partialPanicAssumption.id) ∈
+    partialComposedResult.boundary.assumptions :=
+  partialComposed_assumption_visible
+example : (¬ partialPanicAssumption.contract.aborts [] Sealean.Mem.empty ∧
+    ∃ v m', partialPanicAssumption.contract.post [] Sealean.Mem.empty v m') ∨
+  (partialPanicAssumption.contract.aborts [] Sealean.Mem.empty ∧
+    ¬ ∃ v m', partialPanicAssumption.contract.post [] Sealean.Mem.empty v m') :=
+  partialComposed_assumption_outcome
+example : partialOpaqueEntry.contract.PartialRealized :=
+  partialOpaqueEntry_partialRealized
+example : ¬ partialOpaqueEntry.contract.Realized :=
+  partialOpaqueEntry_not_realized
+example : partialOpaqueEntry.exec? = none ∧
+    partialOpaqueEntry.assumptionId? =
+      some "external.assumption.external_partial_opaque" ∧
+    partialOpaqueEntry.toKernel = none :=
+  partialOpaqueEntry_shape
+example : partialOpaqueRegistry.assumptions =
+    [("external_partial_opaque", "external.assumption.external_partial_opaque"),
+     ("external_panic", "external.assumption.external_panic")] :=
+  partialOpaqueRegistry_assumptions_eq
+example : ("external_partial_opaque", "external.assumption.external_partial_opaque") ∈
+    (trustBoundary partialOpaqueRegistry).assumptions :=
+  partialOpaqueEntry_assumption_visible
+example : ¬ partialOpaqueAssumption.contract.aborts [] Sealean.Mem.empty ∧
+    ∃ v m', partialOpaqueAssumption.contract.post [] Sealean.Mem.empty v m' :=
+  partialOpaqueAssumption_returning_input
+example : partialOpaqueAssumption.contract.aborts [.int 0] Sealean.Mem.empty ∧
+    ¬ ∃ v m', partialOpaqueAssumption.contract.post [.int 0] Sealean.Mem.empty v m' :=
+  partialOpaqueAssumption_abort_input

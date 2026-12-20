@@ -187,7 +187,7 @@ no parameters, the same shape the hand parser emits for `void f(void)` — while
 a printed `()` is an empty, unprototyped parameter list. A `union` definition
 is mapped like a record, but to `TSpec_union` rather than `TSpec_struct`
 (the record mapping reads the keyword its printed line carries); `Translate`
-refuses it at `Sealean/C/Frontend/Translate.lean:364`. No pinned unit has a
+refuses it at `Sealean/C/Frontend/Translate.lean:390`. No pinned unit has a
 union definition, so the corpus exercises neither the union arm nor any change
 in its counts.
 
@@ -212,30 +212,30 @@ interface:
 
 | Emitted Cabs | `Translate` refusal |
 |---|---|
-| `TSpec_enum` | enum type (`Translate.lean:365`) |
-| `TSpec_union` | union type (`Translate.lean:364`) |
-| `TSpec_typeof_expr` / `TSpec_typeof_type` | `typeof` typing (`Translate.lean:366`) |
-| `TSpec_struct` with fields or a tag | records and the layout registry |
+| `TSpec_enum` | enum type (`Translate.lean:391`) |
+| `TSpec_union` | union type (`Translate.lean:390`) |
+| `TSpec_typeof_expr` / `TSpec_typeof_type` | `typeof` typing (`Translate.lean:392-393`) |
+| `TSpec_struct` with fields or a tag | records and the layout registry (`Translate.lean:376-390`, tag resolution `:476-483`); field-list and anonymous definitions have the stable details `struct definition is outside the admitted source subset` and `anonymous struct is outside the admitted source subset` |
 | `SDecl_bitfield` | no bit storage in the source syntax |
-| function declarator in object position | function-pointer types (`Translate.lean:522`) |
-| variadic `Params … true` | varargs (`Translate.lean:544`) |
-| pointer depth two or more | multi-level pointers (`Translate.lean:504`) |
-| `SC_static` / `SC_extern` / `FS_inline` on a definition | file-scope objects, inline (`Translate.lean:1334`) |
-| statement forms | `CabsSswitch`, `CabsScase`, `CabsSdefault`, `CabsSgoto`, `CabsSlabel`, `CabsSbreak`, `CabsScontinue` (`Translate.lean:1217`) |
-| `CabsEstring` | string expressions (`Translate.lean:651`, `:812`) |
-| `CabsEcall` | call expressions in expression position |
-| `CabsEgcc_statement` | statement expressions (`Translate.lean:812`) |
-| `CabsEgeneric` | generic selection (`Translate.lean:812`) |
-| `CabsEcompound` | compound literals (`Translate.lean:812`) |
-| `CabsEcondGNU` | GNU `?:` (`Translate.lean:812`) |
+| function declarator in object position | function-pointer types (`Translate.lean:552`) |
+| variadic `Params … true` | varargs (`Translate.lean:574`) |
+| pointer depth two or more | multi-level pointers (`Translate.lean:534`), detail `pointer depth two or more` |
+| `SC_static` / `SC_extern` / `FS_inline` on a definition | file-scope objects, inline (`Translate.lean:510`, `:1614`) |
+| statement forms | `CabsSswitch`, `CabsScase`, `CabsSdefault`, `CabsSgoto`, `CabsSlabel`, `CabsSbreak`, `CabsScontinue` (`Translate.lean:1464`) |
+| `CabsEstring` | string expressions outside call arguments (`Translate.lean:681`, `:944`); a string literal call argument is lowered to a hoisted `declArray` and `&name[0]` |
+| `CabsEcall` | call expressions in other expression positions (`Translate.lean:944`, `:1366-1393`); a direct `return f(args)` to a defined, library or registry callee is lowered with a `@ret` temporary |
+| `CabsEgcc_statement` | statement expressions (`Translate.lean:944`) |
+| `CabsEgeneric` | generic selection (`Translate.lean:944`) |
+| `CabsEcompound` | compound literals (`Translate.lean:944`) |
+| `CabsEcondGNU` | GNU `?:` (`Translate.lean:944`) |
 
 Two statements are interface, not R1 admission:
 
 - Operand-text `_Generic` and `typeof` are **mapped at the syntax level;
   typing and translation registration are R2/R4's interface**. The R1 evidence
   is the mapped Cabs plus the named refusal sites (`TSpec_typeof_expr` and
-  `TSpec_typeof_type` at `Sealean/C/Frontend/Translate.lean:366`,
-  `CabsEgeneric` at `Sealean/C/Frontend/Translate.lean:812`), not downstream
+  `TSpec_typeof_type` at `Sealean/C/Frontend/Translate.lean:392`,
+  `CabsEgeneric` at `Sealean/C/Frontend/Translate.lean:944`), not downstream
   typing. Whether the pinned units need the typed forms is R2/R4's decision, and
   if they do, the admission item owns the extension.
 - `nss`'s refusal at `RecoveryExpr` is R0 §9's known atomic limit, **not an R1
@@ -337,3 +337,8 @@ name both the corpus dumps and the fixtures.
   not exercised by a row.
 - `--docs` checks token presence only; it does not check that a token sits in
   the claim it belongs to.
+- The R1→R2 interface table tracks the current `Translate` refusal sites. The
+  R4 subset extension now admits direct `return f(args)` of defined, library or
+  registry callees and string-literal call arguments; the table names those as
+  admitted rather than refused, while other call-in-expression positions and
+  non-argument string positions remain refused.

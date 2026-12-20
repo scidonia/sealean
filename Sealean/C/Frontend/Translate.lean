@@ -16,8 +16,9 @@ hexadecimal and character literals, variables, blocks with scoped
 declarations, local arrays with braced initializers, the null statement,
 `if`/`else`, `while`, `do`/`while`, `for` (with a condition), `sizeof`,
 `_Alignof`, `offsetof`, static assertions whose condition is a true constant,
-assignment, `+=`/`-=`, statement-position increment and decrement, calls and
-`return`. This module maps every admitted declaration, signature, statement
+assignment, `+=`/`-=`, statement-position increment and decrement,
+expression-position post-increment, calls and `return`. This module maps every
+admitted declaration, signature, statement
 and expression form. A form outside the subset is refused with one structured
 error: `unsupportedConstruct` names the refused node's outermost Cabs
 constructor and carries that node's position. Type resolution failures are
@@ -284,11 +285,17 @@ private def lookupTypedef (env : List TypedefEntry) (name : String) :
 private def reasonOf (e : TranslateError) : String :=
   if e.detail.isEmpty then e.construct else e.detail
 
-/-- The translation context: the supplied layout registry and the unit's
-typedef environment. -/
+/-- The translation context: the supplied layout registry, the unit's typedef
+environment, the optional extern contract registry, the return types of the
+functions the unit defines, and the local type environment visible at the
+current point (function parameters and enclosing-block declarations, restored
+when a block exits). -/
 private structure TransCtx where
   layout : LayoutRegistry
   env : List TypedefEntry
+  extern : Option ExternRegistry := none
+  funcReturns : List (String × STy) := []
+  locals : EnvT := []
 
 /-! ## Type specifiers -/
 
@@ -310,8 +317,15 @@ private structure SpecAcc where
   /-- A struct tag reference, with the specifier's position. -/
   structTag : Option (identifier × CerbLocation.Loc) := none
   bad : Option (String × CerbLocation.Loc) := none
+  /-- The detail paired with the last `bad` entry, when it carries more than
+  the default `type specifier <construct>` text. -/
+  badDetail : Option String := none
   entries : List (String × CerbLocation.Loc) := []
 deriving Inhabited
+
+private def setBad (a : SpecAcc) (what : String) (loc : CerbLocation.Loc)
+    (detail : Option String := none) : SpecAcc :=
+  { a with bad := some (what, loc), badDetail := detail }
 
 private def emptySpec : SpecAcc where
   signed := 0
@@ -328,6 +342,7 @@ private def emptySpec : SpecAcc where
   nameLoc := none
   structTag := none
   bad := none
+  badDetail := none
   entries := []
 
 private def SpecAcc.count (a : SpecAcc) : Nat :=
@@ -354,23 +369,28 @@ private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
     | .TSpec_name id =>
       match a.name with
       | none => { a with name := some id, nameLoc := some loc }
-      | some _ => { a with bad := some ("TSpec_name", loc) }
+      | some _ => setBad a "TSpec_name" loc
     | .TSpec_Bool => { a with bool := a.bool + 1 }
-    | .TSpec_Complex => { a with bad := some ("TSpec_Complex", loc) }
-    | .TSpec_Atomic _ => { a with bad := some ("TSpec_Atomic", loc) }
+    | .TSpec_Complex => setBad a "TSpec_Complex" loc
+    | .TSpec_Atomic _ => setBad a "TSpec_Atomic" loc
     | .TSpec_struct attrs id fields =>
-      if hasAttrs attrs then { a with bad := some ("Attrs", loc) }
+      if hasAttrs attrs then setBad a "Attrs" loc
       else
         match id, fields with
         | some id, none =>
           match a.structTag with
           | none => { a with structTag := some (id, loc) }
-          | some _ => { a with bad := some ("TSpec_struct", loc) }
-        | _, _ => { a with bad := some ("TSpec_struct", loc) }
-    | .TSpec_union _ _ _ => { a with bad := some ("TSpec_union", loc) }
-    | .TSpec_enum _ _ _ => { a with bad := some ("TSpec_enum", loc) }
-    | .TSpec_typeof_expr _ => { a with bad := some ("TSpec_typeof_expr", loc) }
-    | .TSpec_typeof_type _ => { a with bad := some ("TSpec_typeof_type", loc) }
+          | some _ => setBad a "TSpec_struct" loc
+        | none, _ =>
+          setBad a "TSpec_struct" loc
+            (some "anonymous struct is outside the admitted source subset")
+        | some _, some _ =>
+          setBad a "TSpec_struct" loc
+            (some "struct definition is outside the admitted source subset")
+    | .TSpec_union _ _ _ => setBad a "TSpec_union" loc
+    | .TSpec_enum _ _ _ => setBad a "TSpec_enum" loc
+    | .TSpec_typeof_expr _ => setBad a "TSpec_typeof_expr" loc
+    | .TSpec_typeof_type _ => setBad a "TSpec_typeof_type" loc
 
 /-- The position of one named type specifier, or the enclosing declaration's
 position when the specifier list does not contain it. -/
@@ -445,7 +465,8 @@ private def specType (ctx : TransCtx) (ts : List cabs_type_specifier)
     (loc : CerbLocation.Loc) : Except TranslateError STy :=
   let acc := ts.foldl addSpec emptySpec
   match acc.bad with
-  | some (what, badLoc) => unsupportedAt what badLoc s!"type specifier {what}"
+  | some (what, badLoc) =>
+    unsupportedAt what badLoc (acc.badDetail.getD s!"type specifier {what}")
   | none =>
     match acc.structTag with
     | some (id, tagLoc) =>
@@ -665,8 +686,8 @@ private def stringBytes (loc : CerbLocation.Loc) (lit : cabs_string_literal) :
       | none => unsupportedAt "CabsEstring" loc
           "a non-standard character in a string literal")
 
-/-- A string literal in library-call argument position: a hoisted local byte
-array with its terminating NUL, and the address of its first element. -/
+/-- A string literal in call-argument position: a hoisted local byte array with
+its terminating NUL, and the address of its first element. -/
 private def translateStringArg (loc : CerbLocation.Loc)
     (lit : cabs_string_literal) :
     Except TranslateError (List UStmt × UExpr) := do
@@ -735,111 +756,209 @@ private def offsetofExpr (ctx : TransCtx) (loc : CerbLocation.Loc) (t : STy)
         s!"struct {name} is outside the layout registry"
   | _ => unsupportedAt "CabsEoffsetof" loc "offsetof of a non-struct type"
 
-/-- Translate one expression of the admitted subset. -/
-private def translateExpr (ctx : TransCtx) :
-    cabs_expression → Except TranslateError UExpr
+/-- The read form of an lvalue: the expression that loads the object the
+lvalue names. -/
+private def lvalueRead (lv : ULValue) : UExpr :=
+  match lv with
+  | .var x => .var x
+  | .index a i => .index a i
+  | .field base fname => .fieldLoad base fname
+
+/-- The excluded-context detail when value-position post-increment is not
+admitted here, or `none` when it is admitted. -/
+private abbrev PostCtx := Option String
+
+private def loopCondPostDetail : String :=
+  "post-increment in a loop condition (while/do/for) is outside the admitted expression subset"
+
+private def shortCircuitPostDetail : String :=
+  "post-increment in a short-circuit right operand (&&/||) is outside the admitted expression subset"
+
+private def conditionalArmPostDetail : String :=
+  "post-increment in a conditional arm (?:) is outside the admitted expression subset"
+
+private def sizeofPostDetail : String :=
+  "post-increment in a sizeof operand is outside the admitted expression subset"
+
+private def nestedLValuePostDetail : String :=
+  "post-increment nested in an lvalue subexpression is outside the admitted expression subset"
+
+private def staticAssertPostDetail : String :=
+  "post-increment in a static assertion condition is outside the admitted expression subset"
+
+private def dotMemberDetail : String :=
+  "dot member access is outside the admitted source subset"
+
+private def arraySizePostDetail : String :=
+  "post-increment in an array size expression is outside the admitted expression subset"
+
+/-- Keep an already-excluded context's detail; otherwise exclude with the
+given detail. -/
+private def excludePost (detail : String) : PostCtx → PostCtx
+  | some d => some d
+  | none => some detail
+
+
+/-- Translate one expression of the admitted subset, returning the statements
+its lowerings hoist before the expression. Hoists propagate left-to-right; a
+value-position post-increment is admitted in unconditionally evaluated
+contexts and lowered to existing untyped statement forms with a fresh
+`@post:<line>:<col>` temporary. -/
+private def translateExpr (ctx : TransCtx) (post : PostCtx) :
+    cabs_expression → Except TranslateError (List UStmt × UExpr)
   | .CabsExpression loc e =>
     match e with
-    | .CabsEident id => pure (.var (idName id))
+    | .CabsEident id => pure ([], .var (idName id))
     | .CabsEconst c =>
       match c with
       | .CabsInteger_const (text, suffix) =>
         match suffix with
         | some _ => unsupportedAt "CabsEconst" loc "suffixed integer literal"
-        | none => integerLiteral loc text
+        | none => do
+          let u ← integerLiteral loc text
+          pure ([], u)
       | .CabsCharacter_const (pref, body) =>
         match pref with
         | some _ => unsupportedAt "CabsCharacter_const" loc
             "a prefixed character constant"
         | none =>
           match charValue body with
-          | some v => pure (.num v)
+          | some v => pure ([], .num v)
           | none => unsupportedAt "CabsCharacter_const" loc
               "a multi-character or non-standard character constant"
       | other =>
         unsupportedAt (constantConstruct other) loc
           "a non-integer constant is outside the source subset"
     | .CabsEsubscript a i => do
-      let a' ← translateExpr ctx a
-      let i' ← translateExpr ctx i
-      pure (.index a' i')
+      let (ha, a') ← translateExpr ctx post a
+      let (hi, i') ← translateExpr ctx post i
+      pure (ha ++ hi, .index a' i')
     | .CabsEunary op a =>
       match op with
-      | .CabsPlus => translateExpr ctx a
+      | .CabsPlus => translateExpr ctx post a
       | .CabsMinus => do
-        let a' ← translateExpr ctx a
-        pure (.un .neg a')
+        let (h, a') ← translateExpr ctx post a
+        pure (h, .un .neg a')
       | .CabsNot => do
-        let a' ← translateExpr ctx a
-        pure (.un .not a')
+        let (h, a') ← translateExpr ctx post a
+        pure (h, .un .not a')
       | .CabsAddress =>
         match a with
         | .CabsExpression _ (.CabsEsubscript b i) => do
-          let b' ← translateExpr ctx b
-          let i' ← translateExpr ctx i
-          pure (.addrOfIndex b' i')
+          let (hb, b') ← translateExpr ctx post b
+          let (hi, i') ← translateExpr ctx post i
+          pure (hb ++ hi, .addrOfIndex b' i')
         | .CabsExpression _ (.CabsEmemberofptr base id) => do
-          let b' ← translateExpr ctx base
-          pure (.addrOfField b' (idName id))
+          let (hb, b') ← translateExpr ctx post base
+          pure (hb, .addrOfField b' (idName id))
+        | .CabsExpression mloc (.CabsEmemberof _ _) =>
+          unsupportedAt "CabsEmemberof" mloc dotMemberDetail
         | _ => unsupportedAt (unaryConstruct op) loc "address-of operand"
       | _ => unsupportedAt (unaryConstruct op) loc "unary operator"
     | .CabsEcast tn a => do
       let t ← typeNameType ctx loc tn
-      let a' ← translateExpr ctx a
-      pure (.cast a' t)
+      let (h, a') ← translateExpr ctx post a
+      pure (h, .cast a' t)
     | .CabsEbinary op a b => do
-      let a' ← translateExpr ctx a
-      let b' ← translateExpr ctx b
+      let (ha, a') ← translateExpr ctx post a
+      let bPost :=
+        match op with
+        | .CabsAnd | .CabsOr => excludePost shortCircuitPostDetail post
+        | _ => post
+      let (hb, b') ← translateExpr ctx bPost b
       match op with
-      | .CabsMul => pure (.arith .mul a' b')
-      | .CabsDiv => pure (.arith .div a' b')
-      | .CabsMod => pure (.arith .mod a' b')
-      | .CabsAdd => pure (.arith .add a' b')
-      | .CabsSub => pure (.arith .sub a' b')
-      | .CabsShl => pure (.shift .shl a' b')
-      | .CabsShr => pure (.shift .shr a' b')
-      | .CabsLt => pure (.cmp .lt a' b')
-      | .CabsGt => pure (.cmp .gt a' b')
-      | .CabsLe => pure (.cmp .le a' b')
-      | .CabsGe => pure (.cmp .ge a' b')
-      | .CabsEq => pure (.cmp .eq a' b')
-      | .CabsNe => pure (.cmp .ne a' b')
-      | .CabsBand => pure (.arith .band a' b')
-      | .CabsBxor => pure (.arith .bxor a' b')
-      | .CabsBor => pure (.arith .bor a' b')
-      | .CabsAnd => pure (.land a' b')
-      | .CabsOr => pure (.lor a' b')
+      | .CabsMul => pure (ha ++ hb, .arith .mul a' b')
+      | .CabsDiv => pure (ha ++ hb, .arith .div a' b')
+      | .CabsMod => pure (ha ++ hb, .arith .mod a' b')
+      | .CabsAdd => pure (ha ++ hb, .arith .add a' b')
+      | .CabsSub => pure (ha ++ hb, .arith .sub a' b')
+      | .CabsShl => pure (ha ++ hb, .shift .shl a' b')
+      | .CabsShr => pure (ha ++ hb, .shift .shr a' b')
+      | .CabsLt => pure (ha ++ hb, .cmp .lt a' b')
+      | .CabsGt => pure (ha ++ hb, .cmp .gt a' b')
+      | .CabsLe => pure (ha ++ hb, .cmp .le a' b')
+      | .CabsGe => pure (ha ++ hb, .cmp .ge a' b')
+      | .CabsEq => pure (ha ++ hb, .cmp .eq a' b')
+      | .CabsNe => pure (ha ++ hb, .cmp .ne a' b')
+      | .CabsBand => pure (ha ++ hb, .arith .band a' b')
+      | .CabsBxor => pure (ha ++ hb, .arith .bxor a' b')
+      | .CabsBor => pure (ha ++ hb, .arith .bor a' b')
+      | .CabsAnd => pure (ha ++ hb, .land a' b')
+      | .CabsOr => pure (ha ++ hb, .lor a' b')
     | .CabsEcond c a b => do
-      let c' ← translateExpr ctx c
-      let a' ← translateExpr ctx a
-      let b' ← translateExpr ctx b
-      pure (.cond c' a' b')
-    | .CabsEsizeof_type tn => sizeofTypeExpr ctx loc tn
+      let (hc, c') ← translateExpr ctx post c
+      let armPost := excludePost conditionalArmPostDetail post
+      let (ha, a') ← translateExpr ctx armPost a
+      let (hb, b') ← translateExpr ctx armPost b
+      pure (hc ++ ha ++ hb, .cond c' a' b')
+    | .CabsEsizeof_type tn => do
+      let u ← sizeofTypeExpr ctx loc tn
+      pure ([], u)
     | .CabsEsizeof_expr e => do
-      let e' ← translateExpr ctx e
-      pure (.sizeofExpr e')
-    | .CabsEalignof tn => alignofTypeExpr ctx loc tn
+      let (h, e') ← translateExpr ctx (excludePost sizeofPostDetail post) e
+      pure (h, .sizeofExpr e')
+    | .CabsEalignof tn => do
+      let u ← alignofTypeExpr ctx loc tn
+      pure ([], u)
     | .CabsEoffsetof tn id => do
       let t ← typeNameType ctx loc tn
-      offsetofExpr ctx loc t (idName id)
+      let u ← offsetofExpr ctx loc t (idName id)
+      pure ([], u)
     | .CabsEmemberofptr base id => do
-      let b' ← translateExpr ctx base
-      pure (.fieldLoad b' (idName id))
+      let (hb, b') ← translateExpr ctx post base
+      pure (hb, .fieldLoad b' (idName id))
+    | .CabsEmemberof _ _ => unsupportedAt "CabsEmemberof" loc dotMemberDetail
+    | .CabsEpostincr lv =>
+      match post with
+      | some detail => unsupportedAt "CabsEpostincr" loc detail
+      | none => do
+        let nested := some nestedLValuePostDetail
+        let (lvHoists, lv') ←
+          match lv with
+          | .CabsExpression lloc le =>
+            match le with
+            | .CabsEident id => pure ([], .var (idName id))
+            | .CabsEsubscript a i => do
+              let (ha, a') ← translateExpr ctx nested a
+              let (hi, i') ← translateExpr ctx nested i
+              pure (ha ++ hi, .index a' i')
+            | .CabsEmemberofptr base id => do
+              let (hb, b') ← translateExpr ctx nested base
+              pure (hb, .field b' (idName id))
+            | .CabsEmemberof _ _ =>
+              unsupportedAt "CabsEmemberof" lloc dotMemberDetail
+            | other =>
+              unsupportedAt (refusedExprConstruct other) lloc "assignment target"
+        let lvTy ←
+          match inferLValueWith ctx.layout ctx.locals lv' with
+          | .ok s => pure s.ty
+          | .error msg =>
+            .error (errorAt .typeError "CabsEpostincr" loc
+              s!"post-increment operand: {msg}")
+        let (_, line, col) := posOf loc
+        let tmp := s!"@post:{line}:{col}"
+        pure (lvHoists ++
+          [.decl tmp lvTy (lvalueRead lv'),
+            .assignOp .add lv' (.num 1)],
+          .var tmp)
     | other => unsupportedAt (refusedExprConstruct other) loc "expression form"
 
-/-- An assignment target: a variable, an indexed element, or a field. -/
-private def translateLValue (ctx : TransCtx) :
-    cabs_expression → Except TranslateError ULValue
+/-- An assignment target: a variable, an indexed element, or a field. The
+index/base expressions are translated with the supplied post-increment context
+and their hoists propagate left-to-right. -/
+private def translateLValue (ctx : TransCtx) (post : PostCtx) :
+    cabs_expression → Except TranslateError (List UStmt × ULValue)
   | .CabsExpression loc e =>
     match e with
-    | .CabsEident id => pure (.var (idName id))
+    | .CabsEident id => pure ([], .var (idName id))
     | .CabsEsubscript a i => do
-      let a' ← translateExpr ctx a
-      let i' ← translateExpr ctx i
-      pure (.index a' i')
+      let (ha, a') ← translateExpr ctx post a
+      let (hi, i') ← translateExpr ctx post i
+      pure (ha ++ hi, .index a' i')
     | .CabsEmemberofptr base id => do
-      let b' ← translateExpr ctx base
-      pure (.field b' (idName id))
+      let (hb, b') ← translateExpr ctx post base
+      pure (hb, .field b' (idName id))
+    | .CabsEmemberof _ _ => unsupportedAt "CabsEmemberof" loc dotMemberDetail
     | other => unsupportedAt (refusedExprConstruct other) loc "assignment target"
 
 /-- The statements of a list, joined by `seq`. -/
@@ -860,40 +979,42 @@ private def noAttrs : Option attributes → Bool
   | none => true
   | some a => !(hasAttrs a)
 
-/-- A call's arguments: a string literal in a library call is lowered to a
-hoisted byte array; every other argument is an ordinary expression. -/
-private def translateCallArgs (ctx : TransCtx) (loc : CerbLocation.Loc)
-    (isLib : Bool) : List cabs_expression →
-    Except TranslateError (List UStmt × List UExpr)
+/-- A call's arguments: a string literal is lowered to a hoisted byte array;
+every other argument is an ordinary expression. -/
+private def translateCallArgs (ctx : TransCtx) (loc : CerbLocation.Loc) :
+    List cabs_expression → Except TranslateError (List UStmt × List UExpr)
   | [] => pure ([], [])
   | a :: rest => do
     let (hoists, arg) ←
-      if isLib then
-        match a with
-        | .CabsExpression sloc (.CabsEstring lit) => translateStringArg sloc lit
-        | _ => do
-          let v ← translateExpr ctx a
-          pure ([], v)
-      else do
-        let v ← translateExpr ctx a
-        pure ([], v)
-    let (hoists', args') ← translateCallArgs ctx loc isLib rest
+      match a with
+      | .CabsExpression sloc (.CabsEstring lit) => translateStringArg sloc lit
+      | _ => translateExpr ctx none a
+    let (hoists', args') ← translateCallArgs ctx loc rest
     pure (hoists ++ hoists', arg :: args')
 
+/-- Whether a call to `name` is lowered to an extern call: a name in the frozen
+library table, or a name registered in the supplied extern registry when one
+is present. -/
+private def isExternCall (ctx : TransCtx) (name : String) : Bool :=
+  (libSig name).isSome ||
+    match ctx.extern with
+    | some R => (R.lookup name).isSome
+    | none => false
+
 /-- A call statement whose result is discarded: the hoisted declarations of its
-arguments followed by the call, dispatched on the library table. -/
+arguments followed by the call, dispatched on the library table and the
+optional extern registry. -/
 private def translateCall (ctx : TransCtx) (loc : CerbLocation.Loc)
     (f : cabs_expression) (args : List cabs_expression) :
     Except TranslateError (List UStmt) :=
   match f with
   | .CabsExpression _ (.CabsEident id) =>
     let name := idName id
-    match libSig name with
-    | some _ => do
-      let (hoists, args') ← translateCallArgs ctx loc true args
+    if isExternCall ctx name then do
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.externCall name args' none])
-    | none => do
-      let (hoists, args') ← translateCallArgs ctx loc false args
+    else do
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.call name args' none])
   | _ => unsupportedAt "CabsEcall" loc "call callee"
 
@@ -902,20 +1023,22 @@ private def translateCallDest (ctx : TransCtx) (loc : CerbLocation.Loc)
     (lhs f : cabs_expression) (args : List cabs_expression) :
     Except TranslateError (List UStmt) :=
   match lhs, f with
+  | .CabsExpression mloc (.CabsEmemberof _ _), _ =>
+    unsupportedAt "CabsEmemberof" mloc dotMemberDetail
   | .CabsExpression _ (.CabsEident x), .CabsExpression _ (.CabsEident fy) =>
     let name := idName fy
-    match libSig name with
-    | some _ => do
-      let (hoists, args') ← translateCallArgs ctx loc true args
+    if isExternCall ctx name then do
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.externCall name args' (some (idName x))])
-    | none => do
-      let (hoists, args') ← translateCallArgs ctx loc false args
+    else do
+      let (hoists, args') ← translateCallArgs ctx loc args
       pure (hoists ++ [.call name args' (some (idName x))])
   | _, _ => unsupportedAt "CabsEassign" loc "call destination"
 
 /-- A condition that is wholly a library call with a scalar result, hoisted to a
 fresh local: the argument declarations, the destination's uninitialized local,
-and the call storing into it. -/
+and the call storing into it. Under a registry, a registry-only name resolves
+through `resolveTypedCall`; resolution failure is a type error at the call. -/
 private def hoistIfCall (ctx : TransCtx) (c : cabs_expression) :
     Except TranslateError (Option (UExpr × List UStmt)) :=
   match c with
@@ -923,17 +1046,28 @@ private def hoistIfCall (ctx : TransCtx) (c : cabs_expression) :
     match f with
     | .CabsExpression _ (.CabsEident id) =>
       let name := idName id
-      match libSig name with
-      | some (_, ret) =>
+      let hoistScalar (ret : STy) : Except TranslateError (Option (UExpr × List UStmt)) :=
         if noAttrs attrs && ret.isScalar then do
-          let (hoists, args') ← translateCallArgs ctx cloc true args
+          let (hoists, args') ← translateCallArgs ctx cloc args
           let (_, line, col) := posOf cloc
           let tmp := s!"@{name}:{line}:{col}"
           pure (some (.var tmp,
             hoists ++ [.declUninit tmp ret,
               .externCall name args' (some tmp)]))
         else pure none
-      | none => pure none
+      match libSig name with
+      | some (_, ret) => hoistScalar ret
+      | none =>
+        match ctx.extern with
+        | none => pure none
+        | some R =>
+          match R.lookup name with
+          | none => pure none
+          | some _ =>
+            match resolveTypedCall R name with
+            | .ok (_, ret) => hoistScalar ret
+            | .error e =>
+              .error (errorAt .typeError "resolveTypedCall" cloc e.message)
     | _ => pure none
   | _ => pure none
 
@@ -943,8 +1077,8 @@ private def translateIfHead (ctx : TransCtx) (c : cabs_expression) :
   match ← hoistIfCall ctx c with
   | some head => pure head
   | none => do
-    let c' ← translateExpr ctx c
-    pure (c', [])
+    let (hoists, c') ← translateExpr ctx none c
+    pure (c', hoists)
 
 /-- An expression statement: the call and assignment shapes the source admits. -/
 private def translateExprStatement (ctx : TransCtx) (e : cabs_expression) :
@@ -965,24 +1099,27 @@ private def translateExprStatement (ctx : TransCtx) (e : cabs_expression) :
           pure (wrapHoists ss)
         else unsupportedAt "Attrs" eloc "call attribute"
       | _ => do
-        let lv ← translateLValue ctx lhs
-        let r ← translateExpr ctx rhs
-        pure (.assign lv r)
+        let (hl, lv) ← translateLValue ctx none lhs
+        let (hr, r) ← translateExpr ctx none rhs
+        pure (wrapHoists (hl ++ hr ++ [.assign lv r]))
     | .CabsEassign .Assign_Add lhs rhs => do
-      let lv ← translateLValue ctx lhs
-      let r ← translateExpr ctx rhs
-      pure (.assignOp .add lv r)
+      let (hl, lv) ← translateLValue ctx none lhs
+      let (hr, r) ← translateExpr ctx none rhs
+      pure (wrapHoists (hl ++ hr ++ [.assignOp .add lv r]))
     | .CabsEassign .Assign_Sub lhs rhs => do
-      let lv ← translateLValue ctx lhs
-      let r ← translateExpr ctx rhs
-      pure (.assignOp .sub lv r)
+      let (hl, lv) ← translateLValue ctx none lhs
+      let (hr, r) ← translateExpr ctx none rhs
+      pure (wrapHoists (hl ++ hr ++ [.assignOp .sub lv r]))
     | .CabsEpostincr lv => do
-      let lv' ← translateLValue ctx lv
-      pure (.assignOp .add lv' (.num 1))
+      let (hl, lv') ← translateLValue ctx (some nestedLValuePostDetail) lv
+      pure (wrapHoists (hl ++ [.assignOp .add lv' (.num 1)]))
     | .CabsEpostdecr lv => do
-      let lv' ← translateLValue ctx lv
-      pure (.assignOp .sub lv' (.num 1))
+      let (hl, lv') ← translateLValue ctx (some nestedLValuePostDetail) lv
+      pure (wrapHoists (hl ++ [.assignOp .sub lv' (.num 1)]))
     | .CabsEassign _ _ _ => unsupportedAt "CabsEassign" eloc "assignment operator"
+    | .CabsEmemberof _ _ => unsupportedAt "CabsEmemberof" eloc dotMemberDetail
+    | .CabsEunary .CabsAddress (.CabsExpression mloc (.CabsEmemberof _ _)) =>
+      unsupportedAt "CabsEmemberof" mloc dotMemberDetail
     | other => unsupportedAt (refusedExprConstruct other) eloc "expression statement"
 
 /-! ## Statements -/
@@ -996,7 +1133,7 @@ private def checkStaticAssert (ctx : TransCtx)
     Except TranslateError Unit :=
   match sa with
   | .Static_assert cond _ => do
-    let u ← translateExpr ctx cond
+    let (_, u) ← translateExpr ctx (some staticAssertPostDetail) cond
     let s ←
       match inferExprWith ctx.layout [] u with
       | .ok s => pure s
@@ -1019,7 +1156,7 @@ private def arraySizeOf (ctx : TransCtx) (aloc : CerbLocation.Loc)
   | some .ADeclSize_asterisk =>
     unsupportedAt "DDecl_array" aloc "array size is not a constant expression"
   | some (.ADeclSize_expression e) => do
-    let u ← translateExpr ctx e
+    let (_, u) ← translateExpr ctx (some arraySizePostDetail) e
     let s ←
       match inferExprWith ctx.layout [] u with
       | .ok s => pure s
@@ -1055,16 +1192,26 @@ private def arrayBinding (ctx : TransCtx) (base : STy)
       | _ => unsupportedAt "DDecl_array" aloc "multi-dimensional array declarator"
   | _ => unsupportedAt "DDecl_array" declLoc "array declarator"
 
+/-- A declaration with hoisted initializer temporaries: the prelude is
+sequenced before the outward declaration in the enclosing block sequence, so
+the declared name stays visible after the statement while the hoist stays in
+the same block's scope. -/
+private def declWithHoists (hoists : List UStmt) (decl : UStmt) : UStmt :=
+  if hoists.isEmpty then decl
+  else .seq (seqOf hoists) decl
+
 /-- One initialized declarator of a block declaration: a scalar object with or
-without an initializer, or a local array with a braced initializer. -/
+without an initializer, or a local array with a braced initializer. The
+returned context extends the local type environment with the declared name. -/
 private def translateInit (ctx : TransCtx) (base : STy)
     (iloc : CerbLocation.Loc) (dcl : declarator) (init : Option initializer_) :
-    Except TranslateError UStmt :=
+    Except TranslateError (UStmt × TransCtx) :=
   match dcl with
   | .Declarator none (.DDecl_array _ _) => do
     let (name, elem, n) ← arrayBinding ctx base iloc dcl
+    let ctx' := { ctx with locals := (name, .array elem n) :: ctx.locals }
     match init with
-    | none => pure (.declArray name elem n none)
+    | none => pure (.declArray name elem n none, ctx')
     | some (.Init_expr _) =>
       unsupportedAt "Init_expr" iloc
         "an array initializer must be a braced list"
@@ -1073,45 +1220,49 @@ private def translateInit (ctx : TransCtx) (base : STy)
         unsupportedAt "Init_list" llist "an array element type is not integral"
       if entries.length > n then
         unsupportedAt "Init_list" llist "too many array initializers"
-      let xs ← entries.mapM (fun entry =>
+      let pairs ← entries.mapM (fun entry =>
         match entry with
-        | (none, .Init_expr e) => translateExpr ctx e
+        | (none, .Init_expr e) => translateExpr ctx none e
         | (some _, _) =>
           unsupportedAt "Init_list" llist "designated array initializer"
         | (none, .Init_list _ _) =>
           unsupportedAt "Init_list" llist "nested array initializer list")
-      pure (.declArray name elem n (some xs))
+      let hoists := pairs.foldl (fun acc p => acc ++ p.1) []
+      let xs := pairs.map (·.2)
+      pure (declWithHoists hoists (.declArray name elem n (some xs)), ctx')
   | _ => do
     let (name, t) ← declaratorBinding ctx base iloc dcl
+    let ctx' := { ctx with locals := (name, t) :: ctx.locals }
     match t with
     | .struct _ _ _ =>
       unsupportedAt "Declaration_base" iloc "a struct-typed object declaration"
     | _ =>
       match init with
-      | none => pure (.declUninit name t)
+      | none => pure (.declUninit name t, ctx')
       | some (.Init_expr e) => do
-        let e' ← translateExpr ctx e
-        pure (.decl name t e')
+        let (hoists, e') ← translateExpr ctx none e
+        pure (declWithHoists hoists (.decl name t e'), ctx')
       | some (.Init_list loc entries) =>
         match entries with
         | [(none, .Init_expr e)] => do
-          let e' ← translateExpr ctx e
-          pure (.decl name t e')
+          let (hoists, e') ← translateExpr ctx none e
+          pure (declWithHoists hoists (.decl name t e'), ctx')
         | _ =>
           unsupportedAt "Init_list" loc
             "a scalar initializer list must have exactly one expression"
 
-/-- The declarations of one block declaration statement, in order. -/
+/-- The declarations of one block declaration statement, in order, threading
+the local type environment through them. -/
 private def translateInits (ctx : TransCtx) (base : STy) :
-    List init_declarator → Except TranslateError (List UStmt)
-  | [] => pure []
+    List init_declarator → Except TranslateError (List UStmt × TransCtx)
+  | [] => pure ([], ctx)
   | .InitDecl iloc dcl init :: rest => do
-    let head ← translateInit ctx base iloc dcl init
-    let tail ← translateInits ctx base rest
-    pure (head :: tail)
+    let (head, ctx₁) ← translateInit ctx base iloc dcl init
+    let (tail, ctx₂) ← translateInits ctx₁ base rest
+    pure (head :: tail, ctx₂)
 
 private def translateDecl (ctx : TransCtx) (loc : CerbLocation.Loc)
-    (d : cabs_declaration) : Except TranslateError UStmt :=
+    (d : cabs_declaration) : Except TranslateError (UStmt × TransCtx) :=
   match d with
   | .Declaration_base attrs specs ids =>
     if hasAttrs attrs then
@@ -1126,11 +1277,11 @@ private def translateDecl (ctx : TransCtx) (loc : CerbLocation.Loc)
           unsupportedAt "Declaration_base" loc "empty declarator list"
         else do
           let base ← baseTypeOf ctx specs loc
-          let ss ← translateInits ctx base ids
-          pure (seqOf ss)
+          let (ss, ctx') ← translateInits ctx base ids
+          pure (seqOf ss, ctx')
   | .Declaration_static_assert sa => do
     checkStaticAssert ctx loc sa
-    pure .skip
+    pure (.skip, ctx)
   | .Declaration_attribute _ =>
     unsupportedAt "Declaration_attribute" loc "attribute declaration"
 
@@ -1139,9 +1290,9 @@ private def translateForInitExpr (ctx : TransCtx)
     (e : cabs_expression) : Except TranslateError UStmt :=
   match e with
   | .CabsExpression _ (.CabsEassign .Assign lhs rhs) => do
-    let lv ← translateLValue ctx lhs
-    let r ← translateExpr ctx rhs
-    pure (.assign lv r)
+    let (hl, lv) ← translateLValue ctx none lhs
+    let (hr, r) ← translateExpr ctx none rhs
+    pure (wrapHoists (hl ++ hr ++ [.assign lv r]))
   | .CabsExpression eloc _ =>
     unsupportedAt "CabsSfor" eloc "for-clause initializer"
 
@@ -1150,8 +1301,8 @@ private def translateForUpdateExpr (ctx : TransCtx)
     (e : cabs_expression) : Except TranslateError UStmt :=
   match e with
   | .CabsExpression _ (.CabsEpostincr lv) => do
-    let lv' ← translateLValue ctx lv
-    pure (.assignOp .add lv' (.num 1))
+    let (hl, lv') ← translateLValue ctx (some nestedLValuePostDetail) lv
+    pure (wrapHoists (hl ++ [.assignOp .add lv' (.num 1)]))
   | .CabsExpression _ (.CabsEcomma a b) => do
     let a' ← translateForUpdateExpr ctx a
     let b' ← translateForUpdateExpr ctx b
@@ -1187,53 +1338,131 @@ private def hasDirectObjectDecl : List cabs_statement → Bool
   | .CabsStatement _ _ (.CabsSdecl (.Declaration_base _ _ (_ :: _))) :: _ => true
   | _ :: rest => hasDirectObjectDecl rest
 
-private def translateStmt (ctx : TransCtx) (top : Bool) :
-    cabs_statement → Except TranslateError UStmt
-  | .CabsStatement loc attrs body =>
-    if hasAttrs attrs then
-      unsupportedAt "Attrs" loc "statement attribute"
-    else
-      match body with
-      | .CabsSblock ss => do
-        let ss' ← ss.mapM (translateStmt ctx true)
-        let body' := seqOf ss'
-        if hasDirectObjectDecl ss then pure (.block body') else pure body'
-      | .CabsSnull => pure .skip
-      | .CabsSexpr e => translateExprStatement ctx e
-      | .CabsSif c t none => do
-        let (c', hoists) ← translateIfHead ctx c
-        let t' ← translateStmt ctx false t
-        pure (wrapHoists (hoists ++ [.ite c' t' .skip]))
-      | .CabsSif c t (some e) => do
-        let (c', hoists) ← translateIfHead ctx c
-        let t' ← translateStmt ctx false t
-        let e' ← translateStmt ctx false e
-        pure (wrapHoists (hoists ++ [.ite c' t' e']))
-      | .CabsSwhile c b => do
-        let c' ← translateExpr ctx c
-        let b' ← translateStmt ctx false b
-        pure (.loop c' b')
-      | .CabsSdo c b => do
-        let c' ← translateExpr ctx c
-        let b' ← translateStmt ctx false b
-        pure (.doWhile b' c')
-      | .CabsSfor init cond post b => do
-        let c' ←
-          match cond with
-          | none => unsupportedAt "CabsSfor" loc "for statement without a condition"
-          | some c => translateExpr ctx c
-        let init' ← translateForInit ctx init
-        let post' ← translateForPost ctx post
-        let b' ← translateStmt ctx false b
-        pure (UStmt.forLoop init' c' post' b')
-      | .CabsSreturn none => pure (.ret none)
-      | .CabsSreturn (some e) => do
-        let e' ← translateExpr ctx e
-        pure (.ret (some e'))
-      | .CabsSdecl d =>
-        if top then translateDecl ctx loc d
-        else unsupportedAt "CabsSdecl" loc "declaration inside a nested statement"
-      | other => unsupportedAt (stmtConstruct other) loc "statement form"
+/-- The return type of a library or extern-registry call: the frozen `libSig`
+result when the name is in that table, otherwise the supplied registry's entry
+result. -/
+private def externReturnType? (ctx : TransCtx) (name : String) : Option STy :=
+  match libSig name with
+  | some (_, ret) => some ret
+  | none =>
+    match ctx.extern with
+    | some R => (R.lookup name).map (fun e => e.contract.result)
+    | none => none
+
+/-- The return type of a program function the unit defines, from the prepass
+over the external declarations. -/
+private def programReturnType? (ctx : TransCtx) (name : String) : Option STy :=
+  (ctx.funcReturns.find? (fun p => p.1 = name)).map (·.2)
+
+/-- A `return` expression: a direct call to an identifier is lowered to
+existing untyped statement forms with its argument hoists around it. A
+non-void result is bound by a fresh scoped temporary `@ret:<callee>:<line>:<col>`
+and returned; a void result is the call followed by a value-less return. An
+undefined or prototype-only program callee stays refused as `CabsEcall`, a
+non-identifier callee as `CabsEcall`, and call attributes as `Attrs`. -/
+private def translateReturnExpr (ctx : TransCtx) (e : cabs_expression) :
+    Except TranslateError UStmt :=
+  match e with
+  | .CabsExpression cloc (.CabsEcall f args attrs) =>
+    match f with
+    | .CabsExpression _ (.CabsEident id) =>
+      if noAttrs attrs then do
+        let name := idName id
+        let ret : STy ←
+          match externReturnType? ctx name with
+          | some t => pure t
+          | none =>
+            match programReturnType? ctx name with
+            | some t => pure t
+            | none =>
+              unsupportedAt "CabsEcall" cloc
+                s!"return call to undefined function {name}"
+        let (hoists, args') ← translateCallArgs ctx cloc args
+        let callStmt (dest : Option VarName) : UStmt :=
+          if isExternCall ctx name then .externCall name args' dest
+          else .call name args' dest
+        if ret = .void then
+          pure (wrapHoists (hoists ++ [callStmt none, .ret none]))
+        else
+          let (_, line, col) := posOf cloc
+          let tmp := s!"@ret:{name}:{line}:{col}"
+          pure (wrapHoists (hoists ++
+            [.declUninit tmp ret, callStmt (some tmp),
+              .ret (some (.var tmp))]))
+      else unsupportedAt "Attrs" cloc "call attribute"
+    | _ => unsupportedAt "CabsEcall" cloc "call callee"
+  | _ => do
+    let (hoists, e') ← translateExpr ctx none e
+    pure (wrapHoists (hoists ++ [.ret (some e')]))
+
+mutual
+  /-- Translate a block's statements in order, threading the local type
+  environment through declarations. The caller restores the enclosing
+  environment at block exit. -/
+  private def translateStmtList (ctx : TransCtx) :
+      List cabs_statement → Except TranslateError (List UStmt × TransCtx)
+    | [] => pure ([], ctx)
+    | s :: rest => do
+      let (u, ctx₁) ← translateStmt ctx true s
+      let (us, ctx₂) ← translateStmtList ctx₁ rest
+      pure (u :: us, ctx₂)
+
+  /-- Translate one statement, returning the local type environment after it:
+  only a top-level declaration extends the environment, and a compound block
+  restores its enclosing environment as it exits. -/
+  private def translateStmt (ctx : TransCtx) (top : Bool) :
+      cabs_statement → Except TranslateError (UStmt × TransCtx)
+    | .CabsStatement loc attrs body =>
+      if hasAttrs attrs then
+        unsupportedAt "Attrs" loc "statement attribute"
+      else
+        match body with
+        | .CabsSblock ss => do
+          let (ss', _) ← translateStmtList ctx ss
+          let body' := seqOf ss'
+          let stmt := if hasDirectObjectDecl ss then .block body' else body'
+          pure (stmt, ctx)
+        | .CabsSnull => pure (.skip, ctx)
+        | .CabsSexpr e => do
+          let s ← translateExprStatement ctx e
+          pure (s, ctx)
+        | .CabsSif c t none => do
+          let (c', hoists) ← translateIfHead ctx c
+          let (t', _) ← translateStmt ctx false t
+          pure (wrapHoists (hoists ++ [.ite c' t' .skip]), ctx)
+        | .CabsSif c t (some e) => do
+          let (c', hoists) ← translateIfHead ctx c
+          let (t', _) ← translateStmt ctx false t
+          let (e', _) ← translateStmt ctx false e
+          pure (wrapHoists (hoists ++ [.ite c' t' e']), ctx)
+        | .CabsSwhile c b => do
+          let (hc, c') ← translateExpr ctx (some loopCondPostDetail) c
+          let (b', _) ← translateStmt ctx false b
+          pure (wrapHoists (hc ++ [.loop c' b']), ctx)
+        | .CabsSdo c b => do
+          let (hc, c') ← translateExpr ctx (some loopCondPostDetail) c
+          let (b', _) ← translateStmt ctx false b
+          pure (wrapHoists (hc ++ [.doWhile b' c']), ctx)
+        | .CabsSfor init cond post b => do
+          let (hc, c') ←
+            match cond with
+            | none => unsupportedAt "CabsSfor" loc "for statement without a condition"
+            | some c => translateExpr ctx (some loopCondPostDetail) c
+          let init' ← translateForInit ctx init
+          let post' ← translateForPost ctx post
+          let (b', _) ← translateStmt ctx false b
+          pure (wrapHoists (hc ++ [UStmt.forLoop init' c' post' b']), ctx)
+        | .CabsSreturn none => pure (.ret none, ctx)
+        | .CabsSreturn (some e) => do
+          let s ← translateReturnExpr ctx e
+          pure (s, ctx)
+        | .CabsSdecl d =>
+          if top then do
+            let (s, ctx') ← translateDecl ctx loc d
+            pure (s, ctx')
+          else unsupportedAt "CabsSdecl" loc "declaration inside a nested statement"
+        | other => unsupportedAt (stmtConstruct other) loc "statement form"
+end
 
 /-- A function body, whose direct declarations are at the body's top level. -/
 private def translateBody (ctx : TransCtx) :
@@ -1244,11 +1473,30 @@ private def translateBody (ctx : TransCtx) :
     else
       match body with
       | .CabsSblock ss => do
-        let ss' ← ss.mapM (translateStmt ctx true)
+        let (ss', _) ← translateStmtList ctx ss
         pure (seqOf ss')
       | other =>
         unsupportedAt (stmtConstruct other) loc
           "a function body is not a compound statement"
+
+/-- Whether a statement's right spine ends in a value-less `return`. A `void`
+body whose last statement is not such a return faults `fellOffEnd` at the body
+boundary, so the reader's fall-off normalization is observable here. -/
+private def endsWithRetNone : UStmt → Bool
+  | .ret none => true
+  | .seq _ b => endsWithRetNone b
+  | .block body => endsWithRetNone body
+  | _ => false
+
+/-- A `void` function body normalized to end in `.ret none`: an empty body
+becomes `.ret none` and a non-empty body whose right spine does not already end
+in `.ret none` is wrapped as `.seq body (.ret none)`. -/
+private def normalizeVoidBody (body : UStmt) : UStmt :=
+  if endsWithRetNone body then body
+  else
+    match body with
+    | .skip => .ret none
+    | _ => .seq body (.ret none)
 
 /-! ## External declarations -/
 
@@ -1295,9 +1543,11 @@ private def translateFunDef (ctx : TransCtx) :
       | none => do
         let base ← baseTypeOf ctx specs loc
         let (name, ret, params) ← functionShape ctx base loc dcl
-        let body' ← translateBody ctx body
+        let body' ← translateBody { ctx with locals := params } body
+        let body'' :=
+          if ret = .void then normalizeVoidBody body' else body'
         pure { loc := loc,
-               fn := { name := name, ret := ret, params := params, body := body' } }
+               fn := { name := name, ret := ret, params := params, body := body'' } }
 
 /-- The first function whose inference fails under the supplied registry, with
 its definition position. -/
@@ -1308,6 +1558,16 @@ private def firstInferErrorWith (L : LayoutRegistry) (sigs : List FuncSig) :
     match inferFuncWith L sigs f.fn with
     | .error msg => some (f.loc, msg)
     | .ok _ => firstInferErrorWith L sigs rest
+
+/-- The first function whose inference fails under the supplied layout and
+extern contract registries, with its definition position. -/
+private def firstInferErrorWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (sigs : List FuncSig) : List FuncAt → Option (CerbLocation.Loc × String)
+  | [] => none
+  | f :: rest =>
+    match inferFuncWithExtern L R sigs f.fn with
+    | .error msg => some (f.loc, msg)
+    | .ok _ => firstInferErrorWithExtern L R sigs rest
 
 private def translateExternal (ctx : TransCtx) :
     List external_declaration →
@@ -1362,33 +1622,93 @@ private def translateExternal (ctx : TransCtx) :
     | other =>
       unsupportedAt (externalConstruct other) .unknown "external declaration"
 
+/-- The return types of the functions a unit defines, in declaration order,
+for return-call lowering. A read-only prepass that mirrors the main walk's
+typedef environment; prepass errors are ignored so the main walk keeps its
+error order and diagnostics. -/
+private partial def collectFuncReturns (ctx : TransCtx) :
+    List external_declaration → List (String × STy)
+  | [] => []
+  | d :: rest =>
+    match d with
+    | .EDecl_func (.FunDef loc _attrs specs dcl _body) =>
+      let found :=
+        match baseTypeOf ctx specs loc with
+        | .ok base =>
+          match functionShape ctx base loc dcl with
+          | .ok (name, ret, _) => [(name, ret)]
+          | .error _ => []
+        | .error _ => []
+      found ++ collectFuncReturns ctx rest
+    | .EDecl_decl (.Declaration_base _attrs specs ids) =>
+      if hasStorage specs.storage_classes .SC_typedef then
+        match translateTypedefs ctx specs ids with
+        | .ok entries =>
+          collectFuncReturns { ctx with env := ctx.env ++ entries } rest
+        | .error _ => collectFuncReturns ctx rest
+      else
+        collectFuncReturns ctx rest
+    | _ => collectFuncReturns ctx rest
+
 /-! ## Entry point -/
+
+/-- Translate one Cabs translation unit under an optional extern registry,
+sharing every path with the legacy entry points when no registry is supplied. -/
+private def translateUnitCore (L : LayoutRegistry) (extern? : Option ExternRegistry)
+    (tu : translation_unit) : Except TranslateError Program := do
+  let ds ←
+    match tu with
+    | .TUnit ds => pure ds
+  let funcReturns := collectFuncReturns
+    { layout := L, env := [], extern := extern? } ds
+  let (_, fs) ← translateExternal
+    { layout := L, env := [], extern := extern?, funcReturns := funcReturns } ds
+  let us := fs.map (fun f => f.fn)
+  let loc := match fs with
+    | f :: _ => f.loc
+    | [] => .unknown
+  match extern? with
+  | none =>
+    match inferProgramWith L us with
+    | .ok p =>
+      if checkProgramWith L p then
+        pure p
+      else
+        .error (errorAt .malformedUnit "checkProgram" loc
+          "inferred program does not pass checkProgram")
+    | .error msg =>
+      let sigs := sigsOf us
+      match firstInferErrorWith L sigs fs with
+      | some (loc, m) => .error (errorAt .typeError "inferProgram" loc m)
+      | none => .error (errorAt .typeError "inferProgram" .unknown msg)
+  | some R =>
+    match inferProgramWithExtern L R us with
+    | .ok p =>
+      match checkProgramWithExtern L R p with
+      | .ok () => pure p
+      | .error _ =>
+        .error (errorAt .malformedUnit "checkProgram" loc
+          "inferred program does not pass checkProgramWithExtern")
+    | .error msg =>
+      let sigs := sigsOf us
+      match firstInferErrorWithExtern L R sigs fs with
+      | some (loc, m) => .error (errorAt .typeError "inferProgram" loc m)
+      | none => .error (errorAt .typeError "inferProgram" .unknown msg)
 
 /-- Translate one Cabs translation unit to the typed source program of the
 admitted subset under a supplied layout registry. The result is returned only
 when the source checker accepts it at that registry. -/
 def translateUnitWith (L : LayoutRegistry) (tu : translation_unit) :
-    Except TranslateError Program := do
-  let ds ←
-    match tu with
-    | .TUnit ds => pure ds
-  let (_, fs) ← translateExternal { layout := L, env := [] } ds
-  let us := fs.map (fun f => f.fn)
-  match inferProgramWith L us with
-  | .ok p =>
-    if checkProgramWith L p then
-      pure p
-    else
-      let loc := match fs with
-        | f :: _ => f.loc
-        | [] => .unknown
-      .error (errorAt .malformedUnit "checkProgram" loc
-        "inferred program does not pass checkProgram")
-  | .error msg =>
-    let sigs := sigsOf us
-    match firstInferErrorWith L sigs fs with
-    | some (loc, m) => .error (errorAt .typeError "inferProgram" loc m)
-    | none => .error (errorAt .typeError "inferProgram" .unknown msg)
+    Except TranslateError Program :=
+  translateUnitCore L none tu
+
+/-- Translate one Cabs translation unit under a supplied layout registry and
+extern contract registry. A call to a name the registry declares is lowered to
+an `.externCall` and the result is returned only when the registry-aware source
+checker accepts it. -/
+def translateUnitWithExtern (L : LayoutRegistry) (R : ExternRegistry)
+    (tu : translation_unit) : Except TranslateError Program :=
+  translateUnitCore L (some R) tu
 
 /-- Translate one Cabs translation unit to the typed source program of the
 admitted subset at the shipped layout registry. The result is returned only

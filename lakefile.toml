@@ -1,7 +1,99 @@
 name = "Sealean"
-version = "0.2.0"
-defaultTargets = ["Sealean"]
+version = "0.3.0"
+defaultTargets = ["SealeanAll"]
 
 [[lean_lib]]
-name = "Sealean"
+name = "SealeanCore"
+globs = [
+  "Sealean.Core.+",
+  "Sealean.Semantics.+",
+  "Sealean.Proofs.+",
+  "Sealean.Contracts.+",
+  "Sealean.External",
+  "Sealean.External.+",
+  "Sealean.C.Frontend.Cabs",
+  "Sealean.C.Frontend.Lexer",
+  "Sealean.C.Frontend.Parser",
+  "Sealean.C.Frontend.Translate",
+  "Sealean.C.Source.Abi",
+  "Sealean.C.Source.Candidate",
+  "Sealean.C.Source.Exec",
+  "Sealean.C.Source.ExternContract",
+  "Sealean.C.Source.ExternSig",
+  "Sealean.C.Source.ExternStep",
+  "Sealean.C.Source.Fragment",
+  "Sealean.C.Source.PinnedSlice",
+  "Sealean.C.Source.Program",
+  "Sealean.C.Source.SourceRun",
+  "Sealean.C.Source.Syntax",
+  "Sealean.C.Source.Typeof",
+  "Sealean.C.Source.Typing",
+]
+
+[[lean_lib]]
+name = "SealeanParserJson"
+globs = [
+  "Sealean.Json.+",
+  "Sealean.Examples.Grammar",
+  "Sealean.Examples.FullGrammar",
+  "Sealean.Examples.ParserScalars",
+  "Sealean.Examples.ParserSlice",
+  "Sealean.Examples.ParserFull",
+  "Sealean.C.Digit",
+  "Sealean.C.GrammarTable",
+  "Sealean.C.Lex",
+  "Sealean.C.Literal",
+  "Sealean.C.SourceSemantics",
+  "Sealean.C.String",
+  "Sealean.C.Frontend",
+  "Sealean.C.Frontend.ClangAst",
+  "Sealean.C.Frontend.ClangImport",
+  "Sealean.C.Source.Admission.+",
+  "Sealean.C.Source.CallPath",
+  "Sealean.C.Source.Compose",
+  "Sealean.C.Source.HelperRuns",
+  "Sealean.C.Source.Progress",
+  "Sealean.C.Source.Public",
+  "Sealean.C.Source.Theorem",
+]
+
+[[lean_lib]]
+name = "SealeanNewuidmap"
+globs = [
+  "Sealean.Newuidmap.+",
+]
+
+[[lean_lib]]
+name = "SealeanSqlite"
+globs = [
+  "Sealean.Sqlite.+",
+]
+
+[[lean_lib]]
+name = "SealeanPillow"
+globs = [
+  "Sealean.Pillow.+",
+]
+
+[[lean_lib]]
+name = "SealeanExamples"
+globs = [
+  "Sealean.Examples.StoreByte",
+  "Sealean.Examples.Skip",
+  "Sealean.Examples.Whitespace",
+  "Sealean.Examples.Number",
+  "Sealean.Examples.Literal",
+  "Sealean.Examples.String",
+  "Sealean.Examples.Emit",
+]
+
+[[lean_lib]]
+name = "SealeanChecks"
+globs = [
+  "Sealean",
+  "Sealean.Checks",
+]
+
+[[lean_lib]]
+name = "SealeanAll"
 globs = ["Sealean", "Sealean.*"]

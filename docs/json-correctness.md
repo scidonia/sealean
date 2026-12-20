@@ -270,7 +270,9 @@ record contents are all part of that claim.
 Sealean's admitted C subset is a first-order fragment: first-order calls over
 `Func` terms with no global environment and no recursion, and struct field and
 array element lvalues; no arrays of unknown layout, no SIMD intrinsics, no
-allocation, and no integer/pointer casts. The producer also uses the forms the
+allocation, and no integer/pointer casts in the core `Func` term layer (the
+admitted C source subset adds only the zero null-pointer constant cast). The
+producer also uses the forms the
 subset lacks:
 
 - `s1_block.c`, `entry.c`, `escape.c` and `utf8.c` are AVX2/PCLMUL kernels;

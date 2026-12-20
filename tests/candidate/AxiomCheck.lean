@@ -12,8 +12,10 @@ import CandidateFixtures
 #print axioms PinnedOriginal_check
 #print axioms PinnedEdited_check
 #print axioms SyncRead_check
+#print axioms ExplicitHelper_check
 #print axioms CandidateA_typed
 #print axioms CandidateB_typed
 #print axioms PinnedOriginal_typed
 #print axioms PinnedEdited_typed
 #print axioms SyncRead_typed
+#print axioms ExplicitHelper_typed

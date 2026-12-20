@@ -89,7 +89,8 @@ scope; item 7 records what a future scope decision would need to add.
   trusted and no general C elaboration is claimed (S5).
 - Calls are first order over `Func` terms, with no global environment and no
   recursion; struct fields and array elements are lvalues. There are no floats,
-  `switch`/`goto`, or integer/pointer casts.
+  `switch`/`goto`, or integer/pointer casts in the core `Func` terms; the
+  admitted C source subset adds only the zero null-pointer constant cast.
 - `Step` determinism is proved (S1): `Step_iff_stepFun` and
   `HaltsTo_deterministic`; `FaultFree` remains a separate conjunct and
   `satisfiesTotal_verified` composes it.

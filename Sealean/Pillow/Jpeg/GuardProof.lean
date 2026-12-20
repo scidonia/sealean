@@ -796,8 +796,10 @@ private theorem jpeg_cast_val_int {src dst : STy} {x : Int} (hbool : dst.target 
     (hint : dst.target.isInteger = true) (hsrc : Ty.interpret src.target x = x)
     (hn : Val.normalize dst.target.bitWidth x = x) :
     castVal src dst (.int x) = .ok (.int x) := by
-  simp only [castVal]
-  exact jpeg_cast_int hbool hint hsrc hn
+  have hp : dst.isPointer = false := by
+    cases dst <;> simp [STy.isPointer, STy.target, Ty.isInteger] at hint ⊢
+  cases dst <;> simp [STy.isPointer, castVal] at hp ⊢
+  all_goals exact jpeg_cast_int hbool hint hsrc hn
 
 private theorem jpeg_eval_output_width (env : Env) (m : Mem) (j : Block)
     (outputWidth : UInt32)

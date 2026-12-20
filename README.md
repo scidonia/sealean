@@ -150,6 +150,7 @@ or reachability claim is made.
 - [docs/pinned-slice.md](docs/pinned-slice.md) — the reusable source-pinned slice reader and mutation control.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
 - [docs/releases/0.2.0.md](docs/releases/0.2.0.md) — the 0.2.0 release record.
+- [docs/releases/0.3.0.md](docs/releases/0.3.0.md) — the 0.3.0 release record.
 
 ## External contract interface
 
@@ -162,11 +163,11 @@ the body's sequential `SingleThreadTheorem` with `NamedAssumption` values and
 `TrustBoundary` metadata through `composeExternal`. Opaque primitives are
 Lean-level contracts carrying an explicit assumption id and an explicit
 `ExternContract.Realized` hypothesis; the interface records assumptions and
-never discharges them. It adds no new semantics or dependency: the model
-remains single-threaded and sequential only, with no concurrency, thread,
+never discharges them. It adds no new dependency and no concurrency, thread,
 weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or
-C-source correspondence is claimed; downstream opaque names have no C-text
-route. The full API, trust-boundary statements and non-claims are in
+C-source correspondence is claimed; its partial and non-returning contract
+vocabulary extends only the sequential model with declared-abort and partial
+outcomes. Source-pinned or candidate C helpers calling declared opaque primitives translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) with no manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) consumes that semantics while keeping named assumptions visible in the trust boundary. `SequentialContract` carries pre-state, post-state/result, footprint, fault and assumption clauses; `SequentialContract.Satisfies`/`SatisfiesWith` normalize it over source runs through `toSingleThreadTheorem`/`toSingleThreadTheoremWith`, and `composeExternal` retains optional contract metadata. The full API, trust-boundary statements and non-claims are in
 [docs/contract-interface.md](docs/contract-interface.md). The external check,
 [tests/external/check.sh](tests/external/check.sh), is:
 
@@ -218,7 +219,8 @@ because the consumer census found no consumer requiring it.
 Every command runs through the flake; no activated shell is needed.
 
 ```bash
-nix develop "path:$PWD" -c lake build
+nix develop "path:$PWD" -c lake build SealeanCore
+nix develop "path:$PWD" -c lake build SealeanAll
 nix develop "path:$PWD" -c bash tests/checks/axioms.sh
 nix develop "path:$PWD" -c bash tools/check_parser_source.sh --gate
 ```
@@ -230,8 +232,14 @@ cmake, GNU make, `pkg-config`, and Python with `setuptools` and `pybind11`.
 `nix flake check` checks the flake's outputs; it builds no library and proves
 no behavior. `nix fmt` runs the configured formatters.
 
-`lake build` compiles the semantics, the executable checks in
-`Sealean/Checks.lean`, and the worked contracts. The axiom check re-elaborates
+`nix develop "path:$PWD" -c lake build SealeanCore` builds the core library
+target. `nix develop "path:$PWD" -c lake build SealeanAll` builds the full
+tree: the semantics, the parser/JSON proof layer, the Newuidmap, SQLite and
+Pillow pilots, the worked contracts, and the executable checks in
+`Sealean/Checks.lean`. Bare `lake build` is the default `SealeanAll` build.
+The component targets are `SealeanCore`, `SealeanParserJson`,
+`SealeanNewuidmap`, `SealeanSqlite`, `SealeanPillow`, `SealeanExamples` and
+`SealeanChecks`, with `SealeanAll` as the aggregate. The axiom check re-elaborates
 `Sealean/Checks.lean` and requires every `#print axioms` report to name only
 `propext`, `Classical.choice` and `Quot.sound`. The source gate pins the sha256
 of `c/json_parser.c` and `c/json_parser.h` and the canonical body lines, then
@@ -424,6 +432,9 @@ its trust boundary. `ParserSlice.lean` and
 `ParserScalars.lean` keep the earlier narrower bodies. Calls are first order
 over `Func` terms, with no global environment and no recursion;
 struct fields and array elements are lvalues over the caller's memory. There
-are no floats, no `switch`/`goto`, and no integer/pointer casts. Nothing here
+are no floats, no `switch`/`goto`, and no integer/pointer casts in the core
+`Func` terms; the admitted C source subset adds only the null-pointer constant
+zero cast to a pointer destination, while nonzero integer/pointer casts remain
+refused. Nothing here
 claims correspondence to a C compiler or to machine code. `docs/planning/ROADMAP.md` records
 these as explicit items rather than silent gaps.

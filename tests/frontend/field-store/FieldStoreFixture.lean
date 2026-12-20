@@ -39,12 +39,14 @@ def fieldStoreProg : Program where
     [ { name := "syncSet", ret := .void,
         params := [("sem", semTy), ("n", .u32)],
         body := .seq
-          (.assign lenLValue (.var "n" .u32))
           (.seq
-            (.assign lenLValue
-              (.arith .add lenLValue.toExpr (.var "n" .u32) .u32))
-            (.assign lenLValue
-              (.arith .add lenLValue.toExpr (.num 1 .int) .u32))) },
+            (.assign lenLValue (.var "n" .u32))
+            (.seq
+              (.assign lenLValue
+                (.arith .add lenLValue.toExpr (.var "n" .u32) .u32))
+              (.assign lenLValue
+                (.arith .add lenLValue.toExpr (.num 1 .int) .u32))))
+          (.ret none) },
       { name := "syncAddr", ret := .ptr .u32,
         params := [("sem", semTy)],
         body := .ret (some lenAddr) } ]
@@ -56,12 +58,14 @@ def mutatedFieldStoreProg : Program where
     [ { name := "syncSet", ret := .void,
         params := [("sem", semTy), ("n", .u32)],
         body := .seq
-          (.assign lenLValue (.num 0 .int))
           (.seq
-            (.assign lenLValue
-              (.arith .add lenLValue.toExpr (.var "n" .u32) .u32))
-            (.assign lenLValue
-              (.arith .add lenLValue.toExpr (.num 1 .int) .u32))) },
+            (.assign lenLValue (.num 0 .int))
+            (.seq
+              (.assign lenLValue
+                (.arith .add lenLValue.toExpr (.var "n" .u32) .u32))
+              (.assign lenLValue
+                (.arith .add lenLValue.toExpr (.num 1 .int) .u32))))
+          (.ret none) },
       { name := "syncAddr", ret := .ptr .u32,
         params := [("sem", semTy)],
         body := .ret (some lenAddr) } ]
@@ -73,10 +77,12 @@ def shippedFieldStoreProg : Program :=
   { funcs :=
     [ { name := "setUid", ret := .void,
         params := [("pw", pwTy), ("v", .u32)],
-        body := .assign
-          (.index (.addrOfField (.var "pw" pwTy) "pw_uid" 16 (.ptr .u32))
-            (.num 0 .int) .u32)
-          (.var "v" .u32) } ] }
+        body := .seq
+          (.assign
+            (.index (.addrOfField (.var "pw" pwTy) "pw_uid" 16 (.ptr .u32))
+              (.num 0 .int) .u32)
+            (.var "v" .u32))
+          (.ret none) } ] }
 
 /-- The typed program of `field-address.c.i`: `uidAddr` returns
 `&pw->pw_uid` under the shipped `passwd` layout. -/

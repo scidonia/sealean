@@ -296,7 +296,7 @@ The fault vocabulary is the observable "this C program is undefined here" set:
 | `divisionByZero` | `/` or `%` by zero | division by zero |
 | `signedOverflow` | signed arithmetic left the range | signed overflow |
 | `invalidShift` | shift count outside `[0, width)` | invalid shift |
-| `invalidCast` | integer/pointer punning, which the model excludes | implementation-defined conversion |
+| `invalidCast` | a nonzero integer-to-pointer or pointer-to-integer conversion, which the model excludes | implementation-defined conversion |
 | `unboundVariable` | a local was read before binding | ill-formed core, not source C |
 | `fellOffEnd` | the body ended without a return | missing return |
 | `breakOutsideLoop` | `break` with no enclosing loop | constraint violation |
@@ -322,12 +322,18 @@ The source layer's `SExpr` is the annotated form its checker and evaluator
 consume (`Sealean/C/Source/Typing.lean`, `Exec.lean`). On top of the core
 expression forms it has:
 
-- `cast e t`, an explicit cast. Only integral-to-integral and
-  object-pointer-to-object-pointer conversions are admitted (`Castable`);
-  integer/pointer punning is rejected at typing and faults `invalidCast` at the
-  value layer. `castVal` passes `Val.undef` through unchanged, so a conversion
-  of an uninitialised value stays undefined rather than faulting at the
-  conversion.
+- `cast e t`, an explicit cast. Integral-to-integral and object-pointer-to-
+  object-pointer conversions are admitted (`Castable`), and a null pointer
+  constant (the integer constant zero of type `int`, or a cast of a null
+  pointer constant to a pointer type) converts explicitly to any pointer type
+  (`CastableExpr.nullCast`); inference also wraps a null pointer constant in a
+  pointer initializer, assignment, return, call argument or conditional arm in
+  such an explicit cast. Pointer-to-integer and nonzero integer-to-pointer
+  conversions are rejected at typing, and a nonzero integer-to-pointer cast
+  faults `invalidCast` at the value layer; `castVal` converts `.int 0` to the
+  null pointer `.ptr 0 0` when the destination is a pointer type and passes
+  `Val.undef` through unchanged, so a conversion of an uninitialised value
+  stays undefined rather than faulting at the conversion.
 - `addrOfIndex a i t`, the address `&a[i]` at the pointer type `t = .ptr τ`. It
   evaluates the pointer and the index and forms the scaled address
   `a + i * sizeof τ` without a load.
@@ -343,7 +349,12 @@ expression forms it has:
   the same live block, with both offsets in `[0, size]` (one past the end
   included). It compares their offsets; a dead block, an offset outside the
   allocation's extent, or a different block faults `undefinedValue`. Equality
-  and inequality of pointers stay in `cmp` and use `Val.compare`.
+  and inequality of pointers stay in `cmp` and use `Val.compare`. Equality and
+  inequality of a pointer with a null pointer constant are lowered by
+  inference to pointer truthiness (`p == 0` and `0 == p`, including the
+  `(void *)0` spelling, become `.un .not p .int`, and `p != 0` becomes
+  `.un .not (.un .not p .int) .int`); relational pointer/null comparisons and
+  nonzero integer/pointer comparisons remain refused.
 - `undef t`, an undefined value at type `t`; an uninitialised declaration binds
   it.
 - An array object is an assignable source: `Assignable.decay` admits the
@@ -358,12 +369,17 @@ expression forms it has:
   `.ptr .void`). The decision procedure `assignable` is widened to match the
   pointer clauses `decide (τ = σ) || decide (τ = .void) || decide (σ = .void)`,
   and `assignable_sound` proves that every accepted pair is `Assignable`.
-  Runtime conversion is `castVal`: array-to-pointer decay passes the pointer
-  through, while a pointer-to-pointer conversion calls `Val.cast`, whose
-  pointer-to-pointer branch returns the same `.ptr b o` without changing the
-  offset, so a `void *` allocation result binds to an object-pointer
-  destination such as `.ptr .u8`; an undefined value stays `.undef`.
-  Integer/pointer mixing remains excluded.
+  A syntactically null pointer constant is admitted as an explicit cast to the
+  pointer destination type (the checker admits the cast through
+  `CastableExpr`); `Assignable` itself is unchanged. Runtime conversion is
+  `castVal`: array-to-pointer decay passes the pointer through, while a
+  pointer-to-pointer conversion calls `Val.cast`, whose pointer-to-pointer
+  branch returns the same `.ptr b o` without changing the offset, so a
+  `void *` allocation result binds to an object-pointer destination such as
+  `.ptr .u8`; an integer constant zero converted to a pointer destination
+  yields the null pointer `.ptr 0 0`, a nonzero integer-to-pointer conversion
+  faults `.invalidCast`, and an undefined value stays `.undef`. Integer/pointer
+  mixing is otherwise excluded.
 - `sizeofType t`, `sizeofExpr e`, `alignofType t` and
   `offsetofField base f off`, the layout forms. The first three are `u64` and
   evaluate through `STy.sizeOf`/`STy.alignOf`; `sizeofExpr` uses its operand's
@@ -485,8 +501,13 @@ and the two direct forms that follow them:
   mirrors this with `p = &p[-k]`. Every other compound operator is refused.
 - A post-increment or post-decrement in statement position (`x++;`, `x--;`)
   lowers to `assignOp .add/.sub` with the literal `1`; pre-increment and
-  pre-decrement are refused in statement position and in a `for` clause, and
-  value-position inc/dec has no typed expression and is refused.
+  pre-decrement are refused in statement position and in a `for` clause. The
+  source expression layer has no typed value-position inc/dec node; the adapter
+  lowers an admitted value-position post-increment to a hoisted `@post`
+  temporary declaration and `.assignOp .add` prelude and replaces the
+  expression with the temporary, while value-position post-decrement,
+  pre-increment, pre-decrement and the excluded post-increment contexts remain
+  refused (see `docs/planning/c-frontend.md` §4.3/§5.4).
 - Field stores lower through `translateLValue` to `.field`: a plain assignment
   `base->f = rhs` is admitted when the value is assignable to the field type,
   and on an integral field compound assignment (`+=`/`-=`), statement-position
@@ -590,9 +611,9 @@ node:
 
 A `void` function whose body falls off its end is a `return;` in C, but the
 statement relation's body boundary faults `fellOffEnd`; the relation is not
-changed to admit fall-off. The reader therefore emits the implicit
-`return;` as an explicit `ret none` on the emitted body's right spine, which
-is what `walChecksumBody` ends in. This is a reader lowering over the pinned
+changed to admit fall-off. The reader (and the Cabs adapter for a `void`
+function body) emits the implicit `return;` as an explicit `ret none` on the
+emitted body's right spine, which is what `walChecksumBody` ends in. This is a reader lowering over the pinned
 body, not a change to the model's `stop` semantics: a body that reaches `stop`
 without such a return still faults, and the emitted term's terminal statement
 is kernel-visible (`walChecksum_retNone : endsWithRetNone walChecksumBody =
@@ -648,7 +669,10 @@ registry without editing SeaLean source.
 An `ExternContract` carries `name : String`, `params : List LibParam`,
 `result : STy`, a computable precondition `pre : List Val → Mem → Bool`, a
 postcondition `post : List Val → Mem → Val → Mem → Prop`, an `ExternEffect`,
-and a `TrustLabel`. `TrustLabel` is `.modeled` for a contract SeaLean proves
+a `TrustLabel`, and a defaulted non-returning predicate
+`aborts : List Val → Mem → Prop := fun _ _ => False`. The default declares no
+aborting input, so existing contract literals keep their meaning and name no
+non-returning call. `TrustLabel` is `.modeled` for a contract SeaLean proves
 against a transition, or `.assumed id` for an opaque contract with a
 caller-visible assumption id (`AssumptionId := String`). `ExternEffect` has
 fields `reads` and `writes : Footprint`, `bufferWrites : List Nat`, `ownership :
@@ -670,18 +694,47 @@ whether it may return a null failure value (`nullOnFailure`).
 `ExternContract.Realized c` is the assumption predicate
 `∀ args m, c.pre args m = true → ∃ v m', c.post args m v m'`, and
 `ExternContract.assumptionId?` returns `some id` for `.assumed id` and `none`
-for `.modeled`.
+for `.modeled`. The predicate statement is unchanged: a contract with an
+always-false `post` or a `NonReturning` contract on a satisfiable precondition
+has no returning `Realized` witness (`not_realized_of_post_false`,
+`nonReturning_not_realized`). Alongside it,
+`ExternContract.PartialRealized c` states that every precondition-satisfying
+call either has `¬ c.aborts args m` and a returning post witness or has
+`c.aborts args m` and no returning post witness, and
+`ExternContract.NonReturning c` states that every precondition-satisfying call
+has `c.aborts args m` and no returning post witness;
+`partialRealized_of_nonReturning` derives `PartialRealized` from `NonReturning`.
 
-An `ExternEntry` is either `.modeled c h exec sound` — a contract whose trust
+An `ExternEntry` is `.modeled c h exec sound` — a contract whose trust
 label is `.modeled`, a concrete transition `exec : List Val → Mem → Except
 Fault (Mem × Val)`, and a proof `sound` that every precondition-satisfying
-call returns a result and heap satisfying `post` — or `.opaque c id h` — the
+call returns a result and heap satisfying `post` — or
+`.modeledPartial c h exec sound` — a contract whose trust label is `.modeled`,
+a transition `exec : List Val → Mem → Except Fault ExternRun` over `ExternRun`
+(`.returns (m : Mem) (v : Val)` or `.aborts`), and a proof `sound` that every
+precondition-satisfying call either takes `.aborts` with `c.aborts args m` and
+no returning post witness or returns a postcondition-satisfying result with
+`¬ c.aborts args m` — or `.opaque c id h` — the
 contract and its visible assumption id with no transition and no
 implementation claim. `ExternEntry.exec?` returns the transition only for a
-modeled entry and `none` for an opaque one; `ExternEntry.toKernel` returns
-`some VerifiedKernel` only for a modeled entry (adapting the memory-first
-outcome to `KernelOutcome`); `ExternEntry.assumptionId?` exposes the assumption
-id of an opaque entry and `none` for a modeled entry. The theorem
+`.modeled` entry and `none` for a `.modeledPartial` or opaque one;
+`ExternEntry.toKernel` returns
+`some VerifiedKernel` only for a `.modeled` entry (adapting the memory-first
+outcome to `KernelOutcome`) and `none` for a `.modeledPartial` or opaque one;
+`ExternEntry.assumptionId?` exposes the assumption
+id of an opaque entry and `none` for a `.modeled` or `.modeledPartial` entry.
+`modeledPartial_shape` states that a `.modeledPartial` entry has
+`exec? = none`, `assumptionId? = none` and `toKernel = none`, and
+`modeledPartial_partialRealized` derives its contract's `PartialRealized`
+from the soundness premise. The contract constructors `mkNonReturningOpaque`
+and `mkPartialOpaque` build opaque entries whose contracts carry `post := False`
+and `aborts := pre` (non-returning) or the caller's exclusive partition
+(partial), with `mkNonReturningOpaque_nonReturning`,
+`mkNonReturningOpaque_not_realized` and `mkPartialOpaque_partialRealized`;
+`mkNonReturningModeled` and `mkPartialModeled` build modeled-partial entries,
+with `mkNonReturningModeled_partialRealized`,
+`mkNonReturningModeled_not_realized` and `mkPartialModeled_partialRealized`.
+`mkOpaque`, `mkModeled` and `Realized` remain unchanged. The theorem
 `opaque_entry_shape` states that an opaque entry has `exec? = none`,
 `assumptionId? = some id` and `toKernel = none`; `opaque_call_under_assumption`
 uses an opaque contract only under an explicit `c.Realized` hypothesis.
@@ -764,19 +817,44 @@ destination names the symbol. `Fault` is not extended and carries no symbol;
 execution of a call whose signature does not resolve faults `unboundVariable`
 in `SStepWith.externResolveFault`, so the named failure is guaranteed before
 execution in inference and checking. The legacy
-`libSig`/`StmtTyping`/`checkStmt`/`inferStmt` path and the C frontend remain in
-place and are not registry-parameterized; the registry-aware forms accept the
-registry explicitly, and a downstream-only name is checked through them
-(constructing `SStmt.externCall`/`UStmt.externCall` directly, since no C-text
-route is advertised for registry-only names).
+`libSig`/`StmtTyping`/`checkStmt`/`inferStmt` path remains in place and is not
+registry-parameterized; the registry-aware forms accept the registry
+explicitly, and a downstream-only name is checked and translated through them.
+The registry-aware C-text route (`translateUnitWithExtern` and the
+registry-aware pinned-slice/candidate commands) lowers a call to a name in
+`libSig` or the registry to `.externCall` without manual
+`SStmt.externCall`/`UStmt.externCall` AST construction, while legacy
+`translateUnit`/`translateUnitWith` still resolve calls through `libSig`.
 
 Registry-aware execution defines `externExecWith R name m vs`, which runs a
-modeled entry's transition on evaluated arguments and faults `undefinedValue`
-for an opaque or absent entry, and `externCallExecWith R env m name args`,
+modeled entry's transition on evaluated arguments, maps a modeled-partial
+entry's `.ok (.returns m' v)` to `.ok (m', v)` and its `.ok .aborts` to
+`.error .undefinedValue` (passing an `.error f` through), and faults
+`undefinedValue` for an opaque or absent entry, and
+`externCallExecWith R env m name args`,
 which resolves the signature, faults `unboundVariable` on a resolution
 failure, evaluates arguments with `evalLibArgs`, and runs `externExecWith`.
 `externExecWith_modeled_post` proves that a successful precondition-satisfying
-modeled call satisfies the entry's postcondition. Opaque entries have no
+modeled call satisfies the entry's postcondition;
+`externExecWith_modeledPartial_post` proves that a successful
+precondition-satisfying modeled-partial call has `¬ c.aborts vs m` and
+satisfies the entry's postcondition. A modeled-partial entry remains in
+`boundary.modeled` and contributes no assumption
+(`trustBoundary_modeledPartial_mem`). Registry-aware admissibility is
+`CallStepAdmissible R s o` and `SStepAssumed R s o = SStepWith R s o ∧
+CallStepAdmissible R s o` in `Sealean/C/Source/SourceRun.lean`: at a resolved
+opaque or modeled-partial `.externCall` state whose evaluated arguments
+satisfy `c.pre` and `c.aborts`, no outcome is admissible, `NonReturningCall R s`
+records the state and `no_ssStepAssumed_of_nonReturningCall` proves no
+`SStepAssumed` step exists from it; an opaque call without a declared abort
+keeps the witness-or-refusal branches, and a modeled-partial call without a
+declared abort imposes no restriction, so a returning transition steps through
+the ordinary `SStepWith.externOk` path
+(`ssStepAssumed_of_externModeledPartial`). `SReachesNonReturningWith R s`
+inductively records an admissible run ending at a `NonReturningCall`, and
+`AbortsWith R p entry args m` states that some run of the named entry reaches
+it. `callStepAdmissible_opaque_iff`, `callStepAdmissible_opaque_witness` and
+`ssStepAssumed_of_externOpaque` carry the declared-abort exclusion. Opaque entries have no
 computable transition: `resolveTypedCall` may resolve an opaque entry,
 `externCallExecWith` evaluates its arguments and `externExecWith` returns
 `.error .undefinedValue` for it, so without an `AssumedCall`/`Realized` witness
@@ -1016,11 +1094,12 @@ the one-state form the existing loop proofs use, and it carries the induction:
 
 ### Safety laws
 
-`Sealean/Contracts/Safety.lean` states the safety laws a contract uses over the
-contract layer. They are model-level facts about `Mem`, under the admissions and
-trust boundaries of section 9; none of them is a claim about a compiler, a
-binary, an ABI, or attacker reachability. The full record, with the btree case
-and the claim boundary, is [docs/safety.md](safety.md).
+`Sealean/Contracts/Safety.lean` states the generic safety laws a contract uses
+over the contract layer; the Pillow `ScanlineRead` instance is stated in
+`Sealean/Pillow/Jpeg/Safety.lean`. They are model-level facts about `Mem`, under
+the admissions and trust boundaries of section 9; none of them is a claim about
+a compiler, a binary, an ABI, or attacker reachability. The full record, with
+the btree case and the claim boundary, is [docs/safety.md](safety.md).
 
 A write extent (`WriteExtent`) is a block, an offset, the number of bytes
 actually written, and the buffer capacity; `WriteExtent.Within` is
@@ -1082,7 +1161,9 @@ Two instances close the law over the shipped externs. `memcpy` is
 successful call through `guardedWrite` changes no byte outside
 `Footprint.range db doff capacity`, with `externExec_memcpy_frame` and
 `memcpy_within_capacity` stating the unguarded extent. The Pillow
-`ScanlineRead` instance is `scanline_guarded_no_write_outside`: a passing
+`ScanlineRead` instance lives in `Sealean/Pillow/Jpeg/Safety.lean` under
+namespace `Sealean.Pillow.Jpeg`; its main law is
+`Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside`: a passing
 geometry guard gives `written ≤ bytes` by `guard_pass_scanline_fits`, and given
 the exact-extent write the `jpeg_read_scanlines` call is trusted to perform, a
 successful guarded write changes no byte outside the row-buffer capacity
@@ -1101,17 +1182,17 @@ one component, and `sof3_scanline_rejected` the pinned refusal.
 | Signed overflow | `Val` operations wrap; source definedness is argued separately | `Fault.signedOverflow` at the operation |
 | Signed left shift | shifting a negative value is undefined behaviour | admitted when the result fits the signed range; only a non-representable result faults |
 | Pointer ordering | CompCert defines an ordering of pointer values | core `eq`/`ne` only and ordering faults; the source layer's `ptrCmp` orders two pointers in one live block only when both offsets lie in the allocation's extent (`[0, size]`, one past included), and a dead block, an out-of-extent offset, or a cross-block pair faults; the block is the model's object unit, an approximation of C's same-array-object rule |
-| Integer/pointer casts | implementation-defined in C | excluded (`Fault.invalidCast`) |
+| Integer/pointer casts | implementation-defined in C | integer zero converts to a pointer destination as the null pointer `.ptr 0 0`; nonzero integer-to-pointer and pointer-to-integer casts are excluded (`Fault.invalidCast`) |
 | Locals | Clight has `temp_env` and addressable `fn_vars` | a local is a register; a local whose address is taken is promoted to a heap cell (`declCell`) and the name denotes the cell's address, while `&x` on a register local still faults `addressOfLocal` |
 | Control flow | Clight `Sloop`, labels, `goto`, `switch` | structured `while`, `break`, `continue`; no `goto`/`switch` |
 | Source-layer declarations, loops, assignment | initialized declarations, `while`, `+=`, `*p++` | uninitialised declarations bind `undef`; `do`/`while` is the `seq`/`loop` lowering; `+=` lowers to `=`; `*p++` is lowered by the reader before typing; `*p = v` is the index-0 lvalue `p[0] = v`, with no dereference constructor |
-| Assignment conversion | C converts between `void *` and any object pointer in either direction | `Assignable` admits identity, integer-to-integer, array-to-pointer decay and the `void *` object-pointer conversions in both directions (`voidPtr`/`ptrVoid`); `assignable` is widened to match and `assignable_sound` proves it sound; `castVal` passes array decay through and calls `Val.cast` on a pointer-to-pointer conversion, whose pointer branch preserves `.ptr b o`, so a `void *` allocation result binds to an object-pointer destination |
+| Assignment conversion | C converts between `void *` and any object pointer in either direction | `Assignable` admits identity, integer-to-integer, array-to-pointer decay and the `void *` object-pointer conversions in both directions (`voidPtr`/`ptrVoid`); `assignable` is widened to match and `assignable_sound` proves it sound; a null pointer constant is wrapped by inference in an explicit cast to the pointer destination (`CastableExpr.nullCast`), and `castVal` converts `.int 0` to `.ptr 0 0`; `castVal` passes array decay through and calls `Val.cast` on a pointer-to-pointer conversion, whose pointer branch preserves `.ptr b o`, so a `void *` allocation result binds to an object-pointer destination |
 | Calls and globals | Clight functions, global environment | calls of a `Func` term through a frame continuation; no global environment, no recursion |
-| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI; the source registry's modeled entries expose the same verified-kernel shape through `ExternEntry.toKernel`, while `malloc` and `free` reuse `allocKernel`/`freeKernel` through `execOfKernel`, and `calloc` and `realloc` use their own direct modeled transitions `callocExec` and `reallocExec` with `calloc_satisfies`/`realloc_satisfies` |
-| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries requiring an explicit `Realized` hypothesis; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
+| Extern kernels | CompCert external functions | named `Kernel` descriptors with pre/post/exec, admitted only through `VerifiedKernel`; no instruction model, no foreign ABI; the source registry's total modeled entries (`ExternEntry.modeled`) expose the same verified-kernel shape through `ExternEntry.toKernel`, while modeled partial entries (`ExternEntry.modeledPartial`) record `toKernel = none` (`modeledPartial_shape`); `malloc` and `free` reuse `allocKernel`/`freeKernel` through `execOfKernel`, and `calloc` and `realloc` use their own direct modeled transitions `callocExec` and `reallocExec` with `calloc_satisfies`/`realloc_satisfies` |
+| Source library calls | C calls `memcpy`, `memcmp`, `__builtin_bswap32` | a library call is the typed statement `externCall name args dest`; the legacy path types it over `libSig` (`externSigs` has 87 entries, 85 frozen `Sealean.Extern.rows` rows plus the two front-end-only `jpeg_*` rows, with direct `memcpy`/`have_sub_uids`/`seprintf` bindings, and `libSig "realloc" = none`), while the registry-aware path resolves it through an `ExternRegistry` (`resolveTypedCall`/`checkCallTypes`, `StmtTypingWithExtern`/`checkStmtWithExtern`/`inferStmtWithExtern`, and named `ResolveError` diagnostics), with `defaultExternRegistry` supplying modeled `malloc`/`calloc`/`free`/`realloc`/`memcpy` entries and opaque entries carrying an explicit `Realized`, `PartialRealized`, or `NonReturning` predicate/proof; `memcmp` and `bswap32` are pure expression nodes with byte-level definitions; a name with no contract is untyped on the legacy table and unregistered in the registry |
 | Structs, arrays | fields and array types | source `STy.array`/`STy.struct`; field access is the explicit `fieldLoad`/`addrOfField` whose offset and type must be the front-end registry entry's (the accessed-field projection), array-to-pointer decay is the explicit `decay` node, and element addresses are scaled by the element size |
 | Struct layout | a front end computes it | the model holds no layout function: the accessed fields are a registry value (`LayoutRegistry`), with the shipped default `shippedRegistry := structInfo` holding the `Wal`/`WalIndexHdr` entries, the Pillow `ImagingCodecStateInstance130`/`ImagingCodecStateInstance123`/`JPEGSTATE`/`jpeg_decompress_struct` entries, and the newuidmap `struct passwd`/`struct map_range` entries (the host C library's LP64 `pwd.h` record and `lib/idmapping.h`), and no `sync_sem_t` entry; `LayoutRegistry.extend` layers a supplied registry over a base so registries coexist, source typing/checking/inference (`*With` forms) consult a supplied registry, while the supported frontend entry `translateUnit` resolves struct-tag/`offsetof`/static-assert/array-size paths at `shippedRegistry` (the supplied-registry frontend parameterization `translateUnitWith` is an implementation parameterization exercised by `tests/layout/` and `tests/frontend/field-store/`, not a stable downstream contract interface), every field rule checks the node's entry against the consulted registry and requires `layoutOK`, and `layoutError?` names the struct and the first layout fault; the complete size/offset tables are the pinned pins (`docs/planning/wal-source-pin.md` §2, `docs/planning/pillow-source-pin.md` §2), not model data |
-| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader emits the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
+| Fall-off the end of a `void` body | C reaches the closing brace, which is `return;` | the model's body boundary faults `fellOffEnd`; the reader and the Cabs adapter emit the implicit `return;` as an explicit `ret none` on the emitted body's right spine, so the pinned bodies do not rely on a changed `stop` semantics |
 | Floats | `Vfloat`/`Vsingle` and chunks | not modelled |
 | Addresses | CompCert's `Ptrofs`, target pointer width | abstract blocks and byte offsets; no physical address |
 | Resource failure | CertiRocq's GC may abort on exhaustion | allocation is total; no GC and no out-of-memory outcome |
@@ -1137,10 +1218,16 @@ semantics it borrows is the same one a compiler would target.
   Source-layer forms beyond the JSON unit's (`u32` and hexadecimal literals,
   casts, indexed address-of, `&`/`|`/`^`, shifts, `ptrCmp`, uninitialised
   declarations, `do`/`while`, `+=`, the reader's `*p++` lowering, the aggregate
-  types with their field-load, field-address and array-decay nodes, and the
-  library statement `externCall` with the `memcmp` and `bswap32` expressions)
-  extend the checked subset; a translation unit that uses them is read by its
-  own trusted reader. The kernel checks the emitted term's typing and shape
+  types with their field-load, field-address and array-decay nodes, the
+  null-pointer constant forms (the integer constant zero, or `(T *)0` and
+  `(void *)0`, as pointer initializers, assignments, returns, call arguments,
+  explicit casts and `==`/`!=` comparisons lowered to pointer truthiness), and
+  the library statement `externCall` with the `memcmp` and `bswap32`
+  expressions) extend the checked subset; a translation unit that uses them is
+  read by its own trusted reader. Nonzero integer-to-pointer conversions,
+  pointer-to-integer conversions, relational pointer/null comparisons and
+  pointer arithmetic on null remain excluded and outside the normalization
+  rules. The kernel checks the emitted term's typing and shape
   controls, and for the WAL units it also checks execution theorems over the
   term — `walChecksum_correct`, `walDecodeFrame_correct`, and the decoder rows
   `scan_accept_row` and `scan_reject_row` over the prefix scan in
@@ -1217,13 +1304,21 @@ semantics it borrows is the same one a compiler would target.
   `tests/frontend/field-store/` exercises these forms, the source-layer
   lowering, checking and inferred-term soundness results are kernel-checked,
   and the forms extend the admitted subset recorded here rather than a newly
-  promised stable downstream route. String expressions and string storage,
+  promised stable downstream route. The Cabs adapter's other lowerings —
+  value-position post-increment to a hoisted `.decl`/`.assignOp` prelude and
+  `@post` temporary, return of a call to existing `declUninit`/call/`ret`
+  statements, string call arguments to a local `declArray` and `&name[0]`,
+  void body fall-off to a terminal `.ret none`, and null-pointer coercion and
+  equality/inequality lowering — emit only existing `SExpr`/`SStmt` nodes.
+  String expressions outside call arguments (no string scalar type exists),
   designators, array parameters, struct definitions, file-scope objects,
   dotted member access, address-of other operands, unregistered fields/structs
-  and size-mismatched layouts, pointer depth beyond one, and
+  and size-mismatched layouts, pointer depth beyond one, `_Atomic`, and
   `break`/`continue`/`switch`/`goto` have no source-layer form and are refused
-  before a term is built. The coverage rows and the full boundary are recorded
-  in `docs/planning/c-coverage.md`.
+  before a term is built; the excluded structural forms keep the stable
+  diagnostics and mechanical normalization rules in
+  `docs/planning/c-frontend.md` §5.4. The coverage rows and the full boundary
+  are recorded in `docs/planning/c-coverage.md`.
 - Pointer order in these theorems is the source layer's `pointerOrder`
   (`Sealean/C/Source/Exec.lean`): it orders two pointers in one live block by
   offset only when both offsets lie in the allocation's extent (`[0, size]`,
@@ -1270,7 +1365,16 @@ semantics it borrows is the same one a compiler would target.
     `reallocPre`, `reallocPost`), with `bufferWrites` naming written parameter
     indices. The trust boundary for `memcpy`'s byte semantics and obligations
     is the `memcpy` entry below; the modeled registry adds no other
-    assumption.
+    assumption. Modeled partial entries (`ExternEntry.modeledPartial`, built by
+    `mkPartialModeled` or `mkNonReturningModeled`) are likewise modeled
+    entries with a proved transition, `modeledPartial_partialRealized` deriving
+    their contract's `PartialRealized` and `modeledPartial_shape` recording
+    `exec? = none`, `assumptionId? = none` and `toKernel = none`;
+    `trustBoundary_modeledPartial_mem` places them in `boundary.modeled` with
+    no assumption. Their declared abort maps to `.error .undefinedValue` in
+    `externExecWith`, has no `SStepAssumed` outcome
+    (`no_ssStepAssumed_of_nonReturningCall`), and is not a returning post
+    witness.
   - Assumed (opaque) registry entries carry `TrustLabel.assumed id` with a
     caller-visible assumption id (`ExternContract.assumptionId?`,
     `ExternEntry.assumptionId?`, `ExternRegistry.assumptions`). An opaque
@@ -1291,7 +1395,23 @@ semantics it borrows is the same one a compiler would target.
     `externResolveFault`. Extending a registry with an opaque
     entry records its assumption id (`ExternRegistry.assumptions_extend`);
     the entry is a new trust assumption, not a proof. The default registry
-    contains no opaque entry.
+    contains no opaque entry. Non-returning and partial opaque declarations
+    (`NonReturningPrimitive`, `declareNonReturning`, `addNonReturning`,
+    `PartialPrimitive`, `declarePartial`, `addPartial`) lower through
+    `mkNonReturningOpaque`/`mkPartialOpaque` to opaque entries carrying their
+    `(name, assumptionId)` pair into `ExternRegistry.assumptions` and
+    `trustBoundary.assumptions`, with `exec? = none` and `toKernel = none`
+    (`declareNonReturning_trustBoundary_mem`, `declarePartial_trustBoundary_mem`,
+    `addNonReturning_assumptions`, `addPartial_assumptions`). Their contracts
+    carry an explicit `NonReturning` or `PartialRealized` predicate proof:
+    `declareNonReturning_nonReturning` and `declareNonReturning_not_realized`
+    show a non-returning primitive has no returning realization on a satisfiable
+    precondition, `declarePartial_partialRealized` carries the caller's
+    exclusive returning-or-abort partition, and
+    `PartialNamedAssumption.partialRealized` exposes the same explicit
+    hypothesis for composition. No implementation, runtime abort, OS, signal
+    or exception semantics, and no `Fault` or `SOutcome` constructor, is
+    claimed; `aborts` is a contract-level predicate.
   - The World-oriented contract layer in `ExternStep.lean` over
     `Sealean.Extern.rows` is a separate frozen-inventory projection and trust
     layer: it dispatches the frozen rows' contracts through
@@ -1336,7 +1456,7 @@ semantics it borrows is the same one a compiler would target.
     succeeds — a step into it faults, `undefinedValue` once its arguments
     evaluate (section 6). The write extent is P1's `ScanlineRead`; the extent
     itself is the trust assumption recorded here, and
-    `Contracts.scanline_guarded_no_write_outside` is the conditional law that
+    `Sealean.Pillow.Jpeg.scanline_guarded_no_write_outside` is the conditional law that
     consumes it: a passing geometry guard and a successful exact-extent read
     change no byte outside the row-buffer capacity
     `Footprint.range block off bytes`. The law's exact-extent premise is this
@@ -1423,11 +1543,12 @@ semantics it borrows is the same one a compiler would target.
    newuidmap (`passwd`, `map_range`) entries and no `sync_sem_t` entry,
    `LayoutRegistry.extend` layers a supplied registry over a base, source
    typing/checking/inference (`*With` forms) consult a supplied registry, and
-   the supported frontend entry `translateUnit` resolves the struct-tag,
-   `offsetof`, static-assert and array-size paths at `shippedRegistry` (the
-   supplied-registry frontend parameterization `translateUnitWith` is an
-   implementation parameterization exercised by `tests/layout/` and
-   `tests/frontend/field-store/`, not a stable downstream contract interface);
+   the legacy frontend entry `translateUnit` resolves the struct-tag,
+   `offsetof`, static-assert and array-size paths at `shippedRegistry`; the
+   registry-aware frontend entry `translateUnitWithExtern` (and its internal
+   `translateUnitWith` parameterization, exercised by `tests/layout/` and
+   `tests/frontend/field-store/`) supplies both the layout registry and an
+   `ExternRegistry`, and is the public C-text route for registry-only calls;
    every field rule checks its node against the consulted entry and requires
    `layoutOK`, and `layoutError?` names the struct and the first layout fault.
    What remains open is a complete layout
@@ -1467,15 +1588,28 @@ semantics it borrows is the same one a compiler would target.
    downstream module can extend the registry with an opaque contract carrying
    a visible assumption id and check/infer calls through it, and missing or
    mismatched contracts fail by symbol name in the resolution diagnostics.
-   What remains open is the model boundary around this layer: no
+   Declared non-returning and partial outcomes are also delivered:
+   `ExternContract.aborts` defaults to no aborting input, `Realized` and the
+   returning `OpaquePrimitive`/`NamedAssumption` API are unchanged,
+   `ExternEntry.modeledPartial` and `mkPartialModeled`/`mkNonReturningModeled`
+   carry proved `ExternRun` transitions and explicit `PartialRealized`
+   evidence, `mkNonReturningOpaque`/`mkPartialOpaque` and the
+   `NonReturningPrimitive`/`PartialPrimitive` declarations keep non-returning
+   and partial opaque contracts as visible assumptions with explicit
+   `NonReturning`/`PartialRealized` proofs, and `CallStepAdmissible`,
+   `SStepAssumed`, `NonReturningCall`, `SReachesNonReturningWith` and
+   `AbortsWith` exclude every outcome at a declared-aborting call and record
+   reachability of the declared non-returning outcome. What remains open is the
+   model boundary around this layer: no
    out-of-memory, `errno`, or null-return branch is modelled (`Mem.alloc` is
    total and `Mem` carries no `errno`; `FailureEffect` records the declared
    failure contract only, and out-of-precondition faults stay unspecified);
-   the C frontend (`translateUnit`/`translateUnitWith`) and admission checker
-   remain on `libSig` and are not parameterized by an `ExternRegistry`, so a
-   downstream-only opaque name is registered and checked through the Lean
-   source API (constructing `SStmt.externCall`/`UStmt.externCall`) and no
-   C-text route is advertised for it; and a successful opaque call requires
+   the legacy C frontend (`translateUnit`/`translateUnitWith`) and admission
+   checker remain on `libSig` and are not parameterized by an `ExternRegistry`;
+   the additive registry-aware C-text route (`translateUnitWithExtern` and the
+   registry-aware pinned-slice/candidate commands) translates registry-only
+   names without manual `SStmt.externCall`/`UStmt.externCall` construction; and
+   a successful opaque call requires
    an explicit `ExternContract.Realized` hypothesis or postcondition witness
    (`AssumedCall`, `externOpaque`), with no executable transition
    (`exec? = none`) and no runnable oracle for opaque entries; without such a

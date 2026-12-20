@@ -129,7 +129,7 @@ and the value conjunct is not instantiable there.
 `SourceRequestBytes` is the source-side observable at the same projection, with
 the stronger halting contract: existence, terminal uniqueness, fault freedom
 and no divergence (`AllMaximalSourceRunsReturn`,
-`Sealean/C/Source/Theorem.lean:55`). `encode` is the theory's request text
+`Sealean/C/Source/SourceRun.lean:40`). `encode` is the theory's request text
 (`Sealean/Newuidmap/Serialize.lean:40-46`), and `requestBytes rs` is
 definitionally `encode (RowsToC rs)` (`Sealean/Newuidmap/Write.lean:28-32`), so
 the same observable is the request bytes the write path hands to `write_full`.

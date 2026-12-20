@@ -180,7 +180,7 @@ def ExecutorRefines (ctx : ExecCtx) (o : ExternOracle) (entry : String)
 ```
 
 The predicate uses S0's source contract: `CReturns` together with
-`AllMaximalSourceRunsReturn` (`Sealean/C/Source/Theorem.lean:48`, :55), so the
+`AllMaximalSourceRunsReturn` (`Sealean/C/Source/SourceRun.lean:27`, :40), so the
 source half carries existence, terminal uniqueness, fault freedom and no
 divergence. A successful executor run is matched by a source run that returns
 the same value; a fault or a divergence is an observable difference, not an

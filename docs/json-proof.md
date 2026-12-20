@@ -97,7 +97,7 @@ It re-elaborates `Sealean/Checks.lean`, runs its `#guard` facts, and rejects any
 report naming an axiom outside the allowed set or any `sorryAx`. The gate covers
 the theorems printed there and nothing else; a theorem absent from the file,
 such as `while_rule` or `call_fixture`, is outside its scope. The final-theorem
-and artifact reports are printed at `Sealean/Checks.lean:194-202`:
+and artifact reports are printed at `Sealean/Checks.lean:244-252`:
 `Json.specCorrect_of_premise`, `Json.specCorrect_leanllvm`,
 `Json.specCorrect_walkReference`, `Json.benchmarkLimits_maxInput_lt_two_pow_30`,
 `Json.withinLimits_length_lt_two_pow_30`, `Json.benchmarkLimits_capacity`,

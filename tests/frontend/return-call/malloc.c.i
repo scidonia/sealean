@@ -1,0 +1,2 @@
+# 1 "return-call/malloc.c"
+unsigned char *alloc(unsigned long n) { return malloc(n); }
