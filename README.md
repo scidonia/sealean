@@ -150,6 +150,7 @@ or reachability claim is made.
 - [docs/pinned-slice.md](docs/pinned-slice.md) — the reusable source-pinned slice reader and mutation control.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
 - [docs/releases/0.2.0.md](docs/releases/0.2.0.md) — the 0.2.0 release record.
+- [docs/releases/0.3.0.md](docs/releases/0.3.0.md) — the 0.3.0 release record.
 
 ## External contract interface
 
