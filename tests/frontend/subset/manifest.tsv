@@ -2,3 +2,9 @@ row	fixture	expect	kind	construct	file	line	col
 string-arg	subset/string-arg.c	admit	-	-	-	-	-
 string-arg-unsound	subset/string-arg-unsound.c	refuse	typeError	inferProgram	subset/string-arg-unsound.c	2	1
 string-arg-undefined	subset/string-arg-undefined.c	refuse	typeError	inferProgram	subset/string-arg-undefined.c	1	1
+return-call	subset/return-call.c	admit	-	-	-	-	-
+return-call-extern	subset/return-call-extern.c	admit	-	-	-	-	-
+return-call-malloc	subset/return-call-malloc.c	admit	-	-	-	-	-
+return-call-void	subset/return-call-void.c	admit	-	-	-	-	-
+return-call-string	subset/return-call-string.c	admit	-	-	-	-	-
+return-call-undefined	subset/return-call-undefined.c	refuse	unsupportedConstruct	CabsEcall	subset/return-call-undefined.c	1	29

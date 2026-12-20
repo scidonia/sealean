@@ -1407,6 +1407,64 @@ private def expectedSubsetProgram : String → Option Program
                 [.addrOfIndex (.var "@str:2:29" (.array .u8 3))
                   (.num 0 .int) (.ptr .u8)]
                 none)) } ] }
+  | "return-call" =>
+    some
+      { funcs :=
+        [ { name := "id", ret := .int, params := [("x", .int)],
+            body := .ret (some (.var "x" .int)) },
+          { name := "f", ret := .int, params := [("x", .int)],
+            body := .block (.seq
+              (.decl "@ret:id:2:25" .int (.undef .int))
+              (.seq
+                (.call "id" [.var "x" .int] (some ("@ret:id:2:25", .int)))
+                (.ret (some (.var "@ret:id:2:25" .int))))) } ] }
+  | "return-call-extern" =>
+    some
+      { funcs :=
+        [ { name := "check", ret := .u8,
+            params := [("p", .ptr .u8), ("lo", .u64), ("count", .u64)],
+            body := .block (.seq
+              (.decl "@ret:have_sub_uids:1:92" .u8 (.undef .u8))
+              (.seq
+                (.externCall "have_sub_uids"
+                  [.var "p" (.ptr .u8), .var "lo" .u64, .var "count" .u64]
+                  (some ("@ret:have_sub_uids:1:92", .u8)))
+                (.ret (some (.var "@ret:have_sub_uids:1:92" .u8))))) } ] }
+  | "return-call-malloc" =>
+    some
+      { funcs :=
+        [ { name := "alloc", ret := .ptr .u8,
+            params := [("n", .u64)],
+            body := .block (.seq
+              (.decl "@ret:malloc:1:54" (.ptr .void) (.undef (.ptr .void)))
+              (.seq
+                (.externCall "malloc" [.var "n" .u64]
+                  (some ("@ret:malloc:1:54", .ptr .void)))
+                (.ret (some (.var "@ret:malloc:1:54" (.ptr .void)))))) } ] }
+  | "return-call-void" =>
+    some
+      { funcs :=
+        [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
+            body := .skip },
+          { name := "notify", ret := .void, params := [("msg", .ptr .u8)],
+            body := .block (.seq
+              (.call "log_msg" [.var "msg" (.ptr .u8)] none)
+              (.ret none)) } ] }
+  | "return-call-string" =>
+    some
+      { funcs :=
+        [ { name := "log_msg", ret := .void, params := [("msg", .ptr .u8)],
+            body := .skip },
+          { name := "notify", ret := .void, params := [],
+            body := .block (.seq
+              (.declArray "@str:2:36" .u8 3
+                (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+              (.seq
+                (.call "log_msg"
+                  [.addrOfIndex (.var "@str:2:36" (.array .u8 3))
+                    (.num 0 .int) (.ptr .u8)]
+                  none)
+                (.ret none))) } ] }
   | _ => none
 
 private def subsetAdmitRow (row : SubsetRow) (src : String) :

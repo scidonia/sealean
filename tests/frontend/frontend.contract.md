@@ -225,7 +225,7 @@ rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
 `char-const` are refused operands, and `init-list` is a two-element scalar
 list. With no mode argument the harness runs every group the driver knows: the
 two admit rows, the seven unit rows, the 65 refusal rows above, the three
-controls, the three subset rows in F7 and the docs row, plus the 23 directive
+controls, the nine subset rows in F7 and the docs row, plus the 23 directive
 rows in F6.
 The driver's assertions for each row, in order:
 
@@ -554,10 +554,10 @@ and the total line is `23 passed, 0 failed`. The rows are:
 A failed row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 the row as failed, and the harness exits 1; an unreadable fixture, unreadable
 manifest or build failure exits 2. The group totals are `--admit` 2, `--unit`
-7, `--refusals` 65, `--controls` 3, `--subset` 3, `--docs` 1 and
+7, `--refusals` 65, `--controls` 3, `--subset` 9, `--docs` 1 and
 `--directives` 23. With no mode argument the harness runs every group the
 driver knows, including the subset and directive groups, and the total is
-`104 passed, 0 failed`.
+`110 passed, 0 failed`.
 
 **Focused command** (from the repository root):
 
@@ -587,7 +587,11 @@ The subset fixtures: admitted forms translate to their expected `Program` and
 pass the source checker, and typing-enforced refusals parse but translate to a
 `typeError` at the caller's definition. The mode pairs the positive form with
 its unsound counterpart and an undefined callee, so the string-argument path
-proves both acceptance and refusal rather than refusing everything.
+proves both acceptance and refusal rather than refusing everything; the
+return-call rows pin the direct call, external call, allocator, void-return and
+string-argument forms of `return f(args);`, and an undefined callee returned
+directly. Adapter-refused calls remain `unsupportedConstruct` at the call's
+position.
 
 **Actor.** A developer running the frontend harness from the repository root.
 
@@ -598,34 +602,44 @@ stderr failure lines. The harness builds `Sealean.C.Frontend.Parser`,
 read-only `tests/parser/CabsDiff.lean` olean, and runs `lake env lean --run
 tests/frontend/TranslateRun.lean --subset`; the driver reads the manifest and
 each fixture, parses, translates, checks or compares and prints the rows. The
-rows are never phrased as a call to `translateCallArgs`, `translateStringArg`
+rows are never phrased as a call to `translateCallArgs`, `translateReturnExpr`
 or any other internal function.
 
 **Inputs.**
 
 | path | role |
 | --- | --- |
-| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus three tab-separated data rows, columns `row fixture expect kind construct file line col` |
+| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus nine tab-separated data rows, columns `row fixture expect kind construct file line col` |
 | `tests/frontend/subset/string-arg.c.i` | the admitted fixture: `void log_msg(unsigned char *msg) { }` and `void notify(void) { log_msg("hi"); }` |
 | `tests/frontend/subset/string-arg-unsound.c.i` | the unsound-parameter fixture: `void takes(unsigned long n) { }` and `void notify(void) { takes("hi"); }` |
 | `tests/frontend/subset/string-arg-undefined.c.i` | the undefined-callee fixture: `void notify(void) { missing("hi"); }` |
-| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the three rows |
+| `tests/frontend/subset/return-call.c.i` | the admitted program return-call fixture: `int id(int x) { return x; }` and `int f(int x) { return id(x); }` |
+| `tests/frontend/subset/return-call-extern.c.i` | the admitted library return-call fixture: `_Bool check(unsigned char *p, unsigned long lo, unsigned long count) { return have_sub_uids(p, lo, count); }` |
+| `tests/frontend/subset/return-call-malloc.c.i` | the admitted allocator return-call fixture: `unsigned char *alloc(unsigned long n) { return malloc(n); }` |
+| `tests/frontend/subset/return-call-void.c.i` | the admitted void return-call fixture: `void log_msg(unsigned char *msg) { }` and `void notify(unsigned char *msg) { return log_msg(msg); }` |
+| `tests/frontend/subset/return-call-string.c.i` | the admitted string-argument return-call fixture: `void log_msg(unsigned char *msg) { }` and `void notify(void) { return log_msg("hi"); }` |
+| `tests/frontend/subset/return-call-undefined.c.i` | the undefined return-callee fixture: `int f(void) { return missing(); }` |
+| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the nine rows |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, passes `--subset` to the driver |
-| `Sealean/C/Frontend/Translate.lean` | the subject under test (`translateCallArgs` lowering and `translateUnit`) |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (`translateCallArgs` lowering, `translateReturnExpr` return-call lowering and `translateUnit`) |
 | `Sealean/C/Frontend/Parser.lean` | read-only input; fixes which constructs can reach `translateUnit` at all |
 
 **Manifest semantics.** `row` is the row name, printed as `PASS subset-<row>`;
 `fixture` is the path stem read as `tests/frontend/<fixture>.i` and passed to
 `parseUnit`; `expect` is `admit` or `refuse`. An `admit` row carries `-` in
-every refusal column; a `refuse` row carries `kind` (`typeError`), `construct`
-(`inferProgram`) and the exact `file`, `line` and `col` the translation error
-must report. The driver drops the header line, ignores blank lines, and treats
+every refusal column; a `refuse` row carries `kind` (`typeError` or
+`unsupportedConstruct`), `construct` (`inferProgram` or `CabsEcall`) and the
+exact `file`, `line` and `col` the translation error must report. The driver
+drops the header line, ignores blank lines, and treats
 every remaining line as one row; a malformed line prints `FAIL subset manifest:
 <detail>` and fails the run.
 
 **Observable outcome.** The command exits 0, stdout carries `PASS
-subset-string-arg`, `PASS subset-string-arg-unsound` and `PASS
-subset-string-arg-undefined`, and the total line is `3 passed, 0 failed`. The
+subset-string-arg`, `PASS subset-string-arg-unsound`, `PASS
+subset-string-arg-undefined`, `PASS subset-return-call`, `PASS
+subset-return-call-extern`, `PASS subset-return-call-malloc`, `PASS
+subset-return-call-void`, `PASS subset-return-call-string` and `PASS
+subset-return-call-undefined`, and the total line is `9 passed, 0 failed`. The
 driver's assertions are:
 
 1. **`subset-string-arg`** — `parseUnit "subset/string-arg.c"` returns `ok tu`;
@@ -652,6 +666,45 @@ driver's assertions are:
    `subset/string-arg-undefined.c`, line is 1, column is 1 (the `notify`
    definition), and detail is non-empty. A string argument does not admit an
    undefined callee: the call name must still resolve to a program function.
+4. **`subset-return-call`** — `parseUnit "subset/return-call.c"` returns `ok
+   tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p`
+   equals the expected program with two functions in order: `id` returning its
+   parameter and `f` whose body is `.block (.seq (.decl "@ret:id:2:25" .int
+   (.undef .int)) (.seq (.call "id" [.var "x" .int] (some ("@ret:id:2:25",
+   .int))) (.ret (some (.var "@ret:id:2:25" .int)))))`. The deterministic
+   temporary `@ret:<callee>:<line>:<col>` is scoped to the return's block and
+   bound by a `decl` before the call and returned by value.
+5. **`subset-return-call-extern`** — `parseUnit
+   "subset/return-call-extern.c"` returns `ok tu`; `translateUnit tu` returns
+   `ok p`; `checkProgram p` is true; and `p` equals the expected program whose
+   `check` body binds `@ret:have_sub_uids:1:92` of type `.u8`, makes the
+   `.externCall "have_sub_uids"` with `(p, lo, count)`, and returns the
+   temporary. The callee is the frozen `libSig` entry, not a program function.
+6. **`subset-return-call-malloc`** — `parseUnit
+   "subset/return-call-malloc.c"` returns `ok tu`; `translateUnit tu` returns
+   `ok p`; `checkProgram p` is true; and `p` equals the expected program whose
+   `alloc` body binds `@ret:malloc:1:54` of type `.ptr .void`, calls
+   `.externCall "malloc"` with `.var "n" .u64`, and returns the temporary; the
+   `void *` result is assignable to the declared `unsigned char *` return.
+7. **`subset-return-call-void`** — `parseUnit "subset/return-call-void.c"`
+   returns `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is
+   true; and `p` equals the expected program whose `notify` body is `.block
+   (.seq (.call "log_msg" [.var "msg" (.ptr .u8)] none) (.ret none))`: a void
+   result is discarded and followed by a value-less return, with no temporary.
+8. **`subset-return-call-string`** — `parseUnit
+   "subset/return-call-string.c"` returns `ok tu`; `translateUnit tu` returns
+   `ok p`; `checkProgram p` is true; and `p` equals the expected program whose
+   `notify` body is `.block (.seq (.declArray "@str:2:36" .u8 3 (some [.num
+   104 .int, .num 105 .int, .num 0 .int])) (.seq (.call "log_msg"
+   [.addrOfIndex (.var "@str:2:36" (.array .u8 3)) (.num 0 .int) (.ptr .u8)]
+   none) (.ret none)))`. The string argument is hoisted through the shared
+   call-argument path and the return-call lowering discards the void result.
+9. **`subset-return-call-undefined`** — `parseUnit
+   "subset/return-call-undefined.c"` returns `ok tu`; `translateUnit tu`
+   returns an error whose kind is `.unsupportedConstruct`, construct is
+   `CabsEcall`, file is `subset/return-call-undefined.c`, line is 1, column is
+   29 (the call's position), and detail is non-empty. A returned call to an
+   undefined or prototype-only program function remains an adapter refusal.
 
 A failed row prints `FAIL subset-<row>: <detail>` on stderr, the run's total
 reports the row as failed, and the harness exits 1. A returned program where a
@@ -677,7 +730,7 @@ reading the fixtures and manifest. There is no clock, network, model, service
 or mutable global to fake.
 
 **Scope of this section.** It binds the `--subset` selection, the manifest and
-fixtures it reads, and the three subset rows. F1's `--admit` rows, F2's
+fixtures it reads, and the nine subset rows. F1's `--admit` rows, F2's
 `--unit` rows, F3's `--refusals` rows, F4's `--controls` rows, F5's `--docs`
 row and F6's `--directives` rows keep their own contracts. This section is
 documentation and gates nothing: `--subset` never reads this file.

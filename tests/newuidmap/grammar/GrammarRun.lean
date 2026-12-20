@@ -318,7 +318,7 @@ private def checkRefusal (row : RefusalRow) : IO (Except String Unit) := do
 private def manifestData (text : String) : List String :=
   ((text.splitOn "\n").drop 1).filter (fun l => !l.isEmpty)
 
-private def expectedRefusalRows : Nat := 14
+private def expectedRefusalRows : Nat := 13
 
 private def runRefusals (t0 : Tally) : IO (Except UInt32 Tally) := do
   match (← readFileOr refusalManifestPath) with
