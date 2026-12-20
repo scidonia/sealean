@@ -112,3 +112,8 @@ import ContractFixture
 #print axioms ContractOpaqueHelper_mutant_check
 #print axioms ContractOpaqueHelper_mutant_typed
 #print axioms ContractOpaqueHelper_mutation
+#print axioms contractOpaqueAdd_realized
+#print axioms contractLegacySupplied_retention
+#print axioms contractRegistrySupplied_retention
+#print axioms contractLegacyDefault_compatibility
+#print axioms contractRegistryDefault_compatibility

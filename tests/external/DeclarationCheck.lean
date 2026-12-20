@@ -37,6 +37,12 @@ private def publicConstants : List Name :=
    ``Sealean.External.SingleThreadTheoremWith,
    ``Sealean.External.ComposedResultWith,
    ``Sealean.External.composeExternalWith,
+   ``Sealean.External.composed_contract?,
+   ``Sealean.External.composed_contract_post?,
+   ``Sealean.External.composed_contract_footprint?,
+   ``Sealean.External.composedWith_contract?,
+   ``Sealean.External.composedWith_contract_post?,
+   ``Sealean.External.composedWith_contract_footprint?,
    ``Sealean.External.SequentialContract,
    ``Sealean.External.SequentialContract.Satisfies,
    ``Sealean.External.SequentialContract.SatisfiesWith,
@@ -149,7 +155,12 @@ private def contractFixtureTheorems : List Name :=
    Name.mkSimple "ContractOpaqueHelper_typed",
    Name.mkSimple "ContractOpaqueHelper_mutant_check",
    Name.mkSimple "ContractOpaqueHelper_mutant_typed",
-   Name.mkSimple "ContractOpaqueHelper_mutation"]
+   Name.mkSimple "ContractOpaqueHelper_mutation",
+   Name.mkSimple "contractOpaqueAdd_realized",
+   Name.mkSimple "contractLegacySupplied_retention",
+   Name.mkSimple "contractRegistrySupplied_retention",
+   Name.mkSimple "contractLegacyDefault_compatibility",
+   Name.mkSimple "contractRegistryDefault_compatibility"]
 
 private def suffixName (n : Name) (suffix : String) : Name :=
   Name.mkSimple (n.toString ++ suffix)
@@ -170,6 +181,41 @@ private def expectDefn (env : Environment) (name : Name) : CommandElabM Unit := 
       unless d.safety == .safe do
         fail s!"{name} is not a safe definition"
   | some _ => fail s!"{name} is not a definition"
+
+private def expectDefnType (env : Environment) (name : Name)
+    (expected : Expr) : CommandElabM Unit := do
+  match env.find? name with
+  | none => fail s!"{name} is missing"
+  | some (.defnInfo d) =>
+      let ok ← liftTermElabM do
+        withTransparency .all <| isDefEq d.type expected
+      unless ok do
+        fail s!"{name} type is not the expected fixture type"
+  | some _ => fail s!"{name} is not a definition"
+
+private def sequentialContractPre (contractName : Name) : Expr :=
+  mkApp (mkConst ``Sealean.External.SequentialContract.pre)
+    (mkConst contractName)
+
+private def checkContractFixtureDefs (env : Environment) : CommandElabM Unit := do
+  expectDefnType env (Name.mkSimple "contractHelperInputs")
+    (mkConst ``Sealean.External.ExternalInputs)
+  expectDefnType env (Name.mkSimple "contractNamedAssumption")
+    (mkConst ``Sealean.External.NamedAssumption)
+  let legacyType := mkApp3 (mkConst ``Sealean.External.ComposedResult)
+    (mkConst (Name.mkSimple "ContractBody")) (mkStrLit "entry")
+    (sequentialContractPre (Name.mkSimple "contractBodySequential"))
+  expectDefnType env (Name.mkSimple "contractLegacyComposedDefault") legacyType
+  expectDefnType env (Name.mkSimple "contractLegacyComposedSupplied") legacyType
+  let registryType := mkApp4 (mkConst ``Sealean.External.ComposedResultWith)
+    (mkConst (Name.mkSimple "contractOpaqueRegistry"))
+    (mkConst (Name.mkSimple "ContractOpaqueHelper"))
+    (mkStrLit "helper")
+    (sequentialContractPre (Name.mkSimple "contractHelperSequential"))
+  expectDefnType env (Name.mkSimple "contractRegistryComposedDefault")
+    registryType
+  expectDefnType env (Name.mkSimple "contractRegistryComposedSupplied")
+    registryType
 
 private def expectDefnTyped (env : Environment) (name : Name) (tyName : Name) :
     CommandElabM Unit := do
@@ -273,6 +319,7 @@ elab "checkExternalDeclarations" : command => do
     discard <| expectThm env name
   for name in contractFixtureTheorems do
     discard <| expectThm env name
+  checkContractFixtureDefs env
   expectDefnTyped env (Name.mkSimple "opaqueLayout")
     ``Sealean.C.Source.LayoutRegistry
   expectDefnTyped env (Name.mkSimple "opaqueRegistry")

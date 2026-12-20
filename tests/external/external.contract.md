@@ -582,3 +582,97 @@ network, clock or runtime. `ContractFixture.lean` performs no IO; row printing
 in `ContractRun.lean`, environment inspection in `DeclarationCheck.lean` and
 `#print axioms` reporting in `AxiomCheck.lean` are harness-only; no
 `native_decide`, no `sorry`.
+
+### E7 — Composed results retain an optional sequential contract's metadata
+
+**Actor.** A downstream external Lean proof layer/fixture represented by
+`tests/external/ContractFixture.lean`, importing only `Sealean.External`,
+composing the legacy body and registry-aware helper single-thread theorems
+with and without an optional `SequentialContract` and inspecting the composed
+results and their metadata accessors.
+
+**External boundary.** The public `Sealean.External` facade exposing the
+optional `contract : Option SequentialContract` field on `ComposedResult` and
+`ComposedResultWith`, the optional trailing `(contract : Option
+SequentialContract := none)` parameter on `composeExternal` and
+`composeExternalWith`, and the accessors `composed_contract?`,
+`composed_contract_post?`, `composed_contract_footprint?`,
+`composedWith_contract?`, `composedWith_contract_post?` and
+`composedWith_contract_footprint?`, together with the existing
+`composed_single_thread`, `composed_assumption_visible`,
+`composedWith_single_thread`, `composedWith_assumption_visible`, and the
+`inputs`, `registry`, `boundary` and `assumptions` fields. No internal
+`Sealean.External.Compose` import, no external network, clock, model or runtime
+is touched.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/external/fixtures/body.c.i` | frozen admitted body bytes read by `include_str` through `pinnedSliceProgram` for the legacy body |
+| `tests/external/fixtures/opaque_helper.c.i` | frozen registry-aware helper bytes read by `include_str` through `pinnedSliceProgramWithExtern` for the helper |
+| `tests/external/ContractFixture.lean` | external-only fixture declaring `contractHelperInputs`, `contractOpaqueAdd_realized`, `contractNamedAssumption`, the default and contract-supplied legacy compositions `contractLegacyComposedDefault` and `contractLegacyComposedSupplied`, the default and contract-supplied registry-aware compositions `contractRegistryComposedDefault` and `contractRegistryComposedSupplied`, and the retention and compatibility theorems |
+| `tests/external/RetentionRun.lean` | rows `e7-legacy-retention`, `e7-registry-retention`, `e7-default-compatibility` |
+| `tests/external/DeclarationCheck.lean` | environment inspection of the six public contract accessors and the E7 fixture declarations |
+| `tests/external/AxiomCheck.lean` | `#print axioms` reports for the new E7 fixture theorems |
+| `tests/external/check.sh` | import/scan coverage, staged `ContractFixture.olean` elaboration, `RetentionRun.lean` row driver and axiom census |
+| `Sealean/External/Compose.lean` | the subject under test |
+
+**Observable outcome.** `ContractFixture.lean` elaborates with only
+`import Sealean.External`, no `sorry`, no `native_decide`, no IO and no
+forbidden scan token. Composing the legacy body with `composeExternal` and
+omitting the contract yields `contractLegacyComposedDefault`, whose `contract`
+field and `composed_contract?`, `composed_contract_post?` and
+`composed_contract_footprint?` accessors are `none`, while
+`composed_single_thread` returns `contractBodySingleThread`, `inputs` equals
+`contractBodyInputs`, `registry` equals `contractOpaqueRegistry`, `boundary`
+equals `trustBoundary contractOpaqueRegistry`, `assumptions` equals
+`[contractNamedAssumption]` and the named assumption remains visible in the
+boundary. Composing the legacy body with `(contract := some
+contractBodySequential)` yields `contractLegacyComposedSupplied`, whose
+`contract` field and `composed_contract?` equal `some contractBodySequential`,
+`composed_contract_post?` equals `some contractBodySequential.post` and
+`composed_contract_footprint?` equals `some
+contractBodySequential.footprint`. Composing the registry-aware helper with
+`composeExternalWith` and omitting the contract yields
+`contractRegistryComposedDefault` with `none` contract and metadata accessors
+and unchanged `composedWith_single_thread`, `inputs`, `registry`, `boundary`
+and `assumptions`; supplying `(contract := some contractHelperSequential)`
+yields `contractRegistryComposedSupplied` retaining the contract, its
+postcondition and its footprint through the `With` accessors. Existing
+positional calls and existing accessors in `Fixture.lean` and
+`OpaqueFixture.lean` stay unchanged.
+
+**Rows.** `RetentionRun.lean` prints `PASS e7-legacy-retention`,
+`PASS e7-registry-retention`, `PASS e7-default-compatibility` and
+`3 passed, 0 failed`; a row failure prints `FAIL e7-...: <detail>` on stderr
+and exits 1; usage sets exit 2. `check.sh` default mode scans
+`RetentionRun.lean` for `sorry` (not for forbidden IO tokens, like `Run.lean`
+and `ContractRun.lean`), runs it after staging `ContractFixture.olean` and
+requires all three rows and `3 passed, 0 failed`, with a row failure setting
+exit status 1. Its import scan requires the exact single `import Sealean.External`
+in `ContractFixture.lean`, and its sorry and forbidden-token scans cover the
+fixture. The existing E1-E6 rows, `13 passed, 0 failed`, the E3 check and
+`--docs` behavior remain unchanged.
+
+**Focused command** (from the repository root):
+
+```sh
+nix develop "path:$PWD" -c lake env lean -R tests/external tests/external/ContractFixture.lean
+```
+
+and the full external contract check:
+
+```sh
+nix develop "path:$PWD" -c bash tests/external/check.sh
+```
+
+**Mock shape.** Pure Lean `ExternalInputs`, `LayoutRegistry`, `OpaquePrimitive`,
+`ExternRegistry` and `NamedAssumption` values, the explicit
+`contractOpaqueAdd_realized` realization witness, pure `SequentialContract`
+values with Lean `pre`/`post` propositions, and the frozen local C fixture
+bytes read by `include_str`; no executed opaque implementation, no external
+system, model, network, clock or runtime. `ContractFixture.lean` performs no
+IO; row printing in `RetentionRun.lean`, environment inspection in
+`DeclarationCheck.lean` and `#print axioms` reporting in `AxiomCheck.lean` are
+harness-only; no `native_decide`, no `sorry`.

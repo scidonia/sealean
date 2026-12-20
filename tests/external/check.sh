@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build Sealean.External, scan the external library and fixture Lean sources,
 # stage Fixture.lean, run the declaration-contract check, the E1/E2 behavior
-# rows, the axiom census, the E5 source-run fixture elaboration, and the
-# token/import/lakefile scans with same-detector controls. The --docs mode
+# rows, the axiom census, the E5 source-run fixture elaboration, the E6/E7
+# contract fixture rows, and the token/import/lakefile scans with same-detector
+# controls. The --docs mode
 # checks README.md and
 # docs/contract-interface.md tokens, exact clauses, links and deletion
 # controls, with token-preserving near-miss controls.
@@ -22,9 +23,9 @@ usage: check.sh [--docs | --help]
   (no args)  build Sealean.External, run same-detector scan controls, scan for
              sorry and forbidden tokens and imports, stage Fixture.lean,
              ContractFixture.lean and SourceRunFixture.lean, run
-             DeclarationCheck.lean contracts, ExternalRun.lean and
-             ContractRun.lean rows, the axiom census, and the E5 source-run
-             fixture elaboration
+             DeclarationCheck.lean contracts, ExternalRun.lean,
+             ContractRun.lean and RetentionRun.lean rows, the axiom census,
+             and the E5 source-run fixture elaboration
   --docs     require README.md and docs/contract-interface.md to state the
              recorded tokens, clauses and links with deletion controls and
              token-preserving near-miss controls
@@ -354,6 +355,7 @@ owned_lean=(
   tests/external/SourceRunFixture.lean
   tests/external/ContractFixture.lean
   tests/external/ContractRun.lean
+  tests/external/RetentionRun.lean
   tests/external/DeclarationCheck.lean
   tests/external/Run.lean
   tests/external/AxiomCheck.lean
@@ -529,6 +531,11 @@ census=(
   ContractOpaqueHelper_mutant_check
   ContractOpaqueHelper_mutant_typed
   ContractOpaqueHelper_mutation
+  contractOpaqueAdd_realized
+  contractLegacySupplied_retention
+  contractRegistrySupplied_retention
+  contractLegacyDefault_compatibility
+  contractRegistryDefault_compatibility
 )
 
 # Check one axiom census report against the expected declaration names.
@@ -853,6 +860,30 @@ if [ "$e6_fixture_ok" -eq 1 ]; then
   if [ "$e6_rows_ok" -eq 0 ] \
       || ! printf '%s' "$e6_rows_out" | grep -qx "3 passed, 0 failed"; then
     echo "FAIL e6-rows-coverage: expected PASS e6-contract-clauses, PASS e6-f1-legacy-normalization, PASS e6-f2-registry-normalization and 3 passed, 0 failed" >&2
+    status=1
+  fi
+fi
+
+if [ "$e6_fixture_ok" -eq 1 ]; then
+  e7_rows_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean --run \
+    tests/external/RetentionRun.lean 2>&1)
+  e7_rows_rc=$?
+  printf '%s\n' "$e7_rows_out"
+  if [ "$e7_rows_rc" -eq 2 ]; then
+    exit 2
+  elif [ "$e7_rows_rc" -ne 0 ]; then
+    status=1
+  fi
+  e7_rows_ok=1
+  for row in e7-legacy-retention e7-registry-retention \
+      e7-default-compatibility; do
+    if ! printf '%s' "$e7_rows_out" | grep -qx "PASS ${row}"; then
+      e7_rows_ok=0
+    fi
+  done
+  if [ "$e7_rows_ok" -eq 0 ] \
+      || ! printf '%s' "$e7_rows_out" | grep -qx "3 passed, 0 failed"; then
+    echo "FAIL e7-rows-coverage: expected PASS e7-legacy-retention, PASS e7-registry-retention, PASS e7-default-compatibility and 3 passed, 0 failed" >&2
     status=1
   fi
 fi

@@ -689,3 +689,193 @@ theorem contractHelperSingleThreadWith :
     SingleThreadTheoremWith contractOpaqueRegistry ContractOpaqueHelper
       "helper" contractHelperSequential.pre :=
   SequentialContract.toSingleThreadTheoremWith contractHelperSatisfiesWith
+
+/-! ## E7 composed-result contract metadata retention -/
+
+/-- The supplied external inputs for the registry-aware composition witness. -/
+def contractHelperInputs : ExternalInputs where
+  layout := contractHelperLayout
+  prelude := ""
+  types := contractTypes
+  macros := []
+
+/-- An explicit realization witness for the opaque contract. -/
+theorem contractOpaqueAdd_realized :
+    contractOpaqueAddContract.Realized := by
+  intro args m hpre
+  cases args with
+  | nil =>
+      simp [contractOpaqueAddContract, contractOpaqueAddEntry, declareOpaque,
+        mkOpaque, ExternEntry.contract, contractOpaqueAdd,
+        contractOpaqueAddPre] at hpre
+  | cons v1 rest =>
+      cases rest with
+      | nil =>
+          simp [contractOpaqueAddContract, contractOpaqueAddEntry, declareOpaque,
+            mkOpaque, ExternEntry.contract, contractOpaqueAdd,
+            contractOpaqueAddPre] at hpre
+      | cons v2 rest2 =>
+          cases rest2 with
+          | nil =>
+              cases v1 with
+              | int a =>
+                  cases v2 with
+                  | int b =>
+                      exact ⟨.int (a + b), m, by
+                        simp [contractOpaqueAddContract, contractOpaqueAddEntry,
+                          declareOpaque, mkOpaque, ExternEntry.contract,
+                          contractOpaqueAdd, contractOpaqueAddPost]⟩
+                  | ptr _ _ =>
+                      simp [contractOpaqueAddContract, contractOpaqueAddEntry,
+                        declareOpaque, mkOpaque, ExternEntry.contract,
+                        contractOpaqueAdd, contractOpaqueAddPre] at hpre
+                  | undef =>
+                      simp [contractOpaqueAddContract, contractOpaqueAddEntry,
+                        declareOpaque, mkOpaque, ExternEntry.contract,
+                        contractOpaqueAdd, contractOpaqueAddPre] at hpre
+              | ptr _ _ =>
+                  simp [contractOpaqueAddContract, contractOpaqueAddEntry,
+                    declareOpaque, mkOpaque, ExternEntry.contract,
+                    contractOpaqueAdd, contractOpaqueAddPre] at hpre
+              | undef =>
+                  simp [contractOpaqueAddContract, contractOpaqueAddEntry,
+                    declareOpaque, mkOpaque, ExternEntry.contract,
+                    contractOpaqueAdd, contractOpaqueAddPre] at hpre
+          | cons _ _ =>
+              simp [contractOpaqueAddContract, contractOpaqueAddEntry,
+                declareOpaque, mkOpaque, ExternEntry.contract,
+                contractOpaqueAdd, contractOpaqueAddPre] at hpre
+
+/-- A caller-visible named assumption carrying the opaque contract and its
+explicit realization witness. -/
+def contractNamedAssumption : NamedAssumption where
+  name := "external_opaque_add"
+  id := "external.assumption.opaque_add"
+  contract := contractOpaqueAddContract
+  realized := contractOpaqueAdd_realized
+  trust := contractOpaqueAdd_trust
+
+/-- The legacy body composition with the optional contract omitted. -/
+def contractLegacyComposedDefault :
+    ComposedResult ContractBody "entry" contractBodySequential.pre :=
+  composeExternal ContractBody "entry" contractBodySequential.pre
+    contractBodySingleThread contractBodyInputs contractOpaqueRegistry
+    [contractNamedAssumption]
+    (by
+      intro a ha
+      rcases List.mem_cons.mp ha with rfl | hnil
+      · exact ⟨rfl, rfl⟩
+      · simp at hnil)
+
+/-- The legacy body composition with the witness sequential contract
+supplied. -/
+def contractLegacyComposedSupplied :
+    ComposedResult ContractBody "entry" contractBodySequential.pre :=
+  composeExternal ContractBody "entry" contractBodySequential.pre
+    contractBodySingleThread contractBodyInputs contractOpaqueRegistry
+    [contractNamedAssumption]
+    (by
+      intro a ha
+      rcases List.mem_cons.mp ha with rfl | hnil
+      · exact ⟨rfl, rfl⟩
+      · simp at hnil)
+    (contract := some contractBodySequential)
+
+/-- The registry-aware helper composition with the optional contract
+omitted. -/
+def contractRegistryComposedDefault :
+    ComposedResultWith contractOpaqueRegistry ContractOpaqueHelper "helper"
+      contractHelperSequential.pre :=
+  composeExternalWith contractOpaqueRegistry ContractOpaqueHelper "helper"
+    contractHelperSequential.pre contractHelperSingleThreadWith
+    contractHelperInputs [contractNamedAssumption]
+    (by
+      intro a ha
+      rcases List.mem_cons.mp ha with rfl | hnil
+      · exact ⟨rfl, rfl⟩
+      · simp at hnil)
+
+/-- The registry-aware helper composition with the witness sequential contract
+supplied. -/
+def contractRegistryComposedSupplied :
+    ComposedResultWith contractOpaqueRegistry ContractOpaqueHelper "helper"
+      contractHelperSequential.pre :=
+  composeExternalWith contractOpaqueRegistry ContractOpaqueHelper "helper"
+    contractHelperSequential.pre contractHelperSingleThreadWith
+    contractHelperInputs [contractNamedAssumption]
+    (by
+      intro a ha
+      rcases List.mem_cons.mp ha with rfl | hnil
+      · exact ⟨rfl, rfl⟩
+      · simp at hnil)
+    (contract := some contractHelperSequential)
+
+/-- Supplying the legacy witness contract retains it, its postcondition and
+its footprint on the composed result. -/
+theorem contractLegacySupplied_retention :
+    contractLegacyComposedSupplied.contract = some contractBodySequential ∧
+      composed_contract? contractLegacyComposedSupplied =
+        some contractBodySequential ∧
+      composed_contract_post? contractLegacyComposedSupplied =
+        some contractBodySequential.post ∧
+      composed_contract_footprint? contractLegacyComposedSupplied =
+        some contractBodySequential.footprint :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Supplying the registry-aware witness contract retains it, its
+postcondition and its footprint on the composed result. -/
+theorem contractRegistrySupplied_retention :
+    contractRegistryComposedSupplied.contract = some contractHelperSequential ∧
+      composedWith_contract? contractRegistryComposedSupplied =
+        some contractHelperSequential ∧
+      composedWith_contract_post? contractRegistryComposedSupplied =
+        some contractHelperSequential.post ∧
+      composedWith_contract_footprint? contractRegistryComposedSupplied =
+        some contractHelperSequential.footprint :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Omitting the optional contract keeps the contract metadata accessors and
+every existing composed-result accessor unchanged on the legacy composition. -/
+theorem contractLegacyDefault_compatibility :
+    contractLegacyComposedDefault.contract = none ∧
+      composed_contract? contractLegacyComposedDefault = none ∧
+      composed_contract_post? contractLegacyComposedDefault = none ∧
+      composed_contract_footprint? contractLegacyComposedDefault = none ∧
+      composed_single_thread contractLegacyComposedDefault =
+        contractBodySingleThread ∧
+      contractLegacyComposedDefault.inputs = contractBodyInputs ∧
+      contractLegacyComposedDefault.registry = contractOpaqueRegistry ∧
+      contractLegacyComposedDefault.boundary =
+        trustBoundary contractOpaqueRegistry ∧
+      contractLegacyComposedDefault.assumptions =
+        [contractNamedAssumption] ∧
+      (contractNamedAssumption.name, contractNamedAssumption.id) ∈
+        contractLegacyComposedDefault.boundary.assumptions := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+  exact composed_assumption_visible (a := contractNamedAssumption)
+    contractLegacyComposedDefault (by
+      change contractNamedAssumption ∈ [contractNamedAssumption]
+      exact List.mem_cons_self ..)
+
+/-- Omitting the optional contract keeps the contract metadata accessors and
+every existing registry-aware composed-result accessor unchanged. -/
+theorem contractRegistryDefault_compatibility :
+    contractRegistryComposedDefault.contract = none ∧
+      composedWith_contract? contractRegistryComposedDefault = none ∧
+      composedWith_contract_post? contractRegistryComposedDefault = none ∧
+      composedWith_contract_footprint? contractRegistryComposedDefault = none ∧
+      composedWith_single_thread contractRegistryComposedDefault =
+        contractHelperSingleThreadWith ∧
+      contractRegistryComposedDefault.inputs = contractHelperInputs ∧
+      contractRegistryComposedDefault.registry = contractOpaqueRegistry ∧
+      contractRegistryComposedDefault.boundary =
+        trustBoundary contractOpaqueRegistry ∧
+      contractRegistryComposedDefault.assumptions =
+        [contractNamedAssumption] ∧
+      (contractNamedAssumption.name, contractNamedAssumption.id) ∈
+        contractRegistryComposedDefault.boundary.assumptions := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+  exact composedWith_assumption_visible (a := contractNamedAssumption)
+    contractRegistryComposedDefault (by
+      change contractNamedAssumption ∈ [contractNamedAssumption]
+      exact List.mem_cons_self ..)
