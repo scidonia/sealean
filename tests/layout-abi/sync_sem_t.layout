@@ -1,0 +1,4 @@
+# sync_sem_t-like layout checked against the target compiler.
+struct sync_sem_t 40 8
+field sync_sem_t limbs 0 array:u64:4
+field sync_sem_t len 32 u32
