@@ -5,8 +5,9 @@ admitted source subset, but each refused form carries one stable diagnostic:
 the reason the form is excluded, at the refused node's construct and position.
 Named field-list struct definitions and anonymous structs are distinguished,
 and every dot member route (statement expression, value expression, assignment
-lvalue, statement and operand address-of, statement and inline post-increment)
-reports `CabsEmemberof` at the member `.` position with one detail. Pointer
+lvalue, assignment lvalue to a call destination, statement and operand
+address-of, statement and inline post-increment) reports `CabsEmemberof` at
+the member `.` position with one detail. Pointer
 depth, unknown struct tags, by-value struct objects, malformed layout registries
 and `_Atomic` refusals keep their exact diagnostic.
 
@@ -33,7 +34,7 @@ entry points `Parser.parseUnit`, `Translate.translateUnit`,
 | path | role |
 | --- | --- |
 | `tests/frontend/structural-diagnostics/check.sh` | the harness: builds the three modules and runs the driver |
-| `tests/frontend/structural-diagnostics/StructuralDiagnosticsRun.lean` | the driver and its seventeen rows |
+| `tests/frontend/structural-diagnostics/StructuralDiagnosticsRun.lean` | the driver and its eighteen rows |
 | `tests/frontend/structural-diagnostics/struct-definition.c.i` | `# 1 "structural-diagnostics/struct-definition.c"`, `void f(void) { struct S { int x; } v; }` |
 | `tests/frontend/structural-diagnostics/anonymous-struct.c.i` | `# 1 "structural-diagnostics/anonymous-struct.c"`, `void f(void) { struct { int x; } v; }` |
 | `tests/frontend/structural-diagnostics/dot-member-expression.c.i` | `# 1 "structural-diagnostics/dot-member-expression.c"`, `void f(void) { int x; int z; z = x.y; }` |
@@ -42,6 +43,7 @@ entry points `Parser.parseUnit`, `Translate.translateUnit`,
 | `tests/frontend/structural-diagnostics/dot-member-address-value.c.i` | `# 1 "structural-diagnostics/dot-member-address-value.c"`, `void f(void) { int x; int *p; p = &x.y; }` |
 | `tests/frontend/structural-diagnostics/dot-member-postincr.c.i` | `# 1 "structural-diagnostics/dot-member-postincr.c"`, `void f(void) { int x; x.y++; }` |
 | `tests/frontend/structural-diagnostics/dot-member-postincr-value.c.i` | `# 1 "structural-diagnostics/dot-member-postincr-value.c"`, `void f(void) { int x; int z; z = x.y++; }` |
+| `tests/frontend/structural-diagnostics/dot-member-call-destination.c.i` | `# 1 "structural-diagnostics/dot-member-call-destination.c"`, `void g(void) { }`, `void f(void) { int x; x.y = g(); }` |
 | `tests/frontend/structural-diagnostics/struct-object.c.i` | `# 1 "structural-diagnostics/struct-object.c"`, `void f(void) { struct Wal x; }` |
 | `tests/frontend/structural-diagnostics/struct-layout.c.i` | `# 1 "structural-diagnostics/struct-layout.c"`, `void f(void) { struct sync_sem_t *s; }` |
 | `tests/frontend/structural-diagnostics/atomic-base.c.i` | `# 1 "structural-diagnostics/atomic-base.c"`, `void f(void) { }` |
@@ -55,7 +57,7 @@ entry points `Parser.parseUnit`, `Translate.translateUnit`,
 | `Sealean/C/Source/Typing.lean` | read-only input; fixes the shipped layout registry and `LayoutRegistry.extend` |
 
 **Observable outcome.** The command exits 0, stdout carries one `PASS <row>`
-line for each of the seventeen rows below, and the total line is `17 passed,
+line for each of the eighteen rows below, and the total line is `18 passed,
 0 failed`. Every translate row requires parse success, then `translateUnit` or
 `translateUnitWith` returning an error; a returned program fails the row with
 `snippet translated instead of refusing`. Each translate row asserts the exact
@@ -121,21 +123,28 @@ are:
    `structural-diagnostics/dot-member-postincr-value.c`, line 1, column 35
    (the `.` in `z = x.y++`), and detail `dot member access is outside the
    admitted source subset`.
-10. **`pointer-depth-detail`** — `parseUnit "refusal/ptr-depth2.c"` returns
+10. **`dot-member-call-destination`** — `parseUnit
+    "structural-diagnostics/dot-member-call-destination.c"` returns `ok tu`;
+    `translateUnit tu` returns an error with `.unsupportedConstruct`,
+    `CabsEmemberof`, file
+    `structural-diagnostics/dot-member-call-destination.c`, line 2, column 24
+    (the `.` in `x.y = g()`), and detail `dot member access is outside the
+    admitted source subset`.
+11. **`pointer-depth-detail`** — `parseUnit "refusal/ptr-depth2.c"` returns
     `ok tu`; `translateUnit tu` returns an error with `.unsupportedConstruct`,
     `PDecl`, file `refusal/ptr-depth2.c`, line 1, column 21 (the inner
     pointer), and detail `pointer depth two or more`.
-11. **`struct-tag-unknown-detail`** — `parseUnit "refusal/struct-type.c"`
+12. **`struct-tag-unknown-detail`** — `parseUnit "refusal/struct-type.c"`
     returns `ok tu`; `translateUnit tu` returns an error with
     `.unsupportedConstruct`, `TSpec_struct`, file `refusal/struct-type.c`,
     line 1, column 16, and detail `struct tag S is outside the layout
     registry`.
-12. **`struct-object-byvalue`** — `parseUnit
+13. **`struct-object-byvalue`** — `parseUnit
     "structural-diagnostics/struct-object.c"` returns `ok tu`; `translateUnit
     tu` returns an error with `.unsupportedConstruct`, `Declaration_base`,
     file `structural-diagnostics/struct-object.c`, line 1, column 27 (the `x`
     declarator), and detail `a struct-typed object declaration`.
-13. **`registry-layout-detail`** — `parseUnit
+14. **`registry-layout-detail`** — `parseUnit
     "structural-diagnostics/struct-layout.c"` returns `ok tu`; `translateUnitWith
     badSyncRegistry tu` returns an error with `.unsupportedConstruct`,
     `TSpec_struct`, file `structural-diagnostics/struct-layout.c`, line 1,
@@ -143,19 +152,19 @@ are:
     aligned to 4`, where `badSyncRegistry` is `LayoutRegistry.extend
     shippedRegistry` with `sync_sem_t` mapped to `(40, 8, [("limbs", 0, .array
     .u64 4), ("len", 34, .u32)])`.
-14. **`atomic-qual-parse`** — `parseUnit "refusal/atomic-qual.c"` returns an
+15. **`atomic-qual-parse`** — `parseUnit "refusal/atomic-qual.c"` returns an
     error with kind `.unsupportedConstruct`, construct `Q_Atomic`, file
     `refusal/atomic-qual.c`, line 1, column 1.
-15. **`atomic-type-parse`** — `parseUnit "refusal/atomic-type.c"` returns an
+16. **`atomic-type-parse`** — `parseUnit "refusal/atomic-type.c"` returns an
     error with `.unsupportedConstruct`, construct `TSpec_Atomic`, file
     `refusal/atomic-type.c`, line 1, column 1.
-16. **`atomic-qual-translate`** — `parseUnit
+17. **`atomic-qual-translate`** — `parseUnit
     "structural-diagnostics/atomic-base.c"` returns `ok tu`; appending
     `.Q_Atomic` to the parsed `FunDef`'s `specs.type_qualifiers` and calling
     `translateUnit` returns an error with `.unsupportedConstruct`, construct
     `Q_Atomic`, file `structural-diagnostics/atomic-base.c`, line 1, column 1,
     and detail `Q_Atomic`.
-17. **`atomic-type-translate`** — the same parsed unit, with
+18. **`atomic-type-translate`** — the same parsed unit, with
     `[.TSpec loc (.TSpec_Atomic tn)]` and `tn : type_name := .Type_name
     (.Attrs []) [] [] [] none` appended to the parsed `FunDef`'s
     `specs.type_specifiers` at the function's `loc`, returns through
@@ -174,9 +183,19 @@ but with the generic per-route detail strings: rows 1 and 2 observe detail
 `CabsEmemberof` with `expression form` at `1:35`; rows 5, 8 and 9 observe
 `CabsEmemberof` with `assignment target` at `1:24`, `1:24` and `1:35`; rows 6
 and 7 observe construct `CabsAddress` at the `&` position (`1:23` and `1:35`)
-with detail `expression statement` and `address-of operand`. Rows 1-9 fail
-their own assertions and rows 10-17 pass, so the total is `8 passed, 9 failed`
-with exit status 1.
+with detail `expression statement` and `address-of operand`; row 10 observes
+construct `CabsEassign` at
+`structural-diagnostics/dot-member-call-destination.c:2:27` with detail `call
+destination`. Rows 1-10 fail their own assertions and rows 11-18 pass, so the
+total is `8 passed, 10 failed` with exit status 1.
+
+At revision `01738be42ea8f8b6fff817db0b1c0f6148689996` before the
+call-destination arm, row 10 alone fails: `translateUnit` returns
+`CabsEassign` at `2:27` with detail `call destination` instead of
+`CabsEmemberof` at `2:24` with the dot-member detail, and rows 1-9 and 11-18
+pass, so the total is `17 passed, 1 failed` with exit status 1. After the
+change all eighteen rows pass, so the total is `18 passed, 0 failed` with exit
+status 0.
 
 **Focused command** (from the repository root):
 
@@ -194,11 +213,11 @@ mutable global is consulted. The only boundaries are the harness invoking
 `lake` and the driver reading fixtures and calling the public parser and
 translator entry points.
 
-**Preservation controls.** Rows 10-13 pin the composed structural diagnostics
+**Preservation controls.** Rows 11-14 pin the composed structural diagnostics
 that are not being changed: pointer depth two or more (`PDecl`), an unknown
 struct tag (`TSpec_struct`), a by-value struct-typed object declaration
 (`Declaration_base`), and a malformed `sync_sem_t` layout registry entry
-(`TSpec_struct`) with exact details. Rows 14-17 pin that parser `_Atomic`
+(`TSpec_struct`) with exact details. Rows 15-18 pin that parser `_Atomic`
 refusal (`Q_Atomic` and `TSpec_Atomic` at `refusal/atomic-*.c:1:1`) and direct
 Cabs `_Atomic` translation refusals keep their exact construct, position and
 detail. Existing frontend translation refusals preserve their kind, construct
@@ -209,6 +228,6 @@ and `atomic-type` are unchanged. The layout and field-store checks keep their
 exact `TSpec_struct`, `offsetof` and malformed-registry detail strings, and no
 new constructors or parser change is introduced.
 
-**Scope of this section.** It binds this harness, its seventeen rows and the
+**Scope of this section.** It binds this harness, its eighteen rows and the
 fixtures they read. This file is documentation and gates nothing: `check.sh`
 never reads it.

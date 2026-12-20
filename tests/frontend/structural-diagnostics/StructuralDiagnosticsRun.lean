@@ -7,8 +7,9 @@
   Reads the checked-in `.c.i` fixtures and exercises the public parser and
   translator entry points: named field-list and anonymous struct definitions
   keep stable details; dot member access keeps one stable detail on the
-  expression, assignment lvalue, statement and operand address-of, statement
-  and inline post-increment routes; pointer depth, unknown struct tags,
+  expression, assignment lvalue, assignment lvalue to a call destination,
+  statement and operand address-of, statement and inline post-increment
+  routes; pointer depth, unknown struct tags,
   by-value struct objects, malformed layout registries and parser or direct
   Cabs `_Atomic` refusals keep their exact kind, construct, position and
   detail.
@@ -198,6 +199,7 @@ def main : IO UInt32 := do
       "tests/frontend/structural-diagnostics/dot-member-address-value.c.i",
       "tests/frontend/structural-diagnostics/dot-member-postincr.c.i",
       "tests/frontend/structural-diagnostics/dot-member-postincr-value.c.i",
+      "tests/frontend/structural-diagnostics/dot-member-call-destination.c.i",
       "tests/frontend/refusal/ptr-depth2.c.i",
       "tests/frontend/refusal/struct-type.c.i",
       "tests/frontend/structural-diagnostics/struct-object.c.i",
@@ -210,8 +212,9 @@ def main : IO UInt32 := do
     IO.eprintln s!"setup: {e}"
     return 2
   | .ok [structDef, anonStruct, memberof, dotExpr, dotLvalue, dotAddrStmt,
-         dotAddrValue, dotPostIncr, dotPostIncrValue, ptrDepth, structTag,
-         structObj, structLayout, atomicQual, atomicType, atomicBase] => do
+         dotAddrValue, dotPostIncr, dotPostIncrValue, dotCallDest, ptrDepth,
+         structTag, structObj, structLayout, atomicQual, atomicType,
+         atomicBase] => do
     let mut t : StructuralDiagnosticsRun.Tally := {}
     let dotDetail := "dot member access is outside the admitted source subset"
     t ← StructuralDiagnosticsRun.pureRow t "struct-definition-detail"
@@ -260,6 +263,11 @@ def main : IO UInt32 := do
         "structural-diagnostics/dot-member-postincr-value.c" "CabsEmemberof"
         "structural-diagnostics/dot-member-postincr-value.c" dotDetail 1 35
         dotPostIncrValue)
+    t ← StructuralDiagnosticsRun.pureRow t "dot-member-call-destination"
+      (StructuralDiagnosticsRun.translateRefusalRow
+        "structural-diagnostics/dot-member-call-destination.c" "CabsEmemberof"
+        "structural-diagnostics/dot-member-call-destination.c" dotDetail 2 24
+        dotCallDest)
     t ← StructuralDiagnosticsRun.pureRow t "pointer-depth-detail"
       (StructuralDiagnosticsRun.translateRefusalRow
         "refusal/ptr-depth2.c" "PDecl" "refusal/ptr-depth2.c"
