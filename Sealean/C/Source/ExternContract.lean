@@ -1,12 +1,17 @@
 /-
 The typed-call contract registry for the concrete C source layer.
 
-A registry entry separates two kinds of library call. A modeled entry pairs a
-contract with a concrete transition over `Mem` and a proof that every
-precondition-satisfying call returns a postcondition-satisfying result. An
+A registry entry separates three kinds of library call. A modeled entry pairs a
+contract with a concrete returning transition over `Mem` and a proof that every
+precondition-satisfying call returns a postcondition-satisfying result. A
+modeled-partial entry pairs a contract with a concrete transition returning
+either a value or taking the declared non-returning outcome, and a proof
+partitioning every precondition-satisfying call into those two outcomes. An
 opaque entry carries a contract and a caller-visible assumption id with a trust
 label, and no transition; a caller consumes it only under an explicit
-`ExternContract.Realized` hypothesis. The registry is a plain value, so a
+`ExternContract.Realized` hypothesis for returning contracts, or
+`ExternContract.PartialRealized` / `ExternContract.NonReturning` evidence for
+partial or non-returning contracts. The registry is a plain value, so a
 downstream module extends the default registry without editing SeaLean source.
 -/
 import Sealean.C.Source.Syntax
@@ -143,8 +148,11 @@ def ExternContract.assumptionId? (c : ExternContract) : Option AssumptionId :=
 
 /-! ## Registry entries -/
 
-/-- A contract registry entry. A modeled entry pairs a contract with a
-concrete source transition and a proof it meets the contract. An opaque entry
+/-- A contract registry entry. A `.modeled` entry pairs a contract with a
+concrete returning transition and a proof it meets the contract. A
+`.modeledPartial` entry pairs a contract with a concrete transition returning
+a value or taking the declared non-returning outcome, and a proof partitioning
+every precondition-satisfying call into those two outcomes. An `.opaque` entry
 carries only the contract and its assumption id; it has no transition. -/
 inductive ExternEntry where
   | modeled (c : ExternContract) (h : c.trust = .modeled)

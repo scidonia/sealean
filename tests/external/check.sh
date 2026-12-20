@@ -189,6 +189,36 @@ if [ "$mode" = docs ]; then
     SequentialContract.SatisfiesWith
     SequentialContract.toSingleThreadTheorem
     SequentialContract.toSingleThreadTheoremWith
+    NonReturningPrimitive
+    PartialPrimitive
+    declareNonReturning
+    declarePartial
+    addNonReturning
+    addPartial
+    PartialNamedAssumption
+    PartialSequentialContract
+    PartialSequentialContract.Satisfies
+    PartialSequentialContract.SatisfiesWith
+    PartialSingleThreadTheoremWith
+    PartialComposedResultWith
+    composeExternalPartialWith
+    NonReturningCall
+    SReachesNonReturningWith
+    AbortsWith
+    PartialRealized
+    NonReturning
+    modeledPartial
+    externExecWith_modeledPartial_post
+    no_ssStepAssumed_of_nonReturningCall
+    trustBoundary_modeledPartial_mem
+    PartialFixture.lean
+    PartialRun.lean
+    e8-panic-declaration
+    e8-guard-unreachable
+    e8-partial-outcome
+    e8-modeled-partial
+    e8-opaque-partial
+    e8-trust-boundary
     Footprint
     agreesOutside
     composed_contract?
@@ -250,6 +280,15 @@ if [ "$mode" = docs ]; then
     '`ComposedResult` and `ComposedResultWith` carry an optional `contract : Option SequentialContract := none` field, `composeExternal` and `composeExternalWith` accept an optional trailing `(contract : Option SequentialContract := none)` argument, and the accessors `composed_contract?`, `composed_contract_post?`, `composed_contract_footprint?`, `composedWith_contract?`, `composedWith_contract_post?` and `composedWith_contract_footprint?` expose the supplied contract and its `post` and `footprint` metadata; omitting the argument yields `none`, a supplied contract retains its postcondition and footprint, and existing positional calls and existing accessors remain unchanged.'
     'The external checks include `tests/external/SourceRunFixture.lean` (`e5-source-run-lemmas`), `ContractFixture.lean`/`ContractRun.lean` (`e6-contract-clauses`, `e6-f1-legacy-normalization`, `e6-f2-registry-normalization`, `3 passed, 0 failed`), `RetentionRun.lean` (`e7-legacy-retention`, `e7-registry-retention`, `e7-default-compatibility`, `3 passed, 0 failed`), the declaration and axiom census over the contract theorems, and the unchanged E1-E4 `13 passed, 0 failed`, E5, E3 `3 passed, 0 failed`/`e3-check` and `--docs` rows.'
     'The sequential contract records permitted faults and required assumptions as metadata only: it does not prove or discharge a fault clause beyond the stated `Satisfies`/`SatisfiesWith` predicates, and it makes no registry-aware determinism claim beyond the relational `AllMaximalSourceRunsReturnWith` clause.'
+    '`ExternContract` carries a defaulted non-returning predicate `aborts : List Val → Mem → Prop := fun _ _ => False`; the default declares no aborting input, so every existing contract literal and the unchanged `ExternContract.Realized` statement keep their meaning.'
+    '`ExternEntry.modeledPartial` carries a contract with trust label `.modeled`, a transition `exec : List Val → Mem → Except Fault ExternRun`, and a `sound` proof partitioning every precondition-satisfying call into `exec args m = .ok .aborts` with `c.aborts args m` and no returning post witness, or a returning post witness with `¬ c.aborts args m`.'
+    '`modeledPartial_shape` states that a modeled-partial entry has `exec? = none`, `assumptionId? = none` and `toKernel = none`, and `modeledPartial_partialRealized` derives the contract'"'"'s `PartialRealized` predicate from its soundness premise'
+    '`NonReturningCall R s` records such a state for an opaque or modeled-partial entry, `no_ssStepAssumed_of_nonReturningCall` proves `¬ SStepAssumed R s o` for every outcome, `SReachesNonReturningWith R` inductively records an admissible run ending at a `NonReturningCall`, and `AbortsWith R p entry args m` states that some run of the named entry reaches it.'
+    '`PartialSequentialContract.Satisfies` requires, for every precondition-satisfying call, either a returning run with `CReturns`, the contract postcondition, heap agreement outside the footprint via `agreesOutside`, every `CFaults` outcome among `c.faults`, and every contract assumption visible in `(trustBoundary R).assumptions`, or `AbortsWith R p entry args m` with every `CFaultsWith` outcome among `c.faults` and the same assumption visibility.'
+    '`PartialComposedResultWith R p entry Admits post` has fields `single_thread : PartialSingleThreadTheoremWith R p entry Admits post`, `inputs : ExternalInputs`, `registry : ExternRegistry` with `registry_eq : registry = R`, `boundary : TrustBoundary` with `boundary_eq : boundary = trustBoundary R`, `assumptions : List PartialNamedAssumption`, `assumption_registered`, and `assumption_visible`, plus an optional `contract : Option PartialSequentialContract := none`.'
+    'A `PartialNamedAssumption` carries `name : String`, `id : AssumptionId`, `contract : ExternContract`, `partialRealized : contract.PartialRealized` and `trust : contract.trust = .assumed id`'
+    'No runtime, OS, signal, exception, longjmp or abort semantics is added.'
+    'runs `PartialRun.lean` for the six E8 rows (`e8-panic-declaration`, `e8-guard-unreachable`, `e8-partial-outcome`, `e8-modeled-partial`, `e8-opaque-partial`, `e8-trust-boundary`) requiring `6 passed, 0 failed`'
   )
   readme_clauses=(
     '`Sealean.External` is the stable downstream contract interface for external proof layers.'
