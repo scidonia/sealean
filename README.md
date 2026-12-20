@@ -162,10 +162,11 @@ the body's sequential `SingleThreadTheorem` with `NamedAssumption` values and
 `TrustBoundary` metadata through `composeExternal`. Opaque primitives are
 Lean-level contracts carrying an explicit assumption id and an explicit
 `ExternContract.Realized` hypothesis; the interface records assumptions and
-never discharges them. It adds no new semantics or dependency: the model
-remains single-threaded and sequential only, with no concurrency, thread,
+never discharges them. It adds no new dependency and no concurrency, thread,
 weak-memory, atomic or runtime semantics, and no compiler, lowering, ABI or
-C-source correspondence is claimed. Source-pinned or candidate C helpers calling declared opaque primitives translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) with no manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) consumes that semantics while keeping named assumptions visible in the trust boundary. `SequentialContract` carries pre-state, post-state/result, footprint, fault and assumption clauses; `SequentialContract.Satisfies`/`SatisfiesWith` normalize it over source runs through `toSingleThreadTheorem`/`toSingleThreadTheoremWith`, and `composeExternal` retains optional contract metadata. The full API, trust-boundary statements and non-claims are in
+C-source correspondence is claimed; its partial and non-returning contract
+vocabulary extends only the sequential model with declared-abort and partial
+outcomes. Source-pinned or candidate C helpers calling declared opaque primitives translate through the registry-aware C-text route (`pinnedSliceProgramWithExtern`, `candidateProgramWithExtern`, `readExternalPinnedSlice`, `importExternalCandidate`) with no manual `.externCall` AST construction, and the registry-aware external surface (`SingleThreadTheoremWith`, `ComposedResultWith`, `composeExternalWith`) consumes that semantics while keeping named assumptions visible in the trust boundary. `SequentialContract` carries pre-state, post-state/result, footprint, fault and assumption clauses; `SequentialContract.Satisfies`/`SatisfiesWith` normalize it over source runs through `toSingleThreadTheorem`/`toSingleThreadTheoremWith`, and `composeExternal` retains optional contract metadata. The full API, trust-boundary statements and non-claims are in
 [docs/contract-interface.md](docs/contract-interface.md). The external check,
 [tests/external/check.sh](tests/external/check.sh), is:
 
