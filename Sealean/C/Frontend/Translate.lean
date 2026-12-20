@@ -317,8 +317,15 @@ private structure SpecAcc where
   /-- A struct tag reference, with the specifier's position. -/
   structTag : Option (identifier × CerbLocation.Loc) := none
   bad : Option (String × CerbLocation.Loc) := none
+  /-- The detail paired with the last `bad` entry, when it carries more than
+  the default `type specifier <construct>` text. -/
+  badDetail : Option String := none
   entries : List (String × CerbLocation.Loc) := []
 deriving Inhabited
+
+private def setBad (a : SpecAcc) (what : String) (loc : CerbLocation.Loc)
+    (detail : Option String := none) : SpecAcc :=
+  { a with bad := some (what, loc), badDetail := detail }
 
 private def emptySpec : SpecAcc where
   signed := 0
@@ -335,6 +342,7 @@ private def emptySpec : SpecAcc where
   nameLoc := none
   structTag := none
   bad := none
+  badDetail := none
   entries := []
 
 private def SpecAcc.count (a : SpecAcc) : Nat :=
@@ -361,23 +369,28 @@ private def addSpec (a : SpecAcc) : cabs_type_specifier → SpecAcc
     | .TSpec_name id =>
       match a.name with
       | none => { a with name := some id, nameLoc := some loc }
-      | some _ => { a with bad := some ("TSpec_name", loc) }
+      | some _ => setBad a "TSpec_name" loc
     | .TSpec_Bool => { a with bool := a.bool + 1 }
-    | .TSpec_Complex => { a with bad := some ("TSpec_Complex", loc) }
-    | .TSpec_Atomic _ => { a with bad := some ("TSpec_Atomic", loc) }
+    | .TSpec_Complex => setBad a "TSpec_Complex" loc
+    | .TSpec_Atomic _ => setBad a "TSpec_Atomic" loc
     | .TSpec_struct attrs id fields =>
-      if hasAttrs attrs then { a with bad := some ("Attrs", loc) }
+      if hasAttrs attrs then setBad a "Attrs" loc
       else
         match id, fields with
         | some id, none =>
           match a.structTag with
           | none => { a with structTag := some (id, loc) }
-          | some _ => { a with bad := some ("TSpec_struct", loc) }
-        | _, _ => { a with bad := some ("TSpec_struct", loc) }
-    | .TSpec_union _ _ _ => { a with bad := some ("TSpec_union", loc) }
-    | .TSpec_enum _ _ _ => { a with bad := some ("TSpec_enum", loc) }
-    | .TSpec_typeof_expr _ => { a with bad := some ("TSpec_typeof_expr", loc) }
-    | .TSpec_typeof_type _ => { a with bad := some ("TSpec_typeof_type", loc) }
+          | some _ => setBad a "TSpec_struct" loc
+        | none, _ =>
+          setBad a "TSpec_struct" loc
+            (some "anonymous struct is outside the admitted source subset")
+        | some _, some _ =>
+          setBad a "TSpec_struct" loc
+            (some "struct definition is outside the admitted source subset")
+    | .TSpec_union _ _ _ => setBad a "TSpec_union" loc
+    | .TSpec_enum _ _ _ => setBad a "TSpec_enum" loc
+    | .TSpec_typeof_expr _ => setBad a "TSpec_typeof_expr" loc
+    | .TSpec_typeof_type _ => setBad a "TSpec_typeof_type" loc
 
 /-- The position of one named type specifier, or the enclosing declaration's
 position when the specifier list does not contain it. -/
@@ -452,7 +465,8 @@ private def specType (ctx : TransCtx) (ts : List cabs_type_specifier)
     (loc : CerbLocation.Loc) : Except TranslateError STy :=
   let acc := ts.foldl addSpec emptySpec
   match acc.bad with
-  | some (what, badLoc) => unsupportedAt what badLoc s!"type specifier {what}"
+  | some (what, badLoc) =>
+    unsupportedAt what badLoc (acc.badDetail.getD s!"type specifier {what}")
   | none =>
     match acc.structTag with
     | some (id, tagLoc) =>
@@ -772,6 +786,9 @@ private def nestedLValuePostDetail : String :=
 private def staticAssertPostDetail : String :=
   "post-increment in a static assertion condition is outside the admitted expression subset"
 
+private def dotMemberDetail : String :=
+  "dot member access is outside the admitted source subset"
+
 private def arraySizePostDetail : String :=
   "post-increment in an array size expression is outside the admitted expression subset"
 
@@ -834,6 +851,8 @@ private def translateExpr (ctx : TransCtx) (post : PostCtx) :
         | .CabsExpression _ (.CabsEmemberofptr base id) => do
           let (hb, b') ← translateExpr ctx post base
           pure (hb, .addrOfField b' (idName id))
+        | .CabsExpression mloc (.CabsEmemberof _ _) =>
+          unsupportedAt "CabsEmemberof" mloc dotMemberDetail
         | _ => unsupportedAt (unaryConstruct op) loc "address-of operand"
       | _ => unsupportedAt (unaryConstruct op) loc "unary operator"
     | .CabsEcast tn a => do
@@ -888,6 +907,7 @@ private def translateExpr (ctx : TransCtx) (post : PostCtx) :
     | .CabsEmemberofptr base id => do
       let (hb, b') ← translateExpr ctx post base
       pure (hb, .fieldLoad b' (idName id))
+    | .CabsEmemberof _ _ => unsupportedAt "CabsEmemberof" loc dotMemberDetail
     | .CabsEpostincr lv =>
       match post with
       | some detail => unsupportedAt "CabsEpostincr" loc detail
@@ -905,6 +925,8 @@ private def translateExpr (ctx : TransCtx) (post : PostCtx) :
             | .CabsEmemberofptr base id => do
               let (hb, b') ← translateExpr ctx nested base
               pure (hb, .field b' (idName id))
+            | .CabsEmemberof _ _ =>
+              unsupportedAt "CabsEmemberof" lloc dotMemberDetail
             | other =>
               unsupportedAt (refusedExprConstruct other) lloc "assignment target"
         let lvTy ←
@@ -936,6 +958,7 @@ private def translateLValue (ctx : TransCtx) (post : PostCtx) :
     | .CabsEmemberofptr base id => do
       let (hb, b') ← translateExpr ctx post base
       pure (hb, .field b' (idName id))
+    | .CabsEmemberof _ _ => unsupportedAt "CabsEmemberof" loc dotMemberDetail
     | other => unsupportedAt (refusedExprConstruct other) loc "assignment target"
 
 /-- The statements of a list, joined by `seq`. -/
@@ -1092,6 +1115,9 @@ private def translateExprStatement (ctx : TransCtx) (e : cabs_expression) :
       let (hl, lv') ← translateLValue ctx (some nestedLValuePostDetail) lv
       pure (wrapHoists (hl ++ [.assignOp .sub lv' (.num 1)]))
     | .CabsEassign _ _ _ => unsupportedAt "CabsEassign" eloc "assignment operator"
+    | .CabsEmemberof _ _ => unsupportedAt "CabsEmemberof" eloc dotMemberDetail
+    | .CabsEunary .CabsAddress (.CabsExpression mloc (.CabsEmemberof _ _)) =>
+      unsupportedAt "CabsEmemberof" mloc dotMemberDetail
     | other => unsupportedAt (refusedExprConstruct other) eloc "expression statement"
 
 /-! ## Statements -/
