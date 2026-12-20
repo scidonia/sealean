@@ -232,13 +232,16 @@ value, memory, type and fault layer with the model: `Sealean.Val` and
   `initState` binds the caller's arguments unchanged. Arithmetic delegates to
   `Val`: unsigned arithmetic wraps modulo the type width, while signed
   overflow, division by zero and an invalid shift are faults.
-- `Sealean/C/Source/Compose.lean` gives the computable `sStepFun`/`sRunFun`,
+- `Sealean/C/Source/SourceRun.lean` gives the computable `sStepFun`/`sRunFun`,
   the agreement facts `SStep_iff_sStepFun` and `SRunN_iff_sRunFun`, the
   determinism facts `SStep_deterministic`, `SRunN_deterministic` and
   `SHaltsTo_deterministic`, the divergence/halting fact `SDiverges_not_halts`,
-  the `SourceHelperRuns` interface, the fixed entry body `jsonParseBody`, the
-  entry/helper signature shape `EntryCompositionShape`, the program-generic
-  summary relation `SourceSummarySteps`, and the generic entry composition
+  the source contracts `CReturns`/`AllMaximalSourceRunsReturn`, and the fault
+  predicates `CFaults`/`CFaultsWith`.
+- `Sealean/C/Source/Compose.lean` gives the `SourceHelperRuns` interface, the
+  fixed entry body `jsonParseBody`, the entry/helper signature shape
+  `EntryCompositionShape`, the program-generic summary relation
+  `SourceSummarySteps`, and the generic entry composition
   `sourceSummarySteps_holds p` / `sourceSummarySteps_CReturns p`.
 - `Sealean/C/Source/Progress.lean` states the program-generic source-layer
   progress and classification API: `StmtRetSafe`/`ContRetSafe`, `StateSafe`,
@@ -289,8 +292,8 @@ Its five conjuncts read as follows:
   run diverges. The relation is the relational small-step `SStep`/`SRunN`, not a
   computable runner; the theorem proves termination and terminal uniqueness for
   every admitted call, and `SStep_deterministic` with `SRunN_deterministic`
-  (`Sealean/C/Source/Compose.lean`) establishes that every step and run has at
-  most one successor.
+  (`Sealean/C/Source/SourceRun.lean`) establishes that every step and run has
+  at most one successor.
 - `InputAndCallerFramePreserved`: the run left every cell outside the tape
   region `[tape, tape + 8*cap)` unchanged and left every input byte unchanged.
   The `8 * cap` length is the weakening of the model's
