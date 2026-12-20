@@ -301,4 +301,340 @@ theorem post (a : NamedAssumption) {args : List Val} {m : Mem}
 
 end NamedAssumption
 
+/-! ## Non-returning primitives -/
+
+/-- A caller-supplied non-returning primitive declaration: its typed-call
+contract fields and its visible assumption id. It lowers to a non-returning
+opaque registry entry whose postcondition is always false and which declares
+every precondition-satisfying call as aborting. -/
+structure NonReturningPrimitive where
+  name : String
+  params : List LibParam
+  result : STy
+  pre : List Val → Mem → Bool
+  effect : ExternEffect
+  assumptionId : AssumptionId
+
+/-- Lower a non-returning primitive to a non-returning opaque registry entry
+through `mkNonReturningOpaque`. -/
+def declareNonReturning (primitive : NonReturningPrimitive) : ExternEntry :=
+  mkNonReturningOpaque primitive.name primitive.params primitive.result
+    primitive.pre primitive.effect primitive.assumptionId
+
+/-- Layer a declared non-returning primitive over a base registry; the added
+entry takes precedence under `ExternRegistry.extend`. -/
+def addNonReturning (base : ExternRegistry) (primitive : NonReturningPrimitive) :
+    ExternRegistry :=
+  base.extend [declareNonReturning primitive]
+
+/-- A declared non-returning primitive has no executable transition, exposes
+its assumption id and has no verified kernel. -/
+theorem declareNonReturning_shape (primitive : NonReturningPrimitive) :
+    (declareNonReturning primitive).exec? = none ∧
+      (declareNonReturning primitive).assumptionId? = some primitive.assumptionId ∧
+      (declareNonReturning primitive).toKernel = none := by
+  unfold declareNonReturning
+  exact opaque_entry_shape _ _ _
+
+/-- A declared non-returning primitive's contract declares every
+precondition-satisfying call non-returning with no returning post. -/
+theorem declareNonReturning_nonReturning (primitive : NonReturningPrimitive) :
+    (declareNonReturning primitive).contract.NonReturning := by
+  unfold declareNonReturning
+  exact mkNonReturningOpaque_nonReturning primitive.name primitive.params
+    primitive.result primitive.pre primitive.effect primitive.assumptionId
+
+/-- A declared non-returning primitive with a satisfiable precondition has no
+returning realization. -/
+theorem declareNonReturning_not_realized (primitive : NonReturningPrimitive)
+    {args : List Val} {m : Mem} (hpre : primitive.pre args m = true) :
+    ¬ (declareNonReturning primitive).contract.Realized := by
+  unfold declareNonReturning
+  exact mkNonReturningOpaque_not_realized primitive.name primitive.params
+    primitive.result primitive.pre primitive.effect primitive.assumptionId hpre
+
+/-- A non-returning opaque entry is visible in the trust-boundary assumptions
+and has no transition or verified kernel. -/
+theorem declareNonReturning_trustBoundary_mem (registry : ExternRegistry)
+    (primitive : NonReturningPrimitive)
+    (hmem : declareNonReturning primitive ∈ registry) :
+    (primitive.name, primitive.assumptionId) ∈ (trustBoundary registry).assumptions ∧
+      (declareNonReturning primitive).exec? = none ∧
+      (declareNonReturning primitive).toKernel = none := by
+  unfold declareNonReturning mkNonReturningOpaque at hmem ⊢
+  exact trustBoundary_opaque_mem registry
+    { name := primitive.name, params := primitive.params, result := primitive.result,
+      pre := primitive.pre, post := fun _ _ _ _ => False,
+      effect := primitive.effect, trust := .assumed primitive.assumptionId,
+      aborts := fun args m => primitive.pre args m = true }
+    primitive.assumptionId rfl hmem
+
+/-- Adding a non-returning primitive places its `(name, id)` pair ahead of the
+base registry's assumptions. -/
+theorem addNonReturning_assumptions (base : ExternRegistry)
+    (primitive : NonReturningPrimitive) :
+    (addNonReturning base primitive).assumptions =
+      (primitive.name, primitive.assumptionId) :: base.assumptions := by
+  unfold addNonReturning
+  rw [ExternRegistry.assumptions_extend]
+  simp [declareNonReturning, mkNonReturningOpaque, ExternRegistry.assumptions,
+    ExternEntry.contract]
+
+/-! ## Partial primitives -/
+
+/-- A caller-supplied partial primitive contract: its typed-call contract
+fields, its declared aborting-input predicate and its visible assumption id. It
+lowers through `mkPartialOpaque` from an exclusive returning-or-abort partition
+proof. -/
+structure PartialPrimitive where
+  name : String
+  params : List LibParam
+  result : STy
+  pre : List Val → Mem → Bool
+  post : List Val → Mem → Val → Mem → Prop
+  aborts : List Val → Mem → Prop
+  effect : ExternEffect
+  assumptionId : AssumptionId
+
+/-- Lower a partial primitive to an opaque registry entry through
+`mkPartialOpaque`, carrying its exclusive returning-or-abort partition proof. -/
+def declarePartial (primitive : PartialPrimitive)
+    (hpartial : ∀ args m, primitive.pre args m = true →
+      (¬ primitive.aborts args m ∧ ∃ v m', primitive.post args m v m') ∨
+      (primitive.aborts args m ∧ ¬ ∃ v m', primitive.post args m v m')) :
+    ExternEntry :=
+  mkPartialOpaque primitive.name primitive.params primitive.result
+    primitive.pre primitive.post primitive.aborts primitive.effect
+    primitive.assumptionId hpartial
+
+/-- Layer a declared partial primitive over a base registry; the added entry
+takes precedence under `ExternRegistry.extend`. -/
+def addPartial (base : ExternRegistry) (primitive : PartialPrimitive)
+    (hpartial : ∀ args m, primitive.pre args m = true →
+      (¬ primitive.aborts args m ∧ ∃ v m', primitive.post args m v m') ∨
+      (primitive.aborts args m ∧ ¬ ∃ v m', primitive.post args m v m')) :
+    ExternRegistry :=
+  base.extend [declarePartial primitive hpartial]
+
+/-- A declared partial primitive has no executable transition, exposes its
+assumption id and has no verified kernel. -/
+theorem declarePartial_shape (primitive : PartialPrimitive)
+    (hpartial : ∀ args m, primitive.pre args m = true →
+      (¬ primitive.aborts args m ∧ ∃ v m', primitive.post args m v m') ∨
+      (primitive.aborts args m ∧ ¬ ∃ v m', primitive.post args m v m')) :
+    (declarePartial primitive hpartial).exec? = none ∧
+      (declarePartial primitive hpartial).assumptionId? = some primitive.assumptionId ∧
+      (declarePartial primitive hpartial).toKernel = none := by
+  unfold declarePartial
+  exact opaque_entry_shape _ _ _
+
+/-- The mixed partial partition proof carried by the declaration makes the
+partial contract partial-realized by construction. -/
+theorem declarePartial_partialRealized (primitive : PartialPrimitive)
+    (hpartial : ∀ args m, primitive.pre args m = true →
+      (¬ primitive.aborts args m ∧ ∃ v m', primitive.post args m v m') ∨
+      (primitive.aborts args m ∧ ¬ ∃ v m', primitive.post args m v m')) :
+    (declarePartial primitive hpartial).contract.PartialRealized := by
+  unfold declarePartial
+  exact mkPartialOpaque_partialRealized primitive.name primitive.params
+    primitive.result primitive.pre primitive.post primitive.aborts
+    primitive.effect primitive.assumptionId hpartial
+
+/-- A partial opaque entry is visible in the trust-boundary assumptions with no
+transition or verified kernel. -/
+theorem declarePartial_trustBoundary_mem (registry : ExternRegistry)
+    (primitive : PartialPrimitive)
+    (hpartial : ∀ args m, primitive.pre args m = true →
+      (¬ primitive.aborts args m ∧ ∃ v m', primitive.post args m v m') ∨
+      (primitive.aborts args m ∧ ¬ ∃ v m', primitive.post args m v m'))
+    (hmem : declarePartial primitive hpartial ∈ registry) :
+    (primitive.name, primitive.assumptionId) ∈ (trustBoundary registry).assumptions ∧
+      (declarePartial primitive hpartial).exec? = none ∧
+      (declarePartial primitive hpartial).toKernel = none := by
+  unfold declarePartial mkPartialOpaque at hmem ⊢
+  exact trustBoundary_opaque_mem registry
+    { name := primitive.name, params := primitive.params, result := primitive.result,
+      pre := primitive.pre, post := primitive.post, effect := primitive.effect,
+      trust := .assumed primitive.assumptionId, aborts := primitive.aborts }
+    primitive.assumptionId rfl hmem
+
+/-- Layering a partial primitive adds its assumption pair ahead of the base
+assumptions. -/
+theorem addPartial_assumptions (base : ExternRegistry)
+    (primitive : PartialPrimitive)
+    (hpartial : ∀ args m, primitive.pre args m = true →
+      (¬ primitive.aborts args m ∧ ∃ v m', primitive.post args m v m') ∨
+      (primitive.aborts args m ∧ ¬ ∃ v m', primitive.post args m v m')) :
+    (addPartial base primitive hpartial).assumptions =
+      (primitive.name, primitive.assumptionId) :: base.assumptions := by
+  unfold addPartial
+  rw [ExternRegistry.assumptions_extend]
+  simp [declarePartial, mkPartialOpaque, ExternRegistry.assumptions,
+    ExternEntry.contract]
+
+/-! ## Partial named assumptions -/
+
+/-- A caller-visible named partial assumption: its visible name and assumption
+id, the opaque contract it assumes, an explicit `PartialRealized` hypothesis
+for that contract, and the proof that the contract's trust label is
+`.assumed id`. -/
+structure PartialNamedAssumption where
+  name : String
+  id : AssumptionId
+  contract : ExternContract
+  partialRealized : contract.PartialRealized
+  trust : contract.trust = .assumed id
+
+namespace PartialNamedAssumption
+
+/-- The contract's trust label is the named assumption id. -/
+theorem trust_label (a : PartialNamedAssumption) :
+    a.contract.trust = .assumed a.id :=
+  a.trust
+
+/-- The contract exposes the named assumption id. -/
+theorem assumption_id? (a : PartialNamedAssumption) :
+    a.contract.assumptionId? = some a.id := by
+  simp [ExternContract.assumptionId?, a.trust]
+
+/-- A precondition-satisfying call yields the contract's exclusive
+returning-or-abort outcome under the explicit partial realization hypothesis. -/
+theorem outcome (a : PartialNamedAssumption) {args : List Val} {m : Mem}
+    (hpre : a.contract.pre args m = true) :
+    (¬ a.contract.aborts args m ∧ ∃ v m', a.contract.post args m v m') ∨
+      (a.contract.aborts args m ∧ ¬ ∃ v m', a.contract.post args m v m') :=
+  a.partialRealized args m hpre
+
+end PartialNamedAssumption
+
+/-! ## Concrete witnesses -/
+
+private def witnessPanicPrimitive : NonReturningPrimitive where
+  name := "witness_panic"
+  params := []
+  result := .void
+  pre := fun _ _ => true
+  effect := {}
+  assumptionId := "witness.panic"
+
+private def witnessPartialPrimitive : PartialPrimitive where
+  name := "witness_partial"
+  params := []
+  result := .void
+  pre := fun args _ => decide (args = [] ∨ args = [.int 0])
+  post := fun args _ v m' => args = [] ∧ v = .undef ∧ m' = Mem.empty
+  aborts := fun args _ => args = [.int 0]
+  effect := {}
+  assumptionId := "witness.partial"
+
+private theorem witnessPartialPrimitive_partial :
+    ∀ args m, witnessPartialPrimitive.pre args m = true →
+      (¬ witnessPartialPrimitive.aborts args m ∧
+        ∃ v m', witnessPartialPrimitive.post args m v m') ∨
+      (witnessPartialPrimitive.aborts args m ∧
+        ¬ ∃ v m', witnessPartialPrimitive.post args m v m') := by
+  intro args m hpre
+  unfold witnessPartialPrimitive at hpre ⊢
+  simp only [decide_eq_true_eq] at hpre
+  rcases hpre with rfl | rfl
+  · left
+    refine ⟨?_, .undef, Mem.empty, ?_⟩
+    · simp
+    · simp
+  · right
+    refine ⟨rfl, ?_⟩
+    rintro ⟨v, m', h⟩
+    simp at h
+
+private def witnessPartialNamedAssumption : PartialNamedAssumption where
+  name := "witness_panic"
+  id := "witness.panic"
+  contract := (declareNonReturning witnessPanicPrimitive).contract
+  partialRealized := partialRealized_of_nonReturning
+    (declareNonReturning_nonReturning witnessPanicPrimitive)
+  trust := rfl
+
+example :
+    (declareNonReturning witnessPanicPrimitive).exec? = none ∧
+      (declareNonReturning witnessPanicPrimitive).assumptionId? =
+        some witnessPanicPrimitive.assumptionId ∧
+      (declareNonReturning witnessPanicPrimitive).toKernel = none :=
+  declareNonReturning_shape witnessPanicPrimitive
+
+example :
+    (declareNonReturning witnessPanicPrimitive).contract.NonReturning :=
+  declareNonReturning_nonReturning witnessPanicPrimitive
+
+example :
+    ¬ (declareNonReturning witnessPanicPrimitive).contract.Realized :=
+  declareNonReturning_not_realized witnessPanicPrimitive
+    (args := []) (m := Mem.empty) rfl
+
+example :
+    (witnessPanicPrimitive.name, witnessPanicPrimitive.assumptionId) ∈
+        (trustBoundary [declareNonReturning witnessPanicPrimitive]).assumptions ∧
+      (declareNonReturning witnessPanicPrimitive).exec? = none ∧
+      (declareNonReturning witnessPanicPrimitive).toKernel = none :=
+  declareNonReturning_trustBoundary_mem [declareNonReturning witnessPanicPrimitive]
+    witnessPanicPrimitive (List.mem_cons_self ..)
+
+example :
+    (addNonReturning defaultExternRegistry witnessPanicPrimitive).assumptions =
+      (witnessPanicPrimitive.name, witnessPanicPrimitive.assumptionId) ::
+        defaultExternRegistry.assumptions :=
+  addNonReturning_assumptions defaultExternRegistry witnessPanicPrimitive
+
+example :
+    (declarePartial witnessPartialPrimitive witnessPartialPrimitive_partial).exec? = none ∧
+      (declarePartial witnessPartialPrimitive witnessPartialPrimitive_partial).assumptionId? =
+        some witnessPartialPrimitive.assumptionId ∧
+      (declarePartial witnessPartialPrimitive witnessPartialPrimitive_partial).toKernel =
+        none :=
+  declarePartial_shape witnessPartialPrimitive witnessPartialPrimitive_partial
+
+example :
+    (declarePartial witnessPartialPrimitive
+      witnessPartialPrimitive_partial).contract.PartialRealized :=
+  declarePartial_partialRealized witnessPartialPrimitive
+    witnessPartialPrimitive_partial
+
+example :
+    (witnessPartialPrimitive.name, witnessPartialPrimitive.assumptionId) ∈
+        (trustBoundary [declarePartial witnessPartialPrimitive
+          witnessPartialPrimitive_partial]).assumptions ∧
+      (declarePartial witnessPartialPrimitive
+        witnessPartialPrimitive_partial).exec? = none ∧
+      (declarePartial witnessPartialPrimitive
+        witnessPartialPrimitive_partial).toKernel = none :=
+  declarePartial_trustBoundary_mem
+    [declarePartial witnessPartialPrimitive witnessPartialPrimitive_partial]
+    witnessPartialPrimitive witnessPartialPrimitive_partial
+    (List.mem_cons_self ..)
+
+example :
+    (addPartial defaultExternRegistry witnessPartialPrimitive
+      witnessPartialPrimitive_partial).assumptions =
+      (witnessPartialPrimitive.name, witnessPartialPrimitive.assumptionId) ::
+        defaultExternRegistry.assumptions :=
+  addPartial_assumptions defaultExternRegistry witnessPartialPrimitive
+    witnessPartialPrimitive_partial
+
+example :
+    witnessPartialNamedAssumption.contract.trust =
+      .assumed witnessPartialNamedAssumption.id :=
+  PartialNamedAssumption.trust_label witnessPartialNamedAssumption
+
+example :
+    witnessPartialNamedAssumption.contract.assumptionId? =
+      some witnessPartialNamedAssumption.id :=
+  PartialNamedAssumption.assumption_id? witnessPartialNamedAssumption
+
+example :
+    (¬ witnessPartialNamedAssumption.contract.aborts [] Mem.empty ∧
+        ∃ v m', witnessPartialNamedAssumption.contract.post [] Mem.empty v m') ∨
+      (witnessPartialNamedAssumption.contract.aborts [] Mem.empty ∧
+        ¬ ∃ v m', witnessPartialNamedAssumption.contract.post [] Mem.empty v m') :=
+  PartialNamedAssumption.outcome witnessPartialNamedAssumption
+    (args := []) (m := Mem.empty) rfl
+
 end Sealean.External
