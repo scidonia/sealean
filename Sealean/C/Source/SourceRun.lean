@@ -79,6 +79,7 @@ def CallStepAdmissible (R : ExternRegistry) (s : SState) (o : SOutcome) : Prop :
                           externBind s.env dest ret v = .ok env')
                   | .error _ => True
               | .modeled _ _ _ _ => True
+              | .modeledPartial _ _ _ _ => True
           | none => True
       | .error _ => True
   | _ => True

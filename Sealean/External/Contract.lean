@@ -128,6 +128,9 @@ theorem modeled_entry_no_assumption (e : ExternEntry)
   | modeled c hm exec sound =>
       simp [ExternEntry.assumptionId?, ExternContract.assumptionId?,
         ExternEntry.contract, hm]
+  | modeledPartial c hm exec sound =>
+      simp [ExternEntry.assumptionId?, ExternContract.assumptionId?,
+        ExternEntry.contract, hm]
   | «opaque» c id ho =>
       simp [ExternEntry.contract] at h
       rw [ho] at h
@@ -139,6 +142,10 @@ theorem opaque_entry_no_transition (e : ExternEntry) (id : AssumptionId)
     e.exec? = none ∧ e.toKernel = none := by
   cases e with
   | modeled c hm exec sound =>
+      simp [ExternEntry.contract] at h
+      rw [hm] at h
+      cases h
+  | modeledPartial c hm exec sound =>
       simp [ExternEntry.contract] at h
       rw [hm] at h
       cases h
@@ -171,6 +178,95 @@ theorem trustBoundary_modeled_mem (registry : ExternRegistry) (c : ExternContrac
     (ExternEntry.modeled c h exec sound) c.name
   · simp [ExternEntry.contract, h]
   · exact hmem
+
+/-- Every modeled partial registry entry contributes its name to
+`boundary.modeled` and has no assumption id. -/
+theorem trustBoundary_modeledPartial_mem (registry : ExternRegistry)
+    (c : ExternContract) (h : c.trust = .modeled)
+    (exec : List Val → Mem → Except Fault ExternRun)
+    (sound : ∀ args m, c.pre args m = true →
+      (exec args m = .ok .aborts ∧ c.aborts args m ∧
+        ¬ ∃ v m', c.post args m v m') ∨
+      (∃ v m', exec args m = .ok (.returns m' v) ∧
+        ¬ c.aborts args m ∧ c.post args m v m'))
+    (hmem : ExternEntry.modeledPartial c h exec sound ∈ registry) :
+    c.name ∈ (trustBoundary registry).modeled ∧
+      (ExternEntry.modeledPartial c h exec sound).assumptionId? = none := by
+  refine ⟨?_, ?_⟩
+  · unfold trustBoundary
+    apply mem_filterMap_of
+      (fun e : ExternEntry =>
+        match e.contract.trust with
+        | .modeled => some e.contract.name
+        | .assumed _ => none)
+      (ExternEntry.modeledPartial c h exec sound) c.name
+    · simp [ExternEntry.contract, h]
+    · exact hmem
+  · exact (modeledPartial_shape c h exec sound).2.1
+
+private def modeledPartialContract : ExternContract where
+  name := "witness_mp"
+  params := []
+  result := .void
+  pre := fun _ _ => true
+  post := fun _ _ v _ => v = .undef
+  effect := {}
+  trust := .modeled
+  aborts := fun _ _ => False
+
+private def modeledPartialExec : List Val → Mem → Except Fault ExternRun :=
+  fun _ m => .ok (.returns m .undef)
+
+private theorem modeledPartialSound :
+    ∀ args m, modeledPartialContract.pre args m = true →
+      (modeledPartialExec args m = .ok .aborts ∧
+          modeledPartialContract.aborts args m ∧
+          ¬ ∃ v m', modeledPartialContract.post args m v m') ∨
+        (∃ v m', modeledPartialExec args m = .ok (.returns m' v) ∧
+          ¬ modeledPartialContract.aborts args m ∧
+          modeledPartialContract.post args m v m') := by
+  intro args m _
+  exact Or.inr ⟨.undef, m, rfl, fun h => h, rfl⟩
+
+private def modeledPartialEntry : ExternEntry :=
+  ExternEntry.modeledPartial modeledPartialContract rfl
+    modeledPartialExec modeledPartialSound
+
+example :
+    modeledPartialContract.name ∈
+        (trustBoundary [modeledPartialEntry]).modeled ∧
+      (ExternEntry.modeledPartial modeledPartialContract rfl
+        modeledPartialExec modeledPartialSound).assumptionId? = none := by
+  have hmem : ExternEntry.modeledPartial modeledPartialContract rfl
+      modeledPartialExec modeledPartialSound ∈ [modeledPartialEntry] := by
+    simp [modeledPartialEntry]
+  exact trustBoundary_modeledPartial_mem [modeledPartialEntry]
+    modeledPartialContract rfl modeledPartialExec modeledPartialSound hmem
+
+private def witnessPanicContract : ExternContract where
+  name := "witness_panic"
+  params := []
+  result := .void
+  pre := fun _ _ => true
+  post := fun _ _ _ _ => False
+  effect := {}
+  trust := .assumed "witness.panic"
+  aborts := fun args m => (fun _ _ => true) args m = true
+
+example :
+    ("witness_panic", "witness.panic") ∈
+        (trustBoundary [mkNonReturningOpaque "witness_panic" [] .void
+          (fun _ _ => true) {} "witness.panic"]).assumptions ∧
+      (mkNonReturningOpaque "witness_panic" [] .void
+        (fun _ _ => true) {} "witness.panic").exec? = none ∧
+      (mkNonReturningOpaque "witness_panic" [] .void
+        (fun _ _ => true) {} "witness.panic").toKernel = none := by
+  have h := trustBoundary_opaque_mem
+    [mkNonReturningOpaque "witness_panic" [] .void (fun _ _ => true) {}
+      "witness.panic"]
+    witnessPanicContract "witness.panic" rfl (by
+      simp [witnessPanicContract, mkNonReturningOpaque])
+  simpa [witnessPanicContract, mkNonReturningOpaque, ExternEntry.contract] using h
 
 /-! ## Named assumptions -/
 
