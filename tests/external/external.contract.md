@@ -101,6 +101,14 @@ The `registry_eq`, `boundary_eq`, `assumption_registered` and `assumption_visibl
 The evidence requires each named assumption to name an opaque entry in `R` whose contract, id and trust label agree with the assumption.
 Legacy `translateUnitWith`/`translateUnit` still resolve calls through `libSig` alone.
 No automatic proof of an imported body's `SingleThreadTheorem` is claimed
+The JSON-free source-run and determinism vocabulary in `Sealean.C.Source.SourceRun` is reachable through `Sealean.External` without importing the internal Compose module, with unchanged names and statements for `sResumeFun`, `sResumeRetFun`, `SResume_iff_sResumeFun`, `SResumeRet_iff_sResumeRetFun`, `sStepFun`, `SStep_iff_sStepFun`, `sStepFun_none_iff`, `SStep_deterministic`, `sRunFun`, `SRunN_iff_sRunFun`, `SRunN_deterministic`, `sRunFun_none_succ`, `sRunFun_terminal_succ`, `sRunFun_terminal_no_later`, `SHaltsTo_deterministic`, `SDiverges_not_halts`, `spinFunc`, `spinProg`, `spin_diverges` and `spin_not_halts`, and new source-fault predicates `CFaults` and `CFaultsWith`.
+`SequentialContract` carries `pre : List Val → Mem → Prop`, `post : List Val → Mem → Val → Mem → Prop`, `footprint : Sealean.Contracts.Footprint`, `faults : List Fault` and `assumptions : List (String × AssumptionId)`: `faults` lists the permitted fault outcomes with an empty list meaning fault-free, and every assumption pair is required visible in `(trustBoundary R).assumptions`.
+`SequentialContract.Satisfies` requires, for every precondition-satisfying call, a returning run with `CReturns`, the contract postcondition, heap agreement outside the footprint via `agreesOutside`, every `CFaults` outcome among `c.faults`, and every contract assumption visible in `(trustBoundary R).assumptions`; `SequentialContract.SatisfiesWith` is the registry-aware analogue over `AllMaximalSourceRunsReturnWith` and `CFaultsWith` with the same postcondition, footprint, fault and assumption clauses.
+`SequentialContract.toSingleThreadTheorem` has signature `(hs : c.Satisfies R p entry) (hf : c.faults = []) : SingleThreadTheorem p entry c.pre` and derives the legacy theorem using `SHaltsTo_deterministic` and `SDiverges_not_halts` with the empty fault list discharging fault freedom.
+`SequentialContract.toSingleThreadTheoremWith` has signature `(hs : c.SatisfiesWith R p entry) : SingleThreadTheoremWith R p entry c.pre`; the registry-aware relation remains relational without a determinism claim, and its total return/fault-uniqueness clause is carried by `AllMaximalSourceRunsReturnWith`.
+`ComposedResult` and `ComposedResultWith` carry an optional `contract : Option SequentialContract := none` field, `composeExternal` and `composeExternalWith` accept an optional trailing `(contract : Option SequentialContract := none)` argument, and the accessors `composed_contract?`, `composed_contract_post?`, `composed_contract_footprint?`, `composedWith_contract?`, `composedWith_contract_post?` and `composedWith_contract_footprint?` expose the supplied contract and its `post` and `footprint` metadata; omitting the argument yields `none`, a supplied contract retains its postcondition and footprint, and existing positional calls and existing accessors remain unchanged.
+The external checks include `tests/external/SourceRunFixture.lean` (`e5-source-run-lemmas`), `ContractFixture.lean`/`ContractRun.lean` (`e6-contract-clauses`, `e6-f1-legacy-normalization`, `e6-f2-registry-normalization`, `3 passed, 0 failed`), `RetentionRun.lean` (`e7-legacy-retention`, `e7-registry-retention`, `e7-default-compatibility`, `3 passed, 0 failed`), the declaration and axiom census over the contract theorems, and the unchanged E1-E4 `13 passed, 0 failed`, E5, E3 `3 passed, 0 failed`/`e3-check` and `--docs` rows.
+The sequential contract records permitted faults and required assumptions as metadata only: it does not prove or discharge a fault clause beyond the stated `Satisfies`/`SatisfiesWith` predicates, and it makes no registry-aware determinism claim beyond the relational `AllMaximalSourceRunsReturnWith` clause.
 ```
 
 The required clauses for `README.md` are:
@@ -118,12 +126,13 @@ Source-pinned or candidate C helpers calling declared opaque primitives translat
 `[tests/external/check.sh](tests/external/check.sh)`.
 
 The script also prints `PASS docs-controls` after exercising the same token and
-clause helpers on a token-preserving near-miss for each page: all recorded
-tokens remain present but the C-text route claim is inverted to require a
-manually constructed `.externCall` AST. For both `docs/contract-interface.md`
-and `README.md` the inverted clause is the registry-aware C-text route clause.
-The token check must pass while the clause check rejects in both cases; a
-near-miss that is not rejected fails the script.
+clause helpers on token-preserving near-misses: all recorded tokens remain
+present but a required clause is inverted. For both `docs/contract-interface.md`
+and `README.md` the C-text route claim is inverted to require a manually
+constructed `.externCall` AST, and for `docs/contract-interface.md` a second
+near-miss inverts the `SequentialContract.Satisfies` clause. The token check
+must pass while the clause check rejects each near-miss; a near-miss that is
+not rejected fails the script.
 
 ### E1 — A minimal external fixture imports one body, declares an opaque primitive and composes its single-thread theorem
 

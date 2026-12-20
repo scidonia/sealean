@@ -59,7 +59,15 @@ Only the declarations listed here are stable. Internal helpers (such as
   `composedWith_assumption_visible`, `composedWith_assumption_post`,
   `composedWith_modeled_no_assumption`,
   `composedWith_opaque_no_transition` and
-  `composedWith_boundary_assumptions`.
+  `composedWith_boundary_assumptions`;
+- `SequentialContract`, `SequentialContract.Satisfies`,
+  `SequentialContract.SatisfiesWith`,
+  `SequentialContract.toSingleThreadTheorem` and
+  `SequentialContract.toSingleThreadTheoremWith`;
+- the optional contract-metadata accessors `composed_contract?`,
+  `composed_contract_post?`, `composed_contract_footprint?`,
+  `composedWith_contract?`, `composedWith_contract_post?` and
+  `composedWith_contract_footprint?`.
 
 The additive registry-aware C-text route is exposed through the following
 public declarations (commands and APIs in `Sealean.C.Source`, reachable from
@@ -87,6 +95,22 @@ supporting lemmas `ssStepAssumed_of_step`, `ssStepAssumed_admissible`,
 `callStepAdmissible_opaque_iff`, `callStepAdmissible_opaque_witness`,
 `no_fault_ssStepAssumed_of_opaque_witness` and
 `ssStepAssumed_of_externOpaque`.
+
+The JSON-free source-run and determinism vocabulary in
+`Sealean.C.Source.SourceRun` is reachable through `Sealean.External`
+without importing the internal Compose module, with unchanged names and
+statements for `sResumeFun`, `sResumeRetFun`, `SResume_iff_sResumeFun`,
+`SResumeRet_iff_sResumeRetFun`, `sStepFun`, `SStep_iff_sStepFun`,
+`sStepFun_none_iff`, `SStep_deterministic`, `sRunFun`,
+`SRunN_iff_sRunFun`, `SRunN_deterministic`, `sRunFun_none_succ`,
+`sRunFun_terminal_succ`, `sRunFun_terminal_no_later`,
+`SHaltsTo_deterministic`, `SDiverges_not_halts`, `spinFunc`, `spinProg`,
+`spin_diverges` and `spin_not_halts`, and new source-fault predicates
+`CFaults` and `CFaultsWith`. `sStepFun` and `sRunFun` are the computable
+step and runner functions agreeing with `SStep` and `SRunN`; `CFaults p
+entry args m fl` states that some run of the entry halts with fault `fl`,
+and `CFaultsWith R p entry args m fl` is the registry-aware analogue over
+`SHaltsToWith`.
 
 The reused component types named on these declarations are imported from
 `Sealean.C.Source`: `SliceInputs`, `LayoutRegistry`, `shippedRegistry`,
@@ -252,7 +276,8 @@ def composeExternal (p : Program) (entry : String)
     (assumptions : List NamedAssumption)
     (evidence : ∀ a, a ∈ assumptions →
       a.contract.name = a.name ∧
-        registry.lookup a.name = some (.opaque a.contract a.id a.trust)) :
+        registry.lookup a.name = some (.opaque a.contract a.id a.trust))
+    (contract : Option SequentialContract := none) :
     ComposedResult p entry Admits
 ```
 
@@ -276,7 +301,8 @@ realization witness).
 - `boundary : TrustBoundary`;
 - `boundary_eq : boundary = trustBoundary registry`;
 - `assumptions : List NamedAssumption`;
-- `assumption_visible : ∀ a, a ∈ assumptions → (a.name, a.id) ∈ boundary.assumptions`.
+- `assumption_visible : ∀ a, a ∈ assumptions → (a.name, a.id) ∈ boundary.assumptions`;
+- `contract : Option SequentialContract := none`.
 
 The accessors expose these fields without changing them:
 `composed_single_thread` returns the supplied theorem;
@@ -333,7 +359,8 @@ def composeExternalWith (R : ExternRegistry) (p : Program) (entry : String)
     (assumptions : List NamedAssumption)
     (evidence : ∀ a, a ∈ assumptions →
       a.contract.name = a.name ∧
-        R.lookup a.name = some (.opaque a.contract a.id a.trust)) :
+        R.lookup a.name = some (.opaque a.contract a.id a.trust))
+    (contract : Option SequentialContract := none) :
     ComposedResultWith R p entry Admits
 ```
 
@@ -350,7 +377,8 @@ whose contract, id and trust label agree with the assumption.
 - `assumption_registered : ∀ a, a ∈ assumptions → R.lookup a.name = some
   (.opaque a.contract a.id a.trust)`;
 - `assumption_visible : ∀ a, a ∈ assumptions → (a.name, a.id) ∈
-  boundary.assumptions`.
+  boundary.assumptions`;
+- `contract : Option SequentialContract := none`.
 
 The `registry_eq`, `boundary_eq`, `assumption_registered` and
 `assumption_visible` fields are type-level invariants of the public structure:
@@ -377,6 +405,59 @@ executable transition and no verified kernel; and
 `SingleThreadTheorem`, `ComposedResult`, `composeExternal` and their accessors
 remain usable for legacy #11/#14 consumers; the legacy theorem is over
 `SStep`/`SHaltsTo` and does not consume registry-aware runs.
+
+### Contract metadata on composed results
+
+`ComposedResult` and `ComposedResultWith` carry an optional `contract :
+Option SequentialContract := none` field, `composeExternal` and
+`composeExternalWith` accept an optional trailing `(contract : Option
+SequentialContract := none)` argument, and the accessors `composed_contract?`,
+`composed_contract_post?`, `composed_contract_footprint?`,
+`composedWith_contract?`, `composedWith_contract_post?` and
+`composedWith_contract_footprint?` expose the supplied contract and its `post`
+and `footprint` metadata; omitting the argument yields `none`, a supplied
+contract retains its postcondition and footprint, and existing positional calls
+and existing accessors remain unchanged.
+
+### Sequential contracts and normalization
+
+`SequentialContract` carries `pre : List Val → Mem → Prop`, `post : List Val →
+Mem → Val → Mem → Prop`, `footprint : Sealean.Contracts.Footprint`, `faults :
+List Fault` and `assumptions : List (String × AssumptionId)`: `faults` lists
+the permitted fault outcomes with an empty list meaning fault-free, and every
+assumption pair is required visible in `(trustBoundary R).assumptions`.
+
+`SequentialContract.Satisfies` requires, for every precondition-satisfying
+call, a returning run with `CReturns`, the contract postcondition, heap
+agreement outside the footprint via `agreesOutside`, every `CFaults` outcome
+among `c.faults`, and every contract assumption visible in
+`(trustBoundary R).assumptions`; `SequentialContract.SatisfiesWith` is the
+registry-aware analogue over `AllMaximalSourceRunsReturnWith` and `CFaultsWith`
+with the same postcondition, footprint, fault and assumption clauses.
+
+The exact signatures of the two normalization lemmas are:
+
+```lean
+theorem SequentialContract.toSingleThreadTheorem {c : SequentialContract}
+    {R : ExternRegistry} {p : Program} {entry : String}
+    (hs : c.Satisfies R p entry) (hf : c.faults = []) :
+    SingleThreadTheorem p entry c.pre
+
+theorem SequentialContract.toSingleThreadTheoremWith {c : SequentialContract}
+    {R : ExternRegistry} {p : Program} {entry : String}
+    (hs : c.SatisfiesWith R p entry) :
+    SingleThreadTheoremWith R p entry c.pre
+```
+
+`SequentialContract.toSingleThreadTheorem` has signature `(hs : c.Satisfies R p
+entry) (hf : c.faults = []) : SingleThreadTheorem p entry c.pre` and derives
+the legacy theorem using `SHaltsTo_deterministic` and `SDiverges_not_halts` with
+the empty fault list discharging fault freedom.
+
+`SequentialContract.toSingleThreadTheoremWith` has signature `(hs : c.SatisfiesWith
+R p entry) : SingleThreadTheoremWith R p entry c.pre`; the registry-aware
+relation remains relational without a determinism claim, and its total
+return/fault-uniqueness clause is carried by `AllMaximalSourceRunsReturnWith`.
 
 ## 5. Trust boundary and assumptions
 
@@ -459,6 +540,11 @@ plus the caller's opaque assumption.
   registry-aware translation entry point used by the route commands;
   `Sealean.External` remains the documented downstream stable interface, and
   no new Lake dependency is added.
+- The sequential contract records permitted faults and required assumptions as
+  metadata only: it does not prove or discharge a fault clause beyond the
+  stated `Satisfies`/`SatisfiesWith` predicates, and it makes no registry-aware
+  determinism claim beyond the relational `AllMaximalSourceRunsReturnWith`
+  clause.
 
 ## 7. Checking
 
@@ -477,10 +563,22 @@ runs the declaration-contract check and the 13 E1/E2/E4 behavior rows, runs
 the axiom census over the new and fixture theorems, and summons
 `tests/external/check-e3.sh` unchanged for the registry-aware C-text route
 fixtures, declaration check, nine-theorem axiom census and three E3 behavior
-rows. Every axiom report must name only `propext`, `Classical.choice` and
-`Quot.sound`, with no `sorryAx`. The check scope is targeted to
-`Sealean.External` and the external fixtures; it does not run a full `lake
-build` or the full repository axiom gate.
+rows. It also stages and elaborates `tests/external/SourceRunFixture.lean`
+and `tests/external/ContractFixture.lean` (each importing only
+`Sealean.External`), prints `e5-source-run-lemmas`, runs
+`ContractRun.lean` and `RetentionRun.lean` for the E6 and E7 rows, and includes
+the sequential-contract and fixture theorems in the axiom census. The external
+checks include `tests/external/SourceRunFixture.lean` (`e5-source-run-lemmas`),
+`ContractFixture.lean`/`ContractRun.lean` (`e6-contract-clauses`,
+`e6-f1-legacy-normalization`, `e6-f2-registry-normalization`, `3 passed, 0
+failed`), `RetentionRun.lean` (`e7-legacy-retention`, `e7-registry-retention`,
+`e7-default-compatibility`, `3 passed, 0 failed`), the declaration and axiom
+census over the contract theorems, and the unchanged E1-E4 `13 passed, 0
+failed`, E5, E3 `3 passed, 0 failed`/`e3-check` and `--docs` rows. Every axiom
+report must name only `propext`, `Classical.choice` and `Quot.sound`, with no
+`sorryAx`. The check scope is targeted to `Sealean.External` and the external
+fixtures; it does not run a full `lake build` or the full repository axiom
+gate.
 
 The documentation check is:
 
@@ -492,4 +590,6 @@ It requires `README.md` and `docs/contract-interface.md` to contain their
 recorded tokens, matches the recorded clauses exactly after whitespace
 normalization (and the recorded markdown links in `README.md`), applies a
 deletion control to the first token of each page, and exercises
-token-preserving near-miss controls that must be rejected by the clause check.
+token-preserving near-miss controls that must be rejected by the clause check:
+the registry-aware C-text route clause on both pages and a sequential-contract
+`SequentialContract.Satisfies` clause on `docs/contract-interface.md`.
