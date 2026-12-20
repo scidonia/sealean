@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --docs | --directives | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --structural | --docs | --directives | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -23,6 +23,11 @@
   admitted fixture parses, translates to its expected program and passes the
   source checker, and a refused fixture parses and has its translation refused
   at the manifest's kind, constructor and position.
+  `--structural` checks the stable named diagnostics of the excluded
+  structural forms: the exact detail of the struct-definition, anonymous-struct,
+  dot-member and pointer-depth refusals, the preserved unknown-tag and
+  by-value struct details, the parser's `_Atomic` qualifier and type refusals,
+  and the direct-construction `Q_Atomic`/`TSpec_Atomic` translation refusals.
   `--docs` reads `refusal/manifest.tsv` and `docs/planning/c-frontend.md` and
   requires the page to state every distinct manifest construct, every admitted
   C spelling, and every `STy` constructor name the adapter uses; a control
@@ -34,7 +39,7 @@
   `Translate.translateUnit`, and requires each manifest refusal to carry its
   manifest kind, construct and mapped position.
 
-  With no argument all seven groups run. Rows are `PASS <row>` or
+  With no argument all eight groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -84,6 +89,7 @@ private inductive Mode where
   | refusals
   | controls
   | subset
+  | structural
   | docs
   | directives
 
@@ -92,15 +98,16 @@ private inductive Request where
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --docs | --directives | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --structural | --docs | --directives | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .subset, .docs, .directives])
+  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .subset, .structural, .docs, .directives])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
   | ["--refusals"] => .ok (.run [.refusals])
   | ["--controls"] => .ok (.run [.controls])
   | ["--subset"] => .ok (.run [.subset])
+  | ["--structural"] => .ok (.run [.structural])
   | ["--docs"] => .ok (.run [.docs])
   | ["--directives"] => .ok (.run [.directives])
   | ["--help"] => .ok .help
@@ -1769,6 +1776,179 @@ private def runSubset (t0 : Tally) : IO (Except UInt32 Tally) := do
           t ← pureRow t ("subset-" ++ row.row) (← checkSubsetRow row)
       pure (.ok t)
 
+/-! ## structural rows
+
+The structural rows pin the stable named diagnostics of the excluded
+structural forms: the exact detail strings for the struct-definition,
+anonymous-struct, dot-member and pointer-depth refusals, the preserved
+unknown-tag and by-value struct details, the parser's `_Atomic` qualifier and
+type refusals, and the `Q_Atomic`/`TSpec_Atomic` translation refusals reached by
+injecting the qualifier or specifier into a parsed empty function. -/
+
+private structure StructuralRow where
+  row : String
+  path : String
+  inputPath : String
+  /-- `"parse"` for a parser refusal, `"translate"` for a translation refusal. -/
+  stage : String
+  kind : String
+  construct : String
+  file : String
+  line : Nat
+  col : Nat
+  /-- The exact translation detail, or `none` to require a non-empty detail. -/
+  detail : Option String
+  /-- The `_Atomic` form injected into the parsed unit, if any. -/
+  inject : String := ""
+
+private def structuralRows : List StructuralRow :=
+  [ { row := "struct-definition",
+      path := "tests/frontend/refusal/struct-definition.c.i",
+      inputPath := "refusal/struct-definition.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_struct",
+      file := "refusal/struct-definition.c", line := 1, col := 16,
+      detail := some "struct definition is outside the admitted source subset" },
+    { row := "anonymous-struct",
+      path := "tests/frontend/refusal/anonymous-struct.c.i",
+      inputPath := "refusal/anonymous-struct.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_struct",
+      file := "refusal/anonymous-struct.c", line := 1, col := 16,
+      detail := some "anonymous struct is outside the admitted source subset" },
+    { row := "memberof-statement",
+      path := "tests/frontend/refusal/memberof.c.i",
+      inputPath := "refusal/memberof.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "CabsEmemberof",
+      file := "refusal/memberof.c", line := 1, col := 24,
+      detail := some "dot member access is outside the admitted source subset" },
+    { row := "memberof-address",
+      path := "tests/frontend/structural/dot-member-address.c.i",
+      inputPath := "structural/dot-member-address.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "CabsEmemberof",
+      file := "structural/dot-member-address.c", line := 1, col := 25,
+      detail := some "dot member access is outside the admitted source subset" },
+    { row := "memberof-postincr",
+      path := "tests/frontend/structural/dot-member-postincr.c.i",
+      inputPath := "structural/dot-member-postincr.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "CabsEmemberof",
+      file := "structural/dot-member-postincr.c", line := 1, col := 24,
+      detail := some "dot member access is outside the admitted source subset" },
+    { row := "pointer-depth",
+      path := "tests/frontend/refusal/ptr-depth2.c.i",
+      inputPath := "refusal/ptr-depth2.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "PDecl",
+      file := "refusal/ptr-depth2.c", line := 1, col := 21,
+      detail := some "pointer depth two or more" },
+    { row := "struct-tag-unknown",
+      path := "tests/frontend/refusal/struct-type.c.i",
+      inputPath := "refusal/struct-type.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_struct",
+      file := "refusal/struct-type.c", line := 1, col := 16,
+      detail := some "struct tag S is outside the layout registry" },
+    { row := "struct-object",
+      path := "tests/frontend/structural/struct-object.c.i",
+      inputPath := "structural/struct-object.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "Declaration_base",
+      file := "structural/struct-object.c", line := 1, col := 27,
+      detail := some "a struct-typed object declaration" },
+    { row := "atomic-qual-parse",
+      path := "tests/parser/refusal/atomic-qual.c.i",
+      inputPath := "refusal/atomic-qual.c", stage := "parse",
+      kind := "unsupportedConstruct", construct := "Q_Atomic",
+      file := "refusal/atomic-qual.c", line := 1, col := 1, detail := none },
+    { row := "atomic-type-parse",
+      path := "tests/parser/refusal/atomic-type.c.i",
+      inputPath := "refusal/atomic-type.c", stage := "parse",
+      kind := "unsupportedConstruct", construct := "TSpec_Atomic",
+      file := "refusal/atomic-type.c", line := 1, col := 1, detail := none },
+    { row := "atomic-qual-translate",
+      path := "tests/frontend/structural/atomic-base.c.i",
+      inputPath := "structural/atomic-base.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "Q_Atomic",
+      file := "structural/atomic-base.c", line := 1, col := 1,
+      detail := none, inject := "qual" },
+    { row := "atomic-type-translate",
+      path := "tests/frontend/structural/atomic-base.c.i",
+      inputPath := "structural/atomic-base.c", stage := "translate",
+      kind := "unsupportedConstruct", construct := "TSpec_Atomic",
+      file := "structural/atomic-base.c", line := 1, col := 1,
+      detail := none, inject := "type" } ]
+
+/-- Inject an `_Atomic` qualifier or specifier into the parsed empty function's
+declaration specifiers, so the translation refusal path for a directly
+constructed Cabs node is exercised. -/
+private def injectAtomic (which : String) : translation_unit → translation_unit
+  | .TUnit [.EDecl_func (.FunDef loc attrs specs dcl body)] =>
+    match which with
+    | "qual" =>
+      .TUnit [.EDecl_func (.FunDef loc attrs
+        { specs with type_qualifiers := specs.type_qualifiers ++ [.Q_Atomic] }
+        dcl body)]
+    | "type" =>
+      let tn : type_name := .Type_name (.Attrs []) [] [] [] none
+      .TUnit [.EDecl_func (.FunDef loc attrs
+        { specs with type_specifiers :=
+            specs.type_specifiers ++ [.TSpec loc (.TSpec_Atomic tn)] }
+        dcl body)]
+    | _ =>
+      .TUnit [.EDecl_func (.FunDef loc attrs specs dcl body)]
+  | tu => tu
+
+private def checkStructuralRow (row : StructuralRow) (src : String) :
+    Except String Unit :=
+  if row.stage == "parse" then
+    match parseUnit row.inputPath src with
+    | .ok _ => .error "snippet parsed instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{parseKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if parseKindName e.kind != row.kind then
+        .error s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != row.construct then
+        .error s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        .error s!"position: observed {observed}, wanted {wanted}"
+      else .ok ()
+  else do
+    let tu ←
+      match parseUnit row.inputPath src with
+      | .ok tu => pure tu
+      | .error e =>
+        throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+    match translateUnit (injectAtomic row.inject tu) with
+    | .ok _ => throw "snippet translated instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{errorKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if errorKindName e.kind != row.kind then
+        throw s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != row.construct then
+        throw s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        throw s!"position: observed {observed}, wanted {wanted}"
+      else
+        match row.detail with
+        | some detail =>
+          if e.detail != detail then
+            throw s!"detail: observed {repr e.detail}, wanted {repr detail}"
+          else pure ()
+        | none =>
+          if e.detail.isEmpty then
+            throw "refusal detail is empty"
+          else pure ()
+
+private def runStructural (t0 : Tally) : IO (Except UInt32 Tally) := do
+  let mut t := t0
+  let mut setupError := false
+  for row in structuralRows do
+    match (← readFileOr row.path) with
+    | .error e => IO.eprintln s!"setup: {e}"; setupError := true
+    | .ok src => t ← pureRow t ("structural-" ++ row.row) (checkStructuralRow row src)
+  if setupError then pure (.error 2) else pure (.ok t)
+
 end TranslateRun
 
 def main (args : List String) : IO UInt32 := do
@@ -1801,6 +1981,10 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .subset =>
         match (← TranslateRun.runSubset t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .structural =>
+        match (← TranslateRun.runStructural t) with
         | .ok t' => t := t'
         | .error code => return code
       | .docs =>

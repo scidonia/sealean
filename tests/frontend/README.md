@@ -29,6 +29,23 @@ and a registered-field helper with an allocation route. The group drives
 `TranslateRun.lean --subset`; a no-argument run includes it alongside the
 other groups.
 
+`structural/` holds the checked-in fixtures for the additive `--structural`
+mode of `tests/frontend/check.sh`, described normatively in
+`tests/frontend/frontend.contract.md` under F7b. The mode pins the exact
+detail strings of the excluded structural diagnostics: the field-list struct
+definition and anonymous struct `TSpec_struct` details (from
+`refusal/struct-definition.c.i` and `refusal/anonymous-struct.c.i`, also
+manifest rows), the `CabsEmemberof` dot-member detail for an expression
+statement, an address-of member and a statement post-increment lvalue, the
+`PDecl` pointer-depth detail, the preserved unknown-tag and by-value struct
+details, the parser's `_Atomic` qualifier and type refusals (from
+`tests/parser/refusal/atomic-qual.c.i` and `atomic-type.c.i`), and the
+`Q_Atomic`/`TSpec_Atomic` translation refusals reached by injecting the
+qualifier or specifier into a parsed empty function. The group drives
+`Parser.parseUnit` and `Translate.translateUnit` through
+`TranslateRun.lean --structural`; a no-argument run includes it alongside the
+other groups.
+
 ## Pinned values
 
 `units/json_parser.c.i`, `units/signature.c.i` and

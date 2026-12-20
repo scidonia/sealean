@@ -191,7 +191,7 @@ prints the rows. The rows are never phrased as a call to `translateUnit`,
 
 | path | role |
 | --- | --- |
-| `tests/frontend/refusal/manifest.tsv` | the row table: a header line plus one tab-separated data row per refusal, columns `row kind construct file line col twin twin_tag`; 65 data rows |
+| `tests/frontend/refusal/manifest.tsv` | the row table: a header line plus one tab-separated data row per refusal, columns `row kind construct file line col twin twin_tag`; 67 data rows |
 | `tests/frontend/refusal/*.c.i` | one preprocessed snippet per row; the driver reads `tests/frontend/<file>.i` and parses it with `<file>` as the parser's file name, so each snippet's first line is `# 1 "<file>"` and the row's `file` is written without `.i` |
 | `tests/frontend/refusal/twin/*.c.i` | six twin fixtures (`arith`, `assign`, `call`, `decl`, `index`, `loop`); each parses, translates, passes `checkProgram` and defines the function named by `twin_tag` |
 | `tests/frontend/TranslateRun.lean` | `runRefusals`, `checkRefusal`, `checkTwin`, the manifest parser and the row formats |
@@ -210,8 +210,8 @@ row; a malformed line prints `FAIL refuse manifest: <detail>` and fails the
 run.
 
 **Observable outcome.** The command exits 0, every manifest data row prints
-`PASS refuse <row>` on stdout, and the total line is `65 passed, 0 failed`.
-The manifest is the table: the total counts its data rows, 65. The row set grew
+`PASS refuse <row>` on stdout, and the total line is `67 passed, 0 failed`.
+The manifest is the table: the total counts its data rows, 67. The row set grew
 by the nine further rows in this revision: `memberofptr`, `nested-decl` and
 `sizeof-expr` were removed (a block declaration and `sizeof` of an expression
 are admitted), `static-assert-nonconst` and `shadow-block` were added,
@@ -226,10 +226,14 @@ node.
 non-constant one, `array-decl` is an array parameter, the four pre-form inc/dec
 rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
 `char-const` are refused operands, and `init-list` is a two-element scalar
-list. With no mode argument the harness runs every group the driver knows: the
-two admit rows, the seven unit rows, the 65 refusal rows above, the three
-controls, the 28 subset rows in F7 and the docs row, plus the 23 directive
-rows in F6.
+list. The two further rows `struct-definition` and `anonymous-struct` pin the
+field-list struct definition `struct S { int x; } v;` and the anonymous struct
+`struct { int x; } v;`, both refused as `TSpec_struct` at the `struct`
+specifier; their exact detail strings are asserted by the structural group in
+F7b. With no mode argument the harness runs every group the driver knows: the
+two admit rows, the seven unit rows, the 67 refusal rows above, the three
+controls, the 28 subset rows in F7, the 12 structural rows in F7b and the docs
+row, plus the 23 directive rows in F6.
 The driver's assertions for each row, in order:
 
 1. the snippet is readable and `parseUnit <file>` returns `ok`;
@@ -253,7 +257,7 @@ only when every selected row passed.
 **The eleven parser-reachable construct rows.** An earlier 45-row table did not
 cover every construct the parser can produce: five whole construct families,
 three further constructs and three block-scope storage classes had no row. The
-rows below were added for them, and they remain in the 65-row set; their
+rows below were added for them, and they remain in the 67-row set; their
 positions are the ones the parser records and the run pins.
 
 | row | kind | construct | snippet | twin |
@@ -429,20 +433,20 @@ internal function.
 
 | path | role |
 | --- | --- |
-| `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 65 data rows, carrying 48 distinct `construct` values in row order |
+| `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 67 data rows, carrying 48 distinct `construct` values in row order |
 | `docs/planning/c-frontend.md` | the normative page under test: 1,181 lines, 66,924 bytes, sha256 `6c30c3a07d46dfdae16a4536bd7314c7cbc232593a33c8ceca01776f5b8d7650` |
-| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `b571cd6a1f89ad686d62ea6e02865202ee6bbf74c4de93f850c0e26d594e5881`) |
-| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `8e4bc2f8f8d3523380fe3a3b2847129d6f920fc503cc71ab49f7dd71d9a3d337`) |
+| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `079df11388280209a9ba73880a5fe8d63587d428a340adb0c64ca889b1008014`) |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `6e134818ce7b054c1d3bae9bf41744d7c6e521f4e26d55966ba86d62d39ab052`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |
 | `Sealean/C/Frontend/Parser.lean` | read-only; fixes which constructs can reach the adapter |
 
 **The token model.** The row derives 84 required tokens, in this order:
 
 1. the manifest's distinct `construct` values in row order — 48 values from the
-   65 rows, because `Declaration_base`, `Params`, `CabsEconst`, `TSpec_name`,
+   67 rows, because `Declaration_base`, `Params`, `CabsEconst`, `TSpec_name`,
    `Declaration_static_assert`, `CabsEpredecr` and `CabsEpreincr` each occur
-   twice, `inferProgram` three times, and `CabsSfor` nine times — 7 + 2 + 8 =
-   17 duplicate rows, and 65 − 17 = 48. The first
+   twice, `TSpec_struct` and `inferProgram` three times, and `CabsSfor` nine
+   times — 7 + 2 + 2 + 8 = 19 duplicate rows, and 67 − 19 = 48. The first
    token is `CabsSfor`, the manifest's first data row;
 2. the 27 C spellings the page's reference lists carry: the 19 accepted
    specifier spellings — `void`,
@@ -557,10 +561,10 @@ and the total line is `23 passed, 0 failed`. The rows are:
 A failed row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 the row as failed, and the harness exits 1; an unreadable fixture, unreadable
 manifest or build failure exits 2. The group totals are `--admit` 2, `--unit`
-7, `--refusals` 65, `--controls` 3, `--subset` 28, `--docs` 1 and
-`--directives` 23. With no mode argument the harness runs every group the
-driver knows, including the subset and directive groups, and the total is
-`129 passed, 0 failed`.
+7, `--refusals` 67, `--controls` 3, `--subset` 28, `--structural` 12,
+`--docs` 1 and `--directives` 23. With no mode argument the harness runs every
+group the driver knows, including the subset, structural and directive groups,
+and the total is `143 passed, 0 failed`.
 
 **Focused command** (from the repository root):
 
@@ -928,7 +932,124 @@ fixtures it reads, and the 28 subset rows. F1's `--admit` rows, F2's
 row and F6's `--directives` rows keep their own contracts. This section is
 documentation and gates nothing: `--subset` never reads this file.
 
+### F7b — structural rows (`--structural`)
+
+The structural rows pin the stable named diagnostics of the excluded
+structural forms through the process boundary of `bash tests/frontend/check.sh
+--structural`. The mode reads the fixture bytes, calls `Parser.parseUnit` and
+`Translate.translateUnit`, and asserts the full error: kind, construct, file,
+line, column and the exact detail string. It covers the struct-definition and
+anonymous-struct `TSpec_struct` details, the dot-member `CabsEmemberof`
+detail on an expression statement, an address-of member and a statement
+post-increment lvalue, the `PDecl` pointer-depth detail, the preserved
+unknown-tag and by-value struct details, the parser's `_Atomic` qualifier and
+type refusals, and the direct-construction `Q_Atomic`/`TSpec_Atomic`
+translation refusals.
+
+**Actor.** A developer running the frontend harness from the repository root.
+
+**External boundary.** The process boundary of `bash tests/frontend/check.sh
+--structural`. The observable is the command's exit status, its stdout rows and
+its stderr failure lines. The harness builds `Sealean.C.Frontend.Parser`,
+`Sealean.C.Frontend.Translate` and `Sealean.C.Source.Program`, stages the
+read-only `tests/parser/CabsDiff.lean` olean, and runs `lake env lean --run
+tests/frontend/TranslateRun.lean --structural`. The rows are never phrased as a
+call to `setBad`, `dotMemberDetail` or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/refusal/struct-definition.c.i` | field-list definition fixture: `void f(void) { struct S { int x; } v; }` |
+| `tests/frontend/refusal/anonymous-struct.c.i` | anonymous struct fixture: `void f(void) { struct { int x; } v; }` |
+| `tests/frontend/refusal/memberof.c.i` | dot-member expression-statement fixture: `void f(void) { int x; x.y; }` |
+| `tests/frontend/structural/dot-member-address.c.i` | address-of dot-member fixture: `void f(void) { int x; &x.y; }` |
+| `tests/frontend/structural/dot-member-postincr.c.i` | statement post-increment dot-member fixture: `void f(void) { int x; x.y++; }` |
+| `tests/frontend/refusal/ptr-depth2.c.i` | pointer-depth-two fixture: `void f(void) { int **p; }` |
+| `tests/frontend/refusal/struct-type.c.i` | unknown-tag fixture: `void f(void) { struct S x; }` |
+| `tests/frontend/structural/struct-object.c.i` | by-value registered-struct fixture: `void f(void) { struct Wal x; }` |
+| `tests/parser/refusal/atomic-qual.c.i` | parser `_Atomic` qualifier fixture: `_Atomic int x;` |
+| `tests/parser/refusal/atomic-type.c.i` | parser `_Atomic(T)` type fixture: `_Atomic(int) x;` |
+| `tests/frontend/structural/atomic-base.c.i` | empty-function base whose parsed specifiers receive the injected `_Atomic` qualifier or specifier: `void f(void) { }` |
+| `tests/frontend/TranslateRun.lean` | `structuralRows`, `injectAtomic`, `checkStructuralRow`, `runStructural` and the twelve rows |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, passes `--structural` to the driver |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (structural refusal sites) |
+| `Sealean/C/Frontend/Parser.lean` | read-only input; fixes the parser's `_Atomic` refusal names and positions |
+
+**Observable outcome.** The command exits 0, stdout carries the twelve rows
+below, and the total line is `12 passed, 0 failed`. Every translate row
+requires a parse success, a translation error, and the exact kind, construct,
+file, line, column and detail; both direct-construction `_Atomic` translate
+rows require a non-empty detail. The rows are:
+
+1. **`structural-struct-definition`** — `translateUnit` refuses
+   `refusal/struct-definition.c` with kind `unsupportedConstruct`, construct
+   `TSpec_struct`, line 1, column 16 and detail `struct definition is outside
+   the admitted source subset`.
+2. **`structural-anonymous-struct`** — `translateUnit` refuses
+   `refusal/anonymous-struct.c` with kind `unsupportedConstruct`, construct
+   `TSpec_struct`, line 1, column 16 and detail `anonymous struct is outside
+   the admitted source subset`.
+3. **`structural-memberof-statement`** — `translateUnit` refuses
+   `refusal/memberof.c` with kind `unsupportedConstruct`, construct
+   `CabsEmemberof`, line 1, column 24 and detail `dot member access is outside
+   the admitted source subset`.
+4. **`structural-memberof-address`** — `translateUnit` refuses
+   `structural/dot-member-address.c` with kind `unsupportedConstruct`,
+   construct `CabsEmemberof`, line 1, column 25 (the member expression's `.`
+   position) and the dot-member detail.
+5. **`structural-memberof-postincr`** — `translateUnit` refuses
+   `structural/dot-member-postincr.c` with kind `unsupportedConstruct`,
+   construct `CabsEmemberof`, line 1, column 24 and the dot-member detail.
+6. **`structural-pointer-depth`** — `translateUnit` refuses
+   `refusal/ptr-depth2.c` with kind `unsupportedConstruct`, construct `PDecl`,
+   line 1, column 21 and detail `pointer depth two or more`.
+7. **`structural-struct-tag-unknown`** — `translateUnit` refuses
+   `refusal/struct-type.c` with kind `unsupportedConstruct`, construct
+   `TSpec_struct`, line 1, column 16 and detail `struct tag S is outside the
+   layout registry`.
+8. **`structural-struct-object`** — `translateUnit` refuses
+   `structural/struct-object.c` with kind `unsupportedConstruct`, construct
+   `Declaration_base`, line 1, column 27 and detail `a struct-typed object
+   declaration`.
+9. **`structural-atomic-qual-parse`** — `parseUnit` refuses
+   `refusal/atomic-qual.c` with kind `unsupportedConstruct`, construct
+   `Q_Atomic`, line 1 and column 1.
+10. **`structural-atomic-type-parse`** — `parseUnit` refuses
+    `refusal/atomic-type.c` with kind `unsupportedConstruct`, construct
+    `TSpec_Atomic`, line 1 and column 1.
+11. **`structural-atomic-qual-translate`** — the parsed empty function of
+    `structural/atomic-base.c` with a `Q_Atomic` qualifier appended to its
+    specifiers is refused by `translateUnit` with kind `unsupportedConstruct`,
+    construct `Q_Atomic`, line 1, column 1 and a non-empty detail.
+12. **`structural-atomic-type-translate`** — the same parsed function with a
+    `TSpec_Atomic` specifier appended is refused by `translateUnit` with kind
+    `unsupportedConstruct`, construct `TSpec_Atomic`, line 1, column 1 and a
+    non-empty detail.
+
+A failed row prints `FAIL structural-<row>: <detail>` on stderr, the run's
+total reports the row as failed, and the harness exits 1; an unreadable fixture
+or build failure exits 2.
+
+**Focused command** (from the repository root):
+
+```sh
+bash tests/frontend/check.sh --structural
+```
+
+It needs only Lean and the built modules; no gcc, runtime, oracle, network or
+model is involved.
+
+**Mock shape.** None. The inputs are checked-in text files and the built
+library; the only boundaries are `check.sh` invoking `lake` and the driver
+reading the fixtures. There is no clock, network, model, service or mutable
+global to fake.
+
+**Scope of this section.** It binds the `--structural` selection, its fixtures
+and its 12 rows. F1–F7 keep their own contracts; this section is documentation
+and gates nothing: `--structural` never reads this file.
+
 This file is test-only documentation. It gates nothing: neither `--admit`,
-`--unit`, `--refusals`, `--controls`, `--subset`, `--docs` nor `--directives`
-reads it. It records the rows' contracts, including the behavior each row
-rules out, rather than executing them.
+`--unit`, `--refusals`, `--controls`, `--subset`, `--structural`, `--docs` nor
+`--directives` reads it. It records the rows' contracts, including the behavior
+each row rules out, rather than executing them.
