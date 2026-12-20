@@ -13,6 +13,7 @@ import Lean
 import Sealean.External
 import Fixture
 import OpaqueFixture
+import ContractFixture
 
 open Lean Elab Command Meta
 
@@ -36,6 +37,9 @@ private def publicConstants : List Name :=
    ``Sealean.External.SingleThreadTheoremWith,
    ``Sealean.External.ComposedResultWith,
    ``Sealean.External.composeExternalWith,
+   ``Sealean.External.SequentialContract,
+   ``Sealean.External.SequentialContract.Satisfies,
+   ``Sealean.External.SequentialContract.SatisfiesWith,
    ``Sealean.C.Source.CallStepAdmissible,
    ``Sealean.C.Source.SStepAssumed,
    ``Sealean.C.Source.SRunWith,
@@ -73,7 +77,9 @@ private def publicTheorems : List Name :=
    ``Sealean.External.composedWith_assumption_post,
    ``Sealean.External.composedWith_modeled_no_assumption,
    ``Sealean.External.composedWith_opaque_no_transition,
-   ``Sealean.External.composedWith_boundary_assumptions]
+   ``Sealean.External.composedWith_boundary_assumptions,
+   ``Sealean.External.SequentialContract.toSingleThreadTheorem,
+   ``Sealean.External.SequentialContract.toSingleThreadTheoremWith]
 
 private def fixtureTheorems : List Name :=
   [Name.mkSimple "ExternalBody_check",
@@ -112,6 +118,38 @@ private def fixtureTheorems : List Name :=
    Name.mkSimple "opaqueComposed_assumption_post",
    Name.mkSimple "opaqueComposed_modeled_no_assumption",
    Name.mkSimple "opaqueComposed_opaque_no_transition"]
+
+private def contractFixtureTheorems : List Name :=
+  [Name.mkSimple "contractOpaqueAdd_trust",
+   Name.mkSimple "contractOpaqueRegistry_assumptions_eq",
+   Name.mkSimple "ContractBody_returns_undef_heap",
+   Name.mkSimple "ContractBody_no_faults",
+   Name.mkSimple "ContractBody_frame",
+   Name.mkSimple "contractBodyFaults_empty",
+   Name.mkSimple "contractBodyAssumptions_visible",
+   Name.mkSimple "contractBodyAssumptions_pair",
+   Name.mkSimple "contractBodyAssumptions_nonempty",
+   Name.mkSimple "contractBodySatisfies",
+   Name.mkSimple "contractBodySingleThread",
+   Name.mkSimple "ContractOpaqueHelper_returns_undef_heap",
+   Name.mkSimple "ContractOpaqueHelper_no_faults",
+   Name.mkSimple "ContractOpaqueHelper_frame",
+   Name.mkSimple "contractHelperFaults_empty",
+   Name.mkSimple "contractHelperAssumptions_visible",
+   Name.mkSimple "contractHelperAssumptions_pair",
+   Name.mkSimple "contractHelperAssumptions_nonempty",
+   Name.mkSimple "contractHelperSatisfiesWith",
+   Name.mkSimple "contractHelperSingleThreadWith",
+   Name.mkSimple "ContractBody_check",
+   Name.mkSimple "ContractBody_typed",
+   Name.mkSimple "ContractBody_mutant_check",
+   Name.mkSimple "ContractBody_mutant_typed",
+   Name.mkSimple "ContractBody_mutation",
+   Name.mkSimple "ContractOpaqueHelper_check",
+   Name.mkSimple "ContractOpaqueHelper_typed",
+   Name.mkSimple "ContractOpaqueHelper_mutant_check",
+   Name.mkSimple "ContractOpaqueHelper_mutant_typed",
+   Name.mkSimple "ContractOpaqueHelper_mutation"]
 
 private def suffixName (n : Name) (suffix : String) : Name :=
   Name.mkSimple (n.toString ++ suffix)
@@ -232,6 +270,8 @@ elab "checkExternalDeclarations" : command => do
   for name in publicTheorems do
     discard <| expectThm env name
   for name in fixtureTheorems do
+    discard <| expectThm env name
+  for name in contractFixtureTheorems do
     discard <| expectThm env name
   expectDefnTyped env (Name.mkSimple "opaqueLayout")
     ``Sealean.C.Source.LayoutRegistry

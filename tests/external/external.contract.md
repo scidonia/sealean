@@ -482,3 +482,103 @@ programs (`twoStmtFunc`/`twoStmtProg`/`source_step_inhabited` and
 `Sealean.External`; no network, clock, model, executed opaque implementation or
 IO in the fixture. `SourceRunFixture.lean` performs no IO; no `native_decide`,
 no `sorry`.
+
+### E6 — Sequential contracts normalize to single-thread theorems through `Sealean.External`
+
+**Actor.** A downstream external Lean proof layer/fixture represented by
+`tests/external/ContractFixture.lean`, importing only `Sealean.External`,
+defining its own uniquely named witness contracts over the frozen local C
+fixture bytes, proving each helper slice's contract clauses, and normalizing
+them through the public sequential-contract API.
+
+**External boundary.** The public `Sealean.External` facade exposing
+`SequentialContract` (`pre`, `post`, `footprint`, `faults`, `assumptions`),
+`SequentialContract.Satisfies`, `SequentialContract.SatisfiesWith`,
+`SequentialContract.toSingleThreadTheorem` (F1) and
+`SequentialContract.toSingleThreadTheoremWith` (F2), together with the existing
+`SingleThreadTheorem`, `SingleThreadTheoremWith`, `trustBoundary`,
+`Sealean.Contracts.Footprint`, `Sealean.Contracts.agreesOutside`,
+`pinnedSliceProgram`, `pinnedSliceProgramWithExtern`, `OpaquePrimitive`,
+`declareOpaque`, `addOpaque` and `defaultExternRegistry`. No internal
+`Sealean.External.Compose` import, no external network, clock, model or runtime
+is touched.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/external/fixtures/body.c.i` | frozen admitted body bytes read by `include_str` through `pinnedSliceProgram` for F1 |
+| `tests/external/fixtures/opaque_helper.c.i` | frozen registry-aware helper bytes read by `include_str` through `pinnedSliceProgramWithExtern` for F2 |
+| `tests/external/ContractFixture.lean` | external-only fixture declaring `contractLayout`, `contractPrelude`, `contractTypes`, `contractMacros`, `contractBodyInputs`, emitted programs `ContractBody` and `ContractOpaqueHelper`, opaque primitive `contractOpaqueAdd`, registry `contractOpaqueRegistry`, witness contracts `contractBodySequential` and `contractHelperSequential`, their clause proofs, `contractBodySatisfies`, `contractBodySingleThread`, `contractHelperSatisfiesWith` and `contractHelperSingleThreadWith` |
+| `tests/external/ContractRun.lean` | rows `e6-contract-clauses`, `e6-f1-legacy-normalization`, `e6-f2-registry-normalization` |
+| `tests/external/DeclarationCheck.lean` | environment inspection of the public contract declarations and the contract fixture theorems |
+| `tests/external/AxiomCheck.lean` | `#print axioms` reports for F1/F2 and the contract fixture theorems |
+| `tests/external/check.sh` | import/scan coverage, staged `ContractFixture.olean` elaboration, `ContractRun.lean` row driver and axiom census |
+| `Sealean/External/Compose.lean`, `Sealean/External/Contract.lean` | the subject under test |
+
+**Observable outcome.** `ContractFixture.lean` elaborates with only
+`import Sealean.External`, no `sorry`, no `native_decide`, no IO and no
+forbidden scan token. It defines the witness contract
+`contractBodySequential` (`pre := fun _ _ => True`, post `v = .undef ∧ m' = m`,
+footprint `Footprint.empty`, `faults := []`, assumptions
+`[("external_opaque_add", "external.assumption.opaque_add")]`) and
+`contractHelperSequential` (`pre := fun args _ => ∃ k, args = [.int k]`, the
+same post, footprint, empty fault list and assumption list). For each slice it
+proves the functional postcondition (`v = .undef` with unchanged heap
+`m' = m`), the heap-footprint frame clause via `Sealean.Contracts.agreesOutside`
+over `Footprint.empty`, the empty `faults := []` clause and non-faulting
+helper proofs, and the nonempty assumption pair visible in
+`(trustBoundary contractOpaqueRegistry).assumptions`. It proves
+`contractBodySatisfies : contractBodySequential.Satisfies contractOpaqueRegistry
+ContractBody "entry"` and normalizes through F1 to
+`contractBodySingleThread : SingleThreadTheorem ContractBody "entry"
+contractBodySequential.pre`. It proves `contractHelperSatisfiesWith :
+contractHelperSequential.SatisfiesWith contractOpaqueRegistry
+ContractOpaqueHelper "helper"` and normalizes through F2 to
+`contractHelperSingleThreadWith : SingleThreadTheoremWith
+contractOpaqueRegistry ContractOpaqueHelper "helper"
+contractHelperSequential.pre`. `contractOpaqueRegistry` holds
+`external_opaque_add` with assumption id `external.assumption.opaque_add`, no
+executable transition and no verified kernel. `DeclarationCheck.lean` requires
+the public contract declarations `Sealean.External.SequentialContract`,
+`Sealean.External.SequentialContract.Satisfies`,
+`Sealean.External.SequentialContract.SatisfiesWith`,
+`Sealean.External.SequentialContract.toSingleThreadTheorem` and
+`Sealean.External.SequentialContract.toSingleThreadTheoremWith`, plus all
+contract fixture witness and generated theorems, to be present theorems with no
+level parameters. `AxiomCheck.lean` prints one `#print axioms` report for F1,
+F2 and every contract fixture theorem: each report uses only `{propext,
+Classical.choice, Quot.sound}` and no `sorryAx`.
+
+**Rows.** `ContractRun.lean` prints `PASS e6-contract-clauses`,
+`PASS e6-f1-legacy-normalization`, `PASS e6-f2-registry-normalization` and
+`3 passed, 0 failed`; a row failure prints `FAIL e6-...: <detail>` on stderr
+and exits 1; usage sets exit 2. `check.sh` default mode prints `PASS
+e6-fixture` on successful elaboration of `ContractFixture.lean` or `FAIL
+e6-fixture: ContractFixture.lean failed to elaborate` on stderr with exit
+status 1; its import scan requires the exact single `import Sealean.External`,
+and its sorry and forbidden-token scans cover the fixture (the IO row driver
+`ContractRun.lean` is covered by the sorry scan only, like `Run.lean`). All
+existing E1-E5 rows, `13 passed, 0 failed`, the E3 check and `--docs` behavior
+remain unchanged.
+
+**Focused command** (from the repository root):
+
+```sh
+nix develop "path:$PWD" -c lake env lean -R tests/external tests/external/ContractFixture.lean
+```
+
+and the full external contract check:
+
+```sh
+nix develop "path:$PWD" -c bash tests/external/check.sh
+```
+
+**Mock shape.** Pure Lean `LayoutRegistry`, `ExternalInputs`, `OpaquePrimitive`
+and `ExternRegistry` values, pure `SequentialContract` values with Lean
+`pre`/`post` propositions, and the frozen local C fixture bytes read by
+`include_str`; no executed opaque implementation, no external system, model,
+network, clock or runtime. `ContractFixture.lean` performs no IO; row printing
+in `ContractRun.lean`, environment inspection in `DeclarationCheck.lean` and
+`#print axioms` reporting in `AxiomCheck.lean` are harness-only; no
+`native_decide`, no `sorry`.

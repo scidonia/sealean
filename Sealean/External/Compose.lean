@@ -13,6 +13,7 @@ theorem and does not discharge an assumption.
 import Sealean.External.Inputs
 import Sealean.External.Contract
 import Sealean.C.Source.SourceRun
+import Sealean.Contracts.Assertion
 
 namespace Sealean.External
 
@@ -233,5 +234,86 @@ theorem composedWith_boundary_assumptions
     r.boundary.assumptions = r.registry.assumptions := by
   rw [r.boundary_eq, r.registry_eq]
   exact trustBoundary_assumptions R
+
+/-! ## Sequential contracts -/
+
+/-- A sequential contract for a source program at a named entry: a
+precondition on the initial arguments and heap, a postcondition on the initial
+state, returned value and final heap, a heap footprint, the permitted fault
+outcomes (empty means fault-free), and the named assumptions it relies on. -/
+structure SequentialContract where
+  pre : List Val → Mem → Prop
+  post : List Val → Mem → Val → Mem → Prop
+  footprint : Sealean.Contracts.Footprint
+  faults : List Fault
+  assumptions : List (String × AssumptionId)
+
+/-- A contract is satisfied by the legacy source semantics: every
+precondition-satisfying call has a returning run whose result and heap meet the
+postcondition, the heap agrees outside the footprint, every source fault is in
+the contract's permitted fault list, and every contract assumption is visible
+in the registry's trust boundary. -/
+def SequentialContract.Satisfies (c : SequentialContract) (R : ExternRegistry)
+    (p : Program) (entry : String) : Prop :=
+  ∀ args m, c.pre args m →
+    ∃ r : SourceResult,
+      CReturns p entry args m r ∧
+      c.post args m r.v r.mem ∧
+      Sealean.Contracts.agreesOutside m r.mem c.footprint ∧
+      (∀ fl, CFaults p entry args m fl → fl ∈ c.faults) ∧
+      (∀ pair, pair ∈ c.assumptions →
+        pair ∈ (trustBoundary R).assumptions)
+
+/-- A contract is satisfied by the registry-aware source semantics: every
+precondition-satisfying call has a maximal admissible run returning `r` whose
+result and heap meet the postcondition, the heap agrees outside the footprint,
+every admissible fault is in the contract's permitted fault list, and every
+contract assumption is visible in the registry's trust boundary. -/
+def SequentialContract.SatisfiesWith (c : SequentialContract)
+    (R : ExternRegistry) (p : Program) (entry : String) : Prop :=
+  ∀ args m, c.pre args m →
+    ∃ r : SourceResult,
+      AllMaximalSourceRunsReturnWith R p entry args m r ∧
+      c.post args m r.v r.mem ∧
+      Sealean.Contracts.agreesOutside m r.mem c.footprint ∧
+      (∀ fl, CFaultsWith R p entry args m fl → fl ∈ c.faults) ∧
+      (∀ pair, pair ∈ c.assumptions →
+        pair ∈ (trustBoundary R).assumptions)
+
+/-- A sequential contract with no permitted faults normalizes to the legacy
+single-thread theorem: the returning run is unique, no fault can halt the
+program, and it does not diverge. -/
+theorem SequentialContract.toSingleThreadTheorem {c : SequentialContract}
+    {R : ExternRegistry} {p : Program} {entry : String}
+    (hs : c.Satisfies R p entry) (hf : c.faults = []) :
+    SingleThreadTheorem p entry c.pre := by
+  intro args m hpre
+  obtain ⟨r, hcr, _hpost, _hagree, hfault, _hassume⟩ := hs args m hpre
+  obtain ⟨f, hlookup, hhalts⟩ := hcr
+  refine ⟨r, ⟨f, hlookup, hhalts⟩, ?_⟩
+  refine ⟨f, hlookup, hhalts, ?_, ?_, ?_⟩
+  · intro v' m' h'
+    have heq := SHaltsTo_deterministic h' hhalts
+    cases heq
+    exact ⟨rfl, rfl⟩
+  · intro fl hfl
+    have hmem : fl ∈ c.faults := hfault fl ⟨f, hlookup, hfl⟩
+    rw [hf] at hmem
+    exact List.not_mem_nil hmem
+  · intro hdiv
+    exact SDiverges_not_halts hdiv hhalts
+
+/-- A registry-aware sequential contract normalizes to the registry-aware
+single-thread theorem: the maximal admissible run returns uniquely and does
+not fault or diverge. -/
+theorem SequentialContract.toSingleThreadTheoremWith {c : SequentialContract}
+    {R : ExternRegistry} {p : Program} {entry : String}
+    (hs : c.SatisfiesWith R p entry) :
+    SingleThreadTheoremWith R p entry c.pre := by
+  intro args m hpre
+  obtain ⟨r, hret, _hpost, _hagree, _hfault, _hassume⟩ := hs args m hpre
+  have hmax := hret
+  obtain ⟨f, hlookup, hhalts, _huniq, _hnofault, _hnodiv⟩ := hret
+  exact ⟨r, ⟨f, hlookup, hhalts⟩, hmax⟩
 
 end Sealean.External

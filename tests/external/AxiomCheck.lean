@@ -1,12 +1,14 @@
 /-
 The axiom census for the external contract interface and its fixture.
-`check.sh` stages `Fixture.lean` and `OpaqueFixture.lean`, elaborates this
-file, and requires exactly one `#print axioms` report per listed theorem
+`check.sh` stages `Fixture.lean`, `OpaqueFixture.lean` and
+`ContractFixture.lean`, elaborates this file, and requires exactly one
+`#print axioms` report per listed theorem
 within `{propext, Classical.choice, Quot.sound}` with no `sorryAx`.
 -/
 import Sealean.External
 import Fixture
 import OpaqueFixture
+import ContractFixture
 
 #print axioms Sealean.External.declareOpaque_shape
 #print axioms Sealean.External.addOpaque_assumptions
@@ -78,3 +80,35 @@ import OpaqueFixture
 #print axioms opaqueComposed_assumption_post
 #print axioms opaqueComposed_modeled_no_assumption
 #print axioms opaqueComposed_opaque_no_transition
+#print axioms Sealean.External.SequentialContract.toSingleThreadTheorem
+#print axioms Sealean.External.SequentialContract.toSingleThreadTheoremWith
+#print axioms contractOpaqueAdd_trust
+#print axioms contractOpaqueRegistry_assumptions_eq
+#print axioms ContractBody_returns_undef_heap
+#print axioms ContractBody_no_faults
+#print axioms ContractBody_frame
+#print axioms contractBodyFaults_empty
+#print axioms contractBodyAssumptions_visible
+#print axioms contractBodyAssumptions_pair
+#print axioms contractBodyAssumptions_nonempty
+#print axioms contractBodySatisfies
+#print axioms contractBodySingleThread
+#print axioms ContractOpaqueHelper_returns_undef_heap
+#print axioms ContractOpaqueHelper_no_faults
+#print axioms ContractOpaqueHelper_frame
+#print axioms contractHelperFaults_empty
+#print axioms contractHelperAssumptions_visible
+#print axioms contractHelperAssumptions_pair
+#print axioms contractHelperAssumptions_nonempty
+#print axioms contractHelperSatisfiesWith
+#print axioms contractHelperSingleThreadWith
+#print axioms ContractBody_check
+#print axioms ContractBody_typed
+#print axioms ContractBody_mutant_check
+#print axioms ContractBody_mutant_typed
+#print axioms ContractBody_mutation
+#print axioms ContractOpaqueHelper_check
+#print axioms ContractOpaqueHelper_typed
+#print axioms ContractOpaqueHelper_mutant_check
+#print axioms ContractOpaqueHelper_mutant_typed
+#print axioms ContractOpaqueHelper_mutation

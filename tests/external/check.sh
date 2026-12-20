@@ -20,9 +20,10 @@ usage() {
   cat <<'EOF'
 usage: check.sh [--docs | --help]
   (no args)  build Sealean.External, run same-detector scan controls, scan for
-             sorry and forbidden tokens and imports, stage Fixture.lean and
-             SourceRunFixture.lean, run DeclarationCheck.lean contracts,
-             ExternalRun.lean rows, the axiom census, and the E5 source-run
+             sorry and forbidden tokens and imports, stage Fixture.lean,
+             ContractFixture.lean and SourceRunFixture.lean, run
+             DeclarationCheck.lean contracts, ExternalRun.lean and
+             ContractRun.lean rows, the axiom census, and the E5 source-run
              fixture elaboration
   --docs     require README.md and docs/contract-interface.md to state the
              recorded tokens, clauses and links with deletion controls and
@@ -351,6 +352,8 @@ owned_lean=(
   tests/external/Fixture.lean
   tests/external/OpaqueFixture.lean
   tests/external/SourceRunFixture.lean
+  tests/external/ContractFixture.lean
+  tests/external/ContractRun.lean
   tests/external/DeclarationCheck.lean
   tests/external/Run.lean
   tests/external/AxiomCheck.lean
@@ -494,6 +497,38 @@ census=(
   opaqueComposed_assumption_post
   opaqueComposed_modeled_no_assumption
   opaqueComposed_opaque_no_transition
+  Sealean.External.SequentialContract.toSingleThreadTheorem
+  Sealean.External.SequentialContract.toSingleThreadTheoremWith
+  contractOpaqueAdd_trust
+  contractOpaqueRegistry_assumptions_eq
+  ContractBody_returns_undef_heap
+  ContractBody_no_faults
+  ContractBody_frame
+  contractBodyFaults_empty
+  contractBodyAssumptions_visible
+  contractBodyAssumptions_pair
+  contractBodyAssumptions_nonempty
+  contractBodySatisfies
+  contractBodySingleThread
+  ContractOpaqueHelper_returns_undef_heap
+  ContractOpaqueHelper_no_faults
+  ContractOpaqueHelper_frame
+  contractHelperFaults_empty
+  contractHelperAssumptions_visible
+  contractHelperAssumptions_pair
+  contractHelperAssumptions_nonempty
+  contractHelperSatisfiesWith
+  contractHelperSingleThreadWith
+  ContractBody_check
+  ContractBody_typed
+  ContractBody_mutant_check
+  ContractBody_mutant_typed
+  ContractBody_mutation
+  ContractOpaqueHelper_check
+  ContractOpaqueHelper_typed
+  ContractOpaqueHelper_mutant_check
+  ContractOpaqueHelper_mutant_typed
+  ContractOpaqueHelper_mutation
 )
 
 # Check one axiom census report against the expected declaration names.
@@ -633,7 +668,7 @@ else
 fi
 
 scan_lean=("${library_lean[@]}" tests/external/Fixture.lean tests/external/OpaqueFixture.lean \
-  tests/external/SourceRunFixture.lean)
+  tests/external/SourceRunFixture.lean tests/external/ContractFixture.lean)
 forbidden_hits=0
 for f in "${scan_lean[@]}"; do
   hits=$(forbidden_scan_file "$f")
@@ -666,6 +701,11 @@ fi
 source_run_fixture_imports=$(fixture_imports_of tests/external/SourceRunFixture.lean)
 if [ "$source_run_fixture_imports" != "import Sealean.External" ]; then
   echo "FAIL import-scan: SourceRunFixture.lean must import only Sealean.External (got: ${source_run_fixture_imports:-none})" >&2
+  import_hits=1
+fi
+contract_fixture_imports=$(fixture_imports_of tests/external/ContractFixture.lean)
+if [ "$contract_fixture_imports" != "import Sealean.External" ]; then
+  echo "FAIL import-scan: ContractFixture.lean must import only Sealean.External (got: ${contract_fixture_imports:-none})" >&2
   import_hits=1
 fi
 if [ "$forbidden_hits" -eq 0 ] && [ "$import_hits" -eq 0 ]; then
@@ -724,14 +764,30 @@ else
   echo "PASS e5-source-run-lemmas"
 fi
 
+e6_fixture_ok=1
+if ! "$LAKE" env lean -R tests/external \
+    -o "$stage/leanlib/ContractFixture.olean" \
+    -i "$stage/leanlib/ContractFixture.ilean" \
+    tests/external/ContractFixture.lean; then
+  echo "FAIL e6-fixture: ContractFixture.lean failed to elaborate" >&2
+  e6_fixture_ok=0
+  status=1
+else
+  echo "PASS e6-fixture"
+fi
+
 fixtures_ok=1
 if [ "$fixture_ok" -eq 0 ] || [ "$e4_fixture_ok" -eq 0 ]; then
   fixtures_ok=0
 fi
+all_fixtures_ok=1
+if [ "$fixtures_ok" -eq 0 ] || [ "$e6_fixture_ok" -eq 0 ]; then
+  all_fixtures_ok=0
+fi
 
 lean_path="$stage/leanlib:$("$LAKE" env printenv LEAN_PATH)"
 
-if [ "$fixtures_ok" -eq 1 ]; then
+if [ "$all_fixtures_ok" -eq 1 ]; then
   if ! decl_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/external/DeclarationCheck.lean 2>&1); then
     printf '%s\n' "$decl_out"
@@ -777,7 +833,31 @@ if [ "$fixtures_ok" -eq 1 ]; then
   fi
 fi
 
-if [ "$fixtures_ok" -eq 1 ]; then
+if [ "$e6_fixture_ok" -eq 1 ]; then
+  e6_rows_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean --run \
+    tests/external/ContractRun.lean 2>&1)
+  e6_rows_rc=$?
+  printf '%s\n' "$e6_rows_out"
+  if [ "$e6_rows_rc" -eq 2 ]; then
+    exit 2
+  elif [ "$e6_rows_rc" -ne 0 ]; then
+    status=1
+  fi
+  e6_rows_ok=1
+  for row in e6-contract-clauses e6-f1-legacy-normalization \
+      e6-f2-registry-normalization; do
+    if ! printf '%s' "$e6_rows_out" | grep -qx "PASS ${row}"; then
+      e6_rows_ok=0
+    fi
+  done
+  if [ "$e6_rows_ok" -eq 0 ] \
+      || ! printf '%s' "$e6_rows_out" | grep -qx "3 passed, 0 failed"; then
+    echo "FAIL e6-rows-coverage: expected PASS e6-contract-clauses, PASS e6-f1-legacy-normalization, PASS e6-f2-registry-normalization and 3 passed, 0 failed" >&2
+    status=1
+  fi
+fi
+
+if [ "$all_fixtures_ok" -eq 1 ]; then
   if ! ax_out=$(LEAN_PATH="$lean_path" "$LAKE" env lean \
       tests/external/AxiomCheck.lean 2>&1); then
     printf '%s\n' "$ax_out"
