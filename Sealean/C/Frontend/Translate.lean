@@ -1451,6 +1451,25 @@ private def translateBody (ctx : TransCtx) :
         unsupportedAt (stmtConstruct other) loc
           "a function body is not a compound statement"
 
+/-- Whether a statement's right spine ends in a value-less `return`. A `void`
+body whose last statement is not such a return faults `fellOffEnd` at the body
+boundary, so the reader's fall-off normalization is observable here. -/
+private def endsWithRetNone : UStmt → Bool
+  | .ret none => true
+  | .seq _ b => endsWithRetNone b
+  | .block body => endsWithRetNone body
+  | _ => false
+
+/-- A `void` function body normalized to end in `.ret none`: an empty body
+becomes `.ret none` and a non-empty body whose right spine does not already end
+in `.ret none` is wrapped as `.seq body (.ret none)`. -/
+private def normalizeVoidBody (body : UStmt) : UStmt :=
+  if endsWithRetNone body then body
+  else
+    match body with
+    | .skip => .ret none
+    | _ => .seq body (.ret none)
+
 /-! ## External declarations -/
 
 /-- A function definition paired with its position, for error reporting. -/
@@ -1497,8 +1516,10 @@ private def translateFunDef (ctx : TransCtx) :
         let base ← baseTypeOf ctx specs loc
         let (name, ret, params) ← functionShape ctx base loc dcl
         let body' ← translateBody { ctx with locals := params } body
+        let body'' :=
+          if ret = .void then normalizeVoidBody body' else body'
         pure { loc := loc,
-               fn := { name := name, ret := ret, params := params, body := body' } }
+               fn := { name := name, ret := ret, params := params, body := body'' } }
 
 /-- The first function whose inference fails under the supplied registry, with
 its definition position. -/
