@@ -431,6 +431,9 @@ its trust boundary. `ParserSlice.lean` and
 `ParserScalars.lean` keep the earlier narrower bodies. Calls are first order
 over `Func` terms, with no global environment and no recursion;
 struct fields and array elements are lvalues over the caller's memory. There
-are no floats, no `switch`/`goto`, and no integer/pointer casts. Nothing here
+are no floats, no `switch`/`goto`, and no integer/pointer casts in the core
+`Func` terms; the admitted C source subset adds only the null-pointer constant
+zero cast to a pointer destination, while nonzero integer/pointer casts remain
+refused. Nothing here
 claims correspondence to a C compiler or to machine code. `docs/planning/ROADMAP.md` records
 these as explicit items rather than silent gaps.
