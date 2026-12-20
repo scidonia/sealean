@@ -22,9 +22,12 @@ other groups.
 `tests/frontend/check.sh`, listed in `subset/manifest.tsv` as `admit` and
 `refuse` rows, and described normatively in `tests/frontend/frontend.contract.md`
 under F7. It includes the value-position post-increment admitted forms and
-their excluded-context refusals. The group drives `Parser.parseUnit` and
-`Translate.translateUnit` through `TranslateRun.lean --subset`; a no-argument
-run includes it alongside the other groups.
+their excluded-context refusals, the null-pointer initializer, assignment,
+explicit-cast, comparison, conditional-arm, call-argument and return forms,
+and a registered-field helper with an allocation route. The group drives
+`Parser.parseUnit` and `Translate.translateUnit` through
+`TranslateRun.lean --subset`; a no-argument run includes it alongside the
+other groups.
 
 ## Pinned values
 

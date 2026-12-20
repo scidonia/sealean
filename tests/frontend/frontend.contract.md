@@ -228,7 +228,7 @@ rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
 `char-const` are refused operands, and `init-list` is a two-element scalar
 list. With no mode argument the harness runs every group the driver knows: the
 two admit rows, the seven unit rows, the 65 refusal rows above, the three
-controls, the 22 subset rows in F7 and the docs row, plus the 23 directive
+controls, the 28 subset rows in F7 and the docs row, plus the 23 directive
 rows in F6.
 The driver's assertions for each row, in order:
 
@@ -557,10 +557,10 @@ and the total line is `23 passed, 0 failed`. The rows are:
 A failed row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 the row as failed, and the harness exits 1; an unreadable fixture, unreadable
 manifest or build failure exits 2. The group totals are `--admit` 2, `--unit`
-7, `--refusals` 65, `--controls` 3, `--subset` 22, `--docs` 1 and
+7, `--refusals` 65, `--controls` 3, `--subset` 28, `--docs` 1 and
 `--directives` 23. With no mode argument the harness runs every group the
 driver knows, including the subset and directive groups, and the total is
-`123 passed, 0 failed`.
+`129 passed, 0 failed`.
 
 **Focused command** (from the repository root):
 
@@ -599,7 +599,12 @@ expression positions (`x = y++`, a declaration initializer, `a[i++] = v`, an
 contexts refused as `unsupportedConstruct CabsEpostincr` (loop conditions,
 short-circuit right operands, conditional arms, `sizeof` operands and nested
 lvalue post-increment subexpressions). Adapter-refused calls remain
-`unsupportedConstruct` at the call's position.
+`unsupportedConstruct` at the call's position. The null-pointer rows pin the
+pointer initializer, assignment, explicit `(T *)0`/`(void *)0` casts, `==`/`!=`
+comparisons with zero lowered to pointer truthiness, conditional null arms,
+pointer call arguments, a null `free` argument and a pointer `return 0`; the
+helper row pins a null check and return, a registered-field store and address
+and the `malloc`/`free` calls as a whole `Program`.
 
 **Actor.** A developer running the frontend harness from the repository root.
 
@@ -617,7 +622,7 @@ or any other internal function.
 
 | path | role |
 | --- | --- |
-| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus 22 tab-separated data rows, columns `row fixture expect kind construct file line col` |
+| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus 28 tab-separated data rows, columns `row fixture expect kind construct file line col` |
 | `tests/frontend/subset/string-arg.c.i` | the admitted fixture: `void log_msg(unsigned char *msg) { }` and `void notify(void) { log_msg("hi"); }` |
 | `tests/frontend/subset/string-arg-unsound.c.i` | the unsound-parameter fixture: `void takes(unsigned long n) { }` and `void notify(void) { takes("hi"); }` |
 | `tests/frontend/subset/string-arg-undefined.c.i` | the undefined-callee fixture: `void notify(void) { missing("hi"); }` |
@@ -640,7 +645,13 @@ or any other internal function.
 | `tests/frontend/subset/postincr-conditional-arm.c.i` | the conditional-arm refusal fixture: `void f(void) { int x; int c; int y; x = c ? y++ : 0; }` |
 | `tests/frontend/subset/postincr-sizeof.c.i` | the `sizeof`-operand refusal fixture: `void f(void) { int y; unsigned long n; n = sizeof(y++); }` |
 | `tests/frontend/subset/postincr-nested-lvalue.c.i` | the nested-lvalue refusal fixture: `void f(void) { int a[2]; int i; int x; x = a[i++]++; }` |
-| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the 22 rows |
+| `tests/frontend/subset/null-ptr.c.i` | the admitted null-pointer initializer, assignment and explicit-cast fixture: `void f(void) { unsigned long *p = 0; unsigned char *q = (unsigned char *)0; void *v = (void *)0; p = 0; v = 0; }` |
+| `tests/frontend/subset/null-cmp.c.i` | the admitted null-comparison fixture: `int f(unsigned long *p) { int a = p == 0; int b = p != (void *)0; int c = 0 == p; return a + b + c; }` |
+| `tests/frontend/subset/null-cond.c.i` | the admitted conditional null-arm fixture: `unsigned char *pickA(int c, unsigned char *p) { return c ? p : 0; }` and `unsigned char *pickB(int c, unsigned char *p) { return c ? 0 : p; }` |
+| `tests/frontend/subset/null-arg.c.i` | the admitted null call-argument fixture: `unsigned long *id(unsigned long *p) { return p; }`, `unsigned long *call_zero(void) { return id(0); }` and `void release_zero(void) { free(0); }` |
+| `tests/frontend/subset/null-return.c.i` | the admitted pointer null-return fixture: `unsigned char *empty(void) { return 0; }` |
+| `tests/frontend/subset/helper.c.i` | the admitted helper-pattern fixture: `unsigned long *store_upper(struct map_range *m, unsigned long n)` with a null check, `return 0`, `m->upper = n` and `return &m->upper`, `unsigned long *alloc_range(unsigned long n) { return malloc(n * 24); }` and `void release(unsigned long *p) { free(p); }` |
+| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the 28 rows |
 | `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, passes `--subset` to the driver |
 | `Sealean/C/Frontend/Translate.lean` | the subject under test (expression and lvalue hoist lowering, `@post` post-increment lowering, `translateCallArgs` string lowering, `translateReturnExpr` return-call lowering and `translateUnit`) |
 | `Sealean/C/Frontend/Parser.lean` | read-only input; fixes which constructs can reach `translateUnit` at all |
@@ -666,8 +677,10 @@ subset-postincr-index`, `PASS subset-postincr-return`, `PASS
 subset-postincr-pointer`, `PASS subset-postincr-field`, `PASS
 subset-postincr-loop-cond`, `PASS subset-postincr-for-cond`, `PASS
 subset-postincr-short-circuit`, `PASS subset-postincr-conditional-arm`, `PASS
-subset-postincr-sizeof` and `PASS subset-postincr-nested-lvalue`, and the
-total line is `22 passed, 0 failed`. The driver's assertions are:
+subset-postincr-sizeof` and `PASS subset-postincr-nested-lvalue`, `PASS
+subset-null-ptr`, `PASS subset-null-cmp`, `PASS subset-null-cond`, `PASS
+subset-null-arg`, `PASS subset-null-return` and `PASS subset-helper`, and the
+total line is `28 passed, 0 failed`. The driver's assertions are:
 
 1. **`subset-string-arg`** — `parseUnit "subset/string-arg.c"` returns `ok tu`;
    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
@@ -836,6 +849,55 @@ total line is `22 passed, 0 failed`. The driver's assertions are:
     `CabsEpostincr`, file is `subset/postincr-nested-lvalue.c`, line is 1,
     column is 47, and detail is non-empty (a post-increment nested in the
     operand lvalue is an excluded context).
+23. **`subset-null-ptr`** — `parseUnit "subset/null-ptr.c"` returns `ok tu`;
+    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
+    the expected program whose `f` body declares `p : .ptr .u64` and
+    `q : .ptr .u8` and `v : .ptr .void` with explicit `.cast (.num 0 .int)`
+    initializers to their pointer types, then assigns the same casts to `p`
+    and `v`, ending in `.ret none`. The two explicit `(T *)0` spellings and
+    `(void *)0` stay explicit casts; the plain `0` initializer and assignment
+    are wrapped by inference in casts to the declared pointer type.
+24. **`subset-null-cmp`** — `parseUnit "subset/null-cmp.c"` returns `ok tu`;
+    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
+    the expected program whose `a`, `b` and `c` declarations are respectively
+    `.un .not (.var "p" (.ptr .u64)) .int`, `.un .not (.un .not (.var "p"
+    (.ptr .u64)) .int) .int` and `.un .not (.var "p" (.ptr .u64)) .int`,
+    followed by the sum return. `p == 0`, `p != (void *)0` and `0 == p` are
+    lowered to pointer truthiness; other pointer comparisons and nonzero
+    integer comparisons stay refused.
+25. **`subset-null-cond`** — `parseUnit "subset/null-cond.c"` returns `ok tu`;
+    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
+    the expected two-function program whose `pickA` returns `.cond (.var "c"
+    .int) (.var "p" (.ptr .u8)) (.cast (.num 0 .int) (.ptr .u8)) (.ptr .u8)`
+    and whose `pickB` returns the same conditional with the null arm cast on
+    the left. Each null arm is cast to the other arm's pointer type.
+26. **`subset-null-arg`** — `parseUnit "subset/null-arg.c"` returns `ok tu`;
+    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
+    the expected program: `id` returns its parameter; `call_zero` is `.block
+    (.seq (.decl "@ret:id:2:43" (.ptr .u64) (.undef (.ptr .u64))) (.seq
+    (.call "id" [.cast (.num 0 .int) (.ptr .u64)] (some ("@ret:id:2:43", .ptr
+    .u64))) (.ret (some (.var "@ret:id:2:43" (.ptr .u64))))))`; and
+    `release_zero` is `.seq (.externCall "free" [.cast (.num 0 .int) (.ptr
+    .void)] none) (.ret none)`. The program-call argument is cast to the
+    parameter pointer type and the library object-pointer argument to
+    `.ptr .void`.
+27. **`subset-null-return`** — `parseUnit "subset/null-return.c"` returns
+    `ok tu`; `translateUnit tu` returns `ok p`; `checkProgram p` is true; and
+    `p` equals the expected program whose `empty` body is `.ret (some (.cast
+    (.num 0 .int) (.ptr .u8)))`: returning zero from a pointer function casts
+    the null constant to the return type.
+28. **`subset-helper`** — `parseUnit "subset/helper.c"` returns `ok tu`;
+    `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
+    the expected helper program: `store_upper` checks `m == 0` as `.un .not
+    (.var "m" (.ptr (.struct "map_range" 24 8))) .int`, returns `.cast (.num 0
+    .int) (.ptr .u64)` in that branch, stores `n` through the index-0 lvalue
+    over `.addrOfField (.var "m" ...) "upper" 0 (.ptr .u64)`, and returns that
+    field address; `alloc_range` lowers `return malloc(n * 24)` to `.block
+    (.seq (.decl "@ret:malloc:8:60" (.ptr .void) (.undef (.ptr .void))) (.seq
+    (.externCall "malloc" [.arith .mul (.var "n" .u64) (.num 24 .int) .u64]
+    (some ("@ret:malloc:8:60", .ptr .void))) (.ret (some (.var
+    "@ret:malloc:8:60" (.ptr .void))))))`; and `release` is `.seq (.externCall
+    "free" [.var "p" (.ptr .u64)] none) (.ret none)`.
 
 A failed row prints `FAIL subset-<row>: <detail>` on stderr, the run's total
 reports the row as failed, and the harness exits 1. A returned program where a
@@ -861,7 +923,7 @@ reading the fixtures and manifest. There is no clock, network, model, service
 or mutable global to fake.
 
 **Scope of this section.** It binds the `--subset` selection, the manifest and
-fixtures it reads, and the 22 subset rows. F1's `--admit` rows, F2's
+fixtures it reads, and the 28 subset rows. F1's `--admit` rows, F2's
 `--unit` rows, F3's `--refusals` rows, F4's `--controls` rows, F5's `--docs`
 row and F6's `--directives` rows keep their own contracts. This section is
 documentation and gates nothing: `--subset` never reads this file.

@@ -1,8 +1,9 @@
 /-
 The candidate-importer declarations staged for the behavior rows: two named
 candidates importing the same internal function name, two candidates differing
-only at the formerly pinned store line, and one candidate imported under a
-supplied `sync_sem_t` layout registry.
+only at the formerly pinned store line, one candidate imported under a
+supplied `sync_sem_t` layout registry, and one explicit-layout helper imported
+under both that layout registry and `defaultExternRegistry`.
 -/
 import Sealean.C.Source.Candidate
 
@@ -41,3 +42,10 @@ candidateProgram SyncRead
   (sig := ([.ptr (.struct "sync_sem_t" 40 8), .u64], .u64))
   (layout := syncSemRegistry)
   (src := include_str "fixtures/layout_candidate.c.i")
+
+candidateProgramWithExtern ExplicitHelper
+  (entry := "sync_set")
+  (sig := ([.ptr (.struct "sync_sem_t" 40 8), .u32], .u32))
+  (layout := syncSemRegistry)
+  (extern := defaultExternRegistry)
+  (src := include_str "fixtures/explicit_helper.c.i")

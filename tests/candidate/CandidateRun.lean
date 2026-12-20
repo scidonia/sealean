@@ -2,14 +2,18 @@
   Driver for the candidate-importer behavior rows.
 
   Reads the staged fixture sources and the declarations imported into
-  `CandidateFixtures`, then runs the seven rows: `s1-two-named-candidates`
+  `CandidateFixtures`, then runs the eight rows: `s1-two-named-candidates`
   checks two named candidates importing the same internal function in one
   environment; `s2-pinned-line-edit` checks the original and edited formerly
   pinned line both import and pass `checkProgram` with distinct bodies;
   `s3-missing-entry` and `s4-wrong-signature` check the structured API
   refusals and the positive control; `s6-supplied-layout` checks the explicit
   layout command and API under `syncSemRegistry`; `s7-parse-refusal` and
-  `s8-translate-refusal` check the structured parse and translation refusals.
+  `s8-translate-refusal` check the structured parse and translation refusals;
+  `s9-explicit-helper` checks the explicit-layout helper under both
+  `syncSemRegistry` and `defaultExternRegistry`, covering member address and
+  store, null checks and returns, the allocator route, void fall-off, string
+  arguments and return calls.
 
   Rows print `PASS <row>` or `FAIL <row>: <detail>`; the run ends with
   `N passed, M failed`. Exit status: 0 every row passed, 1 a row failure,
@@ -46,6 +50,7 @@ compileCandidateCopy CandidateB CandidateBValue
 compileCandidateCopy PinnedOriginal PinnedOriginalValue
 compileCandidateCopy PinnedEdited PinnedEditedValue
 compileCandidateCopy SyncRead SyncReadValue
+compileCandidateCopy ExplicitHelper ExplicitHelperValue
 
 namespace CandidateRun
 
@@ -83,11 +88,13 @@ private def wrongSigPath : String := "tests/candidate/fixtures/wrong_signature.c
 private def layoutPath : String := "tests/candidate/fixtures/layout_candidate.c.i"
 private def parsePath : String := "tests/candidate/fixtures/parse_refusal.c.i"
 private def translatePath : String := "tests/candidate/fixtures/translate_refusal.c.i"
+private def explicitPath : String := "tests/candidate/fixtures/explicit_helper.c.i"
 
 private def readSources :
-    IO (Except String (String × String × String × String × String × String)) := do
+    IO (Except String (String × String × String × String × String × String × String)) := do
   let paths :=
-    [candidateAPath, missingPath, wrongSigPath, layoutPath, parsePath, translatePath]
+    [candidateAPath, missingPath, wrongSigPath, layoutPath, parsePath, translatePath,
+      explicitPath]
   let mut acc : List String := []
   let mut err : Option String := none
   for p in paths do
@@ -98,7 +105,7 @@ private def readSources :
   | some e => pure (.error e)
   | none =>
       match acc with
-      | [a, m, w, l, p, t] => pure (.ok (a, m, w, l, p, t))
+      | [a, m, w, l, p, t, e] => pure (.ok (a, m, w, l, p, t, e))
       | _ => pure (.error "unexpected source list length")
 
 /-- The literal added to the parameter `n` by the entry's return expression. -/
@@ -311,6 +318,10 @@ private partial def exprHas (p : SExpr → Bool) : SExpr → Bool
   | e@(.offsetofField _ _ _) => p e
   | e@(.undef _) => p e
 
+private partial def lvalHas (p : SExpr → Bool) : SLValue → Bool
+  | .var _ _ => false
+  | .index a i _ => exprHas p a || exprHas p i
+
 private partial def stmtHas (p : SExpr → Bool) : SStmt → Bool
   | .skip => false
   | .seq a b => stmtHas p a || stmtHas p b
@@ -321,13 +332,23 @@ private partial def stmtHas (p : SExpr → Bool) : SStmt → Bool
       | none => false
       | some xs => xs.any (exprHas p)
   | .block body => stmtHas p body
-  | .assign _ e => exprHas p e
+  | .assign lv e => lvalHas p lv || exprHas p e
   | .ite c t e => exprHas p c || stmtHas p t || stmtHas p e
   | .loop c body => exprHas p c || stmtHas p body
   | .ret none => false
   | .ret (some e) => exprHas p e
   | .call _ args _ => args.any (exprHas p)
   | .externCall _ args _ => args.any (exprHas p)
+
+private partial def stmtSatisfies (p : SStmt → Bool) : SStmt → Bool
+  | s =>
+      p s ||
+        match s with
+        | .seq a b => stmtSatisfies p a || stmtSatisfies p b
+        | .block body => stmtSatisfies p body
+        | .ite _ t e => stmtSatisfies p t || stmtSatisfies p e
+        | .loop _ body => stmtSatisfies p body
+        | _ => false
 
 /-! ## Rows -/
 
@@ -406,6 +427,85 @@ private def s8Row (translateSrc : String) : Except String Unit := do
   checkTranslateRefusal
     (importCandidate shippedRegistry "entry" ([.u64], .u64) translateSrc)
 
+private def s9Row (explicitSrc : String) : Except String Unit := do
+  let imported ←
+    match importCandidateWithExtern syncSemRegistry defaultExternRegistry
+        "sync_set" ([.ptr (.struct "sync_sem_t" 40 8), .u32], .u32) explicitSrc with
+    | .ok p => pure p
+    | .error e => throw s!"explicit helper refused: {repr e}"
+  if !sameProgram imported ExplicitHelperValue then
+    throw "imported explicit helper differs from ExplicitHelper"
+  match checkProgramWithExtern syncSemRegistry defaultExternRegistry
+      ExplicitHelperValue with
+  | .error e => throw s!"checkProgramWithExtern refused ExplicitHelper: {e}"
+  | .ok () => pure ()
+  if checkProgramWith syncSemRegistry ExplicitHelperValue then
+    throw "checkProgramWith accepted ExplicitHelper without the extern registry"
+  if checkProgram ExplicitHelperValue then
+    throw "checkProgram accepted ExplicitHelper under the shipped registry"
+  if candidateEntrySig ExplicitHelperValue "sync_set" !=
+      some ([.ptr (.struct "sync_sem_t" 40 8), .u32], .u32) then
+    throw s!"ExplicitHelper sync_set signature is {repr (candidateEntrySig ExplicitHelperValue "sync_set")}"
+  let expectedNames :=
+    ["log_msg", "sync_addr", "sync_set", "alloc_zero", "grow", "release",
+      "notify", "sync_release"]
+  if programNames ExplicitHelperValue != expectedNames then
+    throw s!"ExplicitHelper function names {repr (programNames ExplicitHelperValue)} differ from {repr expectedNames}"
+  let syncAddrBody := bodyOf ExplicitHelperValue "sync_addr"
+  if !stmtHas (fun e => match e with
+      | .addrOfField (.var "s" (.ptr (.struct "sync_sem_t" 40 8)))
+          "len" 32 (.ptr .u32) => true
+      | _ => false) syncAddrBody then
+    throw "sync_addr lacks &s->len at offset 32 with type .ptr .u32"
+  if !stmtHas (fun e => match e with
+      | .un .not (.var "s" (.ptr (.struct "sync_sem_t" 40 8))) .int => true
+      | _ => false) syncAddrBody then
+    throw "sync_addr lacks the null check lowered to !s"
+  if !stmtSatisfies (fun s => match s with
+      | .ret (some (.cast (.num 0 .int) (.ptr .u32))) => true
+      | _ => false) syncAddrBody then
+    throw "sync_addr lacks the null return .cast 0 (.ptr .u32)"
+  let syncSetBody := bodyOf ExplicitHelperValue "sync_set"
+  if !stmtSatisfies (fun s => match s with
+      | .assign
+          (.index (.addrOfField (.var "s" (.ptr (.struct "sync_sem_t" 40 8)))
+            "len" 32 (.ptr .u32)) (.num 0 .int) .u32)
+          (.var "n" .u32) => true
+      | _ => false) syncSetBody then
+    throw "sync_set lacks the member store s->len = n at offset 32"
+  if !stmtSatisfies (fun s => match s with
+      | .externCall "malloc" [.var "n" .u64] (some d) =>
+          d.1.startsWith "@ret:"
+      | _ => false) (bodyOf ExplicitHelperValue "alloc_zero") then
+    throw "alloc_zero lacks the malloc return-call"
+  if !stmtSatisfies (fun s => match s with
+      | .ret (some (.var n (.ptr .void))) => n.startsWith "@ret:"
+      | _ => false) (bodyOf ExplicitHelperValue "alloc_zero") then
+    throw "alloc_zero lacks the returned call temporary"
+  if !stmtSatisfies (fun s => match s with
+      | .externCall "realloc"
+          [.var "p" (.ptr .void), .var "n" .u64] (some _) => true
+      | _ => false) (bodyOf ExplicitHelperValue "grow") then
+    throw "grow lacks the realloc return-call"
+  if bodyOf ExplicitHelperValue "release" !=
+      .seq (.externCall "free" [.var "p" (.ptr .void)] none) (.ret none) then
+    throw "release lacks the free call and void fall-off return"
+  if bodyOf ExplicitHelperValue "log_msg" != .ret none then
+    throw "log_msg lacks the normalized void fall-off return"
+  let notifyBody := bodyOf ExplicitHelperValue "notify"
+  let notifyOk := match notifyBody with
+    | .seq
+        (.block (.seq
+          (.declArray name .u8 3
+            (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+          (.call "log_msg"
+            [.addrOfIndex (.var use (.array .u8 3)) (.num 0 .int) (.ptr .u8)]
+            none)))
+        (.ret none) => name = use
+    | _ => false
+  if !notifyOk then
+    throw "notify lacks the hoisted string byte array and the program call with its address"
+
 /-! ## Entry point -/
 
 private def usage : String := "usage: CandidateRun.lean [--help]"
@@ -415,7 +515,8 @@ private def runAll : IO UInt32 := do
   | .error e => do
       IO.eprintln s!"setup: {e}"
       return 2
-  | .ok (candidateASrc, missingSrc, wrongSrc, layoutSrc, parseSrc, translateSrc) => do
+  | .ok (candidateASrc, missingSrc, wrongSrc, layoutSrc, parseSrc, translateSrc,
+      explicitSrc) => do
       let mut t : Tally := {}
       t ← pureRow t "s1-two-named-candidates" s1Row
       t ← pureRow t "s2-pinned-line-edit" s2Row
@@ -424,6 +525,7 @@ private def runAll : IO UInt32 := do
       t ← pureRow t "s6-supplied-layout" (s6Row layoutSrc)
       t ← pureRow t "s7-parse-refusal" (s7Row parseSrc)
       t ← pureRow t "s8-translate-refusal" (s8Row translateSrc)
+      t ← pureRow t "s9-explicit-helper" (s9Row explicitSrc)
       IO.println s!"{t.passed} passed, {t.failed} failed"
       return if t.failed = 0 then 0 else 1
 

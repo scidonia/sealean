@@ -1582,6 +1582,121 @@ private def expectedSubsetProgram : String → Option Program
                         (.num 0 .int) .u64)
                       (.num 1 .int) .u64))
                   (.ret (some (.var "@post:1:55" .u64))))) } ] }
+  | "null-ptr" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .void, params := [],
+            body :=
+              .seq
+                (.seq
+                  (.decl "p" (.ptr .u64)
+                    (.cast (.num 0 .int) (.ptr .u64)))
+                  (.seq
+                    (.decl "q" (.ptr .u8)
+                      (.cast (.num 0 .int) (.ptr .u8)))
+                    (.seq
+                      (.decl "v" (.ptr .void)
+                        (.cast (.num 0 .int) (.ptr .void)))
+                      (.seq
+                        (.assign (.var "p" (.ptr .u64))
+                          (.cast (.num 0 .int) (.ptr .u64)))
+                        (.assign (.var "v" (.ptr .void))
+                          (.cast (.num 0 .int) (.ptr .void)))))))
+                (.ret none) } ] }
+  | "null-cmp" =>
+    some
+      { funcs :=
+        [ { name := "f", ret := .int, params := [("p", .ptr .u64)],
+            body :=
+              .seq
+                (.decl "a" .int
+                  (.un .not (.var "p" (.ptr .u64)) .int))
+                (.seq
+                  (.decl "b" .int
+                    (.un .not (.un .not (.var "p" (.ptr .u64)) .int) .int))
+                  (.seq
+                    (.decl "c" .int
+                      (.un .not (.var "p" (.ptr .u64)) .int))
+                    (.ret (some
+                      (.arith .add
+                        (.arith .add (.var "a" .int) (.var "b" .int) .int)
+                        (.var "c" .int) .int))))) } ] }
+  | "null-cond" =>
+    some
+      { funcs :=
+        [ { name := "pickA", ret := .ptr .u8,
+            params := [("c", .int), ("p", .ptr .u8)],
+            body := .ret (some
+              (.cond (.var "c" .int) (.var "p" (.ptr .u8))
+                (.cast (.num 0 .int) (.ptr .u8)) (.ptr .u8))) },
+          { name := "pickB", ret := .ptr .u8,
+            params := [("c", .int), ("p", .ptr .u8)],
+            body := .ret (some
+              (.cond (.var "c" .int) (.cast (.num 0 .int) (.ptr .u8))
+                (.var "p" (.ptr .u8)) (.ptr .u8))) } ] }
+  | "null-arg" =>
+    some
+      { funcs :=
+        [ { name := "id", ret := .ptr .u64, params := [("p", .ptr .u64)],
+            body := .ret (some (.var "p" (.ptr .u64))) },
+          { name := "call_zero", ret := .ptr .u64, params := [],
+            body := .block (.seq
+              (.decl "@ret:id:2:43" (.ptr .u64) (.undef (.ptr .u64)))
+              (.seq
+                (.call "id" [.cast (.num 0 .int) (.ptr .u64)]
+                  (some ("@ret:id:2:43", .ptr .u64)))
+                (.ret (some (.var "@ret:id:2:43" (.ptr .u64)))))) },
+          { name := "release_zero", ret := .void, params := [],
+            body :=
+              .seq
+                (.externCall "free"
+                  [.cast (.num 0 .int) (.ptr .void)] none)
+                (.ret none) } ] }
+  | "null-return" =>
+    some
+      { funcs :=
+        [ { name := "empty", ret := .ptr .u8, params := [],
+            body := .ret (some
+              (.cast (.num 0 .int) (.ptr .u8))) } ] }
+  | "helper" =>
+    some
+      { funcs :=
+        [ { name := "store_upper", ret := .ptr .u64,
+            params := [("m", .ptr (.struct "map_range" 24 8)), ("n", .u64)],
+            body :=
+              .seq
+                (.ite
+                  (.un .not
+                    (.var "m" (.ptr (.struct "map_range" 24 8))) .int)
+                  (.ret (some (.cast (.num 0 .int) (.ptr .u64))))
+                  .skip)
+                (.seq
+                  (.assign
+                    (.index
+                      (.addrOfField
+                        (.var "m" (.ptr (.struct "map_range" 24 8)))
+                        "upper" 0 (.ptr .u64))
+                      (.num 0 .int) .u64)
+                    (.var "n" .u64))
+                  (.ret (some
+                    (.addrOfField
+                      (.var "m" (.ptr (.struct "map_range" 24 8)))
+                      "upper" 0 (.ptr .u64))))) },
+          { name := "alloc_range", ret := .ptr .u64, params := [("n", .u64)],
+            body := .block (.seq
+              (.decl "@ret:malloc:8:60" (.ptr .void) (.undef (.ptr .void)))
+              (.seq
+                (.externCall "malloc"
+                  [.arith .mul (.var "n" .u64) (.num 24 .int) .u64]
+                  (some ("@ret:malloc:8:60", .ptr .void)))
+                (.ret (some
+                  (.var "@ret:malloc:8:60" (.ptr .void)))))) },
+          { name := "release", ret := .void,
+            params := [("p", .ptr .u64)],
+            body :=
+              .seq
+                (.externCall "free" [.var "p" (.ptr .u64)] none)
+                (.ret none) } ] }
   | _ => none
 
 private def subsetAdmitRow (row : SubsetRow) (src : String) :

@@ -132,6 +132,19 @@ private def faults (f : SFunc) (flt : Sealean.Fault) : Bool :=
     | some (.fault g) => g = flt
     | _ => false
 
+/-- Some fuel reaches a return of the null pointer `.ptr 0 0`. -/
+private def returnsNullPtr (f : SFunc) : Bool :=
+  (List.range runFuel).any fun k =>
+    match runFunc f (k + 1) with
+    | some (.ret (.ptr 0 0) _) => true
+    | _ => false
+
+/-- The expression evaluates to the null pointer `.ptr 0 0`. -/
+private def evalsNullPtr (e : SExpr) : Bool :=
+  match evalExpr (fun _ => none) Sealean.Mem.empty e with
+  | .ok (.ptr 0 0) => true
+  | _ => false
+
 /-- The checker accepts the single-function program. -/
 private def programOK (f : SFunc) : Bool := checkProgram (oneFunc f)
 
@@ -481,6 +494,50 @@ private def postIncValueRunRow : IO (Except String Unit) := do
   catch e =>
     pure (.error s!"cannot read {path}: {e}")
 
+/-- Null-pointer constants convert to `.ptr 0 0` and are falsy, a nonzero
+integer-to-pointer cast is refused, and the translated null fixture assigns and
+compares them as expected. -/
+private def nullPointerRunRow : IO (Except String Unit) := do
+  let direct : Except String Unit := do
+    expect (typed (.cast (.num 0 .int) (.ptr .u8)))
+      "cast of zero to a pointer is not typed"
+    expect (evalsNullPtr (.cast (.num 0 .int) (.ptr .u8)))
+      "cast of zero to a pointer does not evaluate to .ptr 0 0"
+    expect (!typed (.cast (.num 1 .int) (.ptr .u8)))
+      "nonzero integer-to-pointer cast is accepted"
+    expect (evalInt (.un .not (.cast (.num 0 .int) (.ptr .u8)) .int) 1)
+      "the null pointer is not false under logical not"
+  match direct with
+  | .error e => pure (.error e)
+  | .ok () =>
+    let path := "tests/coverage-c/units/admit-null-pointer-run.c.i"
+    try
+      let src ← IO.FS.readFile path
+      pure <| do
+        let tu ←
+          match parseUnit "units/null-pointer-run.c" src with
+          | .ok tu => pure tu
+          | .error e =>
+            throw s!"parse {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+        let p ←
+          match translateUnit tu with
+          | .ok p => pure p
+          | .error e =>
+            throw s!"translate {repr e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+        expect (checkProgram p) "checkProgram is false"
+        let some pv := p.funcs.find? (fun f => f.name = "p_value")
+          | throw "the translated program lacks p_value"
+        let some pn := p.funcs.find? (fun f => f.name = "p_is_null")
+          | throw "the translated program lacks p_is_null"
+        let some pnn := p.funcs.find? (fun f => f.name = "p_not_null")
+          | throw "the translated program lacks p_not_null"
+        expect (returnsNullPtr pv)
+          "p_value does not return the null pointer .ptr 0 0"
+        expect (returnsInt pn 1) "p_is_null does not return 1"
+        expect (returnsInt pnn 0) "p_not_null does not return 0"
+    catch e =>
+      pure (.error s!"cannot read {path}: {e}")
+
 private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   let mut t := t0
   t ← pureRow t "source-sizeof-values" sizeofValuesRow
@@ -502,6 +559,7 @@ private def runSource (t0 : Tally) : IO (Except UInt32 Tally) := do
   t ← pureRow t "source-array-decay" arrayDecayRow
   t ← pureRow t "source-array-element-reject" arrayElementRejectRow
   t ← pureRow t "source-post-inc-value-run" (← postIncValueRunRow)
+  t ← pureRow t "source-null-pointer-run" (← nullPointerRunRow)
   pure (.ok t)
 
 /-! ## Cabs differential helpers
@@ -925,6 +983,74 @@ private def postIncValueExpected : Program :=
                     (.assign (.var "x" .int) (.var "@post:10:8" .int)))))
                 (.ret (some (.var "y" .int))))) } ] }
 
+/-- Null pointer forms: a conditional null arm, a return of zero, pointer
+initializers, assignment and a null argument to `free`. -/
+private def nullPointerExpected : Program :=
+  { funcs :=
+    [ { name := "pick", ret := .ptr .u8,
+        params := [("c", .int), ("p", .ptr .u8)],
+        body := .ret (some
+          (.cond (.var "c" .int) (.var "p" (.ptr .u8))
+            (.cast (.num 0 .int) (.ptr .u8)) (.ptr .u8))) },
+      { name := "ret_zero", ret := .ptr .u8, params := [],
+        body := .ret (some (.cast (.num 0 .int) (.ptr .u8))) },
+      { name := "store", ret := .void, params := [],
+        body :=
+          .seq
+            (.seq
+              (.decl "p" (.ptr .u64)
+                (.cast (.num 0 .int) (.ptr .u64)))
+              (.seq
+                (.decl "v" (.ptr .void)
+                  (.cast (.num 0 .int) (.ptr .void)))
+                (.seq
+                  (.assign (.var "p" (.ptr .u64))
+                    (.cast (.num 0 .int) (.ptr .u64)))
+                  (.externCall "free"
+                    [.cast (.num 0 .int) (.ptr .void)] none))))
+            (.ret none) } ] }
+
+/-- The explicit-layout helper: null check and return, member store and
+address under `map_range`, an allocation return-call and release. -/
+private def helperExpected : Program :=
+  { funcs :=
+    [ { name := "store_upper", ret := .ptr .u64,
+        params := [("m", .ptr (.struct "map_range" 24 8)), ("n", .u64)],
+        body :=
+          .seq
+            (.ite
+              (.un .not
+                (.var "m" (.ptr (.struct "map_range" 24 8))) .int)
+              (.ret (some (.cast (.num 0 .int) (.ptr .u64))))
+              .skip)
+            (.seq
+              (.assign
+                (.index
+                  (.addrOfField
+                    (.var "m" (.ptr (.struct "map_range" 24 8)))
+                    "upper" 0 (.ptr .u64))
+                  (.num 0 .int) .u64)
+                (.var "n" .u64))
+              (.ret (some
+                (.addrOfField
+                  (.var "m" (.ptr (.struct "map_range" 24 8)))
+                  "upper" 0 (.ptr .u64))))) },
+      { name := "alloc_range", ret := .ptr .u64, params := [("n", .u64)],
+        body := .block (.seq
+          (.decl "@ret:malloc:8:60" (.ptr .void) (.undef (.ptr .void)))
+          (.seq
+            (.externCall "malloc"
+              [.arith .mul (.var "n" .u64) (.num 24 .int) .u64]
+              (some ("@ret:malloc:8:60", .ptr .void)))
+            (.ret (some
+              (.var "@ret:malloc:8:60" (.ptr .void)))))) },
+      { name := "release", ret := .void,
+        params := [("p", .ptr .u64)],
+        body :=
+          .seq
+            (.externCall "free" [.var "p" (.ptr .u64)] none)
+            (.ret none) } ] }
+
 private def admitRow (path : String) (expected : Program) (src : String) :
     Except String Unit := do
   let p ← translateSource path src
@@ -967,7 +1093,9 @@ private def admitUnits : List AdmitUnit :=
     { row := "admit-combined", file := "admit-combined.c.i", expected := combinedExpected },
     { row := "admit-update-arms", file := "admit-update-arms.c.i", expected := updateArmsExpected },
     { row := "admit-pointer-sub", file := "admit-pointer-sub.c.i", expected := pointerSubExpected },
-    { row := "admit-post-inc-value", file := "admit-post-inc-value.c.i", expected := postIncValueExpected } ]
+    { row := "admit-post-inc-value", file := "admit-post-inc-value.c.i", expected := postIncValueExpected },
+    { row := "admit-null-pointer", file := "admit-null-pointer.c.i", expected := nullPointerExpected },
+    { row := "admit-helper", file := "admit-helper.c.i", expected := helperExpected } ]
 
 private structure RefusalUnit where
   row : String

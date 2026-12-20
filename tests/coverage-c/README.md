@@ -21,8 +21,8 @@ row failure and 2 on a usage or setup error.
 
 | group | input | what a row asserts |
 | --- | --- | --- |
-| `--source` | constructed `SExpr`/`SStmt` terms, one untyped `UFunc` for the `.assignOp` typing row, and the translated `units/admit-post-inc-value.c.i` fixture | typing through `checkExpr`/`checkProgram`/`inferProgram`, execution through `evalExpr`/`sRunFun`, and the named fault |
-| `--admit` | `units/*.c.i` | `parseUnit` then `translateUnit`; the admit rows compare the whole `Program` to a literal, the refusal rows pin the error kind and construct |
+| `--source` | constructed `SExpr`/`SStmt` terms, one untyped `UFunc` for the `.assignOp` typing row, and the translated `units/admit-post-inc-value.c.i` and `units/admit-null-pointer-run.c.i` fixtures | typing through `checkExpr`/`checkProgram`/`inferProgram`, execution through `evalExpr`/`sRunFun`, and the named fault |
+| `--admit` | `units/*.c.i` | `parseUnit` then `translateUnit`; the admit rows compare the whole `Program` to a literal (including null-pointer forms and the registered-field helper), the refusal rows pin the error kind and construct |
 | `--cabs` | `tests/oracle/cabs/*.cabs.json` | `CabsDiff.parseJson` then `CabsDiff.tagCounts`, compared with the pinned histogram; three rows inspect decoded structure |
 | `--controls` | constructed terms and the decoded fixture | the accepting and rejecting arms of a rule, plus one perturbed count |
 | `--docs` | `docs/planning/c-coverage.md` | every recorded rule name and boundary word, with an in-memory deletion control |
