@@ -285,11 +285,13 @@ private def reasonOf (e : TranslateError) : String :=
   if e.detail.isEmpty then e.construct else e.detail
 
 /-- The translation context: the supplied layout registry, the unit's typedef
-environment, and the optional extern contract registry. -/
+environment, the optional extern contract registry, and the return types of the
+functions the unit defines. -/
 private structure TransCtx where
   layout : LayoutRegistry
   env : List TypedefEntry
   extern : Option ExternRegistry := none
+  funcReturns : List (String × STy) := []
 
 /-! ## Type specifiers -/
 
@@ -1203,6 +1205,63 @@ private def hasDirectObjectDecl : List cabs_statement → Bool
   | .CabsStatement _ _ (.CabsSdecl (.Declaration_base _ _ (_ :: _))) :: _ => true
   | _ :: rest => hasDirectObjectDecl rest
 
+/-- The return type of a library or extern-registry call: the frozen `libSig`
+result when the name is in that table, otherwise the supplied registry's entry
+result. -/
+private def externReturnType? (ctx : TransCtx) (name : String) : Option STy :=
+  match libSig name with
+  | some (_, ret) => some ret
+  | none =>
+    match ctx.extern with
+    | some R => (R.lookup name).map (fun e => e.contract.result)
+    | none => none
+
+/-- The return type of a program function the unit defines, from the prepass
+over the external declarations. -/
+private def programReturnType? (ctx : TransCtx) (name : String) : Option STy :=
+  (ctx.funcReturns.find? (fun p => p.1 = name)).map (·.2)
+
+/-- A `return` expression: a direct call to an identifier is lowered to
+existing untyped statement forms with its argument hoists around it. A
+non-void result is bound by a fresh scoped temporary `@ret:<callee>:<line>:<col>`
+and returned; a void result is the call followed by a value-less return. An
+undefined or prototype-only program callee stays refused as `CabsEcall`, a
+non-identifier callee as `CabsEcall`, and call attributes as `Attrs`. -/
+private def translateReturnExpr (ctx : TransCtx) (e : cabs_expression) :
+    Except TranslateError UStmt :=
+  match e with
+  | .CabsExpression cloc (.CabsEcall f args attrs) =>
+    match f with
+    | .CabsExpression _ (.CabsEident id) =>
+      if noAttrs attrs then do
+        let name := idName id
+        let ret : STy ←
+          match externReturnType? ctx name with
+          | some t => pure t
+          | none =>
+            match programReturnType? ctx name with
+            | some t => pure t
+            | none =>
+              unsupportedAt "CabsEcall" cloc
+                s!"return call to undefined function {name}"
+        let (hoists, args') ← translateCallArgs ctx cloc args
+        let callStmt (dest : Option VarName) : UStmt :=
+          if isExternCall ctx name then .externCall name args' dest
+          else .call name args' dest
+        if ret = .void then
+          pure (wrapHoists (hoists ++ [callStmt none, .ret none]))
+        else
+          let (_, line, col) := posOf cloc
+          let tmp := s!"@ret:{name}:{line}:{col}"
+          pure (wrapHoists (hoists ++
+            [.declUninit tmp ret, callStmt (some tmp),
+              .ret (some (.var tmp))]))
+      else unsupportedAt "Attrs" cloc "call attribute"
+    | _ => unsupportedAt "CabsEcall" cloc "call callee"
+  | _ => do
+    let e' ← translateExpr ctx e
+    pure (.ret (some e'))
+
 private def translateStmt (ctx : TransCtx) (top : Bool) :
     cabs_statement → Except TranslateError UStmt
   | .CabsStatement loc attrs body =>
@@ -1243,9 +1302,7 @@ private def translateStmt (ctx : TransCtx) (top : Bool) :
         let b' ← translateStmt ctx false b
         pure (UStmt.forLoop init' c' post' b')
       | .CabsSreturn none => pure (.ret none)
-      | .CabsSreturn (some e) => do
-        let e' ← translateExpr ctx e
-        pure (.ret (some e'))
+      | .CabsSreturn (some e) => translateReturnExpr ctx e
       | .CabsSdecl d =>
         if top then translateDecl ctx loc d
         else unsupportedAt "CabsSdecl" loc "declaration inside a nested statement"
@@ -1388,6 +1445,34 @@ private def translateExternal (ctx : TransCtx) :
     | other =>
       unsupportedAt (externalConstruct other) .unknown "external declaration"
 
+/-- The return types of the functions a unit defines, in declaration order,
+for return-call lowering. A read-only prepass that mirrors the main walk's
+typedef environment; prepass errors are ignored so the main walk keeps its
+error order and diagnostics. -/
+private partial def collectFuncReturns (ctx : TransCtx) :
+    List external_declaration → List (String × STy)
+  | [] => []
+  | d :: rest =>
+    match d with
+    | .EDecl_func (.FunDef loc _attrs specs dcl _body) =>
+      let found :=
+        match baseTypeOf ctx specs loc with
+        | .ok base =>
+          match functionShape ctx base loc dcl with
+          | .ok (name, ret, _) => [(name, ret)]
+          | .error _ => []
+        | .error _ => []
+      found ++ collectFuncReturns ctx rest
+    | .EDecl_decl (.Declaration_base _attrs specs ids) =>
+      if hasStorage specs.storage_classes .SC_typedef then
+        match translateTypedefs ctx specs ids with
+        | .ok entries =>
+          collectFuncReturns { ctx with env := ctx.env ++ entries } rest
+        | .error _ => collectFuncReturns ctx rest
+      else
+        collectFuncReturns ctx rest
+    | _ => collectFuncReturns ctx rest
+
 /-! ## Entry point -/
 
 /-- Translate one Cabs translation unit under an optional extern registry,
@@ -1397,7 +1482,10 @@ private def translateUnitCore (L : LayoutRegistry) (extern? : Option ExternRegis
   let ds ←
     match tu with
     | .TUnit ds => pure ds
-  let (_, fs) ← translateExternal { layout := L, env := [], extern := extern? } ds
+  let funcReturns := collectFuncReturns
+    { layout := L, env := [], extern := extern? } ds
+  let (_, fs) ← translateExternal
+    { layout := L, env := [], extern := extern?, funcReturns := funcReturns } ds
   let us := fs.map (fun f => f.fn)
   let loc := match fs with
     | f :: _ => f.loc
