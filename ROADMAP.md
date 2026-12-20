@@ -28,6 +28,18 @@ renamed symbols are recorded.
 SPLIT owns the build-route contract fixture under `tests/build/` for the
 documented `SealeanCore` and `SealeanAll` commands.
 
+The LeanIn #277 readiness findings extend the downstream sequential-helper
+route in this release. EXTC adds a C-text route for declared opaque externs and
+consumes registry-aware source semantics through `Sealean.External`.
+CONTRACT exposes a postcondition-bearing sequential contract with public
+source-run and determinism lemmas. PARTIAL supports sound partial and
+non-returning extern contracts for panic/abort paths. SUBSET extends the
+admitted C subset for representative explicit-layout helpers and documents
+mechanical normalization for excluded structural forms. ABI adds a
+compiler-checked layout conformance harness for `LayoutRegistry` tables.
+These items remain single-thread; they add no concurrency, weak-memory,
+libuv, OS or Lean-runtime semantics.
+
 No theorem statements or runtime behavior change. The release metadata item
 records version 0.3.0 and the new core/full build commands after the split.
 
@@ -186,13 +198,147 @@ records version 0.3.0 and the new core/full build commands after the split.
       "commit": "build: split the Lake targets into core and project layers"
     },
     {
+      "id": "EXTC",
+      "title": "Expose a C-text route for opaque extern contracts and registry-aware theorem consumption",
+      "outcome": "A source-pinned or candidate C helper containing calls to declared opaque primitives translates through Sealean.External without manually constructed `.externCall` AST nodes; the external theorem/composition surface consumes the registry-aware semantics and preserves named assumptions and the trust boundary, while existing #11/#14 interfaces remain usable.",
+      "dependsOn": [],
+      "ownedPaths": [
+        "Sealean/C/Frontend/Translate.lean",
+        "Sealean/C/Source/PinnedSlice.lean",
+        "Sealean/C/Source/Candidate.lean",
+        "Sealean/C/Source/SourceRun.lean",
+        "Sealean/External/",
+        "tests/external/",
+        "docs/contract-interface.md",
+        "docs/pinned-slice.md",
+        "docs/candidate-importer.md"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "external-only fixture translates a C helper calling a declared opaque primitive through the C-text route with no manual externCall construction",
+        "consumed theorem and composeExternal output list the named assumption in the trust boundary; no path silently drops it",
+        "existing tests/external/check.sh, tests/candidate/check.sh and tests/public-contract/check.sh remain green",
+        "no concurrency, weak-memory or runtime semantics added"
+      ],
+      "commit": "source: add a C-text route for opaque extern contracts"
+    },
+    {
+      "id": "CONTRACT",
+      "title": "Expose a postcondition-bearing sequential contract and source-run lemmas through Sealean.External",
+      "outcome": "Sealean.External exposes a stable sequential contract carrying pre-state, post-state/result, heap footprint, fault and assumption clauses, plus public source-run and determinism lemmas needed to normalize it; an external-only fixture proves a functional postcondition for a helper slice without importing internal Compose modules and preserves postcondition and footprint through composition.",
+      "dependsOn": [
+        "EXTC"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/SourceRun.lean",
+        "Sealean/C/Source/Compose.lean",
+        "Sealean/External/",
+        "tests/external/",
+        "docs/contract-interface.md"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "external-only fixture proves a helper slice's heap/functional postcondition with axioms in the allowed set and imports no internal module",
+        "public source-run/determinism lemmas normalize the contract through Sealean.External",
+        "composeExternal retains postcondition and footprint metadata",
+        "existing external checks remain green"
+      ],
+      "commit": "source: expose postcondition-bearing sequential contracts"
+    },
+    {
+      "id": "PARTIAL",
+      "title": "Support partial and non-returning extern contracts for panic and abort paths",
+      "outcome": "Opaque and modeled extern contracts support sound partial/non-returning outcomes without a false returning realization; a downstream helper can declare a non-returning panic/abort primitive and either prove its branch unreachable under the admitted precondition or obtain a sound partial outcome, with trust-boundary assumptions preserved.",
+      "dependsOn": [
+        "EXTC",
+        "CONTRACT"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Source/ExternContract.lean",
+        "Sealean/C/Source/Exec.lean",
+        "Sealean/C/Source/Typing.lean",
+        "Sealean/C/Source/SourceRun.lean",
+        "Sealean/External/",
+        "tests/external/",
+        "docs/contract-interface.md",
+        "docs/c-semantics.md"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "sound non-returning and partial extern contract constructors; `post := False` is not realizable by a returning witness",
+        "downstream fixture declares panic/abort primitive and proves unreachability or sound partial outcome",
+        "trust-boundary assumption list and allowed-axiom checks remain enforced",
+        "existing realizable contracts and tests/external/check.sh remain green"
+      ],
+      "commit": "source: support partial and non-returning extern contracts"
+    },
+    {
+      "id": "SUBSET",
+      "title": "Extend the admitted C subset for real explicit-layout helpers",
+      "outcome": "Representative explicit-layout helper slices import with no source edits or a documented mechanical normalization: null-pointer constants/assignment, void fall-off or its normalized form, expression-position post-increment, return of a call, string arguments to unresolved calls where sound, and the allocator extern route are handled; structural forms such as struct definitions, `_Atomic`, pointer depth two and dot member access are clearly documented with stable named diagnostics and a normalization rule.",
+      "dependsOn": [
+        "PARTIAL"
+      ],
+      "ownedPaths": [
+        "Sealean/C/Frontend/Cabs.lean",
+        "Sealean/C/Frontend/Lexer.lean",
+        "Sealean/C/Frontend/Parser.lean",
+        "Sealean/C/Frontend/Translate.lean",
+        "Sealean/C/Source/Typing.lean",
+        "tests/frontend/",
+        "tests/parser/",
+        "tests/candidate/",
+        "tests/coverage-c/",
+        "docs/planning/c-frontend.md",
+        "docs/planning/c-coverage.md",
+        "docs/c-work.md"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "positive fixtures cover the admitted small forms and representative explicit-layout helper patterns including a member address/store and allocation route",
+        "each deliberately excluded structural form has a stable named diagnostic and a documented mechanical normalization rule",
+        "targeted frontend, parser, candidate and coverage checks remain green",
+        "no claim that the frontend adapter is proved"
+      ],
+      "commit": "source: extend the admitted C subset for explicit-layout helpers"
+    },
+    {
+      "id": "ABI",
+      "title": "Add a compiler-checked ABI layout conformance harness",
+      "outcome": "A checkable harness compiles a target C probe for a supplied layout table and compares sizeof/offsetof results, rejecting a wrong size or offset with a named mismatch and recording the compiler/target identity; a downstream fixture demonstrates checking a sync_sem_t-like layout against a compiler and documenting the resulting ABI assumption in its trust boundary.",
+      "dependsOn": [],
+      "ownedPaths": [
+        "tools/layout_abi.sh",
+        "tests/layout-abi/",
+        "docs/planning/layout-abi.md"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "harness accepts a matching layout and rejects a deliberately wrong size/offset with a named diagnostic",
+        "fixture records compiler target and flags and checks a sync_sem_t-like table",
+        "documentation states the ABI assumption and that Lean layout tables remain trusted inputs",
+        "no change to Lean semantics or core behavior"
+      ],
+      "commit": "tools: add a compiler-checked ABI layout harness"
+    },
+    {
       "id": "REL",
       "title": "Prepare Sealean 0.3.0 release metadata",
       "outcome": "lakefile.toml declares version 0.3.0 and docs/releases/0.3.0.md records the core boundary, build targets, included items, theorem and axiom boundaries, and full gate status; README links the release record; the collector is ready to tag v0.3.0 after merge.",
       "dependsOn": [
         "CORE",
         "PILOT",
-        "SPLIT"
+        "SPLIT",
+        "EXTC",
+        "CONTRACT",
+        "PARTIAL",
+        "SUBSET",
+        "ABI"
       ],
       "ownedPaths": [
         "lakefile.toml",
