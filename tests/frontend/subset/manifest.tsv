@@ -1,0 +1,4 @@
+row	fixture	expect	kind	construct	file	line	col
+string-arg	subset/string-arg.c	admit	-	-	-	-	-
+string-arg-unsound	subset/string-arg-unsound.c	refuse	typeError	inferProgram	subset/string-arg-unsound.c	2	1
+string-arg-undefined	subset/string-arg-undefined.c	refuse	typeError	inferProgram	subset/string-arg-undefined.c	1	1

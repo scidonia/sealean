@@ -1,7 +1,7 @@
 /-
   Driver for the Cabs-to-source translation.
 
-  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --directives | --help]
+  usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --docs | --directives | --help]
 
   `--admit` parses `units/signature.c.i` and `units/admitted.c.i`, translates
   them, and checks the emitted functions' names, return types and parameter
@@ -19,6 +19,10 @@
   that the source checker accepts, requires the program checker to refuse a
   literal annotated with the wrong type, and requires the structural
   comparator to reject the perturbed unit.
+  `--subset` reads `subset/manifest.tsv` and runs each listed fixture: an
+  admitted fixture parses, translates to its expected program and passes the
+  source checker, and a refused fixture parses and has its translation refused
+  at the manifest's kind, constructor and position.
   `--docs` reads `refusal/manifest.tsv` and `docs/planning/c-frontend.md` and
   requires the page to state every distinct manifest construct, every admitted
   C spelling, and every `STy` constructor name the adapter uses; a control
@@ -30,7 +34,7 @@
   `Translate.translateUnit`, and requires each manifest refusal to carry its
   manifest kind, construct and mapped position.
 
-  With no argument all six groups run. Rows are `PASS <row>` or
+  With no argument all seven groups run. Rows are `PASS <row>` or
   `FAIL <row>: <detail>`; the run ends with `N passed, M failed`. Exit status:
   0 when every row passed, 1 on a row failure, 2 on a usage or setup error.
 -/
@@ -79,6 +83,7 @@ private inductive Mode where
   | unit
   | refusals
   | controls
+  | subset
   | docs
   | directives
 
@@ -87,14 +92,15 @@ private inductive Request where
   | run (modes : List Mode)
 
 private def usage : String :=
-  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --docs | --directives | --help]"
+  "usage: TranslateRun.lean [--admit | --unit | --refusals | --controls | --subset | --docs | --directives | --help]"
 
 private def parseArgs : List String → Except String Request
-  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .docs, .directives])
+  | [] => .ok (.run [.admit, .unit, .refusals, .controls, .subset, .docs, .directives])
   | ["--admit"] => .ok (.run [.admit])
   | ["--unit"] => .ok (.run [.unit])
   | ["--refusals"] => .ok (.run [.refusals])
   | ["--controls"] => .ok (.run [.controls])
+  | ["--subset"] => .ok (.run [.subset])
   | ["--docs"] => .ok (.run [.docs])
   | ["--directives"] => .ok (.run [.directives])
   | ["--help"] => .ok .help
@@ -1341,6 +1347,138 @@ private def runDirectives (t0 : Tally) : IO (Except UInt32 Tally) := do
   | _, _, .error e, _ => IO.eprintln s!"setup: {e}"; pure (.error 2)
   | _, _, _, .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
 
+/-! ## subset rows
+
+The subset fixtures exercise the admitted forms and the typing-enforced
+refusals the adapter's source subset promises. Each row is named in
+`subset/manifest.tsv`: an `admit` row must parse, translate to its expected
+program and pass the source checker; a `refuse` row must parse and have its
+translation refused at the manifest's kind, constructor and position. -/
+
+private structure SubsetRow where
+  row : String
+  fixture : String
+  expect : String
+  kind : String
+  construct : String
+  file : String
+  line : Nat
+  col : Nat
+
+private def subsetManifestPath : String :=
+  "tests/frontend/subset/manifest.tsv"
+
+private def parseSubsetRow (text : String) : Except String SubsetRow :=
+  match text.splitOn "\t" with
+  | [row, fixture, expect, kind, construct, file, lineNo, colNo] =>
+    if expect == "admit" then
+      if kind == "-" && construct == "-" && file == "-" &&
+          lineNo == "-" && colNo == "-" then
+        .ok { row, fixture, expect, kind := "", construct := "",
+              file := "", line := 0, col := 0 }
+      else
+        .error s!"admit row {row} has non-placeholder refusal fields"
+    else if expect == "refuse" then
+      match lineNo.toNat?, colNo.toNat? with
+      | some line, some col =>
+        if row.isEmpty || fixture.isEmpty || kind.isEmpty ||
+            construct.isEmpty || file.isEmpty || line == 0 || col == 0 then
+          .error s!"malformed subset row {row}"
+        else
+          .ok { row, fixture, expect, kind, construct, file, line, col }
+      | _, _ => .error s!"malformed position in subset row {row}"
+    else
+      .error s!"unknown subset expectation {expect} in row {row}"
+  | _ => .error s!"malformed subset row: {text}"
+
+/-- The expected program of the admitted subset fixtures, by row name. -/
+private def expectedSubsetProgram : String → Option Program
+  | "string-arg" =>
+    some
+      { funcs :=
+        [ { name := "log_msg", ret := .void,
+            params := [("msg", .ptr .u8)],
+            body := .skip },
+          { name := "notify", ret := .void, params := [],
+            body := .block (.seq
+              (.declArray "@str:2:29" .u8 3
+                (some [.num 104 .int, .num 105 .int, .num 0 .int]))
+              (.call "log_msg"
+                [.addrOfIndex (.var "@str:2:29" (.array .u8 3))
+                  (.num 0 .int) (.ptr .u8)]
+                none)) } ] }
+  | _ => none
+
+private def subsetAdmitRow (row : SubsetRow) (src : String) :
+    Except String Unit := do
+  let tu ←
+    match parseUnit row.fixture src with
+    | .ok tu => pure tu
+    | .error e =>
+      throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+  let p ←
+    match translateUnit tu with
+    | .ok p => pure p
+    | .error e =>
+      throw s!"translate {errorKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col} {e.detail}"
+  if !checkProgram p then
+    throw "checkProgram is false"
+  match expectedSubsetProgram row.row with
+  | some expected =>
+    if p != expected then
+      throw s!"translated program differs from the expected program: {repr p}"
+    else pure ()
+  | none => throw s!"no expected program defined for subset row {row.row}"
+
+private def subsetRefuseRow (row : SubsetRow) (src : String) :
+    Except String Unit := do
+  match parseUnit row.fixture src with
+  | .error e =>
+    throw s!"parse {parseKindName e.kind} construct={e.construct} at {e.file}:{e.line}:{e.col}"
+  | .ok tu =>
+    match translateUnit tu with
+    | .ok _ => throw "snippet translated instead of refusing"
+    | .error e =>
+      let observed :=
+        s!"{errorKindName e.kind} {e.construct} at {e.file}:{e.line}:{e.col}"
+      let wanted :=
+        s!"{row.kind} {row.construct} at {row.file}:{row.line}:{row.col}"
+      if errorKindName e.kind != row.kind then
+        throw s!"kind: observed {observed}, wanted {wanted}"
+      else if e.construct != row.construct then
+        throw s!"construct: observed {observed}, wanted {wanted}"
+      else if e.file != row.file || e.line != row.line || e.col != row.col then
+        throw s!"position: observed {observed}, wanted {wanted}"
+      else if e.detail.isEmpty then
+        throw "refusal detail is empty"
+      else pure ()
+
+private def checkSubsetRow (row : SubsetRow) : IO (Except String Unit) := do
+  let path := "tests/frontend/" ++ row.fixture ++ ".i"
+  match (← readFileOr path) with
+  | .error e => pure (.error e)
+  | .ok src =>
+    pure (if row.expect == "admit" then subsetAdmitRow row src
+          else subsetRefuseRow row src)
+
+private def runSubset (t0 : Tally) : IO (Except UInt32 Tally) := do
+  match (← readFileOr subsetManifestPath) with
+  | .error e => IO.eprintln s!"setup: {e}"; pure (.error 2)
+  | .ok text =>
+    let data := (text.splitOn "\n").drop 1 |>.filter (fun l => !l.isEmpty)
+    if data.isEmpty then
+      let t ← failRow t0 "subset manifest"
+        "no rows in tests/frontend/subset/manifest.tsv"
+      pure (.ok t)
+    else do
+      let mut t := t0
+      for line in data do
+        match parseSubsetRow line with
+        | .error e => t ← failRow t "subset manifest" e
+        | .ok row =>
+          t ← pureRow t ("subset-" ++ row.row) (← checkSubsetRow row)
+      pure (.ok t)
+
 end TranslateRun
 
 def main (args : List String) : IO UInt32 := do
@@ -1369,6 +1507,10 @@ def main (args : List String) : IO UInt32 := do
         | .error code => return code
       | .controls =>
         match (← TranslateRun.runControls t) with
+        | .ok t' => t := t'
+        | .error code => return code
+      | .subset =>
+        match (← TranslateRun.runSubset t) with
         | .ok t' => t := t'
         | .error code => return code
       | .docs =>

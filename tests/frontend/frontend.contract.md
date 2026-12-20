@@ -225,7 +225,8 @@ rows pin the statement and `for`-clause positions, `sizeof-type`, `alignof` and
 `char-const` are refused operands, and `init-list` is a two-element scalar
 list. With no mode argument the harness runs every group the driver knows: the
 two admit rows, the seven unit rows, the 65 refusal rows above, the three
-controls and the docs row, plus the 23 directive rows in F6.
+controls, the three subset rows in F7 and the docs row, plus the 23 directive
+rows in F6.
 The driver's assertions for each row, in order:
 
 1. the snippet is readable and `parseUnit <file>` returns `ok`;
@@ -427,8 +428,8 @@ internal function.
 | --- | --- |
 | `tests/frontend/refusal/manifest.tsv` | the row table the construct tokens are derived from: one column header and 65 data rows, carrying 48 distinct `construct` values in row order |
 | `docs/planning/c-frontend.md` | the normative page under test: 1,181 lines, 66,924 bytes, sha256 `6c30c3a07d46dfdae16a4536bd7314c7cbc232593a33c8ceca01776f5b8d7650` |
-| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `7cf7002a8988ce6e432ec8fa3216d3703d2a66751db5047ce6b84f4d85dde3f1`) |
-| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `e99c6415bdc336a06c203b4d459d479804ba4015fdad2b4b52e696088e435f76`) |
+| `tests/frontend/TranslateRun.lean` | the row: `docsPagePath`, `admittedCSpellings`, `styNames`, `manifestConstructs`, `requiredDocsTokens`, `missingTokens`, `removeFirstSubstring`, `docsPageRow`, `runDocs` (sha256 `b571cd6a1f89ad686d62ea6e02865202ee6bbf74c4de93f850c0e26d594e5881`) |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, then runs the driver (sha256 `8e4bc2f8f8d3523380fe3a3b2847129d6f920fc503cc71ab49f7dd71d9a3d337`) |
 | `Sealean/C/Frontend/Translate.lean` | the adapter whose page the row documents (read-only here) |
 | `Sealean/C/Frontend/Parser.lean` | read-only; fixes which constructs can reach the adapter |
 
@@ -552,10 +553,11 @@ and the total line is `23 passed, 0 failed`. The rows are:
 
 A failed row prints `FAIL <row>: <detail>` on stderr, the run's total reports
 the row as failed, and the harness exits 1; an unreadable fixture, unreadable
-manifest or build failure exits 2. The existing group totals are unchanged:
-`--admit` 2, `--unit` 7, `--refusals` 65, `--controls` 3 and `--docs` 1. With
-no mode argument the harness runs every group the driver knows, including the
-directive group, and the total is `101 passed, 0 failed`.
+manifest or build failure exits 2. The group totals are `--admit` 2, `--unit`
+7, `--refusals` 65, `--controls` 3, `--subset` 3, `--docs` 1 and
+`--directives` 23. With no mode argument the harness runs every group the
+driver knows, including the subset and directive groups, and the total is
+`104 passed, 0 failed`.
 
 **Focused command** (from the repository root):
 
@@ -579,7 +581,108 @@ The directive rows are described in detail in `tests/frontend/directive.contract
 under D1–D5. This section is documentation and gates nothing: `--directives`
 never reads this file.
 
+### F7 — subset rows (`--subset`)
+
+The subset fixtures: admitted forms translate to their expected `Program` and
+pass the source checker, and typing-enforced refusals parse but translate to a
+`typeError` at the caller's definition. The mode pairs the positive form with
+its unsound counterpart and an undefined callee, so the string-argument path
+proves both acceptance and refusal rather than refusing everything.
+
+**Actor.** A developer running the frontend harness from the repository root.
+
+**External boundary.** The process boundary of `bash tests/frontend/check.sh
+--subset`. The observable is the command's exit status, its stdout rows and its
+stderr failure lines. The harness builds `Sealean.C.Frontend.Parser`,
+`Sealean.C.Frontend.Translate` and `Sealean.C.Source.Program`, stages the
+read-only `tests/parser/CabsDiff.lean` olean, and runs `lake env lean --run
+tests/frontend/TranslateRun.lean --subset`; the driver reads the manifest and
+each fixture, parses, translates, checks or compares and prints the rows. The
+rows are never phrased as a call to `translateCallArgs`, `translateStringArg`
+or any other internal function.
+
+**Inputs.**
+
+| path | role |
+| --- | --- |
+| `tests/frontend/subset/manifest.tsv` | the row table: a header line plus three tab-separated data rows, columns `row fixture expect kind construct file line col` |
+| `tests/frontend/subset/string-arg.c.i` | the admitted fixture: `void log_msg(unsigned char *msg) { }` and `void notify(void) { log_msg("hi"); }` |
+| `tests/frontend/subset/string-arg-unsound.c.i` | the unsound-parameter fixture: `void takes(unsigned long n) { }` and `void notify(void) { takes("hi"); }` |
+| `tests/frontend/subset/string-arg-undefined.c.i` | the undefined-callee fixture: `void notify(void) { missing("hi"); }` |
+| `tests/frontend/TranslateRun.lean` | `parseSubsetRow`, `expectedSubsetProgram`, `subsetAdmitRow`, `subsetRefuseRow`, `checkSubsetRow`, `runSubset` and the three rows |
+| `tests/frontend/check.sh` | the harness: builds the three modules, stages the decoder, passes `--subset` to the driver |
+| `Sealean/C/Frontend/Translate.lean` | the subject under test (`translateCallArgs` lowering and `translateUnit`) |
+| `Sealean/C/Frontend/Parser.lean` | read-only input; fixes which constructs can reach `translateUnit` at all |
+
+**Manifest semantics.** `row` is the row name, printed as `PASS subset-<row>`;
+`fixture` is the path stem read as `tests/frontend/<fixture>.i` and passed to
+`parseUnit`; `expect` is `admit` or `refuse`. An `admit` row carries `-` in
+every refusal column; a `refuse` row carries `kind` (`typeError`), `construct`
+(`inferProgram`) and the exact `file`, `line` and `col` the translation error
+must report. The driver drops the header line, ignores blank lines, and treats
+every remaining line as one row; a malformed line prints `FAIL subset manifest:
+<detail>` and fails the run.
+
+**Observable outcome.** The command exits 0, stdout carries `PASS
+subset-string-arg`, `PASS subset-string-arg-unsound` and `PASS
+subset-string-arg-undefined`, and the total line is `3 passed, 0 failed`. The
+driver's assertions are:
+
+1. **`subset-string-arg`** — `parseUnit "subset/string-arg.c"` returns `ok tu`;
+   `translateUnit tu` returns `ok p`; `checkProgram p` is true; and `p` equals
+   the expected program:
+   - `log_msg : void → [(msg, .ptr .u8)]` with body `.skip`;
+   - `notify : void → []` with body
+     `.block (.seq (.declArray "@str:2:29" .u8 3 (some [.num 104 .int,
+     .num 105 .int, .num 0 .int])) (.call "log_msg" [.addrOfIndex
+     (.var "@str:2:29" (.array .u8 3)) (.num 0 .int) (.ptr .u8)] none))`.
+   The hoisted byte array is the character bytes of `"hi"` plus the terminating
+   NUL, and the argument is the address of its first element; the callee's
+   pointer parameter accepts it and `checkProgram` confirms the emitted term.
+2. **`subset-string-arg-unsound`** — `parseUnit "subset/string-arg-unsound.c"`
+   returns `ok tu`; `translateUnit tu` returns an error whose kind is
+   `.typeError`, construct is `inferProgram`, file is
+   `subset/string-arg-unsound.c`, line is 2, column is 1 (the `notify`
+   definition), and detail is non-empty. The fixture's callee takes an integer
+   parameter, which the hoisted `&name[0]` pointer argument cannot satisfy, so
+   source typing refuses it.
+3. **`subset-string-arg-undefined`** — `parseUnit
+   "subset/string-arg-undefined.c"` returns `ok tu`; `translateUnit tu` returns
+   an error whose kind is `.typeError`, construct is `inferProgram`, file is
+   `subset/string-arg-undefined.c`, line is 1, column is 1 (the `notify`
+   definition), and detail is non-empty. A string argument does not admit an
+   undefined callee: the call name must still resolve to a program function.
+
+A failed row prints `FAIL subset-<row>: <detail>` on stderr, the run's total
+reports the row as failed, and the harness exits 1. A returned program where a
+refusal is expected prints `snippet translated instead of refusing`; a kind,
+construct or position difference prints both sides as `<kind> <construct> at
+<file>:<line>:<col>`, prefixed by `kind:`, `construct:` or `position:`; an empty
+detail prints `refusal detail is empty`; an admit row with no expected program
+prints `no expected program defined for subset row <row>`. An unreadable
+fixture, unreadable manifest or build failure exits 2.
+
+**Focused command** (from the repository root):
+
+```sh
+bash tests/frontend/check.sh --subset
+```
+
+It needs Lean and the staged decoder only; no gcc, runtime, oracle, network or
+model is involved.
+
+**Mock shape.** None. The inputs are checked-in text files and the built
+library; the only boundaries are `check.sh` invoking `lake` and the driver
+reading the fixtures and manifest. There is no clock, network, model, service
+or mutable global to fake.
+
+**Scope of this section.** It binds the `--subset` selection, the manifest and
+fixtures it reads, and the three subset rows. F1's `--admit` rows, F2's
+`--unit` rows, F3's `--refusals` rows, F4's `--controls` rows, F5's `--docs`
+row and F6's `--directives` rows keep their own contracts. This section is
+documentation and gates nothing: `--subset` never reads this file.
+
 This file is test-only documentation. It gates nothing: neither `--admit`,
-`--unit`, `--refusals`, `--controls`, `--docs` nor `--directives` reads it. It
-records the rows' contracts, including the behavior each row rules out, rather
-than executing them.
+`--unit`, `--refusals`, `--controls`, `--subset`, `--docs` nor `--directives`
+reads it. It records the rows' contracts, including the behavior each row
+rules out, rather than executing them.

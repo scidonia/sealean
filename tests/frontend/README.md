@@ -18,6 +18,13 @@ group drives `Parser.parseUnit` and `Translate.translateUnit` through
 `TranslateRun.lean --directives`; a no-argument run includes it alongside the
 other groups.
 
+`subset/` holds the checked-in fixtures for the additive `--subset` mode of
+`tests/frontend/check.sh`, listed in `subset/manifest.tsv` as `admit` and
+`refuse` rows, and described normatively in `tests/frontend/frontend.contract.md`
+under F7. The group drives `Parser.parseUnit` and `Translate.translateUnit`
+through `TranslateRun.lean --subset`; a no-argument run includes it alongside
+the other groups.
+
 ## Pinned values
 
 `units/json_parser.c.i`, `units/signature.c.i` and
