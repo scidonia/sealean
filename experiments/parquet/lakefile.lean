@@ -10,3 +10,6 @@ lean_lib ParquetSpec where
 
 lean_exe parquetCheck where
   root := `ParquetSpec.Main
+
+lean_exe parquetSql where
+  root := `ParquetSpec.SqlMain

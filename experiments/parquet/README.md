@@ -1,9 +1,10 @@
-# Parquet as a relation: bounded slice with dictionary and Snappy support
+# Parquet as a relation: bounded slice with dictionary, Snappy and SQL
 
 This directory is the concrete example for the CTT and Iris/ReLoC views: a
-Parquet file is treated as a relation, specified in Lean, and realized by a C
-reader. The subset is flat but covers the compression, dictionary, optional,
-row-group and page-version paths used by ordinary single-table Parquet files.
+Parquet file is treated as a relation, specified in Lean, realized by a C
+reader, and queried through a SQL model, parser and CLI. The subset is flat but
+covers the compression, dictionary, optional, row-group and page-version paths
+used by ordinary single-table Parquet files.
 
 The Parquet reader layout and test-writer conventions follow the sibling `sqrl`
 implementation (`sqrl/src/parquet` and its `write_parquet_bytes` test writer).
@@ -51,6 +52,52 @@ implementation (`sqrl/src/parquet` and its `write_parquet_bytes` test writer).
 - `ParquetSpec/Main.lean` is an executable that prints the same canonical
   relation text as the C driver.
 
+## SQL model, parser and CLI
+
+- `ParquetSpec/Sql.lean` defines the SQL value domain (`null`, Boolean, integer,
+  float, text and binary), SQL three-valued logic, the expression language,
+  `SELECT` queries, joins, grouping, sorting, limits and formatting. It maps a
+  `Relation` to a `SqlRelation` and implements `executeSelect` over a
+  `SqlCatalog`.
+- `ParquetSpec/SqlParser.lean` defines the token model, lexer and
+  recursive-descent parser for the SQL surface, returning `Except String
+  SelectQuery`. It rejects malformed SQL and unsupported clause keywords
+  instead of panicking.
+- `ParquetSpec/SqlMain.lean` is the Lean CLI executable `parquetSql`.
+- `ParquetSpec/SqlCheck.lean` contains compile-time `#guard` checks for parser
+  refusal, expression evaluation, ordering, grouping and CSV/JSON Lines output.
+- `c/sql.h`, `c/sql.c` and `c/sql_main.c` implement the same model in C over
+  the C Parquet table. `sql.c` contains the lexer, parser, evaluator, execution
+  and CSV/JSON Lines rendering; `sql_main.c` is the CLI driver.
+
+Supported SQL surface:
+
+- `SELECT [DISTINCT]`, wildcard and qualified wildcard (`t.*`), aliases.
+- `FROM` a named `--table` registration, a quoted Parquet path, or
+  `read_parquet('path')`, with optional aliases.
+- `[INNER] JOIN ... ON`, `LEFT [OUTER] JOIN ... ON`, `CROSS JOIN`, and comma
+  joins.
+- `WHERE`, `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX` with optional
+  `DISTINCT`, and `COUNT(*)`.
+- Scalar functions `LOWER`, `UPPER`, `TRIM`, `LENGTH`, `ABS`, `COALESCE`,
+  `NULLIF`, `CONCAT`, and `CAST` to Boolean, integer, floating, text or binary.
+- Expressions: `+ - * / %`, unary minus/plus, `||`, comparisons, `IS [NOT]
+  NULL`, `[NOT] BETWEEN`, `[NOT] IN (...)`, `[NOT] LIKE` with backslash
+  escapes, `AND`, `OR`, `NOT`.
+- `ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST]`, `LIMIT` and `OFFSET`.
+- SQL NULL follows three-valued logic: comparisons with NULL are NULL,
+  `IS NULL` is two-valued, aggregates ignore NULL, `COUNT(*)` counts rows, and
+  WHERE/ON keep only TRUE.
+
+Not supported: subqueries, CTEs, set operations, window functions, `CASE`,
+`RIGHT`/`FULL` joins, `ORDER BY` ordinals, and date/time types.
+
+CSV output has a header row, quotes fields containing comma, quote or newline,
+and writes NULL as an empty field. JSON Lines writes one object per row, with
+NULL as `null`, text escaped as JSON strings, binary as `X'hex'`, and floats
+with six fractional digits trimmed. Duplicate unqualified column names in a
+projection are emitted as named; use aliases to disambiguate them.
+
 ## C realization
 
 `c/parquet_read.c` and `c/parquet.h` implement the same subset with a dynamic
@@ -63,6 +110,39 @@ error message. `c/parquet_main.c` prints the canonical relation text.
 The C metadata parser allows up to 128 columns and 128 row groups, and bounds
 a single page or row-group decode at 4M values and a decompressed page at
 64 MB. The Lean parser has no fixed row or column bound.
+
+## Running SQL queries
+
+Build and run the C SQL CLI:
+
+```bash
+gcc -std=c11 -O2 experiments/parquet/c/parquet_read.c \
+  experiments/parquet/c/sql.c experiments/parquet/c/sql_main.c -lm \
+  -o /tmp/parquet_sql
+
+/tmp/parquet_sql --table people=/path/to/people.parquet \
+  --format csv \
+  "SELECT name, department FROM people WHERE active = true ORDER BY name"
+
+/tmp/parquet_sql --table people=/path/to/people.parquet \
+  --format jsonl \
+  "SELECT department, COUNT(*) AS n, AVG(salary) AS avg_salary
+   FROM people GROUP BY department ORDER BY department"
+```
+
+The Lean executable has the same options:
+
+```bash
+nix develop "path:$PWD" -c bash -c \
+  'cd experiments/parquet && lake exe parquetSql \
+    --table people=/path/to/people.parquet --format jsonl \
+    "SELECT name FROM people WHERE salary IS NOT NULL ORDER BY salary DESC LIMIT 3"'
+```
+
+Both CLIs accept SQL from `-c/--command`, from `-f/--file`, as a positional
+argument, or from standard input; `--format` is `csv` (default) or
+`jsonl`/`json`. `--table NAME=PATH` may be repeated, and a query can also use
+`FROM read_parquet('path')` or `FROM 'path'` directly.
 
 ## Differential corpus and checks
 
@@ -93,7 +173,9 @@ The script builds and runs the C reader with both `gcc` and `clang`, compares
 all fixtures to their expected relations, refuses empty and truncated files,
 and runs the Lean parser executable on the same fixtures and compares it to the
 same expected relations. It then builds the Lean development and its executable
-checks.
+checks, compiles the C SQL CLI with both compilers, compares C/Lean answers for
+CSV and JSON Lines queries over the fixtures and `people.parquet`, checks
+stdin/file input, and verifies invalid SQL and truncated Parquet are refused.
 
 ## Position relative to the theory views
 
