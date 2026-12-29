@@ -1,673 +1,753 @@
-# C source-semantics closure
+# Sealean specification views: CTT state-PER and Iris/ReLoc
 
-The source-level result at `78a9385` proves `json_parse_c_total_correct` over the
-elaborated, summary-backed semantics. This roadmap closes the remaining semantics
-gap: execute the shipped C translation unit in an independently specified C
-semantics and transport the public ABI theorem. The handoff is
-`docs/planning/sealean-c-semantics-closure-handoff-78a9385.md`.
+This roadmap develops two selectable specification views over one shared C
+semantics in Sealean. Both views use the same state model (heap plus current
+program value and control), the same exception-complete deterministic
+evaluation relation, the same C syntax and fault coverage, and the same
+compiler differential evidence. They differ in the semantic specification
+layer: a CTT view whose types are partial equivalence relations over states,
+and an Iris (or Semantic Type Theory) plus ReLoc view. A common `View`
+interface and a selection layer expose either view to downstream code, so
+feasibility can be compared within one tree without separate branches or
+divergent semantics.
 
-Retained contract: ABI revision 2, input `< 2^30` bytes, nesting depth 8,
-caller-owned tape with capacity at least two words and disjoint input/tape,
-committed count/prefix, input and caller-frame preservation, SeaLean's canonical
-`cReference` policy. The front end may remain trusted if named precisely. No
-Lean-LLVM or compiled-binary claim is included.
+The work reuses the existing source vocabulary in `Sealean.Core` and
+`Sealean.C.Source` and defines the shared view foundation and both views in new
+modules under `Sealean/Views/`. It makes no compiler, lowering, or machine-code
+claim, does not alter the existing `Sealean.Contracts` layer, and adds no Lake
+dependency. The shared evaluation relation accounts for the whole admitted C
+source syntax and every `Fault` constructor, and records a concrete extension
+obligation for each excluded C form.
 
-The header/ABI cleanup lands first so the source artifact is cut against the
-final header. S1 then fixes the independent source semantics and theorem type.
-S2 and S3 prove the first source call path and the reachable fragment; S4
-composes the eight helper transitions; S5 transports the public theorem; S7
-publishes the reproducible record. S4's lexer conjunct takes `jsonLexPreTape`,
-the prepared-tape precondition: `jsonLexPre` alone admits a tape whose header
-words are read-only, and a store cannot make them writable, so S4b carries the
-`Compose.lean` correction.
+Compiler fidelity is evidence, not an assumption. The shared differential
+harness compiles a pinned C corpus with gcc and clang under recorded flags,
+executes the native programs and the Lean evaluator, and compares normal
+results, memory effects, and exception or fault classes using a closed
+divergence vocabulary. A positive control must pass and a negative mutation
+control must fail. A mismatch is recorded as a finding and repaired in the
+shared evaluation relation before either view's accounting is closed.
 
-The per-item `commit` fields in the block below are planned squash subjects.
-This run delivered each item's own reviewed commits on a branch, so the history
-carries those subjects rather than the planned ones.
+Every accounting artifact reports the same axes used for downstream
+comparison: shared state and evaluation model; semantic base and resource
+theory; specification or relational judgment and compositionality; exception
+and divergence treatment; C syntax and fault coverage with excluded forms;
+compiler differential corpus and results; worked specifications; mechanized
+footprint (modules, lines, theorems, axioms, remaining proof debt); automation
+and ergonomics; dependency and toolchain cost; and known gaps or open risks.
 
-After the closure, the proof surface is factored. A1 records the repeated proof
-idioms and centralises the exact duplicate facts; A2 extracts the memory-frame
-and writability/in-bounds invariance layer; A3 adds statement-level triples and
-a measure-indexed loop rule and adopts them in the worked contracts. The
-verified assessment in `docs/proof-reuse-assessment.md` measures 59 files /
-78,415 lines, 103 theorem-kind duplicate groups (206 declarations), 175 `Frame`
-occurrences (43 `jsonFrame_`), 226 `inBounds` occurrences over 219 lines, 447
-`HaltsTo.step` occurrences over 244 lines, 15 `strongRecOn` sites, 14
-`while_rule` occurrences, and `star`/`pointsTo` consumed by
-`Sealean/Proofs/Hoare.lean`'s store frame rule.
+## Shared foundation
 
 | Item | Outcome |
 | --- | --- |
-| S6 | Remove the unused `JSON_MAX_TOKENS` macro, re-pin the source gate, and keep the C ABI/regressions green. |
-| S1 | Fix the independent C source semantics (Clight or a restricted semantics) and the final theorem type, source artifact, target model and trust boundary. |
-| S2 | Prove the first real source call-and-return path (leading whitespace + `null`) through the source semantics. |
-| S3 | Prove the reachable source fragment semantics: types, promotions, literals, arithmetic, short-circuit, indexing, alignment and frame. |
-| S4 | Compose the eight helper transitions into source executions with matching returns and caller resumption. |
-| S5 | Transport `json_parse_c_total_correct` to the concrete source entry as `shipped_json_parse_c_correct`. |
-| S7 | Publish the final theorem, axioms, source/header identity, limits, reference boundary and trusted assumptions. |
-| V1 | Re-elaborate the independent reader in the source gate so a cached `Program.olean` cannot stand in for the pinned bytes. |
-| V2 | Add a tracked native ABI harness for the ten smoke cases at the closure header, with a failing mutation control. |
-| V3 | Reconcile the record and the 9 December north-star review with the closure revision and the new verification coverage. |
-| A1 | Record the repeated proof idioms and centralise the duplicated numeric, interpretation, load, run-composition and resume facts. |
-| A2 | Extract a memory-frame and writability/in-bounds invariance layer and replace the per-predicate and per-helper instances. |
-| A3 | Add statement-level total-correctness triples and a measure-indexed loop rule, and adopt them in the worked contracts. |
+| S1 | Shared state model over heap plus current program value and control, and a deterministic evaluation relation covering normal return, every defined fault or exception, and divergence, linked to the existing source semantics. |
+| S2 | Pinned gcc and clang differential harness comparing the shared Lean evaluation relation with compiled C on a fixed corpus, with a closed divergence vocabulary and a failing mutation control. |
+| S3 | Exhaustive shared C syntax and `Fault` coverage map with a coverage theorem and a closed excluded-form boundary. |
+| S4 | Common `View` interface over the shared state and evaluation relation, with the specification surface and obligations each view must discharge. |
+
+## CTT state-PER view
+
+| Item | Outcome |
+| --- | --- |
+| CT1 | Abstract CTT core: PERs over a state space, membership and equality, subtyping, and type formers including sums with exceptions, functions, refinement, and guarded recursive types. |
+| CT2 | CTT view instantiation: concrete state-PER model, heap assertions, exception-aware specification types, membership judgment, and a `View` instance sharing the S1 state and evaluation relation. |
+| CT3 | Compositional CTT specification rules for every admitted C construct, call, loop, allocation, extern and exception path, proved sound against the shared evaluation relation. |
+| CT4 | CTT adequacy connecting membership to `SatisfiesTotal`, `SatisfiesPartial` and `FaultFree`, plus the embedding and exact limits of the existing assertion and contract vocabulary. |
+| CT5 | Two kernel-checked basic CTT specifications, including a faulting out-of-contract execution. |
+| CT6 | JSON parser ABI case study in the CTT view, with either a transferred membership proof or the exact residual obligation recorded as the feasibility finding. |
+
+## Iris or Semantic Type Theory plus ReLoc view
+
+| Item | Outcome |
+| --- | --- |
+| IR1 | Written theory contract fixing the Iris or Semantic Type Theory base, the ReLoc relational variant, definitions, judgments, references, trusted assumptions, and formalization route. |
+| IR2 | Step-indexed domain, later modality, guarded recursion with the Loeb rule, resource algebras, and separation-logic connectives. |
+| IR3 | C heap resource model with per-byte ownership, permissions, allocation tokens, points-to and separating assertions, and frame plus lifetime rules. |
+| IR4 | Exception-aware weakest precondition with normal and exceptional postconditions, structural rules, and adequacy for safety and partial correctness. |
+| IR5 | C-specific logical rules for every admitted construct and fault, with a coverage congruence to the shared coverage map. |
+| IR6 | Selected ReLoc relational or Semantic Type Theory layer with compatibility, framing, transitivity, fundamental theorem, observable adequacy, and a `View` instance sharing the S1 state and evaluation relation. |
+| IR7 | Two kernel-checked basic Iris-ReLoc specifications, including a faulting out-of-contract execution. |
+| IR8 | JSON parser ABI case study in the Iris-ReLoc view, with either a transferred membership or refinement proof or the exact residual obligation recorded as the feasibility finding. |
+
+## Selection and accounting
+
+| Item | Outcome |
+| --- | --- |
+| SEL1 | `ViewKind` selection between the CTT and Iris-ReLoc views, a selector returning the chosen view, kernel-checked coherence that both share the same state, evaluation relation and exception vocabulary, and a consumer example that selects either view. |
+| A1 | Complete joint accounting of both views on the shared comparison axes, including definitions, rules, theorems, axioms, coverage, differential results, example sizes, mechanized footprint, known gaps, and a side-by-side feasibility assessment for downstream choice. |
+
+`S1` fixes the shared state and evaluation relation, `CT1` fixes the abstract PER core, and `IR1` fixes the Iris-ReLoc theory contract independently; they form the first parallel wave. `S2`, `S3`, `S4` and `IR2` consume those results in parallel. `CT2`, `IR3` and `IR4` build the CTT view instance and the Iris resource and precondition layers in parallel; `CT3`, `CT4`, `IR5` and `IR6` then prove the CTT rules, CTT adequacy, C logical rules and the relational or typing layer. `CT5`, `CT6`, `IR7`, `IR8` and `SEL1` apply and select the views, and `A1` records the complete joint accounting. Owned paths are disjoint; each dependency is a consumed artifact, interface, or decision.
 
 ```json
 {
   "version": 2,
-  "amendments": [
-    {
-      "revision": 2,
-      "source": "#proposal",
-      "reason": "The lexer call's source precondition must carry the prepared tape, so the interface correction lives in Compose.lean beside HelperRuns.lean",
-      "changes": [
-        {
-          "item": "S4b",
-          "field": "ownedPaths",
-          "kind": "ownership",
-          "from": [
-            "Sealean/C/Source/HelperRuns.lean"
-          ],
-          "to": [
-            "Sealean/C/Source/HelperRuns.lean",
-            "Sealean/C/Source/Compose.lean"
-          ],
-          "basis": "boundary"
-        }
-      ]
-    },
-    {
-      "revision": 3,
-      "source": "#proposal",
-      "reason": "The new gate command must appear in the agent instruction surface, so V3 owns AGENTS.md as well as the record",
-      "changes": [
-        {
-          "item": "V3",
-          "field": "ownedPaths",
-          "kind": "scope",
-          "from": [
-            "README.md",
-            "docs"
-          ],
-          "to": [
-            "README.md",
-            "docs",
-            "AGENTS.md"
-          ]
-        }
-      ]
-    },
-    {
-      "revision": 4,
-      "source": "#proposal",
-      "reason": "The gate coverage is recited in two source-module headers, so the record item owns those comments as well",
-      "changes": [
-        {
-          "item": "V3",
-          "field": "ownedPaths",
-          "kind": "ownership",
-          "from": [
-            "README.md",
-            "docs",
-            "AGENTS.md"
-          ],
-          "to": [
-            "README.md",
-            "docs",
-            "AGENTS.md",
-            "Sealean/C/SourceSemantics.lean",
-            "Sealean/C/Source/Program.lean"
-          ],
-          "basis": "boundary"
-        }
-      ]
-    },
-    {
-      "revision": 5,
-      "source": "#proposal",
-      "reason": "The remaining duplicated facts in the large JSON modules belong in the shared Facts module, so A2 owns it as well",
-      "changes": [
-        {
-          "item": "A2",
-          "field": "ownedPaths",
-          "kind": "ownership",
-          "from": [
-            "Sealean/Contracts/Frame.lean",
-            "Sealean/C/Source/Compose.lean",
-            "Sealean/C/Source/HelperRuns.lean",
-            "Sealean/Examples/ParserFull.lean",
-            "Sealean/Examples/ParserSlice.lean",
-            "Sealean/Examples/ParserScalars.lean",
-            "Sealean/Json/CBoundary.lean",
-            "Sealean/Examples/Grammar.lean"
-          ],
-          "to": [
-            "Sealean/Contracts/Frame.lean",
-            "Sealean/C/Source/Compose.lean",
-            "Sealean/C/Source/HelperRuns.lean",
-            "Sealean/Examples/ParserFull.lean",
-            "Sealean/Examples/ParserSlice.lean",
-            "Sealean/Examples/ParserScalars.lean",
-            "Sealean/Json/CBoundary.lean",
-            "Sealean/Examples/Grammar.lean",
-            "Sealean/Proofs/Facts.lean"
-          ],
-          "basis": "boundary"
-        }
-      ]
-    }
-  ],
-  "collector": "dag/c-semantics-closure",
-  "base": "78a9385",
+  "collector": "dag/sealean-views",
+  "base": "68cae87f3ee5b70c1496496353f733e78c56fa70",
   "merge": "merge",
   "delivery": "branch",
   "ci": "advisory",
-  "gate": "~/.elan/bin/lake build && bash tests/checks/axioms.sh && bash tools/check_parser_source.sh --gate && bash tests/checks/abi.sh",
+  "gate": "nix develop \"path:$PWD\" -c bash -c 'lake build SealeanAll && bash tests/checks/axioms.sh'",
   "interfaces": [
     {
-      "id": "SRCSEM",
-      "name": "independent source semantics",
+      "id": "VIEW-STATE",
+      "name": "shared C state and exception-complete evaluation relation",
       "owner": "S1",
       "surface": [
-        "Sealean/C/Source/Program.lean",
-        "Sealean/C/Source/Theorem.lean"
-      ],
-      "consumers": [
-        "S2",
-        "S3",
-        "S4",
-        "S5"
+        "Sealean/Views/Common/State.lean",
+        "Sealean/Views/Common/Eval.lean"
       ]
     },
     {
-      "id": "FINAL",
-      "name": "concrete source entry theorem",
-      "owner": "S5",
+      "id": "VIEW-COVERAGE",
+      "name": "shared C syntax and fault coverage map",
+      "owner": "S3",
       "surface": [
-        "Sealean/C/Source/Public.lean"
-      ],
-      "consumers": [
-        "S7"
+        "Sealean/Views/Common/Coverage.lean"
+      ]
+    },
+    {
+      "id": "VIEW-IFACE",
+      "name": "common selectable view interface",
+      "owner": "S4",
+      "surface": [
+        "Sealean/Views/View.lean"
+      ]
+    },
+    {
+      "id": "CTT-PER",
+      "name": "CTT PER and type-former core",
+      "owner": "CT1",
+      "surface": [
+        "Sealean/Views/CTT/PER.lean",
+        "Sealean/Views/CTT/Types.lean"
+      ]
+    },
+    {
+      "id": "CTT-SPEC",
+      "name": "concrete CTT state-PER specification model",
+      "owner": "CT2",
+      "surface": [
+        "Sealean/Views/CTT/Model.lean",
+        "Sealean/Views/CTT/Spec.lean"
+      ]
+    },
+    {
+      "id": "CTT-VIEW",
+      "name": "CTT view instance",
+      "owner": "CT2",
+      "surface": [
+        "Sealean/Views/CTT/View.lean"
+      ]
+    },
+    {
+      "id": "CTT-RULES",
+      "name": "CTT specification rules and soundness",
+      "owner": "CT3",
+      "surface": [
+        "Sealean/Views/CTT/Rules.lean"
+      ]
+    },
+    {
+      "id": "CTT-ADEQ",
+      "name": "CTT adequacy and existing-contract embedding",
+      "owner": "CT4",
+      "surface": [
+        "Sealean/Views/CTT/Adequacy.lean"
+      ]
+    },
+    {
+      "id": "IR-LOGIC",
+      "name": "step-indexed logic, guards, and resource algebras",
+      "owner": "IR2",
+      "surface": [
+        "Sealean/Views/IrisReloc/Later.lean",
+        "Sealean/Views/IrisReloc/Resource.lean"
+      ]
+    },
+    {
+      "id": "IR-HEAP",
+      "name": "C heap resource model and separating assertions",
+      "owner": "IR3",
+      "surface": [
+        "Sealean/Views/IrisReloc/Heap.lean",
+        "Sealean/Views/IrisReloc/Assertions.lean"
+      ]
+    },
+    {
+      "id": "IR-WP",
+      "name": "exception-aware weakest precondition and adequacy",
+      "owner": "IR4",
+      "surface": [
+        "Sealean/Views/IrisReloc/WP.lean"
+      ]
+    },
+    {
+      "id": "IR-RULES",
+      "name": "C-specific logical rules and exception coverage",
+      "owner": "IR5",
+      "surface": [
+        "Sealean/Views/IrisReloc/CRules.lean"
+      ]
+    },
+    {
+      "id": "IR-REL",
+      "name": "ReLoc relational layer and semantic typing",
+      "owner": "IR6",
+      "surface": [
+        "Sealean/Views/IrisReloc/Rel.lean",
+        "Sealean/Views/IrisReloc/SemTyping.lean"
+      ]
+    },
+    {
+      "id": "IR-VIEW",
+      "name": "Iris-ReLoc view instance",
+      "owner": "IR6",
+      "surface": [
+        "Sealean/Views/IrisReloc/View.lean"
+      ]
+    },
+    {
+      "id": "VIEW-SELECT",
+      "name": "selectable view surface and coherence",
+      "owner": "SEL1",
+      "surface": [
+        "Sealean/Views/Select.lean"
       ]
     }
   ],
+  "settlements": [],
   "items": [
     {
-      "id": "S6",
-      "title": "Header macro and ABI regression cleanup",
-      "outcome": "The unused JSON_MAX_TOKENS macro is removed from the public header, the source pins and source gate are re-pinned, and the C API/regression checks stay green.",
+      "id": "S1",
+      "title": "Shared C state and exception-complete evaluation relation",
+      "outcome": "A shared state model over heap plus current program value and control, and a deterministic evaluation relation whose outcomes are normal return, every defined C fault or exception, and divergence; the relation defines a case for every admitted source form and fault constructor, is proved equivalent to the existing source semantics on shared inputs, and is the sole state and evaluation model for both views.",
       "dependsOn": [],
       "ownedPaths": [
-        "c/json_parser.h",
-        "Sealean/Examples/ParserFull.lean",
-        "Sealean/Examples/ParserSlice.lean",
-        "Sealean/Examples/ParserScalars.lean",
-        "tools/check_parser_source.sh",
-        "docs/c-json-parser.md",
-        "docs/json-correctness.md"
+        "Sealean/Views/Common/State.lean",
+        "Sealean/Views/Common/Eval.lean"
       ],
       "profile": "Assurance",
-      "workflow": "build-first",
+      "workflow": "lean-proof",
       "evidence": [
-        "JSON_MAX_TOKENS removed and JSON_MAX_DEPTH/INPUT documented as the ABI",
-        "source pins and source gate re-pinned to the final header",
-        "C API success/malformed/depth/capacity/boundary regressions",
-        "remote lake build, axiom gate and source gate"
+        "Lake build of State and Eval under the pinned Lean toolchain",
+        "kernel-checked determinism and single-outcome theorems",
+        "equivalence theorem from Sealean.C.Source.Exec derivations into EvalRel",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "c: remove the unused token macro and re-pin the source gate"
-    },
-    {
-      "id": "S1",
-      "title": "Independent source semantics and theorem contract",
-      "outcome": "An independent C source semantics (Clight or a restricted semantics defined without Frontend.lowerFunc), the concrete shipped source program, the source judgment, and the final theorem type are fixed with the target model, source/header and trust boundary stated.",
-      "dependsOn": [
-        "S6"
-      ],
-      "ownedPaths": [
-        "Sealean/C/Source/Syntax.lean",
-        "Sealean/C/Source/Typing.lean",
-        "Sealean/C/Source/Exec.lean",
-        "Sealean/C/Source/Program.lean",
-        "Sealean/C/Source/Theorem.lean",
-        "docs/c-json-parser.md",
-        "docs/json-correctness.md"
-      ],
-      "profile": "Assurance",
-      "workflow": "build-first",
-      "evidence": [
-        "independent source syntax, typing and execution",
-        "concrete shipped program and source judgment",
-        "final theorem type and source-to-model relation",
-        "target data model, source/header, entry and trust boundary"
-      ],
-      "commit": "c: fix the independent source semantics and theorem contract"
+      "commit": "views: add shared C state and evaluation relation"
     },
     {
       "id": "S2",
-      "title": "First source call-and-return path",
-      "outcome": "A real admitted call returns through the source semantics for leading whitespace + null, through both header stores, with the public decode and caller memory relation checked.",
+      "title": "Shared compiler differential harness",
+      "outcome": "A pinned corpus of C programs and a harness that compiles each program with gcc and clang under recorded flags, executes the native binaries and the Lean evaluator, and compares normal returns, memory effects, and exception or fault classifications using a closed divergence vocabulary; a positive control passes and a negative mutation control fails at the recorded row.",
       "dependsOn": [
         "S1"
       ],
+      "consumes": [
+        "VIEW-STATE"
+      ],
       "ownedPaths": [
-        "Sealean/C/Source/CallPath.lean"
+        "tests/views/differential/",
+        "tools/views_differential.sh",
+        "docs/planning/views/differential.md"
       ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
+      "profile": "Standard",
+      "workflow": "build-first",
       "evidence": [
-        "source run for a real admitted call",
-        "argument bindings, return value, frame and public decode",
-        "source-to-core state relation and caller resumption"
+        "pinned gcc and clang invocations and flags for the C corpus",
+        "comparison rows for normal returns, memory effects, and each fault or exception class",
+        "positive control passes and negative mutation control fails at the recorded row",
+        "documented divergence vocabulary and per-row classifications",
+        "recorded command output showing the corpus run"
       ],
-      "commit": "c: prove the first source call path"
+      "commit": "views: add shared compiler differential harness"
     },
     {
       "id": "S3",
-      "title": "Reachable source fragment semantics",
-      "outcome": "Every reachable source expression and statement form has its target type, promotion, literal, arithmetic, short-circuit, indexing, alignment and frame obligation proved for this translation unit, including early exits.",
+      "title": "Shared C coverage and exception accounting",
+      "outcome": "A kernel-checked exhaustive map from every admitted C expression, statement, call, extern and Fault or exception constructor to its case in EvalRel, with a coverage theorem that rejects any omitted form or exception and a documented closed list of excluded C forms with their extension obligations; both views consume this same map.",
       "dependsOn": [
         "S1"
       ],
-      "ownedPaths": [
-        "Sealean/C/Source/Fragment.lean"
+      "consumes": [
+        "VIEW-STATE"
       ],
-      "profile": "Assurance",
+      "ownedPaths": [
+        "Sealean/Views/Common/Coverage.lean",
+        "docs/planning/views/c-coverage.md"
+      ],
+      "profile": "Standard",
       "workflow": "lean-proof",
       "evidence": [
-        "target types and promotions",
-        "literal/arithmetic/short-circuit/index/alignment/frame obligations",
-        "every reachable source form and early exit covered"
+        "Lake build of Coverage under the pinned Lean toolchain",
+        "coverage theorem over the admitted source syntax and Fault enum",
+        "documented excluded-form boundary with per-feature extension obligation",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "c: prove the reachable source fragment"
+      "commit": "views: account for shared C syntax and exceptions"
     },
     {
       "id": "S4",
-      "title": "Compose the eight source helper transitions",
-      "outcome": "The generic call-site composition, source summary relation, the four deferred metatheorems/step-run infrastructure and witness-level finite helper runs are proved; the universal eight runs are the named residual SourceHelperRuns, discharged by S4b.",
+      "title": "Common selectable View interface",
+      "outcome": "A common `View` interface over the shared state and evaluation relation, exposing a view's specification type, membership or satisfaction judgment, exception and divergence postcondition vocabulary, and declared composition and adequacy obligations, together with a written interface contract and an inhabited instance witness; a view chooses its semantic theory without redefining the shared state or evaluation relation.",
       "dependsOn": [
-        "S2",
-        "S3"
+        "S1"
+      ],
+      "consumes": [
+        "VIEW-STATE"
       ],
       "ownedPaths": [
-        "Sealean/C/Source/Compose.lean"
+        "Sealean/Views/View.lean",
+        "docs/planning/views/view-interface.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "generic call-site composition consuming a body run",
-        "source summary relation and entry CReturns relation",
-        "witness-level finite runs for the eight targets and the three non-null site transitions",
-        "conditional sourceEntry_halts_of_helper_runs with the named SourceHelperRuns interface"
+        "Lake build of View under the pinned Lean toolchain",
+        "interface contract lists every field and obligation",
+        "a witness instance compiles against the shared state and evaluation relation",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "c: compose the source helper transitions"
+      "commit": "views: define the common view interface"
     },
     {
-      "id": "S4b",
-      "title": "Universal source helper runs",
-      "outcome": "SourceHelperRuns is proved universally for the eight reachable helper targets, discharging S4's conditional bridge: every admitted helper call has a finite defined source run returning to its caller with the related state.",
-      "dependsOn": [
-        "S4"
-      ],
+      "id": "CT1",
+      "title": "Abstract PER and type-former core",
+      "outcome": "The abstract CTT semantic core: types are partial equivalence relations over a state space, with membership and equality judgments, composition and inverse, subtyping as PER inclusion, and type formers for unit, void, sums including exception outcomes, products, function and state-transformer types, refinement, and guarded recursive types; each former is proved a PER and the constructive logic and allowed-axiom boundary are recorded.",
+      "dependsOn": [],
       "ownedPaths": [
-        "Sealean/C/Source/HelperRuns.lean",
-        "Sealean/C/Source/Compose.lean"
+        "Sealean/Views/CTT/PER.lean",
+        "Sealean/Views/CTT/Types.lean"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "universal finite source runs for the eight helper targets",
-        "return/resume, termination and absence of undefined/stuck/divergent runs",
-        "discharge of the SourceHelperRuns interface",
-        "remote build, axiom and source gates on the final bytes"
+        "Lake build of PER and Types under the pinned Lean toolchain",
+        "kernel-checked symmetry, transitivity, and PER closure for every type former",
+        "subtyping or inclusion and recursive-type admissibility theorems",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "c: prove the universal source helper runs"
+      "commit": "views: add the CTT PER and type-former core"
     },
     {
-      "id": "S5",
-      "title": "Transport the public ABI theorem",
-      "outcome": "The concrete source entry satisfies shipped_json_parse_c_correct: universal terminated defined returns, frame, returned count and decoded tape, and cReference success/refusal agreement for every admitted call.",
+      "id": "CT2",
+      "title": "CTT view model and specification instance",
+      "outcome": "The abstract PER core is instantiated at the shared C state space: value and heap assertions, exception-aware postcondition types, specification types for C functions and statements, the membership judgment, the theorem that every specification type is a PER and equality is congruent with respect to evaluation outcomes, and a `View` instance that uses the shared state and evaluation relation unchanged.",
       "dependsOn": [
+        "S1",
         "S4",
-        "S4b"
+        "CT1"
+      ],
+      "consumes": [
+        "VIEW-STATE",
+        "VIEW-IFACE",
+        "CTT-PER"
       ],
       "ownedPaths": [
-        "Sealean/C/Source/Public.lean",
-        "Sealean/Json/CBoundary.lean",
-        "Sealean/Checks.lean",
-        "docs/c-json-parser.md",
-        "docs/json-correctness.md"
+        "Sealean/Views/CTT/Model.lean",
+        "Sealean/Views/CTT/Spec.lean",
+        "Sealean/Views/CTT/View.lean"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "shipped_json_parse_c_correct over the concrete source program",
-        "public decoder count/status/tape agreement",
-        "cReference success and refusal agreement",
-        "final source mutation/negative gate"
+        "Lake build of Model, Spec and View under the pinned Lean toolchain",
+        "instantiation of PER over the S1 state space",
+        "kernel-checked PER laws and outcome congruence for specification types",
+        "the CTT View instance exposes exactly the shared state and evaluation relation",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "c: transport the public source ABI theorem"
+      "commit": "views: instantiate the CTT view specification model"
     },
     {
-      "id": "S7",
-      "title": "Final source-semantics report",
-      "outcome": "One reproducible record states the exact source semantics, theorem/type, axioms, source and header, target model, limits, reference boundary and every remaining trusted assumption.",
+      "id": "CT3",
+      "title": "Compositional CTT specification rules and soundness",
+      "outcome": "CTT specification rules for every admitted C expression, statement, call, loop, allocation, free, extern operation and exception path, including divergence, with kernel-checked soundness against the shared EvalRel; sequential composition, framing, loop invariants or fixed points, call and return, and exception handling compose.",
       "dependsOn": [
-        "S5"
+        "CT2"
+      ],
+      "consumes": [
+        "CTT-SPEC"
       ],
       "ownedPaths": [
-        "README.md",
-        "docs"
-      ],
-      "profile": "Focused",
-      "workflow": "build-first",
-      "evidence": [
-        "theorem, axioms and source identity",
-        "limits and reference boundary",
-        "trusted parser/runtime/compiler assumptions stated separately",
-        "reproduction commands and final gate"
-      ],
-      "commit": "docs: report the source-semantics closure"
-    },
-    {
-      "id": "V1",
-      "title": "Gate the independent reader",
-      "outcome": "The source gate re-elaborates Sealean/C/Source/Program.lean on the pinned C and header bytes, so a cached elaboration cannot stand in for the emitted program; a C-body mutation with updated digest pins fails the gate through the reader's controls.",
-      "dependsOn": [],
-      "ownedPaths": [
-        "tools/check_parser_source.sh"
+        "Sealean/Views/CTT/Rules.lean"
       ],
       "profile": "Assurance",
-      "workflow": "build-first",
+      "workflow": "lean-proof",
       "evidence": [
-        "gate and negative modes name and re-elaborate Sealean/C/Source/Program.lean",
-        "a mutated C body with updated digest pins is rejected from the reader, not a cache",
-        "green gate at the closure header"
+        "Lake build of Rules under the pinned Lean toolchain",
+        "kernel-checked soundness theorem for each C construct and rule",
+        "loop or recursion, call and return, framing, allocation, free, extern, and exception-propagation rules",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "tools: re-elaborate the independent reader in the source gate"
+      "commit": "views: prove CTT specification rules sound"
     },
     {
-      "id": "V2",
-      "title": "Tracked native ABI smoke harness",
-      "outcome": "A tracked harness compiles the pinned C with a stock C compiler and runs the success, malformed, invalid-UTF-8, empty, exact-capacity, insufficient-capacity and depth-limit cases, asserting the returned status, both header words, committed-prefix initialization, input preservation and out-of-tape sentinels.",
+      "id": "CT4",
+      "title": "CTT adequacy and existing-contract embedding",
+      "outcome": "Adequacy theorems connect CTT specification membership to the existing `SatisfiesTotal`, `SatisfiesPartial` and `FaultFree` predicates, the existing assertion and contract vocabulary embeds into CTT specification types, the exact converse and expressiveness limits of the embedding are stated, and the View interface adequacy obligation is discharged.",
+      "dependsOn": [
+        "CT2"
+      ],
+      "consumes": [
+        "CTT-SPEC"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/CTT/Adequacy.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "kernel-checked adequacy implications for total, partial, fault-free, and exception-aware specifications",
+        "embedding of Sealean.Contracts.Assertion and Contract into CTT specification types",
+        "stated and checked boundary for the converse and every non-embeddable feature",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: prove CTT adequacy and embed existing contracts"
+    },
+    {
+      "id": "CT5",
+      "title": "Worked basic CTT specifications",
+      "outcome": "Two representative C specifications are encoded as CTT specification types and kernel-checked for membership: a byte-store, load or memcpy-style specification with frame, and a signed-arithmetic or pointer example whose out-of-contract execution faults with the named exception; each report exhibits the specification expression, the proof, and the exception outcome.",
+      "dependsOn": [
+        "CT3",
+        "CT4"
+      ],
+      "consumes": [
+        "CTT-RULES",
+        "CTT-ADEQ"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/CTT/Examples/Basic.lean",
+        "docs/planning/views/examples-ctt-basic.md"
+      ],
+      "profile": "Standard",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of CTT Examples.Basic under the pinned Lean toolchain",
+        "kernel-checked membership proofs for both specifications",
+        "exception outcome derivation for the out-of-contract case",
+        "specification text and comparison with the existing contract proof",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: prove worked basic CTT specifications"
+    },
+    {
+      "id": "CT6",
+      "title": "JSON parser ABI case study in CTT",
+      "outcome": "The shipped JSON parser's public ABI specification is represented as a CTT specification type over the shared C state space, including its refusal and exception policy and caller-visible footprint; the existing source-entry result is transported to membership, or the exact residual proof obligation and its blocked module site are recorded while the unproved claim is kept out of the accounting as an established result.",
+      "dependsOn": [
+        "CT3",
+        "CT4"
+      ],
+      "consumes": [
+        "CTT-RULES",
+        "CTT-ADEQ"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/CTT/Examples/Json.lean",
+        "docs/planning/views/examples-ctt-json.md"
+      ],
+      "profile": "Standard",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of CTT Examples.Json under the pinned Lean toolchain",
+        "CTT encoding of the ABI pre/postcondition, refusal policy, and footprint",
+        "kernel-checked membership transfer or the exact named residual obligation and failed derivation site",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry for every established theorem"
+      ],
+      "commit": "views: encode the JSON parser ABI as a CTT specification"
+    },
+    {
+      "id": "IR1",
+      "title": "Iris or Semantic Type Theory plus ReLoc theory contract",
+      "outcome": "The selected formulation of the Iris or Semantic Type Theory base and the ReLoc relational layer is fixed in a written theory contract: definitions, judgments, grammar of specification types, resource and state model, exception and divergence account, trusted assumptions, formalization route in Lean without new dependencies, exact literature references, and scope limits.",
       "dependsOn": [],
       "ownedPaths": [
-        "tests/abi/",
-        "tests/checks/abi.sh"
+        "docs/planning/views/iris-reloc-contract.md"
       ],
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
-        "ten cases pass at the closure header under -O2 -Wall -Wextra -Werror",
-        "a deliberate ABI mutation fails the harness",
-        "the command is reproducible from the repository"
+        "theory contract fixes every judgment and rule schema and names the exact references",
+        "alternatives compare Iris with Semantic Type Theory and the ReLoc variants, with the reason for the selected one recorded",
+        "formalization route and no-new-dependency constraint stated",
+        "non-goals and unresolved theory choices listed"
       ],
-      "commit": "tests: run the shipped C ABI smoke harness"
+      "commit": "views: fix the Iris-ReLoc theory contract"
     },
     {
-      "id": "V3",
-      "title": "Reconcile the closure record and north-star review",
-      "outcome": "The record states the gate's reader coverage and the tracked ABI harness, and the 9 December north-star review carries a dated status note naming the closure revision and the two verification facts it predated.",
+      "id": "IR2",
+      "title": "Step-indexed logic, guards, and resource algebras",
+      "outcome": "The Iris-ReLoc semantic base: a finite step-indexed domain, later modality and guarded recursion with the Loeb rule, a resource algebra with composition, validity, core and step-indexed equivalence, ghost-state operations, and separation-logic connectives; every algebra law and guarded fixed-point existence theorem is kernel-checked and no new axiom is introduced.",
       "dependsOn": [
-        "V1",
-        "V2"
+        "IR1"
       ],
       "ownedPaths": [
-        "README.md",
-        "docs",
-        "AGENTS.md",
-        "Sealean/C/SourceSemantics.lean",
-        "Sealean/C/Source/Program.lean"
+        "Sealean/Views/IrisReloc/Later.lean",
+        "Sealean/Views/IrisReloc/Resource.lean"
       ],
-      "profile": "Focused",
-      "workflow": "build-first",
+      "profile": "Assurance",
+      "workflow": "lean-proof",
       "evidence": [
-        "reproduction and gate coverage stated accurately",
-        "north-star review carries its dated status note",
-        "final gate including the ABI harness"
+        "Lake build of Later and Resource under the pinned Lean toolchain",
+        "kernel-checked resource-algebra laws and step-indexed equivalence lemmas",
+        "guarded recursion existence and Loeb rule proofs within the allowed axiom boundary",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "docs: record the gate coverage and native ABI harness"
+      "commit": "views: add step-indexed logic and resource algebras"
+    },
+    {
+      "id": "IR3",
+      "title": "C heap resource model and separating assertions",
+      "outcome": "C memory is represented as a resource algebra with per-byte cell ownership, pointer fragments, write permissions, and live-block and allocation tokens distinct from the null block; points-to, initialized, writable, bytes, allocation and separating-conjunction assertions are defined, and frame, allocation, free, alignment, out-of-bounds and dead-block rules are proved against the resource algebra over the shared state model.",
+      "dependsOn": [
+        "S1",
+        "IR2"
+      ],
+      "consumes": [
+        "VIEW-STATE",
+        "IR-LOGIC"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/IrisReloc/Heap.lean",
+        "Sealean/Views/IrisReloc/Assertions.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of Heap and Assertions under the pinned Lean toolchain",
+        "kernel-checked resource-algebra axioms for the C heap and assertions",
+        "frame, allocation, free, permission, alignment and lifetime rules",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: add the Iris-ReLoc C heap resource model"
+    },
+    {
+      "id": "IR4",
+      "title": "Exception-aware weakest precondition and adequacy",
+      "outcome": "A weakest-precondition judgment over the shared EvalRel with normal and exceptional or fault postconditions, later and guarded recursion, and bind, sequence, frame, loop or recursion and exception-propagation rules; an adequacy theorem derives safety, partial correctness and exception bounds at the initial state, and the account states exactly what termination or total-correctness obligation remains outside it.",
+      "dependsOn": [
+        "S1",
+        "IR2"
+      ],
+      "consumes": [
+        "VIEW-STATE",
+        "IR-LOGIC"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/IrisReloc/WP.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of WP under the pinned Lean toolchain",
+        "kernel-checked weakest-precondition structural rules and adequacy theorem",
+        "normal, exceptional and divergent outcome cases accounted for",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: prove exception-aware weakest-precondition adequacy"
+    },
+    {
+      "id": "IR5",
+      "title": "C-specific logical rules and exception coverage",
+      "outcome": "Weakest-precondition and heap rules for every admitted C expression, statement, call, loop, allocation, free, extern and memory operation, including every fault and exception outcome, with kernel-checked soundness against the shared evaluation relation; a congruence to the shared coverage map rejects any source form or exception without a rule, and excluded C forms keep the recorded extension obligations.",
+      "dependsOn": [
+        "S1",
+        "S3",
+        "IR3",
+        "IR4"
+      ],
+      "consumes": [
+        "VIEW-STATE",
+        "VIEW-COVERAGE",
+        "IR-HEAP",
+        "IR-WP"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/IrisReloc/CRules.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of CRules under the pinned Lean toolchain",
+        "kernel-checked soundness for each C construct and fault or exception rule",
+        "coverage congruence to the shared Coverage map",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: prove Iris-ReLoc rules for the shared C fragment"
+    },
+    {
+      "id": "IR6",
+      "title": "ReLoc relational layer, semantic typing, and Iris view instance",
+      "outcome": "The selected relational or semantic-typing layer is defined over the Iris base: contextual-refinement, equivalence or semantic typing judgments with heap, value, exception and divergence observations, compatibility rules for every C construct, transitivity, framing, and the fundamental theorem plus adequacy theorem to observable outcomes; the Iris-ReLoc `View` instance uses the shared state and evaluation relation unchanged.",
+      "dependsOn": [
+        "IR1",
+        "IR3",
+        "IR4",
+        "S4"
+      ],
+      "consumes": [
+        "IR-HEAP",
+        "IR-WP",
+        "VIEW-IFACE"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/IrisReloc/Rel.lean",
+        "Sealean/Views/IrisReloc/SemTyping.lean",
+        "Sealean/Views/IrisReloc/View.lean"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of Rel, SemTyping and View under the pinned Lean toolchain",
+        "kernel-checked fundamental theorem or logical-relation adequacy",
+        "compatibility rules for every admitted C construct and exception observation",
+        "transitivity, framing and contextual composition rules",
+        "the Iris-ReLoc View instance exposes exactly the shared state and evaluation relation",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: add the ReLoc layer and Iris view instance"
+    },
+    {
+      "id": "IR7",
+      "title": "Worked basic Iris-ReLoc specifications",
+      "outcome": "Two representative C specifications are kernel-checked in the selected logic: a byte-store, load or memcpy-style specification with heap frame, and a signed-arithmetic or pointer example whose out-of-contract execution takes the named exception; each report states the specification in the theory's own language and compares it with the existing contract proof.",
+      "dependsOn": [
+        "IR5",
+        "IR6"
+      ],
+      "consumes": [
+        "IR-RULES",
+        "IR-REL"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/IrisReloc/Examples/Basic.lean",
+        "docs/planning/views/examples-iris-basic.md"
+      ],
+      "profile": "Standard",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of IrisReloc Examples.Basic under the pinned Lean toolchain",
+        "kernel-checked specification proofs for both examples",
+        "exception derivation for the out-of-contract case",
+        "specification text and comparison with the existing contract proof",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: prove worked basic Iris-ReLoc specifications"
+    },
+    {
+      "id": "IR8",
+      "title": "JSON parser ABI case study in Iris-ReLoc",
+      "outcome": "The shipped JSON parser's public ABI specification is represented in the selected Iris-ReLoc language over the shared C state space, including its refusal and exception policy and caller-visible footprint; the existing source-entry result is transported to membership or refinement, or the exact residual proof obligation and its blocked module site are recorded while the unproved claim is kept out of the accounting as an established result.",
+      "dependsOn": [
+        "IR5",
+        "IR6"
+      ],
+      "consumes": [
+        "IR-RULES",
+        "IR-REL"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/IrisReloc/Examples/Json.lean",
+        "docs/planning/views/examples-iris-json.md"
+      ],
+      "profile": "Standard",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of IrisReloc Examples.Json under the pinned Lean toolchain",
+        "specification encoding of the ABI pre/postcondition, refusal policy, and footprint",
+        "kernel-checked membership or refinement transfer, or the exact residual obligation and blocked site",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry for every established theorem"
+      ],
+      "commit": "views: encode the JSON parser ABI in Iris-ReLoc"
+    },
+    {
+      "id": "SEL1",
+      "title": "Selectable view surface and coherence",
+      "outcome": "A `ViewKind` selector with choices `ctt` and `irisReloc` returns the corresponding `View` instance from the common interface; both choices are proved to share the same state, evaluation relation, exception vocabulary and coverage map, and a worked consumer selects either view for the same C program through one entry point.",
+      "dependsOn": [
+        "S1",
+        "S4",
+        "CT2",
+        "IR6"
+      ],
+      "consumes": [
+        "VIEW-STATE",
+        "VIEW-IFACE",
+        "CTT-VIEW",
+        "IR-VIEW"
+      ],
+      "ownedPaths": [
+        "Sealean/Views/Select.lean",
+        "docs/planning/views/selection.md"
+      ],
+      "profile": "Standard",
+      "workflow": "lean-proof",
+      "evidence": [
+        "Lake build of Select under the pinned Lean toolchain",
+        "kernel-checked coherence theorem that both view instances share the same state and evaluation relation",
+        "worked consumer that selects either view through the entry point",
+        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+      ],
+      "commit": "views: expose selectable CTT and Iris-ReLoc views"
     },
     {
       "id": "A1",
-      "title": "Proof-reuse assessment and shared facts",
-      "outcome": "A tracked assessment records the repeated proof idioms with counts and anchors, and the duplicated numeric, interpretation, load, run-composition and resume facts live once in Sealean/Proofs/Facts.lean with their call sites migrated.",
-      "dependsOn": [],
+      "title": "Joint view accounting and feasibility comparison",
+      "outcome": "A complete joint accounting of both views on the shared comparison axes: shared semantics, coverage and differential results; CTT definitions, rules, theorems, axioms and examples; Iris or Semantic Type Theory plus ReLoc definitions, rules, theorems, axioms and examples; selection coherence; proof status; mechanization footprint; dependency and toolchain cost; known gaps and risks; and a side-by-side feasibility assessment for downstream choice.",
+      "dependsOn": [
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "CT1",
+        "CT2",
+        "CT3",
+        "CT4",
+        "CT5",
+        "CT6",
+        "IR1",
+        "IR2",
+        "IR3",
+        "IR4",
+        "IR5",
+        "IR6",
+        "IR7",
+        "IR8",
+        "SEL1"
+      ],
+      "consumes": [
+        "VIEW-STATE",
+        "VIEW-COVERAGE",
+        "VIEW-IFACE",
+        "CTT-PER",
+        "CTT-SPEC",
+        "CTT-VIEW",
+        "CTT-RULES",
+        "CTT-ADEQ",
+        "IR-LOGIC",
+        "IR-HEAP",
+        "IR-WP",
+        "IR-RULES",
+        "IR-REL",
+        "IR-VIEW",
+        "VIEW-SELECT"
+      ],
       "ownedPaths": [
-        "Sealean/Proofs/Facts.lean",
-        "docs/proof-reuse-assessment.md",
-        "Sealean/Proofs/While.lean",
-        "Sealean/Examples/Skip.lean",
-        "Sealean/Examples/Number.lean",
-        "Sealean/Examples/String.lean",
-        "Sealean/Examples/Literal.lean",
-        "Sealean/Examples/Grammar.lean",
-        "Sealean/Examples/ParserScalars.lean",
-        "Sealean/C/Lex.lean",
-        "Sealean/C/String.lean",
-        "Sealean/C/SourceSemantics.lean"
+        "docs/planning/views-account.md",
+        "tests/views/account/"
       ],
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
-        "assessment page with the duplicate groups, frame/inBounds counts and anchors",
-        "Facts module with the shared declarations",
-        "migrated call sites and no local copy left in the owned files",
-        "remote build, axiom gate and source gate"
+        "account document lists every declaration and theorem of both views with its module, statement, and axiom report",
+        "machine check cross-references the document inventory against the compiled view modules and fails on an omitted or stale entry",
+        "comparison axes filled with measured module, line, theorem, axiom, corpus, and example counts",
+        "known-gaps list matches the coverage and residual-obligation records",
+        "selection coherence evidence is cited from the compiled selector"
       ],
-      "commit": "proofs: share the repeated facts and record the reuse assessment"
-    },
-    {
-      "id": "A2",
-      "title": "Frame and invariance layer",
-      "outcome": "Sealean/Contracts/Frame.lean states memory agreement outside a region and proves preservation for store, step, run and halt, plus writability and in-bounds invariance; the jsonFrame_* and per-helper invariance lemmas that are instances are replaced, and the remaining duplicated facts in the large JSON modules are migrated.",
-      "dependsOn": [
-        "A1"
-      ],
-      "ownedPaths": [
-        "Sealean/Contracts/Frame.lean",
-        "Sealean/C/Source/Compose.lean",
-        "Sealean/C/Source/HelperRuns.lean",
-        "Sealean/Examples/ParserFull.lean",
-        "Sealean/Examples/ParserSlice.lean",
-        "Sealean/Examples/ParserScalars.lean",
-        "Sealean/Json/CBoundary.lean",
-        "Sealean/Examples/Grammar.lean",
-        "Sealean/Proofs/Facts.lean"
-      ],
-      "profile": "Assurance",
-      "workflow": "build-first",
-      "evidence": [
-        "generic frame relation and preservation lemmas",
-        "replaced per-predicate and per-helper instances",
-        "no public contract statement changed",
-        "remote build, axiom gate and source gate"
-      ],
-      "commit": "proofs: extract the frame and invariance layer"
-    },
-    {
-      "id": "A3",
-      "title": "Statement triples and loop rule",
-      "outcome": "A statement-level total-correctness triple over HaltsTo with skip, sequence, assignment/store and frame rules absorbs the manual step chains, a measure-indexed loop rule generalises the existing while rule, and the worked contracts adopt both.",
-      "dependsOn": [
-        "A2"
-      ],
-      "ownedPaths": [
-        "Sealean/Proofs/Hoare.lean",
-        "Sealean/Proofs/While.lean",
-        "Sealean/Examples/StoreByte.lean",
-        "docs/c-semantics.md"
-      ],
-      "profile": "Assurance",
-      "workflow": "build-first",
-      "evidence": [
-        "triple definition and statement rules including the frame rule",
-        "StoreByte re-proved through the triple",
-        "loop rule adopted by one existing loop proof",
-        "remote build, axiom gate and source gate"
-      ],
-      "commit": "proofs: add statement triples and a loop rule"
+      "commit": "views: record the joint accounting and feasibility comparison"
     }
   ]
 }
 ```
-
-## Safety-law programme
-
-The safety-law programme asks whether the model can state and prove the kinds
-of laws that exclude memory-corruption bugs, rather than verify a known fix.
-Its laws are model-level statements about the admitted C execution under its
-admissions and named trust boundaries; `docs/safety.md` is their record and the
-record of the SQLite btree case.
-
-The claim is bounded. Compiler and ABI correspondence, binary behaviour, the
-OS, allocator and Python runtime, concurrency, I/O and crash behaviour,
-attacker reachability, exploit construction, and logic or authentication
-properties are outside the model and are not claimed. The btree case's theorem
-`decodeSafetyClaim` is over the model's page domain, and its native route is an
-access-level observation under the recorded allocation shapes rather than a
-claim about a binary or an exploit.
-
-## C work - semantics fidelity, front end and oracle
-
-The C-work programme followed the safety-law programme. Items C1-C6 are
-delivered and merged, and C7 records the programme; see
-[ROADMAP.c-work.md](ROADMAP.c-work.md) for the work breakdown and
-[../c-work.md](../c-work.md) for the record and its residuals. C1 closes the
-btree model gaps and re-proves `DecodeSafetyClaim` over big-endian varints, the
-recorded read set and the four-byte cell-size clamp. C2 packs the OCaml
-Cerberus Cabs bridge, C3 vendors the fork's generated Cabs types and builds the
-Lean lexer/parser, C4 translates the parsed Cabs into `Sealean.C.Source`, C5
-differentially tests the admitted units, and C6 expands the admitted subset and
-its coverage.
-
-The boundary is that the admitted subset is translated into the source
-semantics and tested, not proved: the kernel theorems are about the emitted
-`Sealean.C.Source` terms, the translation is tested, and no compiler, binary,
-ABI, exploit or reachability correspondence is claimed. The component records
-are [c-frontend.md](c-frontend.md), [lean-c-parser.md](lean-c-parser.md),
-[c-coverage.md](c-coverage.md), [cerberus-oracle.md](cerberus-oracle.md) and
-[../safety.md](../safety.md).
-
-## newuidmap authorization theory
-
-The newuidmap programme (N0–N14, [ROADMAP.newuidmap.md](ROADMAP.newuidmap.md))
-delivered a model-level theory of UID-map authorization: the `Covers`/`Authorized`
-policy, the pinned conversion and serializer, the allocation and extern contracts,
-the file-backend scan, the verifier and write request at the model's `write_full`
-step, the pilot composition, and the `/etc/subuid` parse and owner resolution. The
-pinned source is shadow-utils `038dee1d`; the record is
-[../newuidmap.md](../newuidmap.md). The model chain is Lean over the model's
-definitions; the refinement below holds at its trusted-transcription boundary, and
-compiler, binary, ABI, linker, kernel and NSS correspondence stays excluded.
-
-## newuidmap refinement programme (scope decision)
-
-The model-level theory above is extended, by this explicit scope decision, to a
-C-to-model refinement of the pinned `newuidmap` binary's source closure. For
-every admitted input, the pinned shadow-utils source (`038dee1d`), executed
-under SeaLean's C semantics, must yield the theory's observable at the model's
-`write_full` Step: the accepted row list, the serialized bytes, and the
-accept/reject decision (no write request on rejection or on a reachable
-allocation failure). The quantification is over all admitted inputs; the
-existing 41/23-row differential corpus is regression fixtures only and is not
-the evidence.
-
-The refinement admits real C through a Clang frontend used as a trusted parser:
-the preprocessed units' Clang AST is imported into SeaLean's C syntax, and the
-typing, execution and kernel remain SeaLean's. The configuration is the declared
-profile in [newuidmap-source-pin.md](newuidmap-source-pin.md); the link closure
-is the actual `newuidmap` link (`newuidmap.c` plus the libshadow units), not the
-theory's helper closure.
-
-Explicitly excluded, and unchanged by this decision: compiler, binary, ABI,
-machine-code and linker correspondence; kernel application of a mapping; the
-NSS plugin; live/`commonio` store equality; and the numeric-login-name
-grant/refusal correspondence unless a later item closes it. The libc and syscall
-interface is a trusted contract layer enumerated in the record. This paragraph
-is the scope decision this file requires for a correspondence claim; the
-programme is [ROADMAP.newuidmap-refinement.md](ROADMAP.newuidmap-refinement.md).
-
-### Delivery status
-
-The refinement programme is delivered (R0–R8). Sections 13–19 of
-[../newuidmap.md](../newuidmap.md) state the all-input refinement theorem at its
-trusted-transcription boundary — the agreement between each Lean transcription and
-its admitted typed IR body is a named premise, not a theorem, so the source-level
-reading, including this section's "executed under SeaLean's C semantics", holds
-only through that premise — and its axioms, the admission gate reproduction, the
-trusted contracts and assumptions,
-the corpus demoted to regression fixtures, and the revised exclusions; the item
-pages [newuidmap-refinement-admission.md](newuidmap-refinement-admission.md) and
-its sibling item pages under `docs/planning/newuidmap-refinement-*.md` are
-normative for their own statements. The gates are
-`tests/newuidmap/refinement/admission/run.sh` (modes `--closure`, `--registry`,
-`--negative`, `--witness`, `--import`, `--docs`),
-`tests/newuidmap/refinement/units/run.sh`,
-`tests/newuidmap/refinement/pilot/run.sh` and
-`tests/newuidmap/refinement/env/run.sh`; none is part of `lake build`. The
-numeric-login-name correspondence stays excluded: the environment refinement
-narrows it to the non-numeric regime with a proved two-sided counterexample
-(record section 14.3), so it is bounded rather than closed. This status adds no correspondence class and does not change the scope decision above.
-
-## newuidmap C-semantics bridge (scope decision)
-
-The delivered refinement states its all-input theorem at a trusted-transcription
-boundary: the agreement between each Lean transcription and its admitted typed IR
-body is a premise, so the source-level reading - "executed under SeaLean's C
-semantics" - holds only through that premise (see the delivery status above).
-
-This decision authorises the next programme: re-state the refinement over the
-toolkit's C operational semantics. For every admitted input, the C source
-executed by SeaLean's C semantics (`Sealean.C.Source` terms and executor, and the
-relational `Sealean.Semantics` execution) must yield the model's observable at
-the same boundary (the accepted rows, the `Covers` decision, the request bytes,
-the `write_full` `Step`, the flow decision). The admission's separate IR executor
-is unified with that semantics or proved a refinement of it; the transcription
-premise is replaced by proved bridges, and any retained transcription is a proof
-device proved equal to the semantics at the observable.
-
-The trusted layer remains: the extern contracts enumerated in the record, the
-semantics' own machine model, and Clang as a trusted parser. Explicitly excluded
-and unchanged: compiler, binary, ABI, machine-code and linker correspondence;
-kernel application of a mapping; the NSS plugin; live and `commonio` store
-equality; and the numeric-login-name grant/refusal correspondence, which stays
-bounded by the proved two-sided counterexample. This paragraph is the scope
-decision this file requires for the stronger correspondence claim; the programme
-is [ROADMAP.newuidmap-semantics.md](ROADMAP.newuidmap-semantics.md).
-
-### Delivery status
-
-The programme's S0–S6 items and the D1–D5 execution and publication items are
-delivered, and sections 13–19 of [../newuidmap.md](../newuidmap.md) record them;
-the item pages [newuidmap-semantics.md](newuidmap-semantics.md) and its sibling
-item pages under `docs/planning/newuidmap-semantics-*.md` are normative for their
-own statements. The delivered result is the reference
-decision (execution over the source relation `SStep`), S1's executor-refinement
-branch — the admitted typed IR retained as the executable, with the
-executor-refinement predicate `ExecutorRefines` (returned value only) stated and
-inhabited at its witness `executorRefines_witness`, not unified with the
-relation — the whole-closure replay
-gate and the 27-kind coverage ladder with 11 `executed`, 15 `frontend-gap` and
-one `residual` (`atomic-expr`), the conditional per-unit bridges S2–S5 under
-T9–T13, S6's per-unit-boundary flow composition with its obstructions O1–O3, and
-this record.
-
-The transcription premise is not replaced. It stands at T3 and is narrowed at
-those boundaries under the enumerated interface and heap premises — S2's backend
-interface, S3's transfer premises, S5's projection and S1's value-only
-observable — and the remaining gaps of §18.1 (X2–X6, with X1 recorded as
-repaired history), including the narrowed typed census, remain the execution
-successor's: no whole-body execution of a closure function and no raw execution
-of `main` is proved. The exclusions above are unchanged. The published direct
-typed-semantics write-request boundary is D5's
-(`Sealean/Newuidmap/Bridge/Publication.lean`), recorded in
-[newuidmap-semantics-final.md](newuidmap-semantics-final.md); no consumer
-required relational reconciliation, so it is not claimed.
-
-The gates are `tests/newuidmap/bridge/*/run.sh` (nine harnesses),
-`tests/frontend/semantics-coverage/run.sh` (its `--ladder`, `--replay`,
-`--docs` and `--axioms` modes), and the refinement gates
-`tests/newuidmap/refinement/admission/run.sh` with
-`tests/newuidmap/refinement/{units,pilot,env}/run.sh`; none is part of
-`lake build`. This status adds no correspondence class and does not change the
-scope decision above.
