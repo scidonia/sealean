@@ -25,8 +25,12 @@ REP_OPTIONAL = 1
 CONVERTED_UTF8 = 0
 ENCODING_PLAIN = 0
 ENCODING_RLE = 3
+ENCODING_RLE_DICTIONARY = 8
 CODEC_UNCOMPRESSED = 0
+CODEC_SNAPPY = 1
 PAGE_DATA_PAGE = 0
+PAGE_DICTIONARY_PAGE = 2
+PAGE_DATA_PAGE_V2 = 3
 
 
 class CompactWriter:
@@ -188,6 +192,119 @@ def encode_column_metadata(column, total_size, data_page_offset):
     return bytes(w.bytes)
 
 
+def encode_snappy_literal(payload):
+    out = bytearray()
+    n = len(payload)
+    w = CompactWriter()
+    w.varint(n)
+    out.extend(w.bytes)
+    if n == 0:
+        return bytes(out)
+    length = n - 1
+    if length < 60:
+        out.append(length << 2)
+    else:
+        extra = 1
+        while length >= (1 << (8 * extra)):
+            extra += 1
+        out.append((59 + extra) << 2)
+        for index in range(extra):
+            out.append((length >> (8 * index)) & 0xff)
+    out.extend(payload)
+    return bytes(out)
+
+
+def encode_hybrid_indices(values, width):
+    groups = (len(values) + 7) // 8
+    w = CompactWriter()
+    w.varint((groups << 1) | 1)
+    packed = bytearray(groups * width)
+    for i, value in enumerate(values):
+        for bit in range(width):
+            if (value >> bit) & 1:
+                pos = i * width + bit
+                packed[pos // 8] |= 1 << (pos % 8)
+    w.raw(packed)
+    return bytes(w.bytes)
+
+
+def encode_page_header_v1(num_values, uncompressed_size, compressed_size, encoding):
+    w = CompactWriter()
+    last = 0
+    last = w.i32_field(last, 1, PAGE_DATA_PAGE)
+    last = w.i32_field(last, 2, uncompressed_size)
+    last = w.i32_field(last, 3, compressed_size)
+    last = w.field(last, 5, CT_STRUCT)
+    inner = 0
+    inner = w.i32_field(inner, 1, num_values)
+    inner = w.i32_field(inner, 2, encoding)
+    inner = w.i32_field(inner, 3, ENCODING_RLE)
+    inner = w.i32_field(inner, 4, ENCODING_RLE)
+    w.stop()
+    w.stop()
+    return bytes(w.bytes)
+
+
+def encode_page_header_dictionary(num_values, uncompressed_size, compressed_size):
+    w = CompactWriter()
+    last = 0
+    last = w.i32_field(last, 1, PAGE_DICTIONARY_PAGE)
+    last = w.i32_field(last, 2, uncompressed_size)
+    last = w.i32_field(last, 3, compressed_size)
+    last = w.field(last, 7, CT_STRUCT)
+    inner = 0
+    inner = w.i32_field(inner, 1, num_values)
+    inner = w.i32_field(inner, 2, ENCODING_PLAIN)
+    w.stop()
+    w.stop()
+    return bytes(w.bytes)
+
+
+def encode_page_header_v2(num_values, uncompressed_size, compressed_size,
+                          encoding, def_length, is_compressed=True):
+    w = CompactWriter()
+    last = 0
+    last = w.i32_field(last, 1, PAGE_DATA_PAGE_V2)
+    last = w.i32_field(last, 2, uncompressed_size)
+    last = w.i32_field(last, 3, compressed_size)
+    last = w.field(last, 8, CT_STRUCT)
+    inner = 0
+    inner = w.i32_field(inner, 1, num_values)
+    inner = w.i32_field(inner, 2, 0)
+    inner = w.i32_field(inner, 3, num_values)
+    inner = w.i32_field(inner, 4, encoding)
+    inner = w.i32_field(inner, 5, def_length)
+    inner = w.i32_field(inner, 6, 0)
+    if is_compressed:
+        inner = w.field(inner, 7, CT_BOOLEAN_TRUE)
+    w.stop()
+    w.stop()
+    return bytes(w.bytes)
+
+
+def encode_column_metadata_ex(column, total_size, data_page_offset, codec,
+                              encodings, dictionary_offset):
+    w = CompactWriter()
+    last = 0
+    last = w.i32_field(last, 1, column["physical_type"])
+    last = w.field(last, 2, CT_LIST)
+    w.list_header(CT_I32, len(encodings))
+    for encoding in encodings:
+        w.zigzag(encoding)
+    last = w.field(last, 3, CT_LIST)
+    w.list_header(CT_BINARY, 1)
+    w.string(column["name"])
+    last = w.i32_field(last, 4, codec)
+    last = w.i64_field(last, 5, column["num_values"])
+    last = w.i64_field(last, 6, total_size)
+    last = w.i64_field(last, 7, total_size)
+    last = w.i64_field(last, 9, data_page_offset)
+    if dictionary_offset is not None:
+        last = w.i64_field(last, 11, dictionary_offset)
+    w.stop()
+    return bytes(w.bytes)
+
+
 def encode_column_chunk(file_offset, metadata):
     w = CompactWriter()
     last = 0
@@ -299,12 +416,151 @@ def write_expected(path):
         handle.write("\n".join(lines) + "\n")
 
 
+PHYSICAL_NAMES = {
+    TYPE_BOOLEAN: "BOOLEAN",
+    TYPE_INT64: "INT64",
+    TYPE_DOUBLE: "DOUBLE",
+    TYPE_BYTE_ARRAY: "BYTE_ARRAY",
+}
+
+
+def render_expected(columns, num_rows):
+    lines = ["COLS %d" % len(columns)]
+    for column in columns:
+        converted = "NONE"
+        if column.get("converted_type") == CONVERTED_UTF8:
+            converted = "UTF8"
+        rep = "REQUIRED" if column["repetition"] == REP_REQUIRED else "OPTIONAL"
+        lines.append("COL %s %s %s %s" % (
+            column["name"], PHYSICAL_NAMES[column["physical_type"]], rep, converted))
+    lines.append("ROWS %d" % num_rows)
+    for row in range(num_rows):
+        cells = []
+        for column in columns:
+            value = column["values"][row]
+            if value is None:
+                cells.append("NULL")
+            elif column["physical_type"] == TYPE_BOOLEAN:
+                cells.append("BOOL:%d" % (1 if value else 0))
+            elif column["physical_type"] == TYPE_INT64:
+                cells.append("INT64:%d" % value)
+            elif column["physical_type"] == TYPE_DOUBLE:
+                bits = struct.unpack("<Q", struct.pack("<d", value))[0]
+                cells.append("DOUBLE:%016x" % bits)
+            elif column["physical_type"] == TYPE_BYTE_ARRAY:
+                cells.append("BYTES:" + value.encode("utf-8").hex())
+        lines.append("ROW %d %s" % (row, " ".join(cells)))
+    return "\n".join(lines) + "\n"
+
+
+def write_dictionary_fixture(path, expected_path, use_v2):
+    columns = [
+        {"name": "id", "physical_type": TYPE_INT64, "repetition": REP_REQUIRED,
+         "converted_type": None, "dictionary": False,
+         "values": [1, 2, 3, 4, 5, 6]},
+        {"name": "name", "physical_type": TYPE_BYTE_ARRAY, "repetition": REP_REQUIRED,
+         "converted_type": CONVERTED_UTF8, "dictionary": True,
+         "values": ["alpha", "beta", "alpha", "gamma", "beta", "alpha"]},
+        {"name": "active", "physical_type": TYPE_BOOLEAN, "repetition": REP_REQUIRED,
+         "converted_type": None, "dictionary": True,
+         "values": [True, False, True, True, False, True]},
+        {"name": "score", "physical_type": TYPE_DOUBLE, "repetition": REP_OPTIONAL,
+         "converted_type": None, "dictionary": False,
+         "values": [1.5, None, 3.5, 4.0, None, 6.5]},
+        {"name": "note", "physical_type": TYPE_BYTE_ARRAY, "repetition": REP_OPTIONAL,
+         "converted_type": CONVERTED_UTF8, "dictionary": True,
+         "values": ["x", None, "xyz", "x", "q", None]},
+    ]
+    total_rows = len(columns[0]["values"])
+    group_size = 3
+    data = bytearray(b"PAR1")
+    schema_elements = [encode_schema_root(len(columns))]
+    for column in columns:
+        schema_elements.append(encode_schema_leaf(column))
+    row_groups = []
+    group_start = 0
+    while group_start < total_rows:
+        group_end = min(group_start + group_size, total_rows)
+        group_rows = group_end - group_start
+        chunks = []
+        total_size = 0
+        for column in columns:
+            values = column["values"][group_start:group_end]
+            chunk_start = len(data)
+            nullable = column["repetition"] == REP_OPTIONAL
+            non_null = [value for value in values if value is not None]
+            dictionary_offset = None
+            encodings = [ENCODING_PLAIN, ENCODING_RLE]
+            if column["dictionary"]:
+                dictionary_values = []
+                indices = []
+                for value in non_null:
+                    if value not in dictionary_values:
+                        dictionary_values.append(value)
+                    indices.append(dictionary_values.index(value))
+                dictionary_payload = encode_plain(column["physical_type"], dictionary_values)
+                dictionary_header = encode_page_header_dictionary(
+                    len(dictionary_values), len(dictionary_payload),
+                    len(encode_snappy_literal(dictionary_payload)))
+                dictionary_offset = len(data)
+                data.extend(dictionary_header)
+                data.extend(encode_snappy_literal(dictionary_payload))
+                width = max(1, (len(dictionary_values) - 1).bit_length())
+                value_payload = bytes([width]) + encode_hybrid_indices(indices, width)
+                encodings.append(ENCODING_RLE_DICTIONARY)
+                data_encoding = ENCODING_RLE_DICTIONARY
+            else:
+                value_payload = encode_plain(column["physical_type"], non_null)
+                data_encoding = ENCODING_PLAIN
+            data_page_offset = len(data)
+            if use_v2:
+                if nullable:
+                    levels = [0 if value is None else 1 for value in values]
+                    level_bytes = encode_hybrid_bits(levels)
+                else:
+                    level_bytes = b""
+                compressed_values = encode_snappy_literal(value_payload)
+                page_payload = level_bytes + compressed_values
+                header = encode_page_header_v2(
+                    group_rows, len(level_bytes) + len(value_payload),
+                    len(page_payload), data_encoding, len(level_bytes), True)
+            else:
+                definitions = encode_definitions(values, nullable)
+                page_payload = encode_snappy_literal(definitions + value_payload)
+                header = encode_page_header_v1(
+                    group_rows, len(definitions) + len(value_payload),
+                    len(page_payload), data_encoding)
+            data.extend(header)
+            data.extend(page_payload)
+            chunk_size = len(data) - chunk_start
+            total_size += chunk_size
+            meta = encode_column_metadata_ex(
+                {**column, "num_values": group_rows}, chunk_size,
+                data_page_offset, CODEC_SNAPPY, encodings, dictionary_offset)
+            chunks.append(encode_column_chunk(chunk_start, meta))
+        row_groups.append(encode_row_group(chunks, total_size, group_rows))
+        group_start = group_end
+    metadata = encode_file_metadata(schema_elements, total_rows, row_groups)
+    data.extend(metadata)
+    data.extend(struct.pack("<I", len(metadata)))
+    data.extend(b"PAR1")
+    with open(path, "wb") as handle:
+        handle.write(data)
+    with open(expected_path, "w", encoding="utf-8") as handle:
+        handle.write(render_expected(columns, total_rows))
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     fixtures = os.path.join(root, "fixtures")
     os.makedirs(fixtures, exist_ok=True)
     write_fixture(os.path.join(fixtures, "parquet_core.parquet"))
     write_expected(os.path.join(fixtures, "parquet_core.expected"))
+    expected = os.path.join(fixtures, "parquet_dict_snappy.expected")
+    write_dictionary_fixture(
+        os.path.join(fixtures, "parquet_dict_snappy.parquet"), expected, False)
+    write_dictionary_fixture(
+        os.path.join(fixtures, "parquet_dict_snappy_v2.parquet"), expected, True)
 
 
 if __name__ == "__main__":

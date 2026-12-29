@@ -1,32 +1,34 @@
-# Parquet as a relation: first bounded slice
+# Parquet as a relation: bounded slice with dictionary and Snappy support
 
-This directory is the first concrete example for the CTT and Iris/ReLoC views:
-a Parquet file is treated as a relation, specified in Lean, and realized by a C
-reader. The subset is deliberately bounded: it is complicated enough to
-exercise schemas, optional nulls, row groups, Thrift metadata, page headers,
-definition levels and little-endian value decoding, while keeping both the Lean
-model and the C implementation reviewable.
+This directory is the concrete example for the CTT and Iris/ReLoC views: a
+Parquet file is treated as a relation, specified in Lean, and realized by a C
+reader. The subset is flat but covers the compression, dictionary, optional,
+row-group and page-version paths used by ordinary single-table Parquet files.
 
 The Parquet reader layout and test-writer conventions follow the sibling `sqrl`
 implementation (`sqrl/src/parquet` and its `write_parquet_bytes` test writer).
-The first slice uses the uncompressed PLAIN path of that layout; it does not
-claim to read every file `sqrl` accepts.
 
 ## Supported subset
 
 - Flat schema only: root group plus leaf columns, no nested groups and no
   repeated columns.
-- Repetition: `REQUIRED` and `OPTIONAL`; optional columns use DATA_PAGE v1
-  RLE/bit-packed definition levels of width one.
-- Physical types: `BOOLEAN`, `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BYTE_ARRAY`;
-  `BYTE_ARRAY` carries an optional `UTF8` converted-type marker and its payload
-  is kept as bytes.
-- Encoding: PLAIN values; compression: `UNCOMPRESSED`; page type: `DATA_PAGE`
-  v1. Multiple row groups and multiple pages per column chunk are supported.
-- Refused explicitly: nested/repeated schemas, dictionary pages and
-  dictionary/RLE/Delta encodings, Snappy/Gzip/Zstd and other codecs,
-  `DATA_PAGE_V2`, fixed-length byte arrays, invalid offsets/sizes, truncated
-  payloads, and unknown Thrift fields.
+- Repetition: `REQUIRED` and `OPTIONAL`; optional columns use definition levels
+  in DATA_PAGE v1 or DATA_PAGE v2.
+- Physical types: `BOOLEAN`, `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BYTE_ARRAY`,
+  and `FIXED_LEN_BYTE_ARRAY`; `BYTE_ARRAY` carries an optional `UTF8`
+  converted-type marker and its payload is kept as bytes.
+- Encodings: PLAIN values, PLAIN_DICTIONARY/RLE_DICTIONARY with dictionary
+  pages, and RLE boolean values.
+- Compression: `UNCOMPRESSED` and `SNAPPY` (raw Snappy blocks).
+- Page types: `DATA_PAGE` v1, `DATA_PAGE` v2 with no repetition levels, and
+  dictionary pages. Index pages are skipped; unknown Thrift metadata fields
+  are skipped.
+- Multiple row groups, multiple pages per column chunk, and multiple dictionary
+  pages are supported.
+- Refused explicitly: nested/repeated schemas, `INT96`, `DECIMAL`, Gzip/Zstd/
+  Brotli/LZ4/LZO codecs, DELTA/BYTE_STREAM_SPLIT/deprecated BIT_PACKED
+  encodings, repetition levels in `DATA_PAGE` v2, invalid offsets/sizes, and
+  truncated payloads.
 
 ## Lean specification
 
@@ -43,27 +45,43 @@ claim to read every file `sqrl` accepts.
   schema, row groups, column chunks, page headers and page payloads from bytes
   and returns `Option Relation`. Unknown fields and unsupported encodings are
   refused.
-- `ParquetSpec/Check.lean` exercises PLAIN decoding, optional definition levels,
-  page decoding, a file-model relation, the required-null rejection and
-  projection height.
+- `ParquetSpec/Check.lean` exercises PLAIN, Snappy, dictionary indices, RLE
+  boolean values, page decoding, a file-model relation, the required-null
+  rejection and projection height.
 - `ParquetSpec/Main.lean` is an executable that prints the same canonical
   relation text as the C driver.
 
 ## C realization
 
-`c/parquet_read.c` and `c/parquet.h` implement the same bounded subset with a
-fixed-capacity output table. The caller supplies file bytes; byte-array cells
-point into that input buffer. Invalid inputs return a non-zero status and an
+`c/parquet_read.c` and `c/parquet.h` implement the same subset with a dynamic
+output table (`parquet_free` releases columns, cells, and retained decompressed
+page buffers). The caller supplies file bytes; uncompressed byte-array cells
+point into that input buffer while Snappy page buffers are retained by the
+table until `parquet_free`. Invalid inputs return a non-zero status and an
 error message. `c/parquet_main.c` prints the canonical relation text.
+
+The C metadata parser allows up to 128 columns and 128 row groups, and bounds
+a single page or row-group decode at 4M values and a decompressed page at
+64 MB. The Lean parser has no fixed row or column bound.
 
 ## Differential corpus and checks
 
-`scripts/gen_fixture.py` generates `fixtures/parquet_core.parquet` and the
-expected relation `fixtures/parquet_core.expected`. The fixture has five
-columns (`id` INT64 required, `name` BYTE_ARRAY UTF8 required, `active`
-BOOLEAN required, `score` DOUBLE optional, `note` BYTE_ARRAY UTF8 optional),
-four rows in two row groups, nulls in optional columns, and a mix of required
-and optional definition-level paths.
+`scripts/gen_fixture.py` generates three fixtures:
+
+- `fixtures/parquet_core.parquet`: uncompressed PLAIN DATA_PAGE v1, five
+  columns, four rows, two row groups, optional nulls.
+- `fixtures/parquet_dict_snappy.parquet`: Snappy-compressed DATA_PAGE v1 with
+  dictionary pages for `name`, `active` and `note`, plain pages for `id` and
+  `score`, multiple row groups, and optional nulls.
+- `fixtures/parquet_dict_snappy_v2.parquet`: the same relational data with
+  Snappy-compressed DATA_PAGE v2 values and uncompressed definition-level
+  bytes.
+
+The dictionary fixtures share the expected relation
+`fixtures/parquet_dict_snappy.expected`. If the sibling `sqrl` repository is
+present, `scripts/check.sh` also compares C and Lean on
+`sqrl/fixtures/people.parquet`, which exercises Snappy, dictionary pages,
+seven columns, two row groups, and nullable columns.
 
 Run all checks from the repository root:
 
@@ -72,9 +90,9 @@ nix develop "path:$PWD" -c bash experiments/parquet/scripts/check.sh
 ```
 
 The script builds and runs the C reader with both `gcc` and `clang`, compares
-both outputs to the expected relation, refuses empty and truncated files, and
-runs the Lean parser executable on the same fixture and compares it to the same
-expected relation. It then builds the Lean development and its executable
+all fixtures to their expected relations, refuses empty and truncated files,
+and runs the Lean parser executable on the same fixtures and compares it to the
+same expected relations. It then builds the Lean development and its executable
 checks.
 
 ## Position relative to the theory views

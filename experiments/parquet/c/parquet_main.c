@@ -121,12 +121,13 @@ int main(int argc, char **argv) {
         c = 0;
         while (c < table.column_count) {
             printf(" ");
-            print_value(&table.cells[r][c]);
+            print_value(&table.cells[(size_t)r * (size_t)table.column_count + (size_t)c]);
             c += 1;
         }
         printf("\n");
         r += 1;
     }
+    parquet_free(&table);
     free(bytes);
     return 0;
 }

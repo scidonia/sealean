@@ -3,10 +3,7 @@
 
 #include <stdint.h>
 
-#define PARQUET_MAX_COLUMNS 8
-#define PARQUET_MAX_ROWS 64
-#define PARQUET_MAX_ROW_GROUPS 16
-#define PARQUET_MAX_NAME 32
+#define PARQUET_MAX_NAME 128
 #define PARQUET_MAX_PATH 4
 
 #define PARQUET_TAG_NULL 0
@@ -36,16 +33,23 @@ typedef struct {
 typedef struct {
     int column_count;
     int row_count;
-    ParquetColumn columns[PARQUET_MAX_COLUMNS];
-    ParquetValue cells[PARQUET_MAX_ROWS][PARQUET_MAX_COLUMNS];
+    ParquetColumn *columns;
+    ParquetValue *cells;
+    void **owned_buffers;
+    int owned_count;
+    int owned_capacity;
 } ParquetTable;
 
+/* Release the table's columns, cells, and any decompressed page buffers. */
+void parquet_free(ParquetTable *table);
+
 /*
- * Decode a flat, uncompressed Parquet file in the bounded PLAIN subset:
- * BOOLEAN, INT32, INT64, FLOAT, DOUBLE and BYTE_ARRAY columns; REQUIRED or
- * OPTIONAL; DATA_PAGE v1; PLAIN values; RLE/bit-packed definition levels.
- * Returns 0 on success and a non-zero value on refusal, writing a message
- * into error when error_capacity is non-zero.
+ * Decode a flat Parquet file in the supported subset: BOOLEAN, INT32, INT64,
+ * FLOAT, DOUBLE, BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns; REQUIRED or
+ * OPTIONAL; UNCOMPRESSED or SNAPPY; DATA_PAGE v1/v2; PLAIN, dictionary and
+ * RLE boolean encodings; RLE/bit-packed definition levels. Returns 0 on
+ * success and a non-zero value on refusal, writing a message into error when
+ * error_capacity is non-zero. Release the result with parquet_free.
  */
 int parquet_read(const uint8_t *data, uint64_t length, ParquetTable *out,
                  char *error, uint64_t error_capacity);

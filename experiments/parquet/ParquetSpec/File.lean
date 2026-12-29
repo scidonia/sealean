@@ -2,10 +2,10 @@
 Executable decoding of the bounded Parquet subset from bytes to a relation.
 
 This module parses the Parquet footer (Thrift Compact), checks the flat schema,
-row-group and column-chunk metadata, reads DATA_PAGE v1 page headers, and then
-uses the page decoder in `ParquetSpec.Decode`. Unknown Thrift fields and
-encodings outside the subset are refused, so the model is a bounded parser
-rather than a permissive full-Parquet reader.
+row-group and column-chunk metadata, reads dictionary, DATA_PAGE v1 and
+DATA_PAGE v2 pages, applies Snappy decompression where needed, and then uses
+the page decoder in `ParquetSpec.Decode`. Unknown non-essential Thrift fields
+are skipped; unsupported encodings and codecs are refused.
 -/
 
 import ParquetSpec.Decode
@@ -70,6 +70,13 @@ def Cursor.readString (c : Cursor) : Option (String × Cursor) :=
       | some (bs, c2) =>
           some (String.ofList (bs.map (fun b => Char.ofNat b.toNat)), c2)
 
+/-- Write a little-endian 32-bit length prefix. -/
+def writeU32LE (n : Nat) : Bytes :=
+  [UInt8.ofNat (n % 256),
+   UInt8.ofNat ((n / 256) % 256),
+   UInt8.ofNat ((n / 65536) % 256),
+   UInt8.ofNat ((n / 16777216) % 256)]
+
 def Cursor.readListHeader (c : Cursor) : Option (Nat × Nat × Cursor) :=
   match c.readByte with
   | none => none
@@ -104,6 +111,93 @@ def Cursor.readFieldHeader (lastId : Nat) (c : Cursor) :
         else
           let fid := lastId + delta
           some (.field fid kind, fid, c1)
+
+/-- Step over a list of unknown fields using a supplied field skipper. -/
+def Cursor.skipListWith (step : Nat → Nat → Bool → Cursor → Option Cursor)
+    (fuel elemKind : Nat) : Nat → Cursor → Option Cursor
+  | 0, c => some c
+  | n + 1, c =>
+      match step fuel elemKind true c with
+      | none => none
+      | some c1 => Cursor.skipListWith step fuel elemKind n c1
+
+/-- Step over a map of unknown fields using a supplied field skipper. -/
+def Cursor.skipMapWith (step : Nat → Nat → Bool → Cursor → Option Cursor)
+    (fuel keyKind valKind : Nat) : Nat → Cursor → Option Cursor
+  | 0, c => some c
+  | n + 1, c =>
+      match step fuel keyKind true c with
+      | none => none
+      | some c1 =>
+          match step fuel valKind true c1 with
+          | none => none
+          | some c2 => Cursor.skipMapWith step fuel keyKind valKind n c2
+
+/-- Step over a struct of unknown fields using a supplied field skipper. -/
+def Cursor.skipStructWith (step : Nat → Nat → Bool → Cursor → Option Cursor)
+    (fuel last : Nat) (c : Cursor) : Option Cursor :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 =>
+      match c.readFieldHeader last with
+      | none => none
+      | some (.stop, _, c1) => some c1
+      | some (.field _ k, last', c1) =>
+          match step fuel k false c1 with
+          | none => none
+          | some c2 => Cursor.skipStructWith step fuel last' c2
+
+/-- Skip a field whose type is not needed by the bounded reader. -/
+partial def Cursor.skipField (fuel : Nat) (kind : Nat) (inCollection : Bool)
+    (c : Cursor) : Option Cursor :=
+  if kind == 1 || kind == 2 then
+    if inCollection then
+      match c.readByte with
+      | some (_, c1) => some c1
+      | none => none
+    else some c
+  else if kind == 3 then
+    match c.readByte with
+    | some (_, c1) => some c1
+    | none => none
+  else if kind == 4 || kind == 5 || kind == 6 then
+    match c.readVarint with
+    | some (_, c1) => some c1
+    | none => none
+  else if kind == 7 then
+    match c.readN 8 with
+    | some (_, c1) => some c1
+    | none => none
+  else if kind == 8 then
+    match c.readVarint with
+    | some (n, c1) =>
+        match c1.readN n with
+        | some (_, c2) => some c2
+        | none => none
+    | none => none
+  else if kind == 9 || kind == 10 then
+    match c.readListHeader with
+    | none => none
+    | some (elemKind, n, c1) =>
+        Cursor.skipListWith Cursor.skipField (fuel + n) elemKind n c1
+  else if kind == 11 then
+    match c.readVarint with
+    | none => none
+    | some (n, c1) =>
+        if n == 0 then some c1
+        else
+          match c1.readByte with
+          | none => none
+          | some (kv, c2) =>
+              let keyKind := kv.toNat / 16
+              let valKind := kv.toNat % 16
+              Cursor.skipMapWith Cursor.skipField (fuel + n) keyKind valKind n c2
+  else if kind == 12 then
+    Cursor.skipStructWith Cursor.skipField fuel 0 c
+  else none
+
+def Cursor.skipUnknown (kind : Nat) (c : Cursor) : Option Cursor :=
+  c.skipField (c.remaining + 1) kind false
 
 structure RawSchemaElement where
   physicalType? : Option Nat := none
@@ -148,7 +242,10 @@ def parseSchemaElement (fuel : Nat) (c : Cursor) : Option (RawSchemaElement × C
               match c1.readNatZigzag with
               | some (v, c2) => go fuel last' { e with converted? := some v } c2
               | none => none
-            else none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' e c2
   go fuel 0 {} c
 
 def parseSchemaList (fuel : Nat) : Nat → Cursor → Option (List RawSchemaElement × Cursor)
@@ -169,7 +266,7 @@ structure RawColumnMeta where
   codec? : Option Nat := none
   numValues? : Option Nat := none
   dataPageOffset? : Option Nat := none
-  hasDictionaryOffset : Bool := false
+  dictionaryPageOffset? : Option Nat := none
 deriving Repr
 
 def parseEncodingList (fuel : Nat) : Nat → Cursor → Option (Bool × Cursor)
@@ -246,9 +343,12 @@ def parseColumnMetadata (fuel : Nat) (c : Cursor) :
               | none => none
             else if id == 11 && kind == 6 then
               match c1.readNatZigzag with
-              | some (_, c2) => go fuel last' { m with hasDictionaryOffset := true } c2
+              | some (v, c2) => go fuel last' { m with dictionaryPageOffset? := some v } c2
               | none => none
-            else none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' m c2
   go fuel 0 {} c
 
 structure RawColumnChunk where
@@ -274,7 +374,10 @@ def parseColumnChunk (fuel : Nat) (c : Cursor) : Option (RawColumnChunk × Curso
               match parseColumnMetadata fuel c1 with
               | none => none
               | some (cm, c2) => go fuel last' { chunk with columnMeta? := some cm } c2
-            else none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' chunk c2
   go fuel 0 {} c
 
 def parseColumnChunkList (fuel : Nat) : Nat → Cursor → Option (List RawColumnChunk × Cursor)
@@ -319,7 +422,10 @@ def parseRowGroup (fuel : Nat) (c : Cursor) : Option (RawRowGroup × Cursor) :=
               match c1.readNatZigzag with
               | some (n, c2) => go fuel last' { group with numRows? := some n } c2
               | none => none
-            else none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' group c2
   go fuel 0 {} c
 
 def parseRowGroupList (fuel : Nat) : Nat → Cursor → Option (List RawRowGroup × Cursor)
@@ -375,7 +481,10 @@ def parseFileMetadata (fuel : Nat) (c : Cursor) : Option (RawFileMeta × Cursor)
                     match parseRowGroupList fuel n c2 with
                     | none => none
                     | some (groups, c3) => go fuel last' { fm with rowGroups := groups } c3
-            else none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' fm c2
   go fuel 0 {} c
 
 structure RawDataPageHeader where
@@ -412,7 +521,93 @@ def parseDataPageHeader (fuel : Nat) (c : Cursor) :
               match c1.readNatZigzag with
               | some (v, c2) => go fuel last' { h with repEncoding? := some v } c2
               | none => none
-            else none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' h c2
+  go fuel 0 {} c
+
+structure RawDictionaryPageHeader where
+  numValues? : Option Nat := none
+  encoding? : Option Nat := none
+deriving Repr
+
+def parseDictionaryPageHeader (fuel : Nat) (c : Cursor) :
+    Option (RawDictionaryPageHeader × Cursor) :=
+  let rec go (fuel : Nat) (last : Nat) (h : RawDictionaryPageHeader) (c : Cursor) :
+      Option (RawDictionaryPageHeader × Cursor) :=
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match c.readFieldHeader last with
+        | none => none
+        | some (.stop, _, c1) => some (h, c1)
+        | some (.field id kind, last', c1) =>
+            if id == 1 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with numValues? := some v } c2
+              | none => none
+            else if id == 2 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with encoding? := some v } c2
+              | none => none
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' h c2
+  go fuel 0 {} c
+
+structure RawDataPageV2Header where
+  numValues? : Option Nat := none
+  numNulls? : Option Nat := none
+  numRows? : Option Nat := none
+  encoding? : Option Nat := none
+  defLength? : Option Nat := none
+  repLength? : Option Nat := none
+  isCompressed : Bool := true
+deriving Repr
+
+def parseDataPageV2Header (fuel : Nat) (c : Cursor) :
+    Option (RawDataPageV2Header × Cursor) :=
+  let rec go (fuel : Nat) (last : Nat) (h : RawDataPageV2Header) (c : Cursor) :
+      Option (RawDataPageV2Header × Cursor) :=
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match c.readFieldHeader last with
+        | none => none
+        | some (.stop, _, c1) => some (h, c1)
+        | some (.field id kind, last', c1) =>
+            if id == 1 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with numValues? := some v } c2
+              | none => none
+            else if id == 2 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with numNulls? := some v } c2
+              | none => none
+            else if id == 3 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with numRows? := some v } c2
+              | none => none
+            else if id == 4 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with encoding? := some v } c2
+              | none => none
+            else if id == 5 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with defLength? := some v } c2
+              | none => none
+            else if id == 6 && kind == 5 then
+              match c1.readNatZigzag with
+              | some (v, c2) => go fuel last' { h with repLength? := some v } c2
+              | none => none
+            else if id == 7 && (kind == 1 || kind == 2) then
+              go fuel last' { h with isCompressed := kind == 1 } c1
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' h c2
   go fuel 0 {} c
 
 structure RawPageHeader where
@@ -420,6 +615,8 @@ structure RawPageHeader where
   uncompressed? : Option Nat := none
   compressed? : Option Nat := none
   data? : Option RawDataPageHeader := none
+  dictionary? : Option RawDictionaryPageHeader := none
+  dataV2? : Option RawDataPageV2Header := none
 deriving Repr
 
 def parsePageHeader (fuel : Nat) (c : Cursor) : Option (RawPageHeader × Cursor) :=
@@ -448,16 +645,44 @@ def parsePageHeader (fuel : Nat) (c : Cursor) : Option (RawPageHeader × Cursor)
               match parseDataPageHeader fuel c1 with
               | none => none
               | some (data, c2) => go fuel last' { h with data? := some data } c2
-            else none
+            else if id == 7 && kind == 12 then
+              match parseDictionaryPageHeader fuel c1 with
+              | none => none
+              | some (dictionary, c2) => go fuel last' { h with dictionary? := some dictionary } c2
+            else if id == 8 && kind == 12 then
+              match parseDataPageV2Header fuel c1 with
+              | none => none
+              | some (dataV2, c2) => go fuel last' { h with dataV2? := some dataV2 } c2
+            else
+              match c1.skipUnknown kind with
+              | none => none
+              | some c2 => go fuel last' h c2
   go fuel 0 {} c
 
-def physicalTypeOfNat : Nat → Option PhysicalType
+def physicalTypeOfElement (typeNat : Nat) (typeLength? : Option Nat) :
+    Option PhysicalType :=
+  match typeNat with
   | 0 => some .boolean
   | 1 => some .int32
   | 2 => some .int64
   | 4 => some .float
   | 5 => some .double
   | 6 => some .byteArray
+  | 7 =>
+      match typeLength? with
+      | some len => if len > 0 then some (.fixedLenByteArray len) else none
+      | none => none
+  | _ => none
+
+def decompressPage (codec : Nat) (payload : Bytes) (expected : Nat) :
+    Option Bytes :=
+  match codec with
+  | 0 => if payload.length == expected then some payload else none
+  | 1 =>
+      match decompressSnappy payload with
+      | none => none
+      | some decoded =>
+          if decoded.length == expected then some decoded else none
   | _ => none
 
 def repetitionOfNat : Nat → Option Repetition
@@ -473,9 +698,14 @@ def convertedOfOption : Option Nat → ConvertedType
 def findColumn (schema : Schema) (name : String) : Option Column :=
   schema.columns.find? (fun c => c.name == name)
 
-def parseColumnPages (bytes : Bytes) (dataLimit : Nat)
-    (rowCount : Nat) (dataPageOffset : Nat) :
-    Option (List PageData) :=
+def parseColumnPages (bytes : Bytes) (dataLimit : Nat) (rowCount : Nat)
+    (codec : Nat) (col : Column) (dataPageOffset : Nat)
+    (dictionaryPageOffset : Option Nat) : Option (List PageData) :=
+  let start :=
+    match dictionaryPageOffset with
+    | some offset =>
+        if offset >= 4 && offset < dataPageOffset then offset else dataPageOffset
+    | none => dataPageOffset
   let rec go (fuel : Nat) (pos : Nat) (seen : Nat) (pages : List PageData) :
       Option (List PageData) :=
     match fuel with
@@ -488,24 +718,86 @@ def parseColumnPages (bytes : Bytes) (dataLimit : Nat)
           match parsePageHeader (dataLimit - pos + 1) c with
           | none => none
           | some (h, c1) =>
-              match h.type?, h.uncompressed?, h.compressed?, h.data? with
-              | some 0, some uncomp, some comp, some data =>
-                  if uncomp != comp then none
+              match h.type?, h.uncompressed?, h.compressed? with
+              | some pageType, some uncomp, some comp =>
+                  if comp > dataLimit - c1.pos then none
                   else
-                    match data.numValues?, data.encoding?, data.defEncoding?, data.repEncoding? with
-                    | some n, some enc, some defEnc, some repEnc =>
-                        if enc != 0 || defEnc != 3 || repEnc != 3 then none
-                        else if n == 0 || seen + n > rowCount then none
-                        else
-                          match c1.readN comp with
-                          | none => none
-                          | some (payload, c2) =>
-                              let page : PageData :=
-                                { numValues := n, encoding := .plain, payload := payload }
-                              go fuel c2.pos (seen + n) (page :: pages)
-                    | _, _, _, _ => none
-              | _, _, _, _ => none
-  go (rowCount + dataLimit + 1) dataPageOffset 0 []
+                    match c1.readN comp with
+                    | none => none
+                    | some (rawPayload, c2) =>
+                        match pageType with
+                        | 0 =>
+                            match h.data? with
+                            | some data =>
+                                match data.numValues?, data.encoding?,
+                                    data.defEncoding?, data.repEncoding? with
+                                | some n, some encNat, some defEnc, some repEnc =>
+                                    if defEnc != 3 || repEnc != 3 then none
+                                    else if n == 0 || seen + n > rowCount then none
+                                    else
+                                      match decompressPage codec rawPayload uncomp with
+                                      | none => none
+                                      | some payload =>
+                                          let page : PageData :=
+                                            { numValues := n,
+                                              encoding := encodingOfNat encNat,
+                                              payload := payload }
+                                          go fuel c2.pos (seen + n) (page :: pages)
+                                | _, _, _, _ => none
+                            | none => none
+                        | 1 =>
+                            go fuel c2.pos seen pages
+                        | 2 =>
+                            match h.dictionary? with
+                            | some dictionary =>
+                                match dictionary.numValues?, dictionary.encoding? with
+                                | some n, some encNat =>
+                                    if encNat != 0 && encNat != 2 then none
+                                    else
+                                      match decompressPage codec rawPayload uncomp with
+                                      | none => none
+                                      | some payload =>
+                                          let page : PageData :=
+                                            { numValues := n, encoding := .plain,
+                                              payload := payload, kind := .dictionary }
+                                          go fuel c2.pos seen (page :: pages)
+                                | _, _ => none
+                            | none => none
+                        | 3 =>
+                            match h.dataV2? with
+                            | some v2 =>
+                                match v2.numValues?, v2.encoding?,
+                                    v2.defLength?, v2.repLength? with
+                                | some n, some encNat, some defLen, some repLen =>
+                                    if repLen != 0 || defLen > rawPayload.length then none
+                                    else if col.repetition == .required && defLen != 0 then none
+                                    else if n == 0 || seen + n > rowCount then none
+                                    else if uncomp < defLen then none
+                                    else
+                                      let expectedValues := uncomp - defLen
+                                      let levelBytes := rawPayload.take defLen
+                                      let valuePayload := rawPayload.drop defLen
+                                      match (if v2.isCompressed then
+                                          decompressPage codec valuePayload expectedValues
+                                        else if valuePayload.length == expectedValues then
+                                          some valuePayload
+                                        else none) with
+                                      | none => none
+                                      | some decompressedValues =>
+                                          let payload :=
+                                            if col.repetition == .optional then
+                                              writeU32LE defLen ++ levelBytes ++ decompressedValues
+                                            else decompressedValues
+                                          let page : PageData :=
+                                            { numValues := n,
+                                              encoding := encodingOfNat encNat,
+                                              payload := payload }
+                                          go fuel c2.pos (seen + n) (page :: pages)
+                                | _, _, _, _ => none
+                            | none => none
+                        | _ => none
+              | _, _, _ => none
+  go (dataLimit - start + rowCount + 4) start 0 []
 
 def validateAndBuild (bytes : Bytes) (footerStart : Nat)
     (fm : RawFileMeta) : Option Relation :=
@@ -523,7 +815,7 @@ def validateAndBuild (bytes : Bytes) (footerStart : Nat)
               | e :: rest =>
                   match e.physicalType?, e.repetition?, e.numChildren? with
                   | some ptNat, some repNat, none =>
-                      match physicalTypeOfNat ptNat, repetitionOfNat repNat with
+                      match physicalTypeOfElement ptNat e.typeLength?, repetitionOfNat repNat with
                       | some pt, some rep =>
                           let col : Column :=
                             { name := e.name, physicalType := pt,
@@ -531,7 +823,7 @@ def validateAndBuild (bytes : Bytes) (footerStart : Nat)
                           buildColumns rest (acc ++ [col])
                       | _, _ => none
                   | some ptNat, some repNat, some 0 =>
-                      match physicalTypeOfNat ptNat, repetitionOfNat repNat with
+                      match physicalTypeOfElement ptNat e.typeLength?, repetitionOfNat repNat with
                       | some pt, some rep =>
                           let col : Column :=
                             { name := e.name, physicalType := pt,
@@ -568,14 +860,27 @@ def validateAndBuild (bytes : Bytes) (footerStart : Nat)
                                               match schema.columns.find? (fun c => c.name == m.path) with
                                               | none => none
                                               | some col =>
-                                                  let ptMatch := physicalTypeOfNat typ
-                                                  if ptMatch != some col.physicalType ||
-                                                     codec != 0 || !m.hasPlain ||
-                                                     m.hasDictionaryOffset || m.pathCount != 1 ||
+                                                  let ptOk :=
+                                                    match typ, col.physicalType with
+                                                    | 0, .boolean => true
+                                                    | 1, .int32 => true
+                                                    | 2, .int64 => true
+                                                    | 4, .float => true
+                                                    | 5, .double => true
+                                                    | 6, .byteArray => true
+                                                    | 7, .fixedLenByteArray _ => true
+                                                    | _, _ => false
+                                                  let dictOk :=
+                                                    match m.dictionaryPageOffset? with
+                                                    | none => true
+                                                    | some d => d >= 4 && d < offset
+                                                  if !ptOk || (codec != 0 && codec != 1) ||
+                                                     !dictOk || m.pathCount != 1 ||
                                                      numValues != groupRows ||
                                                      offset < 4 || offset >= footerStart then none
                                                   else
-                                                    match parseColumnPages bytes footerStart groupRows offset with
+                                                    match parseColumnPages bytes footerStart groupRows
+                                                        codec col offset m.dictionaryPageOffset? with
                                                     | none => none
                                                     | some pages =>
                                                         let built : ColumnChunk :=

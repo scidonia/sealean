@@ -1,12 +1,13 @@
 /-
-The first bounded Parquet decoding model.
+The bounded Parquet decoding model.
 
-Supported subset: flat schema, required and optional columns, PLAIN value
-encoding, RLE/bit-packed definition levels for optional columns, uncompressed
-pages, and DATA_PAGE v1. The model separates the byte-level page decoder from
-the relation assembly: a file model is a sequence of row groups whose column
-chunks contain page payloads, and `FileModel.toRelation` transposes decoded
-columns into the relation defined in `ParquetSpec.Core`.
+Supported subset: flat schema, required and optional columns, PLAIN and
+dictionary value encodings (PLAIN_DICTIONARY/RLE_DICTIONARY), RLE boolean
+values, Snappy decompression, and RLE/bit-packed definition levels for optional
+columns. Page payloads handed to `FileModel.toRelation` are uncompressed and
+normalized to the DATA_PAGE v1 layout; `File.lean` performs Snappy
+decompression and v2 level/value separation. `FileModel.toRelation` transposes
+decoded columns into the relation defined in `ParquetSpec.Core`.
 
 The Thrift Compact metadata layout and file offsets are checked by the C
 reader in this slice; the abstract file model below is the semantic target
@@ -333,43 +334,194 @@ def decodeVarintAux (fuel : Nat) (data : Bytes) (shift acc : Nat) :
 def decodeVarint (data : Bytes) : Option (Nat × Bytes) :=
   decodeVarintAux (data.length + 1) data 0 0
 
-/-- RLE/bit-packed hybrid decoder for definition levels of width one. -/
-def decodeHybrid1Aux (fuel : Nat) (data : Bytes) (need : Nat) (acc : List Bool) :
-    Option (List Bool × Bytes) :=
-  match fuel with
-  | 0 => if need = 0 then some (acc, data) else none
+/-- Read a small little-endian integer from a byte list. -/
+def readLEBytesAux (data : Bytes) (need index acc : Nat) :
+    Option (Nat × Bytes) :=
+  match need with
+  | 0 => some (acc, data)
+  | k + 1 =>
+      match data with
+      | [] => none
+      | b :: rest =>
+          readLEBytesAux rest k (index + 1) (acc + b.toNat * 2^(8 * index))
+
+/-- Read one Snappy length varint from an array at a position. -/
+def snappyVarint (input : Array Byte) (start : Nat) : Option (Nat × Nat) :=
+  let rec go (fuel pos shift acc : Nat) : Option (Nat × Nat) :=
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match input[pos]? with
+        | none => none
+        | some b =>
+            if shift >= 32 then none
+            else
+              let part := b.toNat % 128
+              let acc' := acc + part * 2^shift
+              if b.toNat < 128 then some (acc', pos + 1)
+              else go fuel (pos + 1) (shift + 7) acc'
+  go 10 start 0 0
+
+/-- Read a little-endian integer from an array. -/
+def snappyReadLE (input : Array Byte) (pos need : Nat) : Option (Nat × Nat) :=
+  let rec go (k i acc : Nat) : Option (Nat × Nat) :=
+    match k with
+    | 0 => some (acc, pos + i)
+    | k + 1 =>
+        match input[pos + i]? with
+        | none => none
+        | some b => go k (i + 1) (acc + b.toNat * 2^(8 * i))
+  go need 0 0
+
+/-- Copy `count` bytes from `offset` behind the end of `out`. -/
+def snappyCopy (out : Array Byte) (offset : Nat) : Nat → Option (Array Byte)
+  | 0 => some out
+  | count + 1 =>
+      if offset == 0 || offset > out.size then none
+      else
+        match out[out.size - offset]? with
+        | none => none
+        | some b =>
+            match snappyCopy (out.push b) offset count with
+            | none => none
+            | some out' => some out'
+
+def snappyAppendBytes (out : Array Byte) : List Byte → Array Byte
+  | [] => out
+  | b :: rest => snappyAppendBytes (out.push b) rest
+
+/-- Decode one raw Snappy block into bytes. -/
+def snappyDecodeLoop (input : Array Byte) (expected : Nat) (out : Array Byte)
+    (pos : Nat) : Nat → Option (Array Byte)
+  | 0 => none
   | fuel + 1 =>
-      if need = 0 then some (acc, data)
+      if pos >= input.size then
+        if out.size == expected then some out else none
+      else
+        match input[pos]? with
+        | none => none
+        | some tag =>
+            let tagType := tag.toNat % 4
+            if tagType == 0 then
+              let code := tag.toNat / 4
+              let literalLength :=
+                if code < 60 then some (code + 1, pos + 1)
+                else
+                  let extra := code - 59
+                  if extra > 4 then none
+                  else
+                    match snappyReadLE input (pos + 1) extra with
+                    | none => none
+                    | some (raw, after) => some (raw + 1, after)
+              match literalLength with
+              | none => none
+              | some (length, afterLength) =>
+                  if afterLength + length > input.size ||
+                     out.size + length > expected then none
+                  else
+                    let chunk := (input.toList.drop afterLength).take length
+                    snappyDecodeLoop input expected
+                      (snappyAppendBytes out chunk) (afterLength + length) fuel
+            else
+              let copyInfo :=
+                if tagType == 1 then
+                  match input[pos + 1]? with
+                  | none => none
+                  | some b =>
+                      let length := 4 + ((tag.toNat / 4) % 8)
+                      let offset := (tag.toNat / 32) * 256 + b.toNat
+                      some (length, offset, pos + 2)
+                else if tagType == 2 then
+                  match snappyReadLE input (pos + 1) 2 with
+                  | none => none
+                  | some (offset, after) =>
+                      some (1 + tag.toNat / 4, offset, after)
+                else
+                  match snappyReadLE input (pos + 1) 4 with
+                  | none => none
+                  | some (offset, after) =>
+                      some (1 + tag.toNat / 4, offset, after)
+              match copyInfo with
+              | none => none
+              | some (length, offset, after) =>
+                  if out.size + length > expected then none
+                  else
+                    match snappyCopy out offset length with
+                    | none => none
+                    | some out' =>
+                        snappyDecodeLoop input expected out' after fuel
+
+def decompressSnappy (data : Bytes) : Option Bytes :=
+  let input := data.toArray
+  match snappyVarint input 0 with
+  | none => none
+  | some (expected, pos) =>
+      if expected > 1073741824 then none
+      else
+        match snappyDecodeLoop input expected (Array.mk ([] : List Byte)) pos (input.size + 1) with
+        | none => none
+        | some out => some out.toList
+
+def bitAt (data : Bytes) (bitIndex : Nat) : Nat :=
+  let byte := (listGet? data (bitIndex / 8)).getD 0
+  (byte.toNat / 2^(bitIndex % 8)) % 2
+
+def unpackBitsAux (data : Bytes) (width : Nat) (valueIndex : Nat) :
+    Nat → Nat → Nat
+  | 0, acc => acc
+  | bit + 1, acc =>
+      unpackBitsAux data width valueIndex bit
+        (acc + bitAt data (valueIndex * width + bit) * 2^bit)
+
+def unpackBits (data : Bytes) (width : Nat) (valueIndex : Nat) : Nat :=
+  unpackBitsAux data width valueIndex width 0
+
+/-- RLE/bit-packed hybrid decoder for arbitrary bit widths. -/
+def decodeHybridAux (fuel : Nat) (data : Bytes) (width need : Nat)
+    (acc : List Nat) : Option (List Nat × Bytes) :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 =>
+      if need == 0 then some (acc, data)
       else
         match decodeVarint data with
         | none => none
         | some (header, rest) =>
             if header % 2 == 0 then
               let run := header / 2
-              if run = 0 then none
+              if run == 0 then none
               else
-                match rest with
-                | [] => none
-                | v :: rest2 =>
-                    if v.toNat > 1 then none
-                    else
-                      let take := min run need
-                      let bit := (v.toNat == 1)
-                      decodeHybrid1Aux fuel rest2 (need - take)
-                        (acc ++ List.replicate take bit)
+                let byteWidth := (width + 7) / 8
+                match readLEBytesAux rest byteWidth 0 0 with
+                | none => none
+                | some (raw, rest2) =>
+                    let value := if width == 0 then 0 else raw % 2^width
+                    let take := min run need
+                    decodeHybridAux fuel rest2 width (need - take)
+                      (acc ++ List.replicate take value)
             else
               let groups := header / 2
-              if groups = 0 || rest.length < groups then none
+              if groups == 0 then none
               else
-                let groupBytes := rest.take groups
-                let rest2 := rest.drop groups
-                let bits := groupBytes.flatMap (fun b =>
-                  (List.range 8).map (fun i => ((b.toNat / 2^i) % 2) == 1))
-                let take := min (groups * 8) need
-                decodeHybrid1Aux fuel rest2 (need - take) (acc ++ bits.take take)
+                let totalBits := groups * 8 * width
+                let totalBytes := (totalBits + 7) / 8
+                if rest.length < totalBytes then none
+                else
+                  let packed := rest.take totalBytes
+                  let rest2 := rest.drop totalBytes
+                  let take := min (groups * 8) need
+                  let values := (List.range take).map (fun i => unpackBits packed width i)
+                  decodeHybridAux fuel rest2 width (need - take) (acc ++ values)
 
+def decodeHybrid (data : Bytes) (width need : Nat) :
+    Option (List Nat × Bytes) :=
+  decodeHybridAux (data.length + need + 1) data width need []
+
+/-- RLE/bit-packed hybrid decoder for definition levels of width one. -/
 def decodeHybrid1 (data : Bytes) (need : Nat) : Option (List Bool × Bytes) :=
-  decodeHybrid1Aux (data.length + need + 1) data need []
+  match decodeHybrid data 1 need with
+  | none => none
+  | some (values, rest) => some (values.map (fun n => n != 0), rest)
 
 /-- Decode the definition levels of a DATA_PAGE v1 payload. The page prefix is
 a little-endian 32-bit byte count followed by the hybrid level bytes. -/
@@ -408,41 +560,115 @@ def weaveCells : List Bool → List Value → Option (List Cell)
 /-- The encoding of a data page in the supported subset. -/
 inductive Encoding where
   | plain
+  | plainDictionary
   | rle
   | rleDictionary
   | other (code : Nat)
 deriving Repr, DecidableEq, BEq
 
+def encodingOfNat : Nat → Encoding
+  | 0 => .plain
+  | 2 => .plainDictionary
+  | 3 => .rle
+  | 8 => .rleDictionary
+  | code => .other code
+
+def decodeRleBooleans (data : Bytes) (count : Nat) :
+    Option (List Value × Bytes) :=
+  match readU32LE data with
+  | none => none
+  | some (len, rest) =>
+      let n := len.toNat
+      if rest.length < n then none
+      else
+        let stream := rest.take n
+        let rest2 := rest.drop n
+        match decodeHybrid stream 1 count with
+        | none => none
+        | some (values, _) =>
+            some (values.map (fun v => Value.boolean (v != 0)), rest2)
+
+def decodeDictionaryValues (dictionary : List Value) (data : Bytes)
+    (count : Nat) : Option (List Value) :=
+  match data with
+  | [] => none
+  | widthByte :: rest =>
+      let width := widthByte.toNat
+      if width > 32 then none
+      else
+        match decodeHybrid rest width count with
+        | none => none
+        | some (indices, _) =>
+            let rec collect (indices : List Nat) (acc : List Value) :
+                Option (List Value) :=
+              match indices with
+              | [] => some acc
+              | index :: more =>
+                  match listGet? dictionary index with
+                  | none => none
+                  | some value => collect more (acc ++ [value])
+            collect indices []
+
+def decodeValueStream (col : Column) (dictionary : Option (List Value))
+    (encoding : Encoding) (data : Bytes) (count : Nat) :
+    Option (List Value × Bytes) :=
+  match encoding with
+  | .plain => decodePlain col.physicalType data count
+  | .plainDictionary =>
+      match dictionary with
+      | none => none
+      | some values =>
+          match decodeDictionaryValues values data count with
+          | none => none
+          | some decoded => some (decoded, [])
+  | .rleDictionary =>
+      match dictionary with
+      | none => none
+      | some values =>
+          match decodeDictionaryValues values data count with
+          | none => none
+          | some decoded => some (decoded, [])
+  | .rle =>
+      match col.physicalType with
+      | .boolean => decodeRleBooleans data count
+      | _ => none
+  | .other _ => none
+
 /-- Decode one page payload into the cell sequence for its column. A required
 column has no definition level prefix; an optional column carries the v1
 level prefix and definition bits. -/
-def decodePageValues (col : Column) (encoding : Encoding) (payload : Bytes)
-    (numValues : Nat) : Option (List Cell) :=
-  match encoding with
-  | .plain =>
-      match col.repetition with
-      | .required =>
-          match decodePlain col.physicalType payload numValues with
-          | some (values, rest) =>
-              if rest.isEmpty then some (values.map some) else none
+def decodePageValues (col : Column) (dictionary : Option (List Value))
+    (encoding : Encoding) (payload : Bytes) (numValues : Nat) :
+    Option (List Cell) :=
+  match col.repetition with
+  | .required =>
+      match decodeValueStream col dictionary encoding payload numValues with
+      | some (values, rest) =>
+          if rest.isEmpty then some (values.map some) else none
+      | none => none
+  | .optional =>
+      match decodeDefinitionLevelsV1 payload numValues with
+      | none => none
+      | some (levels, rest) =>
+          let defined := countDefined levels
+          match decodeValueStream col dictionary encoding rest defined with
           | none => none
-      | .optional =>
-          match decodeDefinitionLevelsV1 payload numValues with
-          | none => none
-          | some (levels, rest) =>
-              let defined := countDefined levels
-              match decodePlain col.physicalType rest defined with
-              | none => none
-              | some (values, rest2) =>
-                  if rest2.isEmpty then weaveCells levels values else none
-      | .repeated => none
-  | _ => none
+          | some (values, rest2) =>
+              if rest2.isEmpty then weaveCells levels values else none
+  | .repeated => none
 
-/-- One decoded page: the metadata that selects the decoder, plus its payload. -/
+/-- Whether a page is a dictionary page or a data page. -/
+inductive PageKind where
+  | dictionary
+  | data
+deriving Repr, DecidableEq, BEq
+
+/-- One page: its kind, metadata, and uncompressed payload. -/
 structure PageData where
   numValues : Nat
   encoding : Encoding
   payload : Bytes
+  kind : PageKind := .data
 deriving Repr, DecidableEq
 
 structure ColumnChunk where
@@ -460,16 +686,26 @@ structure FileModel where
   rowGroups : List RowGroup
 deriving Repr, DecidableEq
 
-/-- Decode every page of a column chunk into one column's cells. -/
+/-- Decode every page of a column chunk into one column's cells, threading the
+dictionary page through the data pages that follow it. -/
 def decodeColumnChunk (chunk : ColumnChunk) : Option (List Cell) :=
-  let rec go (pages : List PageData) (acc : List Cell) : Option (List Cell) :=
+  let rec go (pages : List PageData) (dictionary : Option (List Value))
+      (acc : List Cell) : Option (List Cell) :=
     match pages with
     | [] => some acc
     | page :: rest =>
-        match decodePageValues chunk.column page.encoding page.payload page.numValues with
-        | none => none
-        | some cells => go rest (acc ++ cells)
-  go chunk.pages []
+        match page.kind with
+        | .dictionary =>
+            match decodePlain chunk.column.physicalType page.payload page.numValues with
+            | some (values, restBytes) =>
+                if restBytes.isEmpty then go rest (some values) acc else none
+            | none => none
+        | .data =>
+            match decodePageValues chunk.column dictionary page.encoding
+                page.payload page.numValues with
+            | none => none
+            | some cells => go rest dictionary (acc ++ cells)
+  go chunk.pages none []
 
 /-- Read cell `i` from every decoded column. -/
 def rowAt (columns : List (List Cell)) (i : Nat) : Row :=
