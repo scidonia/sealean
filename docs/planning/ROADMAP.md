@@ -1,81 +1,80 @@
-# Sealean specification views: CTT state-PER and Iris/ReLoc
+# Sealean CTT and Iris/ReLoC comparison views
 
-This roadmap develops two selectable specification views over one shared C
-semantics in Sealean. Both views use the same state model (heap plus current
-program value and control), the same exception-complete deterministic
-evaluation relation, the same C syntax and fault coverage, and the same
-compiler differential evidence. They differ in the semantic specification
-layer: a CTT view whose types are partial equivalence relations over states,
-and an Iris (or Semantic Type Theory) plus ReLoc view. A common `View`
-interface and a selection layer expose either view to downstream code, so
-feasibility can be compared within one tree without separate branches or
-divergent semantics.
+This roadmap builds two selectable proof interfaces over the same admitted C
+source programs in SeaLean. It reuses `Sealean.C.Source` and its existing
+state, evaluation and contract vocabulary; it does not introduce a second
+executable language or redefine the source semantics. Both arms are developed
+in an isolated downstream Lake package under `experiments/compare/`, so the
+root package keeps no Lake dependencies and its build remains unchanged.
 
-The work reuses the existing source vocabulary in `Sealean.Core` and
-`Sealean.C.Source` and defines the shared view foundation and both views in new
-modules under `Sealean/Views/`. It makes no compiler, lowering, or machine-code
-claim, does not alter the existing `Sealean.Contracts` layer, and adds no Lake
-dependency. The shared evaluation relation accounts for the whole admitted C
-source syntax and every `Fault` constructor, and records a concrete extension
-obligation for each excluded C form.
+The comparison has four parts:
 
-Compiler fidelity is evidence, not an assumption. The shared differential
-harness compiles a pinned C corpus with gcc and clang under recorded flags,
-executes the native programs and the Lean evaluator, and compares normal
-results, memory effects, and exception or fault classes using a closed
-divergence vocabulary. A positive control must pass and a negative mutation
-control must fail. A mismatch is recorded as a finding and repaired in the
-shared evaluation relation before either view's accounting is closed.
+- **Arm A, CTT:** Lean, operational partial equivalence relations over SeaLean
+  source procedures; membership is self-equality and the public facts derive
+  from the semantic type rules.
+- **Arm B, Iris plus ReLoc:** Iris with a SeaLean C language instance and a
+  sequential adaptation of ReLoC's specification-side execution technique;
+  arm B imports arms A's files not at all and derives the same public facts
+  through Iris adequacy and relational rules.
+- **Arm R, upstream reference:** an independent Rocq Iris plus ReLoC replay in
+  HeapLang, kept separate from the Lean comparison and used to check fidelity
+  to ReLoC and record semantic and tooling differences.
+- **Common results:** the same frozen `Verified`, `Run` and replacement
+  statements, independent local-frame and footprint obligations, source
+  binding, compiler differential evidence, correspondence and falsification
+  checks, and a controlled cost comparison.
 
-Every accounting artifact reports the same axes used for downstream
-comparison: shared state and evaluation model; semantic base and resource
-theory; specification or relational judgment and compositionality; exception
-and divergence treatment; C syntax and fault coverage with excluded forms;
-compiler differential corpus and results; worked specifications; mechanized
-footprint (modules, lines, theorems, axioms, remaining proof debt); automation
-and ergonomics; dependency and toolchain cost; and known gaps or open risks.
+A must build without importing Iris. B must build without importing A. Both
+arms may import `Compare/Shared` and use the shared source evaluation facts,
+list and arithmetic lemmas, checkers and public propositions, but no shared
+module may already verify a benchmark or require one arm's semantic
+representation. `Compare/Results` is outside the two proof paths and may
+import both. The final account records both theories and their feasibility on
+the shared axes for downstream comparison.
 
-## Shared foundation
+The shared foundation also carries a pinned gcc and clang differential
+harness over the admitted fragment, with a positive control and a failing
+mutation control, and a coverage map over admitted source syntax and every
+`Fault` constructor with excluded C forms and extension obligations.
 
-| Item | Outcome |
+## Workload ladder
+
+| Workload | Shared subject | Public outcome |
+| --- | --- | --- |
+| W0 | One owned aligned word plus a disjoint sentinel. | Read, add, store and return the new value; preserve the sentinel for arbitrary valid placements and unrelated memory; reject a wrong store and a real fault. |
+| W1 | Two disjoint words; one-at-a-time transfer versus two-at-a-time with odd cleanup. | Prove both unary contracts and the direct relational exercise; include 0, 1, 2, 3 and a boundary sum; reject a missing odd cleanup and expose the intermediate-write limit. |
+| W2 | Bounded FIFO with the same abstract list laws; Shift layout first, then Ring layout and a transfer client. | Freeze the abstract client with Shift, then prove shift/shift, shift/ring, ring/shift and ring/ring through the same frozen theorem over the actual linked source entry. |
+
+## Gates
+
+| Gate | Required evidence | Stop or repair condition |
+| --- | --- | --- |
+| G0 | Pins, import probe, common statements, exact C binding and nonempty admissions. | Toolchain mismatch, missing source path, unequal frozen targets or untested import closure. |
+| G1 | W0 proofs in both arms, Iris adequacy, local frames, sentinel, and negative controls. | Any axiom gap, a fault admitted as success, or only an end-state oracle. |
+| G2 | W1 unary loop proofs, replacement, direct relational exercise, and upstream replay report. | Missing totality or unsound right-side execution; record an R failure separately. |
+| G3 | Abstract clients, Shift proofs, real source calls and frozen hashes. | A client reads representation details or helper calls remain assumptions. |
+| G4 | Ring trials, all four linked proofs, mutation results, correspondence and counterexamples. | Record a failed trial if frozen files change. |
+| G5 | Reproducible report with raw costs, limits and recommendation. | If only unary reuse works, restrict the conclusion to unary reuse. |
+
+## Items
+
+| Group | Items |
 | --- | --- |
-| S1 | Shared state model over heap plus current program value and control, and a deterministic evaluation relation covering normal return, every defined fault or exception, and divergence, linked to the existing source semantics. |
-| S2 | Pinned gcc and clang differential harness comparing the shared Lean evaluation relation with compiled C on a fixed corpus, with a closed divergence vocabulary and a failing mutation control. |
-| S3 | Exhaustive shared C syntax and `Fault` coverage map with a coverage theorem and a closed excluded-form boundary. |
-| S4 | Common `View` interface over the shared state and evaluation relation, with the specification surface and obligations each view must discharge. |
+| Shared foundation | `S1` package and pins; `S2` frozen statements and source/workload bindings; `S3` differential harness and coverage |
+| Arm A, CTT | `CT1` PER and procedure semantics; `CT2` rules and W0; `CT3` loop rule and W1; `CT4` representation packages and W2 Shift client; `CT5` W2 Ring replacement and mutations |
+| Arm B, Iris/ReLoC | `IR1` theory contract; `IR2` language instance and adequacy; `IR3` heap resources, TWP and W0; `IR4` loop rule and W1; `IR5` sequential ReLoC fragment; `IR6` W2 Shift client and freeze; `IR7` W2 Ring replacement and mutations |
+| Reference | `R1` upstream Rocq Iris plus ReLoC replay |
+| Correspondence and evaluation | `X1` correspondence, falsification and type checks; `EV1` freeze, replay and controlled comparison; `A1` complete accounting and feasibility dossier |
 
-## CTT state-PER view
-
-| Item | Outcome |
-| --- | --- |
-| CT1 | Abstract CTT core: PERs over a state space, membership and equality, subtyping, and type formers including sums with exceptions, functions, refinement, and guarded recursive types. |
-| CT2 | CTT view instantiation: concrete state-PER model, heap assertions, exception-aware specification types, membership judgment, and a `View` instance sharing the S1 state and evaluation relation. |
-| CT3 | Compositional CTT specification rules for every admitted C construct, call, loop, allocation, extern and exception path, proved sound against the shared evaluation relation. |
-| CT4 | CTT adequacy connecting membership to `SatisfiesTotal`, `SatisfiesPartial` and `FaultFree`, plus the embedding and exact limits of the existing assertion and contract vocabulary. |
-| CT5 | Two kernel-checked basic CTT specifications, including a faulting out-of-contract execution. |
-| CT6 | JSON parser ABI case study in the CTT view, with either a transferred membership proof or the exact residual obligation recorded as the feasibility finding. |
-
-## Iris or Semantic Type Theory plus ReLoc view
-
-| Item | Outcome |
-| --- | --- |
-| IR1 | Written theory contract fixing the Iris or Semantic Type Theory base, the ReLoc relational variant, definitions, judgments, references, trusted assumptions, and formalization route. |
-| IR2 | Step-indexed domain, later modality, guarded recursion with the Loeb rule, resource algebras, and separation-logic connectives. |
-| IR3 | C heap resource model with per-byte ownership, permissions, allocation tokens, points-to and separating assertions, and frame plus lifetime rules. |
-| IR4 | Exception-aware weakest precondition with normal and exceptional postconditions, structural rules, and adequacy for safety and partial correctness. |
-| IR5 | C-specific logical rules for every admitted construct and fault, with a coverage congruence to the shared coverage map. |
-| IR6 | Selected ReLoc relational or Semantic Type Theory layer with compatibility, framing, transitivity, fundamental theorem, observable adequacy, and a `View` instance sharing the S1 state and evaluation relation. |
-| IR7 | Two kernel-checked basic Iris-ReLoc specifications, including a faulting out-of-contract execution. |
-| IR8 | JSON parser ABI case study in the Iris-ReLoc view, with either a transferred membership or refinement proof or the exact residual obligation recorded as the feasibility finding. |
-
-## Selection and accounting
-
-| Item | Outcome |
-| --- | --- |
-| SEL1 | `ViewKind` selection between the CTT and Iris-ReLoc views, a selector returning the chosen view, kernel-checked coherence that both share the same state, evaluation relation and exception vocabulary, and a consumer example that selects either view. |
-| A1 | Complete joint accounting of both views on the shared comparison axes, including definitions, rules, theorems, axioms, coverage, differential results, example sizes, mechanized footprint, known gaps, and a side-by-side feasibility assessment for downstream choice. |
-
-`S1` fixes the shared state and evaluation relation, `CT1` fixes the abstract PER core, and `IR1` fixes the Iris-ReLoc theory contract independently; they form the first parallel wave. `S2`, `S3`, `S4` and `IR2` consume those results in parallel. `CT2`, `IR3` and `IR4` build the CTT view instance and the Iris resource and precondition layers in parallel; `CT3`, `CT4`, `IR5` and `IR6` then prove the CTT rules, CTT adequacy, C logical rules and the relational or typing layer. `CT5`, `CT6`, `IR7`, `IR8` and `SEL1` apply and select the views, and `A1` records the complete joint accounting. Owned paths are disjoint; each dependency is a consumed artifact, interface, or decision.
+`S1`, `IR1` and `R1` start independently. `S2` consumes the package; `S3`,
+`CT1` and `IR2` consume the frozen statements. `CT2` and `IR3` establish W0 in
+parallel; `CT3` and `IR4` establish W1; `CT4`, `IR5` and `IR6` build the
+representation packages, sequential ReLoC layer and W2 Shift client; `CT5`
+and `IR7` introduce Ring and finish all linked replacements. `X1` compares the
+two arms and records counterexamples, `EV1` runs the frozen replay and paired
+comparison, and `A1` records the complete accounting. The optional thin CTT
+interface over arm B is not a blocking roadmap item; if it is run after G5, it
+is recorded separately and marked optional.
 
 ```json
 {
@@ -88,129 +87,102 @@ and ergonomics; dependency and toolchain cost; and known gaps or open risks.
   "gate": "nix develop \"path:$PWD\" -c bash -c 'lake build SealeanAll && bash tests/checks/axioms.sh'",
   "interfaces": [
     {
-      "id": "VIEW-STATE",
-      "name": "shared C state and exception-complete evaluation relation",
-      "owner": "S1",
+      "id": "SHARED-STATEMENTS",
+      "name": "frozen common statements, source bindings and shared workload fixtures",
+      "owner": "S2",
       "surface": [
-        "Sealean/Views/Common/State.lean",
-        "Sealean/Views/Common/Eval.lean"
+        "experiments/compare/Compare/Shared/Statements.lean",
+        "experiments/compare/Compare/Shared/SourceBinding.lean",
+        "experiments/compare/Compare/Shared/LowLevel.lean",
+        "experiments/compare/Compare/Shared/Workloads.lean"
       ]
     },
     {
-      "id": "VIEW-COVERAGE",
-      "name": "shared C syntax and fault coverage map",
+      "id": "SHARED-COVERAGE",
+      "name": "shared admitted-C coverage and fault map",
       "owner": "S3",
       "surface": [
-        "Sealean/Views/Common/Coverage.lean"
+        "experiments/compare/Compare/Shared/Coverage.lean"
       ]
     },
     {
-      "id": "VIEW-IFACE",
-      "name": "common selectable view interface",
-      "owner": "S4",
-      "surface": [
-        "Sealean/Views/View.lean"
-      ]
-    },
-    {
-      "id": "CTT-PER",
-      "name": "CTT PER and type-former core",
+      "id": "CTT-PROC",
+      "name": "CTT PER and related procedure semantics",
       "owner": "CT1",
       "surface": [
-        "Sealean/Views/CTT/PER.lean",
-        "Sealean/Views/CTT/Types.lean"
-      ]
-    },
-    {
-      "id": "CTT-SPEC",
-      "name": "concrete CTT state-PER specification model",
-      "owner": "CT2",
-      "surface": [
-        "Sealean/Views/CTT/Model.lean",
-        "Sealean/Views/CTT/Spec.lean"
-      ]
-    },
-    {
-      "id": "CTT-VIEW",
-      "name": "CTT view instance",
-      "owner": "CT2",
-      "surface": [
-        "Sealean/Views/CTT/View.lean"
+        "experiments/compare/Compare/CTT/PER.lean",
+        "experiments/compare/Compare/CTT/Proc.lean"
       ]
     },
     {
       "id": "CTT-RULES",
-      "name": "CTT specification rules and soundness",
+      "name": "CTT specification rules and W0 replay",
+      "owner": "CT2",
+      "surface": [
+        "experiments/compare/Compare/CTT/Rules.lean"
+      ]
+    },
+    {
+      "id": "CTT-LOOP",
+      "name": "CTT loop rule and W1 replacement",
       "owner": "CT3",
       "surface": [
-        "Sealean/Views/CTT/Rules.lean"
+        "experiments/compare/Compare/CTT/Loop.lean"
       ]
     },
     {
-      "id": "CTT-ADEQ",
-      "name": "CTT adequacy and existing-contract embedding",
+      "id": "CTT-FIFO",
+      "name": "CTT abstract FIFO, Shift client and representation packages",
       "owner": "CT4",
       "surface": [
-        "Sealean/Views/CTT/Adequacy.lean"
+        "experiments/compare/Compare/CTT/Fifo/Abstract.lean",
+        "experiments/compare/Compare/CTT/Fifo/Shift.lean",
+        "experiments/compare/Compare/CTT/Fifo/Client.lean"
       ]
     },
     {
-      "id": "IR-LOGIC",
-      "name": "step-indexed logic, guards, and resource algebras",
+      "id": "IR-LANG",
+      "name": "Iris language instance and adequacy bridge",
       "owner": "IR2",
       "surface": [
-        "Sealean/Views/IrisReloc/Later.lean",
-        "Sealean/Views/IrisReloc/Resource.lean"
-      ]
-    },
-    {
-      "id": "IR-HEAP",
-      "name": "C heap resource model and separating assertions",
-      "owner": "IR3",
-      "surface": [
-        "Sealean/Views/IrisReloc/Heap.lean",
-        "Sealean/Views/IrisReloc/Assertions.lean"
+        "experiments/compare/Compare/Iris/Language.lean",
+        "experiments/compare/Compare/Iris/Adequacy.lean"
       ]
     },
     {
       "id": "IR-WP",
-      "name": "exception-aware weakest precondition and adequacy",
-      "owner": "IR4",
+      "name": "Iris C heap resources and exception-aware TWP",
+      "owner": "IR3",
       "surface": [
-        "Sealean/Views/IrisReloc/WP.lean"
+        "experiments/compare/Compare/Iris/StateInterp.lean",
+        "experiments/compare/Compare/Iris/TWP.lean"
       ]
     },
     {
-      "id": "IR-RULES",
-      "name": "C-specific logical rules and exception coverage",
-      "owner": "IR5",
+      "id": "IR-LOOP",
+      "name": "Iris loop rule and W1 replacement",
+      "owner": "IR4",
       "surface": [
-        "Sealean/Views/IrisReloc/CRules.lean"
+        "experiments/compare/Compare/Iris/Loop.lean"
       ]
     },
     {
       "id": "IR-REL",
-      "name": "ReLoc relational layer and semantic typing",
-      "owner": "IR6",
+      "name": "sequential ReLoC refinement and specification machine",
+      "owner": "IR5",
       "surface": [
-        "Sealean/Views/IrisReloc/Rel.lean",
-        "Sealean/Views/IrisReloc/SemTyping.lean"
+        "experiments/compare/Compare/Iris/Rel.lean",
+        "experiments/compare/Compare/Iris/SpecMachine.lean"
       ]
     },
     {
-      "id": "IR-VIEW",
-      "name": "Iris-ReLoc view instance",
+      "id": "IR-FIFO",
+      "name": "Iris abstract FIFO, Shift client and representation packages",
       "owner": "IR6",
       "surface": [
-        "Sealean/Views/IrisReloc/View.lean"
-      ]
-    },
-    {
-      "id": "VIEW-SELECT",
-      "name": "selectable view surface and coherence",
-      "owner": "SEL1",
-      "surface": [
-        "Sealean/Views/Select.lean"
+        "experiments/compare/Compare/Iris/Fifo/Abstract.lean",
+        "experiments/compare/Compare/Iris/Fifo/Shift.lean",
+        "experiments/compare/Compare/Iris/Fifo/Client.lean"
       ]
     }
   ],
@@ -218,249 +190,227 @@ and ergonomics; dependency and toolchain cost; and known gaps or open risks.
   "items": [
     {
       "id": "S1",
-      "title": "Shared C state and exception-complete evaluation relation",
-      "outcome": "A shared state model over heap plus current program value and control, and a deterministic evaluation relation whose outcomes are normal return, every defined C fault or exception, and divergence; the relation defines a case for every admitted source form and fault constructor, is proved equivalent to the existing source semantics on shared inputs, and is the sole state and evaluation model for both views.",
+      "title": "Downstream comparison package and pinned dependencies",
+      "outcome": "An isolated downstream Lake package under `experiments/compare/` with the pinned Lean toolchain, a path dependency on SeaLean, a committed manifest and the pinned iris-lean dependency at its v4.35.0 tag; a compile probe checks the selected Iris ProgramLogic modules and records their exact types and axiom dependencies; a namespace and import audit records the complete closure; root `lake build SealeanAll` remains dependency-free and unchanged.",
       "dependsOn": [],
       "ownedPaths": [
-        "Sealean/Views/Common/State.lean",
-        "Sealean/Views/Common/Eval.lean"
+        "experiments/compare/lean-toolchain",
+        "experiments/compare/lakefile.toml",
+        "experiments/compare/lake-manifest.json",
+        "experiments/compare/Compare/Shared/PackageProbe.lean",
+        "experiments/compare/scripts/probe.sh",
+        "experiments/compare/scripts/import_audit.sh",
+        "docs/planning/views/package.md"
       ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
+      "profile": "Standard",
+      "workflow": "build-first",
       "evidence": [
-        "Lake build of State and Eval under the pinned Lean toolchain",
-        "kernel-checked determinism and single-outcome theorems",
-        "equivalence theorem from Sealean.C.Source.Exec derivations into EvalRel",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+        "`experiments/compare/lakefile.toml` and `lake-manifest.json` resolve against the pinned toolchain and the pinned iris-lean revision",
+        "the compile probe records exact types and axiom dependencies for the Iris ProgramLogic imports",
+        "`scripts/import_audit.sh` reports the complete import closure including Qq and batteries",
+        "root `lake build SealeanAll` succeeds with no new dependency and `scripts/probe.sh` emits a machine-readable environment record"
       ],
-      "commit": "views: add shared C state and evaluation relation"
+      "commit": "views: add downstream comparison package and pins"
     },
     {
       "id": "S2",
-      "title": "Shared compiler differential harness",
-      "outcome": "A pinned corpus of C programs and a harness that compiles each program with gcc and clang under recorded flags, executes the native binaries and the Lean evaluator, and compares normal returns, memory effects, and exception or fault classifications using a closed divergence vocabulary; a positive control passes and a negative mutation control fails at the recorded row.",
+      "title": "Frozen common statements and source bindings",
+      "outcome": "The frozen comparison statements `Verified`, `Run`, `RelatedRuns`, `RelatedInputs` and `RelatedOutputs` elaborate in `Compare/Shared`; exact C fixture bytes, signatures, layouts, emitted body shapes and helper lookups are pinned for W0, W1, W2 Shift, W2 Ring and the shared transfer client; each workload has nonempty admission witnesses and a clean re-elaboration of its source binding; the generated multi-function programs are checked to call the verified bodies and the client AST is identical across layouts.",
       "dependsOn": [
         "S1"
       ],
+      "ownedPaths": [
+        "experiments/compare/Compare/Shared/Statements.lean",
+        "experiments/compare/Compare/Shared/SourceBinding.lean",
+        "experiments/compare/Compare/Shared/LowLevel.lean",
+        "experiments/compare/Compare/Shared/Workloads.lean",
+        "experiments/compare/c/w0/",
+        "experiments/compare/c/w1/",
+        "experiments/compare/c/w2/",
+        "experiments/compare/c/README.md",
+        "docs/planning/views/statements.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "build-first",
+      "evidence": [
+        "`lake build Compare.Shared` succeeds under the pinned toolchain",
+        "`Verified` is tied to `SequentialContract.toSingleThreadTheorem` and `Run` to the source-run predicates",
+        "every workload binding has a nonempty admission witness and clean re-elaboration",
+        "the pinned fixture digests and emitted program lookups are recorded",
+        "a clean build after a C change re-elaborates the reader; a parser mutation alone is not accepted as behavioral evidence"
+      ],
+      "commit": "views: freeze shared statements and source bindings"
+    },
+    {
+      "id": "S3",
+      "title": "Shared compiler differential harness and coverage",
+      "outcome": "A pinned gcc and clang differential harness compiles and runs a shared corpus against the Lean source evaluator, comparing normal returns, owned-memory effects and fault classes with a closed divergence vocabulary; a positive control passes and a negative mutation control fails at the recorded row; a coverage map over admitted source syntax and `Fault` constructors records every covered form and every excluded C form with its extension obligation.",
+      "dependsOn": [
+        "S1",
+        "S2"
+      ],
       "consumes": [
-        "VIEW-STATE"
+        "SHARED-STATEMENTS"
       ],
       "ownedPaths": [
-        "tests/views/differential/",
-        "tools/views_differential.sh",
+        "experiments/compare/Compare/Shared/Differential.lean",
+        "experiments/compare/Compare/Shared/Coverage.lean",
+        "experiments/compare/scripts/differential.sh",
+        "experiments/compare/c/differential/",
         "docs/planning/views/differential.md"
       ],
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
-        "pinned gcc and clang invocations and flags for the C corpus",
-        "comparison rows for normal returns, memory effects, and each fault or exception class",
-        "positive control passes and negative mutation control fails at the recorded row",
-        "documented divergence vocabulary and per-row classifications",
-        "recorded command output showing the corpus run"
+        "the harness records pinned gcc and clang invocations, flags and versions",
+        "per-row comparison results cover normal returns, memory effects and every admitted fault class",
+        "the positive control passes and the negative mutation control fails at the named row",
+        "the coverage map is kernel-checked over the admitted syntax and `Fault` enum and lists excluded forms with extension obligations"
       ],
-      "commit": "views: add shared compiler differential harness"
-    },
-    {
-      "id": "S3",
-      "title": "Shared C coverage and exception accounting",
-      "outcome": "A kernel-checked exhaustive map from every admitted C expression, statement, call, extern and Fault or exception constructor to its case in EvalRel, with a coverage theorem that rejects any omitted form or exception and a documented closed list of excluded C forms with their extension obligations; both views consume this same map.",
-      "dependsOn": [
-        "S1"
-      ],
-      "consumes": [
-        "VIEW-STATE"
-      ],
-      "ownedPaths": [
-        "Sealean/Views/Common/Coverage.lean",
-        "docs/planning/views/c-coverage.md"
-      ],
-      "profile": "Standard",
-      "workflow": "lean-proof",
-      "evidence": [
-        "Lake build of Coverage under the pinned Lean toolchain",
-        "coverage theorem over the admitted source syntax and Fault enum",
-        "documented excluded-form boundary with per-feature extension obligation",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
-      ],
-      "commit": "views: account for shared C syntax and exceptions"
-    },
-    {
-      "id": "S4",
-      "title": "Common selectable View interface",
-      "outcome": "A common `View` interface over the shared state and evaluation relation, exposing a view's specification type, membership or satisfaction judgment, exception and divergence postcondition vocabulary, and declared composition and adequacy obligations, together with a written interface contract and an inhabited instance witness; a view chooses its semantic theory without redefining the shared state or evaluation relation.",
-      "dependsOn": [
-        "S1"
-      ],
-      "consumes": [
-        "VIEW-STATE"
-      ],
-      "ownedPaths": [
-        "Sealean/Views/View.lean",
-        "docs/planning/views/view-interface.md"
-      ],
-      "profile": "Assurance",
-      "workflow": "lean-proof",
-      "evidence": [
-        "Lake build of View under the pinned Lean toolchain",
-        "interface contract lists every field and obligation",
-        "a witness instance compiles against the shared state and evaluation relation",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
-      ],
-      "commit": "views: define the common view interface"
+      "commit": "views: add shared compiler differential harness and coverage"
     },
     {
       "id": "CT1",
-      "title": "Abstract PER and type-former core",
-      "outcome": "The abstract CTT semantic core: types are partial equivalence relations over a state space, with membership and equality judgments, composition and inverse, subtyping as PER inclusion, and type formers for unit, void, sums including exception outcomes, products, function and state-transformer types, refinement, and guarded recursive types; each former is proved a PER and the constructive logic and allowed-axiom boundary are recorded.",
-      "dependsOn": [],
+      "title": "CTT PER and procedure semantics",
+      "outcome": "The abstract CTT core over existing source programs: partial equivalence relations with symmetry, transitivity, membership, equality, inclusion and intersections; a procedure is a program plus entry symbol; `Proc(P,Out)` is related execution over `Run` with an input-indexed output relation, resource restoration and explicit frame and locality; PER laws follow for a fixed carrier using `SHaltsTo_deterministic`, and across packages through a common abstract index with validity and realisability; `Realises F` is defined for a total deterministic abstract transition with a fixed observation policy.",
+      "dependsOn": [
+        "S2"
+      ],
+      "consumes": [
+        "SHARED-STATEMENTS"
+      ],
       "ownedPaths": [
-        "Sealean/Views/CTT/PER.lean",
-        "Sealean/Views/CTT/Types.lean"
+        "experiments/compare/Compare/CTT/PER.lean",
+        "experiments/compare/Compare/CTT/Proc.lean"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of PER and Types under the pinned Lean toolchain",
-        "kernel-checked symmetry, transitivity, and PER closure for every type former",
-        "subtyping or inclusion and recursive-type admissibility theorems",
+        "`lake build Compare.CTT.PER Compare.CTT.Proc` succeeds",
+        "kernel-checked symmetry and transitivity for `Proc` and package relations",
+        "common-index package validity and realisability theorems",
+        "`Realises F` equality theorem under its stated hypotheses",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: add the CTT PER and type-former core"
+      "commit": "views: add CTT PER and procedure semantics"
     },
     {
       "id": "CT2",
-      "title": "CTT view model and specification instance",
-      "outcome": "The abstract PER core is instantiated at the shared C state space: value and heap assertions, exception-aware postcondition types, specification types for C functions and statements, the membership judgment, the theorem that every specification type is a PER and equality is congruent with respect to evaluation outcomes, and a `View` instance that uses the shared state and evaluation relation unchanged.",
+      "title": "CTT rules and W0 replay",
+      "outcome": "C-specific CTT rules for return, load, store, let and bind, consequence, frame, call, iteration and typed-client congruence, with bind executing the first effect once and a dependent example; membership implies the chosen contract `Verified` interpretation; the W0 owned-word-plus-sentinel program is proved against the shared `Verified` target with its sentinel theorem and non-vacuity witness; typed wrong-store and invalid-access mutants are rejected and the fault case genuinely faults according to SeaLean.",
       "dependsOn": [
-        "S1",
-        "S4",
-        "CT1"
+        "CT1",
+        "S2",
+        "S3"
       ],
       "consumes": [
-        "VIEW-STATE",
-        "VIEW-IFACE",
-        "CTT-PER"
+        "CTT-PROC",
+        "SHARED-STATEMENTS",
+        "SHARED-COVERAGE"
       ],
       "ownedPaths": [
-        "Sealean/Views/CTT/Model.lean",
-        "Sealean/Views/CTT/Spec.lean",
-        "Sealean/Views/CTT/View.lean"
+        "experiments/compare/Compare/CTT/Rules.lean",
+        "experiments/compare/Compare/CTT/Examples/W0.lean",
+        "docs/planning/views/w0-ctt.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of Model, Spec and View under the pinned Lean toolchain",
-        "instantiation of PER over the S1 state space",
-        "kernel-checked PER laws and outcome congruence for specification types",
-        "the CTT View instance exposes exactly the shared state and evaluation relation",
+        "`lake build Compare.CTT.Rules Compare.CTT.Examples.W0` succeeds",
+        "kernel-checked soundness of each rule and the dependent-bind example",
+        "W0 theorem has the frozen `Verified` type and a non-vacuity witness",
+        "wrong-store and fault mutants fail at the recorded control",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: instantiate the CTT view specification model"
+      "commit": "views: prove CTT rules and the W0 replay"
     },
     {
       "id": "CT3",
-      "title": "Compositional CTT specification rules and soundness",
-      "outcome": "CTT specification rules for every admitted C expression, statement, call, loop, allocation, free, extern operation and exception path, including divergence, with kernel-checked soundness against the shared EvalRel; sequential composition, framing, loop invariants or fixed points, call and return, and exception handling compose.",
+      "title": "CTT loop rule and W1 replacement",
+      "outcome": "The CTT loop rule with ghost state, owned invariant, natural rank and exit postcondition is derived against the source `SStep.loopEnter`, continuation and `loopFault` cases, including zero, one and several iterations and an actual divergence; W1 proves the one-at-a-time and two-at-a-time transfer loops, the batched cleanup, the invariant at loop heads and the exit relation; the direct relational exercise aligns one single iteration with one double iteration and discharges the odd case, including the intermediate-write observation and the missing-cleanup mutant.",
       "dependsOn": [
         "CT2"
       ],
       "consumes": [
-        "CTT-SPEC"
+        "CTT-RULES"
       ],
       "ownedPaths": [
-        "Sealean/Views/CTT/Rules.lean"
+        "experiments/compare/Compare/CTT/Loop.lean",
+        "experiments/compare/Compare/CTT/Examples/W1.lean",
+        "docs/planning/views/w1-ctt.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of Rules under the pinned Lean toolchain",
-        "kernel-checked soundness theorem for each C construct and rule",
-        "loop or recursion, call and return, framing, allocation, free, extern, and exception-propagation rules",
+        "`lake build Compare.CTT.Loop Compare.CTT.Examples.W1` succeeds",
+        "kernel-checked loop rule for zero, several and faulting or diverging executions",
+        "both W1 unary contracts and the replacement theorem over the frozen statements",
+        "direct relational exercise and missing-cleanup mutant control",
+        "recorded unary, incremental equality and direct relational cost rows",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: prove CTT specification rules sound"
+      "commit": "views: prove the CTT loop rule and W1 replacement"
     },
     {
       "id": "CT4",
-      "title": "CTT adequacy and existing-contract embedding",
-      "outcome": "Adequacy theorems connect CTT specification membership to the existing `SatisfiesTotal`, `SatisfiesPartial` and `FaultFree` predicates, the existing assertion and contract vocabulary embeds into CTT specification types, the exact converse and expressiveness limits of the embedding are stated, and the View interface adequacy obligation is discharged.",
+      "title": "CTT representation packages and W2 Shift client",
+      "outcome": "The FIFO abstract list laws, status and failure conventions, storage envelope and exact operation effects are represented in CTT; the Shift layout and its transfer client are proved through the same frozen theorem, with the client invariant, rank, failure branches and source-linked helper calls discharged using the actual continuation and body-run machinery; the client AST is identical across layouts; the G3 freeze hash covers the public propositions, admission, client bytes and proofs, comparison harness and toolchains, and Shift-only linked proofs pass.",
       "dependsOn": [
-        "CT2"
+        "CT3",
+        "S2"
       ],
       "consumes": [
-        "CTT-SPEC"
+        "CTT-LOOP",
+        "SHARED-STATEMENTS"
       ],
       "ownedPaths": [
-        "Sealean/Views/CTT/Adequacy.lean"
+        "experiments/compare/Compare/CTT/Fifo/Abstract.lean",
+        "experiments/compare/Compare/CTT/Fifo/Shift.lean",
+        "experiments/compare/Compare/CTT/Fifo/Client.lean",
+        "docs/planning/views/w2-shift-ctt.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "kernel-checked adequacy implications for total, partial, fault-free, and exception-aware specifications",
-        "embedding of Sealean.Contracts.Assertion and Contract into CTT specification types",
-        "stated and checked boundary for the converse and every non-embeddable feature",
+        "`lake build Compare.CTT.Fifo.Abstract Compare.CTT.Fifo.Shift Compare.CTT.Fifo.Client` succeeds",
+        "abstract FIFO laws, operation contracts and the Shift representation proof",
+        "the client proof closes over actual linked source calls and its AST identity check",
+        "the G3 freeze manifest records every required digest and the Shift-only linked check passes",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: prove CTT adequacy and embed existing contracts"
+      "commit": "views: prove the CTT FIFO Shift client and freeze it"
     },
     {
       "id": "CT5",
-      "title": "Worked basic CTT specifications",
-      "outcome": "Two representative C specifications are encoded as CTT specification types and kernel-checked for membership: a byte-store, load or memcpy-style specification with frame, and a signed-arithmetic or pointer example whose out-of-contract execution faults with the named exception; each report exhibits the specification expression, the proof, and the exception outcome.",
+      "title": "CTT W2 Ring replacement, mutations and checks",
+      "outcome": "The Ring layout proof (range, injective occupied indices, safe tail insertion, logical order after pop, wrap-around and stale slots) is completed; shift/shift, shift/ring, ring/shift and ring/ring are proved through the same frozen theorem over their actual linked source entries; pairwise public replacement and a third framed resource are preserved; a client reading `head` is shown to distinguish two valid layouts and the client premise it violates is identified; the wrong-tail-index mutation at N=3, full push and empty pop are rejected.",
       "dependsOn": [
-        "CT3",
         "CT4"
       ],
       "consumes": [
-        "CTT-RULES",
-        "CTT-ADEQ"
+        "CTT-FIFO"
       ],
       "ownedPaths": [
-        "Sealean/Views/CTT/Examples/Basic.lean",
-        "docs/planning/views/examples-ctt-basic.md"
+        "experiments/compare/Compare/CTT/Fifo/Ring.lean",
+        "experiments/compare/Compare/CTT/Fifo/Replace.lean",
+        "experiments/compare/Compare/CTT/Checks.lean",
+        "docs/planning/views/w2-ring-ctt.md"
       ],
-      "profile": "Standard",
+      "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of CTT Examples.Basic under the pinned Lean toolchain",
-        "kernel-checked membership proofs for both specifications",
-        "exception outcome derivation for the out-of-contract case",
-        "specification text and comparison with the existing contract proof",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+        "`lake build Compare.CTT.Fifo.Ring Compare.CTT.Fifo.Replace Compare.CTT.Checks` succeeds",
+        "all four linked replacements and their pairwise composition laws",
+        "third-resource framing and the distinguishing-client counterexample",
+        "N=3 wrong-tail mutation, full push and empty pop controls",
+        "arm-local type ascriptions match the frozen statements and axiom reports are within the allowed set"
       ],
-      "commit": "views: prove worked basic CTT specifications"
-    },
-    {
-      "id": "CT6",
-      "title": "JSON parser ABI case study in CTT",
-      "outcome": "The shipped JSON parser's public ABI specification is represented as a CTT specification type over the shared C state space, including its refusal and exception policy and caller-visible footprint; the existing source-entry result is transported to membership, or the exact residual proof obligation and its blocked module site are recorded while the unproved claim is kept out of the accounting as an established result.",
-      "dependsOn": [
-        "CT3",
-        "CT4"
-      ],
-      "consumes": [
-        "CTT-RULES",
-        "CTT-ADEQ"
-      ],
-      "ownedPaths": [
-        "Sealean/Views/CTT/Examples/Json.lean",
-        "docs/planning/views/examples-ctt-json.md"
-      ],
-      "profile": "Standard",
-      "workflow": "lean-proof",
-      "evidence": [
-        "Lake build of CTT Examples.Json under the pinned Lean toolchain",
-        "CTT encoding of the ABI pre/postcondition, refusal policy, and footprint",
-        "kernel-checked membership transfer or the exact named residual obligation and failed derivation site",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry for every established theorem"
-      ],
-      "commit": "views: encode the JSON parser ABI as a CTT specification"
+      "commit": "views: prove CTT Ring replacement and mutation controls"
     },
     {
       "id": "IR1",
       "title": "Iris or Semantic Type Theory plus ReLoc theory contract",
-      "outcome": "The selected formulation of the Iris or Semantic Type Theory base and the ReLoc relational layer is fixed in a written theory contract: definitions, judgments, grammar of specification types, resource and state model, exception and divergence account, trusted assumptions, formalization route in Lean without new dependencies, exact literature references, and scope limits.",
+      "outcome": "A written theory contract fixes the Iris or Semantic Type Theory base, the sequential ReLoC relational variant, the judgment and rule schemas, the exact iris-lean pin and ProgramLogic import surface, trusted assumptions, formalization route, literature references and scope limits; every departure from upstream ReLoC is stated before implementation.",
       "dependsOn": [],
       "ownedPaths": [
         "docs/planning/views/iris-reloc-contract.md"
@@ -468,244 +418,299 @@ and ergonomics; dependency and toolchain cost; and known gaps or open risks.
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
-        "theory contract fixes every judgment and rule schema and names the exact references",
-        "alternatives compare Iris with Semantic Type Theory and the ReLoc variants, with the reason for the selected one recorded",
-        "formalization route and no-new-dependency constraint stated",
-        "non-goals and unresolved theory choices listed"
+        "the contract names each judgment, rule schema, trusted assumption and upstream reference",
+        "the selected formulation is justified against the Iris, Semantic Type Theory and ReLoC alternatives",
+        "the exact iris-lean revision, import surface and no-root-dependency constraint are recorded",
+        "non-goals and unresolved theory choices are listed"
       ],
-      "commit": "views: fix the Iris-ReLoc theory contract"
+      "commit": "views: fix the Iris-ReLoC theory contract"
     },
     {
       "id": "IR2",
-      "title": "Step-indexed logic, guards, and resource algebras",
-      "outcome": "The Iris-ReLoc semantic base: a finite step-indexed domain, later modality and guarded recursion with the Loeb rule, a resource algebra with composition, validity, core and step-indexed equivalence, ghost-state operations, and separation-logic connectives; every algebra law and guarded fixed-point existence theorem is kernel-checked and no new axiom is introduced.",
+      "title": "Iris language instance and adequacy bridge",
+      "outcome": "A verified Iris language instance over the existing source semantics puts `env, prog, retTy, stmt, k` in a running expression, reconstructs `SState` with the physical `Mem`, distinguishes finished and faulted expressions with only finished expressions as values, keeps faults irreducible and absent source transitions stuck, uses empty observations and no forked threads, and proves both directions of step correspondence including terminal, fault, finite and infinite runs; the no-fork adapter carries the exact `SourceResult` memory, and `twp_total` with `twp.to_wp` and adequacy yields `Run` and `Verified`, handling faults, stuck states and divergence.",
       "dependsOn": [
-        "IR1"
+        "IR1",
+        "S1",
+        "S2"
+      ],
+      "consumes": [
+        "SHARED-STATEMENTS"
       ],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/Later.lean",
-        "Sealean/Views/IrisReloc/Resource.lean"
+        "experiments/compare/Compare/Iris/Language.lean",
+        "experiments/compare/Compare/Iris/Adequacy.lean",
+        "docs/planning/views/iris-language.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of Later and Resource under the pinned Lean toolchain",
-        "kernel-checked resource-algebra laws and step-indexed equivalence lemmas",
-        "guarded recursion existence and Loeb rule proofs within the allowed axiom boundary",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+        "`lake build Compare.Iris.Language Compare.Iris.Adequacy` succeeds",
+        "compile probe records exact types and axiom dependencies for the selected Iris imports",
+        "both directions of the source-to-Iris step correspondence and the terminal/fault/infinite cases",
+        "the adapter and adequacy bridge prove `Run` and `Verified` with the exact final memory",
+        "fault, stuck and divergence controls and an allowed-axiom report with no sorry"
       ],
-      "commit": "views: add step-indexed logic and resource algebras"
+      "commit": "views: add the Iris language instance and adequacy bridge"
     },
     {
       "id": "IR3",
-      "title": "C heap resource model and separating assertions",
-      "outcome": "C memory is represented as a resource algebra with per-byte cell ownership, pointer fragments, write permissions, and live-block and allocation tokens distinct from the null block; points-to, initialized, writable, bytes, allocation and separating-conjunction assertions are defined, and frame, allocation, free, alignment, out-of-bounds and dead-block rules are proved against the resource algebra over the shared state model.",
+      "title": "Iris heap resources, TWP rules and W0 replay",
+      "outcome": "A physical state interpretation uses authoritative contents and exclusive owned fragments for the admitted C heap, with layout, permissions and initialization facts and a proved initial-state, fragment-validity, disjoint-combination, owned-update and final-agreement account; `NotStuck` TWP rules cover source operations, continuation resumption, conditional, store, framed call and loop; the W0 owned-word-plus-sentinel replay proves the same frozen `Verified` target as arm A, with sentinel, wrong-store and real-fault controls.",
       "dependsOn": [
-        "S1",
-        "IR2"
+        "IR2",
+        "S2",
+        "S3"
       ],
       "consumes": [
-        "VIEW-STATE",
-        "IR-LOGIC"
+        "IR-LANG",
+        "SHARED-STATEMENTS",
+        "SHARED-COVERAGE"
       ],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/Heap.lean",
-        "Sealean/Views/IrisReloc/Assertions.lean"
+        "experiments/compare/Compare/Iris/StateInterp.lean",
+        "experiments/compare/Compare/Iris/TWP.lean",
+        "experiments/compare/Compare/Iris/Examples/W0.lean",
+        "docs/planning/views/w0-iris.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of Heap and Assertions under the pinned Lean toolchain",
-        "kernel-checked resource-algebra axioms for the C heap and assertions",
-        "frame, allocation, free, permission, alignment and lifetime rules",
+        "`lake build Compare.Iris.StateInterp Compare.Iris.TWP Compare.Iris.Examples.W0` succeeds",
+        "kernel-checked resource validity, combination, update and final-agreement laws",
+        "TWP rules use the actual source continuations and the proved language instance",
+        "W0 theorem has the frozen `Verified` type and the negative controls fail as required",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: add the Iris-ReLoc C heap resource model"
+      "commit": "views: add Iris heap resources, TWP rules and W0 replay"
     },
     {
       "id": "IR4",
-      "title": "Exception-aware weakest precondition and adequacy",
-      "outcome": "A weakest-precondition judgment over the shared EvalRel with normal and exceptional or fault postconditions, later and guarded recursion, and bind, sequence, frame, loop or recursion and exception-propagation rules; an adequacy theorem derives safety, partial correctness and exception bounds at the initial state, and the account states exactly what termination or total-correctness obligation remains outside it.",
+      "title": "Iris loop rule and W1 replacement",
+      "outcome": "The Iris loop rule with ghost invariant, progress rank and exit postcondition is derived through TWP total normalisation, guard safety, body preservation and continuation resumption; W1 proves the one-at-a-time and batched transfer loops and cleanup against the frozen statements; the direct stuttering exercise aligns one left iteration with two right iterations and discharges the odd case; the missing-cleanup mutant and intermediate-write observation are recorded.",
       "dependsOn": [
-        "S1",
-        "IR2"
+        "IR3"
       ],
       "consumes": [
-        "VIEW-STATE",
-        "IR-LOGIC"
+        "IR-WP"
       ],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/WP.lean"
+        "experiments/compare/Compare/Iris/Loop.lean",
+        "experiments/compare/Compare/Iris/Examples/W1.lean",
+        "docs/planning/views/w1-iris.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of WP under the pinned Lean toolchain",
-        "kernel-checked weakest-precondition structural rules and adequacy theorem",
-        "normal, exceptional and divergent outcome cases accounted for",
+        "`lake build Compare.Iris.Loop Compare.Iris.Examples.W1` succeeds",
+        "kernel-checked loop rule including total normalisation, fault and divergence cases",
+        "both W1 unary contracts, replacement and direct stuttering exercise",
+        "missing-cleanup mutation and intermediate-write observation",
+        "recorded unary, incremental equality and direct relational cost rows",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: prove exception-aware weakest-precondition adequacy"
+      "commit": "views: prove the Iris loop rule and W1 replacement"
     },
     {
       "id": "IR5",
-      "title": "C-specific logical rules and exception coverage",
-      "outcome": "Weakest-precondition and heap rules for every admitted C expression, statement, call, loop, allocation, free, extern and memory operation, including every fault and exception outcome, with kernel-checked soundness against the shared evaluation relation; a congruence to the shared coverage map rejects any source form or exception without a rule, and excluded C forms keep the recorded extension obligations.",
+      "title": "Sequential ReLoC refinement fragment",
+      "outcome": "The sequential ReLoC fragment defines `Refines L R Ψ` with ghost authority over the right configuration, a linear token for its control state and owned heap, a reachable-from-initial witness and distinct memory identity; every right advance requires a checked `SStep` or finite `SRunN` segment threaded through a sealed invariant or explicit reachability proof; initialization, left symbolic step, zero or more right steps, return, sequencing, framing, abstract operation call and client compatibility are proved, with extraction of a right terminal witness, unary totality on both sides and adequacy; departures from upstream ReLoC are documented.",
       "dependsOn": [
-        "S1",
-        "S3",
+        "IR2",
         "IR3",
         "IR4"
       ],
       "consumes": [
-        "VIEW-STATE",
-        "VIEW-COVERAGE",
-        "IR-HEAP",
-        "IR-WP"
+        "IR-LANG",
+        "IR-WP",
+        "IR-LOOP"
       ],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/CRules.lean"
+        "experiments/compare/Compare/Iris/Rel.lean",
+        "experiments/compare/Compare/Iris/SpecMachine.lean",
+        "docs/planning/views/relo-adaptation.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of CRules under the pinned Lean toolchain",
-        "kernel-checked soundness for each C construct and fault or exception rule",
-        "coverage congruence to the shared Coverage map",
+        "`lake build Compare.Iris.Rel Compare.Iris.SpecMachine` succeeds",
+        "kernel-checked reachability, left/right step, return, sequencing, framing and call rules",
+        "adequacy theorem yields the right terminal witness and both postconditions",
+        "both refinement directions and unary totality are available",
+        "a negative control rejects a forged right-side token or unreached configuration",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: prove Iris-ReLoc rules for the shared C fragment"
+      "commit": "views: add the sequential ReLoC refinement fragment"
     },
     {
       "id": "IR6",
-      "title": "ReLoc relational layer, semantic typing, and Iris view instance",
-      "outcome": "The selected relational or semantic-typing layer is defined over the Iris base: contextual-refinement, equivalence or semantic typing judgments with heap, value, exception and divergence observations, compatibility rules for every C construct, transitivity, framing, and the fundamental theorem plus adequacy theorem to observable outcomes; the Iris-ReLoc `View` instance uses the shared state and evaluation relation unchanged.",
+      "title": "Iris W2 Shift client and freeze point",
+      "outcome": "The Iris FIFO abstract list laws, status and failure conventions and storage envelope are represented; the Shift implementation and the shared transfer client are proved through the Iris relational layer over actual linked source calls using the source continuation and body-run machinery; the client AST is identical across layouts; the G3 freeze manifest records the same public propositions, admission, client bytes, proofs, harness and toolchains as arm A, and the Shift-only linked proofs pass.",
       "dependsOn": [
-        "IR1",
-        "IR3",
-        "IR4",
-        "S4"
+        "IR5",
+        "S2"
       ],
       "consumes": [
-        "IR-HEAP",
-        "IR-WP",
-        "VIEW-IFACE"
+        "IR-REL",
+        "SHARED-STATEMENTS"
       ],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/Rel.lean",
-        "Sealean/Views/IrisReloc/SemTyping.lean",
-        "Sealean/Views/IrisReloc/View.lean"
+        "experiments/compare/Compare/Iris/Fifo/Abstract.lean",
+        "experiments/compare/Compare/Iris/Fifo/Shift.lean",
+        "experiments/compare/Compare/Iris/Fifo/Client.lean",
+        "docs/planning/views/w2-shift-iris.md"
       ],
       "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of Rel, SemTyping and View under the pinned Lean toolchain",
-        "kernel-checked fundamental theorem or logical-relation adequacy",
-        "compatibility rules for every admitted C construct and exception observation",
-        "transitivity, framing and contextual composition rules",
-        "the Iris-ReLoc View instance exposes exactly the shared state and evaluation relation",
+        "`lake build Compare.Iris.Fifo.Abstract Compare.Iris.Fifo.Shift Compare.Iris.Fifo.Client` succeeds",
+        "abstract FIFO laws, Shift representation proof and linked client proof",
+        "the G3 freeze manifest matches arm A and the Shift-only linked check passes",
+        "the client proof meets the same frozen public proposition as arm A",
         "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
       ],
-      "commit": "views: add the ReLoc layer and Iris view instance"
+      "commit": "views: prove the Iris FIFO Shift client and freeze it"
     },
     {
       "id": "IR7",
-      "title": "Worked basic Iris-ReLoc specifications",
-      "outcome": "Two representative C specifications are kernel-checked in the selected logic: a byte-store, load or memcpy-style specification with heap frame, and a signed-arithmetic or pointer example whose out-of-contract execution takes the named exception; each report states the specification in the theory's own language and compares it with the existing contract proof.",
+      "title": "Iris W2 Ring replacement, mutations and checks",
+      "outcome": "The Iris Ring layout proof and all four linked replacements (shift/shift, shift/ring, ring/shift and ring/ring) are proved through the same frozen theorem over their actual source entries; pairwise public replacement, third-resource framing and the distinguishing-head client counterexample are recorded; the N=3 wrong-tail mutation, full push and empty pop fail at their controls; the IR arm checks match the frozen statements and the allowed-axiom boundary.",
       "dependsOn": [
-        "IR5",
         "IR6"
       ],
       "consumes": [
-        "IR-RULES",
-        "IR-REL"
+        "IR-FIFO"
       ],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/Examples/Basic.lean",
-        "docs/planning/views/examples-iris-basic.md"
+        "experiments/compare/Compare/Iris/Fifo/Ring.lean",
+        "experiments/compare/Compare/Iris/Fifo/Replace.lean",
+        "experiments/compare/Compare/Iris/Checks.lean",
+        "docs/planning/views/w2-ring-iris.md"
       ],
-      "profile": "Standard",
+      "profile": "Assurance",
       "workflow": "lean-proof",
       "evidence": [
-        "Lake build of IrisReloc Examples.Basic under the pinned Lean toolchain",
-        "kernel-checked specification proofs for both examples",
-        "exception derivation for the out-of-contract case",
-        "specification text and comparison with the existing contract proof",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
+        "`lake build Compare.Iris.Fifo.Ring Compare.Iris.Fifo.Replace Compare.Iris.Checks` succeeds",
+        "all four linked replacements and their pairwise composition laws",
+        "third-resource framing and distinguishing-client counterexample",
+        "N=3 wrong-tail mutation, full push and empty pop controls",
+        "arm-local type ascriptions match the frozen statements and axiom reports are within the allowed set"
       ],
-      "commit": "views: prove worked basic Iris-ReLoc specifications"
+      "commit": "views: prove Iris Ring replacement and mutation controls"
     },
     {
-      "id": "IR8",
-      "title": "JSON parser ABI case study in Iris-ReLoc",
-      "outcome": "The shipped JSON parser's public ABI specification is represented in the selected Iris-ReLoc language over the shared C state space, including its refusal and exception policy and caller-visible footprint; the existing source-entry result is transported to membership or refinement, or the exact residual proof obligation and its blocked module site are recorded while the unproved claim is kept out of the accounting as an established result.",
-      "dependsOn": [
-        "IR5",
-        "IR6"
-      ],
-      "consumes": [
-        "IR-RULES",
-        "IR-REL"
-      ],
+      "id": "R1",
+      "title": "Upstream Rocq Iris plus ReLoC replay",
+      "outcome": "An independent pinned Rocq Iris plus ReLoC environment replays the representation-independence example and implements the one-step and two-step transfer loops in HeapLang, proving both refinements at a sealed interface with separate termination evidence; a Rocq assumption census is recorded and the semantic and tooling differences from the Lean arms are documented without mixing their costs or claiming upstream ReLoC verifies SeaLean C.",
+      "dependsOn": [],
       "ownedPaths": [
-        "Sealean/Views/IrisReloc/Examples/Json.lean",
-        "docs/planning/views/examples-iris-json.md"
+        "experiments/compare/upstream-reloc/",
+        "docs/planning/views/upstream-reloc.md"
       ],
       "profile": "Standard",
-      "workflow": "lean-proof",
+      "workflow": "build-first",
       "evidence": [
-        "Lake build of IrisReloc Examples.Json under the pinned Lean toolchain",
-        "specification encoding of the ABI pre/postcondition, refusal policy, and footprint",
-        "kernel-checked membership or refinement transfer, or the exact residual obligation and blocked site",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry for every established theorem"
+        "the Rocq, Iris and ReLoC revisions and lock information are pinned from upstream metadata",
+        "the upstream representation-independence example replays",
+        "both HeapLang loop refinements and separate termination evidence check",
+        "the assumption census and semantic/tooling difference report are recorded separately from Lean costs"
       ],
-      "commit": "views: encode the JSON parser ABI in Iris-ReLoc"
+      "commit": "views: replay upstream Rocq Iris and ReLoC"
     },
     {
-      "id": "SEL1",
-      "title": "Selectable view surface and coherence",
-      "outcome": "A `ViewKind` selector with choices `ctt` and `irisReloc` returns the corresponding `View` instance from the common interface; both choices are proved to share the same state, evaluation relation, exception vocabulary and coverage map, and a worked consumer selects either view for the same C program through one entry point.",
+      "id": "X1",
+      "title": "Correspondence, falsification and final type checks",
+      "outcome": "`Compare/Results/Correspondence` is outside the two arms and proves that CTT membership and Iris total verification imply the matching unary public statement and that both binary judgements imply the common observational theorem for the admitted client language; it refutes the unrestricted unary converse, states and derives sufficient conditions for equality from unary proofs, checks framing with dependent sequencing and iteration, rejects overlapping ownership, hidden reads, restoration-only writes and forged tokens, and uses `spin_diverges` to refute total correctness on a real admitted call; `Compare/Checks` asserts both arms against the same frozen statements and reports axioms; the N=3 order mutation, full push and empty pop controls are exercised.",
       "dependsOn": [
-        "S1",
-        "S4",
-        "CT2",
-        "IR6"
-      ],
-      "consumes": [
-        "VIEW-STATE",
-        "VIEW-IFACE",
-        "CTT-VIEW",
-        "IR-VIEW"
-      ],
-      "ownedPaths": [
-        "Sealean/Views/Select.lean",
-        "docs/planning/views/selection.md"
-      ],
-      "profile": "Standard",
-      "workflow": "lean-proof",
-      "evidence": [
-        "Lake build of Select under the pinned Lean toolchain",
-        "kernel-checked coherence theorem that both view instances share the same state and evaluation relation",
-        "worked consumer that selects either view through the entry point",
-        "`#print axioms` report within propext, Classical.choice, Quot.sound with no sorry"
-      ],
-      "commit": "views: expose selectable CTT and Iris-ReLoc views"
-    },
-    {
-      "id": "A1",
-      "title": "Joint view accounting and feasibility comparison",
-      "outcome": "A complete joint accounting of both views on the shared comparison axes: shared semantics, coverage and differential results; CTT definitions, rules, theorems, axioms and examples; Iris or Semantic Type Theory plus ReLoc definitions, rules, theorems, axioms and examples; selection coherence; proof status; mechanization footprint; dependency and toolchain cost; known gaps and risks; and a side-by-side feasibility assessment for downstream choice.",
-      "dependsOn": [
-        "S1",
         "S2",
         "S3",
-        "S4",
         "CT1",
         "CT2",
         "CT3",
         "CT4",
         "CT5",
-        "CT6",
+        "IR2",
+        "IR3",
+        "IR4",
+        "IR5",
+        "IR6",
+        "IR7"
+      ],
+      "consumes": [
+        "SHARED-STATEMENTS",
+        "SHARED-COVERAGE",
+        "CTT-PROC",
+        "CTT-RULES",
+        "CTT-LOOP",
+        "CTT-FIFO",
+        "IR-LANG",
+        "IR-WP",
+        "IR-LOOP",
+        "IR-REL",
+        "IR-FIFO"
+      ],
+      "ownedPaths": [
+        "experiments/compare/Compare/Results/Correspondence.lean",
+        "experiments/compare/Compare/Results/Counterexamples.lean",
+        "experiments/compare/Compare/Checks.lean",
+        "docs/planning/views/correspondence.md"
+      ],
+      "profile": "Assurance",
+      "workflow": "lean-proof",
+      "evidence": [
+        "`lake build Compare.Results.Correspondence Compare.Results.Counterexamples Compare.Checks` succeeds",
+        "implication and adequacy theorems for both arms and the common observational theorem",
+        "counterexamples refuting the unary converse and the framing/token/safety cases",
+        "both arm checks ascribe to the same frozen statement and report allowed axioms",
+        "semantic counterexamples are separated from syntactic rejection and timeout"
+      ],
+      "commit": "views: prove correspondence and falsification controls"
+    },
+    {
+      "id": "EV1",
+      "title": "Freeze, replay and controlled comparison harness",
+      "outcome": "The replay and trial scripts print versions, verify digests, cleanly re-elaborate C bindings, audit imports, check theorem types, run positive and negative controls and emit a machine-readable verdict; the frozen Shift baseline is hashed before Ring work, fresh worktrees receive only permitted new implementation, local proof and mechanical linking files, and paired controlled attempts use the same model, harness, budget, warm-cache policy and statement guidance with alternating order; raw per-attempt rows include failures, costs, token counts, build time, edits and intervention counts, with marginal cost computed from total expenditure and checked successes separately from setup costs.",
+      "dependsOn": [
+        "S1",
+        "S2",
+        "X1",
+        "CT5",
+        "IR7",
+        "R1"
+      ],
+      "consumes": [
+        "SHARED-STATEMENTS"
+      ],
+      "ownedPaths": [
+        "experiments/compare/scripts/replay.sh",
+        "experiments/compare/scripts/trial.sh",
+        "experiments/compare/results/raw/",
+        "experiments/compare/results/environment/",
+        "docs/planning/views/evaluation.md"
+      ],
+      "profile": "Standard",
+      "workflow": "build-first",
+      "evidence": [
+        "`scripts/replay.sh` emits a machine-readable verdict with versions, digests, import audit, theorem types, controls and axiom audit",
+        "the freeze manifest rejects any changed frozen file and records skipped optional items distinctly from passes",
+        "paired raw rows contain every required field including failures and separate setup and marginal costs",
+        "the trial protocol records at least three paired attempts where budget permits and never announces a winner from a small pilot"
+      ],
+      "commit": "views: add freeze, replay and controlled comparison harness"
+    },
+    {
+      "id": "A1",
+      "title": "Complete accounting and feasibility dossier",
+      "outcome": "A complete accounting of both views on the shared comparison axes: shared C semantics, coverage and differential results; CTT definitions, rules, theorem and axiom commitments; Iris or Semantic Type Theory plus ReLoC definitions, rules, theorem and axiom commitments; W0, W1 and W2 proof and cost records; the upstream Rocq reference and its differences; correspondence and falsification results; selection and frozen-baseline evidence; mechanized footprint; known gaps, risks and the optional control status; and a feasibility comparison for downstream projects with raw costs and limits kept separate.",
+      "dependsOn": [
+        "S1",
+        "S2",
+        "S3",
+        "CT1",
+        "CT2",
+        "CT3",
+        "CT4",
+        "CT5",
         "IR1",
         "IR2",
         "IR3",
@@ -713,40 +718,38 @@ and ergonomics; dependency and toolchain cost; and known gaps or open risks.
         "IR5",
         "IR6",
         "IR7",
-        "IR8",
-        "SEL1"
+        "R1",
+        "X1",
+        "EV1"
       ],
       "consumes": [
-        "VIEW-STATE",
-        "VIEW-COVERAGE",
-        "VIEW-IFACE",
-        "CTT-PER",
-        "CTT-SPEC",
-        "CTT-VIEW",
+        "SHARED-STATEMENTS",
+        "SHARED-COVERAGE",
+        "CTT-PROC",
         "CTT-RULES",
-        "CTT-ADEQ",
-        "IR-LOGIC",
-        "IR-HEAP",
+        "CTT-LOOP",
+        "CTT-FIFO",
+        "IR-LANG",
         "IR-WP",
-        "IR-RULES",
+        "IR-LOOP",
         "IR-REL",
-        "IR-VIEW",
-        "VIEW-SELECT"
+        "IR-FIFO"
       ],
       "ownedPaths": [
-        "docs/planning/views-account.md",
-        "tests/views/account/"
+        "docs/planning/views/account.md",
+        "experiments/compare/results/report.md",
+        "experiments/compare/scripts/account_check.sh"
       ],
       "profile": "Standard",
       "workflow": "build-first",
       "evidence": [
-        "account document lists every declaration and theorem of both views with its module, statement, and axiom report",
-        "machine check cross-references the document inventory against the compiled view modules and fails on an omitted or stale entry",
-        "comparison axes filled with measured module, line, theorem, axiom, corpus, and example counts",
-        "known-gaps list matches the coverage and residual-obligation records",
-        "selection coherence evidence is cited from the compiled selector"
+        "the account lists every declaration and theorem for both views with module, statement and axiom report",
+        "`scripts/account_check.sh` cross-references the account inventory against the compiled modules and fails on an omitted or stale entry",
+        "the comparison axes contain measured module, line, theorem, axiom, corpus and example counts",
+        "raw costs, limits, known gaps and the separate upstream reference are complete",
+        "the report states whether the two approaches cost the same only as an observed finding, never as a required outcome"
       ],
-      "commit": "views: record the joint accounting and feasibility comparison"
+      "commit": "views: record the complete comparison accounting and feasibility"
     }
   ]
 }
