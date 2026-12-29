@@ -7,18 +7,15 @@ executable language or redefine the source semantics. Both arms are developed
 in an isolated downstream Lake package under `experiments/compare/`, so the
 root package keeps no Lake dependencies and its build remains unchanged.
 
-The comparison has four parts:
+The comparison has three parts:
 
 - **Arm A, CTT:** Lean, operational partial equivalence relations over SeaLean
   source procedures; membership is self-equality and the public facts derive
   from the semantic type rules.
-- **Arm B, Iris plus ReLoc:** Iris with a SeaLean C language instance and a
+- **Arm B, Iris plus ReLoC:** Iris with a SeaLean C language instance and a
   sequential adaptation of ReLoC's specification-side execution technique;
   arm B imports arms A's files not at all and derives the same public facts
   through Iris adequacy and relational rules.
-- **Arm R, upstream reference:** an independent Rocq Iris plus ReLoC replay in
-  HeapLang, kept separate from the Lean comparison and used to check fidelity
-  to ReLoC and record semantic and tooling differences.
 - **Common results:** the same frozen `Verified`, `Run` and replacement
   statements, independent local-frame and footprint obligations, source
   binding, compiler differential evidence, correspondence and falsification
@@ -51,7 +48,7 @@ mutation control, and a coverage map over admitted source syntax and every
 | --- | --- | --- |
 | G0 | Pins, import probe, common statements, exact C binding and nonempty admissions. | Toolchain mismatch, missing source path, unequal frozen targets or untested import closure. |
 | G1 | W0 proofs in both arms, Iris adequacy, local frames, sentinel, and negative controls. | Any axiom gap, a fault admitted as success, or only an end-state oracle. |
-| G2 | W1 unary loop proofs, replacement, direct relational exercise, and upstream replay report. | Missing totality or unsound right-side execution; record an R failure separately. |
+| G2 | W1 unary loop proofs, replacement and direct relational exercise. | Missing totality or unsound right-side execution. |
 | G3 | Abstract clients, Shift proofs, real source calls and frozen hashes. | A client reads representation details or helper calls remain assumptions. |
 | G4 | Ring trials, all four linked proofs, mutation results, correspondence and counterexamples. | Record a failed trial if frozen files change. |
 | G5 | Reproducible report with raw costs, limits and recommendation. | If only unary reuse works, restrict the conclusion to unary reuse. |
@@ -63,10 +60,9 @@ mutation control, and a coverage map over admitted source syntax and every
 | Shared foundation | `S1` package and pins; `S2` frozen statements and source/workload bindings; `S3` differential harness and coverage |
 | Arm A, CTT | `CT1` PER and procedure semantics; `CT2` rules and W0; `CT3` loop rule and W1; `CT4` representation packages and W2 Shift client; `CT5` W2 Ring replacement and mutations |
 | Arm B, Iris/ReLoC | `IR1` theory contract; `IR2` language instance and adequacy; `IR3` heap resources, TWP and W0; `IR4` loop rule and W1; `IR5` sequential ReLoC fragment; `IR6` W2 Shift client and freeze; `IR7` W2 Ring replacement and mutations |
-| Reference | `R1` upstream Rocq Iris plus ReLoC replay |
 | Correspondence and evaluation | `X1` correspondence, falsification and type checks; `EV1` freeze, replay and controlled comparison; `A1` complete accounting and feasibility dossier |
 
-`S1`, `IR1` and `R1` start independently. `S2` consumes the package; `S3`,
+`S1` and `IR1` start independently. `S2` consumes the package; `S3`,
 `CT1` and `IR2` consume the frozen statements. `CT2` and `IR3` establish W0 in
 parallel; `CT3` and `IR4` establish W1; `CT4`, `IR5` and `IR6` build the
 representation packages, sequential ReLoC layer and W2 Shift client; `CT5`
@@ -599,25 +595,6 @@ is recorded separately and marked optional.
       "commit": "views: prove Iris Ring replacement and mutation controls"
     },
     {
-      "id": "R1",
-      "title": "Upstream Rocq Iris plus ReLoC replay",
-      "outcome": "An independent pinned Rocq Iris plus ReLoC environment replays the representation-independence example and implements the one-step and two-step transfer loops in HeapLang, proving both refinements at a sealed interface with separate termination evidence; a Rocq assumption census is recorded and the semantic and tooling differences from the Lean arms are documented without mixing their costs or claiming upstream ReLoC verifies SeaLean C.",
-      "dependsOn": [],
-      "ownedPaths": [
-        "experiments/compare/upstream-reloc/",
-        "docs/planning/views/upstream-reloc.md"
-      ],
-      "profile": "Standard",
-      "workflow": "build-first",
-      "evidence": [
-        "the Rocq, Iris and ReLoC revisions and lock information are pinned from upstream metadata",
-        "the upstream representation-independence example replays",
-        "both HeapLang loop refinements and separate termination evidence check",
-        "the assumption census and semantic/tooling difference report are recorded separately from Lean costs"
-      ],
-      "commit": "views: replay upstream Rocq Iris and ReLoC"
-    },
-    {
       "id": "X1",
       "title": "Correspondence, falsification and final type checks",
       "outcome": "`Compare/Results/Correspondence` is outside the two arms and proves that CTT membership and Iris total verification imply the matching unary public statement and that both binary judgements imply the common observational theorem for the admitted client language; it refutes the unrestricted unary converse, states and derives sufficient conditions for equality from unary proofs, checks framing with dependent sequencing and iteration, rejects overlapping ownership, hidden reads, restoration-only writes and forged tokens, and uses `spin_diverges` to refute total correctness on a real admitted call; `Compare/Checks` asserts both arms against the same frozen statements and reports axioms; the N=3 order mutation, full push and empty pop controls are exercised.",
@@ -675,8 +652,7 @@ is recorded separately and marked optional.
         "S2",
         "X1",
         "CT5",
-        "IR7",
-        "R1"
+        "IR7"
       ],
       "consumes": [
         "SHARED-STATEMENTS"
@@ -701,7 +677,7 @@ is recorded separately and marked optional.
     {
       "id": "A1",
       "title": "Complete accounting and feasibility dossier",
-      "outcome": "A complete accounting of both views on the shared comparison axes: shared C semantics, coverage and differential results; CTT definitions, rules, theorem and axiom commitments; Iris or Semantic Type Theory plus ReLoC definitions, rules, theorem and axiom commitments; W0, W1 and W2 proof and cost records; the upstream Rocq reference and its differences; correspondence and falsification results; selection and frozen-baseline evidence; mechanized footprint; known gaps, risks and the optional control status; and a feasibility comparison for downstream projects with raw costs and limits kept separate.",
+      "outcome": "A complete accounting of both views on the shared comparison axes: shared C semantics, coverage and differential results; CTT definitions, rules, theorem and axiom commitments; Iris or Semantic Type Theory plus ReLoC definitions, rules, theorem and axiom commitments; W0, W1 and W2 proof and cost records; correspondence and falsification results; selection and frozen-baseline evidence; mechanized footprint; known gaps, risks and the optional control status; and a feasibility comparison for downstream projects with raw costs and limits kept separate.",
       "dependsOn": [
         "S1",
         "S2",
@@ -718,7 +694,6 @@ is recorded separately and marked optional.
         "IR5",
         "IR6",
         "IR7",
-        "R1",
         "X1",
         "EV1"
       ],
@@ -746,7 +721,7 @@ is recorded separately and marked optional.
         "the account lists every declaration and theorem for both views with module, statement and axiom report",
         "`scripts/account_check.sh` cross-references the account inventory against the compiled modules and fails on an omitted or stale entry",
         "the comparison axes contain measured module, line, theorem, axiom, corpus and example counts",
-        "raw costs, limits, known gaps and the separate upstream reference are complete",
+        "raw costs, limits and known gaps are complete",
         "the report states whether the two approaches cost the same only as an observed finding, never as a required outcome"
       ],
       "commit": "views: record the complete comparison accounting and feasibility"
