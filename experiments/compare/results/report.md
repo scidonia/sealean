@@ -656,7 +656,7 @@ The shared W0, W1 and W2 workloads are bound in
 | --- | --- | --- | --- |
 | W0 (owned word + sentinel) | `c/w0/w0.c` (169 bytes), `w0Prog` entry `"w0"`, `w0Contract D`; `w0Placement_witness`, `w0Contract` | `CTT/Examples/W0.lean`: `w0_halts`, `w0_verified`, `w0_sentinel_preserved`, `w0_frame_preserved`, `w0_nonvacuity`, wrong-store/fault mutants ([w0-ctt.md](../../../docs/planning/views/w0-ctt.md), lines 442-688) | `Iris/Examples/W0.lean`: `w0_TWPFor`, `w0_verified`, `w0_witness_run`, sentinel preservation, wrong-store/fault controls ([w0-iris.md](../../../docs/planning/views/w0-iris.md), lines 574-794) |
 | W1 (one- and two-unit transfer) | `c/w1/w1.c` (447 bytes), `w1Prog` entries `"transfer_one"`/`"transfer_two"`, `w1Contract D`; `w1OneExpectedBody`/`w1TwoExpectedBody` | `CTT/Loop.lean`, `CTT/Examples/W1.lean`: `rule_loop`, `w1_one_verified`, `w1_two_verified`, `w1_replacement`, direct relational/incremental/intermediate-write results, missing-cleanup mutant ([w1-ctt.md](../../../docs/planning/views/w1-ctt.md), lines 112-287, 500-805, 934-1035) | `Iris/Loop.lean`, `Iris/Examples/W1.lean`: `rule_loop`, `rule_loop_TWPFor`, `w1_one_TWPFor`, `w1_two_TWPFor`, `w1_one_verified`, `w1_two_verified`, replacement/direct stuttering/mutant controls ([w1-iris.md](../../../docs/planning/views/w1-iris.md), lines 136-505, 770-1162) |
-| W2 Shift and Ring FIFO | `c/w2/shift_impl.c` (1,376 bytes), `c/w2/ring_impl.c` (1,402 bytes), `c/w2/client.c` (564 bytes), assembled `w2_shift.c` (1,940 bytes) and `w2_ring.c` (1,966 bytes); `w2ShiftProg`/`w2RingProg` entries `"fifo_transfer"`; `Compare.FifoLayout`, `FifoStatus`, `FifoRep`, `FifoClientInterface` | `CTT/Fifo/{Abstract,Shift,Client,Ring,Replace,Checks}.lean`: abstract FIFO laws, Shift/Ring operation effects, `fifo_transfer_member`/`fifo_transfer_run`, `w2_client_ast_identity_check`, linked transfer, `PublicReplacement` and four named pairings, G3 manifest ([w2-shift-ctt.md](../../../docs/planning/views/w2-shift-ctt.md), [w2-ring-ctt.md](../../../docs/planning/views/w2-ring-ctt.md)) | `Iris/Fifo/{Abstract,Shift,Client,Ring,Replace,Checks}.lean`: FIFO laws/interfaces, Shift/Ring operation effects and verified targets, client AST identity, linked `Refines`, Shift/Shift and Ring/Ring `Refines`, `PublicReplacement` and four named pairings, G3 manifest ([w2-shift-iris.md](../../../docs/planning/views/w2-shift-iris.md), [w2-ring-iris.md](../../../docs/planning/views/w2-ring-iris.md)) |
+| W2 Shift and Ring FIFO | `c/w2/shift_impl.c` (1,376 bytes), `c/w2/ring_impl.c` (1,402 bytes), `c/w2/client.c` (564 bytes), assembled `w2_shift.c` (1,940 bytes) and `w2_ring.c` (1,966 bytes); `w2ShiftProg`/`w2RingProg` entries `"fifo_transfer"`; `Compare.FifoLayout`, `FifoStatus`, `FifoRep`, `FifoClientInterface` | `CTT/Fifo/{Abstract,Shift,Client,Ring,Replace}.lean`, `Compare/CTT/Checks.lean`: abstract FIFO laws, Shift/Ring operation effects, `fifo_transfer_member`/`fifo_transfer_run`, `w2_client_ast_identity_check`, linked transfer, `PublicReplacement` and four named pairings, G3 manifest ([w2-shift-ctt.md](../../../docs/planning/views/w2-shift-ctt.md), [w2-ring-ctt.md](../../../docs/planning/views/w2-ring-ctt.md)) | `Iris/Fifo/{Abstract,Shift,Client,Ring,Replace}.lean`, `Compare/Iris/Checks.lean`: FIFO laws/interfaces, Shift/Ring operation effects and verified targets, client AST identity, linked `Refines`, Shift/Shift and Ring/Ring `Refines`, `PublicReplacement` and four named pairings, G3 manifest ([w2-shift-iris.md](../../../docs/planning/views/w2-shift-iris.md), [w2-ring-iris.md](../../../docs/planning/views/w2-ring-iris.md)) |
 
 All proof records use the shared `Compare.Run`/`Compare.Verified` targets and
 the shared fixture bytes; no arm redefines the frozen statements or introduces
@@ -811,13 +811,13 @@ section 9; no winner is claimed.
   claimed and historical rows are not a controlled comparison result
   ([Evaluation §5-§7](../../../docs/planning/views/evaluation.md), lines
   385-533).
-- **Documentation inconsistency outside this report.** The G5 table in
+- **Status wording across the G5 pages.** The G5 table in
   [iris-reloc-contract.md](../../../docs/planning/views/iris-reloc-contract.md)
-  (lines 746-772) and the A1 entry in
-  [ROADMAP.md](../../../docs/planning/ROADMAP.md) (lines 714-725) still describe
-  the G5 report item as planned. Those pages are outside this report's scope and
-  are unchanged; the stale status wording remains for a separate documentation
-  update.
+  (lines 746-772) now records A1 as implemented, linking `account.md`,
+  `results/report.md` and `scripts/account_check.sh`; no stale status wording
+  remains. The A1 entry in
+  [ROADMAP.md](../../../docs/planning/ROADMAP.md) (lines 714-725) is the planning
+  record and carries no planned or pending status wording.
 
 ## 10. Feasibility comparison for downstream projects
 

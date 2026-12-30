@@ -743,7 +743,7 @@ assumption inventory is:
 ## 10. Formalization route (IR2-IR7, G0-G4) and module map
 
 The route is implemented through G4 for the CTT arm, IR2–IR7 and the X1 G4
-Results/Checks modules; EV1 is implemented as the G5 evaluation record, while the G5 report item A1 remains planned. The module paths below are the
+Results/Checks modules; EV1 is implemented as the G5 evaluation record and the G5 report item A1 is implemented as well. The module paths below are the
 locations under `experiments/compare/`; several items also record
 notes in `docs/planning/views/`. The gate stop conditions are those of
 `docs/planning/ROADMAP.md`.
@@ -755,7 +755,7 @@ notes in `docs/planning/views/`. The gate stop conditions are those of
 | G2 | IR4: `Compare/Iris/Loop.lean`, `Compare/Iris/Examples/W1.lean`. | W1 unary loop proofs, one-at-a-time and batched transfer, loop rule, replacement and direct relational exercise, odd cleanup, missing-cleanup mutant, intermediate-write limit, direct stuttering exercise. No separate Rocq reference arm is scheduled. | Missing totality or unsound right-side execution. |
 | G3 | IR5: `Compare/Iris/Rel.lean`, `Compare/Iris/SpecMachine.lean`, `docs/planning/views/relo-adaptation.md`. IR6: `Compare/Iris/Fifo/Abstract.lean`, `Compare/Iris/Fifo/Shift.lean`, `Compare/Iris/Fifo/Client.lean`. | Sequential ReLoC fragment, abstract clients, Shift proofs, real source calls, client AST identity, linked source calls, continuation/body-run obligations, G3 freeze manifest. | A client reads representation details or helper calls remain assumptions. |
 | G4 | IR7: `Compare/Iris/Fifo/Ring.lean`, `Compare/Iris/Fifo/Replace.lean`, `Compare/Iris/Checks.lean`. X1: `Compare/Results/Correspondence.lean`, `Compare/Results/Counterexamples.lean`, `Compare/Checks.lean`. | Ring trials, all four linked proofs (shift/shift, shift/ring, ring/shift, ring/ring via the same theorem), mutation results, correspondence and counterexamples, third-resource framing, distinguishing-head client counterexample, N=3 wrong-tail/full-push/empty-pop controls. | Record a failed trial if frozen files change. |
-| G5 (report, outside the Arm B proof path) | EV1 (implemented): `experiments/compare/scripts/replay.sh`, `scripts/trial.sh`, `results/raw/`, `results/environment/`, `docs/planning/views/evaluation.md`. A1 (planned; G5 report pending): `docs/planning/views/account.md`, `experiments/compare/results/report.md`, `scripts/account_check.sh`. | Replay and trial harness, raw costs, limits, failures and recommendation; cost equality is an observed finding, never a required outcome. | If only unary reuse works, restrict the conclusion to unary reuse. |
+| G5 (report, outside the Arm B proof path) | EV1 (implemented): `experiments/compare/scripts/replay.sh`, `scripts/trial.sh`, `results/raw/`, `results/environment/`, `docs/planning/views/evaluation.md`. A1 (implemented): [docs/planning/views/account.md](account.md), [experiments/compare/results/report.md](../../../experiments/compare/results/report.md), [experiments/compare/scripts/account_check.sh](../../../experiments/compare/scripts/account_check.sh). | Replay and trial harness, raw costs, limits, failures and recommendation; cost equality is an observed finding, never a required outcome. | If only unary reuse works, restrict the conclusion to unary reuse. |
 
 Dependencies and exclusions:
 
@@ -769,7 +769,7 @@ Dependencies and exclusions:
   roadmap item.
 
 Status honesty: the CTT arm, IR2–IR7 and the X1 G4 Results/Checks modules are
-implemented; EV1 is implemented as the G5 evaluation record, while the G5 report item A1 remains planned.
+implemented; EV1 is implemented as the G5 evaluation record, and the G5 report item A1 is implemented as well.
 
 ## 11. Departures from upstream ReLoC
 
