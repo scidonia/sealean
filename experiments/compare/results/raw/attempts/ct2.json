@@ -1,0 +1,209 @@
+{
+  "schema": 1,
+  "attempt_id": "ct2",
+  "pair_id": "W0",
+  "arm": "ctt",
+  "order_index": 1,
+  "started_at": "2026-12-29T23:02:31Z",
+  "ended_at": "2026-12-30T08:59:44Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 27,
+      "reason": null
+    },
+    "checked_successes_source": "journals/CT2.md:33",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "reversal",
+        "summary": "Pre-scaffold statement check found C15 typed_client_congruence lacked a helper name-distinctness hypothesis and exact public witness signatures; statement revised before proof work.",
+        "source": "journals/CT2.md:10",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "stall",
+        "summary": "Assigned remote worker disappeared during proof development (IAP 4047), blocking remote builds; replacement worker with a fresh lane restored builds and proof receipts.",
+        "source": "journals/CT2.md:19",
+        "recovered": true
+      },
+      {
+        "stage": "wiki",
+        "kind": "friction",
+        "summary": "Wiki stage repaired one test-generated fixture sentence and a placement-writability wording imprecision in docs/planning/views/w0-ctt.md.",
+        "source": "journals/CT2.md:37",
+        "recovered": true
+      },
+      {
+        "stage": "review-pass2",
+        "kind": "tool-gap",
+        "summary": "Second review pass could not run a remote SSH kernel replay (publickey denied) and relied on the fresh build log, matching source-digest receipts and a local cached replay of the validated artifact copy.",
+        "source": "journals/CT2.md:46",
+        "recovered": true
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "measured",
+      "value": 2.547229062,
+      "reason": null
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 27,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "value": 0.094341817111,
+      "reason": null
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "measured",
+      "value": 2633130,
+      "reason": null
+    },
+    "output": {
+      "status": "measured",
+      "value": 1084517,
+      "reason": null
+    },
+    "cache_read": {
+      "status": "measured",
+      "value": 178293376,
+      "reason": null
+    },
+    "cache_write": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    },
+    "total": {
+      "status": "measured",
+      "value": 182011023,
+      "reason": null
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 72,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w0-ctt.md",
+      "experiments/compare/Compare/CTT/Examples/W0.lean",
+      "experiments/compare/Compare/CTT/Rules.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 2942,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 4,
+    "entries": [
+      {
+        "kind": "statement_revision",
+        "summary": "C15 revised with a helper name-distinctness hypothesis and exact Appendix B declarations for public witness and helper declarations.",
+        "source": "journals/CT2.md:10"
+      },
+      {
+        "kind": "worker_replacement",
+        "summary": "Replacement remote worker and fresh CT2 lane provisioned with the base tree and dependency cache.",
+        "source": "journals/CT2.md:19"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Wiki page fixture sentence and placement-writability wording corrected; prose lint re-run.",
+        "source": "journals/CT2.md:37"
+      },
+      {
+        "kind": "toolchain_workaround",
+        "summary": "Local cached replay of the validated artifact copy used when the second review pass could not reach the remote worker.",
+        "source": "journals/CT2.md:46"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "concurrent_pair",
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w0-ctt.md",
+    "disallowed_file:experiments/compare/Compare/CTT/Examples/W0.lean",
+    "disallowed_file:experiments/compare/Compare/CTT/Rules.lean"
+  ],
+  "source": {
+    "journal": "journals/CT2.md",
+    "journal_usage_line": 56,
+    "journal_started_line": 2,
+    "journal_ended_line": 60,
+    "evidence_dir": "evidence/ct2",
+    "commit": "6566164b8a9e16256d39ef9eed9a0d40dd29dd65",
+    "commit_subject": "views: prove CTT rules and the W0 replay",
+    "base_commit": "5914f6b74bbe9bf28307386f45bfc9891f306730",
+    "edit_stats_command": "git diff --numstat 5914f6b74bbe9bf28307386f45bfc9891f306730..6566164b8a9e16256d39ef9eed9a0d40dd29dd65"
+  }
+}

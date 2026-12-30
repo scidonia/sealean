@@ -1,0 +1,207 @@
+{
+  "schema": 1,
+  "attempt_id": "ct5",
+  "pair_id": "W2-Ring",
+  "arm": "ctt",
+  "order_index": 1,
+  "started_at": "2026-12-30T12:24:07Z",
+  "ended_at": "2026-12-30T13:43:42Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 93,
+      "reason": null
+    },
+    "checked_successes_source": "journals/CT5.md:51",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "surprise",
+        "summary": "w2LayoutProg was approved as a noncomputable def after a Lean compiler IR join-point failure on a plain def over the emitted program abbreviations.",
+        "source": "journals/CT5.md:19",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "friction",
+        "summary": "Pre-review static scan found six unreferenced private declarations in Ring.lean; they were deleted non-semantically and the integrated build, axiom census, receipts and lint evidence re-taken.",
+        "source": "journals/CT5.md:28",
+        "recovered": true
+      },
+      {
+        "stage": "review-commit",
+        "kind": "surprise",
+        "summary": "Commit insertion count was recorded as 2451 in the preceding record and corrected to 7451 across the four owned new files.",
+        "source": "journals/CT5.md:64",
+        "recovered": true
+      },
+      {
+        "stage": "environment",
+        "kind": "tool-gap",
+        "summary": "Measured run-usage collection was refused because one cancelled polling child had no settled completion; the run usage block is unavailable with reason collector-refusal and total cost is unrecorded.",
+        "source": "journals/CT5.md:74",
+        "recovered": false
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 93,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "output": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "cache_read": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "cache_write": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    },
+    "total": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "usage_unavailable: collector-refusal"
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 77,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w2-ring-ctt.md",
+      "experiments/compare/Compare/CTT/Checks.lean",
+      "experiments/compare/Compare/CTT/Fifo/Replace.lean",
+      "experiments/compare/Compare/CTT/Fifo/Ring.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 7451,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 4,
+    "entries": [
+      {
+        "kind": "implementation_adaptation",
+        "summary": "w2LayoutProg approved as a noncomputable def with an identical kernel body after the compiler IR join-point failure.",
+        "source": "journals/CT5.md:19"
+      },
+      {
+        "kind": "review_correction",
+        "summary": "Six unreferenced private declarations removed and the integrated build, 124-report axiom census, receipts, root gate and lint evidence re-taken.",
+        "source": "journals/CT5.md:28"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Recorded commit insertion count corrected from 2451 to 7451.",
+        "source": "journals/CT5.md:64"
+      },
+      {
+        "kind": "usage_collector_refusal",
+        "summary": "Run usage recorded unavailable with reason collector-refusal after the collector refused the unsettled polling child.",
+        "source": "journals/CT5.md:74"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w2-ring-ctt.md"
+  ],
+  "source": {
+    "journal": "journals/CT5.md",
+    "journal_usage_line": 85,
+    "journal_started_line": 2,
+    "journal_ended_line": 89,
+    "evidence_dir": "evidence/ct5",
+    "commit": "583a3f9f207ceab44760734cd507442c20ec2314",
+    "commit_subject": "views: prove CTT Ring replacement and mutation controls",
+    "base_commit": "72fd8ce0dc52c999169971493818c3571eda519d",
+    "edit_stats_command": "git diff --numstat 72fd8ce0dc52c999169971493818c3571eda519d..583a3f9f207ceab44760734cd507442c20ec2314"
+  }
+}

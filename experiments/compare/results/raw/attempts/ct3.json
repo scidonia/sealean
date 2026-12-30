@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "attempt_id": "ct3",
+  "pair_id": "W1",
+  "arm": "ctt",
+  "order_index": 1,
+  "started_at": "2026-12-30T09:03:21Z",
+  "ended_at": "2026-12-30T10:11:29Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 19,
+      "reason": null
+    },
+    "checked_successes_source": "journals/CT3.md:33",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "tool-gap",
+        "summary": "Remote worker lacked IPv4 egress so nix develop hung fetching nixpkgs and the SSH config lacked the OS Login user; pinned store-path Lean toolchain and explicit SSH user used instead.",
+        "source": "journals/CT3.md:10",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "tool-gap",
+        "summary": "Lean 4.35.0 LCNF ExplicitBoxing crashed with unknown join point block_0 on a plain def W1BodyState; an approved noncomputable def modifier with identical type and body resolved the crash.",
+        "source": "journals/CT3.md:19",
+        "recovered": true
+      },
+      {
+        "stage": "wiki",
+        "kind": "doc-gap",
+        "summary": "Plan prose gave two paired-state definitions for direct relational while the final source has W1BodyState plus w1Sync and w1Half; the wiki page records the final declarations accurately.",
+        "source": "journals/CT3.md:37",
+        "recovered": true
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "measured",
+      "value": 2.389392576,
+      "reason": null
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 19,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "value": 0.125757504,
+      "reason": null
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "measured",
+      "value": 2132996,
+      "reason": null
+    },
+    "output": {
+      "status": "measured",
+      "value": 935958,
+      "reason": null
+    },
+    "cache_read": {
+      "status": "measured",
+      "value": 136607232,
+      "reason": null
+    },
+    "cache_write": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    },
+    "total": {
+      "status": "measured",
+      "value": 139676186,
+      "reason": null
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 72,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w1-ctt.md",
+      "experiments/compare/Compare/CTT/Examples/W1.lean",
+      "experiments/compare/Compare/CTT/Loop.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 4962,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 3,
+    "entries": [
+      {
+        "kind": "toolchain_workaround",
+        "summary": "Pinned Lean 4.35.0 store toolchain and explicit SSH user used for network-free remote work.",
+        "source": "journals/CT3.md:10"
+      },
+      {
+        "kind": "implementation_adaptation",
+        "summary": "W1BodyState declared noncomputable with unchanged type and body to avoid the LCNF ExplicitBoxing crash.",
+        "source": "journals/CT3.md:19"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Wiki page records the final paired-state declarations accurately against the plan prose.",
+        "source": "journals/CT3.md:37"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w1-ctt.md",
+    "disallowed_file:experiments/compare/Compare/CTT/Examples/W1.lean",
+    "disallowed_file:experiments/compare/Compare/CTT/Loop.lean"
+  ],
+  "source": {
+    "journal": "journals/CT3.md",
+    "journal_usage_line": 47,
+    "journal_started_line": 2,
+    "journal_ended_line": 51,
+    "evidence_dir": "evidence/ct3",
+    "commit": "63889bc3637b2a9c0a2d69d688377b721dd16147",
+    "commit_subject": "views: prove the CTT loop rule and W1 replacement",
+    "base_commit": "eb7befeea1df3b3b49d548f88aa4bb0a86315c97",
+    "edit_stats_command": "git diff --numstat eb7befeea1df3b3b49d548f88aa4bb0a86315c97..63889bc3637b2a9c0a2d69d688377b721dd16147"
+  }
+}

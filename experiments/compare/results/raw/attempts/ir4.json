@@ -1,0 +1,251 @@
+{
+  "schema": 1,
+  "attempt_id": "ir4",
+  "pair_id": "W1",
+  "arm": "iris",
+  "order_index": 2,
+  "started_at": "2026-12-30T10:38:46Z",
+  "ended_at": "2026-12-30T12:03:53Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 23,
+      "reason": null
+    },
+    "checked_successes_source": "journals/IR4.plan.md:1201",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "tool-gap",
+        "summary": "Loaded pack did not expose the referenced formal-verification rules; the allowed-axiom policy and repository conventions served as fallback authority.",
+        "source": "journals/IR4.md:11",
+        "recovered": true
+      },
+      {
+        "stage": "scaffold",
+        "kind": "reversal",
+        "summary": "M1 Loop scaffold exposed four elaboration defects in the approved LP statements (def versus theorem, Nonempty for an And conjunct, hlc/iG quantified inside TWPFor obligations, qualified bindParams); revisions were approved and the scaffold compiled with 18 unresolved holes.",
+        "source": "journals/IR4.md:20",
+        "recovered": true
+      },
+      {
+        "stage": "scaffold",
+        "kind": "contract-mismatch",
+        "summary": "M2 W1 scaffold compiled with a syntax-only WL9 fix for the six-field SState literal and approved WL1-WL12; both scaffolds compiled with 18 expected unresolved holes each.",
+        "source": "journals/IR4.md:29",
+        "recovered": true
+      },
+      {
+        "stage": "evidence",
+        "kind": "tool-gap",
+        "summary": "First Loop receipt attempt failed with a lane path mismatch because the lane had been cloned from an earlier lane; a clean rebuild of the lane build trees was planned for final bytes.",
+        "source": "journals/IR4.md:38",
+        "recovered": true
+      },
+      {
+        "stage": "review",
+        "kind": "reversal",
+        "summary": "First review pass requested changes for source section headings that embedded plan ledger IDs; a comment-only fix replaced the headings in Loop.lean and W1.lean and evidence was recaptured.",
+        "source": "journals/IR4.md:56",
+        "recovered": true
+      },
+      {
+        "stage": "wiki",
+        "kind": "doc-gap",
+        "summary": "Final drift check raised two page inaccuracies: w1_one_exit visibility was called private and the w1_census indexed-write attribution over-claimed; both were corrected.",
+        "source": "journals/IR4.md:74",
+        "recovered": true
+      },
+      {
+        "stage": "wiki",
+        "kind": "surprise",
+        "summary": "Post-correction drift check found one remaining page name error: CellMap is not declared, and the delivered names are CellMapF and HeapMap.",
+        "source": "journals/IR4.md:83",
+        "recovered": true
+      },
+      {
+        "stage": "wiki",
+        "kind": "doc-gap",
+        "summary": "CellMap page concern resolved and pseudo module-qualified declaration names normalized to the delivered declarations with module paths.",
+        "source": "journals/IR4.md:92",
+        "recovered": true
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "measured",
+      "value": 1.621900932,
+      "reason": null
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 23,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "value": 0.070517431826,
+      "reason": null
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "measured",
+      "value": 2756514,
+      "reason": null
+    },
+    "output": {
+      "status": "measured",
+      "value": 1114761,
+      "reason": null
+    },
+    "cache_read": {
+      "status": "measured",
+      "value": 179855744,
+      "reason": null
+    },
+    "cache_write": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    },
+    "total": {
+      "status": "measured",
+      "value": 183727019,
+      "reason": null
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 312,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w1-iris.md",
+      "experiments/compare/Compare/Iris/Examples/W1.lean",
+      "experiments/compare/Compare/Iris/Loop.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 7719,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 7,
+    "entries": [
+      {
+        "kind": "statement_revision",
+        "summary": "LP2, LP3 and LP4 revised for def lemmas, Nonempty conjunction, obligations quantifying hlc/iG and qualified bindParams.",
+        "source": "journals/IR4.md:20"
+      },
+      {
+        "kind": "statement_revision",
+        "summary": "WL9 syntax-only fix for the six-field SState literal approved with WL1-WL12.",
+        "source": "journals/IR4.md:29"
+      },
+      {
+        "kind": "evidence_recapture",
+        "summary": "Clean rebuild of the lane build trees planned under a lock to fix receipt path provenance.",
+        "source": "journals/IR4.md:38"
+      },
+      {
+        "kind": "review_correction",
+        "summary": "Comment-only heading replacement in Loop.lean and W1.lean; build, receipts and axiom evidence recaptured.",
+        "source": "journals/IR4.md:56"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Wiki page corrected for w1_one_exit visibility and w1_census indexed-write attribution.",
+        "source": "journals/IR4.md:74"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Wiki page name error for CellMap corrected toward CellMapF and HeapMap.",
+        "source": "journals/IR4.md:83"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Declaration names normalized to delivered module-qualified names and page prose lint re-run.",
+        "source": "journals/IR4.md:92"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w1-iris.md",
+    "disallowed_file:experiments/compare/Compare/Iris/Examples/W1.lean",
+    "disallowed_file:experiments/compare/Compare/Iris/Loop.lean"
+  ],
+  "source": {
+    "journal": "journals/IR4.md",
+    "journal_usage_line": 111,
+    "journal_started_line": 2,
+    "journal_ended_line": 115,
+    "evidence_dir": "evidence/ir4",
+    "commit": "c40b84d9a9684dfe4e8c88a6e1973bae50549f92",
+    "commit_subject": "views: prove the Iris loop rule and W1 replacement",
+    "base_commit": "5dca60bfac398c3c312e16bb87a3bea3b71e84ef",
+    "edit_stats_command": "git diff --numstat 5dca60bfac398c3c312e16bb87a3bea3b71e84ef..c40b84d9a9684dfe4e8c88a6e1973bae50549f92"
+  }
+}
