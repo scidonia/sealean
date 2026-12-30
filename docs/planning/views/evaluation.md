@@ -24,8 +24,9 @@ equal cost is not a success condition.
   the controlled-trial records. It adds no Lean module, C fixture, shared
   statement or edit to the arms, the X1 modules, the existing comparison
   scripts, the fixtures, or the root and package build files. The freeze check
-  and baseline hashes read committed bytes; normal verdict and trial modes
-  write only temporary files, while `replay.sh --record-baseline DIR` writes
+  and baseline hashes read committed bytes; replay elaboration refreshes
+  build artifacts under `experiments/compare/.lake`, normal modes otherwise
+  write only temporary files, and `replay.sh --record-baseline DIR` writes
   `freeze-manifest.tsv` and `theorem-types.tsv` only into the caller-supplied
   `DIR`.
 - **No compiler, lowering, LLVM, ABI, runtime or performance claim.** Compiled
@@ -299,9 +300,11 @@ kinds and deviation values are likewise closed vocabularies (deviations are
 reported from a closed violation vocabulary.
 
 Each failure entry requires a stage, a failure kind, a non-empty summary, a
-non-empty repository-relative source anchor and a boolean `recovered`. Each
-intervention entry requires a kind, a non-empty summary and a repository-relative
-source anchor; `interventions.count` must equal the number of entries.
+non-empty source anchor of the form `<path>:<line>` or `<path>` (anchored to
+the run journals and evidence rather than the repository tree) and a boolean
+`recovered`. Each intervention entry requires a kind, a non-empty summary and a
+source anchor of the same form; `interventions.count` must equal the number of
+entries.
 
 A pair has two rows with opposite arms (`ctt` and `iris`) and order indices 1
 and 2, and the order-1 row must start no later than the order-2 row. Both rows
