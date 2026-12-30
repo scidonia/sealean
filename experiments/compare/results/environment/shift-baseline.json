@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "g3_manifests": {
+    "ctt": {
+      "self_path": "experiments/compare/Compare/CTT/Fifo/Client.lean",
+      "self_sha256": "230215b48e9150d2136d6076dc7bfa5479abeab3199bb66c454455b227c65e1f",
+      "entry_row_count": 28,
+      "manifest_digest": "856db0b6f5b86258a553724bca0aefcbc9587b571fb1f3a02b17bbde8cb39d64",
+      "combined_row_count": 29,
+      "combined_hash": "ed73d19a91bc1ac807dbcce6b0bbb2e4606fd92e2f48d7ccfd123cd369c5a849"
+    },
+    "iris": {
+      "self_path": "experiments/compare/Compare/Iris/Fifo/Client.lean",
+      "self_sha256": "32cb5bb38064274f7feb41dddf15aea86e5e76dbdc4076e36c77414e0c2504c4",
+      "entry_row_count": 40,
+      "manifest_digest": "09d5821a072c3c0b487a1240930e2db0d83ae214808c157dff657671aef27f38",
+      "combined_row_count": 41,
+      "combined_hash": "b0a9d1309074df0312fb612c0e9f7afb00851717779ff4d9a8bfa8086458e74c"
+    }
+  },
+  "fixtures": [
+    {
+      "path": "experiments/compare/c/w0/w0.c",
+      "bytes": 169,
+      "sha256": "4ccc0ab89b5aa4e1c78a428cac86a6eb54fb25349dc2d4f3820a48d6f59d3586"
+    },
+    {
+      "path": "experiments/compare/c/w1/w1.c",
+      "bytes": 447,
+      "sha256": "b2c4d54a3b7211d44672f4c7ce2c934d49cc6b8c756206d0aa2334a630db13ba"
+    },
+    {
+      "path": "experiments/compare/c/w2/shift_impl.c",
+      "bytes": 1376,
+      "sha256": "34f69bcd68c9e6fd149b4b9e91d9f1f33d985dda51be6936f56d9b1b149b99da"
+    },
+    {
+      "path": "experiments/compare/c/w2/ring_impl.c",
+      "bytes": 1402,
+      "sha256": "fc1f67505a1906719ba886e8c1cf489363fd1be3167758894839dfb052087093"
+    },
+    {
+      "path": "experiments/compare/c/w2/client.c",
+      "bytes": 564,
+      "sha256": "45eac8b40d0c8348345aeafa9118a31f775980bc7de94e7f7eefa91047adfa2f"
+    },
+    {
+      "path": "experiments/compare/c/w2/w2_shift.c",
+      "bytes": 1940,
+      "sha256": "791053c87994bc3e60d9c6498d1fddb530ae6c2e64358828b0d739071c9c8736"
+    },
+    {
+      "path": "experiments/compare/c/w2/w2_ring.c",
+      "bytes": 1966,
+      "sha256": "f482713d8ba6a11b83d997e96de496dbafcdafa7f41a7a7518cf8c50f4ddb1cd"
+    }
+  ],
+  "assembly": {
+    "w2_shift": {
+      "inputs": [
+        "experiments/compare/c/w2/shift_impl.c",
+        "experiments/compare/c/w2/client.c"
+      ],
+      "output": "experiments/compare/c/w2/w2_shift.c",
+      "rule": "cat shift_impl.c client.c > w2_shift.c",
+      "concatenation_matches": true
+    },
+    "w2_ring": {
+      "inputs": [
+        "experiments/compare/c/w2/ring_impl.c",
+        "experiments/compare/c/w2/client.c"
+      ],
+      "output": "experiments/compare/c/w2/w2_ring.c",
+      "rule": "cat ring_impl.c client.c > w2_ring.c",
+      "concatenation_matches": true
+    }
+  },
+  "commit_order": {
+    "commits": {
+      "ct4_shift_freeze": {
+        "stage": "CT4",
+        "commit": "e0974e35cd80fbc0619618215bb8441d5d3f9a5b",
+        "subject": "views: prove the CTT FIFO Shift client and freeze it"
+      },
+      "ir6_shift_freeze": {
+        "stage": "IR6",
+        "commit": "1cbcae175ab8585d53eee1f2332c1bc6bdb8f160",
+        "subject": "views: prove the Iris FIFO Shift client and freeze it"
+      },
+      "ct5_ring": {
+        "stage": "CT5",
+        "commit": "583a3f9f207ceab44760734cd507442c20ec2314",
+        "subject": "views: prove CTT Ring replacement and mutation controls"
+      },
+      "ir7_ring": {
+        "stage": "IR7",
+        "commit": "73564975bdeef4d8145042753e77afff26afcf49",
+        "subject": "views: prove Iris Ring replacement and mutation controls"
+      }
+    },
+    "relations": [
+      {
+        "id": "ctt_shift_before_ctt_ring",
+        "before": "ct4_shift_freeze",
+        "after": "ct5_ring",
+        "before_commit": "e0974e35cd80fbc0619618215bb8441d5d3f9a5b",
+        "after_commit": "583a3f9f207ceab44760734cd507442c20ec2314"
+      },
+      {
+        "id": "iris_shift_before_iris_ring",
+        "before": "ir6_shift_freeze",
+        "after": "ir7_ring",
+        "before_commit": "1cbcae175ab8585d53eee1f2332c1bc6bdb8f160",
+        "after_commit": "73564975bdeef4d8145042753e77afff26afcf49"
+      }
+    ]
+  },
+  "sources": [
+    "experiments/compare/Compare/CTT/Fifo/Client.lean",
+    "experiments/compare/Compare/Iris/Fifo/Client.lean",
+    "experiments/compare/c/README.md",
+    "experiments/compare/c/w2/shift_impl.c",
+    "experiments/compare/c/w2/ring_impl.c",
+    "experiments/compare/c/w2/client.c",
+    "experiments/compare/c/w2/w2_shift.c",
+    "experiments/compare/c/w2/w2_ring.c",
+    "docs/planning/views/w2-shift-ctt.md",
+    "docs/planning/views/w2-shift-iris.md",
+    "docs/planning/views/correspondence.md"
+  ]
+}
