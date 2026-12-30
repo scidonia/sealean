@@ -44,8 +44,7 @@ def packBytes? (m : Mem) (b : Block) (o : Offset) : Nat → Option (List UInt8)
     | some x, some xs => some (x :: xs)
     | _, _ => none
 
-/-- The source-side retained-byte filter; SpecTransport later proves this
-equals its shared `retained`/`packF` definition on the adapter side. -/
+/-- The source-side retained-byte filter for the pack postcondition. -/
 def retainedBytes (x : List UInt8) : List UInt8 := x.filter (fun b => b != 0)
 
 def cPackPre (sb db : Block) (so doff : Offset) (n cap : Nat)
@@ -1715,5 +1714,226 @@ theorem cPack_result (sb db : Sealean.Block) (so doff : Sealean.Offset)
   injection heq with hv hm
   exact ⟨r, hAllKeep, by simpa [hv, hm, cPackContract] using hPost0,
     by simpa [hm, cPackContract] using hFrame0⟩
+
+/-! ## Concrete non-vacuity witnesses -/
+
+private def packWitnessSourceAlloc : Alloc :=
+  { size := 3
+    data := fun j => match j with
+      | 0 => .byte 7
+      | 1 => .byte 0
+      | 2 => .byte 9
+      | _ => .undef
+    writable := fun _ => true }
+
+private def packWitnessDestAlloc : Alloc :=
+  { size := 4
+    data := fun j => match j with
+      | 0 => .byte 40
+      | 1 => .byte 41
+      | 2 => .byte 42
+      | 3 => .byte 43
+      | _ => .undef
+    writable := fun _ => true }
+
+private def packWitnessMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some packWitnessSourceAlloc
+      else if b = 2 then some packWitnessDestAlloc
+      else none
+    next := 3 }
+
+private def packEmptyAlloc : Alloc :=
+  { size := 0, data := fun _ => .undef, writable := fun _ => true }
+
+private def packEmptyMem : Mem :=
+  { blocks := fun b =>
+      if b = 1 then some packEmptyAlloc
+      else if b = 2 then some packEmptyAlloc
+      else none
+    next := 3 }
+
+private def packWitnessArgs : List Val :=
+  [.ptr 1 0, .int 3, .ptr 2 0, .int 4]
+
+private def packEmptyArgs : List Val :=
+  [.ptr 1 0, .int 0, .ptr 2 0, .int 0]
+
+private theorem packWitness_source_bytes :
+    packBytes? packWitnessMem 1 0 3 = some [7, 0, 9] := by decide
+
+private theorem packWitness_dest_bytes :
+    packBytes? packWitnessMem 2 0 4 = some [40, 41, 42, 43] := by decide
+
+private theorem packWitness_pre :
+    cPackPre 1 2 0 0 3 4 packWitnessArgs packWitnessMem := by
+  refine ⟨rfl, by decide, by decide, by decide, by decide, by decide, by decide,
+    ?_, ?_, ?_, ?_⟩
+  · exact ⟨packWitnessSourceAlloc, by simp [packWitnessMem], by decide⟩
+  · refine ⟨packWitnessDestAlloc, ?_, by decide, ?_⟩
+    · simp [packWitnessMem]
+    · intro i _
+      rfl
+  · intro i hi
+    exact ⟨_, packBytes?_getByte 3 (m := packWitnessMem) (b := 1) (o := 0)
+      (xs := [7, 0, 9]) packWitness_source_bytes hi⟩
+  · intro i hi
+    exact ⟨_, packBytes?_getByte 4 (m := packWitnessMem) (b := 2) (o := 0)
+      (xs := [40, 41, 42, 43]) packWitness_dest_bytes hi⟩
+
+private theorem packEmpty_pre :
+    cPackPre 1 2 0 0 0 0 packEmptyArgs packEmptyMem := by
+  refine ⟨rfl, by decide, by decide, by decide, by decide, by decide, by decide,
+    ?_, ?_, ?_, ?_⟩
+  · exact ⟨packEmptyAlloc, by simp [packEmptyMem], by decide⟩
+  · refine ⟨packEmptyAlloc, ?_, by decide, ?_⟩
+    · simp [packEmptyMem]
+    · intro i hi
+      exact absurd hi (Nat.not_lt_zero i)
+  · intro i hi
+    exact absurd hi (Nat.not_lt_zero i)
+  · intro i hi
+    exact absurd hi (Nat.not_lt_zero i)
+
+private theorem packEmptyHalts :
+    SHaltsTo (initState packFunc cPackProgram packEmptyArgs packEmptyMem)
+      (.ret (.int 0) packEmptyMem) := by
+  let env0 := packInitEnv 1 2 0 0 0 0
+  let env1 := Env.update env0 "i" (.int 0)
+  let env2 := Env.update env1 "k" (.int 0)
+  let kLoop : SCont := .seq packRetStmt .stop
+  let s0 : SState := ⟨env0, packEmptyMem, cPackProgram, .u64, packBody, .stop⟩
+  let loopState : SState := ⟨env2, packEmptyMem, cPackProgram, .u64, packLoop, kLoop⟩
+  have hinit : initState packFunc cPackProgram packEmptyArgs packEmptyMem = s0 := rfl
+  have h1 : SStep s0 (.step ⟨env0, packEmptyMem, cPackProgram, .u64,
+      .decl "i" .u64 (.num 0 .int),
+      .seq (.seq (.decl "k" .u64 (.num 0 .int))
+          (.seq packLoop packRetStmt)) .stop⟩) := sStep_seq
+  have h2 : SStep ⟨env0, packEmptyMem, cPackProgram, .u64,
+      .decl "i" .u64 (.num 0 .int),
+      .seq (.seq (.decl "k" .u64 (.num 0 .int))
+          (.seq packLoop packRetStmt)) .stop⟩
+      (.step ⟨env1, packEmptyMem, cPackProgram, .u64,
+        .seq (.decl "k" .u64 (.num 0 .int)) (.seq packLoop packRetStmt),
+        .stop⟩) :=
+    sStep_decl_seq (v := .int 0) (v' := .int 0) rfl castVal_int_u64_zero
+  have h3 : SStep ⟨env1, packEmptyMem, cPackProgram, .u64,
+      .seq (.decl "k" .u64 (.num 0 .int)) (.seq packLoop packRetStmt), .stop⟩
+      (.step ⟨env1, packEmptyMem, cPackProgram, .u64,
+        .decl "k" .u64 (.num 0 .int), .seq (.seq packLoop packRetStmt) .stop⟩) :=
+    sStep_seq
+  have h4 : SStep ⟨env1, packEmptyMem, cPackProgram, .u64,
+      .decl "k" .u64 (.num 0 .int), .seq (.seq packLoop packRetStmt) .stop⟩
+      (.step ⟨env2, packEmptyMem, cPackProgram, .u64,
+        .seq packLoop packRetStmt, .stop⟩) :=
+    sStep_decl_seq (v := .int 0) (v' := .int 0) rfl castVal_int_u64_zero
+  have h5 : SStep ⟨env2, packEmptyMem, cPackProgram, .u64,
+      .seq packLoop packRetStmt, .stop⟩
+      (.step loopState) := sStep_seq
+  have hrun5 : SRunN s0 5 (.step loopState) :=
+    SRunN.step h1 (SRunN.step h2 (SRunN.step h3
+      (SRunN.step h4 (SRunN.step h5 (SRunN.zero loopState)))))
+  have hi2 : env2 "i" = some (.int 0) := by
+    change Env.update (Env.update env0 "i" (.int 0)) "k" (.int 0) "i" = _
+    rw [env_update_ne_val _ _ (by decide)]
+    exact env_update_same_val env0 "i" (.int 0)
+  have hn2 : env2 "n" = some (.int (0 : Int)) := by
+    change Env.update (Env.update env0 "i" (.int 0)) "k" (.int 0) "n" = _
+    rw [env_update_ne_val _ _ (by decide)]
+    change Env.update env0 "i" (.int 0) "n" = _
+    rw [env_update_ne_val _ _ (by decide)]
+    exact packInitEnv_n 1 2 0 0 0 0
+  have hk2 : env2 "k" = some (.int 0) := by
+    change Env.update (Env.update env0 "i" (.int 0)) "k" (.int 0) "k" = _
+    exact env_update_same_val _ _ _
+  have hcondF : evalCond env2 packEmptyMem packLoopCond = .ok false :=
+    evalCond_lt_false env2 packEmptyMem hi2 hn2 (by decide) (by decide) (by decide)
+  let retState : SState := ⟨env2, packEmptyMem, cPackProgram, .u64, packRetStmt, .stop⟩
+  have hresK : SResume env2 packEmptyMem cPackProgram .u64 kLoop (.step retState) :=
+    SResume.seq
+  have hstepLoop : SStep loopState (.step retState) :=
+    sStep_loop_false (c := packLoopCond) (body := packLoopBody) (k := kLoop)
+      hcondF hresK
+  have heRet : evalExpr env2 packEmptyMem (.var "k" .u64) = .ok (.int 0) := by
+    rw [eval_expr_var, hk2]
+  have hcRet : castVal (SExpr.var "k" STy.u64).ty STy.u64 (.int 0) = .ok (.int 0) := by
+    rw [show (SExpr.var "k" STy.u64).ty = STy.u64 from rfl]
+    apply castVal_u64_self
+    decide
+  have hstepRet : SStep retState (.ret (.int 0) packEmptyMem) :=
+    sStep_retSome_stop heRet hcRet
+  have hrunLoop : SRunN loopState 1 (.step retState) :=
+    SRunN.step hstepLoop (SRunN.zero retState)
+  have hrunRet : SRunN retState 1 (.ret (.int 0) packEmptyMem) :=
+    SRunN.ret hstepRet
+  have hrunAll : SRunN s0 (5 + 1 + 1) (.ret (.int 0) packEmptyMem) :=
+    sRunN_append (sRunN_append hrun5 hrunLoop) hrunRet
+  have hhalts : SHaltsTo s0 (.ret (.int 0) packEmptyMem) := SHaltsTo.ret hrunAll
+  rw [hinit]
+  exact hhalts
+
+example :
+    ∃ r : SourceResult,
+      AllMaximalSourceRunsReturn cPackProgram "pack_nonzero" packWitnessArgs packWitnessMem r ∧
+      CReturns cPackProgram "pack_nonzero" packWitnessArgs packWitnessMem r ∧
+      r.v = .int 2 ∧
+      packBytes? r.mem 2 0 4 = some [7, 9, 42, 43] ∧
+      packBytes? r.mem 1 0 3 = some [7, 0, 9] ∧
+      Sealean.Contracts.agreesOutside packWitnessMem r.mem
+        (Sealean.Contracts.Footprint.range 2 0 4) := by
+  obtain ⟨r, hAll, hPost, hFrame⟩ :=
+    cPack_result 1 2 0 0 3 4 packWitness_pre
+  obtain ⟨x, d, hx, hd, hv, hdst, hsrc⟩ := hPost
+  have hxW : packBytes? packWitnessMem 1 0 3 = some x := hx
+  have hxEq : x = [7, 0, 9] := by
+    rw [packWitness_source_bytes] at hxW
+    exact (Option.some.inj hxW).symm
+  have hdW : packBytes? packWitnessMem 2 0 4 = some d := hd
+  have hdEq : d = [40, 41, 42, 43] := by
+    rw [packWitness_dest_bytes] at hdW
+    exact (Option.some.inj hdW).symm
+  have hvW : r.v = .int 2 := by
+    rw [hv, hxEq]
+    decide
+  have hdstW : packBytes? r.mem 2 0 4 = some [7, 9, 42, 43] := by
+    rw [hdst, hxEq, hdEq]
+    decide
+  have hsrcW : packBytes? r.mem 1 0 3 = some [7, 0, 9] := by
+    rw [hsrc, hxEq]
+  have hCR : CReturns cPackProgram "pack_nonzero" packWitnessArgs packWitnessMem r := by
+    rcases hAll with ⟨f, hlookup, hhalts, _, _, _⟩
+    exact ⟨f, hlookup, hhalts⟩
+  exact ⟨r, hAll, hCR, hvW, hdstW, hsrcW, hFrame⟩
+
+example :
+    ∃ r : SourceResult,
+      AllMaximalSourceRunsReturn cPackProgram "pack_nonzero" packEmptyArgs packEmptyMem r ∧
+      CReturns cPackProgram "pack_nonzero" packEmptyArgs packEmptyMem r ∧
+      r.v = .int 0 ∧
+      r.mem = packEmptyMem ∧
+      packBytes? r.mem 1 0 0 = some [] ∧
+      packBytes? r.mem 2 0 0 = some [] := by
+  obtain ⟨r, hAll, _, _⟩ := cPack_result 1 2 0 0 0 0 packEmpty_pre
+  have hAllKeep := hAll
+  rcases hAll with ⟨f, hlookup, hhalts, _, _, _⟩
+  have hf : f = packFunc := by
+    rw [cPackProgram_lookup] at hlookup
+    exact (Option.some.inj hlookup).symm
+  rw [hf] at hhalts
+  have heq := SHaltsTo_deterministic hhalts packEmptyHalts
+  injection heq with hv hm
+  have hCR : CReturns cPackProgram "pack_nonzero" packEmptyArgs packEmptyMem r :=
+    ⟨packFunc, cPackProgram_lookup, hhalts⟩
+  refine ⟨r, hAllKeep, hCR, hv, hm, ?_, ?_⟩
+  · rw [hm]; rfl
+  · rw [hm]; rfl
+
+example :
+    ProgramTyping cPackProgram ∧
+    (cPackProgram.lookup "pack_nonzero").map
+      (fun f => (f.params.map (·.1), f.params.map (·.2), f.ret)) =
+      some (["src", "n", "dst", "cap"],
+        [.ptr .u8, .u64, .ptr .u8, .u64], .u64) :=
+  ⟨cPackProgram_typed, by rw [cPackProgram_lookup]; rfl⟩
 
 end Sealean.C.Source
