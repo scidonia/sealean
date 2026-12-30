@@ -1,0 +1,587 @@
+{
+  "schema": 1,
+  "protocol": "experiments/compare/results/environment/trial-protocol.json",
+  "policy": "experiments/compare/results/environment/attempt-file-policy.tsv",
+  "field_derivations": {
+    "control.model": {
+      "status": "unavailable",
+      "reason": "model-unrecorded",
+      "derivation": "Model identity is not recorded in any attempt run log; every row records unavailable with value null and the closed reason.",
+      "sources": [
+        "journals/CT2.md:56",
+        "journals/CT3.md:47",
+        "journals/CT4.md:74",
+        "journals/CT5.md:85",
+        "journals/IR3.md:164",
+        "journals/IR4.md:111",
+        "journals/IR6.md:56",
+        "journals/IR7.md:121"
+      ]
+    },
+    "control.harness": {
+      "status": "measured",
+      "derivation": "Run-log ompVersion from the Run usage line plus the loaded pack revision from the header line of the same run log.",
+      "sources": [
+        "journals/CT2.md:7",
+        "journals/CT2.md:56"
+      ]
+    },
+    "control.budget": {
+      "status": "unavailable",
+      "reason": "budget-unmeasured",
+      "derivation": "No configured request or cost budget is recorded in the attempt run logs as a control value; occasional soft-budget notices do not fix a measured budget, so the control is unavailable with the closed reason.",
+      "sources": [
+        "journals/CT2.md:56",
+        "journals/CT3.md:47",
+        "journals/CT4.md:74",
+        "journals/CT5.md:85",
+        "journals/IR3.md:164",
+        "journals/IR4.md:111",
+        "journals/IR6.md:56",
+        "journals/IR7.md:121"
+      ]
+    },
+    "control.warm_cache": {
+      "status": "unavailable",
+      "reason": "warm-cache-policy-unmeasured",
+      "provenance_note": "Warm-cache policy was not recorded as a controlled input for the retrospective observational runs; every row records unavailable with the closed reason.",
+      "sources": [
+        "journals/CT2.md:56",
+        "journals/CT3.md:47",
+        "journals/CT4.md:74",
+        "journals/CT5.md:85",
+        "journals/IR3.md:164",
+        "journals/IR4.md:111",
+        "journals/IR6.md:56",
+        "journals/IR7.md:121"
+      ]
+    },
+    "control.statement_guidance": {
+      "status": "measured",
+      "derivation": "Frozen shared statement baseline: sha256 of experiments/compare/Compare/Shared/Statements.lean from freeze-manifest.tsv row 1 and the commit that froze shared statements, 4a0672dacf21d87c0ff314e76b888d80a730e2e4; identical in all eight rows.",
+      "sources": [
+        "experiments/compare/results/environment/freeze-manifest.tsv:1"
+      ]
+    },
+    "started_at": {
+      "status": "measured",
+      "derivation": "Started timestamp line of the attempt run log.",
+      "sources": [
+        "journals/CT2.md:2",
+        "journals/CT3.md:2",
+        "journals/CT4.md:2",
+        "journals/CT5.md:2",
+        "journals/IR3.md:2",
+        "journals/IR4.md:2",
+        "journals/IR6.md:2",
+        "journals/IR7.md:2"
+      ]
+    },
+    "ended_at": {
+      "status": "measured",
+      "derivation": "Ended timestamp line of the attempt run log.",
+      "sources": [
+        "journals/CT2.md:60",
+        "journals/CT3.md:51",
+        "journals/CT4.md:78",
+        "journals/CT5.md:89",
+        "journals/IR3.md:168",
+        "journals/IR4.md:115",
+        "journals/IR6.md:60",
+        "journals/IR7.md:125"
+      ]
+    },
+    "outcome.checked_successes": {
+      "status": "measured",
+      "derivation": "Accepted requirement item count per attempt: CT2 C1-C27=27, CT3 C1-C19=19, CT4 C1-C20=20, CT5 C1-C93=93, IR3 H1-H12 plus T1-T9 plus W1-W8 plus D1 plus E1=31, IR4 LP1-LP9 plus WL1-WL12 plus DOC1 plus E1=23, IR6 active items=133, IR7 active items=156.",
+      "sources": [
+        "journals/CT2.md:33",
+        "journals/CT3.md:33",
+        "journals/CT4.md:69",
+        "journals/CT5.md:51",
+        "journals/IR3.plan.md:1800",
+        "journals/IR4.plan.md:1201",
+        "journals/IR6.md:51",
+        "journals/IR7.md:107"
+      ]
+    },
+    "costs.total_cost_usd": {
+      "status": "measured",
+      "derivation": "Run usage block total.costUsd at the usage line of the attempt run log; CT5 usage status is unavailable with reason collector-refusal, so total cost is unavailable with reason usage_unavailable: collector-refusal.",
+      "sources": [
+        "journals/CT2.md:56",
+        "journals/CT3.md:47",
+        "journals/CT4.md:74",
+        "journals/CT5.md:85",
+        "journals/IR3.md:164",
+        "journals/IR4.md:111",
+        "journals/IR6.md:56",
+        "journals/IR7.md:121"
+      ]
+    },
+    "costs.setup_cost_usd": {
+      "status": "unavailable",
+      "reason": "shared-setup-has-no-usage-block",
+      "derivation": "Shared setup runs S1, S2, S3, CT1 and IR2 have no Run usage block, so no setup expenditure is measured and no allocation is fabricated.",
+      "sources": [
+        "journals/S1.md",
+        "journals/S2.md",
+        "journals/S3.md",
+        "journals/CT1.md",
+        "journals/IR2.md"
+      ]
+    },
+    "costs.marginal_cost_usd": {
+      "status": "unavailable",
+      "reason": "setup_cost_unavailable",
+      "derivation": "total_cost_usd - setup_cost_usd when both are measured; unavailable with reason setup_cost_unavailable because setup cost is unmeasured. CT5 is unavailable with reason usage_unavailable: collector-refusal because total cost is unavailable.",
+      "sources": [
+        "experiments/compare/results/environment/trial-protocol.json"
+      ]
+    },
+    "costs.marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "reason": "setup_cost_unavailable",
+      "derivation": "marginal_cost_usd / checked_successes when both are measured; unavailable with reason setup_cost_unavailable because marginal cost is unavailable. CT5 is unavailable with reason usage_unavailable: collector-refusal.",
+      "sources": [
+        "experiments/compare/results/environment/trial-protocol.json"
+      ]
+    },
+    "costs.total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "derivation": "total_cost_usd / checked_successes rounded to 12 decimal places where total cost is measured; tolerance 1e-9. CT5 is unavailable with reason usage_unavailable: collector-refusal.",
+      "sources": [
+        "journals/CT2.md:56",
+        "journals/CT3.md:47",
+        "journals/CT4.md:74",
+        "journals/CT5.md:85",
+        "journals/IR3.md:164",
+        "journals/IR4.md:111",
+        "journals/IR6.md:56",
+        "journals/IR7.md:121"
+      ]
+    },
+    "tokens": {
+      "status": "measured",
+      "derivation": "Run usage block total.tokens fields input, output, cacheRead, cacheWrite and total mapped to input, output, cache_read, cache_write and total; CT5 is unavailable with reason usage_unavailable: collector-refusal.",
+      "sources": [
+        "journals/CT2.md:56",
+        "journals/CT3.md:47",
+        "journals/CT4.md:74",
+        "journals/CT5.md:85",
+        "journals/IR3.md:164",
+        "journals/IR4.md:111",
+        "journals/IR6.md:56",
+        "journals/IR7.md:121"
+      ]
+    },
+    "build.seconds": {
+      "status": "unavailable",
+      "reason": "build-seconds-unmeasured",
+      "derivation": "Historical attempt builds were not wall-clock timed; every row records unavailable with the closed reason.",
+      "sources": [
+        "evidence/ct2/build.log",
+        "evidence/ct3/build.log",
+        "evidence/ct4/build.log",
+        "evidence/ct5/build.log",
+        "evidence/ir3/build.log",
+        "evidence/ir4/final-compare-verbose-build.log",
+        "evidence/ir6/final/compare.log",
+        "evidence/ir7/final/compare.log"
+      ]
+    },
+    "build.jobs": {
+      "status": "measured",
+      "derivation": "Job count from the final Build completed successfully line of the attempt build log.",
+      "sources": [
+        "evidence/ct2/build.log",
+        "evidence/ct3/build.log",
+        "evidence/ct4/build.log",
+        "evidence/ct5/build.log",
+        "evidence/ir3/build.log",
+        "evidence/ir4/final-compare-verbose-build.log",
+        "evidence/ir6/final/compare.log",
+        "evidence/ir7/final/compare.log"
+      ]
+    },
+    "edits": {
+      "status": "measured",
+      "derivation": "Changed files and insertion/deletion counts from git diff --numstat <base_commit>..<commit> for the attempt branch; all changed files are listed including historical docs paths.",
+      "sources": [
+        "journals/CT2.md:33",
+        "journals/CT3.md:33",
+        "journals/CT4.md:69",
+        "journals/CT5.md:64",
+        "journals/IR3.md:159",
+        "journals/IR4.md:106",
+        "journals/IR6.md:43",
+        "journals/IR7.md:116"
+      ]
+    },
+    "outcome.failures": {
+      "status": "measured",
+      "derivation": "Each entry comes from a recorded run-log entry that records an obstacle, defect, reversal, blocker, correction or unavailable usage; stage and kind use the entry phase and kind vocabularies and source is the entry heading line anchor.",
+      "sources": [
+        "journals/CT2.md:10",
+        "journals/CT3.md:10",
+        "journals/CT4.md:10",
+        "journals/CT5.md:19",
+        "journals/IR3.md:10",
+        "journals/IR4.md:11",
+        "journals/IR6.md:10",
+        "journals/IR7.md:11"
+      ]
+    },
+    "interventions": {
+      "status": "measured",
+      "derivation": "Each entry comes from a recorded run-log entry that records an applied corrective action or adaptation; count equals len(entries) and each entry carries the entry heading line anchor."
+    }
+  },
+  "availability": {
+    "shared_setup": {
+      "status": "unavailable",
+      "reason": "shared-setup-has-no-usage-block",
+      "runs_without_usage_block": [
+        "journals/S1.md",
+        "journals/S2.md",
+        "journals/S3.md",
+        "journals/CT1.md",
+        "journals/IR2.md"
+      ]
+    },
+    "budget": {
+      "status": "unavailable",
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "model": {
+      "status": "unavailable",
+      "reason": "model-unrecorded"
+    },
+    "build_seconds": {
+      "status": "unavailable",
+      "reason": "build-seconds-unmeasured"
+    },
+    "usage": {
+      "ct5": {
+        "status": "unavailable",
+        "reason": "usage_unavailable: collector-refusal",
+        "run_log_usage_line": "journals/CT5.md:85",
+        "collector_refusal_line": "journals/CT5.md:74"
+      }
+    }
+  },
+  "rows": {
+    "ct2": {
+      "pair_id": "W0",
+      "arm": "ctt",
+      "journal": "journals/CT2.md",
+      "evidence_dir": "evidence/ct2",
+      "commit": "6566164b8a9e16256d39ef9eed9a0d40dd29dd65",
+      "base_commit": "5914f6b74bbe9bf28307386f45bfc9891f306730",
+      "field_sources": {
+        "started_at": "journals/CT2.md:2",
+        "ended_at": "journals/CT2.md:60",
+        "control.harness": "journals/CT2.md:7; journals/CT2.md:56",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/CT2.md:33",
+        "costs.total_cost_usd": "journals/CT2.md:56 total.costUsd",
+        "tokens.input": "journals/CT2.md:56 total.tokens.input",
+        "tokens.output": "journals/CT2.md:56 total.tokens.output",
+        "tokens.cache_read": "journals/CT2.md:56 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/CT2.md:56 total.tokens.cacheWrite",
+        "tokens.total": "journals/CT2.md:56 total.tokens.total",
+        "build.jobs": "evidence/ct2/build.log",
+        "edits": "git diff --numstat 5914f6b74bbe9bf28307386f45bfc9891f306730..6566164b8a9e16256d39ef9eed9a0d40dd29dd65",
+        "failures": [
+          "journals/CT2.md:10",
+          "journals/CT2.md:19",
+          "journals/CT2.md:37",
+          "journals/CT2.md:46"
+        ],
+        "interventions": [
+          "journals/CT2.md:10",
+          "journals/CT2.md:19",
+          "journals/CT2.md:37",
+          "journals/CT2.md:46"
+        ]
+      }
+    },
+    "ct3": {
+      "pair_id": "W1",
+      "arm": "ctt",
+      "journal": "journals/CT3.md",
+      "evidence_dir": "evidence/ct3",
+      "commit": "63889bc3637b2a9c0a2d69d688377b721dd16147",
+      "base_commit": "eb7befeea1df3b3b49d548f88aa4bb0a86315c97",
+      "field_sources": {
+        "started_at": "journals/CT3.md:2",
+        "ended_at": "journals/CT3.md:51",
+        "control.harness": "journals/CT3.md:7; journals/CT3.md:47",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/CT3.md:33",
+        "costs.total_cost_usd": "journals/CT3.md:47 total.costUsd",
+        "tokens.input": "journals/CT3.md:47 total.tokens.input",
+        "tokens.output": "journals/CT3.md:47 total.tokens.output",
+        "tokens.cache_read": "journals/CT3.md:47 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/CT3.md:47 total.tokens.cacheWrite",
+        "tokens.total": "journals/CT3.md:47 total.tokens.total",
+        "build.jobs": "evidence/ct3/build.log",
+        "edits": "git diff --numstat eb7befeea1df3b3b49d548f88aa4bb0a86315c97..63889bc3637b2a9c0a2d69d688377b721dd16147",
+        "failures": [
+          "journals/CT3.md:10",
+          "journals/CT3.md:19",
+          "journals/CT3.md:37"
+        ],
+        "interventions": [
+          "journals/CT3.md:10",
+          "journals/CT3.md:19",
+          "journals/CT3.md:37"
+        ]
+      }
+    },
+    "ct4": {
+      "pair_id": "W2-Shift",
+      "arm": "ctt",
+      "journal": "journals/CT4.md",
+      "evidence_dir": "evidence/ct4",
+      "commit": "e0974e35cd80fbc0619618215bb8441d5d3f9a5b",
+      "base_commit": "a975e275e6ecbb3fbbffdcad02e6cc82bd741edd",
+      "field_sources": {
+        "started_at": "journals/CT4.md:2",
+        "ended_at": "journals/CT4.md:78",
+        "control.harness": "journals/CT4.md:7; journals/CT4.md:74",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/CT4.md:69",
+        "costs.total_cost_usd": "journals/CT4.md:74 total.costUsd",
+        "tokens.input": "journals/CT4.md:74 total.tokens.input",
+        "tokens.output": "journals/CT4.md:74 total.tokens.output",
+        "tokens.cache_read": "journals/CT4.md:74 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/CT4.md:74 total.tokens.cacheWrite",
+        "tokens.total": "journals/CT4.md:74 total.tokens.total",
+        "build.jobs": "evidence/ct4/build.log",
+        "edits": "git diff --numstat a975e275e6ecbb3fbbffdcad02e6cc82bd741edd..e0974e35cd80fbc0619618215bb8441d5d3f9a5b",
+        "failures": [
+          "journals/CT4.md:10",
+          "journals/CT4.md:28",
+          "journals/CT4.md:37",
+          "journals/CT4.md:46",
+          "journals/CT4.md:55"
+        ],
+        "interventions": [
+          "journals/CT4.md:10",
+          "journals/CT4.md:28",
+          "journals/CT4.md:37",
+          "journals/CT4.md:46",
+          "journals/CT4.md:55"
+        ]
+      }
+    },
+    "ct5": {
+      "pair_id": "W2-Ring",
+      "arm": "ctt",
+      "journal": "journals/CT5.md",
+      "evidence_dir": "evidence/ct5",
+      "commit": "583a3f9f207ceab44760734cd507442c20ec2314",
+      "base_commit": "72fd8ce0dc52c999169971493818c3571eda519d",
+      "field_sources": {
+        "started_at": "journals/CT5.md:2",
+        "ended_at": "journals/CT5.md:89",
+        "control.harness": "journals/CT5.md:7; journals/CT5.md:85",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/CT5.md:51",
+        "costs.total_cost_usd": "journals/CT5.md:85 unavailable; journals/CT5.md:74 collector-refusal",
+        "costs.setup_cost_usd": "journals/S1.md; journals/S2.md; journals/S3.md; journals/CT1.md; journals/IR2.md (no usage block)",
+        "tokens": "journals/CT5.md:85 unavailable; journals/CT5.md:74 collector-refusal",
+        "build.jobs": "evidence/ct5/build.log",
+        "edits": "git diff --numstat 72fd8ce0dc52c999169971493818c3571eda519d..583a3f9f207ceab44760734cd507442c20ec2314",
+        "failures": [
+          "journals/CT5.md:19",
+          "journals/CT5.md:28",
+          "journals/CT5.md:64",
+          "journals/CT5.md:74"
+        ],
+        "interventions": [
+          "journals/CT5.md:19",
+          "journals/CT5.md:28",
+          "journals/CT5.md:64",
+          "journals/CT5.md:74"
+        ]
+      }
+    },
+    "ir3": {
+      "pair_id": "W0",
+      "arm": "iris",
+      "journal": "journals/IR3.md",
+      "evidence_dir": "evidence/ir3",
+      "commit": "dc99bd81165217d679739961825762e72162f749",
+      "base_commit": "5914f6b74bbe9bf28307386f45bfc9891f306730",
+      "field_sources": {
+        "started_at": "journals/IR3.md:2",
+        "ended_at": "journals/IR3.md:168",
+        "control.harness": "journals/IR3.md:7; journals/IR3.md:164",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/IR3.plan.md:1800",
+        "costs.total_cost_usd": "journals/IR3.md:164 total.costUsd",
+        "tokens.input": "journals/IR3.md:164 total.tokens.input",
+        "tokens.output": "journals/IR3.md:164 total.tokens.output",
+        "tokens.cache_read": "journals/IR3.md:164 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/IR3.md:164 total.tokens.cacheWrite",
+        "tokens.total": "journals/IR3.md:164 total.tokens.total",
+        "build.jobs": "evidence/ir3/build.log",
+        "edits": "git diff --numstat 5914f6b74bbe9bf28307386f45bfc9891f306730..dc99bd81165217d679739961825762e72162f749",
+        "failures": [
+          "journals/IR3.md:10",
+          "journals/IR3.md:19",
+          "journals/IR3.md:28",
+          "journals/IR3.md:37",
+          "journals/IR3.md:46",
+          "journals/IR3.md:55",
+          "journals/IR3.md:64",
+          "journals/IR3.md:73",
+          "journals/IR3.md:82",
+          "journals/IR3.md:100",
+          "journals/IR3.md:109",
+          "journals/IR3.md:118",
+          "journals/IR3.md:127",
+          "journals/IR3.md:145"
+        ],
+        "interventions": [
+          "journals/IR3.md:19",
+          "journals/IR3.md:28",
+          "journals/IR3.md:37",
+          "journals/IR3.md:46",
+          "journals/IR3.md:55",
+          "journals/IR3.md:64",
+          "journals/IR3.md:82",
+          "journals/IR3.md:100",
+          "journals/IR3.md:109",
+          "journals/IR3.md:118",
+          "journals/IR3.md:127",
+          "journals/IR3.md:145"
+        ]
+      }
+    },
+    "ir4": {
+      "pair_id": "W1",
+      "arm": "iris",
+      "journal": "journals/IR4.md",
+      "evidence_dir": "evidence/ir4",
+      "commit": "c40b84d9a9684dfe4e8c88a6e1973bae50549f92",
+      "base_commit": "5dca60bfac398c3c312e16bb87a3bea3b71e84ef",
+      "field_sources": {
+        "started_at": "journals/IR4.md:2",
+        "ended_at": "journals/IR4.md:115",
+        "control.harness": "journals/IR4.md:7; journals/IR4.md:111",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/IR4.plan.md:1201",
+        "costs.total_cost_usd": "journals/IR4.md:111 total.costUsd",
+        "tokens.input": "journals/IR4.md:111 total.tokens.input",
+        "tokens.output": "journals/IR4.md:111 total.tokens.output",
+        "tokens.cache_read": "journals/IR4.md:111 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/IR4.md:111 total.tokens.cacheWrite",
+        "tokens.total": "journals/IR4.md:111 total.tokens.total",
+        "build.jobs": "evidence/ir4/final-compare-verbose-build.log",
+        "edits": "git diff --numstat 5dca60bfac398c3c312e16bb87a3bea3b71e84ef..c40b84d9a9684dfe4e8c88a6e1973bae50549f92",
+        "failures": [
+          "journals/IR4.md:11",
+          "journals/IR4.md:20",
+          "journals/IR4.md:29",
+          "journals/IR4.md:38",
+          "journals/IR4.md:56",
+          "journals/IR4.md:74",
+          "journals/IR4.md:83",
+          "journals/IR4.md:92"
+        ],
+        "interventions": [
+          "journals/IR4.md:20",
+          "journals/IR4.md:29",
+          "journals/IR4.md:38",
+          "journals/IR4.md:56",
+          "journals/IR4.md:74",
+          "journals/IR4.md:83",
+          "journals/IR4.md:92"
+        ]
+      }
+    },
+    "ir6": {
+      "pair_id": "W2-Shift",
+      "arm": "iris",
+      "journal": "journals/IR6.md",
+      "evidence_dir": "evidence/ir6",
+      "commit": "1cbcae175ab8585d53eee1f2332c1bc6bdb8f160",
+      "base_commit": "4462277151fd8675a0273d62098fbe6196e230b5",
+      "field_sources": {
+        "started_at": "journals/IR6.md:2",
+        "ended_at": "journals/IR6.md:60",
+        "control.harness": "journals/IR6.md:7; journals/IR6.md:56",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/IR6.md:51",
+        "costs.total_cost_usd": "journals/IR6.md:56 total.costUsd",
+        "tokens.input": "journals/IR6.md:56 total.tokens.input",
+        "tokens.output": "journals/IR6.md:56 total.tokens.output",
+        "tokens.cache_read": "journals/IR6.md:56 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/IR6.md:56 total.tokens.cacheWrite",
+        "tokens.total": "journals/IR6.md:56 total.tokens.total",
+        "build.jobs": "evidence/ir6/final/compare.log",
+        "edits": "git diff --numstat 4462277151fd8675a0273d62098fbe6196e230b5..1cbcae175ab8585d53eee1f2332c1bc6bdb8f160",
+        "failures": [
+          "journals/IR6.md:10",
+          "journals/IR6.md:19",
+          "journals/IR6.md:28",
+          "journals/IR6.md:37"
+        ],
+        "interventions": [
+          "journals/IR6.md:10",
+          "journals/IR6.md:28",
+          "journals/IR6.md:37"
+        ]
+      }
+    },
+    "ir7": {
+      "pair_id": "W2-Ring",
+      "arm": "iris",
+      "journal": "journals/IR7.md",
+      "evidence_dir": "evidence/ir7",
+      "commit": "73564975bdeef4d8145042753e77afff26afcf49",
+      "base_commit": "3ee5d320f7697722c034472614378ad98e30e905",
+      "field_sources": {
+        "started_at": "journals/IR7.md:2",
+        "ended_at": "journals/IR7.md:125",
+        "control.harness": "journals/IR7.md:7; journals/IR7.md:121",
+        "control.statement_guidance": "experiments/compare/results/environment/freeze-manifest.tsv:1",
+        "outcome.checked_successes": "journals/IR7.md:107",
+        "costs.total_cost_usd": "journals/IR7.md:121 total.costUsd",
+        "tokens.input": "journals/IR7.md:121 total.tokens.input",
+        "tokens.output": "journals/IR7.md:121 total.tokens.output",
+        "tokens.cache_read": "journals/IR7.md:121 total.tokens.cacheRead",
+        "tokens.cache_write": "journals/IR7.md:121 total.tokens.cacheWrite",
+        "tokens.total": "journals/IR7.md:121 total.tokens.total",
+        "build.jobs": "evidence/ir7/final/compare.log",
+        "edits": "git diff --numstat 3ee5d320f7697722c034472614378ad98e30e905..73564975bdeef4d8145042753e77afff26afcf49",
+        "failures": [
+          "journals/IR7.md:11",
+          "journals/IR7.md:20",
+          "journals/IR7.md:29",
+          "journals/IR7.md:38",
+          "journals/IR7.md:47",
+          "journals/IR7.md:56",
+          "journals/IR7.md:74",
+          "journals/IR7.md:83"
+        ],
+        "interventions": [
+          "journals/IR7.md:20",
+          "journals/IR7.md:29",
+          "journals/IR7.md:38",
+          "journals/IR7.md:47",
+          "journals/IR7.md:56",
+          "journals/IR7.md:74",
+          "journals/IR7.md:83"
+        ]
+      }
+    }
+  }
+}

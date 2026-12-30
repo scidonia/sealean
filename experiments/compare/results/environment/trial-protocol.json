@@ -1,0 +1,295 @@
+{
+  "schema": 1,
+  "protocol_version": "1.0.0",
+  "description": "Controlled paired-attempt protocol for the comparison package: row schema, control equality, alternating pair order, cost arithmetic, allowed-file policy, closed vocabularies, pilot claim gate and data-source definitions.",
+  "required_row_fields": {
+    "top": [
+      "schema",
+      "attempt_id",
+      "pair_id",
+      "arm",
+      "order_index",
+      "started_at",
+      "ended_at",
+      "control",
+      "outcome",
+      "costs",
+      "tokens",
+      "build",
+      "edits",
+      "interventions",
+      "protocol_conformant",
+      "protocol_deviations",
+      "source"
+    ],
+    "control": [
+      "model",
+      "harness",
+      "budget",
+      "warm_cache",
+      "statement_guidance"
+    ],
+    "outcome": [
+      "status",
+      "checked_successes",
+      "checked_successes_source",
+      "failures"
+    ],
+    "costs": [
+      "total_cost_usd",
+      "setup_cost_usd",
+      "marginal_cost_usd",
+      "checked_successes",
+      "marginal_cost_per_checked_success_usd",
+      "total_cost_per_checked_success_usd"
+    ],
+    "tokens": [
+      "input",
+      "output",
+      "cache_read",
+      "cache_write",
+      "total"
+    ],
+    "build": [
+      "seconds",
+      "jobs"
+    ],
+    "edits": [
+      "files",
+      "insertions",
+      "deletions"
+    ],
+    "interventions": [
+      "count",
+      "entries"
+    ],
+    "failure_entry": [
+      "stage",
+      "kind",
+      "summary",
+      "source",
+      "recovered"
+    ],
+    "intervention_entry": [
+      "kind",
+      "summary",
+      "source"
+    ],
+    "source_entry": [
+      "journal",
+      "journal_usage_line",
+      "journal_started_line",
+      "journal_ended_line",
+      "evidence_dir",
+      "commit",
+      "commit_subject",
+      "base_commit",
+      "edit_stats_command"
+    ],
+    "scalar_entry": [
+      "status",
+      "value",
+      "reason"
+    ]
+  },
+  "control_fields": [
+    "model",
+    "harness",
+    "budget",
+    "warm_cache",
+    "statement_guidance"
+  ],
+  "control_equality_rule": "Both rows of a pair must carry equal structured control entries for every control field. Two structured entries are equal when status, value and reason are equal, so both unavailable with value null and the same reason are equal; any difference is rejected as control_mismatch:<field>.",
+  "pair_rules": {
+    "rows_per_pair": 2,
+    "arms": [
+      "ctt",
+      "iris"
+    ],
+    "order_indices": [
+      1,
+      2
+    ],
+    "opposite_arms_required": true,
+    "start_order_rule": "The row with order_index 1 must have started_at not later than the row with order_index 2.",
+    "concurrent_rule": "If the order_index 1 row's ended_at is later than the order_index 2 row's started_at the pair is concurrent and both rows require the concurrent_pair deviation with protocol_conformant false.",
+    "canonical_pair_order": "The order of entries in pilot-summary.json pairs; protocol-conformant pairs are numbered 1, 2, ... in that order.",
+    "alternating_order_rule": "Among protocol-conformant pairs in canonical pair order, odd-numbered conformant pairs must have arm ctt at order_index 1 and even-numbered conformant pairs must have arm iris at order_index 1; otherwise order_not_alternating.",
+    "min_protocol_conformant_pairs": 3,
+    "conformance_rule": "A pair is protocol_conformant only when both rows set protocol_conformant true with empty protocol_deviations, all five controls are equal, order indices and arms are valid and start-ordered, the pair is not concurrent, and every edit path is allowed by attempt-file-policy.tsv."
+  },
+  "cost_rules": {
+    "formulas": {
+      "marginal_cost_usd": "total_cost_usd - setup_cost_usd",
+      "marginal_cost_per_checked_success_usd": "marginal_cost_usd / checked_successes",
+      "total_cost_per_checked_success_usd": "total_cost_usd / checked_successes"
+    },
+    "tolerance": 1e-9,
+    "unavailable_rule": "When total_cost_usd is measured and setup_cost_usd is unavailable, marginal_cost_usd and marginal_cost_per_checked_success_usd must be unavailable with value null and reason setup_cost_unavailable; no setup allocation is fabricated. When total_cost_usd is unavailable, marginal_cost_usd, marginal_cost_per_checked_success_usd and total_cost_per_checked_success_usd must be unavailable with value null and the same reason as total_cost_usd.",
+    "zero_successes_rule": "checked_successes == 0 requires marginal_cost_per_checked_success_usd and total_cost_per_checked_success_usd to be unavailable with value null and reason no_checked_successes; a numeric unit cost with zero checked successes is rejected as unit_cost_without_checked_success.",
+    "checked_successes_rule": "costs.checked_successes must equal outcome.checked_successes when both are measured.",
+    "tokens_rule": "When all five token entries are measured, tokens.total must equal input + output + cache_read + cache_write within 1e-9; when usage is unavailable all five are unavailable with the same reason."
+  },
+  "status_vocabulary": [
+    "measured",
+    "derived",
+    "unavailable"
+  ],
+  "reason_vocabulary": [
+    "shared-setup-has-no-usage-block",
+    "setup_cost_unavailable",
+    "usage_unavailable: collector-refusal",
+    "no_checked_successes",
+    "build-seconds-unmeasured",
+    "model-unrecorded",
+    "budget-unmeasured",
+    "warm-cache-policy-unmeasured"
+  ],
+  "scalar_rules": {
+    "measured": "value is non-null and reason is null",
+    "derived": "value is non-null for a formula-defined figure and reason is null",
+    "unavailable": "value is null and reason is one of reason_vocabulary"
+  },
+  "outcome_status_vocabulary": [
+    "completed",
+    "partial",
+    "failed"
+  ],
+  "failure_kind_vocabulary": [
+    "friction",
+    "surprise",
+    "reversal",
+    "tool-gap",
+    "contract-mismatch",
+    "stall",
+    "escalation",
+    "doc-gap"
+  ],
+  "stage_vocabulary": [
+    "planning",
+    "scaffold",
+    "implementation",
+    "prover",
+    "evidence",
+    "review",
+    "review-pass2",
+    "review-commit",
+    "wiki",
+    "close",
+    "environment"
+  ],
+  "failure_entry_rule": "Each failure entry requires stage in stage_vocabulary, kind in failure_kind_vocabulary, non-empty summary, non-empty repo-relative source anchor of the form <path>:<line> or <path>, and boolean recovered. The failures list itself is required on every row and may be empty only when the journal records no failure, blocker, reversal or correction.",
+  "intervention_kind_vocabulary": [
+    "statement_revision",
+    "implementation_adaptation",
+    "review_correction",
+    "documentation_correction",
+    "worker_replacement",
+    "toolchain_workaround",
+    "evidence_recapture",
+    "ledger_revision",
+    "usage_collector_refusal"
+  ],
+  "intervention_entry_rule": "interventions.count must equal len(interventions.entries); each entry requires kind in intervention_kind_vocabulary, non-empty summary and non-empty repo-relative source anchor.",
+  "deviation_vocabulary": [
+    "concurrent_pair",
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:<path>"
+  ],
+  "protocol_conformance_rule": "A conformant row has protocol_conformant true and an empty protocol_deviations list; a non-conformant row has protocol_conformant false and at least one deviation. Every edit path rejected by the policy is listed as disallowed_file:<path> in the row's deviations.",
+  "allowed_file_classes": [
+    "new_implementation",
+    "local_proof",
+    "mechanical_linking"
+  ],
+  "disallowed_file_classes": [
+    "shared",
+    "frozen",
+    "arm-frozen",
+    "fixture",
+    "script",
+    "root",
+    "test",
+    "docs"
+  ],
+  "file_policy": {
+    "path": "experiments/compare/results/environment/attempt-file-policy.tsv",
+    "freeze_manifest": "experiments/compare/results/environment/freeze-manifest.tsv",
+    "format": "pattern<TAB>class<TAB>decision, no header",
+    "matching": "Patterns are matched as POSIX path globs with fnmatchcase semantics against the repo-relative POSIX path where '*' matches any characters including '/'. Rows are evaluated in file order and the first matching row wins; deny rows precede allow rows and unmatched paths are denied as unknown.",
+    "decisions": [
+      "allow",
+      "deny"
+    ],
+    "unknown_path_decision": "deny",
+    "frozen_rule": "Every required path in freeze-manifest.tsv and the optional IrisBridge.lean path is matched by a deny row before any allow row; only non-frozen new implementation, local proof and mechanical linking paths are allowed."
+  },
+  "audit_rule": {
+    "mode": "--audit-attempt DIR --item ID",
+    "change_set": "When DIR is a git worktree with HEAD, changed paths come from git status --porcelain --untracked-files=all plus git diff --name-only HEAD; otherwise paths are read from DIR/manifest.txt when present, or from the recursive file list of DIR excluding .git and manifest.txt.",
+    "rejection": "Any path whose first matching policy row has decision deny, or that matches no allow row, is rejected with disallowed_file:<path>; the audit exits 1.",
+    "acceptance": "All paths allowed exits 0 with verdict pass."
+  },
+  "claim_rules": {
+    "winner_vocabulary": [
+      "ctt",
+      "iris"
+    ],
+    "metric_vocabulary": [
+      "total_cost_per_checked_success_usd",
+      "marginal_cost_per_checked_success_usd"
+    ],
+    "conclusion_vocabulary": [
+      "pilot-no-winner",
+      "ctt-winner",
+      "iris-winner"
+    ],
+    "no_winner_rule": "When claim.winner is null: claim.metric must be null, claim.basis_pairs must be empty, claim.conclusion must be pilot-no-winner, and claim.reason must be non-empty.",
+    "winner_rule": "When claim.winner is a member of winner_vocabulary: protocol_conformant_pairs must be at least min_protocol_conformant_pairs or the claim is rejected as winner_below_pair_threshold; claim.metric must be in metric_vocabulary; claim.basis_pairs must equal the sorted set of protocol-conformant pair ids or the claim is rejected as claim_basis_mismatch; claim.conclusion must equal <winner>-winner; claim.reason must be non-empty.",
+    "summary_rule": "pilot-summary.json protocol_conformant_pairs and min_protocol_conformant_pairs must equal the values computed from the rows and protocol."
+  },
+  "violation_vocabulary": [
+    "missing_field",
+    "invalid_status",
+    "invalid_reason",
+    "invalid_value",
+    "invalid_failure_entry",
+    "invalid_intervention_entry",
+    "invalid_intervention_count",
+    "invalid_order",
+    "control_mismatch:<field>",
+    "order_not_alternating",
+    "cost_arithmetic_mismatch",
+    "marginal_unit_cost_mismatch",
+    "unit_cost_without_checked_success",
+    "token_arithmetic_mismatch",
+    "disallowed_file:<path>",
+    "invalid_protocol_deviations",
+    "concurrent_pair",
+    "summary_count_mismatch",
+    "min_pairs_mismatch",
+    "winner_below_pair_threshold",
+    "claim_basis_mismatch",
+    "invalid_row_file",
+    "missing_attempt_row",
+    "invalid_protocol"
+  ],
+  "data_sources": {
+    "checked_successes": "Count of accepted requirement items for the attempt's plan: CT2 C1-C27=27; CT3 C1-C19=19; CT4 C1-C20=20; CT5 C1-C93=93; IR3 H1-H12 + T1-T9 + W1-W8 + D1 + E1=12+9+8+1+1=31; IR4 LP1-LP9 + WL1-WL12 + DOC1 + E1=9+12+1+1=23; IR6 active requirement items=133; IR7 active requirement items=156.",
+    "total_cost_usd": "Total usage block total.costUsd at the attempt journal Run usage line.",
+    "setup_cost_usd": "Shared setup (S1, S2, S3, CT1, IR2) has no usage block, so setup_cost_usd is unavailable with reason shared-setup-has-no-usage-block.",
+    "marginal_cost_usd": "total_cost_usd - setup_cost_usd where both are measured; unavailable with reason setup_cost_unavailable when setup is unavailable.",
+    "marginal_cost_per_checked_success_usd": "marginal_cost_usd / checked_successes where both are measured; unavailable with reason setup_cost_unavailable when setup is unavailable.",
+    "total_cost_per_checked_success_usd": "Derived total_cost_usd / checked_successes where total is measured and checked_successes is positive.",
+    "tokens": "Usage block total.tokens fields input, output, cacheRead, cacheWrite, total; unavailable with reason usage_unavailable: collector-refusal when the journal usage status is unavailable.",
+    "checked_successes_source": "Source anchor in the run log or plan recording the accepted requirement count.",
+    "build.jobs": "Job count recorded by the final build log under evidence/<item>/.",
+    "build.seconds": "Historical build wall-clock seconds were not timed; unavailable with reason build-seconds-unmeasured.",
+    "edits": "Changed file list and insertion/deletion counts from git diff --numstat <base_commit>..<commit> for the attempt branch.",
+    "failures": "Recorded run-log entries for obstacles, defects, reversals, blockers, corrections and unavailable usage, using the entry kind and phase vocabularies with anchors.",
+    "interventions": "Recorded run-log entries for applied corrective actions and adaptations with anchors.",
+    "control": "Model identity, configured budget and warm-cache policy were not recorded in the run logs (unavailable with closed reasons); harness records the run-log ompVersion and loaded pack revision; statement guidance records the frozen shared statements baseline digest and freeze commit."
+  }
+}

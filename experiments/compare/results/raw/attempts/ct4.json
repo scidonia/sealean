@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "attempt_id": "ct4",
+  "pair_id": "W2-Shift",
+  "arm": "ctt",
+  "order_index": 1,
+  "started_at": "2026-12-30T10:12:41Z",
+  "ended_at": "2026-12-30T12:23:33Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 20,
+      "reason": null
+    },
+    "checked_successes_source": "journals/CT4.md:69",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "reversal",
+        "summary": "Draft client invariant omitted D.WellFormed srcCap dstCap and used a nonexistent union notation on Footprint; plan corrected before scaffold approval.",
+        "source": "journals/CT4.md:10",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "reversal",
+        "summary": "Frozen C5 theorem w2ClientPlacement_valid_iff was false because Placement.Valid includes cross-region well-formedness absent from the projection conjunction; C5 statement revised and evidence reset.",
+        "source": "journals/CT4.md:28",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "reversal",
+        "summary": "Frozen w2Shift_fifo_init_member was unprovable because fifoInitType.pre lacked the cap range and well-formedness conjuncts required by w2InitEffect; precondition revised and affected evidence reset.",
+        "source": "journals/CT4.md:37",
+        "recovered": true
+      },
+      {
+        "stage": "review",
+        "kind": "surprise",
+        "summary": "Drift check found the shift_fifo_pop loop proved by direct structural induction instead of the planned rule_loop route; proof-method departure recorded without changing any public statement.",
+        "source": "journals/CT4.md:46",
+        "recovered": true
+      },
+      {
+        "stage": "review",
+        "kind": "friction",
+        "summary": "First review pass requested changes for 14 unreferenced private declarations in Abstract.lean and Shift.lean and a missing prose-lint record on the docs page; dead declarations removed and evidence and docs refreshed.",
+        "source": "journals/CT4.md:55",
+        "recovered": true
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "measured",
+      "value": 2.547258918,
+      "reason": null
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 20,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "value": 0.1273629459,
+      "reason": null
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "measured",
+      "value": 4060053,
+      "reason": null
+    },
+    "output": {
+      "status": "measured",
+      "value": 1852913,
+      "reason": null
+    },
+    "cache_read": {
+      "status": "measured",
+      "value": 275501056,
+      "reason": null
+    },
+    "cache_write": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    },
+    "total": {
+      "status": "measured",
+      "value": 281414022,
+      "reason": null
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 74,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w2-shift-ctt.md",
+      "experiments/compare/Compare/CTT/Fifo/Abstract.lean",
+      "experiments/compare/Compare/CTT/Fifo/Client.lean",
+      "experiments/compare/Compare/CTT/Fifo/Shift.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 9949,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 5,
+    "entries": [
+      {
+        "kind": "statement_revision",
+        "summary": "Client invariant corrected to use Footprint.union and include D.WellFormed srcCap dstCap.",
+        "source": "journals/CT4.md:10"
+      },
+      {
+        "kind": "statement_revision",
+        "summary": "C5 revised to include D.toPlacement.WellFormed in the placement validity equivalence.",
+        "source": "journals/CT4.md:28"
+      },
+      {
+        "kind": "statement_revision",
+        "summary": "Shift init precondition revised to require cap = 0 or D.WellFormed cap.",
+        "source": "journals/CT4.md:37"
+      },
+      {
+        "kind": "review_correction",
+        "summary": "Proof-method departure recorded in the plan and re-checked by a fresh drift pass.",
+        "source": "journals/CT4.md:46"
+      },
+      {
+        "kind": "review_correction",
+        "summary": "Unreferenced private declarations deleted, docs prose-lint record added, and build, receipts and axioms re-taken on the revised bytes.",
+        "source": "journals/CT4.md:55"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w2-shift-ctt.md",
+    "disallowed_file:experiments/compare/Compare/CTT/Fifo/Abstract.lean",
+    "disallowed_file:experiments/compare/Compare/CTT/Fifo/Client.lean",
+    "disallowed_file:experiments/compare/Compare/CTT/Fifo/Shift.lean"
+  ],
+  "source": {
+    "journal": "journals/CT4.md",
+    "journal_usage_line": 74,
+    "journal_started_line": 2,
+    "journal_ended_line": 78,
+    "evidence_dir": "evidence/ct4",
+    "commit": "e0974e35cd80fbc0619618215bb8441d5d3f9a5b",
+    "commit_subject": "views: prove the CTT FIFO Shift client and freeze it",
+    "base_commit": "a975e275e6ecbb3fbbffdcad02e6cc82bd741edd",
+    "edit_stats_command": "git diff --numstat a975e275e6ecbb3fbbffdcad02e6cc82bd741edd..e0974e35cd80fbc0619618215bb8441d5d3f9a5b"
+  }
+}

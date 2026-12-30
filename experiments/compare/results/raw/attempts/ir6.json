@@ -1,0 +1,205 @@
+{
+  "schema": 1,
+  "attempt_id": "ir6",
+  "pair_id": "W2-Shift",
+  "arm": "iris",
+  "order_index": 2,
+  "started_at": "2026-12-30T13:25:25Z",
+  "ended_at": "2026-12-30T14:38:05Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 133,
+      "reason": null
+    },
+    "checked_successes_source": "journals/IR6.md:51",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "tool-gap",
+        "summary": "nix develop failed to evaluate on the remote lane because it attempted to fetch the locked nixpkgs.lib input from GitHub; the pinned Lean 4.35.0 store toolchain was used directly.",
+        "source": "journals/IR6.md:10",
+        "recovered": true
+      },
+      {
+        "stage": "planning",
+        "kind": "contract-mismatch",
+        "summary": "Version 2 checkout preflight expected a detached HEAD, but the worktree was already attached to wi/ir6 at the expected base commit and clean; no reset or switch was needed.",
+        "source": "journals/IR6.md:19",
+        "recovered": true
+      },
+      {
+        "stage": "planning",
+        "kind": "friction",
+        "summary": "Initial plan ledger failed ledger-lint L6/L1/L2/L4; the revised plan added request-artifact sources, C21-C24 operation-level Shift refines theorems and a public-definition inventory and passed with 0 violations.",
+        "source": "journals/IR6.md:28",
+        "recovered": true
+      },
+      {
+        "stage": "wiki",
+        "kind": "friction",
+        "summary": "First review pass requested changes for a docs-only P1 private helper count (173 versus 177) and axiom-report wording; docs were fixed and prose lint re-run, the soft request budget was reached while the second review pass was running, and final sign-off later covered all 133 items.",
+        "source": "journals/IR6.md:37",
+        "recovered": true
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "measured",
+      "value": 1.693592304,
+      "reason": null
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 133,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "value": 0.012733776722,
+      "reason": null
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "measured",
+      "value": 3089872,
+      "reason": null
+    },
+    "output": {
+      "status": "measured",
+      "value": 948358,
+      "reason": null
+    },
+    "cache_read": {
+      "status": "measured",
+      "value": 220365568,
+      "reason": null
+    },
+    "cache_write": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    },
+    "total": {
+      "status": "measured",
+      "value": 224403798,
+      "reason": null
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 320,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w2-shift-iris.md",
+      "experiments/compare/Compare/Iris/Fifo/Abstract.lean",
+      "experiments/compare/Compare/Iris/Fifo/Client.lean",
+      "experiments/compare/Compare/Iris/Fifo/Shift.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 10589,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 3,
+    "entries": [
+      {
+        "kind": "toolchain_workaround",
+        "summary": "Pinned Lean 4.35.0 store toolchain used directly because nix develop could not evaluate offline.",
+        "source": "journals/IR6.md:10"
+      },
+      {
+        "kind": "ledger_revision",
+        "summary": "Plan revised with request-artifact sources, C21-C24 operation-level theorems and a public-definition inventory; ledger-lint passed with 0 violations.",
+        "source": "journals/IR6.md:28"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Wiki page private helper count and axiom-report wording corrected and prose lint re-run.",
+        "source": "journals/IR6.md:37"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w2-shift-iris.md",
+    "disallowed_file:experiments/compare/Compare/Iris/Fifo/Abstract.lean",
+    "disallowed_file:experiments/compare/Compare/Iris/Fifo/Client.lean",
+    "disallowed_file:experiments/compare/Compare/Iris/Fifo/Shift.lean"
+  ],
+  "source": {
+    "journal": "journals/IR6.md",
+    "journal_usage_line": 56,
+    "journal_started_line": 2,
+    "journal_ended_line": 60,
+    "evidence_dir": "evidence/ir6",
+    "commit": "1cbcae175ab8585d53eee1f2332c1bc6bdb8f160",
+    "commit_subject": "views: prove the Iris FIFO Shift client and freeze it",
+    "base_commit": "4462277151fd8675a0273d62098fbe6196e230b5",
+    "edit_stats_command": "git diff --numstat 4462277151fd8675a0273d62098fbe6196e230b5..1cbcae175ab8585d53eee1f2332c1bc6bdb8f160"
+  }
+}

@@ -1,0 +1,250 @@
+{
+  "schema": 1,
+  "attempt_id": "ir7",
+  "pair_id": "W2-Ring",
+  "arm": "iris",
+  "order_index": 2,
+  "started_at": "2026-12-30T14:39:09Z",
+  "ended_at": "2026-12-30T17:56:55Z",
+  "control": {
+    "model": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "model-unrecorded"
+    },
+    "harness": {
+      "status": "measured",
+      "value": "omp/19.8.16; pack-revision:c4c4f7157057ad3c86df97ac83a43395e83f933f",
+      "reason": null
+    },
+    "budget": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "budget-unmeasured"
+    },
+    "warm_cache": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "warm-cache-policy-unmeasured"
+    },
+    "statement_guidance": {
+      "status": "measured",
+      "value": "frozen-shared-statements@a6d7714efd807dca547d49379d461f9a5273e11a38351d0598b9267c3fd748f5; manifest=experiments/compare/results/environment/freeze-manifest.tsv; commit=4a0672dacf21d87c0ff314e76b888d80a730e2e4",
+      "reason": null
+    }
+  },
+  "outcome": {
+    "status": "completed",
+    "checked_successes": {
+      "status": "measured",
+      "value": 156,
+      "reason": null
+    },
+    "checked_successes_source": "journals/IR7.md:107",
+    "failures": [
+      {
+        "stage": "planning",
+        "kind": "contract-mismatch",
+        "summary": "Version 2 checkout preflight expected a detached HEAD, but the worktree was already attached to wi/ir7 at the expected base commit and clean; no reset or switch was needed.",
+        "source": "journals/IR7.md:11",
+        "recovered": true
+      },
+      {
+        "stage": "planning",
+        "kind": "tool-gap",
+        "summary": "The assigned remote lane did not exist while the prior item lane held the committed base checkout and Compare build cache; reuse of that cache was planned.",
+        "source": "journals/IR7.md:20",
+        "recovered": true
+      },
+      {
+        "stage": "planning",
+        "kind": "tool-gap",
+        "summary": "Original worker disappeared during planning; the replacement worker had no item lane and no pinned Lean store path, requiring lane sync, package sync and a compressed store import.",
+        "source": "journals/IR7.md:29",
+        "recovered": true
+      },
+      {
+        "stage": "planning",
+        "kind": "friction",
+        "summary": "Plan ledger failed three ledger-lint L4 violations because subheadings were absorbed into an evidence value; headings were replaced with bullet separators and ledger-lint passed with 0 violations.",
+        "source": "journals/IR7.md:38",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "reversal",
+        "summary": "First Replace build failed because Compare.Iris.FramedOn and Compare.Iris.third_resource_preserved already existed in Compare/Iris/StateInterp.lean; the statement contract was revised to reuse them and the rebuild succeeded with 306 jobs.",
+        "source": "journals/IR7.md:47",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "friction",
+        "summary": "The proven CTT Ring, Replace and Checks modules were adapted directly instead of compiling an intermediate unresolved-hole scaffold; all 156 declarations were checked against the approved statements and the external witness check elaborated with exit 0.",
+        "source": "journals/IR7.md:56",
+        "recovered": true
+      },
+      {
+        "stage": "review",
+        "kind": "doc-gap",
+        "summary": "Three successive drift checks flagged factual doc issues in the wiki page (admissions attribution, witness-check overclaim, check closure wording, FramedOn and WithinFootprint descriptions); the page and witness file were corrected.",
+        "source": "journals/IR7.md:74",
+        "recovered": true
+      },
+      {
+        "stage": "implementation",
+        "kind": "friction",
+        "summary": "The earlier implementation record said Replace and Checks compiled cleanly; Checks had two non-blocking unused-variable warnings, corrected without changing the build result.",
+        "source": "journals/IR7.md:83",
+        "recovered": true
+      }
+    ]
+  },
+  "costs": {
+    "total_cost_usd": {
+      "status": "measured",
+      "value": 1.4668263,
+      "reason": null
+    },
+    "setup_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "shared-setup-has-no-usage-block"
+    },
+    "marginal_cost_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "checked_successes": {
+      "status": "measured",
+      "value": 156,
+      "reason": null
+    },
+    "marginal_cost_per_checked_success_usd": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "setup_cost_unavailable"
+    },
+    "total_cost_per_checked_success_usd": {
+      "status": "derived",
+      "value": 0.009402732692,
+      "reason": null
+    }
+  },
+  "tokens": {
+    "input": {
+      "status": "measured",
+      "value": 2979714,
+      "reason": null
+    },
+    "output": {
+      "status": "measured",
+      "value": 1088662,
+      "reason": null
+    },
+    "cache_read": {
+      "status": "measured",
+      "value": 122224000,
+      "reason": null
+    },
+    "cache_write": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    },
+    "total": {
+      "status": "measured",
+      "value": 126292376,
+      "reason": null
+    }
+  },
+  "build": {
+    "seconds": {
+      "status": "unavailable",
+      "value": null,
+      "reason": "build-seconds-unmeasured"
+    },
+    "jobs": {
+      "status": "measured",
+      "value": 326,
+      "reason": null
+    }
+  },
+  "edits": {
+    "files": [
+      "docs/planning/views/w2-ring-iris.md",
+      "experiments/compare/Compare/Iris/Checks.lean",
+      "experiments/compare/Compare/Iris/Fifo/Replace.lean",
+      "experiments/compare/Compare/Iris/Fifo/Ring.lean"
+    ],
+    "insertions": {
+      "status": "measured",
+      "value": 7725,
+      "reason": null
+    },
+    "deletions": {
+      "status": "measured",
+      "value": 0,
+      "reason": null
+    }
+  },
+  "interventions": {
+    "count": 7,
+    "entries": [
+      {
+        "kind": "toolchain_workaround",
+        "summary": "Prior item lane cache reused for the new lane at the same base.",
+        "source": "journals/IR7.md:20"
+      },
+      {
+        "kind": "worker_replacement",
+        "summary": "Replacement worker provisioned and item lane, packages and pinned Lean store closure synced by compressed store import.",
+        "source": "journals/IR7.md:29"
+      },
+      {
+        "kind": "ledger_revision",
+        "summary": "Ledger headings replaced with bullet separators; ledger-lint passed with 0 violations.",
+        "source": "journals/IR7.md:38"
+      },
+      {
+        "kind": "statement_revision",
+        "summary": "Replace statement contract revised to reuse existing Iris FramedOn and third_resource_preserved.",
+        "source": "journals/IR7.md:47"
+      },
+      {
+        "kind": "implementation_adaptation",
+        "summary": "Proven CTT Ring, Replace and Checks modules adapted directly and all 156 declarations checked against the approved statements.",
+        "source": "journals/IR7.md:56"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Wiki page factual issues corrected and the external witness file extended and re-elaborated.",
+        "source": "journals/IR7.md:74"
+      },
+      {
+        "kind": "documentation_correction",
+        "summary": "Implementation record corrected to state the two non-blocking Checks warnings explicitly.",
+        "source": "journals/IR7.md:83"
+      }
+    ]
+  },
+  "protocol_conformant": false,
+  "protocol_deviations": [
+    "non_alternating_order",
+    "budget_unmeasured",
+    "warm_cache_unmeasured",
+    "disallowed_file:docs/planning/views/w2-ring-iris.md"
+  ],
+  "source": {
+    "journal": "journals/IR7.md",
+    "journal_usage_line": 121,
+    "journal_started_line": 2,
+    "journal_ended_line": 125,
+    "evidence_dir": "evidence/ir7",
+    "commit": "73564975bdeef4d8145042753e77afff26afcf49",
+    "commit_subject": "views: prove Iris Ring replacement and mutation controls",
+    "base_commit": "3ee5d320f7697722c034472614378ad98e30e905",
+    "edit_stats_command": "git diff --numstat 3ee5d320f7697722c034472614378ad98e30e905..73564975bdeef4d8145042753e77afff26afcf49"
+  }
+}

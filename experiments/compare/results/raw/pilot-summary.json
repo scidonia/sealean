@@ -1,0 +1,198 @@
+{
+  "schema": 1,
+  "protocol": "experiments/compare/results/environment/trial-protocol.json",
+  "rows": 8,
+  "source_rows_directory": "experiments/compare/results/raw/attempts",
+  "setup_cost_unavailable_reason": "shared-setup-has-no-usage-block",
+  "pairs": [
+    {
+      "pair_id": "W0",
+      "attempt_ids": [
+        "ct2",
+        "ir3"
+      ],
+      "arms": {
+        "ctt": "ct2",
+        "iris": "ir3"
+      },
+      "order_indices": {
+        "ctt": 1,
+        "iris": 2
+      },
+      "first_arm": "ctt",
+      "concurrent": true,
+      "protocol_conformant": false,
+      "protocol_deviations": [
+        "concurrent_pair",
+        "non_alternating_order",
+        "budget_unmeasured",
+        "warm_cache_unmeasured",
+        "disallowed_file:docs/planning/views/w0-ctt.md",
+        "disallowed_file:experiments/compare/Compare/CTT/Examples/W0.lean",
+        "disallowed_file:experiments/compare/Compare/CTT/Rules.lean",
+        "disallowed_file:docs/planning/views/w0-iris.md",
+        "disallowed_file:experiments/compare/Compare/Iris/Examples/W0.lean",
+        "disallowed_file:experiments/compare/Compare/Iris/StateInterp.lean",
+        "disallowed_file:experiments/compare/Compare/Iris/TWP.lean"
+      ],
+      "checked_successes": {
+        "ctt": 27,
+        "iris": 31
+      },
+      "total_cost_usd": {
+        "ctt": 2.547229062,
+        "iris": 2.443755612
+      },
+      "total_cost_per_checked_success_usd": {
+        "ctt": 0.094341817111,
+        "iris": 0.078830826194
+      },
+      "usage_unavailable_reasons": {
+        "ctt": null,
+        "iris": null
+      }
+    },
+    {
+      "pair_id": "W1",
+      "attempt_ids": [
+        "ct3",
+        "ir4"
+      ],
+      "arms": {
+        "ctt": "ct3",
+        "iris": "ir4"
+      },
+      "order_indices": {
+        "ctt": 1,
+        "iris": 2
+      },
+      "first_arm": "ctt",
+      "concurrent": false,
+      "protocol_conformant": false,
+      "protocol_deviations": [
+        "non_alternating_order",
+        "budget_unmeasured",
+        "warm_cache_unmeasured",
+        "disallowed_file:docs/planning/views/w1-ctt.md",
+        "disallowed_file:experiments/compare/Compare/CTT/Examples/W1.lean",
+        "disallowed_file:experiments/compare/Compare/CTT/Loop.lean",
+        "disallowed_file:docs/planning/views/w1-iris.md",
+        "disallowed_file:experiments/compare/Compare/Iris/Examples/W1.lean",
+        "disallowed_file:experiments/compare/Compare/Iris/Loop.lean"
+      ],
+      "checked_successes": {
+        "ctt": 19,
+        "iris": 23
+      },
+      "total_cost_usd": {
+        "ctt": 2.389392576,
+        "iris": 1.621900932
+      },
+      "total_cost_per_checked_success_usd": {
+        "ctt": 0.125757504,
+        "iris": 0.070517431826
+      },
+      "usage_unavailable_reasons": {
+        "ctt": null,
+        "iris": null
+      }
+    },
+    {
+      "pair_id": "W2-Shift",
+      "attempt_ids": [
+        "ct4",
+        "ir6"
+      ],
+      "arms": {
+        "ctt": "ct4",
+        "iris": "ir6"
+      },
+      "order_indices": {
+        "ctt": 1,
+        "iris": 2
+      },
+      "first_arm": "ctt",
+      "concurrent": false,
+      "protocol_conformant": false,
+      "protocol_deviations": [
+        "non_alternating_order",
+        "budget_unmeasured",
+        "warm_cache_unmeasured",
+        "disallowed_file:docs/planning/views/w2-shift-ctt.md",
+        "disallowed_file:experiments/compare/Compare/CTT/Fifo/Abstract.lean",
+        "disallowed_file:experiments/compare/Compare/CTT/Fifo/Client.lean",
+        "disallowed_file:experiments/compare/Compare/CTT/Fifo/Shift.lean",
+        "disallowed_file:docs/planning/views/w2-shift-iris.md",
+        "disallowed_file:experiments/compare/Compare/Iris/Fifo/Abstract.lean",
+        "disallowed_file:experiments/compare/Compare/Iris/Fifo/Client.lean",
+        "disallowed_file:experiments/compare/Compare/Iris/Fifo/Shift.lean"
+      ],
+      "checked_successes": {
+        "ctt": 20,
+        "iris": 133
+      },
+      "total_cost_usd": {
+        "ctt": 2.547258918,
+        "iris": 1.693592304
+      },
+      "total_cost_per_checked_success_usd": {
+        "ctt": 0.1273629459,
+        "iris": 0.012733776722
+      },
+      "usage_unavailable_reasons": {
+        "ctt": null,
+        "iris": null
+      }
+    },
+    {
+      "pair_id": "W2-Ring",
+      "attempt_ids": [
+        "ct5",
+        "ir7"
+      ],
+      "arms": {
+        "ctt": "ct5",
+        "iris": "ir7"
+      },
+      "order_indices": {
+        "ctt": 1,
+        "iris": 2
+      },
+      "first_arm": "ctt",
+      "concurrent": false,
+      "protocol_conformant": false,
+      "protocol_deviations": [
+        "non_alternating_order",
+        "budget_unmeasured",
+        "warm_cache_unmeasured",
+        "disallowed_file:docs/planning/views/w2-ring-ctt.md",
+        "disallowed_file:docs/planning/views/w2-ring-iris.md"
+      ],
+      "checked_successes": {
+        "ctt": 93,
+        "iris": 156
+      },
+      "total_cost_usd": {
+        "ctt": null,
+        "iris": 1.4668263
+      },
+      "total_cost_per_checked_success_usd": {
+        "ctt": null,
+        "iris": 0.009402732692
+      },
+      "usage_unavailable_reasons": {
+        "ctt": "usage_unavailable: collector-refusal",
+        "iris": null
+      }
+    }
+  ],
+  "protocol_conformant_pairs": 0,
+  "min_protocol_conformant_pairs": 3,
+  "claim": {
+    "winner": null,
+    "metric": null,
+    "basis_pairs": [],
+    "conclusion": "pilot-no-winner",
+    "reason": "No live model sessions or fresh worktrees were available to this item, so no fresh controlled attempt could be run; the four retrospective observational pairs are all protocol-non-conformant (W0 concurrent start; all pairs CTT-first non-alternating order; budget and warm-cache policy unmeasured; model identity unrecorded; historical docs paths outside the allowed-file policy), setup cost is unmeasured with no allocation fabricated, and CT5 usage is unavailable with reason usage_unavailable: collector-refusal; a winner is not claimed from fewer than 3 protocol-conformant pairs."
+  }
+}
