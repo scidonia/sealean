@@ -11,6 +11,7 @@ in `Sealean.Core.Mem` and `Sealean.Examples.StoreByte` are.
 
 import Sealean
 import Sealean.C.Source.Public
+import Sealean.C.Source.PackNonzero
 import Sealean.Pillow.Jpeg.GuardProof
 import Sealean.Pillow.Jpeg.Safety
 import Sealean.Sqlite.Wal.Checksum
@@ -948,5 +949,32 @@ def checkEnv : Env := fun x => if x = "x" then some (.int 7) else none
 #print axioms Sealean.Sqlite.Btree.lookaheadPage_rejected
 #print axioms Sealean.Sqlite.Btree.interiorCell_nSize_ge_five
 #print axioms Sealean.Sqlite.Btree.interiorPage_admitted
+
+/-! ## Source-pinned pack kernel -/
+
+#print axioms Sealean.C.Source.cPackProgram_check
+#print axioms Sealean.C.Source.cPackProgram_typed
+#print axioms Sealean.C.Source.cPack_satisfies
+#print axioms Sealean.C.Source.cPack_result
+#print axioms Sealean.C.Source.sRunN_append
+#print axioms Sealean.C.Source.plugK
+#print axioms Sealean.C.Source.SResume_not_ret
+#print axioms Sealean.C.Source.SResume_plug_step
+#print axioms Sealean.C.Source.SResumeRet_plug_step
+#print axioms Sealean.C.Source.SStep_plug_step
+#print axioms Sealean.C.Source.SRunN_plug_step
+#print axioms Sealean.C.Source.sStep_seq
+#print axioms Sealean.C.Source.sStep_block
+#print axioms Sealean.C.Source.sStep_ite_true
+#print axioms Sealean.C.Source.sStep_ite_false
+#print axioms Sealean.C.Source.sStep_decl_seq
+#print axioms Sealean.C.Source.sStep_assignLocal_seq
+#print axioms Sealean.C.Source.sStep_assignHeap_seq
+#print axioms Sealean.C.Source.sStep_retSome_stop
+#print axioms Sealean.C.Source.sStep_loop_true
+#print axioms Sealean.C.Source.sStep_loop_false
+#print axioms Sealean.C.Source.sRunN_loop_iterations_from
+#print axioms Sealean.C.Source.sRunN_loop_counted
+#print axioms Sealean.C.Source.sRunN_loop_exit
 
 end Sealean.Checks

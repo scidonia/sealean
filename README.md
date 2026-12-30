@@ -141,6 +141,18 @@ The pinned OCaml Cerberus oracle and the Cabs fixtures are a development
 reference, never a kernel or build component. No compiler, binary, ABI, exploit
 or reachability claim is made.
 
+`Sealean/C/Source/PackNonzero.lean` is the source-pinned C kernel for
+`c/pack_nonzero.c`: `candidateProgram` emits `cPackProgram` with
+`cPackProgram_check` and `cPackProgram_typed`, and `cPack_satisfies` /
+`cPack_result` prove its total-correctness contract, retained postcondition and
+destination-range frame over the independent source semantics. The parser,
+translator, `emitProgramExpr` and `checkProgram_sound` are the trusted front
+end; the kernel checks the emitted term's verdict and typing, not C-source or
+Clang correspondence. `tests/pack/check.sh` pins the fixture SHA-256, runs the
+Clang LP64 width/signedness diagnostic, and checks the axiom census for the
+emitted theorem, contract theorems and the reusable source rules beside the
+semantics; `docs/pack-nonzero.md` states the details.
+
 - [docs/c-work.md](docs/c-work.md) — the programme record, evidence and residuals.
 - [docs/planning/c-frontend.md](docs/planning/c-frontend.md) — the Cabs-to-source adapter.
 - [tests/frontend/README.md](tests/frontend/README.md) — the translation fixtures and pins.
@@ -148,6 +160,7 @@ or reachability claim is made.
 - [docs/planning/c-coverage.md](docs/planning/c-coverage.md) — the admitted-subset coverage.
 - [docs/candidate-importer.md](docs/candidate-importer.md) — the named candidate program importer.
 - [docs/pinned-slice.md](docs/pinned-slice.md) — the reusable source-pinned slice reader and mutation control.
+- [docs/pack-nonzero.md](docs/pack-nonzero.md) — the source-pinned pack-nonzero kernel and its trust boundary.
 - [docs/planning/cerberus-oracle.md](docs/planning/cerberus-oracle.md) — the Cabs oracle bridge.
 - [docs/releases/0.2.0.md](docs/releases/0.2.0.md) — the 0.2.0 release record.
 - [docs/releases/0.3.0.md](docs/releases/0.3.0.md) — the 0.3.0 release record.

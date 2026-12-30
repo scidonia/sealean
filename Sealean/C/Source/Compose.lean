@@ -25,6 +25,7 @@ changes write permission.
 -/
 
 import Sealean.C.Source.Theorem
+import Sealean.C.Source.Rules
 import Sealean.C.Source.Fragment
 import Sealean.C.Source.CallPath
 
@@ -385,131 +386,6 @@ theorem jsonFrame_header_extend {m mLex m0 m1 : Mem} {tb : Block}
       rw [hcell (o := to' + 8) h1 j hA, hcell (o := to') h0 j hB, hframe.2 j hC]
 
 /-! ## Continuation plugging, header stores and evaluator facts -/
-
-/-- Replace the body-end `.stop` of a continuation by `k`. -/
-noncomputable def plugK (k : SCont) : SCont → SCont :=
-  SCont.rec k
-    (fun b _ ih => .seq b ih)
-    (fun c bo _ ih => .loop c bo ih)
-    (fun env d rt _ ih => .frame env d rt ih)
-
-theorem plugK_stop (k : SCont) : plugK k .stop = k := rfl
-
-/-- A resumed statement never returns. -/
-theorem SResume_not_ret :
-    ∀ (env : Env) (m : Mem) (p : Program) (rt : STy) (c : SCont) {v : Val} {m' : Mem},
-      ¬ SResume env m p rt c (.ret v m') := by
-  intro env m p rt c
-  induction c with
-  | stop => intro v m' h; cases h
-  | seq b k0 ih => intro v m' h; cases h
-  | loop e bo k0 ih => intro v m' h; cases h with
-      | loopFalse hc hk => exact ih hk
-  | frame env' d rt' k0 ih => intro v m' h; cases h
-
-/-- A resumption's step outcome survives the plugging of its continuation. -/
-theorem SResume_plug_step (k : SCont) (env : Env) (m : Mem) (p : Program) (rt : STy) :
-    ∀ (c : SCont) {o : SOutcome}, SResume env m p rt c o →
-      ∀ (s' : SState), o = .step s' →
-        SResume env m p rt (plugK k c) (.step { s' with k := plugK k s'.k }) := by
-  intro c
-  induction c with
-  | stop =>
-      intro o h s' heq
-      cases h with
-      | stop => exact absurd heq (by simp)
-  | seq b k0 ih =>
-      intro o h s' heq
-      cases h with
-      | seq => cases heq; exact SResume.seq
-  | loop e bo k0 ih =>
-      intro o h s' heq
-      cases h with
-      | loopTrue hc => cases heq; exact SResume.loopTrue hc
-      | loopFalse hc hk => exact SResume.loopFalse hc (ih hk s' heq)
-      | loopFault hc => exact absurd heq (by simp)
-  | frame env' d rt' k0 ih =>
-      intro o h s' heq
-      cases h with
-      | frame => exact absurd heq (by simp)
-
-/-- A return's step outcome survives the plugging of its continuation. -/
-theorem SResumeRet_plug_step (k : SCont) (env : Env) (m : Mem) (p : Program) (rt : STy)
-    (v : Val) :
-    ∀ (c : SCont) {o : SOutcome}, SResumeRet env m p rt c v o →
-      ∀ (s' : SState), o = .step s' →
-        SResumeRet env m p rt (plugK k c) v (.step { s' with k := plugK k s'.k }) := by
-  intro c
-  induction c with
-  | stop =>
-      intro o h s' heq
-      cases h with
-      | stop v0 => exact absurd heq (by simp)
-  | seq b k0 ih =>
-      intro o h s' heq
-      cases h with
-      | seq hk => exact SResumeRet.seq (ih hk s' heq)
-  | loop e bo k0 ih =>
-      intro o h s' heq
-      cases h with
-      | loop hk => exact SResumeRet.loop (ih hk s' heq)
-  | frame env' d rt' k0 ih =>
-      intro o h s' heq
-      cases h with
-      | frameSome hc hk =>
-          exact SResumeRet.frameSome hc (SResume_plug_step k _ _ _ _ _ hk s' heq)
-      | frameNone hk =>
-          exact SResumeRet.frameNone (SResume_plug_step k _ _ _ _ _ hk s' heq)
-      | frameCastFault hc => exact absurd heq (by simp)
-
-/-- A step survives the plugging of its continuation. -/
-theorem SStep_plug_step (k : SCont) {s s' : SState} (h : SStep s (.step s')) :
-    SStep { s with k := plugK k s.k } (.step { s' with k := plugK k s'.k }) := by
-  cases h with
-  | skipStep hres => exact SStep.skipStep (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | seqStep => exact SStep.seqStep
-  | blockStep => exact SStep.blockStep
-  | declOk he hc hres =>
-      exact SStep.declOk he hc (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | declCell ha hres =>
-      exact SStep.declCell ha (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | declArrayOk hx hres =>
-      exact SStep.declArrayOk hx (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | assignLocal he hc hres =>
-      exact SStep.assignLocal he hc (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | assignHeap he hs hres =>
-      exact SStep.assignHeap he hs (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | iteTrue hc => exact SStep.iteTrue hc
-  | iteFalse hc => exact SStep.iteFalse hc
-  | loopEnter hres =>
-      exact SStep.loopEnter (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-  | retNone hrt hres =>
-      exact SStep.retNone hrt (SResumeRet_plug_step k _ _ _ _ _ _ hres _ rfl)
-  | retSome he hc hres =>
-      exact SStep.retSome he hc (SResumeRet_plug_step k _ _ _ _ _ _ hres _ rfl)
-  | call hfn hargs => exact SStep.call hfn hargs
-  | externOk hsig hx hb hres =>
-      exact SStep.externOk hsig hx hb (SResume_plug_step k _ _ _ _ _ hres _ rfl)
-
-/-- A run ending at a `return` state survives the plugging of its continuation,
-with the return's own continuation plugged too. -/
-theorem SRunN_plug_step (k : SCont) (n : Nat) :
-    ∀ (s : SState) (o : SOutcome), SRunN s n o →
-      ∀ (env' : Env) (mem' : Mem) (p : Program) (rt : STy) (e : SExpr) (kw : SCont),
-        o = .step ⟨env', mem', p, rt, .ret (some e), kw⟩ →
-        SRunN { s with k := plugK k s.k } n
-          (.step ⟨env', mem', p, rt, .ret (some e), plugK k kw⟩) := by
-  intro s o h
-  induction h with
-  | zero s0 =>
-      intro env' mem' p rt e kw heq
-      cases heq
-      exact SRunN.zero _
-  | ret hstep => intro env' mem' p rt e kw heq; exact absurd heq (by simp)
-  | fault hstep => intro env' mem' p rt e kw heq; exact absurd heq (by simp)
-  | step hstep ht ih =>
-      intro env' mem' p rt e kw heq
-      exact SRunN.step (SStep_plug_step k hstep) (ih env' mem' p rt e kw heq)
 
 /-- Filling a `.stop`-terminated continuation preserves return-passing. -/
 theorem plugK_retpass : ∀ (kw : SCont), RetPass kw .stop →

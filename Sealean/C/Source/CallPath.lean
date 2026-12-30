@@ -13,6 +13,7 @@ public observation of the same input.
 -/
 
 import Sealean.C.Source.Theorem
+import Sealean.C.Source.Rules
 import Sealean.Json.CBoundary
 import Sealean.Examples.ParserFull
 import Sealean.Examples.ParserSlice
@@ -83,31 +84,6 @@ decode at the caller's tape. The type is shared, so this is the identity on the
 def SourceModelAgrees (r : SourceResult) (v : Val) (m' : Mem) : Prop :=
   r.v = v ∧
     Json.decodePublicResult r.mem 2 0 = Json.decodePublicResult m' 2 0
-
-theorem sRunN_append {s s' : SState} {n : Nat}
-    (h : SRunN s n (.step s')) {n' : Nat} {o : SOutcome}
-    (h' : SRunN s' n' o) : SRunN s (n + n') o := by
-  have general : ∀ (s : SState) (n : Nat) (o' : SOutcome),
-      SRunN s n o' → ∀ (s' : SState) (n' : Nat) (o : SOutcome),
-      o' = .step s' → SRunN s' n' o → SRunN s (n + n') o := by
-    intro s n o' hrun
-    induction hrun with
-    | zero s =>
-        intro s' n' o heq h'
-        cases heq
-        simpa using h'
-    | ret hstep =>
-        intro s' n' o heq h'
-        cases heq
-    | fault hstep =>
-        intro s' n' o heq h'
-        cases heq
-    | step hstep ht ih =>
-        intro s' n' o heq h'
-        subst heq
-        have hrec := ih s' n' o rfl h'
-        simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using SRunN.step hstep hrec
-  exact general s n (.step s') h s' n' o rfl h'
 
 theorem call_admitted :
     SourceAdmittedCall shippedProgram callArgs callInit wsNull 3 := by

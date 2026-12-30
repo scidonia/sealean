@@ -24,6 +24,8 @@ globs = [
   "Sealean.C.Source.Fragment",
   "Sealean.C.Source.PinnedSlice",
   "Sealean.C.Source.Program",
+  "Sealean.C.Source.Rules",
+  "Sealean.C.Source.PackNonzero",
   "Sealean.C.Source.SourceRun",
   "Sealean.C.Source.Syntax",
   "Sealean.C.Source.Typeof",
