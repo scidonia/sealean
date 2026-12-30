@@ -742,8 +742,9 @@ assumption inventory is:
 
 ## 10. Formalization route (IR2-IR7, G0-G4) and module map
 
-The route is planned and not yet implemented. The module paths below are the
-planned locations under `experiments/compare/`; several items also record
+The route is implemented through G4 for the CTT arm, IR2–IR7 and the X1 G4
+Results/Checks modules; G5 remains planned. The module paths below are the
+locations under `experiments/compare/`; several items also record
 notes in `docs/planning/views/`. The gate stop conditions are those of
 `docs/planning/ROADMAP.md`.
 
@@ -767,9 +768,8 @@ Dependencies and exclusions:
 - The optional thin CTT interface over Arm B is deferred and not a blocking
   roadmap item.
 
-Status honesty: the modules and obligations above are planned. IR1 makes no
-claim that IR2–IR7 proofs, benchmarks, clients or replacements are implemented
-or working, and no claim that a route already succeeds.
+Status honesty: the CTT arm, IR2–IR7 and the X1 G4 Results/Checks modules are
+implemented; the G5 report items (EV1, A1) remain planned.
 
 ## 11. Departures from upstream ReLoC
 
