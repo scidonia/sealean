@@ -1,0 +1,14 @@
+name = "parquet-proof"
+defaultTargets = ["ParquetProof"]
+
+[[require]]
+name = "Sealean"
+path = "../.."
+
+[[require]]
+name = "parquet-spec"
+path = "../parquet"
+
+[[lean_lib]]
+name = "ParquetProof"
+globs = ["ParquetProof.+"]
