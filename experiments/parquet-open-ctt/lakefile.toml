@@ -1,0 +1,23 @@
+name = "parquet-open-ctt"
+defaultTargets = ["ParquetOpenCTT"]
+
+[[require]]
+name = "Sealean"
+path = "../.."
+
+[[require]]
+name = "parquet-spec"
+path = "../parquet"
+
+[[require]]
+name = "parquet-proof"
+path = "../parquet-proof"
+
+[[require]]
+name = "OpenCTT"
+git.url = "https://github.com/scidonia/open-ctt"
+rev = "58d445b7469913c673e4e27bffc90517210e381e"
+
+[[lean_lib]]
+name = "ParquetOpenCTT"
+globs = ["ParquetOpenCTT.+"]
